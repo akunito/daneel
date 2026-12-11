@@ -146,6 +146,12 @@ fn counts(c: Counts) -> String {
         if i > 0 {
             out.push(' ');
         }
+        // A click on a count is for its own state (the bar's click opens `daneel panel STATE`).
+        let _ = write!(
+            out,
+            "#[range=user|daneel-{}]",
+            ["asks", "error", "done", "working"][i]
+        );
         if n[i] == 0 {
             let mark = if i == 0 { ASKS.0 } else { REST[i - 1].0 };
             let _ = write!(out, "{}{mark}{t}", ink(theme::DIM, paper));
@@ -160,7 +166,7 @@ fn counts(c: Counts) -> String {
     let room = INNER - width(&text);
     let _ = write!(
         out,
-        "{}\u{e0b4}{:room$}#[default]",
+        "#[norange]{}\u{e0b4}{:room$}#[default]",
         ink(paper, theme::STATUS),
         ""
     );

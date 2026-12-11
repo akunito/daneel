@@ -38,6 +38,7 @@ pub fn run(
     config: &Config,
     reload: impl Fn() -> Option<Config> + Send + 'static,
     runtime: &Path,
+    state: Option<&str>,
 ) -> Result<(), Error> {
     if config.enabled_hosts().next().is_none() {
         return Err(Error::new(
@@ -50,6 +51,9 @@ pub fn run(
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
+    if let Some(s) = state {
+        panel.only(s);
+    }
     let mut terminal = Terminal::open().map_err(failed)?;
     let news = Arc::new(Mutex::new(News::default()));
     let wanted = Arc::new(Wanted::default());
@@ -126,9 +130,10 @@ pub fn run(
                         }
                     }
                     Then::Seen { server, pane } => {
-                        if let Err(why) = own::seen(&mine, server, pane) {
-                            panel.say(why);
-                        }
+                        panel.say(match own::seen(&mine, server, pane) {
+                            Ok(()) => "seen: it no longer waits",
+                            Err(why) => why,
+                        })
                     }
                 },
                 Event::Paste(t) => panel.paste(&t),

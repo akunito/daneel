@@ -45,6 +45,14 @@ const MARKS: [(&str, Style); STATES] = [
     ("⧗", ink(theme::WORKING)),
 ];
 
+/// What each mark means, by `rank` (board Legend). The bar counts them on every machine; a click on one opens this panel with only those.
+const LEGEND: [(&str, &str); STATES] = [
+    ("asks", "waits for a permission or an answer"),
+    ("error", "the agent stopped on a failure"),
+    ("done", "finished, not looked at yet; x marks it seen"),
+    ("working", "a turn is running"),
+];
+
 fn mark(s: Option<AgentState>) -> (&'static str, Style) {
     rank(s).map_or((" ", TEXT), |i| MARKS[i])
 }
@@ -416,11 +424,26 @@ impl Panel {
         }
     }
 
+    /// The keys, and below them what the marks mean (board Legend), where there is room for it.
     fn help_text(&self, f: &mut Frame, above: usize, body: usize) {
-        for (y, (name, keys)) in self.keys.all().take(body).enumerate() {
-            let x = f.put(1, above + y, &keys.join(" "), HEAD, 16);
+        let mut y = above;
+        for (name, keys) in self.keys.all().take(body) {
+            let x = f.put(1, y, &keys.join(" "), HEAD, 16);
             let what = action::find(&format!("panel.{name}")).map_or("", |a| a.summary);
-            f.put(x.max(17) + 1, above + y, what, TEXT, f.width());
+            f.put(x.max(17) + 1, y, what, TEXT, f.width());
+            y += 1;
+        }
+        if above + body < y + 2 + LEGEND.len() {
+            return;
+        }
+        y += 1;
+        f.put(1, y, "the marks, here and in the bar", FAINT, f.width());
+        for (i, (word, says)) in LEGEND.iter().enumerate() {
+            y += 1;
+            let (m, st) = MARKS[i];
+            let x = f.put(1, y, m, st, 2) + 1;
+            let x = f.put(x, y, word, HEAD, 9);
+            f.put(x.max(12) + 1, y, says, TEXT, f.width());
         }
     }
 

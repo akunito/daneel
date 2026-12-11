@@ -24,7 +24,8 @@ usage: daneel [--json] [--config FILE] COMMAND
 
   ls [--format fzf]       list the tmux panes of every host
   status                  one line for the tmux status bar, from the running service
-  panel                   look through the panes of every host, from the running service
+  panel [STATE]           look through the panes of every host, from the running service;
+                          STATE: only those that are asks, error, done or working
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
@@ -217,15 +218,19 @@ fn run(a: &Args) -> Result<Output, Error> {
             match daneel_client::serve(&load(a)?, &runtime)? {}
         }
         #[cfg(feature = "client")]
-        ["panel"] if !a.json => {
+        ["panel", state @ ..] if !a.json && state.len() <= 1 => {
+            let state = state.first().copied();
+            if state.is_some_and(|s| !daneel_tui::STATE_NAMES.contains(&s)) {
+                return Err(usage("STATE is asks, error, done or working"));
+            }
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let again = a.clone();
-            daneel_tui::run(&load(a)?, move || load(&again).ok(), &runtime)?;
+            daneel_tui::run(&load(a)?, move || load(&again).ok(), &runtime, state)?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
-        ["panel"] => Err(usage("panel is for people: it has no --json")),
+        ["panel", ..] if a.json => Err(usage("panel is for people: it has no --json")),
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {

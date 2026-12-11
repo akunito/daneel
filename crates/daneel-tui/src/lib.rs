@@ -7,7 +7,7 @@ mod run;
 mod tab;
 mod view;
 
-pub use model::{Own, Panel};
+pub use model::{Own, Panel, STATE_NAMES};
 pub use rename::{Done, Rename, rename};
 pub use run::run;
 pub use tab::view;

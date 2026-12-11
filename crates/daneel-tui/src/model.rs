@@ -41,6 +41,9 @@ pub(crate) type Only = Option<usize>;
 
 pub(crate) const STATES: usize = 4;
 
+/// The states that have a mark, by `rank`, as the bar's counts and `daneel panel STATE` name them.
+pub const STATE_NAMES: [&str; STATES] = ["asks", "error", "done", "working"];
+
 pub(crate) fn rank(s: Option<AgentState>) -> Option<usize> {
     match s? {
         AgentState::Blocked(_) => Some(0),
@@ -282,6 +285,13 @@ impl Panel {
             Some(Do::PrevGroup) => self.group(false),
         }
         Then::Stay
+    }
+
+    /// Only the panes in one state, by its name in `STATE_NAMES`; another name is all of them.
+    pub fn only(&mut self, state: &str) {
+        self.only = STATE_NAMES.iter().position(|s| *s == state);
+        self.at = 0;
+        self.arrange();
     }
 
     pub fn say(&mut self, what: &'static str) {

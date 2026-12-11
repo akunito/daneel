@@ -2,7 +2,7 @@
 
 <p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="concepts.md">Concepts</a> · <a href="roadmap.md">Roadmap</a></p>
 
-What works today: `daneel ls`, `daneel panel`, `daneel status`, `daneel doctor`, `daneel client run`, `daneel rename` (one line, in a popup over the bar) and `daneel config`, reading hosts over SSH.
+What works today: `daneel ls`, `daneel status`, `daneel doctor`, `daneel panel [STATE]` (a click on a count of the bar opens it with only those), `daneel client run`, `daneel rename` (one line, in a popup over the bar) and `daneel config`, reading hosts over SSH.
 
 ## Files
 

@@ -289,7 +289,14 @@ fn errors_are_errors() {
     for (config, args, rc, what) in [
         (CONFIG, &["panel"][..], 1, "not in a terminal"),
         (CONFIG, &["--json", "panel"], 2, ""),
-        (CONFIG, &["panel", "x"], 2, "wrong arguments"),
+        (
+            CONFIG,
+            &["panel", "x"],
+            2,
+            "STATE is asks, error, done or working",
+        ),
+        (CONFIG, &["panel", "done", "asks"], 2, "wrong arguments"),
+        (CONFIG, &["panel", "done"], 1, "not in a terminal"),
         (r#"{"hosts":{}}"#, &["panel"], 1, "no enabled hosts"),
         (
             r#"{"panel":{"keys":{"up":["x","x"]}}}"#,
