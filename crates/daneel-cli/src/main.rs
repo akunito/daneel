@@ -375,17 +375,25 @@ fn change(
 }
 
 #[cfg(feature = "client")]
-/// macOS has no XDG_RUNTIME_DIR: there its per-user `$TMPDIR` (0700 under /var/folders).
 fn runtime() -> Option<PathBuf> {
-    let dir = |k| {
-        std::env::var_os(k)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let found = dir("XDG_RUNTIME_DIR");
+    let found = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
     #[cfg(target_os = "macos")]
-    let found = found.or_else(|| dir("TMPDIR"));
+    let found = found.or_else(mac_runtime);
     found
+}
+
+/// macOS has no XDG_RUNTIME_DIR, and its `$TMPDIR` (about 50 bytes) leaves no room for a control socket in 104 of `sun_path`: `/tmp/daneel-<uid>`, as
+/// tmux does, used only if it is a directory of this user's that nobody else can use. /tmp is sticky, so nobody can swap it afterwards.
+#[cfg(target_os = "macos")]
+fn mac_runtime() -> Option<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let uid = daneel_sys::uid();
+    let dir = PathBuf::from(format!("/tmp/daneel-{uid}"));
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    let m = std::fs::symlink_metadata(&dir).ok()?;
+    (m.is_dir() && m.uid() == uid && m.permissions().mode() & 0o077 == 0).then_some(dir)
 }
 
 #[cfg(feature = "client")]

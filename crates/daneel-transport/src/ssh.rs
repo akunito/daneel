@@ -305,8 +305,8 @@ fn control_dir(runtime: &Path, role: Role) -> Result<PathBuf, Error> {
             Role::Check => "k",
         },
     )?;
-    // sun_path is 108 bytes with its NUL; after the directory come `/`, at most 32 + 1 + 16 of `socket`, and 17 that ssh adds while it creates it.
-    if dir.as_os_str().as_bytes().len() > 108 - 1 - 1 - 49 - 17 {
+    // sun_path ends with its NUL; after the directory come `/`, at most 32 + 1 + 16 of `socket`, and 17 that ssh adds while it creates it.
+    if dir.as_os_str().as_bytes().len() > daneel_sys::SUN_PATH - 1 - 1 - 49 - 17 {
         return Err(Error::new(
             Code::Spawn,
             format!("{} is too long for a control socket", dir.display()),

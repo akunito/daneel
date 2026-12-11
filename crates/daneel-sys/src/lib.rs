@@ -48,6 +48,12 @@ const CLOCK_SINCE_BOOT: c_int = 7;
 #[cfg(target_os = "macos")]
 const CLOCK_SINCE_BOOT: c_int = 6;
 
+/// `sun_path` of `struct sockaddr_un`, with its NUL.
+#[cfg(target_os = "linux")]
+pub const SUN_PATH: usize = 108;
+#[cfg(target_os = "macos")]
+pub const SUN_PATH: usize = 104;
+
 #[cfg(target_os = "linux")]
 type Nfds = c_ulong;
 #[cfg(target_os = "macos")]

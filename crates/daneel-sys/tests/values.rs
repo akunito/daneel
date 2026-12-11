@@ -42,15 +42,20 @@ fn the_user_and_the_machine_are_this_ones() {
 
 #[test]
 fn a_memory_file_reads_back_and_is_nowhere() {
-    let before = std::fs::read_dir(std::env::temp_dir()).map_or(0, Iterator::count);
+    // Only its own: the temporary directory is shared with everything else that runs.
+    let mine = || {
+        let me = format!("daneel-{}-", std::process::id());
+        std::fs::read_dir(std::env::temp_dir()).map_or(0, |d| {
+            d.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&me))
+                .count()
+        })
+    };
     let mut f = daneel_sys::memory_file(b"secret").expect("memory file");
     let mut s = String::new();
     f.read_to_string(&mut s).expect("read");
     assert_eq!(s, "secret");
-    assert_eq!(
-        std::fs::read_dir(std::env::temp_dir()).map_or(0, Iterator::count),
-        before
-    );
+    assert_eq!(mine(), 0);
 }
 
 #[test]
@@ -92,4 +97,23 @@ fn signals_arrive_by_their_numbers() {
         assert_eq!(b, n, "SIG{name}");
     }
     let _ = std::io::stdout().flush();
+}
+
+/// A socket path of SUN_PATH - 1 bytes binds, one more does not.
+#[test]
+fn sun_path_is_this_systems() {
+    let base = std::env::temp_dir().join(format!("dsun-{}", std::process::id()));
+    std::fs::create_dir_all(&base).expect("dir");
+    let at = |n: usize| {
+        let mut p = base.join("s").into_os_string();
+        while p.len() < n {
+            p.push("x");
+        }
+        p
+    };
+    let fits = std::os::unix::net::UnixListener::bind(at(daneel_sys::SUN_PATH - 1));
+    let over = std::os::unix::net::UnixListener::bind(at(daneel_sys::SUN_PATH));
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(fits.is_ok(), "{fits:?}");
+    assert!(over.is_err());
 }
