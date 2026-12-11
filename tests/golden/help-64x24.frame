@@ -16,11 +16,11 @@
  ?                show the keys                                 |
  q Esc            close the panel                               |
                                                                 |
-                                                                |
-                                                                |
-                                                                |
-                                                                |
-                                                                |
+ the marks, here and in the bar                                 |
+ ! asks      waits for a permission or an answer                |
+ ✕ error     the agent stopped on a failure                     |
+ ✓ done      finished, not looked at yet; x marks it seen       |
+ ⧗ working   a turn is running                                  |
  any key goes back                                              |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
@@ -41,11 +41,11 @@ dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dooooooooooooooooooooooooooooooddddddddddddddddddddddddddddddddd|
+didnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dkdnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dldnnnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 fgggggggggggggggggffffffffffffffffffffffffffffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
@@ -62,3 +62,4 @@ k: fg=#8fd18b bg=#171b23
 l: fg=#e6c07b bg=#171b23
 m: fg=#2f3644 bg=#171b23
 n: fg=#c9d1dc bg=#171b23 bold
+o: fg=#949dad bg=#171b23
