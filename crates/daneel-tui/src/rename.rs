@@ -42,6 +42,8 @@ pub enum Done {
 pub struct Rename {
     /// What is renamed: its number and old name.
     label: String,
+    /// As it was: saving it unchanged is no rename, which would also stop tmux from naming the tab after its program.
+    was: String,
     text: Vec<char>,
     at: usize,
     /// All of it is selected: what is typed replaces it.
@@ -53,6 +55,7 @@ impl Rename {
         let text: Vec<char> = clean(name).take(LONGEST).collect();
         Rename {
             label: label.to_owned(),
+            was: text.iter().collect(),
             at: text.len(),
             all: !text.is_empty(),
             text,
@@ -86,7 +89,7 @@ impl Rename {
         match k {
             Key::Enter => {
                 let name = self.text();
-                return Some(if name.trim().is_empty() {
+                return Some(if name.trim().is_empty() || name == self.was {
                     Done::Cancel
                 } else {
                     Done::Save(name)
@@ -320,6 +323,20 @@ mod tests {
         assert_eq!(e.key(Key::Enter), Some(Done::Cancel));
         let mut e = Rename::new("1 x", "x");
         assert_eq!(e.key(Key::Esc), Some(Done::Cancel));
+    }
+
+    #[test]
+    fn enter_on_the_old_name_renames_nothing() {
+        let long = "n".repeat(80);
+        for name in ["web", long.as_str()] {
+            let mut e = Rename::new("2 x", name);
+            e.key(Key::End);
+            assert_eq!(e.key(Key::Enter), Some(Done::Cancel), "{name}");
+        }
+        let mut e = Rename::new("2 web", "web");
+        e.key(Key::End);
+        typed(&mut e, "2");
+        assert_eq!(e.key(Key::Enter), Some(Done::Save("web2".into())));
     }
 
     #[test]
