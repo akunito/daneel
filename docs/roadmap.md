@@ -17,3 +17,10 @@ Each phase ships only when its tests are green, an independent AI audit of it ha
 | Plugins | plugin host and routing, then translation, text actions, path preview, compose and review, then voice, then the supervisor | a sandboxed plugin cannot reach the tmux socket, `~/.ssh` or the network |
 | Windows and container | the thin client through WSL and as a container image with its own key and its own VPN node | the main phases work from Windows and from the container |
 | Dedicated device | a standalone full client on a small dedicated device, with its own identity and keys and a loss runbook | it hosts a session the desktop sees and the other way round; the runbook revokes everything |
+
+## Later, not planned in a phase yet
+
+- **Free memory and load per host**, in the host chips and the panel: one more read-only poll verb of the agent.
+- **A light theme**, with a contrast check that every colour pair of the bar and the panel stays readable.
+- **What changed**: a view of a session's working tree (`git diff --stat`). It reads project files, so it needs its own security analysis first.
+- **New sessions in a git worktree** of the project, so that two agents do not edit the same checkout. It writes to the repository, so it waits for the owner's decision.

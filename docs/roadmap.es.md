@@ -17,3 +17,10 @@ Cada fase sale solo con sus pruebas en verde, una auditoría independiente hecha
 | Plugins | el anfitrión de plugins y el enrutado, luego traducción, acciones de texto, vista previa de rutas, redactar y revisar, después voz, y al final el supervisor | un plugin aislado no llega al socket de tmux, a `~/.ssh` ni a la red |
 | Windows y contenedor | el cliente fino por WSL y como imagen de contenedor con su propia clave y su propio nodo en la VPN | las fases principales funcionan desde Windows y desde el contenedor |
 | Dispositivo dedicado | un cliente completo independiente en un dispositivo pequeño dedicado, con identidad y claves propias y un procedimiento para cuando se pierde | aloja una sesión que el sobremesa ve y al revés; el procedimiento revoca todo |
+
+## Más adelante, aún sin fase
+
+- **Memoria libre y carga de cada equipo**, en las fichas de equipo y en el panel: un verbo más de lectura del agente.
+- **Un tema claro**, con una comprobación de contraste para que cada par de colores de la barra y del panel siga siendo legible.
+- **Qué ha cambiado**: una vista del árbol de trabajo de una sesión (`git diff --stat`). Lee archivos del proyecto, así que antes necesita su propio análisis de seguridad.
+- **Sesiones nuevas en un worktree de git** del proyecto, para que dos agentes no editen la misma copia. Escribe en el repositorio, así que espera a la decisión del propietario.
