@@ -123,7 +123,7 @@ New in this project:
 
 ## Requirements
 
-- Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later).
+- Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later). macOS builds and passes its tests in an on-demand CI run (`.github/workflows/macos.yml`), and `scripts/check-darwin` compiles it for both Macs from any system; it is not yet used on a Mac.
 - **tmux 3.7 or newer** on every machine; the same version everywhere is recommended.
 - **OpenSSH**: the client everywhere, `sshd` on the machines that host sessions, key authentication, host keys declared rather than accepted on first use.
 - A private network in which the machines reach each other's `sshd`: Tailscale, Headscale, WireGuard, any VPN, or a LAN. Daneel does not provide one.

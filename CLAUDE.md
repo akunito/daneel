@@ -8,6 +8,7 @@ The repository is public. Nothing private goes into code, comments, configs, tes
 - `unsafe` lives only in `daneel-sys`, with exact C types; every other crate inherits `[workspace.lints]` (`unsafe_code = "forbid"`).
 - Every crate has a role (common, client, full-only, hub-only, binary, test-only). The role table is in `scripts/check-crate-graph`; a new crate is added there first. Thin builds never link `daneel-sync`, `daneel-host` or `daneel-hub-shell`; `daneel-hub-shell` never links `daneel-core` or `daneel-toml`.
 - `testkit` exists only in lab builds. Releases are built with `-p <one package>` (a workspace build unifies features); `scripts/check-release-guard` and the crate-graph check enforce it.
+- macOS too (DD24): no Linux-only call or path (`/proc`, `prctl`, memfd) without a `cfg(target_os = "macos")` path beside it; values that differ live in `daneel-sys`, each with a test in `crates/daneel-sys/tests/values.rs`. `scripts/check-darwin` compiles for both Macs.
 - The release profile uses `panic = "abort"`, so a panic dumps core: return an error code instead (for example when there is no tty).
 
 ## Never the live tmux server
@@ -33,6 +34,7 @@ nix develop                      # cargo, rustc, clippy, rustfmt, tmux, openssh,
 cargo build --workspace
 cargo test --workspace           # DANEEL_REQUIRE_TMUX=1, _SSHD=1, _SHELLS=1 turn a missing tool into a failure
 scripts/check-crate-graph
+scripts/check-darwin             # clippy for aarch64- and x86_64-apple-darwin (about a minute)
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 nix flake check                  # everything above in the sandbox, plus negative tests of the guards

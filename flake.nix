@@ -21,6 +21,9 @@
         "aarch64-linux"
       ];
       forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      # macOS (DD24): a shell for building and testing there (.github/workflows/macos.yml, on demand); packages and checks stay Linux's.
+      # Not x86_64-darwin: nixpkgs 26.11 dropped it (measured, an evaluation error); scripts/check-darwin compiles for it instead.
+      darwin = [ "aarch64-darwin" ];
       version = (lib.importTOML ./Cargo.toml).workspace.package.version;
 
       tmuxAt =
@@ -159,21 +162,28 @@
 
       homeModules.default = import ./nix/home-manager.nix self;
 
-      devShells = forAll (
-        pkgs:
+      devShells = lib.genAttrs (systems ++ darwin) (
+        system:
         let
+          pkgs = nixpkgs.legacyPackages.${system};
           tools = toolsFor pkgs;
         in
         {
           default = pkgs.mkShell {
+            # nss_wrapper is Linux's; procps's ps would hide the system's own on macOS.
             packages = lib.attrValues (
-              removeAttrs tools [
-                "tmux-next"
-                "nss_wrapper"
-                "toml-test"
-              ]
+              removeAttrs tools (
+                [
+                  "tmux-next"
+                  "nss_wrapper"
+                  "toml-test"
+                ]
+                ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin "procps"
+              )
             );
             DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
+            # The pinned rustc's own library source, for scripts/check-darwin.
+            DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
             DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
             shellHook = ''
               if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then

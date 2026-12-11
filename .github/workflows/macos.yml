@@ -1,0 +1,23 @@
+# macOS (DD24), on demand only: the Actions tab, or `gh workflow run macos`. Never on a push. About 5-10 minutes.
+# Builds and tests on Apple silicon with the pinned toolchain and tmux 3.7b of `nix develop`, and compiles for both Macs (scripts/check-darwin;
+# nixpkgs 26.11 has no x86_64-darwin, so Intel is compile-only). The sshd tests need nss_wrapper, which is Linux's: they are skipped here.
+name: macos
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: build
+        run: nix develop -c cargo build --offline --locked --workspace --all-features
+      - name: test
+        run: nix develop -c env DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SHELLS=1 cargo test --offline --locked --workspace --all-features
+      - name: compile for both Macs
+        run: nix develop -c scripts/check-darwin
