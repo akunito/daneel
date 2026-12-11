@@ -375,10 +375,17 @@ fn change(
 }
 
 #[cfg(feature = "client")]
+/// macOS has no XDG_RUNTIME_DIR: there its per-user `$TMPDIR` (0700 under /var/folders).
 fn runtime() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
+    let dir = |k| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let found = dir("XDG_RUNTIME_DIR");
+    #[cfg(target_os = "macos")]
+    let found = found.or_else(|| dir("TMPDIR"));
+    found
 }
 
 #[cfg(feature = "client")]
@@ -460,7 +467,7 @@ fn detect() -> Output {
         .map(|h| PathBuf::from(h).join(".ssh/config"))
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = daneel_sys::hostname();
     let found = daneel_core::detect::detect(&host, &ssh);
     let toml = found.to_toml();
     let list = |v: Vec<String>| Value::Array(v.into_iter().map(Value::from).collect());

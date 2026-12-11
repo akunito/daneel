@@ -21,7 +21,7 @@ pub fn socket(config: &Config) -> Option<PathBuf> {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let uid = daneel_sys::uid();
     let bases = match dir("TMUX_TMPDIR") {
         Some(d) => [Some(d), None],
         None => [dir("XDG_RUNTIME_DIR"), Some("/tmp".into())],

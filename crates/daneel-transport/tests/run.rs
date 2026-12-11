@@ -112,9 +112,20 @@ fn deadline_kills_what_the_program_started() {
     let _ = std::fs::remove_file(&f);
     let end = Instant::now() + Duration::from_secs(2);
     // Orphaned, it is someone else's to reap: a zombie (state Z) is dead too.
-    while std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
-        .is_ok_and(|s| !s.contains(") Z "))
-    {
+    #[cfg(target_os = "linux")]
+    let alive = || {
+        std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()))
+            .is_ok_and(|s| !s.contains(") Z "))
+    };
+    #[cfg(target_os = "macos")]
+    let alive = || {
+        let o = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .expect("ps");
+        !o.stdout.is_empty() && !o.stdout.starts_with(b"Z")
+    };
+    while alive() {
         assert!(Instant::now() < end, "still running");
         std::thread::sleep(Duration::from_millis(5));
     }

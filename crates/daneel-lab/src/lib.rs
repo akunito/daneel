@@ -7,7 +7,6 @@ mod hosts;
 pub use capture::parse_capture;
 pub use golden::{check_golden, check_goldens, frame_text, golden};
 pub use hosts::{Frozen, Hosts, sshd};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -36,7 +35,7 @@ pub struct LabRoot(PathBuf);
 
 impl LabRoot {
     pub fn new(name: &str) -> Self {
-        let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
+        let uid = daneel_sys::uid();
         let base = match std::fs::metadata("/tmp") {
             Ok(m) if m.is_dir() && !m.permissions().readonly() => PathBuf::from("/tmp"),
             _ => std::env::temp_dir(),

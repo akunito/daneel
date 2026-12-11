@@ -1,9 +1,16 @@
 //! The only `unsafe` crate: `extern "C"` libc declarations with exact C types, all in one file (std itself uses some of these symbols; a mismatched signature warns `suspicious_runtime_symbol_definitions`).
 
-use std::ffi::{CStr, c_char, c_int, c_short, c_uint, c_ulong, c_void};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!("daneel-sys has the values of Linux and macOS only");
+
+#[cfg(target_os = "linux")]
+use std::ffi::CStr;
+use std::ffi::{c_char, c_int, c_short, c_uint, c_ulong, c_void};
 use std::fs::File;
 use std::io::{self, Seek, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::FromRawFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -18,18 +25,33 @@ pub struct PollFd {
     revents: c_short,
 }
 
+// Where Linux and macOS differ, the macOS values are those of the `libc` crate 0.2.185 (vendored in the rust-lib-src of the pinned nixpkgs), not
+// measured on a Mac. Linux values are the same on x86_64 and aarch64.
 const POLLIN: c_short = 1;
 const F_GETFL: c_int = 3;
 const F_SETFL: c_int = 4;
-/// Linux value, the same on x86_64 and aarch64.
+#[cfg(target_os = "linux")]
 const O_NONBLOCK: c_int = 0o4000;
+#[cfg(target_os = "macos")]
+const O_NONBLOCK: c_int = 0x4;
+#[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGKILL: c_int = 9;
 pub const SIGTERM: u8 = 15;
 
+#[cfg(target_os = "linux")]
 const MFD_CLOEXEC: c_uint = 1;
 
-const CLOCK_BOOTTIME: c_int = 7;
+/// Counts the time suspended: Linux's CLOCK_BOOTTIME; macOS's CLOCK_MONOTONIC does too (its man page), unlike CLOCK_UPTIME_RAW.
+#[cfg(target_os = "linux")]
+const CLOCK_SINCE_BOOT: c_int = 7;
+#[cfg(target_os = "macos")]
+const CLOCK_SINCE_BOOT: c_int = 6;
+
+#[cfg(target_os = "linux")]
+type Nfds = c_ulong;
+#[cfg(target_os = "macos")]
+type Nfds = c_uint;
 
 /// `struct timespec` where `time_t` and `long` are 64 bits, as on every system this is built for.
 #[repr(C)]
@@ -39,9 +61,10 @@ struct Timespec {
 }
 
 unsafe extern "C" {
-    fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+    fn poll(fds: *mut PollFd, nfds: Nfds, timeout: c_int) -> c_int;
     fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
     fn clock_gettime(clock: c_int, ts: *mut Timespec) -> c_int;
+    #[cfg(target_os = "linux")]
     fn memfd_create(name: *const c_char, flags: c_uint) -> c_int;
     fn tcgetattr(fd: c_int, state: *mut Termios) -> c_int;
     fn tcsetattr(fd: c_int, when: c_int, state: *const Termios) -> c_int;
@@ -50,10 +73,36 @@ unsafe extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn signal(sig: c_int, handler: usize) -> usize;
     fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
+    #[cfg(target_os = "linux")]
     fn __errno_location() -> *mut c_int;
+    #[cfg(target_os = "macos")]
+    fn __error() -> *mut c_int;
     fn setsid() -> c_int;
     fn kill(pid: c_int, sig: c_int) -> c_int;
+    #[cfg(target_os = "linux")]
     fn prctl(option: c_int, ...) -> c_int;
+    fn getuid() -> c_uint;
+    fn gethostname(name: *mut c_char, len: usize) -> c_int;
+}
+
+#[cfg(target_os = "macos")]
+use __error as __errno_location;
+
+/// The real user of this process.
+pub fn uid() -> u32 {
+    // SAFETY: getuid takes nothing and cannot fail.
+    unsafe { getuid() }
+}
+
+/// This machine's name; empty where it cannot be read.
+pub fn hostname() -> String {
+    let mut buf = [0_u8; 256];
+    // SAFETY: `buf` is valid for its length; the call writes at most that much and keeps no pointer.
+    if unsafe { gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } < 0 {
+        return String::new();
+    }
+    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
 }
 
 impl PollFd {
@@ -74,7 +123,7 @@ impl PollFd {
 
 /// Waits until a descriptor is ready or the time is up. An interrupting signal counts as time up: callers loop on their own deadline.
 pub fn poll_fds(fds: &mut [PollFd], timeout_ms: c_int) -> io::Result<()> {
-    let n = fds.len() as c_ulong;
+    let n = fds.len() as Nfds;
     // SAFETY: `fds` is a valid, exclusively borrowed array of `n` pollfd structures for the whole call.
     let r = unsafe { poll(fds.as_mut_ptr(), n, timeout_ms) };
     if r < 0 {
@@ -103,6 +152,7 @@ pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
 }
 
 /// A file in memory, to be read from its start. As a program's input it cannot block whoever fills it, as a pipe can.
+#[cfg(target_os = "linux")]
 pub fn memory_file(content: &[u8]) -> io::Result<File> {
     const NAME: &CStr = c"daneel";
     // SAFETY: NAME is a string with its NUL; the call keeps no pointer to it.
@@ -112,6 +162,25 @@ pub fn memory_file(content: &[u8]) -> io::Result<File> {
     }
     // SAFETY: the descriptor has just been made, is open, and nothing else has it.
     let mut f = unsafe { File::from_raw_fd(fd) };
+    f.write_all(content)?;
+    f.rewind()?;
+    Ok(f)
+}
+
+/// macOS has no memfd: a file only this user can open in the per-user `$TMPDIR`, gone from the directory before anything is written into it.
+#[cfg(target_os = "macos")]
+pub fn memory_file(content: &[u8]) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("daneel-{}-{n}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
+    std::fs::remove_file(&path)?;
     f.write_all(content)?;
     f.rewind()?;
     Ok(f)
@@ -147,7 +216,10 @@ pub fn set_terminal(fd: BorrowedFd<'_>, state: &Termios) -> io::Result<()> {
 
 /// Columns and rows; a terminal that has only just been made can have none.
 pub fn window_size(fd: BorrowedFd<'_>) -> io::Result<(u16, u16)> {
+    #[cfg(target_os = "linux")]
     const TIOCGWINSZ: c_ulong = 0x5413;
+    #[cfg(target_os = "macos")]
+    const TIOCGWINSZ: c_ulong = 0x4008_7468;
     // `struct winsize`: rows, columns, and the size in pixels.
     let mut size = [0_u16; 4];
     // SAFETY: TIOCGWINSZ writes one struct winsize, four unsigned shorts, which `size` is.
@@ -160,7 +232,10 @@ pub fn window_size(fd: BorrowedFd<'_>) -> io::Result<(u16, u16)> {
 pub const SIGHUP: u8 = 1;
 pub const SIGINT: u8 = 2;
 pub const SIGQUIT: u8 = 3;
+#[cfg(target_os = "linux")]
 pub const SIGCONT: u8 = 18;
+#[cfg(target_os = "macos")]
+pub const SIGCONT: u8 = 19;
 pub const SIGWINCH: u8 = 28;
 
 static SIGNALS: AtomicI32 = AtomicI32::new(-1);
@@ -194,17 +269,22 @@ pub fn catch_signals(signals: &[u8]) -> io::Result<io::PipeReader> {
 pub fn since_boot() -> Duration {
     let mut t = Timespec { sec: 0, nsec: 0 };
     // SAFETY: `t` is a valid, exclusively borrowed timespec. The clock exists since Linux 2.6.39, so the call cannot fail.
-    unsafe { clock_gettime(CLOCK_BOOTTIME, &mut t) };
+    unsafe { clock_gettime(CLOCK_SINCE_BOOT, &mut t) };
     Duration::new(t.sec.unsigned_abs(), t.nsec as u32)
 }
 
 /// Makes the program run in a session of its own: it and what it starts have no terminal to ask questions on, and `kill_group` reaches all of them.
-/// It gets SIGTERM if the thread that starts it ends first, because Ctrl-C no longer reaches it.
+/// On Linux it gets SIGTERM if the thread that starts it ends first, because Ctrl-C no longer reaches it; macOS has no such call, so there the caller's
+/// `kill_group` is all there is.
 pub fn new_session(cmd: &mut Command) {
     let setup = || {
         // SAFETY: neither call takes a pointer, and both are async-signal-safe, as what runs between fork and exec has to be.
         unsafe {
-            if setsid() < 0 || prctl(PR_SET_PDEATHSIG, c_ulong::from(SIGTERM)) < 0 {
+            if setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            #[cfg(target_os = "linux")]
+            if prctl(PR_SET_PDEATHSIG, c_ulong::from(SIGTERM)) < 0 {
                 return Err(io::Error::last_os_error());
             }
         }

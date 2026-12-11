@@ -1,0 +1,95 @@
+//! Each value that differs between Linux and macOS, used on the system the test runs on: a wrong one fails here, not in a user's terminal.
+//! The macOS CI workflow runs these on a Mac.
+
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::AsFd;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// A wrong value can make a call wait for ever (a read that blocks, a signal that stops the program): that fails within two seconds instead.
+fn within<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(f()));
+    rx.recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("{what}: still waiting"))
+}
+
+fn out(cmd: &str, args: &[&str]) -> String {
+    let o = Command::new(cmd).args(args).output().expect(cmd);
+    String::from_utf8(o.stdout)
+        .expect("utf-8")
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn nonblocking_does_not_block() {
+    let (mut from, _to) = std::io::pipe().expect("pipe");
+    daneel_sys::set_nonblocking(from.as_fd()).expect("O_NONBLOCK");
+    let e = within("a read", move || {
+        from.read(&mut [0; 1]).expect_err("nothing to read")
+    });
+    assert_eq!(e.kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn the_user_and_the_machine_are_this_ones() {
+    assert_eq!(daneel_sys::uid().to_string(), out("id", &["-u"]));
+    let name = daneel_sys::hostname();
+    assert!(!name.is_empty());
+    assert_eq!(name, out("uname", &["-n"]));
+}
+
+#[test]
+fn a_memory_file_reads_back_and_is_nowhere() {
+    let before = std::fs::read_dir(std::env::temp_dir()).map_or(0, Iterator::count);
+    let mut f = daneel_sys::memory_file(b"secret").expect("memory file");
+    let mut s = String::new();
+    f.read_to_string(&mut s).expect("read");
+    assert_eq!(s, "secret");
+    assert_eq!(
+        std::fs::read_dir(std::env::temp_dir()).map_or(0, Iterator::count),
+        before
+    );
+}
+
+#[test]
+fn the_clock_since_boot_runs() {
+    let (a, t) = (daneel_sys::since_boot(), Instant::now());
+    std::thread::sleep(Duration::from_millis(20));
+    let d = daneel_sys::since_boot() - a;
+    assert!(
+        d >= Duration::from_millis(20) && d < t.elapsed() + Duration::from_millis(20),
+        "{d:?}"
+    );
+    assert!(a > Duration::from_secs(1), "{a:?}");
+}
+
+/// The only test that catches signals: once in the life of a program.
+#[test]
+fn signals_arrive_by_their_numbers() {
+    let mut pipe =
+        daneel_sys::catch_signals(&[daneel_sys::SIGCONT, daneel_sys::SIGWINCH]).expect("signals");
+    let me = std::process::id().to_string();
+    for (name, n) in [
+        ("CONT", daneel_sys::SIGCONT),
+        ("WINCH", daneel_sys::SIGWINCH),
+    ] {
+        assert!(
+            // the shell's own kill: coreutils need not have one
+            Command::new("sh")
+                .args(["-c", &format!("kill -{name} {me}")])
+                .status()
+                .expect("sh")
+                .success()
+        );
+        let (b, back) = within(name, move || {
+            let mut b = [0; 1];
+            pipe.read_exact(&mut b).expect("the signal's byte");
+            (b[0], pipe)
+        });
+        pipe = back;
+        assert_eq!(b, n, "SIG{name}");
+    }
+    let _ = std::io::stdout().flush();
+}

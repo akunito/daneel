@@ -327,9 +327,7 @@ pub fn private_dir(runtime: &Path, name: &str) -> Result<PathBuf, Error> {
         .create(&dir)
         .map_err(|e| fail(format!("cannot create {}: {e}", dir.display())))?;
     // Whoever can write here can hand ssh or `ls` a connection of their own.
-    let owner = std::fs::metadata("/proc/self")
-        .map_err(|e| fail(format!("cannot read /proc/self: {e}")))?
-        .uid();
+    let owner = daneel_sys::uid();
     for d in [&top, &dir] {
         let m = std::fs::symlink_metadata(d)
             .map_err(|e| fail(format!("cannot read {}: {e}", d.display())))?;
