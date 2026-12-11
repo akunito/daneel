@@ -143,15 +143,16 @@ fn counts(c: Counts) -> String {
     let mut out = ink(paper, theme::STATUS);
     out.push('\u{e0b6}');
     for (i, t) in text.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
-        }
-        // A click on a count is for its own state (the bar's click opens `daneel panel STATE`).
+        // A click on a count is for its own state (the bar's click opens `daneel panel STATE`). Before the blank: tmux 3.7b puts the border between two
+        // ranges one cell to the right of where it is written (measured, also with ASCII only).
         let _ = write!(
             out,
             "#[range=user|daneel-{}]",
             ["asks", "error", "done", "working"][i]
         );
+        if i > 0 {
+            out.push(' ');
+        }
         if n[i] == 0 {
             let mark = if i == 0 { ASKS.0 } else { REST[i - 1].0 };
             let _ = write!(out, "{}{mark}{t}", ink(theme::DIM, paper));
@@ -166,7 +167,7 @@ fn counts(c: Counts) -> String {
     let room = INNER - width(&text);
     let _ = write!(
         out,
-        "#[norange]{}\u{e0b4}{:room$}#[default]",
+        "#[range=user|daneel]{}\u{e0b4}{:room$}#[default]",
         ink(paper, theme::STATUS),
         ""
     );
@@ -337,6 +338,36 @@ mod tests {
             rest = after.split_once(']').expect("closed").1;
         }
         out + rest
+    }
+
+    /// Each count a range of its own, from the blank before it (tmux 3.7b draws a border between ranges one cell late), and the end of the pill the
+    /// bar's own (`daneel`): nothing of it is a place where a click does nothing.
+    #[test]
+    fn each_count_is_a_click_of_its_own() {
+        let c = counts(Counts {
+            idle: 0,
+            working: 3,
+            done: 2,
+            error: 0,
+            blocked: 1,
+        });
+        let at = |r: &str| c.find(&format!("#[range=user|{r}]")).expect(r);
+        let ranges = [
+            "daneel-asks",
+            "daneel-error",
+            "daneel-done",
+            "daneel-working",
+            "daneel",
+        ]
+        .map(at);
+        assert!(ranges.is_sorted(), "{c}");
+        for r in &ranges[1..4] {
+            assert!(
+                c[*r..].split_once(']').expect("closed").1.starts_with(' '),
+                "{c}"
+            );
+        }
+        assert!(!c.contains("norange"), "{c}");
     }
 
     #[test]
