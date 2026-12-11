@@ -1,0 +1,570 @@
+use daneel_core::action::{ACTIONS, find};
+use daneel_core::config::{Config, from_value, load_dir, load_file};
+use daneel_core::error::{Code, Exit, envelope_err, envelope_ok};
+use daneel_core::log::{Level, Logger, Secret};
+use daneel_core::state::{AgentState, Counts};
+use daneel_core::{Error, quote};
+use daneel_json::{Value, parse};
+use daneel_proto::Pane;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+fn cfg(s: &str) -> Result<Config, Error> {
+    from_value(parse(s).expect("test JSON"))
+}
+
+#[test]
+fn config_defaults_and_values() {
+    let c = cfg(r#"{"hosts":{"host-b":{},"host-a":{"ssh":"me@example","agent":"/opt/a b/agent","enabled":false}}}"#).expect("valid");
+    assert_eq!(
+        (c.poll_interval, c.poll_timeout),
+        (Duration::from_secs(2), Duration::from_secs(5))
+    );
+    assert_eq!(
+        (c.ssh_program.as_str(), c.ssh_config.as_deref(), c.log_level),
+        ("ssh", None, Level::Info)
+    );
+    let h: Vec<_> = c
+        .hosts
+        .iter()
+        .map(|h| (h.name.as_str(), h.ssh.as_str(), h.agent.as_str(), h.enabled))
+        .collect();
+    assert_eq!(
+        h,
+        [
+            ("host-a", "me@example", "/opt/a b/agent", false),
+            ("host-b", "host-b", "daneel-agent", true)
+        ]
+    );
+    assert_eq!(c.enabled_hosts().count(), 1);
+}
+
+/// Each mistake is reported at its own place.
+#[test]
+fn config_errors_name_the_key() {
+    for (text, path) in [
+        (r#"{"hots":{}}"#, "hots"),
+        (r#"{"hosts":{"host-a":{"shh":"x"}}}"#, "hosts.host-a.shh"),
+        (r#"{"hosts":[]}"#, "hosts"),
+        (r#"{"hosts":{"host-a":"x"}}"#, "hosts.host-a"),
+        (r#"{"hosts":{"Host":{}}}"#, "hosts.Host"),
+        (r#"{"hosts":{"-a":{}}}"#, "hosts.-a"),
+        (r#"{"hosts":{"":{}}}"#, "hosts.\"\""),
+        (r#"{"hosts.a":{}}"#, "\"hosts.a\""),
+        (
+            r#"{"hosts":{"a23456789012345678901234567890123":{}}}"#,
+            "hosts.a23456789012345678901234567890123",
+        ),
+        (
+            r#"{"hosts":{"host-a":{"ssh":"-oProxyCommand=x"}}}"#,
+            "hosts.host-a.ssh",
+        ),
+        (r#"{"hosts":{"host-a":{"ssh":"a b"}}}"#, "hosts.host-a.ssh"),
+        (r#"{"hosts":{"host-a":{"ssh":""}}}"#, "hosts.host-a.ssh"),
+        (
+            r#"{"hosts":{"host-a":{"deliver":"x"}}}"#,
+            "hosts.host-a.deliver",
+        ),
+        (
+            r#"{"hosts":{"host-a":{"agent":"a\nb"}}}"#,
+            "hosts.host-a.agent",
+        ),
+        (
+            r#"{"hosts":{"host-a":{"enabled":"yes"}}}"#,
+            "hosts.host-a.enabled",
+        ),
+        (r#"{"poll":{"interval_ms":499}}"#, "poll.interval_ms"),
+        (r#"{"poll":{"interval_ms":-1}}"#, "poll.interval_ms"),
+        (r#"{"poll":{"interval_ms":2000.0}}"#, "poll.interval_ms"),
+        (r#"{"poll":{"interval_ms":"2s"}}"#, "poll.interval_ms"),
+        (r#"{"poll":{"timeout_ms":60001}}"#, "poll.timeout_ms"),
+        (r#"{"ssh":{"config":"rel"}}"#, "ssh.config"),
+        (r#"{"ssh":{"program":""}}"#, "ssh.program"),
+        (r#"{"ssh":{"identity":"key"}}"#, "ssh.identity"),
+        (r#"{"ssh":{"identity":"/a%h"}}"#, "ssh.identity"),
+        (r#"{"ssh":{"program":"-x"}}"#, "ssh.program"),
+        ("{\"ssh\":{\"config\":\"/a\\u0000\"}}", "ssh.config"),
+        (
+            r#"{"hosts":{"host-a":{"ssh":"me@-oProxyCommand=x"}}}"#,
+            "hosts.host-a.ssh",
+        ),
+        (r#"{"hots":{},"machine":{"host-b":{}}}"#, "hots"),
+        (r#"{"log":{"level":"trace"}}"#, "log.level"),
+        (r#"{"self":{"name":"A"}}"#, "self.name"),
+        (r#"{"tmux":{"socket":"t"}}"#, "tmux.socket"),
+        (r#"{"tmux":{"push":true}}"#, "tmux.push"),
+        (r#"{"machine":[]}"#, "machine"),
+        (
+            r#"{"machine":{"host-b":{"poll":{"x":1}}}}"#,
+            "machine.host-b.poll.x",
+        ),
+        (
+            r#"{"machine":{"host-b":{"self":{"name":"x"}}}}"#,
+            "machine.host-b.self",
+        ),
+    ] {
+        let e = cfg(text).expect_err(text);
+        assert_eq!(
+            (e.code, e.path.as_deref()),
+            (Code::ConfigInvalid, Some(path)),
+            "{text}"
+        );
+    }
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("dt-core-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("config.d")).expect("mkdir");
+        Dir(d)
+    }
+
+    fn put(&self, name: &str, text: &str) -> &Self {
+        std::fs::write(self.0.join(name), text).expect("write");
+        self
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn config_layers_merge_in_order() {
+    let d = Dir::new("layers");
+    d.put("config.json", r#"{"self":{"name":"host-a"},"poll":{"interval_ms":1000,"timeout_ms":1000},"hosts":{"host-b":{"ssh":"one"}},"machine":{"host-a":{"log":{"level":"debug"}},"host-z":{"log":{"level":"error"}}}}"#)
+        .put("config.d/20.json", r#"{"poll":{"interval_ms":3000}}"#)
+        .put("config.d/10.json", r#"{"poll":{"interval_ms":2500},"hosts":{"host-b":{"agent":"x"}}}"#)
+        .put("config.d/ignored.txt", "not json")
+        .put("local.json", r#"{"poll":{"timeout_ms":1500}}"#);
+    let c = load_dir(&d.0).expect("valid");
+    assert_eq!(
+        (c.poll_interval, c.poll_timeout),
+        (Duration::from_secs(3), Duration::from_millis(1500))
+    );
+    assert_eq!(
+        (c.hosts[1].ssh.as_str(), c.hosts[1].agent.as_str()),
+        ("one", "x")
+    );
+    assert_eq!(
+        c.log_level,
+        Level::Debug,
+        "the machine table of self.name applies, and only that one"
+    );
+}
+
+#[test]
+fn config_files_that_cannot_be_used_are_errors() {
+    let d = Dir::new("bad");
+    assert_eq!(load_dir(&d.0).expect_err("empty").code, Code::ConfigMissing);
+    d.put("config.json", "{\n \"hosts\": ?}");
+    let e = load_dir(&d.0).expect_err("syntax");
+    assert_eq!(e.code, Code::ConfigSyntax);
+    assert_eq!(e.message, "unexpected character at line 2, column 11");
+    let file = e.file.expect("a file");
+    assert!(file.ends_with("config.json:2"), "{file}");
+    d.put("config.json", "[]");
+    assert_eq!(load_dir(&d.0).expect_err("array").code, Code::ConfigInvalid);
+    std::fs::remove_file(d.0.join("config.json")).expect("rm");
+    std::os::unix::fs::symlink("/nonexistent/x", d.0.join("config.json")).expect("symlink");
+    assert_eq!(load_dir(&d.0).expect_err("dangling").code, Code::ConfigRead);
+    assert_eq!(
+        load_file(&d.0.join("none")).expect_err("missing").code,
+        Code::ConfigRead
+    );
+}
+
+/// Setting a key to what it is by default changes nothing.
+#[test]
+fn the_defaults_are_these() {
+    let base = cfg(r#"{"hosts":{"host-a":{}}}"#).expect("valid");
+    let mut n = 0;
+    for (key, default) in daneel_core::config::KEYS {
+        let Some(d) = default.filter(|d| !d.contains(' ') && *d != "found") else {
+            continue;
+        };
+        let value = daneel_toml::parse_value(d).map_or_else(|_| format!("{d:?}"), |_| d.to_owned());
+        let key = key.replace("<name>", "host-a");
+        let text = daneel_toml::set(
+            "[hosts.host-a]\n",
+            &key.split('.').collect::<Vec<_>>(),
+            &daneel_toml::parse_value(&value).expect("a value"),
+        )
+        .expect("set");
+        let d = Dir::new(&format!("default-{n}"));
+        d.put("config.toml", &text);
+        assert_eq!(load_dir(&d.0).expect("valid"), base, "{key} = {value}");
+        n += 1;
+    }
+    assert!(n >= 8, "{n}");
+}
+
+/// A change that was checked against a file that is no longer there is not made.
+#[test]
+fn a_change_does_not_undo_another() {
+    let d = Dir::new("race");
+    let change = daneel_core::config::edit::set(&d.0, "log.level", "debug", false).expect("valid");
+    d.put("local.toml", "[log]\nlevel = \"warn\"\n");
+    assert_eq!(change.write().expect_err("late").code, Code::ConfigWrite);
+    // It keeps others from changing anything for as long as it is there.
+    drop(change);
+    let c = load_dir(&d.0).expect("valid");
+    assert_eq!(c.log_level, Level::Warn);
+    let mut files: Vec<_> = std::fs::read_dir(&d.0)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["config.d", "local.toml"], "nothing left behind");
+    let change = daneel_core::config::edit::set(&d.0, "log.level", "debug", false).expect("valid");
+    change.write().expect("in time");
+    assert_eq!(load_dir(&d.0).expect("valid").log_level, Level::Debug);
+}
+
+#[test]
+fn codes_are_unique() {
+    let mut names: Vec<_> = Code::ALL.iter().map(|c| c.name()).collect();
+    let n = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), n);
+    assert_eq!(
+        [
+            Exit::Ok,
+            Exit::Error,
+            Exit::Usage,
+            Exit::Human,
+            Exit::Partial
+        ]
+        .map(|e| e as u8),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[test]
+fn a_machine_is_a_local_host_to_itself() {
+    let hosts = |text| {
+        let c = cfg(text).expect("valid");
+        c.enabled_hosts()
+            .map(|h| format!("{} {}", h.name, h.local))
+            .collect::<Vec<_>>()
+    };
+    let both = ["host-a true", "host-b false"];
+    assert_eq!(
+        hosts(r#"{"self":{"name":"host-a"},"hosts":{"host-a":{"ssh":"x"},"host-b":{}}}"#),
+        both
+    );
+    assert_eq!(
+        hosts(r#"{"self":{"name":"host-a"},"hosts":{"host-b":{}}}"#),
+        both,
+        "also when it is not listed"
+    );
+    // One file for all: only to itself it is not a host.
+    assert_eq!(
+        hosts(
+            r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}},"machine":{"host-a":{"hosts":{"host-a":{"enabled":false}}}}}"#
+        ),
+        ["host-b false"]
+    );
+    // What a machine table says is judged as that machine will read it.
+    let shared = r#"{"hosts":{"host-a":{}},"machine":{"host-a":{"tmux":{"push":true}}}}"#;
+    assert!(!cfg(shared).expect("valid").tmux_push);
+    assert_eq!(hosts(r#"{"hosts":{"host-a":{}}}"#), ["host-a false"]);
+}
+
+#[test]
+fn envelopes() {
+    assert_eq!(
+        envelope_ok(Value::Int(7)).to_string(),
+        r#"{"v":1,"ok":true,"data":7}"#
+    );
+    let e = Error::new(Code::TmuxDown, "down")
+        .at("a.b")
+        .human("start it");
+    assert_eq!(
+        envelope_err(&e).to_string(),
+        r#"{"v":1,"ok":false,"error":{"code":"tmux_down","message":"down","path":"a.b","human":"start it"}}"#
+    );
+}
+
+#[test]
+fn actions_are_sorted_for_the_search() {
+    assert!(ACTIONS.windows(2).all(|w| w[0].id < w[1].id));
+    assert!(
+        ACTIONS
+            .iter()
+            .all(|a| find(a.id).is_some_and(|f| f.id == a.id))
+    );
+    assert!(find("no.such").is_none());
+}
+
+fn pane(id: u32, state: &str) -> Pane {
+    Pane {
+        session: "s".into(),
+        window_index: 0,
+        window_id: 0,
+        pane_id: id,
+        window_name: String::new(),
+        command: String::new(),
+        state: state.into(),
+        claude_session: String::new(),
+        opencode_session: String::new(),
+        window_active: true,
+        pane_active: true,
+        attached: 0,
+        activity: 0,
+        path: String::new(),
+        title: String::new(),
+    }
+}
+
+#[test]
+fn states_count_each_pane_once() {
+    let panes = [
+        pane(1, "ask"),
+        pane(2, "busy"),
+        pane(1, "ask"),
+        pane(3, ""),
+        pane(4, "blocked:auth"),
+        pane(5, "nonsense"),
+        pane(6, "done"),
+        pane(7, "wait"),
+        pane(8, "error"),
+    ];
+    let want = Counts {
+        idle: 1,
+        working: 1,
+        done: 1,
+        error: 1,
+        blocked: 2,
+    };
+    assert_eq!(Counts::of(&panes), want);
+    let worst = panes
+        .iter()
+        .filter_map(|p| AgentState::from_wire(&p.state))
+        .max()
+        .expect("some");
+    assert_eq!((worst.name(), worst.block()), ("blocked", Some("auth")));
+}
+
+#[test]
+fn secrets_never_reach_the_log() {
+    let secret = Secret::new("hunter2".to_owned());
+    let mut out = Vec::new();
+    let mut l = Logger::new(&mut out, Level::Info, "test");
+    l.event(Level::Debug, "below.level", &[]);
+    l.event(
+        Level::Info,
+        "tmux.exec",
+        &[
+            ("text", (&secret).into()),
+            ("shown", Value::from(format!("{secret} {secret:?}"))),
+            ("n", Value::Int(3)),
+        ],
+    );
+    let text = String::from_utf8(out).expect("utf-8");
+    assert!(
+        !text.contains("hunter2") && text.contains("«redacted»"),
+        "{text}"
+    );
+    assert_eq!(
+        text.lines().count(),
+        1,
+        "one line per event, none below the level: {text}"
+    );
+    let v = parse(text.trim_end()).expect("a log line is JSON");
+    assert_eq!(v.get("ev").and_then(Value::as_str), Some("tmux.exec"));
+    assert_eq!(
+        v.get("k").and_then(|k| k.get("n")).and_then(Value::as_i64),
+        Some(3)
+    );
+    assert_eq!(secret.expose(), "hunter2");
+}
+
+/// Every shell that may be a remote login shell reads a quoted word back unchanged.
+#[test]
+fn quoting_survives_every_shell() {
+    let mut words: Vec<String> = [
+        "",
+        "a",
+        "a b",
+        "'",
+        "''",
+        "\\",
+        "\\'",
+        "a\\",
+        "'\\''",
+        "$HOME",
+        "`id`",
+        "$(id)",
+        "~",
+        "~root",
+        "=ls",
+        "!!",
+        "#x",
+        "*",
+        "{a,b}",
+        "-n",
+        "%1",
+        "^a",
+        "é😀",
+        "a\nb",
+        "\n",
+        "\t",
+        "\u{1b}",
+        "\u{1f}",
+        "a;b&c|d<e>f",
+        "\"",
+        "[a]",
+        "(x)",
+        "%self",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let alphabet: Vec<char> = "'\\\"$`!~=#*?{}[]()<>|&;%^ \n\tab0é-".chars().collect();
+    for _ in 0..200 {
+        let mut w = String::new();
+        for _ in 0..(x >> 60) {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            w.push(
+                alphabet[(x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % alphabet.len()],
+            );
+        }
+        x = x.rotate_left(5).wrapping_add(0x1234_5678_9ABC_DEF1);
+        words.push(w);
+    }
+    let want: String = words.iter().map(|w| format!("<{w}>")).collect();
+    let script = quote::join(
+        ["printf", "<%s>"]
+            .into_iter()
+            .chain(words.iter().map(String::as_str)),
+    );
+    let mut tested = 0;
+    for shell in ["sh", "dash", "bash", "zsh", "fish"] {
+        let mut c = Command::new(shell);
+        // No rc files: they are the machine's, not the shell's. The command takes the place ssh gives it.
+        match shell {
+            "zsh" => c.arg("-f"),
+            "fish" => c.arg("--no-config"),
+            _ => &mut c,
+        };
+        let Ok(o) = c.args(["-c", &script]).output() else {
+            assert!(
+                std::env::var_os("DANEEL_REQUIRE_SHELLS").is_none(),
+                "{shell} is missing"
+            );
+            continue;
+        };
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            want,
+            "{shell}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        tested += 1;
+    }
+    assert!(tested >= 1);
+}
+
+#[test]
+fn the_documented_example_is_valid() {
+    let doc = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/configuration.md"
+    ))
+    .expect("read");
+    let example = |lang: &str| {
+        doc.split(&format!("```{lang}\n"))
+            .nth(1)
+            .and_then(|s| s.split("```").next())
+            .expect("an example")
+            .to_owned()
+    };
+    let c = cfg(&example("json")).expect("valid");
+    let d = Dir::new("example");
+    d.put("config.toml", &example("toml"));
+    assert_eq!(load_dir(&d.0).expect("valid"), c, "the same in TOML");
+    assert_eq!(c.poll_interval, Duration::from_secs(5));
+    assert_eq!(
+        c.enabled_hosts()
+            .map(|h| h.name.as_str())
+            .collect::<Vec<_>>(),
+        ["host-a", "host-b"]
+    );
+}
+
+fn with_panel(panel: &str) -> Result<daneel_core::config::Config, daneel_core::Error> {
+    let tree = format!(r#"{{"hosts":{{"host-a":{{}}}},"panel":{panel}}}"#);
+    daneel_core::config::from_value(daneel_json::parse(&tree).expect("JSON"))
+}
+
+#[test]
+fn the_keys_of_the_panel() {
+    use daneel_core::keymap::{Do, Keymap, PRESETS, names};
+    for p in PRESETS {
+        let k = Keymap::preset(p).expect("there is one");
+        assert!(k.all().all(|(_, keys)| !keys.is_empty()), "{p}");
+        for (name, keys) in k.all() {
+            let a = find(&format!("panel.{name}")).expect("registered");
+            assert!(a.panel);
+            assert!(
+                keys.iter().all(|key| k.find(key) == k.find(&keys[0])),
+                "{p} {name}"
+            );
+        }
+    }
+    let registered = ACTIONS.iter().filter(|a| a.panel).count();
+    assert_eq!(registered, names().count());
+    let c = with_panel("{}").expect("valid").keys;
+    assert_eq!((c.find("Down"), c.find("j")), (Some(Do::Down), None));
+    // One that is free again is for somebody else to have.
+    let c = with_panel(r#"{"preset":"vim","keys":{"down":["n","Down"],"close":"j","help":[]}}"#)
+        .expect("valid")
+        .keys;
+    assert_eq!(
+        (c.find("n"), c.find("j"), c.find("?")),
+        (Some(Do::Down), Some(Do::Close), None)
+    );
+    // What the preset has gives way.
+    let c = with_panel(r#"{"keys":{"up":"Down"}}"#).expect("valid").keys;
+    assert_eq!((c.find("Down"), c.find("Up")), (Some(Do::Up), None));
+    for (panel, path, why) in [
+        (r#"{"preset":"emacs"}"#, "panel.preset", "default, vim"),
+        (
+            r#"{"keys":{"nothing":"x"}}"#,
+            "panel.keys.nothing",
+            "unknown key",
+        ),
+        (
+            r#"{"keys":{"up":"x","down":["y","x"]}}"#,
+            "panel.keys.down",
+            "also the key of panel.keys.up",
+        ),
+        (
+            r#"{"keys":{"up":["x","x"]}}"#,
+            "panel.keys.up",
+            "there twice",
+        ),
+        (r#"{"keys":{"up":1}}"#, "panel.keys.up", "a key or a list"),
+        (r#"{"keys":{"up":"C-c"}}"#, "panel.keys.up", "always closes"),
+        (r#"{"keys":{"up":"C-i"}}"#, "panel.keys.up", "Tab"),
+        (r#"{"keys":{"up":"xy"}}"#, "panel.keys.up", "not a key"),
+        (r#"{"keys":{"up":""}}"#, "panel.keys.up", "not a key"),
+        (r#"{"keys":{"up":"C-"}}"#, "panel.keys.up", "not a key"),
+        (r#"{"keys":{"up":"C-A"}}"#, "panel.keys.up", "not a key"),
+        (r#"{"keys":{"up":" "}}"#, "panel.keys.up", "not a key"),
+        (r#"{"keys":{"up":"\n"}}"#, "panel.keys.up", "not a key"),
+    ] {
+        let e = with_panel(panel).expect_err(panel);
+        assert_eq!(e.path.as_deref(), Some(path), "{panel}");
+        assert!(e.message.contains(why), "{panel}: {e}");
+    }
+}

@@ -1,0 +1,79 @@
+[package]
+name = "daneel-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "daneel"
+path = "src/main.rs"
+
+[[bin]]
+name = "daneel-client"
+path = "src/bin/daneel-client.rs"
+required-features = ["client"]
+
+[[bin]]
+name = "daneel-agentd"
+path = "src/bin/daneel-agentd.rs"
+required-features = ["host"]
+
+[dependencies]
+daneel-core = { path = "../daneel-core" }
+daneel-json = { path = "../daneel-json" }
+daneel-client = { path = "../daneel-client", optional = true }
+daneel-router = { path = "../daneel-router", optional = true }
+daneel-tui = { path = "../daneel-tui", optional = true }
+daneel-plugins = { path = "../daneel-plugins", optional = true }
+daneel-voice = { path = "../daneel-voice", optional = true }
+daneel-host = { path = "../daneel-host", optional = true }
+daneel-sync = { path = "../daneel-sync", optional = true }
+
+[dev-dependencies]
+daneel-lab = { path = "../daneel-lab" }
+
+# Here and not in daneel-lab: only a package's own tests get the path of its binaries.
+[[test]]
+name = "client"
+path = "../../tests/client.rs"
+required-features = ["client"]
+
+[[test]]
+name = "bar"
+path = "../../tests/bar.rs"
+required-features = ["client"]
+
+[[test]]
+name = "config"
+path = "../../tests/config.rs"
+
+[[test]]
+name = "panel"
+path = "../../tests/panel.rs"
+required-features = ["client"]
+
+[[test]]
+name = "open"
+path = "../../tests/open.rs"
+required-features = ["client"]
+
+[[test]]
+name = "service"
+path = "../../tests/service.rs"
+required-features = ["client"]
+
+# thin = --no-default-features --features client; full = --features host.
+# Host-only crates may only be reached through `host`; scripts/check-crate-graph enforces it on the resolved build.
+[features]
+default = ["client"]
+client = ["dep:daneel-client", "dep:daneel-router", "dep:daneel-tui"]
+plugins = ["client", "dep:daneel-plugins"]
+voice = ["client", "dep:daneel-voice"]
+host = ["client", "dep:daneel-host", "dep:daneel-sync"]
+# Lab builds only (separate Nix output, never installed). Release guard: scripts/check-release-guard.
+testkit = []
+
+[lints]
+workspace = true

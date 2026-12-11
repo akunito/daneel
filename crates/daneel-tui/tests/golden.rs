@@ -1,0 +1,118 @@
+#[path = "../../../tests/support/scenes.rs"]
+mod scenes;
+
+use daneel_client::panel::from_wire;
+use daneel_core::keymap::Keymap;
+use daneel_lab::{check_golden, check_goldens, frame_text};
+use daneel_term::Key;
+use daneel_tui::{Own, Panel};
+use scenes::{BARS, SCENES};
+
+fn key(name: &str) -> Key {
+    match name {
+        "Down" => Key::Down,
+        "End" => Key::End,
+        "Tab" => Key::Tab,
+        "Enter" => Key::Enter,
+        n => Key::Char(n.chars().next().expect("a character")),
+    }
+}
+
+#[test]
+fn every_scene_is_drawn_as_it_should() {
+    for s in SCENES {
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            from_wire(&daneel_json::parse(s.answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        // The program draws after each key.
+        p.render(s.w, s.h);
+        for k in s.keys {
+            p.key(key(k));
+            p.render(s.w, s.h);
+        }
+        let f = p.render(s.w, s.h);
+        check_golden(s.name, &frame_text((0..f.height()).map(|y| f.row(y))));
+    }
+    let names: Vec<&str> = SCENES
+        .iter()
+        .map(|s| s.name)
+        .chain(BARS.iter().copied())
+        .collect();
+    check_goldens(&names);
+}
+
+/// What a golden file cannot say, as it depends on when it is.
+#[test]
+fn ages_and_the_oldest_first() {
+    let pane = |id: u32, state: &str, activity: i64| {
+        format!(
+            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"claude","state":{state},"path":"/h/alice/src","title":"t{id}","activity":{activity}}}"#
+        )
+    };
+    let now = 1_000_000;
+    let panes = [
+        pane(1, "\"done\"", now - 30),
+        pane(2, "\"blocked\",\"block\":\"auth\"", now - 61),
+        pane(3, "\"blocked\",\"block\":\"question\"", now - 7300),
+        pane(4, "\"error\"", now - 3 * 86_400),
+        pane(5, "null", now + 5),
+        pane(6, "\"blocked\"", 0),
+    ];
+    let host = |name: &str, panes: &str| {
+        format!(
+            r#"{{"host":"{name}","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{panes}]}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"hosts":[{},{}]}}"#,
+        host("host-a", &panes.join(",")),
+        host("host-b", &pane(7, "null", now - 60))
+    );
+    let own = Own {
+        name: Some("host-a".to_owned()),
+        home: Some("/h/alice".to_owned()),
+    };
+    let mut p = Panel::new(Keymap::preset("default").expect("there is one"), own);
+    let answer = from_wire(&daneel_json::parse(&text).expect("JSON")).expect("an answer");
+    p.news(answer, now);
+    let f = p.render(110, 21);
+    let rows: Vec<String> = (0..f.height())
+        .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+        .collect();
+    let waiting: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r.contains(" · t"))
+        .map(|r| {
+            let words: Vec<&str> = r.split_whitespace().collect();
+            let w = words
+                .iter()
+                .position(|w| w.starts_with('w'))
+                .expect("a name");
+            (words[w], words[words.len() - 1])
+        })
+        .collect();
+    assert_eq!(
+        waiting,
+        [
+            ("w3", "2h"),
+            ("w2", "1m"),
+            ("w6", "t6"),
+            ("w4", "3d"),
+            ("w1", "now")
+        ],
+        "{rows:#?}"
+    );
+    let has = |t: &str| assert!(rows.iter().any(|r| r.contains(t)), "{t}: {rows:#?}");
+    has("host-a · ~/src · claude · last output 2h ago");
+    has("asks a question · t3");
+    has("5 w5      ~/src ");
+    has("7 w7      /h/alice/src ");
+}

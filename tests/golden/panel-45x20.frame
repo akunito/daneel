@@ -1,0 +1,62 @@
+ daneel  6 need you · 5 hosts · 3 online     |
+ /  filter by host, project or state         |
+─────────────────────────────────────────────|
+ NEED YOU · oldest first                     |
+◆ ! host-a web:0 review the change       now |
+       host-a · /srv/example/web · agent · l…|
+  ! host-b 0 agent                           |
+  ✕ host-a �[2J:4 ��31mevil              now |
+  ✕ host-e 0 agent                           |
+  ✓ host-a web:12 build                  now |
+  ✓ host-e 0 agent                       now |
+                                             |
+ host-a ● here                !1 ✕1 ✓1 ⧗1 ·3 |
+  ⧗ main:1 editor                        now |
+    a session with quite a long name:3…      |
+    main:0 shell                         now |
+    宽宽宽宽宽宽宽:2 WIDE 宽字 e ���     now |
+ host-b ◐ stale, seen 5m ago · the host did …|
+  ⧗ 1 vim                                now |
+ ⏎ open   x mark seen   s state   ? help     |
+
+abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaa|
+dedfggggggggggggggggggggggggggggggggffffffffd|
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+diiiiiiiijjjjjjjjjjjjjjjddddddddddddddddddddd|
+klmlnnnnnnlnnnnnnnnnnnnnnnnnnnnnnnllllllloool|
+dddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj|
+ddmdjjjjjjdjjjjjjjddddddddddddddddddddddddddd|
+ddpdqqqqqqdqqqqqqqqqqqqqqqqddddddddddddddjjjd|
+ddpdqqqqqqdqqqqqqqddddddddddddddddddddddddddd|
+ddrdqqqqqqdqqqqqqqqqqqqddddddddddddddddddjjjd|
+ddrdqqqqqqdqqqqqqqdddddddddddddddddddddddjjjd|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+dqqqqqqdrdjjjjddddddddddddddddmddppdrrdssdjjd|
+ddsddddddddddddddddddddddddddddddddddddddjjjd|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddjjjd|
+dddddddddddddddddddddddddddddddddddddddddjjjd|
+dqqqqqqdsdssssssssssssssssssjjjjjjjjjjjjjjjjj|
+ddsdjjjjjddddddddddddddddddddddddddddddddjjjd|
+ftfggggffftfgggggggggffftfgggggffftfggggfffff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#2f3644 bg=#171b23
+i: fg=#c49bff bg=#171b23
+j: fg=#949dad bg=#171b23
+k: fg=#c49bff bg=#2a3242
+l: fg=#c9d1dc bg=#2a3242
+m: fg=#14181f bg=#ff9e64 bold
+n: fg=#c9d1dc bg=#2a3242 bold
+o: fg=#949dad bg=#2a3242
+p: fg=#f07178 bg=#171b23
+q: fg=#c9d1dc bg=#171b23 bold
+r: fg=#8fd18b bg=#171b23
+s: fg=#e6c07b bg=#171b23
+t: fg=#c9d1dc bg=#1b2029 bold

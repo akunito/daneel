@@ -1,0 +1,531 @@
+//! The agent script against a real tmux server, read back through the Rust parser.
+
+use daneel_lab::{Server, tmux_present};
+use daneel_proto::{Reply, WireError, parse};
+use std::process::{Command, Output};
+
+const AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agent/daneel-agent");
+
+const NONCE: &str = "0a1b2c3d";
+
+fn read(b: &[u8]) -> Result<Reply, WireError> {
+    parse(b, NONCE)
+}
+
+/// Every shell here that may be a host's /bin/sh.
+fn shells() -> Vec<&'static str> {
+    ["sh", "dash"]
+        .into_iter()
+        .filter(|s| {
+            Command::new(s)
+                .args(["-c", ":"])
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+        .collect()
+}
+
+fn run(shell: &str, sock: &str, verb: &[&str], locale: &str) -> Output {
+    Command::new(shell)
+        .arg(AGENT)
+        .args(verb)
+        .args(verb.first().map(|_| NONCE))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("LC_ALL", locale)
+        .env("DANEEL_TMUX_SOCKET", sock)
+        .output()
+        .expect("spawn agent")
+}
+
+/// A server whose panes run something inert: a shell's prompt rewrites the pane title whenever it gets to run.
+fn start(name: &str) -> Server {
+    let s = Server::start(name);
+    s.ok(&["set-option", "-g", "default-command", "exec sleep 1000"]);
+    s.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+    s
+}
+
+/// Waits for every pane to run its command: until the exec, pane_current_command names the tmux fork and then the shell.
+#[track_caller]
+fn settle(s: &Server) {
+    s.wait(
+        &["list-panes", "-a", "-F", "#{pane_current_command}"],
+        |o| o.lines().all(|c| c == "sleep"),
+    );
+}
+
+#[track_caller]
+fn snapshot(sock: &str) -> Reply {
+    let mut replies = Vec::new();
+    for shell in shells() {
+        for locale in ["C", "C.UTF-8"] {
+            let o = run(shell, sock, &["snapshot"], locale);
+            assert!(
+                o.status.success() && o.stderr.is_empty(),
+                "{shell} {locale}: {o:?}"
+            );
+            replies
+                .push(read(&o.stdout).unwrap_or_else(|e| panic!("{shell} {locale}: {e}: {o:?}")));
+        }
+    }
+    replies.dedup();
+    assert_eq!(replies.len(), 1, "shells or locales disagree: {replies:#?}");
+    replies.pop().expect("one")
+}
+
+/// Field by field, what the parser read is what tmux says about that pane when asked for one thing at a time.
+#[test]
+fn snapshot_matches_tmux() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("parity");
+    s.ok(&["rename-window", "-t", "lab:0", "naïve | name"]);
+    s.ok(&["new-window", "-t", "lab:", "-n", "two"]);
+    s.ok(&["split-window", "-t", "lab:1"]);
+    s.ok(&["set-option", "-p", "-t", "lab:1.0", "@claude", "ask"]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:1.0",
+        "@claude_session",
+        "0a1b-2c",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:1.1",
+        "@opencode_session",
+        "ses_9",
+    ]);
+    s.ok(&["select-pane", "-t", "lab:1.1", "-T", "títle"]);
+    settle(&s);
+    let r = snapshot(s.sock());
+    assert_eq!(r.rejected, 0);
+    let server = r.server.as_ref().expect("server");
+    for (format, got) in [
+        ("#{pid}", server.pid.to_string()),
+        ("#{start_time}", server.start_time.to_string()),
+        ("#{version}", server.version.clone()),
+    ] {
+        assert_eq!(s.ok(&["display-message", "-p", format]), got, "{format}");
+    }
+    assert_eq!(r.panes.len(), 3);
+    for p in &r.panes {
+        let bit = |b: bool| if b { "1" } else { "0" }.to_owned();
+        for (format, got) in [
+            ("#{session_name}", p.session.clone()),
+            ("#{window_index}", p.window_index.to_string()),
+            ("#{window_id}", format!("@{}", p.window_id)),
+            ("#{window_name}", p.window_name.clone()),
+            ("#{pane_current_command}", p.command.clone()),
+            ("#{@claude}", p.state.clone()),
+            ("#{@claude_session}", p.claude_session.clone()),
+            ("#{@opencode_session}", p.opencode_session.clone()),
+            ("#{window_active}", bit(p.window_active)),
+            ("#{pane_active}", bit(p.pane_active)),
+            ("#{session_attached}", p.attached.to_string()),
+            ("#{window_activity}", p.activity.to_string()),
+            ("#{pane_current_path}", p.path.clone()),
+            ("#{pane_title}", p.title.clone()),
+        ] {
+            let pane = format!("%{}", p.pane_id);
+            assert_eq!(
+                s.ok(&["-u", "display-message", "-p", "-t", &pane, format]),
+                got,
+                "{pane} {format}"
+            );
+        }
+    }
+    // The comparison above would also hold if every value were empty.
+    assert!(
+        r.panes
+            .iter()
+            .any(|p| p.state == "ask" && p.claude_session == "0a1b-2c")
+    );
+    assert!(
+        r.panes
+            .iter()
+            .any(|p| p.opencode_session == "ses_9" && p.title == "títle")
+    );
+    assert!(r.panes.iter().any(|p| p.window_name == "naïve | name"));
+}
+
+#[test]
+fn views_bootstrap_and_mirrors_are_left_out() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("excl");
+    s.ok(&["new-session", "-d", "-t", "lab", "-s", "_dnl_client-1"]);
+    s.ok(&["new-session", "-d", "-s", "__bootstrap"]);
+    // Names that only look like those stay.
+    for name in ["daneel-1", "my_dnl_x", "x__bootstrap"] {
+        s.ok(&["new-session", "-d", "-s", name]);
+    }
+    s.ok(&["new-window", "-t", "lab:", "-n", "mirror"]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:mirror",
+        "@daneel_host",
+        "host-b",
+    ]);
+    settle(&s);
+    let mut got: Vec<_> = snapshot(s.sock())
+        .panes
+        .into_iter()
+        .map(|p| format!("{}/{}", p.session, p.window_index))
+        .collect();
+    got.sort();
+    assert_eq!(got, ["daneel-1/0", "lab/0", "my_dnl_x/0", "x__bootstrap/0"]);
+}
+
+/// D10 at the source: no value a pane can set adds a record, changes another field or reaches the output raw.
+#[test]
+fn hostile_values_cannot_forge_records() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("hostile");
+    let forged = "x\nP\u{1f}evil\u{1f}0\u{1f}@0\u{1f}%0\u{1f}w\u{1f}c\u{1f}ask\u{1f}\u{1f}\u{1f}1\u{1f}1\u{1f}0\u{1f}0\u{1f}/\u{1f}t\nEND\n";
+    for opt in ["@claude", "@claude_session", "@opencode_session"] {
+        s.ok(&["set-option", "-p", "-t", "lab:0", opt, forged]);
+    }
+    s.ok(&[
+        "rename-window",
+        "-t",
+        "lab:0",
+        "#(touch x);$(y)`z` %0 #{pid}",
+    ]);
+    let dir = s.root().join("d\u{1f}e\nP\u{1f}f");
+    std::fs::create_dir(&dir).expect("mkdir");
+    s.ok(&[
+        "new-window",
+        "-t",
+        "lab:",
+        "-c",
+        dir.to_str().expect("utf-8"),
+    ]);
+    settle(&s);
+    let r = snapshot(s.sock());
+    assert_eq!((r.panes.len(), r.rejected), (2, 0), "{r:#?}");
+    assert!(
+        r.panes
+            .iter()
+            .all(|p| p.session == "lab" && p.state.is_empty() && p.claude_session.is_empty())
+    );
+    assert!(r.panes[1].path.ends_with("/d_e_P_f"), "{}", r.panes[1].path);
+    assert_eq!(
+        r.panes[0].window_name,
+        s.ok(&["display-message", "-p", "-t", "lab:0", "#{window_name}"])
+    );
+    let raw = run("sh", s.sock(), &["snapshot"], "C.UTF-8").stdout;
+    assert_eq!(
+        raw.iter().filter(|b| **b == b'\n').count(),
+        4,
+        "header, two panes, END"
+    );
+}
+
+#[test]
+fn no_server_is_down_and_is_never_started() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("down");
+    let gone = s.root().join("none");
+    let gone = gone.to_str().expect("utf-8");
+    // A socket file whose server is dead, as a crash leaves it.
+    let dead = s.root().join("dead");
+    drop(std::os::unix::net::UnixListener::bind(&dead).expect("bind"));
+    for shell in shells() {
+        for sock in [gone, dead.to_str().expect("utf-8")] {
+            for verb in ["hello", "snapshot"] {
+                let o = run(shell, sock, &[verb], "C");
+                assert!(o.status.success(), "{o:?}");
+                let r = read(&o.stdout).expect("parses");
+                assert!(r.server.is_none() && r.panes.is_empty(), "{r:?}");
+            }
+        }
+    }
+    assert!(
+        !std::path::Path::new(gone).exists(),
+        "the agent started a server"
+    );
+    // The same call does see a live server.
+    let r = read(&run("sh", s.sock(), &["hello"], "C").stdout).expect("parses");
+    assert!(r.server.is_some() && r.agent.can("snapshot"));
+}
+
+/// Against a frozen server the agent gives up by itself and leaves no process behind.
+#[test]
+fn frozen_server_is_given_up_on() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("giveup");
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let kill = |sig: &str| {
+        let st = Command::new("kill").args([sig, &pid]).status();
+        assert!(st.expect("spawn kill").success());
+    };
+    let out = s.root().join("out");
+    kill("-STOP");
+    let t = std::time::Instant::now();
+    // To a file: the frozen server holds the output open (tests/tmux_facts.rs).
+    let st = Command::new("timeout")
+        .args(["-s", "KILL", "10", "sh", AGENT, "snapshot", NONCE])
+        .env("DANEEL_TMUX_SOCKET", s.sock())
+        .env("DANEEL_TMUX_TIMEOUT", "0.3")
+        .env_remove("TMUX")
+        .stdout(std::fs::File::create(&out).expect("create"))
+        .stderr(std::process::Stdio::null())
+        .status();
+    let took = t.elapsed();
+    kill("-CONT");
+    assert_eq!(st.expect("spawn agent").code(), Some(1));
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+    let got = std::fs::read(&out).expect("read");
+    assert_eq!(read(&got), Err(WireError::Agent("tmux_timeout".into())));
+}
+
+#[test]
+fn unknown_verbs_and_missing_tmux_are_errors() {
+    for verb in [&[][..], &["bogus"], &["snapshot;id"], &["-h"]] {
+        let o = run("sh", "/nonexistent", verb, "C");
+        assert_eq!(o.status.code(), Some(2));
+        assert_eq!(
+            read(&o.stdout),
+            Err(WireError::Agent("unknown_verb".into()))
+        );
+    }
+    let o = Command::new("/bin/sh")
+        .args([AGENT, "hello", NONCE])
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .output()
+        .expect("spawn agent");
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(read(&o.stdout), Err(WireError::Agent("no_tmux".into())));
+}
+
+/// What a restricted key can run: these verbs, whatever else is asked for.
+#[test]
+fn forced_command_allows_only_the_verbs() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("forced");
+    let canary = s.root().join("pwned");
+    let touch = format!("touch {}", canary.display());
+    let forced = |shell: &str, original: &str| {
+        let o = Command::new(shell)
+            .args([AGENT, "forced"])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("SSH_ORIGINAL_COMMAND", original)
+            .output()
+            .expect("spawn agent");
+        read(&o.stdout).map(|r| r.panes.len())
+    };
+    for shell in shells() {
+        assert_eq!(
+            forced(shell, &format!("daneel-agent snapshot {NONCE}")),
+            Ok(1)
+        );
+        assert_eq!(
+            forced(shell, &format!("'/opt/a b/agent' hello {NONCE}")),
+            Ok(0)
+        );
+        let refused = |e: &str| Err(WireError::Agent(e.into()));
+        for bad in [
+            "",
+            "sh",
+            "sh -c id",
+            &touch,
+            &format!("{touch}; x"),
+            "daneel-agent forced x",
+            "* *",
+        ] {
+            assert_eq!(
+                forced(shell, bad),
+                refused("unknown_verb"),
+                "{shell}: {bad:?}"
+            );
+        }
+        for bad in [";kill-server", "#{pid}", "$(id)", "x;", "../x", "A"] {
+            assert_eq!(
+                forced(shell, &format!("a snapshot {bad}")),
+                refused("bad_nonce"),
+                "{shell}: {bad:?}"
+            );
+        }
+    }
+    assert!(!canary.exists());
+    assert_eq!(s.ok(&["display-message", "-p", "ok"]), "ok");
+}
+
+/// Streamed, a script that stops arriving half way does nothing, and one that arrives is not read by what it runs.
+#[test]
+fn half_a_script_does_nothing() {
+    let Some(s) = tmux_present().then(|| Server::start("half")) else {
+        return;
+    };
+    let text = std::fs::read_to_string(AGENT).expect("read");
+    let file = s.root().join("script");
+    let run = |shell: &str, text: &str| {
+        std::fs::write(&file, text).expect("write");
+        let o = Command::new(shell)
+            .args(["-s", "--", "snapshot", NONCE])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .stdin(std::fs::File::open(&file).expect("open"))
+            .output()
+            .expect("spawn agent");
+        o.stdout
+    };
+    let body = text.rfind("main \"$@\"").expect("the call");
+    for shell in shells() {
+        assert_eq!(read(&run(shell, &text)).expect("an answer").panes.len(), 1);
+        for end in (0..=body).rev().step_by(text.len() / 60 + 1) {
+            assert_eq!(run(shell, &text[..end]), b"", "{shell}, {end} bytes");
+        }
+    }
+}
+
+/// A verb that the agent learns some day is not one for the keys that are out there.
+#[test]
+fn forced_command_has_its_own_list() {
+    let dir = std::env::temp_dir().join(format!("dt-verb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let copy = dir.join("agent");
+    let text = std::fs::read_to_string(AGENT).expect("read");
+    let last = "hello) ask ;;";
+    assert_eq!(text.matches(last).count(), 1);
+    std::fs::write(
+        &copy,
+        text.replace(last, "change) echo changed ;;\nhello) ask ;;"),
+    )
+    .expect("write");
+    let run = |args: &[&str]| {
+        let o = Command::new("sh")
+            .arg(&copy)
+            .args(args)
+            .env("SSH_ORIGINAL_COMMAND", "daneel-agent change 1")
+            .output()
+            .expect("spawn agent");
+        String::from_utf8(o.stdout).expect("utf-8")
+    };
+    let got = (run(&["change", "1"]), run(&["forced"]));
+    std::fs::remove_dir_all(dir).expect("rm");
+    assert_eq!(got, ("changed\n".into(), "ERR unknown_verb\n".into()));
+}
+
+/// A pane cannot make every poll carry its megabyte.
+#[test]
+fn long_values_are_cut_on_the_host() {
+    if !tmux_present() {
+        return;
+    }
+    // tmux takes no command over 16 KB; an escape sequence in the pane could set a title far longer.
+    let s = Server::start("long");
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:0",
+        "@claude",
+        &"x".repeat(10_000),
+    ]);
+    s.ok(&["rename-window", "-t", "lab:0", &"é".repeat(5_000)]);
+    let o = run("sh", s.sock(), &["snapshot"], "C");
+    assert!(o.stdout.len() < 4096, "{} bytes", o.stdout.len());
+    let r = read(&o.stdout).expect("parses");
+    assert_eq!((r.panes.len(), r.rejected), (1, 0));
+    assert_eq!(r.panes[0].window_name, "é".repeat(256));
+}
+
+/// Without DANEEL_TMUX_SOCKET: a dead server's socket does not hide a live one, and tmux's own check keeps a directory others can write to out.
+/// Looks only at a TMUX_TMPDIR of its own: a live server of this user found further on would be read, not changed, and is not the one asserted on.
+#[test]
+fn default_socket_is_found_and_checked() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("dflt");
+    let uid = std::fs::metadata(s.root()).expect("stat").uid();
+    let dir = s.root().join(format!("tmux-{uid}"));
+    std::fs::create_dir(&dir).expect("mkdir");
+    std::os::unix::fs::symlink(s.sock(), dir.join("default")).expect("symlink");
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let ask = |mode: u32| {
+        std::fs::set_permissions(&dir, PermissionsExt::from_mode(mode)).expect("chmod");
+        let o = Command::new("sh")
+            .args([AGENT, "hello", NONCE])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("TMUX_TMPDIR", s.root())
+            .output()
+            .expect("spawn agent");
+        read(&o.stdout)
+    };
+    assert_eq!(
+        ask(0o700)
+            .expect("parses")
+            .server
+            .expect("server")
+            .pid
+            .to_string(),
+        pid
+    );
+    assert_eq!(ask(0o777), Err(WireError::Agent("tmux_error".into())));
+}
+
+/// What a poll costs the host: at one every two seconds, at most 2 % of a core (sshd's share not included). A gate, not a unit test:
+/// `cargo test -p daneel-lab --test agent -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement; needs an idle machine"]
+fn gate_cost_of_a_poll() {
+    assert!(tmux_present(), "the gate needs tmux");
+    let s = start("cost");
+    for _ in 0..20 {
+        s.ok(&["new-window", "-d", "-t", "lab:"]);
+    }
+    settle(&s);
+    // User and system time of the agent and what it starts (children waited for), plus the tmux server's own.
+    let ticks = |path: String, fields: std::ops::Range<usize>| -> u64 {
+        let stat = std::fs::read_to_string(path).expect("stat");
+        let f: Vec<&str> = stat
+            .rsplit(')')
+            .next()
+            .expect("stat")
+            .split_whitespace()
+            .collect();
+        f[fields]
+            .iter()
+            .map(|t| t.parse::<u64>().expect("ticks"))
+            .sum()
+    };
+    let server = s.ok(&["display-message", "-p", "#{pid}"]);
+    // After the name: utime stime are 11 and 12, cutime cstime 13 and 14.
+    let cost =
+        || ticks("/proc/self/stat".into(), 13..15) + ticks(format!("/proc/{server}/stat"), 11..13);
+    let polls = 500;
+    let before = cost();
+    for _ in 0..polls {
+        assert!(
+            run("sh", s.sock(), &["snapshot"], "C.UTF-8")
+                .status
+                .success()
+        );
+    }
+    // 100 ticks a second, on every Linux this runs on.
+    let ms = (cost() - before) as f64 * 10.0 / f64::from(polls);
+    let percent = ms / 2000.0 * 100.0;
+    eprintln!("a poll of 21 panes: {ms:.2} ms of CPU, {percent:.2} % of a core at one every 2 s");
+    assert!(percent <= 2.0);
+}

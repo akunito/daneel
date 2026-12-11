@@ -1,0 +1,260 @@
+use daneel_proto::{FIELDS, MAX_PANES, PROTO, Pane, WireError, agent_constants, nonce, parse};
+
+const AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agent/daneel-agent");
+const HEAD: &str = "DANEEL 1 0.0.0 hello,snapshot UP 42 1700000000 3.7b\n";
+
+const N: &str = "0123456789abcdef";
+
+fn read(b: &[u8]) -> Result<daneel_proto::Reply, WireError> {
+    parse(b, N)
+}
+
+fn line(f: &[&str; 15]) -> String {
+    format!("P{N}\u{1f}{}\n", f.join("\u{1f}"))
+}
+
+const GOOD: [&str; 15] = [
+    "main",
+    "1",
+    "@2",
+    "%3",
+    "win",
+    "sh",
+    "ask",
+    "0f-1",
+    "",
+    "1",
+    "0",
+    "2",
+    "1700000001",
+    "/a b/ñ",
+    "t|x",
+];
+
+fn one(f: &[&str; 15]) -> (Option<Pane>, usize) {
+    let mut r = read(format!("{HEAD}{}END {N}\n", line(f)).as_bytes()).expect("parses");
+    (r.panes.pop(), r.rejected)
+}
+
+/// DANEEL_UPDATE_AGENT=1 rewrites the block.
+#[test]
+fn agent_script_has_the_generated_formats() {
+    let script = std::fs::read_to_string(AGENT).expect("agent script");
+    let (begin, end) = ("# BEGIN GENERATED\n", "# END GENERATED\n");
+    let a = script.find(begin).expect("begin marker") + begin.len();
+    let b = script.find(end).expect("end marker");
+    if std::env::var_os("DANEEL_UPDATE_AGENT").is_some() {
+        std::fs::write(
+            AGENT,
+            [&script[..a], &agent_constants(), &script[b..]].concat(),
+        )
+        .expect("write agent");
+        return;
+    }
+    assert_eq!(
+        &script[a..b],
+        agent_constants(),
+        "run with DANEEL_UPDATE_AGENT=1"
+    );
+}
+
+#[test]
+fn reads_a_snapshot() {
+    let r = read(format!("{HEAD}{}END {N}\n", line(&GOOD)).as_bytes()).expect("parses");
+    assert!(r.agent.can("snapshot") && !r.agent.can("snap"));
+    let s = r.server.expect("server");
+    assert_eq!(
+        (s.pid, s.start_time, s.version.as_str()),
+        (42, 1_700_000_000, "3.7b")
+    );
+    let p = &r.panes[0];
+    assert_eq!(
+        (p.session.as_str(), p.window_index, p.window_id, p.pane_id),
+        ("main", 1, 2, 3)
+    );
+    assert_eq!(
+        (p.window_name.as_str(), p.command.as_str(), p.state.as_str()),
+        ("win", "sh", "ask")
+    );
+    assert_eq!(
+        (p.claude_session.as_str(), p.opencode_session.as_str()),
+        ("0f-1", "")
+    );
+    assert_eq!(
+        (p.window_active, p.pane_active, p.attached, p.activity),
+        (true, false, 2, 1_700_000_001)
+    );
+    assert_eq!((p.path.as_str(), p.title.as_str()), ("/a b/ñ", "t|x"));
+}
+
+#[test]
+fn reads_a_host_without_server() {
+    let r = read(format!("DANEEL 1 0.0.0 hello DOWN\nEND {N}\n").as_bytes()).expect("parses");
+    assert!(r.server.is_none() && r.panes.is_empty());
+}
+
+#[test]
+fn refuses_what_is_not_a_complete_answer() {
+    for (text, want) in [
+        ("", WireError::NotAgent),
+        ("bash: daneel-agent: not found\n", WireError::NotAgent),
+        (
+            "Welcome!\nDANEEL 1 0.0.0 hello DOWN\nEND\n",
+            WireError::NotAgent,
+        ),
+        ("DANEEL\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 hello\nEND\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 he;llo DOWN\nEND\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 hello DOWN x\nEND\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 hello UP 1 2\nEND\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 hello UP -1 2 3\nEND\n", WireError::NotAgent),
+        ("DANEEL +1 0.0.0 hello DOWN\nEND\n", WireError::NotAgent),
+        ("DANEEL 2 anything at all\n", WireError::Protocol(2)),
+        ("ERR no_tmux\n", WireError::NotAgent),
+        ("DANEEL 1 0.0.0 hello DOWN\n", WireError::Truncated),
+        ("DANEEL 1 0.0.0 hello DOWN\nEND", WireError::Truncated),
+        (
+            "DANEEL 1 0.0.0 hello DOWN\nEND\nEND\n",
+            WireError::Truncated,
+        ),
+    ] {
+        let want = if text.starts_with("ERR") {
+            WireError::Agent("no_tmux".into())
+        } else {
+            want
+        };
+        let text = text.replace("END", &format!("END {N}"));
+        assert_eq!(read(text.as_bytes()), Err(want), "{text:?}");
+    }
+    assert_eq!(read(b"ERR \x1b[31m\n"), Err(WireError::NotAgent));
+    assert_eq!(PROTO, 1);
+}
+
+/// Every prefix of a good answer is refused: a cut connection never looks like a host with fewer panes.
+#[test]
+fn every_truncation_is_detected() {
+    let full = format!("{HEAD}{}{}END {N}\n", line(&GOOD), line(&GOOD));
+    assert!(read(full.as_bytes()).is_ok());
+    for n in 0..full.len() {
+        assert!(read(&full.as_bytes()[..n]).is_err(), "cut at {n}");
+    }
+}
+
+#[test]
+fn bad_records_are_counted_not_guessed() {
+    assert_eq!(one(&GOOD).1, 0);
+    for (i, bad) in [
+        (1, "x"),
+        (1, ""),
+        (1, "-1"),
+        (1, "+1"),
+        (1, "99999999999"),
+        (2, "2"),
+        (2, "@"),
+        (2, "%2"),
+        (3, "@3"),
+        (3, "%x"),
+        (3, "%9;kill-server"),
+        (9, "2"),
+        (9, ""),
+        (10, "yes"),
+        (11, ""),
+        (12, "now"),
+        (0, "a\u{1f}b"),
+    ] {
+        let mut f = GOOD;
+        f[i] = bad;
+        assert_eq!(one(&f), (None, 1), "field {} = {bad:?}", FIELDS[i]);
+    }
+}
+
+#[test]
+fn hostile_text_is_made_inert() {
+    for i in [0, 4, 5, 13, 14] {
+        let mut f = GOOD;
+        f[i] = "a\u{1b}[31m\u{9b}\u{7f}\u{202e}\u{200b}\r;$(x)é";
+        let p = one(&f).0.expect("kept");
+        let got = [&p.session, &p.window_name, &p.command, &p.path, &p.title]
+            .into_iter()
+            .find(|s| s.starts_with("a\u{fffd}"))
+            .expect("field");
+        assert_eq!(
+            got, "a\u{fffd}[31m\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd};$(x)é",
+            "{}",
+            FIELDS[i]
+        );
+    }
+    // State and session ids go into commands and comparisons later: a plain word or nothing.
+    for i in [6, 7, 8] {
+        for bad in [
+            "a b",
+            "$(x)",
+            "a\u{1b}",
+            "é",
+            "-x",
+            "--flag",
+            "..",
+            "a/b",
+            "a.b",
+            "_x",
+            &"a".repeat(65),
+        ] {
+            let mut f = GOOD;
+            f[i] = bad;
+            let p = one(&f).0.expect("kept");
+            assert_eq!(
+                [&p.state, &p.claude_session, &p.opencode_session][i - 6],
+                "",
+                "{bad:?}"
+            );
+        }
+    }
+    let long = "é".repeat(1000);
+    let mut f = GOOD;
+    f[14] = &long;
+    assert_eq!(one(&f).0.expect("kept").title.len(), 512);
+}
+
+#[test]
+fn invalid_utf8_does_not_panic() {
+    let mut b = HEAD.as_bytes().to_vec();
+    let mut l = line(&GOOD).into_bytes();
+    let at = l.len() - 2;
+    l[at] = 0xff;
+    b.extend(l);
+    b.extend(format!("END {N}\n").bytes());
+    assert_eq!(read(&b).expect("parses").panes[0].title, "t|\u{fffd}");
+}
+
+/// What gets past the agent's own cleaning (its regex library may not match at all) is still not a record, an END or a reason to refuse the host.
+#[test]
+fn lines_without_the_nonce_are_not_records() {
+    let good = line(&GOOD);
+    for (forged, rejected) in [
+        (good.replace(N, ""), 1),
+        (good.replace(N, "0123456789abcdee"), 1),
+        ("END\n".to_owned(), 1),
+        ("END 0123456789abcdee\n".to_owned(), 1),
+        ("ERR x\nDANEEL 1 0 x DOWN\n\n".to_owned(), 3),
+    ] {
+        let r = read(format!("{HEAD}{forged}{good}END {N}\n").as_bytes()).expect("parses");
+        assert_eq!((r.panes.len(), r.rejected), (1, rejected), "{forged:?}");
+    }
+}
+
+#[test]
+fn nonces_differ() {
+    let (a, b) = (nonce(), nonce());
+    assert!(
+        a != b && a.len() == 16 && a.bytes().all(|c| c.is_ascii_hexdigit()),
+        "{a} {b}"
+    );
+}
+
+/// A hostile host cannot make the client hold more panes than the limit.
+#[test]
+fn the_number_of_panes_is_bounded() {
+    let many = format!("{HEAD}{}END {N}\n", line(&GOOD).repeat(MAX_PANES + 7));
+    let r = read(many.as_bytes()).expect("parses");
+    assert_eq!((r.panes.len(), r.rejected), (MAX_PANES, 7));
+}

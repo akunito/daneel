@@ -1,0 +1,434 @@
+//! The configuration tree, in JSON or TOML with the same keys.
+//!
+//! Layers, the last one wins: defaults, `config`, `config.d/*` in name order, the `machine.<self.name>` table, `local`. Objects merge key by key; anything
+//! else replaces. An unknown key is an error: a typo must not silently leave a default in place.
+
+pub mod edit;
+mod layers;
+
+pub use layers::{Explained, Layers};
+
+use crate::error::{Code, Error};
+use crate::keymap::{self, Keymap};
+use crate::log::Level;
+use daneel_json::Value;
+use daneel_toml::key_text;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Config {
+    pub self_name: Option<String>,
+    pub poll_interval: Duration,
+    pub poll_timeout: Duration,
+    pub ssh_program: String,
+    /// `ssh -F`; the user's own ssh configuration when unset.
+    pub ssh_config: Option<String>,
+    /// The key the poller logs in with, instead of whatever the user's agent holds.
+    pub ssh_identity: Option<String>,
+    pub log_level: Level,
+    /// The local tmux server's socket; where tmux would look when unset.
+    pub tmux_socket: Option<String>,
+    /// Whether the service puts the status line into the local tmux server.
+    pub tmux_push: bool,
+    pub keys: Keymap,
+    /// Sorted by name.
+    pub hosts: Vec<Host>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Host {
+    pub name: String,
+    /// What ssh connects to: an alias of the ssh configuration or `user@host`.
+    pub ssh: String,
+    pub agent: String,
+    /// The agent is sent along with every call: nothing has to be installed there.
+    pub streamed: bool,
+    pub enabled: bool,
+    /// This machine: asked without ssh.
+    pub local: bool,
+}
+
+impl Config {
+    pub fn enabled_hosts(&self) -> impl Iterator<Item = &Host> {
+        self.hosts.iter().filter(|h| h.enabled)
+    }
+}
+
+/// `$XDG_CONFIG_HOME/daneel` or `~/.config/daneel`. As the XDG specification says, a relative XDG_CONFIG_HOME is ignored.
+pub fn dir() -> Option<PathBuf> {
+    let abs = |k| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    abs("XDG_CONFIG_HOME")
+        .or_else(|| abs("HOME").map(|h| h.join(".config")))
+        .map(|d| d.join("daneel"))
+}
+
+/// Loads every layer of a configuration directory.
+pub fn load_dir(dir: &Path) -> Result<Config, Error> {
+    Layers::load(dir)?.config()
+}
+
+/// Loads one file, without layers.
+pub fn load_file(file: &Path) -> Result<Config, Error> {
+    Layers::file(file)?.config()
+}
+
+/// Every key there is, and what it amounts to when it is not set.
+pub const KEYS: &[(&str, Option<&str>)] = &[
+    ("self.name", None),
+    ("hosts.<name>.ssh", Some("the name")),
+    ("hosts.<name>.agent", Some("daneel-agent")),
+    ("hosts.<name>.deliver", Some("installed")),
+    ("hosts.<name>.enabled", Some("true")),
+    ("tmux.push", Some("false")),
+    ("tmux.socket", Some("found")),
+    ("panel.preset", Some("default")),
+    ("panel.keys.open", Some("the preset's")),
+    ("panel.keys.down", Some("the preset's")),
+    ("panel.keys.up", Some("the preset's")),
+    ("panel.keys.page_down", Some("the preset's")),
+    ("panel.keys.page_up", Some("the preset's")),
+    ("panel.keys.first", Some("the preset's")),
+    ("panel.keys.last", Some("the preset's")),
+    ("panel.keys.next_group", Some("the preset's")),
+    ("panel.keys.prev_group", Some("the preset's")),
+    ("panel.keys.filter", Some("the preset's")),
+    ("panel.keys.state", Some("the preset's")),
+    ("panel.keys.seen", Some("the preset's")),
+    ("panel.keys.help", Some("the preset's")),
+    ("panel.keys.close", Some("the preset's")),
+    ("poll.interval_ms", Some("2000")),
+    ("poll.timeout_ms", Some("5000")),
+    ("ssh.program", Some("ssh")),
+    ("ssh.config", Some("the user's own")),
+    ("ssh.identity", Some("the user's keys")),
+    ("log.level", Some("info")),
+];
+
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(b), Value::Object(o)) => {
+            for (k, v) in o {
+                match b.iter_mut().find(|(have, _)| *have == k) {
+                    Some((_, slot)) => merge(slot, v),
+                    None => b.push((k, v)),
+                }
+            }
+        }
+        (b, v) => *b = v,
+    }
+}
+
+/// Validates a tree.
+pub fn from_value(tree: Value) -> Result<Config, Error> {
+    Layers::of(tree).config()
+}
+
+fn build(tree: &Value) -> Result<Config, Error> {
+    let t = Table::new(tree, "")?;
+    t.only(&["self", "poll", "ssh", "log", "tmux", "panel", "hosts"])?;
+
+    let s = t.table("self")?;
+    s.only(&["name"])?;
+    let self_name = s.str("name")?.map(str::to_owned);
+    if let Some(n) = &self_name {
+        check_name(n, "self.name")?;
+    }
+
+    let p = t.table("poll")?;
+    p.only(&["interval_ms", "timeout_ms"])?;
+    let interval = p.int("interval_ms", 500, 3_600_000)?.unwrap_or(2000);
+    let timeout = p.int("timeout_ms", 100, 60_000)?.unwrap_or(5000);
+
+    let h = t.table("ssh")?;
+    h.only(&["program", "config", "identity"])?;
+    let ssh_program = h.str("program")?.unwrap_or("ssh").to_owned();
+    if bad_word(&ssh_program) {
+        return Err(invalid("ssh.program", "must be a program name or path"));
+    }
+    let ssh_config = h.str("config")?.map(str::to_owned);
+    if ssh_config
+        .as_deref()
+        .is_some_and(|c| !c.starts_with('/') || bad_word(c))
+    {
+        return Err(invalid("ssh.config", "must be an absolute path"));
+    }
+
+    let ssh_identity = h.str("identity")?.map(str::to_owned);
+    if ssh_identity
+        .as_deref()
+        .is_some_and(|c| !c.starts_with('/') || bad_word(c) || c.contains(['"', '%']))
+    {
+        // ssh would read those two as part of its own syntax.
+        return Err(invalid(
+            "ssh.identity",
+            "must be an absolute path without quotes or percent signs",
+        ));
+    }
+
+    let l = t.table("log")?;
+    l.only(&["level"])?;
+    let log_level = match l.str("level")? {
+        None => Level::Info,
+        Some(s) => Level::parse(s)
+            .ok_or_else(|| invalid("log.level", "must be debug, info, warn or error"))?,
+    };
+
+    let x = t.table("tmux")?;
+    x.only(&["socket", "push"])?;
+    let tmux_socket = x.str("socket")?.map(str::to_owned);
+    if tmux_socket
+        .as_deref()
+        .is_some_and(|c| !c.starts_with('/') || bad_word(c))
+    {
+        return Err(invalid("tmux.socket", "must be an absolute path"));
+    }
+    let tmux_push = x.bool("push")?.unwrap_or(false);
+    if tmux_push && self_name.is_none() {
+        // The line would leave out this machine without saying so.
+        return Err(invalid("tmux.push", "needs self.name"));
+    }
+
+    let keys = keys(&t.table("panel")?)?;
+
+    let mut hosts = Vec::new();
+    let hs = t.table("hosts")?;
+    for (name, v) in hs.entries {
+        let path = key_text(&["hosts", name]);
+        check_name(name, &path)?;
+        let h = Table::new(v, &path)?;
+        h.only(&["ssh", "agent", "deliver", "enabled"])?;
+        let ssh = h.str("ssh")?.unwrap_or(name);
+        // It goes on ssh's command line, where a leading dash would be an option.
+        if bad_word(ssh) || ssh.contains(char::is_whitespace) || ssh.contains("@-") {
+            return Err(invalid(
+                &format!("{path}.ssh"),
+                "must be a host name or an ssh alias",
+            ));
+        }
+        let agent = h.str("agent")?.unwrap_or("daneel-agent");
+        if bad_word(agent) {
+            return Err(invalid(
+                &format!("{path}.agent"),
+                "must be a program name or path",
+            ));
+        }
+        let streamed = match h.str("deliver")? {
+            None | Some("installed") => false,
+            Some("streamed") => true,
+            Some(_) => {
+                return Err(invalid(
+                    &format!("{path}.deliver"),
+                    "must be installed or streamed",
+                ));
+            }
+        };
+        hosts.push(Host {
+            name: name.clone(),
+            ssh: ssh.to_owned(),
+            agent: agent.to_owned(),
+            streamed,
+            enabled: h.bool("enabled")?.unwrap_or(true),
+            local: self_name.as_deref() == Some(name),
+        });
+    }
+    if let Some(n) = &self_name
+        && !hosts.iter().any(|h| h.local)
+    {
+        hosts.push(Host {
+            name: n.clone(),
+            ssh: n.clone(),
+            agent: "daneel-agent".to_owned(),
+            streamed: false,
+            enabled: true,
+            local: true,
+        });
+    }
+    hosts.sort_by(|a, b| a.name.cmp(&b.name));
+
+    Ok(Config {
+        self_name,
+        poll_interval: Duration::from_millis(interval),
+        poll_timeout: Duration::from_millis(timeout),
+        ssh_program,
+        ssh_config,
+        ssh_identity,
+        log_level,
+        tmux_socket,
+        tmux_push,
+        keys,
+        hosts,
+    })
+}
+
+fn keys(p: &Table) -> Result<Keymap, Error> {
+    p.only(&["preset", "keys"])?;
+    let preset = p.str("preset")?.unwrap_or("default");
+    let mut map = Keymap::preset(preset).ok_or_else(|| {
+        let m = format!("must be one of: {}", keymap::PRESETS.join(", "));
+        invalid("panel.preset", &m)
+    })?;
+    let k = p.table("keys")?;
+    let known: Vec<&str> = keymap::names().collect();
+    k.only(&known)?;
+    let mut own: Vec<(String, &str)> = Vec::new();
+    for (name, v) in k.entries {
+        let path = k.at(name);
+        let words = match v {
+            Value::Array(a) => a.as_slice(),
+            v => std::slice::from_ref(v),
+        };
+        let mut list = Vec::with_capacity(words.len());
+        for w in words {
+            let key = w
+                .as_str()
+                .ok_or_else(|| wrong(&path, "a key or a list of keys", w))?;
+            if let Some(why) = keymap::unfit(key) {
+                return Err(invalid(&path, &format!("{key:?}: {why}")));
+            }
+            if let Some((_, other)) = own.iter().find(|(k, _)| k == key) {
+                let m = if other == name {
+                    format!("{key} is there twice")
+                } else {
+                    format!("{key} is also the key of {}", k.at(other))
+                };
+                return Err(invalid(&path, &m));
+            }
+            own.push((key.to_owned(), name));
+            list.push(key.to_owned());
+        }
+        map.set(name, list);
+    }
+    Ok(map)
+}
+
+fn invalid(path: &str, message: &str) -> Error {
+    Error::new(Code::ConfigInvalid, message).at(path)
+}
+
+fn wrong(path: &str, want: &str, got: &Value) -> Error {
+    let got = match got {
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) => got.to_string(),
+        v => v.kind().to_owned(),
+    };
+    invalid(path, &format!("must be {want}, not {got}"))
+}
+
+/// `[a-z0-9][a-z0-9-]{0,31}`: host names become tmux session names, file names and arguments.
+pub fn valid_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=32).contains(&b.len())
+        && b[0] != b'-'
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+fn check_name(name: &str, path: &str) -> Result<(), Error> {
+    if valid_name(name) {
+        Ok(())
+    } else {
+        Err(invalid(
+            path,
+            "a machine name is 1 to 32 lower-case letters, digits and dashes, not starting with a dash",
+        ))
+    }
+}
+
+/// Not fit to be an argument of a program: empty, an option, or with control characters.
+fn bad_word(s: &str) -> bool {
+    s.is_empty() || s.starts_with('-') || s.contains(char::is_control)
+}
+
+struct Table<'a> {
+    entries: &'a [(String, Value)],
+    path: String,
+}
+
+impl<'a> Table<'a> {
+    fn new(v: &'a Value, path: &str) -> Result<Self, Error> {
+        match v.as_object() {
+            Some(entries) => Ok(Table {
+                entries,
+                path: path.to_owned(),
+            }),
+            None => Err(wrong(path, "an object", v)),
+        }
+    }
+
+    fn at(&self, key: &str) -> String {
+        if self.path.is_empty() {
+            key_text(&[key])
+        } else {
+            format!("{}.{}", self.path, key_text(&[key]))
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&'a Value> {
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    fn only(&self, known: &[&str]) -> Result<(), Error> {
+        match self
+            .entries
+            .iter()
+            .find(|(k, _)| !known.contains(&k.as_str()))
+        {
+            Some((k, _)) => Err(invalid(
+                &self.at(k),
+                &format!("unknown key; known here: {}", known.join(", ")),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// An absent table is an empty one.
+    fn table(&self, key: &str) -> Result<Table<'a>, Error> {
+        match self.get(key) {
+            Some(v) => Table::new(v, &self.at(key)),
+            None => Ok(Table {
+                entries: &[],
+                path: self.at(key),
+            }),
+        }
+    }
+
+    fn str(&self, key: &str) -> Result<Option<&'a str>, Error> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_str()
+                .map(Some)
+                .ok_or_else(|| wrong(&self.at(key), "a string", v)),
+        }
+    }
+
+    fn bool(&self, key: &str) -> Result<Option<bool>, Error> {
+        match self.get(key) {
+            None => Ok(None),
+            Some(v) => v
+                .as_bool()
+                .map(Some)
+                .ok_or_else(|| wrong(&self.at(key), "a boolean", v)),
+        }
+    }
+
+    fn int(&self, key: &str, min: u64, max: u64) -> Result<Option<u64>, Error> {
+        let Some(v) = self.get(key) else {
+            return Ok(None);
+        };
+        let n = v
+            .as_i64()
+            .ok_or_else(|| wrong(&self.at(key), "a whole number", v))?;
+        match u64::try_from(n) {
+            Ok(n) if (min..=max).contains(&n) => Ok(Some(n)),
+            _ => Err(invalid(
+                &self.at(key),
+                &format!("must be from {min} to {max}"),
+            )),
+        }
+    }
+}

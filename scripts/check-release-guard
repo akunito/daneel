@@ -1,0 +1,27 @@
+#!/bin/sh
+# Release guard, binary side: no binary in BIN_DIR carries the testkit marker, and `daneel testkit` is an unknown command.
+# The resolution side (release build never resolves `testkit`) is in scripts/check-crate-graph. Uses grep -a, not `strings`.
+#   check-release-guard BIN_DIR
+set -eu
+dir=${1:?usage: check-release-guard BIN_DIR}
+marker=DANEEL_TESTKIT_BUILD
+fail=0
+[ -x "$dir/daneel" ] || { echo "check-release-guard: $dir/daneel missing" >&2; exit 1; }
+for b in "$dir"/*; do
+	[ -f "$b" ] || continue
+	if grep -aq "$marker" "$b"; then
+		echo "check-release-guard: $b carries the testkit marker" >&2
+		fail=1
+	fi
+done
+rc=0
+out=$("$dir/daneel" --json testkit) || rc=$?
+case $rc:$out in
+2:*'"unknown_command"'*) ;;
+*)
+	echo "check-release-guard: 'daneel testkit' answered rc=$rc: $out" >&2
+	fail=1
+	;;
+esac
+[ "$fail" -eq 0 ] || exit 1
+echo "check-release-guard: ok"

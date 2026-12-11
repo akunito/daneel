@@ -1,0 +1,82 @@
+//! This machine: its own agent, which is built in, and its tmux server.
+
+use crate::AGENT;
+use crate::run::{RunError, run};
+use crate::ssh::{MAX_ANSWER, answer};
+use daneel_core::config::Config;
+use daneel_core::{Code, Error};
+use daneel_proto::{Reply, nonce};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+
+/// The user's own tmux server, for reading and for writing alike. Only what the environment names: a test that sets its own cannot reach the real one.
+pub fn socket(config: &Config) -> Option<PathBuf> {
+    if let Some(s) = &config.tmux_socket {
+        return Some(s.into());
+    }
+    let dir = |k| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let bases = match dir("TMUX_TMPDIR") {
+        Some(d) => [Some(d), None],
+        None => [dir("XDG_RUNTIME_DIR"), Some("/tmp".into())],
+    };
+    bases.into_iter().flatten().find_map(|base| {
+        let dir = base.join(format!("tmux-{uid}"));
+        // As tmux itself: anyone could have made it.
+        let m = std::fs::symlink_metadata(&dir).ok()?;
+        let own = m.is_dir() && m.uid() == uid && m.permissions().mode() & 0o007 == 0;
+        let path = dir.join("default");
+        let is_socket = std::fs::metadata(&path).is_ok_and(|m| m.file_type().is_socket());
+        (own && is_socket).then_some(path)
+    })
+}
+
+/// Asks the built-in agent, so that nothing has to be installed and its version is always this one.
+pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
+    let nonce = nonce();
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", AGENT, "daneel-agent", verb, &nonce])
+        // Always set: without it the agent would look for a server by itself.
+        .env(
+            "DANEEL_TMUX_SOCKET",
+            socket(config).unwrap_or_else(|| "/dev/null".into()),
+        )
+        // `timeout` leaves the process group that is killed at the deadline.
+        .env(
+            "DANEEL_TMUX_TIMEOUT",
+            config.poll_timeout.as_secs().clamp(1, 4).to_string(),
+        )
+        .env_remove("TMUX");
+    match run(&mut c, config.poll_timeout, MAX_ANSWER) {
+        Ok(f) => answer(&f, &nonce),
+        Err(RunError::Timeout) => Err(Error::new(
+            Code::HostTimeout,
+            format!("no answer within {} ms", config.poll_timeout.as_millis()),
+        )),
+        Err(RunError::TooLarge) => Err(Error::new(Code::AgentProtocol, "the answer is too large")),
+        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+            Err(Error::new(Code::Spawn, format!("cannot run /bin/sh: {e}")))
+        }
+    }
+}
+
+/// Runs commands on the local tmux server, never starting one; returns what they print. `None`: no server, or not done in time. A frozen server still
+/// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
+pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {
+    let mut c = Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket(config)?)
+        .args(args)
+        .env_remove("TMUX");
+    // A screenful of colours is 200 KB (measured).
+    let f = run(&mut c, deadline, 4 << 20).ok()?;
+    f.status
+        .success()
+        .then(|| String::from_utf8_lossy(&f.stdout).into_owned())
+}

@@ -1,0 +1,331 @@
+//! L2.5: several fake hosts on one machine, without root, ports or a listener.
+//!
+//! Each host is a directory with its own keys, an `sshd -i` that ssh starts as its ProxyCommand, and its own private tmux server.
+//! The forced command runs the client's command under /bin/sh with a clean environment: the account's login shell may be one whose rc files point tmux at the live server.
+
+use crate::{LabRoot, assert_ok};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+/// A skip never counts as green: DANEEL_REQUIRE_SSHD=1 turns a missing sshd into a failure.
+/// DANEEL_LAB_SSHD overrides the command (the Nix sandbox needs a preload: its passwd entry has no usable login shell).
+pub fn sshd() -> Option<String> {
+    if let Ok(s) = std::env::var("DANEEL_LAB_SSHD") {
+        return Some(s);
+    }
+    // sshd re-executes itself and refuses a relative path.
+    let found = std::env::var_os("PATH").and_then(|p| {
+        std::env::split_paths(&p)
+            .map(|d| d.join("sshd"))
+            .find(|f| f.is_file())
+            .and_then(|f| f.canonicalize().ok())
+    });
+    if found.is_none() {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_SSHD").is_none(),
+            "DANEEL_REQUIRE_SSHD is set but sshd is not on PATH"
+        );
+        eprintln!("skipped: sshd not on PATH");
+    }
+    found.map(|f| f.to_str().expect("utf-8 path").to_owned())
+}
+
+const AGENT: &str = include_str!("../../../agent/daneel-agent");
+
+/// A stopped tmux server.
+pub struct Frozen(String);
+
+impl Frozen {
+    pub fn resume(self) {
+        signal("-CONT", &self.0);
+    }
+}
+
+fn signal(signal: &str, pid: &str) {
+    assert_ok(
+        &Command::new("kill")
+            .args([signal, pid])
+            .output()
+            .expect("spawn kill"),
+    );
+}
+
+impl Drop for Hosts {
+    /// Shared ssh connections go to the background and outlive whoever opened them.
+    fn drop(&mut self) {
+        for dir in ["c", "v", "k"] {
+            let Ok(entries) = std::fs::read_dir(self.runtime().join("daneel").join(dir)) else {
+                continue;
+            };
+            for socket in entries.flatten() {
+                let _ = Command::new("timeout")
+                    .args([
+                        "-s",
+                        "KILL",
+                        "5",
+                        "ssh",
+                        "-F",
+                        "/dev/null",
+                        "-O",
+                        "exit",
+                        "-S",
+                    ])
+                    .arg(socket.path())
+                    .arg("x")
+                    .output();
+            }
+        }
+        if let Some(calls) = self.refused() {
+            let m = format!("tmux outside the lab:\n{calls}");
+            // A second panic would abort, and then nothing cleans up.
+            if std::thread::panicking() {
+                eprintln!("{m}");
+            } else {
+                panic!("{m}");
+            }
+        }
+    }
+}
+
+pub struct Hosts {
+    root: LabRoot,
+    names: Vec<String>,
+}
+
+impl Hosts {
+    /// Starts one host per name, each with a running tmux server.
+    pub fn start(test: &str, sshd: &str, names: &[&str]) -> Self {
+        let root = LabRoot::new(test);
+        std::fs::create_dir_all(root.path()).expect("mkdir lab root");
+        let mut hosts = Hosts {
+            root,
+            names: Vec::new(),
+        };
+        std::fs::create_dir(hosts.runtime()).expect("mkdir runtime");
+        hosts.guard_tmux();
+        keygen(&hosts.path("client_key"));
+        let (mut config, mut known) = (String::new(), String::new());
+        for &name in names {
+            let dir = hosts.path(name);
+            std::fs::create_dir_all(dir.join("bin")).expect("mkdir host");
+            keygen(&dir.join("host_key"));
+            let key = std::fs::read_to_string(dir.join("host_key.pub")).expect("host key");
+            known.push_str(&format!("{name} {key}"));
+            let d = dir.display();
+            let path = tools(&std::env::var_os("PATH").expect("PATH"));
+            let path = path.to_str().expect("UTF-8");
+            write(
+                &dir.join("sshd_config"),
+                &format!(
+                    "HostKey {d}/host_key\n\
+                     AuthorizedKeysFile {}\n\
+                     StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPidFile none\nMaxSessions 10\n\
+                     ForceCommand PATH={d}/bin:{path}; export PATH; exec env -i PATH=\"$PATH\" LC_ALL=C.UTF-8 DANEEL_TMUX_SOCKET={d}/tmux SSH_ORIGINAL_COMMAND=\"$SSH_ORIGINAL_COMMAND\" /bin/sh -c 'exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"'\n",
+                    hosts.path("client_key.pub").display()
+                ),
+            );
+            config.push_str(&format!(
+                "Host {name}\n  HostKeyAlias {name}\n  ProxyCommand {sshd} -i -f {d}/sshd_config -E {d}/sshd.log\n"
+            ));
+            hosts.names.push(name.to_owned());
+            hosts.install_agent(name, AGENT);
+            hosts.start_tmux(name);
+        }
+        write(&hosts.path("known_hosts"), &known);
+        config.push_str(&format!(
+            "Host *\n  UserKnownHostsFile {0}/known_hosts\n  GlobalKnownHostsFile /dev/null\n  IdentityFile {0}/client_key\n  IdentitiesOnly yes\n  IdentityAgent none\n",
+            hosts.root.path().display()
+        ));
+        write(&hosts.ssh_config(), &config);
+        hosts
+    }
+
+    /// A path under the lab root.
+    pub fn path(&self, rel: &str) -> PathBuf {
+        self.root.path().join(rel)
+    }
+
+    /// The first tmux on `client_path`: it only talks to this lab's servers. Anything else it refuses and notes down, and the lab fails.
+    fn guard_tmux(&self) {
+        let dir = self.path("guard");
+        std::fs::create_dir(&dir).expect("mkdir guard");
+        let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join("tmux"))
+            .find(|f| f.is_file())
+            .expect("tmux on PATH");
+        let file = dir.join("tmux");
+        write(
+            &file,
+            &format!(
+                "#!/bin/sh\np=; s=; for a; do [ \"$p\" = -S ] && s=$a && break; p=$a; done\ncase $s in *..*) ;; {0}/*) exec {1} \"$@\" ;; esac\necho \"tmux $*\" >>{0}/refused\nexit 97\n",
+                self.root.path().display(),
+                real.display()
+            ),
+        );
+        executable(&file);
+    }
+
+    /// PATH for the program under test.
+    pub fn client_path(&self) -> OsString {
+        let path = tools(&std::env::var_os("PATH").expect("PATH"));
+        let dirs = std::iter::once(self.path("guard")).chain(std::env::split_paths(&path));
+        std::env::join_paths(dirs).expect("PATH")
+    }
+
+    /// Takes the calls that the guard refused.
+    pub fn refused(&self) -> Option<String> {
+        let f = self.path("refused");
+        let text = std::fs::read_to_string(&f).ok()?;
+        std::fs::remove_file(f).expect("remove");
+        Some(text)
+    }
+
+    /// The client's XDG_RUNTIME_DIR.
+    pub fn runtime(&self) -> PathBuf {
+        self.path("r")
+    }
+
+    pub fn ssh_config(&self) -> PathBuf {
+        self.path("ssh_config")
+    }
+
+    /// `ssh HOST COMMAND` with no shared connection; killed (no exit code) after 10 s (a hung test would be killed from outside, and then nothing cleans up its servers).
+    pub fn ssh(&self, host: &str, command: &str) -> Output {
+        Command::new("timeout")
+            .args(["-s", "KILL", "10", "ssh", "-F"])
+            .arg(self.ssh_config())
+            .args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"])
+            .args([host, command])
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn ssh")
+    }
+
+    pub fn start_tmux(&self, host: &str) {
+        assert_ok(
+            &self
+                .tmux_command(host)
+                .args([
+                    "-f",
+                    "/dev/null",
+                    "new-session",
+                    "-d",
+                    "-s",
+                    "main",
+                    "-x",
+                    "80",
+                    "-y",
+                    "24",
+                    "/bin/sh",
+                    ";",
+                ])
+                .args(["set-option", "-g", "default-shell", "/bin/sh"])
+                .output()
+                .expect("spawn tmux"),
+        );
+    }
+
+    fn tmux_command(&self, host: &str) -> Command {
+        assert!(self.names.iter().any(|n| n == host), "no host {host}");
+        let mut c = Command::new("tmux");
+        c.arg("-u")
+            .arg("-S")
+            .arg(self.path(host).join("tmux"))
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color");
+        c
+    }
+
+    /// Runs a tmux command on the host's server, which must succeed.
+    #[track_caller]
+    pub fn tmux(&self, host: &str, args: &[&str]) -> String {
+        let out = self
+            .tmux_command(host)
+            .args(args)
+            .output()
+            .expect("spawn tmux");
+        assert_ok(&out);
+        String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches('\n')
+            .to_owned()
+    }
+
+    /// Puts a program on the host as its `daneel-agent`.
+    pub fn install_agent(&self, host: &str, script: &str) {
+        let f = self.path(host).join("bin/daneel-agent");
+        write(&f, script);
+        executable(&f);
+    }
+
+    /// SIGSTOP on the host's tmux server: the host still accepts connections, and every tmux command on it hangs. Returns the server for `resume`.
+    pub fn freeze_tmux(&self, host: &str) -> Frozen {
+        let pid = self.tmux(host, &["display-message", "-p", "#{pid}"]);
+        signal("-STOP", &pid);
+        Frozen(pid)
+    }
+
+    /// Stops the host's tmux server, frozen or not.
+    pub fn stop_tmux(&self, host: &str) {
+        assert_ok(&self.root.sh(&format!(
+            "dtl_stop '{}'",
+            self.path(host).join("tmux").display()
+        )));
+    }
+}
+
+/// PATH without the directories where this machine has Daneel installed: a lab host has the agent that its test gives it, or none.
+fn tools(path: &std::ffi::OsStr) -> std::ffi::OsString {
+    let own = |d: &Path| {
+        ["daneel", "daneel-agent"]
+            .iter()
+            .any(|p| d.join(p).exists())
+    };
+    std::env::join_paths(std::env::split_paths(path).filter(|d| !own(d))).expect("PATH")
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::write(path, text).expect("write lab file");
+}
+
+fn executable(path: &Path) {
+    let x = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(path, x).expect("chmod");
+}
+
+fn keygen(path: &Path) {
+    let out = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "lab", "-f"])
+        .arg(path)
+        .output()
+        .expect("spawn ssh-keygen");
+    assert_ok(&out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lab_host_does_not_see_what_this_machine_has_installed() {
+        let root = std::env::temp_dir().join(format!("daneel-tools-{}", std::process::id()));
+        let mut dirs = Vec::new();
+        for (dir, program) in [
+            ("a", "tmux"),
+            ("b", "daneel-agent"),
+            ("c", "daneel"),
+            ("d", "sh"),
+        ] {
+            let d = root.join(dir);
+            std::fs::create_dir_all(&d).expect("mkdir");
+            write(&d.join(program), "");
+            dirs.push(d);
+        }
+        let path = std::env::join_paths(&dirs).expect("path");
+        let left: Vec<_> = std::env::split_paths(&tools(&path)).collect();
+        std::fs::remove_dir_all(&root).expect("rm");
+        assert_eq!(left, [dirs[0].clone(), dirs[3].clone()]);
+    }
+}

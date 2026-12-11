@@ -1,0 +1,50 @@
+# The design and what there is
+
+The pictures in [img/](img/) are the design, and they win over taste and over what is easy. This page says, for each part of them, what Daneel shows today and what is missing, why, and what it waits for. A phase that shows something ends when its part of this page has no gap left that the phase could have closed; the check is to draw the real thing in a private tmux server and put it next to the picture.
+
+tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this popup](configuration.md#in-the-tmux-status-bar) gets.
+
+## The bar (`main.png`)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| The counts in a pill, first on the first line | Yes: `!` on a filled plate, `✕`, `✓`, `⧗`, in their colours; a zero is dim. Always 15 columns, so that a change of state moves nothing | |
+| A tab: number, name, its mark at the right; the current one blue and bold, one that is done bold, an agent that asks on a plate | Yes. A tab keeps the room for its mark also while it has none | The room inside and between tabs is whole cells: pixels are the terminal's |
+| A tab of another machine, with a chip that has that machine's name | No | Phase R1b: there are no views of other machines yet |
+| A dashed line around what is stale | No | Never: tmux has no borders in its status line. The `◐` says the same |
+| `prefix g daneel · prefix a next` at the right | `prefix g daneel`, where there is room | `prefix a` goes to the next one that waits, on whatever machine: R1b |
+| The line of the machines: a chip for each, what waits there in words, the time at the right | Yes. `◐ ✕1 · stale, seen 3m ago` for one that stopped answering, and after ten minutes `◐ · off, seen 2h ago` | Seconds of age (the line is only drawn when it changes, so it counts in minutes) and `off since 19:42`, which needs a machine that says it goes to sleep: the power phase |
+| Line 1 is always one line | Up to four, when the tabs do not fit; the machines come after them | |
+
+## The panel (`panel.png`)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| A popup with a purple border, near the top, two thirds of the screen | Yes | The shadow: terminals have none |
+| `daneel  3 need you · 4 hosts · 2 online`, `you are on desk ◆  esc` | Yes | |
+| The filter, and `all ! ✕ ✓ ⧗` | Yes; `s` goes through the states | Filtering by branch, with the column below; a click on a state: mouse in the panel, phase F2 |
+| `NEED YOU · oldest first`, with the selected one marked and more about it below | Yes; the most urgent state first, and in it the oldest | `last turn` is `last output`: what tmux knows. The session id comes with session ids (R1b) |
+| A machine's panes with their branch | With their path instead | The branch: the agent of each machine has to look it up (F2) |
+| `laptop ● 21 ms` | `laptop ●` | The delay: measured when connections are kept open (R1b) |
+| `reconnecting 0:12` | `stale, seen 12s ago · why` | |
+| `c continue here · w wake` | No | Continuing elsewhere and waking up are phases of their own |
+| The last six lines of the selected pane, in colour | For panes of this machine | Those of the others: R1b |
+| `⏎ open` | Yes | On other machines in a tab of this one |
+| `x mark seen` | On this machine | On other machines: R1b, a key that may write |
+| `v view only`, `e export`, `. menu` | Not there, and not in the line of keys either | R1b, P2 and F2. A key that does nothing yet is not shown |
+
+## The menu of a tab (`menu.png`)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| A purple frame, `laptop · docs — idle`, the selected line blue | Yes, on a tab of this machine | The title is in the frame and the keys are in brackets: that is how tmux draws a menu |
+| Open here, Rename…, Mark seen | Yes | |
+| Open as view only, Move to ▸, Fork here…, Close view, Host ▸ | No | R1b and the phases after it: they are about other machines |
+| Export as ▸, Save as…, Copy target id | No | P2; target ids: R1b |
+| | What tmux's own menu has (swap, mark, new, respawn, kill), so that nothing is lost | |
+
+## Colours and marks (`legend.png`)
+
+The marks and the colours are those of the picture, in one place for what Daneel draws itself (`crates/daneel-core/src/theme.rs`). They are written as RGB; tmux turns them into what the terminal can show. What asks for somebody is always a filled plate and every state has a shape of its own, so that nothing depends on telling two hues apart.
+
+The palette of commands (`palette.png`) is not there yet: F2.

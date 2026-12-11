@@ -1,0 +1,569 @@
+//! docs/img/panel.png is what it should look like.
+
+use crate::model::{Line, PREVIEW, Panel, STATES, rank, says, waits};
+use daneel_client::STALE;
+use daneel_client::panel::{Health, HostPanes, PaneRow};
+use daneel_core::state::AgentState;
+use daneel_core::{action, theme};
+use daneel_term::{BOLD, Frame, Style, columns, rgb};
+use std::time::Duration;
+
+const fn ink(fg: u32) -> Style {
+    Style {
+        fg: rgb(fg),
+        bg: 0,
+        attrs: 0,
+    }
+}
+
+const fn bold(s: Style) -> Style {
+    Style { attrs: BOLD, ..s }
+}
+
+const fn on(s: Style, paper: u32) -> Style {
+    Style {
+        bg: rgb(paper),
+        ..s
+    }
+}
+
+const TEXT: Style = ink(theme::TEXT);
+pub(crate) const WORDS: Style = TEXT;
+pub(crate) const DIM: Style = FAINT;
+pub(crate) const TROUBLE: Style = ink(theme::ERROR);
+pub(crate) const HEAD: Style = bold(TEXT);
+const FAINT: Style = ink(theme::DIM);
+const OWN: Style = ink(theme::UI);
+const WARN: Style = ink(theme::WORKING);
+const CHIP: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
+
+/// The states that have a mark, by `rank`. A shape each, not only a colour; what asks for somebody is a filled plate.
+const MARKS: [(&str, Style); STATES] = [
+    ("!", on(bold(ink(theme::GROUND)), theme::ASKS)),
+    ("✕", ink(theme::ERROR)),
+    ("✓", ink(theme::DONE)),
+    ("⧗", ink(theme::WORKING)),
+];
+
+fn mark(s: Option<AgentState>) -> (&'static str, Style) {
+    rank(s).map_or((" ", TEXT), |i| MARKS[i])
+}
+
+/// Room for what a pane says, and then for where it is too.
+const WIDE: usize = 64;
+const WIDER: usize = 100;
+
+impl Panel {
+    /// Moves what is shown so that the selected pane is in it, and draws it.
+    pub fn render(&mut self, w: usize, h: usize) -> Frame {
+        let mut f = Frame::new(w, h);
+        if w == 0 || h == 0 {
+            return f;
+        }
+        for y in 0..h {
+            f.paint(y, on(TEXT, theme::PANEL));
+        }
+        let head = if h >= 10 && w >= 30 { 3 } else { 0 };
+        let foot = usize::from(h >= 2);
+        let look = if h >= 22 && !self.help {
+            PREVIEW + 2
+        } else {
+            0
+        };
+        let body = h - head - foot - look;
+        if head > 0 {
+            self.title(&mut f);
+            self.search(&mut f, 1);
+            rule(&mut f, 2);
+        }
+        self.page = body;
+        if self.help {
+            self.help_text(&mut f, head, body);
+        } else {
+            self.list(&mut f, head, body);
+        }
+        if look > 0 {
+            self.look_at(&mut f, head + body);
+        }
+        if foot > 0 {
+            f.paint(h - 1, on(TEXT, theme::STATUS));
+            self.status(&mut f, h - 1, head > 0);
+        }
+        f
+    }
+
+    fn title(&self, f: &mut Frame) {
+        f.paint(0, on(TEXT, theme::TITLE));
+        let mut x = f.put(1, 0, "daneel", bold(OWN), f.width()) + 2;
+        let all = || self.hosts.iter().filter(|h| h.counts());
+        let need = all().flat_map(|h| &h.panes).filter(|p| waits(p)).count();
+        let online = self.hosts.iter().filter(|h| h.health == Health::Ok).count();
+        x = f.put(x, 0, &format!("{need} need you"), TEXT, f.width());
+        let hosts = self.hosts.len();
+        let s = if hosts == 1 { "" } else { "s" };
+        let rest = format!(" · {hosts} host{s} · {online} online");
+        x = f.put(x, 0, &rest, FAINT, f.width());
+        let name = self.own.name.as_deref().unwrap_or_default();
+        let here = [("you are on ", FAINT), (name, HEAD), (" ◆", OWN)];
+        let here = if name.is_empty() { &here[..0] } else { &here };
+        let esc = [("  esc ", TEXT)];
+        let parts = || here.iter().chain(&esc);
+        let wide = parts().map(|p| columns(p.0)).sum::<usize>();
+        if x + 2 + wide <= f.width() {
+            let mut x = f.width() - wide;
+            for (t, s) in parts() {
+                x = f.put(x, 0, t, *s, wide);
+            }
+        }
+    }
+
+    fn search(&self, f: &mut Frame, y: usize) {
+        let w = f.width();
+        let chips = if w >= 56 { 5 + 2 * STATES + 1 } else { 0 };
+        f.put(1, y, "/", bold(OWN), 1);
+        let end = w - chips - 1;
+        for x in 3..end {
+            f.put(x, y, " ", on(TEXT, theme::STATUS), 1);
+        }
+        let room = end.saturating_sub(5);
+        if self.typing || !self.filter.is_empty() {
+            let x = f.put(4, y, tail(&self.filter, room.saturating_sub(1)), TEXT, room);
+            if self.typing {
+                f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+            }
+        } else {
+            f.put(4, y, "filter by host, project or state", FAINT, room);
+        }
+        if chips > 0 {
+            let x = end + 1;
+            f.put(
+                x,
+                y,
+                " all ",
+                if self.only.is_none() { CHIP } else { FAINT },
+                5,
+            );
+            for (i, (m, style)) in MARKS.iter().enumerate() {
+                let style = if self.only == Some(i) { CHIP } else { *style };
+                f.put(x + 6 + 2 * i, y, m, style, 1);
+            }
+        }
+    }
+
+    fn list(&mut self, f: &mut Frame, above: usize, body: usize) {
+        if self.lines.is_empty() {
+            let text = match self.trouble {
+                Some(t) => t,
+                None if self.narrowed() => "nothing matches",
+                None => "no machines",
+            };
+            f.put(1, above, text, FAINT, f.width());
+            return;
+        }
+        // More about the selected one takes a line of its own, below it.
+        let more = usize::from(body >= 6 && self.selected().is_some());
+        let first = match self.lines.get(self.at.wrapping_sub(1)) {
+            Some(Line::Pane { .. }) | None => self.at,
+            // With the heading, where that is right above.
+            Some(_) if body > 1 => self.at - 1,
+            Some(_) => self.at,
+        };
+        if !self.beyond {
+            let last = self.at + more;
+            self.top = self.top.min(first).max((last + 1).saturating_sub(body));
+        }
+        let all = self.lines.len() + more;
+        self.top = self.top.min(all.saturating_sub(body));
+        let cols = self.columns(f.width());
+        for (y, v) in (self.top..all).take(body).enumerate() {
+            let y = above + y;
+            if more == 1 && v == self.at + 1 {
+                if let Some((h, p)) = self.selected() {
+                    self.detail(f, y, h, p);
+                }
+                continue;
+            }
+            let i = v - usize::from(more == 1 && v > self.at);
+            match self.lines[i] {
+                Line::Waiting(_) => {
+                    let x = f.put(1, y, "NEED YOU", OWN, f.width());
+                    f.put(x, y, " · oldest first", FAINT, f.width());
+                }
+                Line::Host(h) => self.heading(f, y, &self.hosts[h]),
+                Line::Blank => {}
+                Line::Pane {
+                    host,
+                    pane,
+                    waiting,
+                } => self.row(f, y, (host, pane), waiting, i == self.at, &cols),
+            }
+        }
+    }
+
+    fn columns(&self, w: usize) -> Columns {
+        let mut c = Columns::default();
+        for l in &self.lines {
+            if let Line::Pane {
+                host,
+                pane,
+                waiting,
+            } = *l
+            {
+                let (h, p) = (&self.hosts[host], &self.hosts[host].panes[pane]);
+                if waiting {
+                    c.host = c.host.max(h.name.len());
+                }
+                c.place = c.place.max(columns(&place(h, p)));
+                c.path = c.path.max(columns(&self.path(h, p)));
+            }
+        }
+        c.host = c.host.min(w / 4);
+        c.place = c.place.min(w / 4).max(8);
+        c.path = if w >= WIDER { c.path.min(w / 5) } else { 0 };
+        c.text = w >= WIDE;
+        c
+    }
+
+    fn row(
+        &self,
+        f: &mut Frame,
+        y: usize,
+        at: (usize, usize),
+        waiting: bool,
+        selected: bool,
+        c: &Columns,
+    ) {
+        let (h, w) = (&self.hosts[at.0], f.width());
+        let p = &h.panes[at.1];
+        let fresh = h.health == Health::Ok;
+        let faint = |s: Style| if fresh { s } else { FAINT };
+        if selected {
+            f.paint(y, on(TEXT, theme::SELECTED));
+            f.put(0, y, "◆", OWN, 1);
+        }
+        let (m, style) = mark(p.state);
+        f.put(2, y, m, style, 1);
+        let name = faint(if waiting { HEAD } else { TEXT });
+        let mut x = 4;
+        if waiting {
+            f.put(x, y, &h.name, name, c.host);
+            x += c.host + 1;
+        }
+        let age = self.age(p);
+        // Its number last, where the line ends.
+        let end = if w > 30 { w - 6 } else { w };
+        let place = place(h, p);
+        if !c.text {
+            f.put(x, y, &place, name, end.saturating_sub(x));
+        } else {
+            f.put(x, y, &place, name, c.place);
+            x += c.place + 2;
+            if c.path > 0 && !waiting {
+                f.put(x, y, tail(&self.path(h, p), c.path), FAINT, c.path);
+                x += c.path + 2;
+            }
+            let mut end = end;
+            if waiting
+                && !fresh
+                && let Some(a) = h.age
+            {
+                let t = format!("stale, seen {} ago", ago(a));
+                let wide = columns(&t);
+                if x + 20 + wide < end {
+                    f.put(end - wide, y, &t, FAINT, wide);
+                    end -= wide + 2;
+                }
+            }
+            let (what, style) = work(p, waiting);
+            f.put(x, y, &what, faint(style), end.saturating_sub(x));
+        }
+        if let Some(t) = age.filter(|_| w > 30) {
+            f.put(w - 1 - t.len(), y, &t, FAINT, 4);
+        }
+    }
+
+    /// Since the last output.
+    fn age(&self, p: &PaneRow) -> Option<String> {
+        if p.activity <= 0 {
+            return None;
+        }
+        let s = u64::try_from(self.now - p.activity).unwrap_or(0);
+        Some(if s < 60 {
+            "now".to_owned()
+        } else {
+            ago(Duration::from_secs(s))
+        })
+    }
+
+    /// Where it is comes first, so that nothing a pane says passes for another's.
+    fn detail(&self, f: &mut Frame, y: usize, h: &HostPanes, p: &PaneRow) {
+        let w = f.width();
+        let mut x = f.put(7, y, &h.name, FAINT, w);
+        let path = self.path(h, p);
+        let age = match self.age(p) {
+            Some(a) if a == "now" => "last output now".to_owned(),
+            Some(a) => format!("last output {a} ago"),
+            None => String::new(),
+        };
+        // Where there is room, the line above has it.
+        let title = if w < WIDE { p.title.as_str() } else { "" };
+        for t in [&path, &p.command, &age, title] {
+            if !t.is_empty() {
+                x = f.put(x, y, " · ", FAINT, w);
+                x = f.put(x, y, t, FAINT, w);
+            }
+        }
+    }
+
+    fn path(&self, h: &HostPanes, p: &PaneRow) -> String {
+        let own = self.own.name.as_deref() == Some(&h.name);
+        let rest = self.own.home.as_deref().filter(|_| own);
+        match rest.and_then(|home| p.path.strip_prefix(home)) {
+            Some(r) if r.is_empty() || r.starts_with('/') => format!("~{r}"),
+            _ => p.path.clone(),
+        }
+    }
+
+    fn heading(&self, f: &mut Frame, y: usize, h: &HostPanes) {
+        let w = f.width();
+        let mut x = f.put(1, y, &h.name, HEAD, w) + 1;
+        let own = self.own.name.as_deref() == Some(&h.name);
+        match &h.health {
+            Health::Unknown => {
+                x = f.put(x, y, "… not known yet", FAINT, w);
+            }
+            Health::Failed(why) => {
+                x = f.put(x, y, "◐", WARN, w) + 1;
+                let seen = match h.age {
+                    Some(a) if a < STALE => format!("stale, seen {} ago", ago(a)),
+                    Some(a) => format!("off, seen {} ago", ago(a)),
+                    None => String::new(),
+                };
+                if !seen.is_empty() {
+                    x = f.put(x, y, &seen, WARN, w);
+                    x = f.put(x, y, " · ", FAINT, w);
+                }
+                x = f.put(x, y, why, FAINT, w);
+            }
+            Health::Ok => {
+                x = f.put(x, y, "●", ink(theme::DONE), w) + 1;
+                if own {
+                    x = f.put(x, y, "here", FAINT, w) + 1;
+                }
+                // Where the hosts are asked less often, it may be so no longer.
+                if let Some(a) = h.age.filter(|a| a.as_secs() >= 10) {
+                    x = f.put(x, y, &format!("{} ago", ago(a)), FAINT, w) + 1;
+                }
+                if h.server.is_none() {
+                    x = f.put(x, y, "no tmux server", FAINT, w) + 1;
+                }
+                if h.rejected > 0 {
+                    x = f.put(x, y, &format!("?{}", h.rejected), FAINT, w);
+                }
+            }
+        }
+        // How many there are of each, on the right.
+        let mut n = [0; STATES];
+        let mut idle = 0;
+        for p in &h.panes {
+            match rank(p.state) {
+                Some(i) => n[i] += 1,
+                None => idle += 1,
+            }
+        }
+        let some = n.iter().copied().zip(MARKS).chain([(idle, ("·", FAINT))]);
+        let some: Vec<_> = some
+            .filter(|s| s.0 > 0)
+            .map(|(n, (m, style))| (m, style, n.to_string()))
+            .collect();
+        let wide: usize = some.iter().map(|s| 2 + s.2.len()).sum();
+        if x + 1 + wide > w {
+            return;
+        }
+        let mut x = w - wide;
+        for (i, (m, style, n)) in some.iter().enumerate() {
+            x = f.put(x, y, m, *style, 1);
+            // Only the mark is on a plate.
+            let style = if style.bg == 0 { *style } else { TEXT };
+            x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
+        }
+    }
+
+    /// The last lines of the selected pane.
+    fn look_at(&self, f: &mut Frame, y: usize) {
+        rule(f, y);
+        for i in 1..PREVIEW + 2 {
+            f.paint(y + i, on(TEXT, theme::PREVIEW));
+        }
+        let w = f.width();
+        let Some((h, p)) = self.selected().filter(|_| !self.help) else {
+            f.put(1, y + 1, "preview", FAINT, w);
+            return;
+        };
+        let x = f.put(1, y + 1, &format!("preview · {} ", h.name), FAINT, w);
+        let x = f.put(x, y + 1, &place(h, p), FAINT, w / 2);
+        let Some((server, pane)) = self.local() else {
+            f.put(x, y + 1, " · so far only of this machine's panes", FAINT, w);
+            return;
+        };
+        f.put(x, y + 1, &format!(" · last {PREVIEW} lines"), FAINT, w);
+        if let Some((s, p, lines)) = &self.preview
+            && (*s, *p) == (server, pane)
+        {
+            for (i, l) in lines.iter().enumerate() {
+                f.put_styled(1, y + 2 + i, l, w.saturating_sub(2));
+            }
+        }
+    }
+
+    fn help_text(&self, f: &mut Frame, above: usize, body: usize) {
+        for (y, (name, keys)) in self.keys.all().take(body).enumerate() {
+            let x = f.put(1, above + y, &keys.join(" "), HEAD, 16);
+            let what = action::find(&format!("panel.{name}")).map_or("", |a| a.summary);
+            f.put(x.max(17) + 1, above + y, what, TEXT, f.width());
+        }
+    }
+
+    /// `has`: there is a line for the filter elsewhere.
+    fn status(&self, f: &mut Frame, y: usize, has: bool) {
+        let w = f.width();
+        let mut x = 1;
+        if !has && (self.typing || !self.filter.is_empty()) {
+            x = f.put(x, y, "/", bold(OWN), w);
+            if self.typing {
+                x = f.put(x, y, tail(&self.filter, w.saturating_sub(x + 1)), TEXT, w);
+                f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+                return;
+            }
+            x = f.put(x, y, &self.filter, TEXT, w / 2) + 2;
+        }
+        // Where the list would be it says so too, when there is none.
+        let what = self
+            .message
+            .or(self.trouble.filter(|_| !self.lines.is_empty()));
+        if let Some(t) = what {
+            f.put(x, y, t, WARN, w);
+            return;
+        }
+        if self.help {
+            f.put(x, y, "any key goes back", FAINT, w);
+            return;
+        }
+        // In this order, as many as there is room for; never without the last.
+        let all = [
+            ("open", "open"),
+            ("seen", "mark seen"),
+            ("state", "state"),
+            ("filter", "filter"),
+            ("next_group", "hosts"),
+        ];
+        let width = |k: &str, label: &str| columns(k) + 1 + label.len();
+        let help = self.key_of("help");
+        let last = width(&help, "help");
+        for (name, label) in all {
+            let k = self.key_of(name);
+            if !k.is_empty() && x + width(&k, label) + 3 + last < w {
+                x = hint(f, x, y, &k, label);
+            }
+        }
+        if !help.is_empty() {
+            hint(f, x, y, &help, "help");
+        }
+    }
+
+    /// The key of something, as it is shown; empty: it has none.
+    fn key_of(&self, name: &str) -> String {
+        let keys = |n: &str| {
+            self.keys
+                .all()
+                .find(|(k, _)| *k == n)
+                .map_or(&[][..], |k| k.1)
+        };
+        let has = |n: &str, k: &str| keys(n).iter().any(|x| x == k);
+        if name == "next_group" && has("next_group", "Right") && has("prev_group", "Left") {
+            return "←→".to_owned();
+        }
+        match keys(name).first().map_or("", String::as_str) {
+            "Enter" => "⏎".to_owned(),
+            k => k.to_owned(),
+        }
+    }
+}
+
+fn hint(f: &mut Frame, x: usize, y: usize, key: &str, label: &str) -> usize {
+    let x = f.put(x, y, key, HEAD, f.width());
+    f.put(x + 1, y, label, FAINT, f.width()) + 3
+}
+
+/// A line across.
+fn rule(f: &mut Frame, y: usize) {
+    for x in 0..f.width() {
+        f.put(x, y, "─", ink(theme::LINE), 1);
+    }
+}
+
+#[derive(Default)]
+struct Columns {
+    host: usize,
+    place: usize,
+    path: usize,
+    text: bool,
+}
+
+/// The number and the name of its window, and the session where there are several.
+fn place(h: &HostPanes, p: &PaneRow) -> String {
+    if h.panes.iter().any(|o| o.session != p.session) {
+        format!("{}:{} {}", p.session, p.window, p.window_name)
+    } else {
+        format!("{} {}", p.window, p.window_name)
+    }
+}
+
+const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
+
+/// What goes on in it.
+fn work(p: &PaneRow, waiting: bool) -> (String, Style) {
+    // Agents put a mark of their own before the title.
+    let title = match p.title.split_once(' ') {
+        Some((m, rest)) if m.chars().count() == 1 && !m.is_ascii() => rest,
+        _ => &p.title,
+    };
+    let Some(s) = p.state else {
+        // Many programs leave the title of the shell before.
+        return if SHELLS.contains(&p.command.as_str()) {
+            ("shell".to_owned(), FAINT)
+        } else {
+            (p.command.clone(), TEXT)
+        };
+    };
+    let (what, why) = says(s);
+    let title = if title.is_empty() { &p.command } else { title };
+    let t = if waiting {
+        format!("{what}{why} · {title}")
+    } else if p.command == "claude" || *title == p.command {
+        title.to_owned()
+    } else {
+        format!("{} · {title}", p.command)
+    };
+    (t, TEXT)
+}
+
+/// How long ago.
+fn ago(age: Duration) -> String {
+    let s = age.as_secs();
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+/// The end of a text, in so many columns.
+fn tail(s: &str, max: usize) -> &str {
+    let mut from = 0;
+    while columns(&s[from..]) > max && from < s.len() {
+        from += s[from..].chars().next().map_or(1, char::len_utf8);
+    }
+    &s[from..]
+}

@@ -1,0 +1,17 @@
+# Publishable-repo gate: one ERE per line, matched case-insensitively by scripts/scan-private-terms.
+# Blank lines and lines starting with # are ignored. These generic patterns always apply.
+# Add your own in .private-terms (gitignored, same format): host names, user names, people, employer, ticket prefixes, private project names, private domains.
+# IPv4 addresses
+(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|\.([^0-9]|$)|$)
+# IPv6 addresses: all eight groups, or a routable or private prefix with `::` (not MACs, dates, colon SGR sequences or Rust paths)
+(^|[^0-9a-z:])([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}([^0-9a-z:]|$)
+(^|[^0-9a-z:])(f[cd][0-9a-f]{2}|fe80|2[0-9a-f]{3}):([0-9a-f]{1,4}:)*:([0-9a-f]{1,4}|[^0-9a-z:]|$)
+# home directories
+/home/[^/[:space:]]+
+/Users/[^/[:space:]]+
+# e-mail addresses
+[a-z0-9._%+-]+@[a-z0-9-]+\.[a-z0-9.-]*[a-z]
+# private keys
+-----BEGIN [a-z ]*PRIVATE KEY-----
+# tailnet names
+\.ts\.net

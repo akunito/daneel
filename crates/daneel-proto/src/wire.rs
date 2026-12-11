@@ -1,0 +1,254 @@
+use crate::{FIELDS, PROTO, US};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    pub version: String,
+    pub capabilities: Vec<String>,
+}
+
+impl Agent {
+    pub fn can(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+}
+
+/// Identifies one run of a tmux server: pane ids are only meaningful within it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub pid: u32,
+    pub start_time: u64,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pane {
+    pub session: String,
+    pub window_index: u32,
+    pub window_id: u32,
+    pub pane_id: u32,
+    pub window_name: String,
+    pub command: String,
+    /// As the agent hook wrote it; empty when it is not a plain word. `daneel-core` gives it a meaning.
+    pub state: String,
+    pub claude_session: String,
+    pub opencode_session: String,
+    pub window_active: bool,
+    pub pane_active: bool,
+    /// Clients attached to the session.
+    pub attached: u32,
+    /// Unix time of the last output in the window.
+    pub activity: u64,
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub agent: Agent,
+    /// `None`: no tmux server is running.
+    pub server: Option<Server>,
+    pub panes: Vec<Pane>,
+    /// Lines that are not a valid record. They are left out, never guessed at.
+    pub rejected: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WireError {
+    /// Not an agent's answer at all.
+    NotAgent,
+    /// The agent speaks a protocol this client does not.
+    Protocol(u32),
+    /// The answer ends before its END line, or goes on after it.
+    Truncated,
+    /// The agent reported an error.
+    Agent(String),
+}
+
+impl std::fmt::Display for WireError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WireError::NotAgent => f.write_str("the answer is not from daneel-agent"),
+            WireError::Protocol(p) => write!(
+                f,
+                "the agent speaks protocol {p}, this client speaks {PROTO}"
+            ),
+            WireError::Truncated => f.write_str("the agent's answer is incomplete"),
+            WireError::Agent(code) => write!(f, "the agent reported: {code}"),
+        }
+    }
+}
+
+impl std::error::Error for WireError {}
+
+/// Longest text field kept, in bytes.
+const MAX_TEXT: usize = 512;
+
+/// More panes than this in one answer are rejected.
+pub const MAX_PANES: usize = 4096;
+
+/// A value no pane could have known when it chose its title or path. `RandomState` is seeded by the operating system.
+pub fn nonce() -> String {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    format!("{:016x}", RandomState::new().build_hasher().finish())
+}
+
+pub fn parse(out: &[u8], nonce: &str) -> Result<Reply, WireError> {
+    let text = String::from_utf8_lossy(out);
+    let mut lines = text.split('\n');
+    let head = lines.next().unwrap_or("");
+    if let Some(code) = head.strip_prefix("ERR ") {
+        return Err(if is_token(code, 64) {
+            WireError::Agent(code.to_owned())
+        } else {
+            WireError::NotAgent
+        });
+    }
+    let (agent, server) = header(head)?;
+    let mut reply = Reply {
+        agent,
+        server,
+        panes: Vec::new(),
+        rejected: 0,
+    };
+    loop {
+        // The last piece, after the final newline, is empty; running out of pieces is a missing END.
+        let l = lines.next().ok_or(WireError::Truncated)?;
+        if l.strip_prefix("END ") == Some(nonce) {
+            break;
+        }
+        let fields = l.strip_prefix('P').and_then(|l| l.strip_prefix(nonce));
+        match fields.and_then(|f| f.strip_prefix(US)).and_then(pane) {
+            Some(p) if reply.server.is_some() && reply.panes.len() < MAX_PANES => {
+                reply.panes.push(p)
+            }
+            _ => reply.rejected += 1,
+        }
+    }
+    if lines.next() != Some("") || lines.next().is_some() {
+        return Err(WireError::Truncated);
+    }
+    Ok(reply)
+}
+
+fn header(line: &str) -> Result<(Agent, Option<Server>), WireError> {
+    let mut w = line.split(' ');
+    if w.next() != Some("DANEEL") {
+        return Err(WireError::NotAgent);
+    }
+    let proto = w.next().and_then(uint).ok_or(WireError::NotAgent)?;
+    if proto != u64::from(PROTO) {
+        return Err(WireError::Protocol(
+            u32::try_from(proto).unwrap_or(u32::MAX),
+        ));
+    }
+    let rest = (|| {
+        let version = w.next().filter(|v| is_token(v, 32))?.to_owned();
+        let capabilities = w
+            .next()?
+            .split(',')
+            .map(|c| is_token(c, 32).then(|| c.to_owned()))
+            .collect::<Option<_>>()?;
+        let server = match w.next()? {
+            "DOWN" => None,
+            "UP" => Some(Server {
+                pid: u32::try_from(uint(w.next()?)?).ok()?,
+                start_time: uint(w.next()?)?,
+                version: w.next().filter(|v| is_token(v, 32))?.to_owned(),
+            }),
+            _ => return None,
+        };
+        w.next().is_none().then_some((
+            Agent {
+                version,
+                capabilities,
+            },
+            server,
+        ))
+    })();
+    rest.ok_or(WireError::NotAgent)
+}
+
+fn pane(line: &str) -> Option<Pane> {
+    let mut f = line.split(US);
+    let mut next = || f.next();
+    let num = |s: &str| u32::try_from(uint(s)?).ok();
+    let pane = Pane {
+        session: clean(next()?),
+        window_index: num(next()?)?,
+        window_id: num(next()?.strip_prefix('@')?)?,
+        pane_id: num(next()?.strip_prefix('%')?)?,
+        window_name: clean(next()?),
+        command: clean(next()?),
+        state: word(next()?, b":"),
+        claude_session: word(next()?, b"-_"),
+        opencode_session: word(next()?, b"-_"),
+        window_active: flag(next()?)?,
+        pane_active: flag(next()?)?,
+        attached: num(next()?)?,
+        activity: uint(next()?)?,
+        path: clean(next()?),
+        title: clean(next()?),
+    };
+    f.next().is_none().then_some(pane)
+}
+
+const _: () = assert!(
+    FIELDS.len() == 15,
+    "pane() reads exactly the fields the agent sends"
+);
+
+/// Plain decimal digits only (`str::parse` also takes a leading `+`).
+fn uint(s: &str) -> Option<u64> {
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        s.parse().ok()
+    } else {
+        None
+    }
+}
+
+fn flag(s: &str) -> Option<bool> {
+    match s {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
+/// Letters, digits and `.`, `_`, `-`, starting with a letter or digit.
+fn is_token(s: &str, max: usize) -> bool {
+    s.len() <= max && is_word(s, b"._-")
+}
+
+fn is_word(s: &str, also: &[u8]) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || also.contains(&b))
+}
+
+/// States and session ids end up in commands: one word that cannot be read as an option or a path, or nothing.
+fn word(s: &str, also: &[u8]) -> String {
+    if s.len() <= 64 && is_word(s, also) {
+        s.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Free text: what could act on a terminal or reorder the line becomes U+FFFD, and the length is bounded.
+pub fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len().min(MAX_TEXT));
+    for c in s.chars() {
+        let c = if hostile(c) { '\u{fffd}' } else { c };
+        if out.len() + c.len_utf8() > MAX_TEXT {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Control characters (C0, DEL, C1), line and paragraph separators, and the invisible characters that reorder or hide text.
+fn hostile(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+}

@@ -1,0 +1,504 @@
+//! Negative tests of the repository guards: each one must be able to fail.
+
+use daneel_lab::{assert_fails_with, assert_ok};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    /// A throwaway git repository holding only the scanner and its generic patterns.
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("dt-guard-{name}-{}", std::process::id()));
+        let s = Scratch(dir);
+        std::fs::create_dir_all(s.0.join("scripts")).expect("mkdir");
+        for f in [
+            "scripts/scan-private-terms",
+            "scripts/check-golden",
+            ".private-terms.example",
+        ] {
+            std::fs::copy(format!("{REPO}/{f}"), s.0.join(f)).expect("copy");
+        }
+        assert_ok(&s.git(&["init", "-q"]));
+        s
+    }
+
+    fn cmd(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
+        c.current_dir(&self.0)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE");
+        c
+    }
+
+    fn git(&self, args: &[&str]) -> Output {
+        self.cmd("git").args(args).output().expect("spawn git")
+    }
+
+    fn stage(&self, file: &str, text: &str) {
+        std::fs::write(self.0.join(file), text).expect("write");
+        assert_ok(&self.git(&["add", "-f", "--", file]));
+    }
+
+    fn scan_message(&self, text: &str) -> Output {
+        std::fs::write(self.0.join("msg"), text).expect("write");
+        self.cmd("sh")
+            .args(["scripts/scan-private-terms", "--message", "msg"])
+            .output()
+            .expect("spawn scan")
+    }
+
+    fn scan(&self) -> Output {
+        self.cmd("sh")
+            .args(["scripts/scan-private-terms", "--staged"])
+            .output()
+            .expect("spawn scan")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+// Assembled at run time, or the scanner would reject this very file.
+fn private_samples() -> Vec<String> {
+    vec![
+        ["192", "0", "2", "7"].join("."),
+        ["", "home", "someone", "x"].join("/"),
+        ["someone", "example.org"].join("@"),
+        ["-----BEGIN OPENSSH", "PRIVATE KEY-----"].join(" "),
+    ]
+}
+
+#[test]
+fn staged_scan_passes_clean_content() {
+    let s = Scratch::new("clean");
+    s.stage("a.txt", "host-a and host-b\n");
+    assert_ok(&s.scan());
+}
+
+#[test]
+fn staged_scan_rejects_each_kind_of_private_content() {
+    for (i, sample) in private_samples().into_iter().enumerate() {
+        let s = Scratch::new(&format!("content{i}"));
+        s.stage("a.txt", &format!("before\n{sample}\n"));
+        let out = s.scan();
+        assert_fails_with(&out, "private terms found");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("a.txt:2:"),
+            "{out:?}"
+        );
+    }
+}
+
+/// What is committed is the index: cleaning the working copy without staging it must not pass.
+#[test]
+fn staged_scan_reads_the_index_not_the_working_tree() {
+    let s = Scratch::new("index");
+    s.stage("a.txt", &private_samples()[0]);
+    std::fs::write(s.0.join("a.txt"), "clean\n").expect("write");
+    assert_fails_with(&s.scan(), "private terms found");
+}
+
+#[test]
+fn staged_scan_rejects_names_odd_names_and_owner_terms() {
+    let s = Scratch::new("names");
+    std::fs::write(s.0.join(".private-terms"), "secretproject\n").expect("write");
+    s.stage("SecretProject.txt", "clean\n");
+    assert_fails_with(&s.scan(), "private term in file name");
+
+    let s = Scratch::new("odd");
+    s.stage("ñ \"x\".txt", &private_samples()[0]);
+    assert_fails_with(&s.scan(), "private terms found");
+}
+
+/// `git show` of a path that git quotes must not turn into an empty, passing scan of a staged binary either.
+#[test]
+fn staged_scan_reads_binary_files() {
+    let s = Scratch::new("binary");
+    s.stage("a.bin", &format!("\0\0contact: {}\0", private_samples()[2]));
+    assert_fails_with(&s.scan(), "private terms found");
+}
+
+#[test]
+fn staged_scan_rejects_the_owner_list_itself_and_a_broken_one() {
+    let s = Scratch::new("owner");
+    s.stage(".private-terms", "x\n");
+    assert_fails_with(&s.scan(), "must never be committed");
+
+    let s = Scratch::new("regex");
+    std::fs::write(s.0.join(".private-terms"), "(\n").expect("write");
+    s.stage("a.txt", "clean\n");
+    assert_fails_with(&s.scan(), "invalid pattern list");
+}
+
+#[test]
+fn staged_scan_sees_past_stray_bytes_and_sentence_ends() {
+    let s = Scratch::new("latin1");
+    std::fs::write(
+        s.0.join("a.txt"),
+        [b"\xe9 ", private_samples()[2].as_bytes(), b"\n"].concat(),
+    )
+    .expect("write");
+    assert_ok(&s.git(&["add", "a.txt"]));
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("stop");
+    s.stage("a.txt", &format!("It is {}.\n", private_samples()[0]));
+    assert_fails_with(&s.scan(), "private terms found");
+}
+
+#[test]
+fn tree_scan_rejects_a_symlink_target() {
+    let s = Scratch::new("link");
+    let scan = || {
+        s.cmd("sh")
+            .args(["scripts/scan-private-terms", "--tree", "."])
+            .output()
+            .expect("spawn scan")
+    };
+    std::fs::remove_dir_all(s.0.join(".git")).expect("rm");
+    assert_ok(&scan());
+    std::os::unix::fs::symlink(&private_samples()[1], s.0.join("l")).expect("symlink");
+    assert_fails_with(&scan(), "private term in file name");
+}
+
+#[test]
+fn message_scan_allows_only_the_attribution_address() {
+    let s = Scratch::new("msg");
+    let at = "@";
+    let trailer = format!("Co-Authored-By: Claude Opus <noreply{at}anthropic.com>");
+    assert_ok(&s.scan_message(&format!("Subject\n\n{trailer}\n")));
+    assert_fails_with(
+        &s.scan_message(&format!("Subject {}\n\n{trailer}\n", private_samples()[2])),
+        "private terms found",
+    );
+}
+
+/// Whatever the scanner cannot read must fail it, never pass.
+#[test]
+fn scan_fails_closed_on_what_it_cannot_read() {
+    let s = Scratch::new("closed");
+    let tree = || {
+        s.cmd("sh")
+            .args(["scripts/scan-private-terms", "--tree", "."])
+            .output()
+            .expect("spawn scan")
+    };
+    let out = s
+        .cmd("sh")
+        .args(["scripts/scan-private-terms", "--message", "missing"])
+        .output()
+        .expect("spawn scan");
+    assert_fails_with(&out, "cannot read");
+    std::fs::write(s.0.join("a\nb"), "clean\n").expect("write");
+    assert_fails_with(&tree(), "cannot read");
+    std::fs::remove_file(s.0.join("a\nb")).expect("rm");
+    let f = s.0.join("closed.txt");
+    std::fs::write(&f, "clean\n").expect("write");
+    std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o000))
+        .expect("chmod");
+    // Root reads mode 000 anyway, then there is nothing to test.
+    if std::fs::read(&f).is_err() {
+        assert_fails_with(&tree(), "cannot read");
+    }
+}
+
+#[test]
+fn staged_scan_sees_past_nul_bytes_utf16_and_crlf_lists() {
+    let mail = ["a", "b.org"].join("@");
+    let s = Scratch::new("nul");
+    s.stage("a.txt", &format!("\0\n{mail}\n"));
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("utf16");
+    s.stage(
+        "a.txt",
+        &mail.chars().flat_map(|c| [c, '\0']).collect::<String>(),
+    );
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("crlf");
+    std::fs::write(s.0.join(".private-terms"), "secretproject\r\n").expect("write");
+    s.stage("a.txt", "the SecretProject\n");
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("adjacent");
+    std::fs::write(
+        s.0.join("a.txt"),
+        [b"\xe9", private_samples()[0].as_bytes(), b"\xe9\n"].concat(),
+    )
+    .expect("write");
+    assert_ok(&s.git(&["add", "a.txt"]));
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("msgbyte");
+    std::fs::write(
+        s.0.join("m"),
+        [b"caf\xe9 ", mail.as_bytes(), b"\n"].concat(),
+    )
+    .expect("write");
+    let out = s
+        .cmd("sh")
+        .args(["scripts/scan-private-terms", "--message", "m"])
+        .output()
+        .expect("spawn scan");
+    assert_fails_with(&out, "private terms found");
+}
+
+#[test]
+fn staged_scan_rejects_ipv6_but_not_rust_paths() {
+    let s = Scratch::new("v6ok");
+    s.stage(
+        "a.rs",
+        "use std::ffi::c_int; a::b::c::d(1); x:y:z; 12:34:56; f::<A>::b() 38:2:255:0:0 2026:12:10 aa:bb:cc:dd:ee:ff fd::x()\n",
+    );
+    assert_ok(&s.scan());
+    for (i, sample) in [
+        ["2001:db8:", ":7"].concat(),
+        ["fd7a:115c:a1e0:", ":1"].concat(),
+        ["fe80:", ":1ff:fe23:4567:890a"].concat(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let s = Scratch::new(&format!("v6{i}"));
+        s.stage("a.txt", &format!("at {sample} now\n"));
+        assert_fails_with(&s.scan(), "private terms found");
+    }
+}
+
+#[test]
+fn staged_scan_sees_accents_nul_fields_and_odd_names() {
+    let s = Scratch::new("accent");
+    std::fs::write(s.0.join(".private-terms"), "ñandú\n").expect("write");
+    s.stage("a.txt", "el ÑANDÚ\n");
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("fields");
+    s.stage("a.bin", &format!("22\0{}\0", private_samples()[0]));
+    assert_fails_with(&s.scan(), "private terms found");
+
+    let s = Scratch::new("bytename");
+    let name = [b"a\xe9", private_samples()[0].as_bytes()].concat();
+    let name = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&name);
+    std::fs::write(s.0.join(name), "clean\n").expect("write");
+    assert_ok(&s.git(&["add", "-A"]));
+    assert_fails_with(&s.scan(), "private term in file name");
+}
+
+/// The pre-push hook up to the point where it would run the tests (no cargo here, so it never gets further).
+#[test]
+fn pre_push_accepts_only_the_checked_out_commit() {
+    let s = Scratch::new("push");
+    std::fs::create_dir(s.0.join("bin")).expect("mkdir");
+    let cargo = s.0.join("bin/cargo");
+    std::fs::write(
+        &cargo,
+        "#!/bin/sh\ncase $1 in --version) ;; *) echo reached the tests >&2; exit 9 ;; esac\n",
+    )
+    .expect("write");
+    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let git = |args: &[&str]| {
+        let o = s.git(
+            &[
+                &[
+                    "-c",
+                    "user.name=x",
+                    "-c",
+                    "user.email=x",
+                    "-c",
+                    "commit.gpgsign=false",
+                ],
+                args,
+            ]
+            .concat(),
+        );
+        assert_ok(&o);
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    let one = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "-qm", "two", "--allow-empty"]);
+    git(&["tag", "-a", "-m", "t", "v"]);
+    let path = format!(
+        "{}:{}",
+        s.0.join("bin").display(),
+        std::env::var("PATH").expect("PATH")
+    );
+    let push = |sha: &str| {
+        let mut c = s
+            .cmd("sh")
+            .arg(format!("{REPO}/.githooks/pre-push"))
+            .env("PATH", &path)
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn hook");
+        let line = format!("refs/x {sha} refs/x {}\n", "0".repeat(40));
+        std::io::Write::write_all(&mut c.stdin.take().expect("stdin"), line.as_bytes())
+            .expect("write");
+        c.wait_with_output().expect("hook")
+    };
+    assert_fails_with(&push(&one), "only that one is tested");
+    for ok in [
+        git(&["rev-parse", "HEAD"]),
+        git(&["rev-parse", "v"]),
+        "0".repeat(40),
+    ] {
+        assert_fails_with(&push(&ok), "reached the tests");
+    }
+    std::fs::write(s.0.join("dirty"), "x").expect("write");
+    assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "working tree differs");
+}
+
+/// A change of a golden file is a commit of its own, with its reason.
+#[test]
+fn golden_files_change_alone_and_with_a_reason() {
+    let s = Scratch::new("golden");
+    let git = |args: &[&str]| {
+        let id = [
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ];
+        let o = s.git(&[&id, args].concat());
+        assert_ok(&o);
+        String::from_utf8(o.stdout)
+            .expect("utf-8")
+            .trim()
+            .to_owned()
+    };
+    let check = |args: &[&str]| {
+        s.cmd("sh")
+            .arg("scripts/check-golden")
+            .args(args)
+            .output()
+            .expect("spawn")
+    };
+    let (golden, code) = ("tests/golden/a b.frame", "code");
+    std::fs::create_dir_all(s.0.join("tests/golden")).expect("mkdir");
+    let why = "Panel: wider\n\nGolden-Change: the column is wider\n";
+    // The index as it is: what the commit hook sees; then the commit, as the push hook sees it.
+    let commit = |message: &str, wrong: Option<&str>| {
+        std::fs::write(s.0.join("msg"), message).expect("write");
+        let before = git(&["rev-parse", "HEAD"]);
+        let index = check(&["--index", "msg"]);
+        git(&["commit", "-q", "-F", "msg"]);
+        let pushed = check(&["--commits", &format!("{before}..HEAD")]);
+        for o in [index, pushed] {
+            match wrong {
+                Some(w) => assert_fails_with(&o, w),
+                None => assert_ok(&o),
+            }
+        }
+    };
+    s.stage(golden, "1");
+    s.stage(code, "1");
+    std::fs::write(s.0.join("msg"), "new").expect("write");
+    assert_ok(&check(&["--index", "msg"]));
+    git(&["commit", "-q", "-m", "new"]);
+    let start = git(&["rev-parse", "HEAD"]);
+    assert_ok(&check(&["--commits", "HEAD"]));
+
+    s.stage(golden, "2");
+    commit(why, None);
+    // Another new one with code is no change of what was right.
+    s.stage("tests/golden/new.frame", "1");
+    s.stage(code, "2");
+    commit("More", None);
+    let good = git(&["rev-parse", "HEAD"]);
+
+    let (two, reason) = ("two commits", "does not say why");
+    s.stage(golden, "3");
+    s.stage(code, "3");
+    commit(why, Some(two));
+    s.stage(golden, "4");
+    commit(
+        "Panel\n\nThis is a Golden-Change: in prose, which\nis not one.\n",
+        Some(reason),
+    );
+    s.stage(golden, "5");
+    commit("Panel\n\nGolden-Change:\n", Some(reason));
+    git(&["mv", golden, "tests/golden/moved.frame"]);
+    commit("Moved", Some(reason));
+    git(&["rm", "-q", "tests/golden/moved.frame"]);
+    commit("Gone", Some(reason));
+    s.stage(code, "6");
+    commit("Fine", None);
+    // Neither the last nor the first of those that are pushed.
+    assert_fails_with(&check(&["--commits", &format!("{good}..HEAD")]), two);
+    assert_ok(&check(&["--commits", &format!("{start}..{good}")]));
+
+    // Amended until it has both: only the push can tell.
+    git(&["reset", "-q", "--hard", &good]);
+    s.stage(golden, "7");
+    commit(why, None);
+    s.stage(code, "7");
+    git(&["commit", "-q", "--amend", "--no-edit"]);
+    assert_fails_with(&check(&["--commits", &format!("{good}..HEAD")]), two);
+    assert_eq!(check(&[]).status.code(), Some(2));
+    // No commits is no answer.
+    for bad in [&["--commits"][..], &["--commits", "no-such-thing"]] {
+        assert!(!check(bad).status.success(), "{bad:?}");
+    }
+
+    // A merge brings in what the other side has rightly done, golden and code in commits of their own.
+    git(&["reset", "-q", "--hard", &good]);
+    git(&["checkout", "-q", "-b", "side"]);
+    s.stage(golden, "8");
+    commit(why, None);
+    s.stage(code, "8");
+    commit("Code", None);
+    git(&["checkout", "-q", "-"]);
+    s.stage("else", "1");
+    commit("Else", None);
+    git(&["merge", "-q", "--no-commit", "--no-ff", "side"]);
+    std::fs::write(s.0.join("msg"), "Merge").expect("write");
+    assert_ok(&check(&["--index", "msg"]));
+    git(&["commit", "-q", "-m", "Merge"]);
+    assert_ok(&check(&["--commits", &format!("{good}..HEAD")]));
+    // What the merge settles itself still needs a reason, but cannot be two commits.
+    s.stage(golden, "9");
+    s.stage(code, "9");
+    git(&["commit", "-q", "--amend", "-m", "Merge"]);
+    let last = ["--commits", "-1", "HEAD"];
+    assert_fails_with(&check(&last), reason);
+    git(&["commit", "-q", "--amend", "-m", why]);
+    assert_ok(&check(&last));
+
+    // Any crate's, and after a line that looks like the end of the message.
+    git(&["reset", "-q", "--hard", &good]);
+    std::fs::create_dir_all(s.0.join("crates/x/tests/golden")).expect("mkdir");
+    s.stage("crates/x/tests/golden/b", "1");
+    commit("New", None);
+    s.stage("crates/x/tests/golden/b", "2");
+    commit("Other", Some(reason));
+    s.stage("crates/x/tests/golden/b", "3");
+    commit("Other\n\n---\n\nGolden-Change: so\n", None);
+
+    // What no remote has is still new: it may be changed with its code, and a commit that has both may be amended.
+    git(&["reset", "-q", "--hard", &good]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    s.stage("tests/golden/later.frame", "1");
+    s.stage(code, "10");
+    commit("Later", None);
+    s.stage("tests/golden/later.frame", "2");
+    s.stage(code, "11");
+    commit("Later still", None);
+    s.stage(golden, "10");
+    commit("No reason", Some(reason));
+}

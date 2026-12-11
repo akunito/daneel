@@ -1,0 +1,152 @@
+use crate::model::{Own, Panel, Then};
+use daneel_client::panel::Answer;
+use daneel_client::{own, panel_now};
+use daneel_core::config::Config;
+use daneel_core::{Code, Error};
+use daneel_term::{Event, Terminal};
+use std::io::{Read, Write};
+use std::os::fd::AsFd;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How often the service is asked. It only says what it knows.
+const EVERY: Duration = Duration::from_millis(500);
+
+/// What has come in since the last look.
+#[derive(Default)]
+struct News {
+    answer: Option<Answer>,
+    /// Of a server, a pane, what it shows.
+    look: Option<(i64, i64, String)>,
+}
+
+/// The pane to look at, a server and its number.
+type Wanted = (Mutex<Option<(i64, i64)>>, Condvar);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn unix_now() -> i64 {
+    let t = SystemTime::now().duration_since(UNIX_EPOCH);
+    t.map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0))
+}
+
+/// Until somebody closes it. `reload`: the configuration as it is by then.
+pub fn run(
+    config: &Config,
+    reload: impl Fn() -> Option<Config> + Send + 'static,
+    runtime: &Path,
+) -> Result<(), Error> {
+    if config.enabled_hosts().next().is_none() {
+        return Err(Error::new(
+            Code::NoHosts,
+            "the configuration has no enabled hosts",
+        ));
+    }
+    let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
+    let (mut woken, mut waker) = std::io::pipe().map_err(failed)?;
+    let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
+    let name = config.self_name.clone();
+    let mut panel = Panel::new(config.keys.clone(), Own { name, home });
+    let mut terminal = Terminal::open().map_err(failed)?;
+    let news = Arc::new(Mutex::new(News::default()));
+    let wanted = Arc::new(Wanted::default());
+    // Neither is ever joined: it may be waiting for an answer when this ends. A key does not.
+    let (slot, want, mut wake) = (
+        news.clone(),
+        wanted.clone(),
+        waker.try_clone().map_err(failed)?,
+    );
+    let here = config.clone();
+    std::thread::spawn(move || {
+        loop {
+            let now = *lock(&want.0);
+            if let Some((server, pane)) = now {
+                let text = own::capture(&here, server, pane).unwrap_or_default();
+                lock(&slot).look = Some((server, pane, text));
+                if wake.write_all(&[0]).is_err() {
+                    return;
+                }
+            }
+            let same = |w: &mut Option<(i64, i64)>| *w == now;
+            drop(want.1.wait_timeout_while(lock(&want.0), EVERY, same));
+        }
+    });
+    let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
+    let mine = config.clone();
+    std::thread::spawn(move || {
+        loop {
+            let mut answer = panel_now(&config, &runtime);
+            // Which of the two has the old one?
+            if answer == Answer::OtherConfig
+                && let Some(c) = reload().filter(|c| *c != config)
+            {
+                config = c;
+                answer = panel_now(&config, &runtime);
+            }
+            let had = lock(&slot).answer.replace(answer);
+            if had.is_none() && waker.write_all(&[0]).is_err() {
+                return;
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+    loop {
+        let (w, h) = terminal.size();
+        // Gone, and nobody left to tell.
+        if terminal.show(panel.render(w, h)).is_err() {
+            return Ok(());
+        }
+        let look = panel.local();
+        let mut now = lock(&wanted.0);
+        if *now != look {
+            *now = look;
+            wanted.1.notify_one();
+        }
+        drop(now);
+        for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
+            match e {
+                Event::Quit => return Ok(()),
+                Event::Key(k) => match panel.key(k) {
+                    Then::Stay => {}
+                    Then::Close => return Ok(()),
+                    Then::Open { server, pane } => match own::open(&mine, server, pane) {
+                        Ok(()) => return Ok(()),
+                        Err(why) => panel.say(why),
+                    },
+                    Then::Join { host, server, pane } => {
+                        let found = mine.enabled_hosts().find(|h| h.name == host);
+                        let server = format!("{}-{}", server.pid, server.start_time);
+                        match found.map(|h| own::join(&mine, h, &server, pane)) {
+                            Some(Ok(())) => return Ok(()),
+                            Some(Err(why)) => panel.say(why),
+                            None => panel.say("that machine is not in this configuration"),
+                        }
+                    }
+                    Then::Seen { server, pane } => {
+                        if let Err(why) = own::seen(&mine, server, pane) {
+                            panel.say(why);
+                        }
+                    }
+                },
+                Event::Paste(t) => panel.paste(&t),
+                Event::Resize => {}
+                Event::Ready => {
+                    // The end of it: whoever asks the service is gone.
+                    if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
+                        return Err(Error::new(Code::Unknown, "internal error"));
+                    }
+                    let new = std::mem::take(&mut *lock(&news));
+                    if let Some(a) = new.answer {
+                        panel.news(a, unix_now());
+                    }
+                    if let Some((server, pane, text)) = new.look {
+                        panel.look(server, pane, &text);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+use crate::{Report, ask_all, verdict};
+use daneel_core::config::Config;
+use daneel_core::{Code, Error};
+use daneel_json::Value;
+use daneel_transport::Role;
+use std::fmt::Write;
+use std::path::Path;
+
+/// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing.
+pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
+    let answers = ask_all(config, Role::Check, runtime, "hello")?;
+    let mut text = String::new();
+    let mut checks = Vec::with_capacity(answers.len());
+    let mut errors = Vec::new();
+    for (host, answer) in &answers {
+        let result = answer
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|r| match &r.server {
+                Some(s) => Ok((r, s)),
+                // A tmux server restores its sessions when it starts, so when to start one is for a person to say.
+                None => {
+                    let place = if host.local {
+                        match daneel_transport::local_socket(config) {
+                            Some(s) => format!(" on {}", s.display()),
+                            None => " where tmux.socket, TMUX_TMPDIR or XDG_RUNTIME_DIR say".into(),
+                        }
+                    } else {
+                        String::new()
+                    };
+                    let m = format!("no tmux server is running{place}");
+                    Err(Error::new(Code::TmuxDown, m).human(format!("start tmux on {}", host.name)))
+                }
+            });
+        let name = ("host", Value::from(host.name.as_str()));
+        match result {
+            Ok((r, s)) => {
+                let _ = writeln!(
+                    text,
+                    "ok    {}: agent {}, tmux {}",
+                    host.name, r.agent.version, s.version
+                );
+                checks.push(Value::object([
+                    name,
+                    ("ok", Value::Bool(true)),
+                    ("agent", Value::from(r.agent.version.as_str())),
+                    ("tmux", Value::from(s.version.as_str())),
+                ]));
+            }
+            Err(e) => {
+                let _ = writeln!(text, "FAIL  {}: {e}", host.name);
+                if let Some(h) = &e.human {
+                    let _ = writeln!(text, "      for you to do: {h}");
+                }
+                checks.push(Value::object([
+                    name,
+                    ("ok", Value::Bool(false)),
+                    ("error", e.to_json()),
+                ]));
+                errors.push(e);
+            }
+        }
+    }
+    let data = Value::object([("hosts", Value::Array(checks))]);
+    Ok(Report::new(
+        text,
+        data,
+        verdict(errors.iter(), answers.len()),
+    ))
+}

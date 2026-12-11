@@ -1,0 +1,640 @@
+//! `daneel config …` on real files.
+
+use daneel_core::config::KEYS;
+use daneel_json::{Value, parse};
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::process::Command;
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(test: &str) -> Self {
+        let h = Home(std::env::temp_dir().join(format!("dt-conf-{test}-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&h.0);
+        std::fs::create_dir_all(h.dir().join("config.d")).expect("mkdir");
+        h
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.0.join("c/daneel")
+    }
+
+    fn put(&self, name: &str, text: &str) -> &Self {
+        std::fs::write(self.dir().join(name), text).expect("write");
+        self
+    }
+
+    fn get(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir().join(name)).expect("read")
+    }
+
+    fn rm(&self, name: &str) {
+        std::fs::remove_file(self.dir().join(name)).expect("rm");
+    }
+
+    /// Everything in the directory, with what links point to.
+    fn files(&self) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(self.dir())
+            .expect("dir")
+            .map(|e| {
+                let e = e.expect("entry");
+                let to = std::fs::read_link(e.path()).map(|l| l.display().to_string());
+                format!("{} {}", e.file_name().display(), to.unwrap_or_default())
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// `daneel config …`: how it ended, and its envelope.
+    fn run(&self, args: &[&str]) -> (i32, Value) {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(["--json", "config"])
+            .args(args)
+            .env_clear()
+            .env("HOME", &self.0)
+            .env("XDG_CONFIG_HOME", self.0.join("c"))
+            .output()
+            .expect("spawn");
+        let text = String::from_utf8(o.stdout).expect("utf-8");
+        let v = parse(text.trim_end()).unwrap_or_else(|e| panic!("{e}: {text}"));
+        (o.status.code().expect("a code"), v)
+    }
+
+    #[track_caller]
+    fn ok(&self, args: &[&str]) -> Value {
+        let (rc, v) = self.run(args);
+        assert_eq!(rc, 0, "{args:?}: {v}");
+        v.get("data").expect("data").clone()
+    }
+
+    /// The exit status, the error's code, and where it says the error is, without the directory.
+    #[track_caller]
+    fn fails(&self, args: &[&str]) -> (i32, String, String) {
+        let (rc, v) = self.run(args);
+        let e = v.get("error").unwrap_or_else(|| panic!("{args:?}: {v}"));
+        let text = |k| e.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let dir = format!("{}/", self.dir().display());
+        (rc, text("code"), text("file").replace(&dir, ""))
+    }
+
+    /// What a key is, and the files that say so.
+    #[track_caller]
+    fn explain(&self, key: &str) -> (Value, Vec<String>) {
+        let v = self.ok(&["explain", key]);
+        let a = v.as_array().expect("a list");
+        assert_eq!(a.len(), 1, "{v}");
+        let dir = format!("{}/", self.dir().display());
+        let from = a[0].get("from").and_then(Value::as_array).expect("from");
+        let from = from
+            .iter()
+            .map(|f| f.as_str().expect("text").replace(&dir, ""));
+        (a[0].get("value").expect("value").clone(), from.collect())
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Every layer, in both languages, and who wins.
+#[test]
+fn the_last_layer_wins() {
+    let h = Home::new("layers");
+    h.put("config.json", r#"{"poll":{"interval_ms":1001}}"#)
+        .put("config.d/10.toml", "# mine\n[poll]\ninterval_ms = 1002\n")
+        .put("config.d/20.json", r#"{"poll":{"interval_ms":1003}}"#)
+        .put(
+            "config.d/30.toml",
+            "[machine.host-a]\npoll.interval_ms = 1004\n[machine.host-b]\npoll.interval_ms = 9999\n",
+        )
+        .put("local.toml", "self.name = 'host-a'\n[poll]\ninterval_ms = 1005\n");
+    let mut from = vec![
+        "local.toml:3",
+        "config.d/30.toml:2",
+        "config.d/20.json",
+        "config.d/10.toml:3",
+        "config.json",
+    ];
+    for value in (1001..=1005).rev() {
+        let (v, f) = h.explain("poll.interval_ms");
+        assert_eq!(
+            (v, f),
+            (
+                Value::Int(value),
+                from.iter().map(|s| (*s).to_owned()).collect()
+            )
+        );
+        // Without the winner, the next one.
+        match from.remove(0) {
+            "local.toml:3" => {
+                h.put("local.toml", "self.name = 'host-a'\n");
+            }
+            f => h.rm(f.split(':').next().expect("a name")),
+        }
+    }
+    let (v, f) = h.explain("poll.interval_ms");
+    assert!(v == Value::Null && f.is_empty());
+}
+
+#[test]
+fn json_and_toml_say_the_same() {
+    let h = Home::new("same");
+    let json = r#"{"self":{"name":"host-a"},"hosts":{"host-b":{"ssh":"b"},"host-c":{"enabled":false}},"tmux":{"push":true}}"#;
+    let toml = "self.name = \"host-a\"\ntmux = { push = true }\n[hosts]\nhost-b.ssh = 'b'\n[hosts.host-c]\nenabled = false\n";
+    let values = || {
+        let v = h.ok(&["explain"]);
+        let all = v.as_array().expect("a list").iter();
+        all.map(|e| format!("{:?} {:?}", e.get("key"), e.get("value")))
+            .collect::<Vec<_>>()
+    };
+    h.put("config.json", json);
+    let first = values();
+    assert!(first.len() >= KEYS.iter().filter(|(k, _)| !k.contains('<')).count());
+    h.put("config.toml", toml);
+    assert_eq!(h.fails(&["validate"]).1, "config_invalid", "both at once");
+    h.rm("config.json");
+    assert_eq!(values(), first);
+    // A mark that some editors put in front.
+    h.put("config.toml", &format!("\u{feff}{toml}"));
+    assert_eq!(values(), first);
+}
+
+#[test]
+fn errors_name_the_file_and_the_line() {
+    let h = Home::new("where");
+    h.put("config.json", r#"{"log":{"level":"debug"}}"#);
+    for (text, code, at) in [
+        (
+            "[poll]\ninterval_ms = 1\n",
+            "config_invalid",
+            "config.d/b.toml:2",
+        ),
+        ("[poll]\nx = 1\n", "config_invalid", "config.d/b.toml:2"),
+        (
+            "\n[hosts.host-a]\nssh = 5\n",
+            "config_invalid",
+            "config.d/b.toml:3",
+        ),
+        (
+            "[machine.host-z]\npoll.timeout_ms = 1\n",
+            "config_invalid",
+            "config.d/b.toml:2",
+        ),
+        (
+            "[log]\nlevel = 'x'\n",
+            "config_invalid",
+            "config.d/b.toml:2",
+        ),
+        (
+            "[log]\nlevel = 2024-01-01\n",
+            "config_invalid",
+            "config.d/b.toml:2",
+        ),
+        (
+            "[hosts.host-a]\nssh = 2024-01-01\n",
+            "config_invalid",
+            "config.d/b.toml:2",
+        ),
+        ("[log\n", "config_syntax", "config.d/b.toml:1"),
+    ] {
+        h.put("config.d/b.toml", text);
+        assert_eq!(
+            h.fails(&["validate"]),
+            (1, code.into(), at.into()),
+            "{text:?}"
+        );
+    }
+    h.rm("config.d/b.toml");
+    // Not the line that says it right.
+    h.put(
+        "config.json",
+        r#"{"log":{"level":"debug"},"log.level":"x"}"#,
+    )
+    .put("config.d/b.toml", "[log]\nlevel = 'info'\n");
+    assert_eq!(h.fails(&["validate"]).2, "config.json");
+    h.put("config.json", "{}");
+    h.put("config.d/b.toml", "[hosts.\"a.b\"]\n");
+    assert_eq!(h.fails(&["validate"]).2, "config.d/b.toml:1");
+    h.rm("config.d/b.toml");
+    h.put("config.json", r#"{"log":{"level":"x"}}"#);
+    assert_eq!(h.fails(&["validate"]).2, "config.json");
+    h.put("config.json", &format!("{{{}}}", " ".repeat(300_000)));
+    assert_eq!(h.fails(&["validate"]).1, "config_read", "too large");
+}
+
+#[test]
+fn set_and_unset_one_key() {
+    let h = Home::new("set");
+    // From nothing at all.
+    std::fs::remove_dir_all(h.dir()).expect("rm");
+    h.ok(&["set", "self.name", "host-a"]);
+    assert_eq!(h.get("local.toml"), "[self]\nname = \"host-a\"\n");
+    let file = h.dir().join("local.toml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    h.put("local.toml", "# Mine.\n[self]\nname = 'host-a' # here\n");
+    h.put("config.json", r#"{"poll":{"interval_ms":1000}}"#);
+    // What it looks like, or the text it is.
+    for (key, value) in [
+        ("poll.interval_ms", "3000"),
+        ("hosts.host-b.ssh", "me@host-b"),
+        ("hosts.host-c.ssh", "123"),
+        ("hosts.host-d.ssh", "\"quoted\""),
+        ("hosts.host-b.enabled", "false"),
+    ] {
+        h.ok(&["set", key, value]);
+    }
+    let text = h.get("local.toml");
+    assert!(
+        text.starts_with("# Mine.\n[self]\nname = 'host-a' # here\n"),
+        "{text}"
+    );
+    for (key, want) in [
+        ("poll.interval_ms", Value::Int(3000)),
+        ("hosts.host-b.ssh", "me@host-b".into()),
+        ("hosts.host-c.ssh", "123".into()),
+        ("hosts.host-d.ssh", "quoted".into()),
+        ("hosts.host-b.enabled", Value::Bool(false)),
+    ] {
+        assert_eq!(h.explain(key).0, want, "{key}");
+    }
+    let mode = std::fs::metadata(&file).expect("stat").permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    // Only said.
+    let v = h.ok(&["set", "log.level", "debug", "--dry-run"]);
+    assert!(
+        v.get("text")
+            .and_then(Value::as_str)
+            .expect("text")
+            .contains("level = \"debug\"")
+    );
+    assert_eq!(h.get("local.toml"), text);
+    h.ok(&["unset", "poll.interval_ms"]);
+    assert_eq!(h.explain("poll.interval_ms").0, Value::Int(1000));
+    assert_eq!(
+        h.fails(&["unset", "poll.interval_ms"]).1,
+        "config_invalid",
+        "not there"
+    );
+    assert_eq!(
+        h.files(),
+        ["config.json ", "local.toml "],
+        "nothing left behind"
+    );
+}
+
+#[test]
+fn a_host_that_was_added_can_go() {
+    let h = Home::new("gone");
+    h.ok(&["set", "hosts.host-a.ssh", "x"]);
+    h.ok(&["set", "hosts.host-b.ssh", "x"]);
+    h.ok(&["unset", "hosts.host-b.ssh"]);
+    let hosts = || {
+        h.ok(&["validate"])
+            .get("enabled_hosts")
+            .and_then(Value::as_i64)
+    };
+    assert_eq!(hosts(), Some(2), "still a host, by its own name");
+    h.ok(&["unset", "hosts.host-b"]);
+    assert_eq!(hosts(), Some(1));
+    h.put("local.toml", "hosts = { host-b = {} }\n");
+    let (_, v) = h.run(&["unset", "hosts.host-b"]);
+    assert!(v.to_string().contains("edit it"), "{v}");
+}
+
+/// What one machine's own file puts right is right there, whatever tables there are for others.
+#[test]
+fn local_can_mend_a_shared_file() {
+    let h = Home::new("mend");
+    h.put(
+        "config.toml",
+        "poll.interval_ms = 1\n[machine.host-z]\nlog.level = 'debug'\n",
+    );
+    assert_eq!(h.fails(&["validate"]).2, "config.toml:1");
+    h.ok(&["set", "poll.interval_ms", "1000"]);
+    h.ok(&["validate"]);
+    h.put(
+        "config.toml",
+        "poll.interval_ms = 1\n[machine.host-z]\nlog.level = 'x'\n",
+    );
+    assert_eq!(h.fails(&["validate"]).2, "config.toml:3");
+}
+
+#[test]
+fn changes_at_the_same_time_are_all_made() {
+    let h = Home::new("both");
+    for i in 0..15 {
+        if i < 10 {
+            // From nothing at all.
+            let _ = std::fs::remove_dir_all(h.dir());
+        }
+        std::thread::scope(|s| {
+            for k in ["interval_ms", "timeout_ms"] {
+                let h = &h;
+                s.spawn(move || h.ok(&["set", &format!("poll.{k}"), &format!("{}", 1000 + i)]));
+            }
+        });
+        for k in ["poll.interval_ms", "poll.timeout_ms"] {
+            assert_eq!(h.explain(k).0, Value::Int(1000 + i), "{k}");
+        }
+    }
+    // Somebody who never gets done. To look is no change.
+    let held = std::fs::File::open(h.dir()).expect("open");
+    held.lock().expect("lock");
+    assert_eq!(h.fails(&["set", "log.level", "warn"]).1, "config_write");
+    h.ok(&["set", "log.level", "warn", "--dry-run"]);
+    drop(held);
+    let same = h.ok(&["set", "poll.interval_ms", "1014"]);
+    assert_eq!(same.get("changed"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn explain_knows_every_kind_of_key() {
+    let h = Home::new("explain");
+    h.put("config.json", "{}");
+    let keys = |args: &[&str]| -> Vec<String> {
+        let v = h.ok(&[&["explain"], args].concat());
+        let keys = v.as_array().expect("a list").iter();
+        keys.map(|e| {
+            e.get("key")
+                .and_then(Value::as_str)
+                .expect("key")
+                .to_owned()
+        })
+        .collect()
+    };
+    assert!(!keys(&[]).contains(&String::new()));
+    assert_eq!(keys(&["hosts"])[0], "hosts.<name>.agent");
+    assert_eq!(keys(&["poll"]), ["poll.interval_ms", "poll.timeout_ms"]);
+    assert_eq!(keys(&["hosts.host-b.ssh"]), ["hosts.host-b.ssh"]);
+    h.ok(&["set", "machine.host-b.poll.interval_ms", "1000"]);
+    let want = (Value::Int(1000), vec!["local.toml:2".to_owned()]);
+    assert_eq!(h.explain("machine.host-b.poll.interval_ms"), want);
+    assert_eq!(keys(&["machine"]), ["machine.host-b.poll.interval_ms"]);
+    for bad in ["x", "poll.x", "machine.host-b.x", "poll.interval_ms.x"] {
+        assert_eq!(h.fails(&["explain", bad]).1, "config_invalid", "{bad}");
+    }
+}
+
+/// What does not fit is not written.
+#[test]
+fn a_bad_change_changes_nothing() {
+    let h = Home::new("bad");
+    h.put(
+        "config.json",
+        r#"{"self":{"name":"host-a"},"tmux":{"push":true}}"#,
+    );
+    let text = "# Mine.\n[poll]\ninterval_ms = 1000\n";
+    h.put("local.toml", text);
+    for args in [
+        &["set", "poll.interval_ms", "1"][..],
+        &["set", "poll.interval_ms", "fast"],
+        &["set", "poll", "1"],
+        &["set", "pol.interval_ms", "1000"],
+        &["set", "hosts.A.ssh", "x"],
+        &["set", "hosts.host-b.ssh", "--", "-oProxyCommand=x"],
+        &["set", "log.level", "2024-01-01"],
+        &["unset", "self.name"],
+        &["unset", "hosts"],
+    ] {
+        assert_eq!(h.fails(args).0, 1, "{args:?}");
+        assert_eq!(h.get("local.toml"), text, "{args:?}");
+    }
+    for args in [
+        &["set", "poll.interval_ms"][..],
+        &["set", "", "1"],
+        &["set", "a..b", "1"],
+        &["set", "a b", "1"],
+        &["explain", "--dry-run"],
+        &["set", "--x", "1"],
+        &["--config", "x", "set", "log.level", "info"],
+    ] {
+        assert_eq!(h.fails(args).0, 2, "{args:?}");
+    }
+    assert_eq!(h.fails(&["explain", "pol.x"]).1, "config_invalid");
+    // The change is right and the rest is not.
+    h.put("config.json", r#"{"pol":{}}"#);
+    assert_eq!(h.fails(&["set", "log.level", "info"]).1, "config_invalid");
+    assert_eq!(h.files(), ["config.d ", "config.json ", "local.toml "]);
+    // Nothing can be written there.
+    h.put("config.json", "{}");
+    let mode = |m| std::fs::set_permissions(h.dir(), std::fs::Permissions::from_mode(m));
+    let file = h.dir().join("local.toml");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).expect("chmod");
+    assert_eq!(
+        h.fails(&["set", "log.level", "info"]).1,
+        "config_write",
+        "read-only"
+    );
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let long = "x".repeat(100_000);
+    let grow = |n| h.run(&["set", &format!("hosts.host-{n}.agent"), &long]).0;
+    assert_eq!(
+        [0, 1, 2, 3].map(grow),
+        [0, 0, 1, 1],
+        "larger than what is read"
+    );
+    h.ok(&["validate"]);
+    h.put("local.toml", text);
+    mode(0o500).expect("chmod");
+    let got = h.fails(&["set", "log.level", "info"]);
+    mode(0o700).expect("chmod");
+    assert_eq!((got.0, got.1.as_str()), (1, "config_write"));
+}
+
+/// A file that something else writes, a link above all, is left to it.
+#[test]
+fn what_is_managed_elsewhere_stays_as_it_is() {
+    let h = Home::new("managed");
+    let other = h.0.join("other.toml");
+    let hop = h.0.join("hop");
+    let text = "[log]\nlevel = \"info\"\n";
+    std::fs::write(&other, text).expect("write");
+    symlink(&other, &hop).expect("symlink");
+    for target in [other.as_path(), &hop, std::path::Path::new("/nonexistent")] {
+        symlink(target, h.dir().join("local.toml")).expect("symlink");
+        let before = h.files();
+        for args in [&["set", "log.level", "debug"][..], &["unset", "log.level"]] {
+            let (rc, code, _) = h.fails(args);
+            assert_eq!((rc, code.as_str()), (3, "managed_file"), "{target:?}");
+        }
+        assert_eq!(h.files(), before);
+        assert_eq!(std::fs::read_to_string(&other).expect("read"), text);
+        h.rm("local.toml");
+    }
+    h.put("local.json", "{}");
+    assert_eq!(h.fails(&["set", "log.level", "debug"]).1, "managed_file");
+    assert!(!h.dir().join("local.toml").exists());
+}
+
+/// It proposes, switched off, and runs nothing to find out.
+#[test]
+fn a_first_configuration() {
+    let h = Home::new("detect");
+    let canary = h.0.join("canary");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    let ssh = format!(
+        "# Host commented\nHost host-b host-B host-c.example.org *.example.org !x\n  HostName secret-name\n  User somebody\n  IdentityFile ~/.ssh/secret-key\n\
+         Match exec \"touch {}\"\n  User x\nhost=\"host-d\" # more\nInclude conf.d/*\nHost -oProxyCommand=x a@-b ü x\u{202e}y host_b \u{1b}]x\nHost\n",
+        canary.display()
+    );
+    std::fs::write(h.0.join(".ssh/config"), ssh).expect("write");
+    let run = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_daneel"));
+        c.args(args).env_clear().env("HOME", &h.0);
+        c.env("XDG_CONFIG_HOME", h.0.join("c"))
+            .env("PATH", std::env::var_os("PATH").expect("PATH"));
+        let o = c.output().expect("spawn");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    let (rc, text) = run(&["init", "--detect"]);
+    assert_eq!(rc, Some(0));
+    assert!(!canary.exists(), "Match exec was run");
+    for secret in [
+        "secret",
+        "somebody",
+        "commented",
+        "*.example",
+        "!x",
+        "conf.d",
+    ] {
+        assert!(!text.contains(secret), "{text}");
+    }
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+    for comment in ["may name more: 1", "\"host_b\"", "ü"] {
+        assert!(text.contains(comment), "{comment}: {text}");
+    }
+    // As it is, it is a configuration, with every host off.
+    h.put("config.toml", &text);
+    h.ok(&["validate"]);
+    let hosts: Vec<(String, Value)> = h
+        .ok(&["explain", "hosts"])
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|e| {
+            let key = e.get("key").and_then(Value::as_str).expect("key");
+            (key.to_owned(), e.get("value").expect("value").clone())
+        })
+        .collect();
+    let off = Value::Bool(false);
+    assert_eq!(
+        hosts,
+        [
+            ("hosts.host-b.enabled".to_owned(), off.clone()),
+            ("hosts.host-c-example-org.enabled".to_owned(), off.clone()),
+            (
+                "hosts.host-c-example-org.ssh".to_owned(),
+                "host-c.example.org".into()
+            ),
+            ("hosts.host-d.enabled".to_owned(), off),
+        ]
+    );
+    // And where there is nothing to find.
+    std::fs::remove_dir_all(h.0.join(".ssh")).expect("rm");
+    let (rc, text) = run(&["init", "--detect"]);
+    assert!(rc == Some(0) && !text.contains("hosts."), "{text}");
+    for bad in [
+        &["init"][..],
+        &["init", "x", "--detect"],
+        &["ls", "--detect"],
+    ] {
+        assert_eq!(run(bad).0, Some(2), "{bad:?}");
+    }
+}
+
+/// The table in the documentation has every key, and only those.
+#[test]
+fn the_documented_keys_are_these() {
+    let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/configuration.md");
+    let doc = std::fs::read_to_string(doc).expect("read");
+    let mut documented: Vec<&str> = doc
+        .lines()
+        .filter_map(|l| l.strip_prefix("| `")?.split_once("` | ").map(|(k, _)| k))
+        .collect();
+    let mut keys: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+    documented.sort_unstable();
+    keys.sort_unstable();
+    assert_eq!(documented, keys);
+    // And they are what the code knows: it says so when it meets another one.
+    let h = Home::new("keys");
+    let mut tables: Vec<Vec<&str>> = vec![Vec::new()];
+    for (k, _) in KEYS {
+        let parts: Vec<&str> = k.split('.').collect();
+        tables.extend((1..parts.len()).map(|n| parts[..n].to_vec()));
+    }
+    tables.sort();
+    tables.dedup();
+    for t in tables.iter().filter(|t| **t != ["hosts"]) {
+        let mut tree = r#"{"zz":1}"#.to_owned();
+        for k in t.iter().rev() {
+            tree = format!(r#"{{"{}":{tree}}}"#, k.replace("<name>", "host-a"));
+        }
+        h.put("config.json", &tree);
+        let (_, v) = h.run(&["validate"]);
+        let m = v
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str);
+        let m = m
+            .and_then(|m| m.split_once("known here: "))
+            .unwrap_or_else(|| panic!("{v}"))
+            .1;
+        let mut known: Vec<&str> = m.split(", ").collect();
+        known.sort_unstable();
+        let mut want: Vec<&str> = KEYS
+            .iter()
+            .map(|(k, _)| k.split('.').collect::<Vec<_>>())
+            .filter(|p| p.starts_with(t))
+            .map(|p| p[t.len()])
+            .collect();
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(known, want, "{t:?}");
+    }
+}
+
+/// What would be read for ever, and what only looks like an option.
+#[test]
+fn odd_files_and_odd_words() {
+    let h = Home::new("odd");
+    let daneel = |args: &[&str]| {
+        // Not for longer than it can take, and not with all the memory there is.
+        let o = Command::new("timeout")
+            .args(["10", env!("CARGO_BIN_EXE_daneel")])
+            .args(args)
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn");
+        let text = |b| String::from_utf8(b).expect("utf-8");
+        (
+            o.status.code().expect("a code"),
+            text(o.stdout),
+            text(o.stderr),
+        )
+    };
+    let (rc, _, err) = daneel(&["config", "validate", "/dev/zero"]);
+    assert!(rc == 1 && err.contains("larger than 256 KB"), "{rc} {err}");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    let ssh = h.0.join(".ssh/config");
+    let fifo = Command::new("mkfifo").arg(&ssh).status().expect("mkfifo");
+    assert!(fifo.success());
+    assert_eq!(daneel(&["init", "--detect"]).0, 0);
+    std::fs::remove_file(&ssh).expect("rm");
+    symlink("/dev/zero", &ssh).expect("link");
+    assert_eq!(daneel(&["init", "--detect"]).0, 0);
+    // After `--` nothing is an option.
+    let (rc, out, err) = daneel(&["config", "set", "log.level", "--", "--json"]);
+    assert!(
+        rc == 1 && out.is_empty() && err.contains("log.level"),
+        "{out} {err}"
+    );
+    // A line of what was never written is of no use.
+    h.put("local.toml", "[poll]\ninterval_ms = 1000\n");
+    let (rc, _, at) = h.fails(&["set", "hosts.\"host.dot\".ssh", "x"]);
+    assert_eq!((rc, at.as_str()), (1, ""));
+}

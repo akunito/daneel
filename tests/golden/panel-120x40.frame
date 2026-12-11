@@ -1,0 +1,107 @@
+ daneel  6 need you · 5 hosts · 3 online                                                       you are on host-a ◆  esc |
+ /  filter by host, project or state                                                                       all  ! ✕ ✓ ⧗ |
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ NEED YOU · oldest first                                                                                                |
+◆ ! host-a web:0 review the change         asks permission · may it run the tests?                                  now |
+       host-a · /srv/example/web · agent · last output now                                                              |
+  ! host-b 0 agent                         asks · agent                                         stale, seen 5m ago      |
+  ✕ host-a �[2J:4 ��31mevil                error · �[1;1Hᄀ�� host-b · done                                         now |
+  ✕ host-e 0 agent                         error · agent                                                                |
+  ✓ host-a web:12 build                    done · agent                                                             now |
+  ✓ host-e 0 agent                         done · agent                                                             now |
+                                                                                                                        |
+ host-a ● here                                                                                           !1 ✕1 ✓1 ⧗1 ·3 |
+  ⧗ main:1 editor                   /srv/example/code         vim · an editor                                       now |
+    a session with quite a long n…  ere/one/would/like/it/to  agent                                                     |
+    main:0 shell                    /srv/example              shell                                                 now |
+    宽宽宽宽宽宽宽:2 WIDE 宽字 e …  /srv/宽                   shell                                                 now |
+ host-b ◐ stale, seen 5m ago · the host did not answer within 5 seconds                                           !1 ⧗1 |
+  ⧗ 1 vim                           /srv/example              vim                                                   now |
+ host-c … not known yet                                                                                                 |
+ host-d ● no tmux server                                                                                                |
+ host-e ● ?3                                                                                                   ✕1 ✓1 ·1 |
+    1 notes                         /srv/example              vim                                                   now |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ preview · host-a web:0 review the change · last 6 lines                                                                |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+ ⏎ open   x mark seen   s state   / filter   ←→ hosts   ? help                                                          |
+
+abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
+fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+fppppppppqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+rsksttttttstttttttttttttttttttttttssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssuuus|
+fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffkfqqqqqqfqqqqqqqfffffffffffffffffffffffffqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqffffff|
+fflfvvvvvvfvvvvvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fflfvvvvvvfvvvvvvvffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffmfvvvvvvfvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffmfvvvvvvfvvvvvvvffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fvvvvvvfmfqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffllfmmfnnfqqf|
+ffnfffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqffffffffffffffqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffffffffffffffffffffffffffffffffffffqqqqqqqfffffffffffffffffffqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fvvvvvvfnfnnnnnnnnnnnnnnnnnnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffkffnnf|
+ffnfqqqqqfffffffffffffffffffffffffffqqqqqqqqqqqqffffffffffffffqqqfffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+fvvvvvvfqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fvvvvvvfmfqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fvvvvvvfmfqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffllfmmfqqf|
+ffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+wxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
+hyhiiiihhhyhiiiiiiiiihhhyhiiiiihhhyhiiiiiihhhyyhiiiiihhhyhiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#211b30 bold
+e: fg=#c49bff bg=#211b30
+f: fg=#c9d1dc bg=#171b23
+g: fg=#c49bff bg=#171b23 bold
+h: fg=#c9d1dc bg=#1b2029
+i: fg=#949dad bg=#1b2029
+j: fg=#14181f bg=#82aaff bold
+k: fg=#14181f bg=#ff9e64 bold
+l: fg=#f07178 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#e6c07b bg=#171b23
+o: fg=#2f3644 bg=#171b23
+p: fg=#c49bff bg=#171b23
+q: fg=#949dad bg=#171b23
+r: fg=#c49bff bg=#2a3242
+s: fg=#c9d1dc bg=#2a3242
+t: fg=#c9d1dc bg=#2a3242 bold
+u: fg=#949dad bg=#2a3242
+v: fg=#c9d1dc bg=#171b23 bold
+w: fg=#c9d1dc bg=#12151c
+x: fg=#949dad bg=#12151c
+y: fg=#c9d1dc bg=#1b2029 bold

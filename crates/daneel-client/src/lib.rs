@@ -1,0 +1,145 @@
+//! What a client does with its hosts: ask them all at once, report on them (`doctor`), list their panes (`ls`), keep watching them (`client run`).
+
+mod bar;
+mod doctor;
+mod list;
+pub mod own;
+pub mod panel;
+mod service;
+mod status;
+
+pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS};
+pub use doctor::doctor;
+pub use list::{list, picker};
+pub use service::{cached, panel_now, serve, status_line};
+pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
+
+use daneel_core::config::{Config, Host};
+use daneel_core::error::{envelope_err, envelope_ok};
+use daneel_core::{Code, Error, Exit};
+use daneel_json::Value;
+use daneel_proto::Reply;
+use daneel_transport::{Agents, Role};
+use std::path::Path;
+use std::time::Duration;
+
+/// A host that has not answered for this long is off; until then, what it last said still counts.
+pub const STALE: Duration = Duration::from_secs(600);
+
+/// A command's result, for people (`text`) and for programs (`json`).
+pub struct Report {
+    pub text: String,
+    /// The `--json` envelope; `data` accompanies an error when part of the work succeeded.
+    pub json: Value,
+    pub exit: Exit,
+}
+
+impl Report {
+    /// `failed`: the error that stands for the whole run.
+    fn new(text: String, data: Value, failed: Option<(&Error, Exit)>) -> Self {
+        let Some((e, exit)) = failed else {
+            return Report {
+                text,
+                json: envelope_ok(data),
+                exit: Exit::Ok,
+            };
+        };
+        let mut json = envelope_err(e);
+        if let Value::Object(o) = &mut json {
+            o.push(("data".to_owned(), data));
+        }
+        Report { text, json, exit }
+    }
+
+    /// From the service to `ls`.
+    fn to_wire(&self) -> String {
+        let mut s = String::from("{\"exit\":");
+        s.push_str(&(self.exit as u8).to_string());
+        s.push_str(",\"text\":");
+        daneel_json::write_str(&mut s, &self.text);
+        s.push_str(",\"json\":");
+        daneel_json::write_value(&mut s, &self.json);
+        s.push('}');
+        s
+    }
+
+    fn from_wire(v: Value) -> Option<Self> {
+        let exit = v.get("exit")?.as_i64()?;
+        let exit = [
+            Exit::Ok,
+            Exit::Error,
+            Exit::Usage,
+            Exit::Human,
+            Exit::Partial,
+        ]
+        .into_iter()
+        .find(|e| *e as i64 == exit)?;
+        let text = v.get("text")?.as_str()?.to_owned();
+        let json = v.get("json")?.clone();
+        Some(Report { text, json, exit })
+    }
+}
+
+/// Where a list comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Source {
+    Hosts,
+    Service,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::Hosts => "hosts",
+            Source::Service => "service",
+        }
+    }
+}
+
+type Answers<'c> = Vec<(&'c Host, Result<Reply, Error>)>;
+
+/// Asks every enabled host at once, so that a slow or frozen one delays nothing but its own answer.
+fn ask_all<'c>(
+    config: &'c Config,
+    role: Role,
+    runtime: Option<&Path>,
+    verb: &str,
+) -> Result<Answers<'c>, Error> {
+    let hosts: Vec<&Host> = config.enabled_hosts().collect();
+    if hosts.is_empty() {
+        return Err(Error::new(
+            Code::NoHosts,
+            "the configuration has no enabled hosts",
+        ));
+    }
+    let agents = Agents::new(config, role, runtime);
+    let agents = &agents;
+    Ok(std::thread::scope(|s| {
+        let threads: Vec<_> = hosts
+            .iter()
+            .map(|&h| s.spawn(move || agents.ask(h, verb)))
+            .collect();
+        let joined = threads.into_iter().map(|t| {
+            t.join()
+                .unwrap_or_else(|_| Err(Error::new(Code::Spawn, "internal error")))
+        });
+        hosts.iter().copied().zip(joined).collect()
+    }))
+}
+
+/// The error and exit status for a set of hosts: a step for a person comes first, then whether anything worked at all.
+fn verdict<'e>(errors: impl Iterator<Item = &'e Error>, hosts: usize) -> Option<(&'e Error, Exit)> {
+    let errors: Vec<&Error> = errors.collect();
+    let first = *errors.first()?;
+    if let Some(&e) = errors.iter().find(|e| e.code.exit() == Exit::Human) {
+        return Some((e, Exit::Human));
+    }
+    Some((
+        first,
+        if errors.len() < hosts {
+            Exit::Partial
+        } else {
+            first.code.exit()
+        },
+    ))
+}

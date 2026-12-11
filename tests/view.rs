@@ -1,0 +1,406 @@
+//! What `daneel-agent view` does to a tmux server that somebody is using: its windows in one server, the view in a pane of another.
+
+use daneel_lab::{Server, tmux_present};
+use std::path::PathBuf;
+
+const AGENT: &str = include_str!("../agent/daneel-agent");
+
+/// Every event that a user may have a hook for, at two of the places where hooks are put.
+const EVENTS: [&str; 16] = [
+    "client-attached",
+    "client-detached",
+    "client-focus-in",
+    "client-session-changed",
+    "session-created",
+    "session-closed",
+    "session-renamed",
+    "session-window-changed",
+    "window-linked",
+    "window-unlinked",
+    "window-renamed",
+    "window-pane-changed",
+    "pane-exited",
+    "pane-died",
+    "after-kill-pane",
+    "window-layout-changed",
+];
+
+/// `there`: the machine that is looked at, with a session of two windows; `here`: where the views are.
+struct Two {
+    there: Server,
+    here: Server,
+    agent: PathBuf,
+}
+
+impl Two {
+    fn new(test: &str, script: &str) -> Self {
+        let there = Server::start(&format!("{test}t"));
+        let here = Server::start(&format!("{test}h"));
+        there.ok(&["rename-window", "-t", "lab:0", "first"]);
+        there.ok(&[
+            "new-window",
+            "-d",
+            "-t",
+            "lab:1",
+            "-n",
+            "second",
+            "printf SECOND; exec cat",
+        ]);
+        let agent = there.root().join("agent");
+        std::fs::write(&agent, script).expect("write");
+        Two { there, here, agent }
+    }
+
+    fn server(&self) -> String {
+        self.there
+            .ok(&["display-message", "-p", "#{pid}-#{start_time}"])
+    }
+
+    fn pane(&self, at: &str) -> String {
+        let id = self
+            .there
+            .ok(&["display-message", "-p", "-t", at, "#{pane_id}"]);
+        id.trim_start_matches('%').to_owned()
+    }
+
+    /// A shell line that does it, and then says how it ended.
+    fn line(&self, server: &str, pane: &str) -> String {
+        format!(
+            "DANEEL_TMUX_SOCKET={} sh {} view {server} {pane}; echo rc $?; exec sleep 1000",
+            self.there.sock(),
+            self.agent.display()
+        )
+    }
+
+    /// A view of that pane, in the window that the tests look at.
+    fn open(&self, at: &str) {
+        let line = self.line(&self.server(), &self.pane(at));
+        self.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+        self.there
+            .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+                c.contains("_dnl_")
+            });
+    }
+
+    fn sees(&self, what: &str) {
+        self.here
+            .wait(&["capture-pane", "-p", "-t", "lab:0"], |t| t.contains(what));
+    }
+
+    fn views(&self) -> usize {
+        let all = self.there.ok(&["list-sessions", "-F", "#{session_name}"]);
+        all.lines().filter(|s| s.starts_with("_dnl_")).count()
+    }
+
+    fn no_view(&self) {
+        self.there
+            .wait(&["list-sessions", "-F", "#{session_name}"], |t| {
+                !t.contains("_dnl_")
+            });
+    }
+}
+
+#[test]
+fn it_shows_the_window_and_passes_the_keys() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vshow", AGENT);
+    // Called that, as what tmux goes by.
+    let program = t.there.root().join("claude");
+    let sh = t
+        .there
+        .sh(&format!("ln -s \"$(command -v sh)\" {}", program.display()));
+    assert!(sh.status.success());
+    let line = format!("exec {} -c 'printf SECOND; cat; :'", program.display());
+    t.there.ok(&["respawn-pane", "-k", "-t", "lab:1", &line]);
+    let claude = |v: &str| {
+        t.there
+            .ok(&["set-option", "-p", "-t", "lab:1", "@claude", v])
+    };
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:1", "@claude", "done"]);
+    t.open("lab:1");
+    t.sees("SECOND");
+    // The other machine is where it was, and has no second line of its own here.
+    assert_eq!(
+        t.there
+            .ok(&["display-message", "-p", "-t", "lab:", "#{window_index}"]),
+        "0"
+    );
+    t.here
+        .ok(&["send-keys", "-t", "lab:0", "C-b", "d", "x", "Enter"]);
+    // `cat` gives back what it gets: C-b is not the prefix there.
+    t.sees("^Bdx");
+    // What was done has been seen.
+    t.there.wait(
+        &["show-options", "-pqv", "-t", "lab:1", "@claude"],
+        str::is_empty,
+    );
+    let title = |want: &str| {
+        t.here.wait(
+            &["display-message", "-p", "-t", "lab:0", "#{pane_title}"],
+            |g| g == want,
+        );
+    };
+    title("|second");
+    claude("ask");
+    title("ask|second");
+    claude("");
+    title("|second");
+    claude("busy");
+    t.there.ok(&[
+        "rename-window",
+        "-t",
+        "lab:1",
+        // That expands it once, and makes #( harmless.
+        "a|b ##{pid} ##(x) name that is much longer than forty columns",
+    ]);
+    title("busy|a|b #{pid} _(x) name that is much longer");
+    t.there
+        .ok(&["respawn-pane", "-k", "-t", "lab:1", "exec sh"]);
+    title("|a|b #{pid} _(x) name that is much longer");
+    // Its window goes, and the view with it.
+    t.there.ok(&["kill-window", "-t", "lab:1"]);
+    t.sees("rc 0");
+    assert_eq!(t.views(), 0);
+}
+
+/// Opens and closes a view in every way there is; gives what ran of the hooks of whoever uses that server while it was closed.
+fn hooks(test: &str, script: &str) -> String {
+    let t = Two::new(test, script);
+    let log = t.there.root().join("hooks");
+    for e in EVENTS {
+        for i in [0, 9] {
+            let what = format!("run-shell \"echo {e} >>{}\"", log.display());
+            t.there.ok(&["set-hook", "-g", &format!("{e}[{i}]"), &what]);
+        }
+    }
+    let read = || std::fs::read_to_string(&log).unwrap_or_default();
+    let settle = || {
+        // What a hook runs is done in order, and before what comes after it.
+        t.there.ok(&["run-shell", "sleep 0.3"]);
+    };
+    // Somebody else's client, as a check that the log says what happens.
+    let attach = format!("env -u TMUX tmux -S {} attach -t lab", t.there.sock());
+    t.here.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
+    t.there
+        .wait(&["list-clients", "-F", "x"], |c| !c.is_empty());
+    t.here.ok(&["kill-window", "-t", "lab:5"]);
+    t.there.wait(&["list-clients", "-F", "x"], str::is_empty);
+    settle();
+    let check = read();
+    assert!(
+        check.contains("client-attached") && check.contains("client-detached"),
+        "{check}"
+    );
+
+    let mut ran = String::new();
+    let view = || t.there.ok(&["list-clients", "-F", "#{session_name}"]);
+    let client = || t.there.ok(&["list-clients", "-F", "#{client_pid}"]);
+    let ways: [(&str, &dyn Fn()); 5] = [
+        ("HUP", &|| {
+            drop(
+                t.here
+                    .ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]),
+            )
+        }),
+        ("TERM", &|| drop(t.there.sh(&format!("kill {}", client())))),
+        ("KILL", &|| {
+            drop(t.there.sh(&format!("kill -9 {}", client())))
+        }),
+        ("detach", &|| {
+            drop(t.there.ok(&["detach-client", "-s", &view()]))
+        }),
+        ("by name", &|| {
+            let tty = t.there.ok(&["list-clients", "-F", "#{client_name}"]);
+            t.there.ok(&["detach-client", "-t", &tty]);
+        }),
+    ];
+    for (name, close) in ways {
+        t.open("lab:1");
+        t.sees("SECOND");
+        settle();
+        std::fs::write(&log, "").expect("write");
+        close();
+        t.no_view();
+        settle();
+        for l in read().lines() {
+            ran.push_str(&format!("{name}: {l}\n"));
+        }
+        // The window is nobody's but its own session's.
+        t.there.ok(&["has-session", "-t", "lab:1"]);
+    }
+    ran
+}
+
+#[test]
+fn closing_it_runs_no_hook_of_the_user() {
+    if tmux_present() {
+        // Those that nothing here does: tmux itself tells everybody of a client that is detached by somebody, and only that.
+        let all = hooks("vhook", AGENT);
+        let left: Vec<_> = all
+            .lines()
+            .filter(|l| {
+                !l.ends_with(": client-detached") || l.starts_with("HUP") || l.starts_with("KILL")
+            })
+            .collect();
+        assert!(left.is_empty(), "{all}");
+    }
+}
+
+/// The test before this one can fail.
+#[test]
+fn with_destroy_unattached_it_would() {
+    if !tmux_present() {
+        return;
+    }
+    let other = AGENT.replace("destroy-unattached off", "destroy-unattached on");
+    assert_ne!(other, AGENT);
+    let ran = hooks("vhookn", &other);
+    assert!(ran.contains("client-detached"), "{ran:?}");
+}
+
+#[test]
+fn whoever_is_there_keeps_their_size() {
+    if !tmux_present() {
+        return;
+    }
+    for mode in ["latest", "smallest", "largest"] {
+        let t = Two::new(&format!("vsize{mode}"), AGENT);
+        t.there.ok(&["set-option", "-g", "window-size", mode]);
+        let size = || {
+            t.there.ok(&[
+                "list-windows",
+                "-t",
+                "lab",
+                "-F",
+                "#{window_width}x#{window_height}",
+            ])
+        };
+        let attach = format!("env -u TMUX tmux -S {} attach -t lab", t.there.sock());
+        t.here.ok(&[
+            "new-session",
+            "-d",
+            "-s",
+            "theirs",
+            "-x",
+            "120",
+            "-y",
+            "40",
+            &attach,
+        ]);
+        t.there
+            .wait(&["list-clients", "-F", "x"], |c| !c.is_empty());
+        t.there.ok(&["select-window", "-t", "lab:1"]);
+        t.there.wait(
+            &["list-windows", "-t", "lab", "-F", "#{window_width}"],
+            |w| w.contains("120"),
+        );
+        let before = size();
+        // In a terminal of 80 x 24, and with something typed into it.
+        t.open("lab:1");
+        t.sees("SECOND");
+        t.here.ok(&["send-keys", "-t", "lab:0", "x", "Enter"]);
+        t.there
+            .wait(&["capture-pane", "-p", "-t", "lab:1"], |c| c.contains('x'));
+        assert_eq!(size(), before, "{mode}");
+        t.there.ok(&["select-window", "-t", "lab:0"]);
+        t.here
+            .ok(&["resize-window", "-t", "lab:0", "-x", "50", "-y", "10"]);
+        t.here.ok(&["run-shell", "sleep 0.3"]);
+        assert_eq!(size(), before, "{mode}");
+    }
+}
+
+#[test]
+fn what_it_does_not_show() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vnot", AGENT);
+    let (server, pane) = (t.server(), t.pane("lab:1"));
+    let run = |line: &str, rc: u32| {
+        t.here.ok(&["respawn-pane", "-k", "-t", "lab:0", line]);
+        t.sees(&format!("rc {rc}"));
+        assert_eq!(t.views(), 0);
+    };
+    run(&t.line(&server, "77"), 21);
+    run(&t.line("1-1", &pane), 20);
+    for (server, pane) in [
+        ("x", pane.as_str()),
+        (&server, "%1"),
+        (&server, "1,1"),
+        ("'#{pid}'", "1"),
+        ("", "1"),
+    ] {
+        run(&t.line(server, &format!("'{pane}'")), 2);
+    }
+    // A tab that shows another machine: that would be a mirror of a mirror.
+    t.there
+        .ok(&["set-option", "-w", "-t", "lab:1", "@daneel_host", "host-c"]);
+    run(&t.line(&server, &pane), 21);
+    t.there
+        .ok(&["set-option", "-w", "-u", "-t", "lab:1", "@daneel_host"]);
+    t.there
+        .ok(&["new-session", "-d", "-s", "__bootstrap", "exec sleep 1000"]);
+    run(&t.line(&server, &t.pane("__bootstrap:")), 21);
+    let down = t
+        .line(&server, &pane)
+        .replace(t.there.sock(), "/nonexistent");
+    run(&down, 22);
+    // What cannot be shown leaves nothing behind.
+    let dumb = t
+        .line(&server, &pane)
+        .replace(" sh ", " sh -c 'exec </dev/null >/dev/null; . \"$0\"' ");
+    t.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &dumb]);
+    t.sees("rc 1");
+    assert_eq!(t.views(), 0);
+    // The server goes while somebody looks.
+    t.open("lab:1");
+    t.there.ok(&["kill-server"]);
+    t.sees("rc 1");
+}
+
+/// Somebody at that machine who ends up in a view, as by `tmux attach` alone, would have no prefix key there.
+#[test]
+fn nobody_else_stays_in_a_view() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vother", AGENT);
+    t.open("lab:1");
+    let view = t.there.ok(&["list-clients", "-F", "#{session_name}"]);
+    let attach = format!("env -u TMUX tmux -S {} attach -t lab", t.there.sock());
+    t.here.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
+    let clients = |want: &str| {
+        t.there.wait(
+            &["list-clients", "-F", "#{client_tty} #{session_name}"],
+            |c| {
+                let mut s: Vec<_> = c
+                    .lines()
+                    .filter_map(|l| l.split_once(' '))
+                    .map(|l| l.1)
+                    .collect();
+                s.sort();
+                s.join(" ") == want
+            },
+        )
+    };
+    let both = format!("{view} lab");
+    let c = clients(&both);
+    let theirs = c
+        .lines()
+        .find_map(|l| l.strip_suffix(" lab"))
+        .expect("theirs");
+    t.there
+        .ok(&["switch-client", "-c", theirs, "-t", &format!("={view}:")]);
+    clients(&both);
+    // And one that comes from outside.
+    let attach = format!("env -u TMUX tmux -S {} attach -t '={view}'", t.there.sock());
+    t.here.ok(&["kill-window", "-t", "lab:5"]);
+    clients(&view);
+    t.here.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
+    clients(&both);
+    t.sees("SECOND");
+}

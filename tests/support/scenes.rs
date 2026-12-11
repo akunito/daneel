@@ -1,0 +1,56 @@
+//! What the panel is looked at doing: drawn directly (crates/daneel-tui/tests/golden.rs) and by the program itself in tmux (tests/panel.rs), and the same
+//! golden files for both.
+#![allow(dead_code)]
+
+pub struct Scene {
+    /// And the name of its file.
+    pub name: &'static str,
+    pub w: usize,
+    pub h: usize,
+    /// What the service says.
+    pub answer: &'static str,
+    /// As `tmux send-keys` takes them.
+    pub keys: &'static [&'static str],
+}
+
+pub const HOSTS: &str = include_str!("../fixtures/panel.json");
+const OTHER: &str = r#"{"other_config":true}"#;
+
+const fn scene(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
+    Scene {
+        name,
+        w,
+        h,
+        answer: HOSTS,
+        keys,
+    }
+}
+
+pub const SCENES: &[Scene] = &[
+    scene("panel-45x20", 45, 20, &[]),
+    scene("panel-64x24", 64, 24, &[]),
+    scene("panel-120x40", 120, 40, &[]),
+    // Further down than there is room for.
+    scene("scrolled-45x8", 45, 8, &["End"]),
+    scene("tiny-12x3", 12, 3, &["Down"]),
+    scene("seen-64x24", 64, 24, &["Tab", "Tab", "x"]),
+    scene("filter-64x24", 64, 24, &["/", "v", "i", "m"]),
+    scene(
+        "filtered-64x24",
+        64,
+        24,
+        &["/", "W", "i", "D", "e", "Enter"],
+    ),
+    scene("nothing-45x20", 45, 20, &["/", "z", "z", "z"]),
+    scene("help-64x24", 64, 24, &["?"]),
+    Scene {
+        name: "other-45x20",
+        w: 45,
+        h: 20,
+        answer: OTHER,
+        keys: &[],
+    },
+];
+
+/// Of the status bar (tests/bar.rs).
+pub const BARS: &[&str] = &["bar-45", "bar-64", "bar-120"];

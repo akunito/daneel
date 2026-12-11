@@ -1,0 +1,137 @@
+//! The keys of the panel: which there are, what they do, and the two sets to start from.
+
+use std::hash::{Hash, Hasher};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    Open,
+    Down,
+    Up,
+    PageDown,
+    PageUp,
+    First,
+    Last,
+    NextGroup,
+    PrevGroup,
+    Filter,
+    State,
+    Seen,
+    Help,
+    Close,
+}
+
+/// What it does, its name under `panel.keys` (and, after `panel.`, in the action registry), its keys, and the ones it has besides in `vim`.
+type Entry = (
+    Do,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+/// In the order of the help.
+const ALL: &[Entry] = &[
+    (Do::Open, "open", &["Enter"], &[]),
+    (Do::Down, "down", &["Down"], &["j"]),
+    (Do::Up, "up", &["Up"], &["k"]),
+    (Do::PageDown, "page_down", &["PageDown"], &["C-d"]),
+    (Do::PageUp, "page_up", &["PageUp"], &["C-u"]),
+    (Do::First, "first", &["Home"], &["g"]),
+    (Do::Last, "last", &["End"], &["G"]),
+    (Do::NextGroup, "next_group", &["Tab", "Right"], &["l"]),
+    (Do::PrevGroup, "prev_group", &["BackTab", "Left"], &["h"]),
+    (Do::Filter, "filter", &["/"], &[]),
+    (Do::State, "state", &["s"], &[]),
+    (Do::Seen, "seen", &["x"], &[]),
+    (Do::Help, "help", &["?"], &[]),
+    (Do::Close, "close", &["q", "Esc"], &[]),
+];
+
+pub const PRESETS: &[&str] = &["default", "vim"];
+
+/// The names of everything that has a key.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|e| e.1)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keymap(Vec<(Do, Vec<String>)>);
+
+/// Nothing about it: what the service knows does not depend on the keys, and what it is asked with is a hash of the configuration.
+impl Hash for Keymap {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+impl Keymap {
+    pub fn preset(name: &str) -> Option<Self> {
+        let vim = name == "vim";
+        PRESETS.contains(&name).then(|| {
+            let keys = |e: &Entry| {
+                let more = if vim { e.3 } else { &[] };
+                e.2.iter().chain(more).map(|k| (*k).to_owned()).collect()
+            };
+            Keymap(ALL.iter().map(|e| (e.0, keys(e))).collect())
+        })
+    }
+
+    /// The keys of one thing instead of those it has, and of whatever else had them. A preset that gets a new key one day must not spoil a configuration.
+    pub(crate) fn set(&mut self, name: &str, keys: Vec<String>) {
+        for (_, had) in &mut self.0 {
+            had.retain(|k| !keys.contains(k));
+        }
+        if let Some(i) = ALL.iter().position(|e| e.1 == name) {
+            self.0[i].1 = keys;
+        }
+    }
+
+    pub fn find(&self, key: &str) -> Option<Do> {
+        self.0
+            .iter()
+            .find(|(_, keys)| keys.iter().any(|k| k == key))
+            .map(|(d, _)| *d)
+    }
+
+    /// Everything there is to do, with its name and its keys.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, &[String])> {
+        self.0
+            .iter()
+            .zip(ALL)
+            .map(|((_, keys), e)| (e.1, keys.as_slice()))
+    }
+}
+
+/// Keys by name; the others are one character, or `C-` and a letter.
+const NAMED: &[&str] = &[
+    "Enter",
+    "Tab",
+    "BackTab",
+    "Backspace",
+    "Esc",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Space",
+];
+
+/// `None`: fit to be a key. Otherwise why not.
+pub(crate) fn unfit(key: &str) -> Option<&'static str> {
+    if NAMED.contains(&key) {
+        return None;
+    }
+    match key {
+        "C-c" => return Some("C-c always closes the panel"),
+        "C-h" | "C-i" | "C-m" => return Some("a terminal sends that as Backspace, Tab or Enter"),
+        _ => {}
+    }
+    let mut c = key.strip_prefix("C-").unwrap_or(key).chars();
+    let ok = match (c.next(), c.next()) {
+        (Some(c), None) if key.len() > c.len_utf8() => c.is_ascii_lowercase(),
+        (Some(c), None) => !c.is_control() && !c.is_whitespace(),
+        _ => false,
+    };
+    (!ok).then_some("not a key: one character, C- and a lower-case letter, or Enter, Tab, BackTab, Backspace, Esc, Up, Down, Left, Right, Home, End, PageUp, PageDown or Space")
+}

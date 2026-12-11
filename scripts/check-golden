@@ -1,0 +1,75 @@
+#!/bin/sh
+# Golden files (tests/golden) say what is right, so changing one is a decision of its own: a commit that changes, deletes or renames one changes nothing
+# else and says why in a `Golden-Change:` trailer. A new one may come with the code it is for, and until it is on a remote it is still new.
+#   check-golden --index MESSAGE_FILE    what is about to be committed (commit-msg; an amended commit only shows its new part here)
+#   check-golden --commits REVISION...   commits, as for `git rev-list` (pre-push)
+set -eu
+
+# Where there are no remotes, everything counts as published.
+remotes=$(git for-each-ref --format='%(refname)' refs/remotes)
+published() {
+	[ -n "$remotes" ] || return 0
+	for r in $remotes; do
+		if git cat-file -e "$r:$1" 2>/dev/null; then return 0; fi
+	done
+	return 1
+}
+
+# judge WHAT IS_MERGE, with the changed files on stdin as `git diff --name-status --no-renames` lists them and the message in $message
+judge() {
+	golden=
+	other=
+	while IFS="$(printf '\t')" read -r status file; do
+		case $file in
+		# A name in quotes is one that git has escaped.
+		'"'*tests/golden/*) case $status in *[!A]*) golden="$golden $file" ;; esac ;;
+		tests/golden/* | */tests/golden/*) case $status in *[!A]*) if published "$file"; then golden="$golden $file"; fi ;; esac ;;
+		*) other="$other $file" ;;
+		esac
+	done
+	[ -n "$golden" ] || return 0
+	# What a merge had to settle cannot be two commits.
+	if [ -n "$other" ] && [ "$2" = no ]; then
+		echo "check-golden: $1 changes golden files ($golden ) and others ($other ): make it two commits" >&2
+		return 1
+	fi
+	if ! printf '%s\n' "$message" | git interpret-trailers --parse --no-divider | grep -qi '^Golden-Change:[[:space:]]*[^[:space:]]'; then
+		echo "check-golden: $1 changes golden files ($golden ) and does not say why: it needs a \`Golden-Change: ...\` trailer, in the last paragraph" >&2
+		return 1
+	fi
+}
+
+case ${1-} in
+--index)
+	message=$(cat "${2:?usage: check-golden --index MESSAGE_FILE}")
+	# A merge shows all that the other side did, which has been judged; what it settles itself is for the push.
+	if git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then exit 0; fi
+	base=HEAD
+	git rev-parse --verify --quiet HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)
+	files=$(git diff --cached --name-status --no-renames "$base")
+	judge "this commit" no <<EOF
+$files
+EOF
+	;;
+--commits)
+	shift
+	bad=0
+	# Not in the `for`, where a failure would be no failure.
+	revisions=$(git rev-list "$@")
+	for c in $revisions; do
+		message=$(git log -1 --format=%B "$c")
+		merge=no
+		if git rev-parse --verify --quiet "$c^2" >/dev/null; then merge=yes; fi
+		# Of a merge: what differs from all its parents.
+		files=$(git diff-tree --no-commit-id -r -c --root --no-renames --name-status "$c")
+		judge "$(git log -1 --format='%h' "$c")" "$merge" <<EOF || bad=1
+$files
+EOF
+	done
+	exit "$bad"
+	;;
+*)
+	echo "usage: check-golden --index MESSAGE_FILE | --commits REVISION..." >&2
+	exit 2
+	;;
+esac

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Exits 1 if a test or one-off probe left a socket in the live tmux dirs or a tmux lock of a non-default server in the runtime dir.
+# Run it at the end of every test run and after any manual tmux probe.
+set -eu
+. "$(dirname "$0")/tmux-lab.sh"
+dtl_check_live_dir

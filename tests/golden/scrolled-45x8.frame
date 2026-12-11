@@ -1,0 +1,30 @@
+ host-b ◐ stale, seen 5m ago · the host did …|
+  ⧗ 1 vim                                now |
+ host-c … not known yet                      |
+ host-d ● no tmux server                     |
+ host-e ● ?3                        ✕1 ✓1 ·1 |
+◆   1 notes                              now |
+       host-e · /srv/example · vim · last ou…|
+ ⏎ open   x mark seen   s state   ? help     |
+
+abbbbbbacaccccccccccccccccccddddddddddddddddd|
+aacadddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaddda|
+abbbbbbadddddddddddddddaaaaaaaaaaaaaaaaaaaaaa|
+abbbbbbaeaddddddddddddddaaaaaaaaaaaaaaaaaaaaa|
+abbbbbbaeaddaaaaaaaaaaaaaaaaaaaaaaaaffaeeadda|
+ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhiiih|
+aaaaaaadddddddddddddddddddddddddddddddddddddd|
+jkjlllljjjkjllllllllljjjkjllllljjjkjlllljjjjj|
+
+a: fg=#c9d1dc bg=#171b23
+b: fg=#c9d1dc bg=#171b23 bold
+c: fg=#e6c07b bg=#171b23
+d: fg=#949dad bg=#171b23
+e: fg=#8fd18b bg=#171b23
+f: fg=#f07178 bg=#171b23
+g: fg=#c49bff bg=#2a3242
+h: fg=#c9d1dc bg=#2a3242
+i: fg=#949dad bg=#2a3242
+j: fg=#c9d1dc bg=#1b2029
+k: fg=#c9d1dc bg=#1b2029 bold
+l: fg=#949dad bg=#1b2029

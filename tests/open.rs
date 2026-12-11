@@ -1,0 +1,312 @@
+//! A pane of another machine in a tab of this one's tmux, over ssh.
+
+mod support;
+
+use daneel_lab::Server;
+use support::*;
+
+/// A machine with a tmux that somebody is in, and others that it can reach.
+struct Desk {
+    lab: Lab,
+    /// Whose window is the terminal of who is in `here`.
+    out: Server,
+}
+
+impl Desk {
+    fn new(test: &str) -> Option<Self> {
+        let lab = Lab::with(test, r#"{"interval_ms":500}"#, &["here"], |h| {
+            format!(
+                r#","tmux":{{"socket":"{}"}}"#,
+                h.path("here/tmux").display()
+            )
+        })?;
+        let out = Server::start(&format!("{test}o"));
+        for (k, v) in lab.daneel(&[]).get_envs() {
+            let (k, v) = (k.to_str().expect("UTF-8"), v.and_then(|v| v.to_str()));
+            lab.h
+                .tmux("here", &["set-environment", "-g", k, v.expect("UTF-8")]);
+        }
+        lab.h.tmux("here", &["set-option", "-g", "status", "off"]);
+        let d = Desk { lab, out };
+        // The shell that was there before has none of that.
+        d.here(&["respawn-pane", "-k", "-t", "main:0", "exec /bin/sh"]);
+        d.attach(0, "main");
+        for h in ["host-a", "host-b"] {
+            let says = format!("printf 'THIS IS {h}'; exec cat");
+            d.lab.h.tmux(
+                h,
+                &[
+                    "new-window",
+                    "-d",
+                    "-t",
+                    "main:1",
+                    "-n",
+                    // tmux expands it, here.
+                    "x'$(x) ##{pid}",
+                    &says,
+                ],
+            );
+        }
+        Some(d)
+    }
+
+    fn here(&self, args: &[&str]) -> String {
+        self.lab.h.tmux("here", args)
+    }
+
+    #[track_caller]
+    fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let got = self.here(args);
+            if pred(&got) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "{args:?}: {got:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn attach(&self, window: usize, session: &str) {
+        let line = format!(
+            "env -u TMUX tmux -u -S {} attach -t {session}",
+            self.lab.h.path("here/tmux").display()
+        );
+        let w = format!("lab:{window}");
+        if window == 0 {
+            self.out.ok(&["respawn-pane", "-k", "-t", &w, &line]);
+        } else {
+            self.out.ok(&["new-window", "-d", "-t", &w, &line]);
+        }
+        self.wait(&["list-clients", "-F", "x"], |c| c.lines().count() > window);
+    }
+
+    fn server(&self, host: &str) -> String {
+        self.lab
+            .h
+            .tmux(host, &["display-message", "-p", "#{pid}-#{start_time}"])
+    }
+
+    fn pane(&self, host: &str) -> String {
+        let id = self.lab.h.tmux(
+            host,
+            &["display-message", "-p", "-t", "main:1", "#{pane_id}"],
+        );
+        id.trim_start_matches('%').to_owned()
+    }
+
+    /// What somebody types at the terminal in that window.
+    fn press(&self, window: usize, keys: &[&str]) {
+        let w = format!("lab:{window}");
+        self.out.ok(&[&["send-keys", "-t", &w], keys].concat());
+    }
+
+    #[track_caller]
+    fn sees(&self, window: usize, what: &str) -> String {
+        let w = format!("lab:{window}");
+        self.out
+            .wait(&["capture-pane", "-p", "-t", &w], |t| t.contains(what))
+    }
+
+    fn open(&self, host: &str) {
+        let line = format!(
+            "clear; {} open {host} {} {}",
+            env!("CARGO_BIN_EXE_daneel"),
+            self.server(host),
+            self.pane(host)
+        );
+        self.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+    }
+
+    fn tabs(&self) -> Vec<String> {
+        let all = self.here(&[
+            "list-windows",
+            "-a",
+            "-F",
+            "#{session_name} #{window_name} #{@daneel_host}",
+        ]);
+        all.lines().map(str::to_owned).collect()
+    }
+
+    fn views(&self, host: &str) -> String {
+        self.lab
+            .h
+            .tmux(host, &["list-sessions", "-F", "#{session_name}"])
+    }
+
+    #[track_caller]
+    fn no_view(&self, host: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.views(host).contains("_dnl_") {
+            assert!(std::time::Instant::now() < end, "{}", self.views(host));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn a_tab_for_each_and_only_one() {
+    let Some(d) = Desk::new("otab") else { return };
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    assert_eq!(d.tabs()[1..], ["main host-a host-a"]);
+    // What is typed goes there.
+    d.press(0, &["hola", "Enter"]);
+    d.sees(0, "hola\nhola");
+    // Its name and what its agent does are the title, as they are there.
+    d.wait(
+        &["display-message", "-p", "-t", "main:1", "#{pane_title}"],
+        |t| t == "|x'$(x) #{pid}",
+    );
+    // The same again: the tab that there is.
+    d.here(&["select-window", "-t", "main:0"]);
+    d.open("host-a");
+    d.sees(0, "hola\nhola");
+    assert_eq!(d.tabs().len(), 2);
+    // Another.
+    d.here(&["select-window", "-t", "main:0"]);
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    assert_eq!(d.tabs()[1..], ["main host-a host-a", "main host-b host-b"]);
+    // Nobody here takes them for panes of this machine.
+    let (_, v) = d.lab.ls();
+    assert!(!v.to_string().contains("_dnl_"), "{v}");
+    // Closing the tab closes it there, and nothing else.
+    d.here(&["kill-window", "-t", "main:1"]);
+    d.no_view("host-a");
+    let panes = d.lab.h.tmux(
+        "host-a",
+        &["list-windows", "-t", "main", "-F", "#{window_index}"],
+    );
+    assert_eq!(panes, "0\n1");
+    // Its window goes there: the tab goes here.
+    d.lab.h.tmux("host-b", &["kill-window", "-t", "main:1"]);
+    d.wait(&["list-windows", "-F", "#{window_name}"], |w| {
+        !w.contains("host-b")
+    });
+}
+
+#[test]
+fn what_breaks_says_so_and_waits() {
+    let Some(d) = Desk::new("obreak") else { return };
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let shows = |what: &str| d.sees(0, what);
+    let off = || {
+        d.wait(
+            &["display-message", "-p", "-t", "main:1", "#{pane_title}"],
+            |t| t == "off|host-a",
+        )
+    };
+    // The connection.
+    let cut = || {
+        let pid = d.here(&["display-message", "-p", "-t", "main:1", "#{pane_pid}"]);
+        let o = d.out.sh(&format!("pkill -9 -P {pid} -x ssh"));
+        assert!(o.status.success());
+    };
+    cut();
+    shows("host-a is not shown here any more");
+    off();
+    d.no_view("host-a");
+    // Something that was being typed is not an answer.
+    d.press(0, &["r", "q", "Enter"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    shows("r tries again");
+    d.press(0, &["r"]);
+    shows("THIS IS host-a");
+    // The other machine's tmux, which another one takes the place of.
+    d.lab.h.stop_tmux("host-a");
+    shows("its tmux has ended");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    d.press(0, &["r"]);
+    shows("no tmux server answers there");
+    d.lab.h.start_tmux("host-a");
+    d.lab.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:1",
+            "printf 'SOMETHING ELSE'; exec cat",
+        ],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    d.press(0, &["r"]);
+    let t = shows("started again");
+    assert!(!t.contains("r tries again"), "{t}");
+    off();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    d.press(0, &["r"]);
+    shows("started again");
+    d.press(0, &["Enter"]);
+    d.wait(&["list-windows", "-F", "#{window_name}"], |w| {
+        !w.contains("host-a")
+    });
+    // A host that cannot be reached, and one whose agent does not know how.
+    let mend = d.lab.h.ssh_config();
+    let good = std::fs::read_to_string(&mend).expect("read");
+    std::fs::write(
+        &mend,
+        good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    )
+    .expect("write");
+    d.open("host-a");
+    shows("Enter closes this");
+    std::fs::write(&mend, good).expect("write");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    d.press(0, &["r"]);
+    shows("SOMETHING ELSE");
+    d.here(&["kill-window", "-t", "main:1"]);
+    for (agent, says) in [
+        ("#!/bin/sh\necho ERR unknown_verb; exit 2\n", "too old"),
+        ("#!/nonexistent/sh\n", "not installed"),
+    ] {
+        d.lab.h.install_agent("host-a", agent);
+        d.open("host-a");
+        shows(says);
+        d.here(&["kill-window", "-t", "main:1"]);
+    }
+}
+
+/// From the panel, in a popup over whatever somebody is doing.
+#[test]
+fn enter_in_the_panel() {
+    let Some(d) = Desk::new("openter") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
+    );
+    let popup = format!(
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here(&["bind-key", "g", "run-shell", "-C", &popup]);
+    d.here(&["new-session", "-d", "-s", "b", "exec /bin/sh"]);
+    d.attach(1, "b");
+    // The second of two people, though it was the first who did something last.
+    d.press(1, &["C-b", "g"]);
+    d.sees(1, "host-b");
+    d.press(1, &["/", "x'", "Enter", "End"]);
+    d.sees(1, "x'$(x)");
+    d.press(0, &["x"]);
+    d.press(1, &["Enter"]);
+    d.sees(1, "THIS IS host-");
+    let tabs = d.tabs();
+    assert!(
+        tabs.iter().any(|t| t == "b host-b host-b") && tabs.len() == 3,
+        "{tabs:?}"
+    );
+    // From the other one's session it is the same tab, where it is.
+    d.press(0, &["C-b", "g"]);
+    d.sees(0, "host-b");
+    d.press(0, &["/", "x'", "Enter", "End"]);
+    d.sees(0, "x'$(x)");
+    d.press(0, &["Enter"]);
+    d.sees(0, "THIS IS host-b");
+    assert_eq!(d.tabs().len(), 3);
+}

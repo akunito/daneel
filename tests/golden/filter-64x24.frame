@@ -1,0 +1,73 @@
+ daneel  6 need you · 5 hosts · 3 online                        |
+ /  vim                                            all  ! ✕ ✓ ⧗ |
+────────────────────────────────────────────────────────────────|
+ host-a ● here                                   !1 ✕1 ✓1 ⧗1 ·3 |
+◆ ⧗ main:1 editor  vim · an editor                          now |
+       host-a · /srv/example/code · vim · last output now       |
+ host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
+  ⧗ 1 vim          vim                                      now |
+ host-e ● ?3                                           ✕1 ✓1 ·1 |
+    1 notes        vim                                      now |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+────────────────────────────────────────────────────────────────|
+ preview · host-a main:1 editor · last 6 lines                  |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ ⏎ open   x mark seen   s state   / filter   ←→ hosts   ? help  |
+
+abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
+dedffffgfffffffffffffffffffffffffffffffffffffffffdhhhhhdidjdkdld|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+dnnnnnndkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
+pqrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
+dddddddooooooooooooooooooooooooooooooooooooooooooooooooooddddddd|
+dnnnnnndldlllllllllllllllllloooooooooooooooooooooooooooooooooooo|
+ddldoooooddddddddddoooddddddddddddddddddddddddddddddddddddddoood|
+dnnnnnndkdoodddddddddddddddddddddddddddddddddddddddddddjjdkkdood|
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddoood|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+tuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuutttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+fvfwwwwfffvfwwwwwwwwwfffvfwwwwwfffvfwwwwwwfffvvfwwwwwfffvfwwwwff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#c9d1dc bg=#c9d1dc
+h: fg=#14181f bg=#82aaff bold
+i: fg=#14181f bg=#ff9e64 bold
+j: fg=#f07178 bg=#171b23
+k: fg=#8fd18b bg=#171b23
+l: fg=#e6c07b bg=#171b23
+m: fg=#2f3644 bg=#171b23
+n: fg=#c9d1dc bg=#171b23 bold
+o: fg=#949dad bg=#171b23
+p: fg=#c49bff bg=#2a3242
+q: fg=#c9d1dc bg=#2a3242
+r: fg=#e6c07b bg=#2a3242
+s: fg=#949dad bg=#2a3242
+t: fg=#c9d1dc bg=#12151c
+u: fg=#949dad bg=#12151c
+v: fg=#c9d1dc bg=#1b2029 bold
+w: fg=#949dad bg=#1b2029

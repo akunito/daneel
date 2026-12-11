@@ -1,0 +1,744 @@
+//! The `daneel` binary against several hosts (L2.5).
+
+use daneel_json::{Value, parse};
+use daneel_lab::{Hosts, sshd, tmux_present};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+fn hosts(test: &str) -> Option<Hosts> {
+    match (tmux_present(), sshd()) {
+        (true, Some(s)) => Some(Hosts::start(test, &s, &["host-a", "host-b"])),
+        _ => None,
+    }
+}
+
+fn configure(h: &Hosts, extra: &str) {
+    let ssh = h.ssh_config();
+    let text = format!(
+        r#"{{"hosts":{{"host-a":{{}},"host-b":{{}}}},"ssh":{{"config":"{}"}}{extra}}}"#,
+        ssh.display()
+    );
+    std::fs::write(h.path("config.json"), text).expect("write config");
+}
+
+fn daneel(h: &Hosts, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .arg("--config")
+        .arg(h.path("config.json"))
+        .args(args)
+        .env_clear()
+        .env("PATH", h.client_path())
+        .env("HOME", h.path(""))
+        .env("XDG_RUNTIME_DIR", h.runtime())
+        .output()
+        .expect("spawn daneel")
+}
+
+/// Runs with --json: the exit code, and the envelope, which must be all there is on stdout.
+#[track_caller]
+fn json(h: &Hosts, args: &[&str]) -> (i32, Value) {
+    let o = daneel(h, &[&["--json"], args].concat());
+    let text = String::from_utf8(o.stdout).expect("utf-8");
+    assert!(
+        o.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(text.ends_with('\n') && text.lines().count() == 1, "{text}");
+    let v = parse(text.trim_end()).expect("JSON");
+    let code = o.status.code().expect("exit code");
+    assert_eq!(v.get("ok").and_then(Value::as_bool), Some(code == 0), "{v}");
+    (code, v)
+}
+
+/// `data.hosts[name]`.
+#[track_caller]
+fn host<'v>(v: &'v Value, name: &str) -> &'v Value {
+    let hosts = v
+        .get("data")
+        .and_then(|d| d.get("hosts"))
+        .and_then(Value::as_array);
+    hosts
+        .and_then(|a| {
+            a.iter()
+                .find(|h| h.get("host").and_then(Value::as_str) == Some(name))
+        })
+        .unwrap_or_else(|| panic!("no {name} in {v}"))
+}
+
+fn is_ok(host: &Value) -> bool {
+    host.get("ok").and_then(Value::as_bool) == Some(true)
+}
+
+fn code(v: &Value) -> Option<&str> {
+    v.get("error")?.get("code")?.as_str()
+}
+
+#[test]
+fn doctor_is_green_on_healthy_hosts() {
+    let Some(h) = hosts("doc") else { return };
+    configure(&h, "");
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    for name in ["host-a", "host-b"] {
+        let tmux = host(&v, name)
+            .get("tmux")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        assert!(is_ok(host(&v, name)));
+        assert_eq!(
+            tmux,
+            Some(h.tmux(name, &["display-message", "-p", "#{version}"]))
+        );
+    }
+    let left = std::fs::read_dir(h.runtime().join("daneel/k"))
+        .expect("dir")
+        .count();
+    assert_eq!(left, 0, "doctor left a connection open");
+    let o = daneel(&h, &["doctor"]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout)
+            .matches("ok    host-")
+            .count(),
+        2
+    );
+}
+
+/// D21: every fault turns doctor non-green, with that fault's own code, on that host only.
+#[test]
+fn doctor_reports_every_fault_as_itself() {
+    let Some(h) = hosts("d21") else { return };
+    let (known, config) = (h.path("known_hosts"), h.ssh_config());
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).expect("read");
+    let write = |p: &std::path::Path, s: &str| std::fs::write(p, s).expect("write");
+    let (known_good, config_good) = (read(&known), read(&config));
+    let line = |name: &str| {
+        known_good
+            .lines()
+            .find(|l| l.starts_with(name))
+            .expect("known")
+            .to_owned()
+    };
+    configure(&h, r#","poll":{"timeout_ms":1500}"#);
+
+    // Open connections, from here to the end: they must not hide a fault in how the next one is made.
+    assert_eq!(json(&h, &["ls"]).0, 0);
+
+    let expect = |what: &str, rc: i32, error: &str| {
+        let (got, v) = json(&h, &["doctor"]);
+        assert_eq!(
+            (got, code(&v), code(host(&v, "host-a"))),
+            (rc, Some(error), Some(error)),
+            "{what}: {v}"
+        );
+        assert!(is_ok(host(&v, "host-b")), "{what}: {v}");
+        if rc == 3 {
+            assert!(
+                v.get("error").and_then(|e| e.get("human")).is_some(),
+                "{what}: nothing for the person to do: {v}"
+            );
+        }
+    };
+
+    write(&known, &format!("{}\n", line("host-b")));
+    expect("key not known", 3, "host_key_unknown");
+    write(
+        &known,
+        &format!(
+            "{}\n{}\n",
+            line("host-b"),
+            line("host-b").replace("host-b", "host-a")
+        ),
+    );
+    expect("another key", 3, "host_key_changed");
+    write(
+        &known,
+        &format!(
+            "{}\n{known_good}",
+            line("host-a").replacen("host-a", "@revoked host-a", 1)
+        ),
+    );
+    expect("revoked key", 3, "host_key_changed");
+    write(&known, &known_good);
+
+    let keys = read(&h.path("client_key.pub"));
+    let sshd_a = h.path("host-a/sshd_config");
+    let sshd_good = read(&sshd_a);
+    write(&sshd_a, &sshd_good.replace("client_key.pub", "none"));
+    expect("login refused", 3, "host_auth");
+    write(&sshd_a, &sshd_good);
+    assert!(!keys.is_empty());
+
+    write(
+        &config,
+        &config_good.replacen("ProxyCommand ", "ProxyCommand false ", 1),
+    );
+    expect("connection fails", 4, "host_unreachable");
+    write(&config, &config_good);
+
+    let agent = h.path("host-a/bin/daneel-agent");
+    let agent_good = read(&agent);
+    std::fs::remove_file(&agent).expect("rm");
+    expect("no agent", 4, "agent_missing");
+    for (script, error) in [
+        ("echo hello", "agent_protocol"),
+        ("exit 0", "agent_protocol"),
+        (
+            "echo 'DANEEL 1 0.0.0 hello UP 1 2 3'; echo END 0",
+            "agent_protocol",
+        ),
+        (
+            "echo 'DANEEL 2 9.9.9 hello UP 1 2 3'; echo END $2",
+            "agent_protocol",
+        ),
+        (
+            "echo Welcome; echo 'DANEEL 1 0.0.0 hello DOWN'; echo END $2",
+            "agent_protocol",
+        ),
+        ("echo 'ERR no_tmux'; exit 1", "agent_error"),
+        (
+            "echo 'DANEEL 1 0.0.0 hello UP 1 2 3'; echo END $2; exit 1",
+            "agent_error",
+        ),
+        ("yes", "agent_protocol"),
+        // It can exit and say what it likes: these are not ssh's words.
+        (
+            "echo 'REMOTE HOST IDENTIFICATION HAS CHANGED' >&2; exit 255",
+            "agent_protocol",
+        ),
+        (
+            "echo 'x: Permission denied (publickey).' >&2; exit 255",
+            "agent_protocol",
+        ),
+        ("sleep 20", "host_timeout"),
+    ] {
+        h.install_agent("host-a", &format!("#!/bin/sh\n{script}\n"));
+        expect(script, 4, error);
+    }
+    h.install_agent("host-a", &agent_good);
+
+    let frozen = h.freeze_tmux("host-a");
+    expect("frozen tmux", 4, "host_timeout");
+    frozen.resume();
+    h.stop_tmux("host-a");
+    expect("no tmux", 3, "tmux_down");
+    h.start_tmux("host-a");
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "every fault undone, doctor must be green again: {v}");
+}
+
+#[test]
+fn config_faults_are_reported() {
+    let Some(h) = hosts("cfg") else { return };
+    for (text, rc, error, path) in [
+        ("{", 1, "config_syntax", None),
+        (
+            r#"{"hosts":{"host-a":{"sssh":"x"}}}"#,
+            1,
+            "config_invalid",
+            Some("hosts.host-a.sssh"),
+        ),
+        (r#"{"hosts":{}}"#, 1, "no_hosts", None),
+        (
+            r#"{"hosts":{"host-a":{"enabled":false}}}"#,
+            1,
+            "no_hosts",
+            None,
+        ),
+        (
+            r#"{"hosts":{"host-a":{}},"ssh":{"program":"/nonexistent/ssh"}}"#,
+            1,
+            "spawn",
+            None,
+        ),
+    ] {
+        std::fs::write(h.path("config.json"), text).expect("write");
+        let (got, v) = json(&h, &["doctor"]);
+        let at = v
+            .get("error")
+            .and_then(|e| e.get("path"))
+            .and_then(Value::as_str);
+        assert_eq!((got, code(&v), at), (rc, Some(error), path), "{text}: {v}");
+        // `config validate` catches what is wrong with the file itself.
+        let (got, v) = json(&h, &["config", "validate"]);
+        assert_eq!(got, i32::from(error.starts_with("config_")), "{text}: {v}");
+    }
+}
+
+/// D3: a frozen host costs its own answer and nothing else, however often it is asked, and it comes back.
+#[test]
+fn a_frozen_host_does_not_affect_the_others() {
+    let Some(h) = hosts("d3") else { return };
+    configure(&h, r#","poll":{"timeout_ms":600}"#);
+    assert_eq!(json(&h, &["ls"]).0, 0);
+    let frozen = h.freeze_tmux("host-a");
+    // More often than sshd allows sessions on one connection (10).
+    for _ in 0..12 {
+        let t = Instant::now();
+        let (rc, v) = json(&h, &["ls"]);
+        assert_eq!(
+            (rc, code(host(&v, "host-a"))),
+            (4, Some("host_timeout")),
+            "{v}"
+        );
+        assert!(is_ok(host(&v, "host-b")), "{v}");
+        assert!(
+            t.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+    frozen.resume();
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(rc, 0, "{v}");
+}
+
+#[test]
+fn ls_lists_the_panes_of_every_host() {
+    let Some(h) = hosts("ls") else { return };
+    configure(&h, "");
+    h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:0", "@claude", "ask"],
+    );
+    h.tmux("host-b", &["new-window", "-t", "main:", "-n", "second"]);
+    h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(rc, 0, "{v}");
+    let panes = |n: &str| {
+        host(&v, n)
+            .get("panes")
+            .and_then(Value::as_array)
+            .expect("panes")
+            .to_vec()
+    };
+    let text = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).map(str::to_owned);
+    assert_eq!((panes("host-a").len(), panes("host-b").len()), (1, 2));
+    assert_eq!(
+        text(&panes("host-a")[0], "state").as_deref(),
+        Some("blocked")
+    );
+    assert_eq!(text(&panes("host-b")[1], "state").as_deref(), Some("done"));
+    assert_eq!(
+        text(&panes("host-b")[1], "window_name").as_deref(),
+        Some("second")
+    );
+    let total = v
+        .get("data")
+        .and_then(|d| d.get("counts"))
+        .expect("counts")
+        .to_string();
+    assert_eq!(
+        total,
+        r#"{"blocked":1,"error":0,"done":1,"working":0,"idle":0}"#
+    );
+    // A host without tmux has no panes; that is not an error.
+    h.stop_tmux("host-a");
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(
+        (rc, host(&v, "host-a").get("server")),
+        (0, Some(&Value::Null)),
+        "{v}"
+    );
+}
+
+/// D10: whatever a pane puts in its names, the output stays inert and well formed.
+#[test]
+fn hostile_names_stay_inert() {
+    let Some(h) = hosts("d10") else { return };
+    configure(&h, "");
+    for (i, name) in [
+        ";$(touch pwned)",
+        "%9",
+        "`id`",
+        "#{pid}#(id)",
+        "'\"\\",
+        "é😀\u{202e}x",
+        &"n".repeat(300),
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.tmux("host-a", &["new-window", "-t", "main:", "-n", name]);
+        h.tmux(
+            "host-a",
+            &[
+                "set-option",
+                "-p",
+                "-t",
+                &format!("main:{}", i + 1),
+                "@claude",
+                name,
+            ],
+        );
+    }
+    let dir = h.path("x\n\u{1b}[31m\u{1f}y");
+    std::fs::create_dir(&dir).expect("mkdir");
+    h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-t",
+            "main:",
+            "-c",
+            dir.to_str().expect("utf-8"),
+        ],
+    );
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(rc, 0);
+    let a = host(&v, "host-a");
+    assert_eq!(
+        a.get("panes").and_then(Value::as_array).map(<[Value]>::len),
+        Some(9)
+    );
+    assert_eq!(a.get("rejected").and_then(Value::as_i64), Some(0));
+    assert_eq!(
+        a.get("counts").map(Value::to_string).as_deref(),
+        Some(r#"{"blocked":0,"error":0,"done":0,"working":0,"idle":0}"#)
+    );
+    let o = daneel(&h, &["ls"]);
+    let text = String::from_utf8(o.stdout).expect("utf-8");
+    assert_eq!(text.lines().count(), 10, "{text}");
+    assert!(
+        !text
+            .chars()
+            .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+        "{text:?}"
+    );
+    assert!(!h.path("pwned").exists());
+}
+
+/// Values a host could hold secrets in are not part of what doctor says about it.
+#[test]
+fn doctor_prints_nothing_of_what_panes_hold() {
+    let Some(h) = hosts("canary") else { return };
+    configure(&h, "");
+    let canary = "CANARY-7f3a";
+    h.tmux("host-a", &["rename-window", "-t", "main:0", canary]);
+    h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:0", "@claude", canary],
+    );
+    for args in [&["doctor"][..], &["--json", "doctor"]] {
+        let o = daneel(&h, args);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(!format!("{o:?}").contains(canary));
+    }
+    // It is there to be seen: the window name is what ls shows.
+    assert!(String::from_utf8_lossy(&daneel(&h, &["ls"]).stdout).contains(canary));
+}
+
+/// A connection that stopped working costs one answer: the next call makes a new one.
+#[test]
+fn a_stuck_connection_is_replaced() {
+    let Some(h) = hosts("stuck") else { return };
+    configure(&h, r#","poll":{"timeout_ms":800}"#);
+    assert_eq!(json(&h, &["ls"]).0, 0);
+    let socket = std::fs::read_dir(h.runtime().join("daneel/c"))
+        .expect("control dir")
+        .map(|e| e.expect("entry").path())
+        .find(|p| p.to_str().is_some_and(|p| p.contains("host-a")))
+        .expect("socket");
+    let o = Command::new("ssh")
+        .args(["-F", "/dev/null", "-O", "check", "-S"])
+        .arg(&socket)
+        .arg("x")
+        .output()
+        .expect("ssh");
+    let says = String::from_utf8_lossy(&o.stderr).into_owned();
+    let pid = says
+        .split("pid=")
+        .nth(1)
+        .and_then(|s| s.split(')').next())
+        .expect("pid of the connection");
+    // Ends the stopped connection on every way out: its socket is gone by then, so nothing else could.
+    struct Stopped(String);
+    impl Drop for Stopped {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").args(["-KILL", &self.0]).status();
+        }
+    }
+    let stopped = Stopped(pid.to_owned());
+    let st = Command::new("kill").args(["-STOP", pid]).status();
+    assert!(st.expect("spawn kill").success());
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(
+        (rc, code(host(&v, "host-a"))),
+        (4, Some("host_timeout")),
+        "{v}"
+    );
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(rc, 0, "{v}");
+    drop(stopped);
+}
+
+#[test]
+fn shared_connections_are_used_and_private() {
+    let Some(h) = hosts("mux") else { return };
+    configure(&h, "");
+    for _ in 0..3 {
+        assert_eq!(json(&h, &["ls"]).0, 0);
+    }
+    let dir = h.runtime().join("daneel/c");
+    assert_eq!(
+        std::fs::read_dir(&dir).expect("control dir").count(),
+        2,
+        "one connection per host"
+    );
+    let logins = || {
+        let log = std::fs::read_to_string(h.path("host-a/sshd.log")).expect("log");
+        log.matches("Accepted publickey").count()
+    };
+    assert_eq!(logins(), 1);
+    // Others can write to the directory and could plant a connection of their own there: do without it.
+    let open = std::os::unix::fs::PermissionsExt::from_mode(0o777);
+    std::fs::set_permissions(&dir, open).expect("chmod");
+    for n in 2..4 {
+        assert_eq!(json(&h, &["ls"]).0, 0);
+        assert_eq!(logins(), n);
+    }
+}
+
+/// Nothing in the user's own ssh configuration adds to what is run, lets a question through or hides an error.
+#[test]
+fn the_ssh_configuration_cannot_get_in_the_way() {
+    let Some(h) = hosts("sshcfg") else { return };
+    configure(&h, "");
+    let good = std::fs::read_to_string(h.ssh_config()).expect("read");
+    let (local, remote, forward) = (h.path("local"), h.path("remote"), h.path("forward"));
+    // Earlier lines win in ssh's configuration.
+    let hostile = format!(
+        "Host *\n  PermitLocalCommand yes\n  LocalCommand touch {}\n  RemoteCommand touch {}\n  RequestTTY force\n  LogLevel QUIET\n  StrictHostKeyChecking no\n  LocalForward {} {}\n\n{good}",
+        local.display(),
+        remote.display(),
+        forward.display(),
+        local.display()
+    );
+    let put = |s: &str| std::fs::write(h.ssh_config(), s).expect("write");
+    put(&hostile);
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    for f in [&local, &remote, &forward] {
+        assert!(!f.exists(), "{}", f.display());
+    }
+    // The same configuration does do those things to a plain ssh.
+    let _ = h.ssh("host-a", "");
+    assert!(local.exists() && remote.exists());
+
+    std::fs::write(h.path("known_hosts"), "").expect("write");
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!((rc, code(&v)), (3, Some("host_key_unknown")), "{v}");
+    // A file ssh may not read is not a login the host refused.
+    put(&good);
+    std::fs::set_permissions(
+        h.ssh_config(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o000),
+    )
+    .expect("chmod");
+    if std::fs::read(h.ssh_config()).is_err() {
+        let (_, v) = json(&h, &["doctor"]);
+        assert_eq!(code(&v), Some("host_unreachable"), "{v}");
+    }
+    std::fs::set_permissions(
+        h.ssh_config(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .expect("chmod");
+}
+
+/// What ssh starts to reach a host has no terminal to ask on, and does not outlive the call.
+#[test]
+fn helpers_of_ssh_have_no_terminal_and_do_not_stay() {
+    let Some(h) = hosts("helper") else { return };
+    configure(&h, r#","poll":{"timeout_ms":500}"#);
+    let good = std::fs::read_to_string(h.ssh_config()).expect("read");
+    let script = h.path("helper.sh");
+    let seen = h.path("seen");
+    std::fs::write(
+        &script,
+        format!(
+            "cat /proc/$$/stat >>'{}'\necho \"$SSH_ASKPASS_REQUIRE\" >>'{}'\nsleep 30\n",
+            seen.display(),
+            seen.display()
+        ),
+    )
+    .expect("write");
+    std::fs::write(
+        h.ssh_config(),
+        format!(
+            "Host host-a\n  ProxyCommand sh {}\n\n{good}",
+            script.display()
+        ),
+    )
+    .expect("write");
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!((rc, code(&v)), (4, Some("host_timeout")), "{v}");
+    let seen = std::fs::read_to_string(&seen).expect("the helper ran");
+    // /proc/PID/stat: ... ppid pgrp session tty_nr, after the name in parentheses.
+    let fields = |stat: &str| {
+        stat.rsplit(')')
+            .next()
+            .expect("stat")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let helper = fields(seen.lines().next().expect("a line"));
+    let own = fields(&std::fs::read_to_string("/proc/self/stat").expect("read"));
+    assert_ne!(helper[3], own[3], "in this test's session");
+    assert_eq!(helper[4], "0", "has a terminal");
+    assert!(seen.lines().any(|l| l == "never"), "{seen}");
+    let left = Command::new("pgrep")
+        .args(["-f", script.to_str().expect("utf-8")])
+        .output()
+        .expect("spawn pgrep");
+    assert_eq!(String::from_utf8_lossy(&left.stdout), "", "left running");
+}
+
+/// The key docs/configuration.md describes: the client works with it, and nothing else does.
+#[test]
+fn a_restricted_key_can_only_read() {
+    let Some(h) = hosts("forced") else { return };
+    configure(&h, "");
+    for name in ["host-a", "host-b"] {
+        let f = h.path(&format!("{name}/sshd_config"));
+        let good = std::fs::read_to_string(&f).expect("read");
+        let any = r#"exec /bin/sh -c "$SSH_ORIGINAL_COMMAND""#;
+        assert!(good.contains(any), "{good}");
+        std::fs::write(&f, good.replace(any, "exec daneel-agent forced")).expect("write");
+    }
+    assert_eq!(json(&h, &["doctor"]).0, 0);
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(
+        (
+            rc,
+            host(&v, "host-a")
+                .get("panes")
+                .and_then(Value::as_array)
+                .map(<[Value]>::len)
+        ),
+        (0, Some(1)),
+        "{v}"
+    );
+    let pwned = h.path("pwned");
+    for command in [
+        format!("touch {}", pwned.display()),
+        "sh".to_owned(),
+        "tmux kill-server".to_owned(),
+    ] {
+        let o = h.ssh("host-a", &command);
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout),
+            "ERR unknown_verb\n",
+            "{command}"
+        );
+    }
+    assert!(!pwned.exists());
+    assert_eq!(json(&h, &["doctor"]).0, 0);
+}
+
+/// Nothing is installed on host-a.
+#[test]
+fn a_host_without_an_agent_is_sent_one() {
+    let Some(h) = hosts("stream") else { return };
+    configure(&h, r#","poll":{"timeout_ms":1500}"#);
+    std::fs::remove_file(h.path("host-a/bin/daneel-agent")).expect("rm");
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!((rc, code(host(&v, "host-a"))), (4, Some("agent_missing")));
+    let text = std::fs::read_to_string(h.path("config.json")).expect("read");
+    let streamed = text.replace(r#""host-a":{}"#, r#""host-a":{"deliver":"streamed"}"#);
+    assert_ne!(text, streamed);
+    std::fs::write(h.path("config.json"), streamed).expect("write");
+    // What a user may have in the ssh configuration.
+    let ssh = std::fs::read_to_string(h.ssh_config()).expect("read");
+    for extra in ["", "Host *\n  StdinNull yes\n  RequestTTY force\n"] {
+        std::fs::write(h.ssh_config(), format!("{extra}{ssh}")).expect("write");
+        for verb in ["ls", "doctor"] {
+            let (rc, v) = json(&h, &[verb]);
+            assert_eq!(rc, 0, "{extra:?} {v}");
+        }
+    }
+    std::fs::write(h.ssh_config(), &ssh).expect("write");
+    // What the login shell there gets to read means the same to every shell.
+    let f = h.path("host-a/sshd_config");
+    let good = std::fs::read_to_string(&f).expect("read");
+    let seen = h.path("seen");
+    let record = format!(
+        r#"printf %s "$SSH_ORIGINAL_COMMAND" >{}; export PATH;"#,
+        seen.display()
+    );
+    std::fs::write(&f, good.replace("export PATH;", &record)).expect("write");
+    for s in std::fs::read_dir(h.runtime().join("daneel/c")).expect("dir") {
+        let s = s.expect("entry").path();
+        let o = Command::new("ssh")
+            .args(["-F", "/dev/null", "-O", "exit", "-S"])
+            .arg(s)
+            .arg("x")
+            .output();
+        assert!(o.expect("spawn").status.success());
+    }
+    assert_eq!(json(&h, &["ls"]).0, 0);
+    let call = std::fs::read_to_string(seen).expect("read");
+    assert!(
+        call.starts_with("sh -s -- snapshot ")
+            && call
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b)),
+        "{call}"
+    );
+    std::fs::write(&f, &good).expect("write");
+    let frozen = h.freeze_tmux("host-a");
+    let t = Instant::now();
+    let (rc, v) = json(&h, &["ls"]);
+    assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    assert!(rc == 4 && is_ok(host(&v, "host-b")), "{v}");
+    frozen.resume();
+    // Where the key only runs the agent, that is the one that answers, and it still does nothing else.
+    h.install_agent("host-a", include_str!("../agent/daneel-agent"));
+    let any = r#"exec /bin/sh -c "$SSH_ORIGINAL_COMMAND""#;
+    assert!(good.contains(any), "{good}");
+    std::fs::write(&f, good.replace(any, "exec daneel-agent forced")).expect("write");
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    let o = h.ssh("host-a", "sh -c 'echo run' daneel-agent attach 1");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "ERR unknown_verb\n");
+}
+
+/// `ssh.identity` is the key that logs in, and changing it does not reuse the connection another key made.
+#[test]
+fn the_poller_logs_in_with_its_own_key() {
+    let Some(h) = hosts("ident") else { return };
+    configure(&h, "");
+    assert_eq!(json(&h, &["ls"]).0, 0);
+    let good = std::fs::read_to_string(h.ssh_config()).expect("read");
+    // The only key the hosts accept is no longer in the ssh configuration.
+    let line = good
+        .lines()
+        .find(|l| l.contains("IdentityFile"))
+        .expect("a key")
+        .to_owned();
+    std::fs::write(h.ssh_config(), good.replace(&line, "  IdentityFile none")).expect("write");
+    let text = std::fs::read_to_string(h.path("config.json")).expect("read");
+    let with = |key: &std::path::Path| {
+        let ssh = format!(r#""ssh":{{"identity":"{}","#, key.display());
+        std::fs::write(h.path("config.json"), text.replace(r#""ssh":{"#, &ssh)).expect("write");
+        json(&h, &["ls"])
+    };
+    let (rc, v) = with(&h.path("host-a/host_key"));
+    assert_eq!(
+        (rc, code(&v)),
+        (3, Some("host_auth")),
+        "the open connection of the first key was used: {v}"
+    );
+    // One that is not there must not mean the user's default keys.
+    let (rc, v) = with(&h.path("missing"));
+    assert_eq!((rc, code(&v)), (1, Some("config_read")), "{v}");
+    let spaced = h.path("a key");
+    std::fs::copy(h.path("client_key"), &spaced).expect("copy");
+    assert_eq!(with(&spaced).0, 0);
+    let (rc, v) = with(&h.path("client_key"));
+    assert_eq!(rc, 0, "{v}");
+}

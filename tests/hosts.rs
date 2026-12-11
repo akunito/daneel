@@ -1,0 +1,98 @@
+//! Self-test of the multi-host harness (L2.5): the hosts are real, separate, and every failure the scenarios inject is really a failure.
+
+use daneel_lab::{Hosts, assert_fails_with, assert_ok, sshd, tmux_present};
+use std::process::Command;
+
+const VERSION: &str =
+    "tmux -u -S \"$DANEEL_TMUX_SOCKET\" display-message -p '#{version} #{session_name}'";
+
+fn stdout(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn hosts_are_reachable_and_separate() {
+    let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+        return;
+    };
+    let h = Hosts::start("sep", &sshd, &["host-a", "host-b"]);
+    h.tmux("host-a", &["rename-session", "only-on-a"]);
+    for (host, session) in [("host-a", "only-on-a"), ("host-b", "main")] {
+        let o = h.ssh(host, VERSION);
+        assert_ok(&o);
+        assert!(
+            stdout(&o).trim().ends_with(session),
+            "{host}: {}",
+            stdout(&o)
+        );
+    }
+    // A clean environment: nothing of the caller's reaches the host, and neither do the login shell's rc files.
+    let o = h.ssh(
+        "host-a",
+        "echo \"${TMUX_TMPDIR-unset} ${TMUX-unset} $LC_ALL\"",
+    );
+    assert_eq!(stdout(&o), "unset unset C.UTF-8\n");
+    assert_eq!(h.ssh("host-a", "exit 7").status.code(), Some(7));
+}
+
+#[test]
+fn unknown_host_key_is_refused() {
+    let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+        return;
+    };
+    let h = Hosts::start("key", &sshd, &["host-a"]);
+    std::fs::write(h.path("known_hosts"), "").expect("write");
+    assert_fails_with(&h.ssh("host-a", "true"), "Host key verification failed");
+}
+
+#[test]
+fn frozen_tmux_hangs_and_the_host_does_not() {
+    let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+        return;
+    };
+    let h = Hosts::start("frz", &sshd, &["host-a", "host-b"]);
+    assert_ok(&h.ssh("host-a", VERSION));
+    h.freeze_tmux("host-a");
+    // Output to a file: the frozen server would hold a pipe open (tests/tmux_facts.rs, frozen_server_holds_the_output_of_a_dead_client).
+    let hung = h.ssh(
+        "host-a",
+        &format!("timeout 1 {VERSION} >\"$DANEEL_TMUX_SOCKET.out\" 2>&1"),
+    );
+    assert_eq!(hung.status.code(), Some(124), "a frozen server answered");
+    assert_ok(&h.ssh("host-a", "true"));
+    assert_ok(&h.ssh("host-b", VERSION));
+    h.stop_tmux("host-a");
+    assert!(
+        !h.ssh("host-a", VERSION).status.success(),
+        "a stopped server answered"
+    );
+}
+
+/// Nothing survives the harness: no process mentions its directory once it is dropped.
+#[test]
+fn dropping_the_hosts_leaves_nothing_behind() {
+    let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+        return;
+    };
+    let h = Hosts::start("drop", &sshd, &["host-a"]);
+    assert_ok(&h.ssh("host-a", "true"));
+    h.freeze_tmux("host-a");
+    let root = h
+        .path("")
+        .to_str()
+        .expect("utf-8")
+        .trim_end_matches('/')
+        .to_owned();
+    drop(h);
+    assert!(!std::path::Path::new(&root).exists());
+    let o = Command::new("sh")
+        .args([
+            "-c",
+            "grep -alz -- \"^$1/\" /proc/[0-9]*/cmdline 2>/dev/null",
+            "sh",
+            &root,
+        ])
+        .output()
+        .expect("spawn sh");
+    assert_eq!(stdout(&o), "");
+}

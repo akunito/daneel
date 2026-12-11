@@ -1,0 +1,37 @@
+#!/bin/sh
+# Pushed code passes L1 + L2 + L2.5, all in the workspace tests; a missing tmux or sshd is a failure here, never a skip.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+# Run cargo, do not just look for it: a rustup shim without a toolchain is on PATH and fails.
+if ! cargo --version >/dev/null 2>&1; then
+	if [ -n "${DANEEL_HOOK_IN_DEVSHELL:-}" ]; then
+		echo "pre-push: cargo missing even inside the devShell" >&2
+		exit 1
+	fi
+	DANEEL_HOOK_IN_DEVSHELL=1 exec nix develop --quiet -c "$0" "$@"
+fi
+
+# The tree is what gets tested, so it has to be what gets pushed. stdin: <local ref> <local sha> <remote ref> <remote sha>; all zeros = deletion.
+head=$(git rev-parse HEAD)
+while read -r ref sha _; do
+	# An annotated tag is its own object; what counts is the commit it points to.
+	case $sha in *[!0]*) sha=$(git rev-parse --verify --quiet "$sha^{commit}") || sha=none ;; esac
+	case $sha in
+	"$head" | 0000000*) ;;
+	*)
+		echo "pre-push: $ref is not the checked-out commit, and only that one is tested" >&2
+		exit 1
+		;;
+	esac
+done
+if [ -n "$(git status --porcelain)" ]; then
+	echo "pre-push: working tree differs from HEAD, commit or stash first" >&2
+	exit 1
+fi
+# What is already on a remote has been judged.
+scripts/check-golden --commits HEAD --not --remotes
+# Git exports GIT_DIR and friends to hooks; tests that create their own repositories must not inherit them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_TOML_TEST=1 cargo test --offline --locked --workspace --all-features --quiet
+lab/check-live-tmux-dir

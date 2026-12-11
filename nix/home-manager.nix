@@ -1,0 +1,129 @@
+# Home Manager module: the program, its configuration, and the service that watches the hosts.
+self:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.programs.daneel;
+  json = pkgs.formats.json { };
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  identity = cfg.settings.ssh.identity or "";
+  # A mistake in the settings fails the build, not the service. Hosts come in other files too, so having none here is not one.
+  file = pkgs.runCommand "daneel-config.json" { } ''
+    ${lib.getExe cfg.package} config validate ${json.generate "daneel.json" cfg.settings}
+    cp ${json.generate "daneel.json" cfg.settings} $out
+  '';
+in
+{
+  options.programs.daneel = {
+    enable = lib.mkEnableOption "Daneel, which shows the tmux sessions of every machine";
+
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = packages.full;
+      defaultText = lib.literalMD "`full`, of the flake this module comes from";
+      description = "The daneel program.";
+    };
+
+    agent.package = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = packages.agent;
+      defaultText = lib.literalMD "`agent`, of the flake this module comes from";
+      description = "The program that other machines run on this one over SSH; null where none should.";
+    };
+
+    settings = lib.mkOption {
+      inherit (json) type;
+      default = { };
+      example = {
+        self.name = "host-a";
+        hosts.host-b.ssh = "host-b.example.org";
+        tmux.push = true;
+      };
+      description = "`config.json`; see docs/configuration.md for the keys.";
+    };
+
+    service = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run `daneel client run`, which watches the hosts.";
+      };
+
+      path = lib.mkOption {
+        type = lib.types.listOf lib.types.package;
+        default = [
+          (if config.programs.tmux.enable then config.programs.tmux.package else pkgs.tmux)
+          pkgs.openssh
+          pkgs.coreutils
+        ];
+        defaultText = lib.literalMD "tmux, OpenSSH and coreutils";
+        description = "Programs the service can run. A ProxyCommand of the ssh configuration may need more.";
+      };
+    };
+
+    statusFormat = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = "#{=/#{e|/|:#{client_width},2}/…:#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_STATUS},daneel ?}}";
+      description = "For a tmux status format: the line that the service keeps with `settings.tmux.push`.";
+    };
+
+    bar = {
+      counts = lib.mkOption {
+        type = lib.types.str;
+        readOnly = true;
+        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]}";
+        description = "For the start of a line of the tmux bar: how many agents are in which state, always `countsWidth` columns.";
+      };
+      countsWidth = lib.mkOption {
+        type = lib.types.int;
+        readOnly = true;
+        default = 15;
+        description = "Columns of `counts`.";
+      };
+      hosts = lib.mkOption {
+        type = lib.types.str;
+        readOnly = true;
+        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}  %H:%M ";
+        description = "A whole line of the tmux bar: every machine, and on the right this one and the time.";
+      };
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = !lib.isPath identity && !lib.hasPrefix builtins.storeDir identity;
+        message = "programs.daneel.settings.ssh.identity: a key in the Nix store can be read by everyone; write its path as a string.";
+      }
+    ];
+
+    home.packages = [ cfg.package ] ++ lib.optional (cfg.agent.package != null) cfg.agent.package;
+
+    xdg.configFile."daneel/config.json".source = file;
+
+    systemd.user.services.daneel = lib.mkIf cfg.service.enable {
+      Unit = {
+        Description = "Daneel: watch the tmux sessions of every machine";
+        # The service reads its configuration once.
+        X-Restart-Triggers = [ "${file}" ];
+        StartLimitIntervalSec = 60;
+        StartLimitBurst = 5;
+      };
+      Service = {
+        ExecStart = "${lib.getExe cfg.package} client run";
+        Environment = [
+          "PATH=${lib.makeBinPath cfg.service.path}"
+          "XDG_CONFIG_HOME=${config.xdg.configHome}"
+        ];
+        Restart = "on-failure";
+        RestartSec = 5;
+      };
+      Install.WantedBy = [ "default.target" ];
+    };
+  };
+}

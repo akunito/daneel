@@ -1,0 +1,421 @@
+//! The line for a tmux status bar. tmux expands what a `#()` prints once more, so the line is built only from numbers, fixed marks and host names, which are
+//! letters, digits and dashes: nothing a host says ever gets into it, error messages included.
+
+use crate::STALE;
+use daneel_core::state::Counts;
+use daneel_core::theme;
+use daneel_core::{Error, Exit};
+use std::fmt::Write;
+use std::time::Duration;
+
+/// When the line cannot be known. Not blank: that is only ever a service saying that nothing waits.
+pub const UNKNOWN: &str = "daneel ?\n";
+
+pub(crate) struct HostStatus<'a> {
+    pub host: &'a str,
+    /// `None` while nothing is known that still holds.
+    pub counts: Option<Counts>,
+    /// Panes whose data did not make sense.
+    pub rejected: usize,
+    pub error: Option<&'a Error>,
+    /// How old the last good answer is.
+    pub age: Option<Duration>,
+}
+
+/// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
+pub(crate) fn line(hosts: &[HostStatus]) -> String {
+    let mut total = Counts::default();
+    let mut marks = String::new();
+    for h in hosts {
+        match (h.error, h.counts) {
+            (Some(e), _) => {
+                let _ = write!(marks, " {} ", h.host);
+                match h.age {
+                    // Waiting does not help here.
+                    _ if e.code.exit() == Exit::Human => marks.push('⚠'),
+                    // Coarse: the bar is drawn again whenever the line changes.
+                    Some(a) => {
+                        let s = a.as_secs();
+                        let _ = match s {
+                            0..60 => write!(marks, "◐"),
+                            60..3600 => write!(marks, "◐{}m", s / 60),
+                            3600..86_400 => write!(marks, "◐{}h", s / 3600),
+                            _ => write!(marks, "◐{}d", s / 86_400),
+                        };
+                    }
+                    None => marks.push('◐'),
+                }
+            }
+            (None, Some(c)) => {
+                total.add(c);
+                if h.rejected > 0 {
+                    let _ = write!(marks, " {} ?{}", h.host, h.rejected);
+                }
+            }
+            (None, None) => {
+                let _ = write!(marks, " {} …", h.host);
+            }
+        }
+    }
+    let mut out = String::new();
+    for (mark, n) in [
+        ('!', total.blocked),
+        ('✗', total.error),
+        ('✓', total.done),
+        ('⧗', total.working),
+    ] {
+        if n > 0 {
+            let _ = write!(out, " {mark}{n}");
+        }
+    }
+    out.push_str(&marks);
+    let mut out = out.trim_start().to_owned();
+    out.push('\n');
+    out
+}
+
+/// The two parts of the bar as docs/img/main.png has it, in tmux's own markup.
+#[derive(PartialEq)]
+pub(crate) struct Bar {
+    /// Always `COUNTS_WIDTH` columns, so that what comes after it never moves.
+    pub counts: String,
+    pub hosts: String,
+}
+
+/// Columns of the counts: the two ends of the pill, and `INNER` between them.
+pub const COUNTS_WIDTH: usize = INNER + 2;
+/// `!1 ✕1 ✓1 ⧗3` takes 11: there is room for two numbers of two digits.
+const INNER: usize = 13;
+
+const ASKS: (char, u32) = ('!', theme::ASKS);
+const REST: [(char, u32); 3] = [
+    ('✕', theme::ERROR),
+    ('✓', theme::DONE),
+    ('⧗', theme::WORKING),
+];
+
+/// Ink on paper.
+fn ink(fg: u32, bg: u32) -> String {
+    format!("#[fg=#{fg:06x},bg=#{bg:06x}]")
+}
+
+/// What asks for somebody differs in shape and lightness, not in hue alone: a filled plate.
+fn plate(paper: u32) -> String {
+    let (mark, color) = ASKS;
+    let (on, off) = (ink(theme::GROUND, color), ink(theme::TEXT, paper));
+    format!("{on}#[bold]{mark}#[nobold]{off}")
+}
+
+pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>) -> Bar {
+    let mut total = Counts::default();
+    let mut chips = format!("{}hosts", ink(theme::DIM, theme::STATUS));
+    for h in hosts {
+        if let (Some(c), true) = (h.counts, h.error.is_none() || is_stale(h)) {
+            total.add(c);
+        }
+        chips.push_str(&ink(theme::TEXT, theme::STATUS));
+        chips.push(' ');
+        chip(&mut chips, h, own == Some(h.host));
+    }
+    chips.push_str("#[default]");
+    Bar {
+        counts: counts(total),
+        hosts: chips,
+    }
+}
+
+fn counts(c: Counts) -> String {
+    let n = [c.blocked, c.error, c.done, c.working];
+    let mut text = n.map(|n| n.to_string());
+    // All of them, always: where there are too many, how many of the least urgent matters least.
+    let width = |t: &[String; 4]| t.iter().map(|s| 1 + s.len()).sum::<usize>() + 3;
+    for t in text.iter_mut().rev() {
+        if t.len() > 2 {
+            "+".clone_into(t);
+        }
+    }
+    for i in (0..4).rev() {
+        if width(&text) > INNER && text[i].len() > 1 {
+            "+".clone_into(&mut text[i]);
+        }
+    }
+    let paper = theme::COUNTS;
+    let mut out = ink(paper, theme::STATUS);
+    out.push('\u{e0b6}');
+    for (i, t) in text.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if n[i] == 0 {
+            let mark = if i == 0 { ASKS.0 } else { REST[i - 1].0 };
+            let _ = write!(out, "{}{mark}{t}", ink(theme::DIM, paper));
+        } else if i == 0 {
+            let _ = write!(out, "{}{t}", plate(paper));
+        } else {
+            let (mark, color) = REST[i - 1];
+            let _ = write!(out, "{}{mark}{t}", ink(color, paper));
+        }
+    }
+    // What is left over goes after the pill.
+    let room = INNER - width(&text);
+    let _ = write!(
+        out,
+        "{}\u{e0b4}{:room$}#[default]",
+        ink(paper, theme::STATUS),
+        ""
+    );
+    out
+}
+
+/// It does not answer, and did until just now.
+fn is_stale(h: &HostStatus) -> bool {
+    h.error.is_some() && h.age.is_some_and(|a| a < STALE)
+}
+
+/// `! 1 asks · ⧗2 working`, or without words.
+fn marks(out: &mut String, c: Counts, paper: u32, words: bool) {
+    let mut first = true;
+    for (i, (n, word)) in [
+        (c.blocked, "asks"),
+        (c.error, "error"),
+        (c.done, "unseen"),
+        (c.working, "working"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if n == 0 {
+            continue;
+        }
+        let before = if first || !words { " " } else { "· " };
+        first = false;
+        let _ = write!(out, "{}{before}", ink(theme::DIM, paper));
+        let _ = match (i, words) {
+            (0, true) => write!(out, "{} {n} {word} ", plate(paper)),
+            (0, false) => write!(out, "{}{n}", plate(paper)),
+            (_, true) => write!(
+                out,
+                "{}{}{n} {word} ",
+                ink(REST[i - 1].1, paper),
+                REST[i - 1].0
+            ),
+            (_, false) => write!(out, "{}{}{n}", ink(REST[i - 1].1, paper), REST[i - 1].0),
+        };
+    }
+}
+
+fn chip(out: &mut String, h: &HostStatus, own: bool) {
+    let paper = theme::HOST_CHIP;
+    let of = |color| ink(color, paper);
+    let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.host);
+    match (h.error, h.counts) {
+        (Some(e), _) if e.code.exit() == Exit::Human => {
+            let _ = write!(out, "{}! auth ", of(theme::ERROR));
+        }
+        (Some(_), _) => {
+            let _ = write!(out, "{}◐", of(theme::WORKING));
+            let stale = is_stale(h);
+            if let (true, Some(c)) = (stale, h.counts) {
+                marks(out, c, paper, false);
+            }
+            let _ = match (h.age.map(|a| a.as_secs()), stale) {
+                (None, _) => write!(out, " {}no answer ", of(theme::DIM)),
+                // Coarse: the bar is drawn again whenever the line changes.
+                (Some(0..60), _) => write!(out, " {}· stale ", of(theme::DIM)),
+                (Some(s), true) => write!(out, " {}· stale, seen {}m ago ", of(theme::DIM), s / 60),
+                (Some(s), false) => {
+                    let (n, unit) = match s {
+                        0..3600 => (s / 60, 'm'),
+                        3600..86_400 => (s / 3600, 'h'),
+                        _ => (s / 86_400, 'd'),
+                    };
+                    write!(out, " {}· off, seen {n}{unit} ago ", of(theme::DIM))
+                }
+            };
+        }
+        (None, None) => {
+            let _ = write!(out, "{}… ", of(theme::DIM));
+        }
+        (None, Some(c)) => {
+            if own {
+                let _ = write!(out, "{}here ", of(theme::DIM));
+            } else {
+                let _ = write!(out, "{}● ", of(theme::DONE));
+            }
+            marks(out, c, paper, true);
+            if h.rejected > 0 {
+                let _ = write!(out, "{}?{} ", of(theme::DIM), h.rejected);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daneel_core::Code;
+
+    #[test]
+    fn lines() {
+        let counts = |blocked, error, done, working| Counts {
+            idle: 9,
+            working,
+            done,
+            error,
+            blocked,
+        };
+        let ok = |c| HostStatus {
+            host: "host-a",
+            counts: Some(c),
+            rejected: 0,
+            error: None,
+            age: Some(Duration::ZERO),
+        };
+        let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
+        let human = Error::new(Code::HostAuth, "x");
+        let bad = |error, age: Option<u64>| HostStatus {
+            host: "host-b",
+            counts: Some(counts(7, 7, 7, 7)),
+            rejected: 0,
+            error: Some(error),
+            age: age.map(Duration::from_secs),
+        };
+        for (hosts, want) in [
+            (vec![], ""),
+            (vec![ok(counts(0, 0, 0, 0))], ""),
+            (
+                vec![ok(counts(2, 1, 1, 2)), ok(counts(1, 0, 0, 0))],
+                "!3 ✗1 ✓1 ⧗2",
+            ),
+            (vec![ok(counts(0, 0, 1, 0))], "✓1"),
+            // A host that fails is not counted: what it last said may no longer be so.
+            (
+                vec![ok(counts(1, 0, 0, 0)), bad(&hostile, Some(42))],
+                "!1 host-b ◐",
+            ),
+            (vec![bad(&hostile, Some(754))], "host-b ◐12m"),
+            (vec![bad(&hostile, Some(7300))], "host-b ◐2h"),
+            (vec![bad(&hostile, Some(86_400 * 3))], "host-b ◐3d"),
+            (vec![bad(&hostile, None)], "host-b ◐"),
+            (
+                vec![HostStatus {
+                    rejected: 3,
+                    ..ok(counts(1, 0, 0, 0))
+                }],
+                "!1 host-a ?3",
+            ),
+            (vec![bad(&human, Some(5))], "host-b ⚠"),
+            (
+                vec![HostStatus {
+                    host: "host-c",
+                    counts: None,
+                    rejected: 0,
+                    error: None,
+                    age: None,
+                }],
+                "host-c …",
+            ),
+        ] {
+            let got = line(&hosts);
+            assert_eq!(got, format!("{want}\n"));
+            assert!(!got.contains(['#', '%']));
+        }
+    }
+
+    /// What tmux draws of it, for lines with no formats in them.
+    fn plain(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some((before, after)) = rest.split_once("#[") {
+            out.push_str(before);
+            rest = after.split_once(']').expect("closed").1;
+        }
+        out + rest
+    }
+
+    #[test]
+    fn the_counts_are_always_as_wide() {
+        let ns = [0, 1, 9, 10, 99, 100, 12_345];
+        for i in 0..ns.len().pow(4) {
+            let [blocked, error, done, working] = [0, 1, 2, 3].map(|d| ns[i / 7usize.pow(d) % 7]);
+            let c = Counts {
+                idle: 3,
+                working,
+                done,
+                error,
+                blocked,
+            };
+            let text = plain(&counts(c));
+            assert_eq!(text.chars().count(), COUNTS_WIDTH, "{c:?}: {text:?}");
+            for mark in ['!', '✕', '✓', '⧗'] {
+                assert!(text.contains(mark), "{c:?}: {text:?}");
+            }
+        }
+        for (c, want) in [
+            ((0, 0, 0, 0), "!0 ✕0 ✓0 ⧗0"),
+            ((1, 1, 1, 3), "!1 ✕1 ✓1 ⧗3"),
+            ((2, 0, 10, 12), "!2 ✕0 ✓10 ⧗12"),
+            ((2, 10, 10, 12), "!2 ✕10 ✓10 ⧗+"),
+            ((100, 0, 0, 1), "!+ ✕0 ✓0 ⧗1"),
+        ] {
+            let c = Counts {
+                idle: 0,
+                blocked: c.0,
+                error: c.1,
+                done: c.2,
+                working: c.3,
+            };
+            assert_eq!(
+                plain(&counts(c)),
+                format!("{:COUNTS_WIDTH$}", format!("\u{e0b6}{want}\u{e0b4}"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_chip_for_every_host() {
+        let human = Error::new(Code::HostAuth, "#[fg=red]#(id) %H");
+        let gone = Error::new(Code::HostTimeout, "#[fg=red]#(id) %H");
+        let host = |host, error, age| HostStatus {
+            host,
+            counts: Some(Counts {
+                idle: 5,
+                working: 2,
+                done: 1,
+                error: 0,
+                blocked: 1,
+            }),
+            rejected: 0,
+            error,
+            age: Some(Duration::from_secs(age)),
+        };
+        let b = bar(
+            &[
+                host("host-a", None, 0),
+                HostStatus {
+                    counts: Some(Counts::default()),
+                    rejected: 2,
+                    ..host("host-b", None, 0)
+                },
+                host("host-c", Some(&gone), 59),
+                host("host-d", Some(&gone), 754),
+                host("host-e", Some(&human), 7200),
+                HostStatus {
+                    counts: None,
+                    ..host("host-f", None, 0)
+                },
+            ],
+            Some("host-a"),
+        );
+        assert_eq!(
+            plain(&b.hosts),
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d ◐ · off, seen 12m ago   host-e ! auth   host-f … "
+        );
+        // Those of the hosts that answer, or did until just now.
+        assert!(plain(&b.counts).contains("!2 ✕0 ✓2 ⧗4"));
+        // Nothing for tmux to run or to fill in.
+        for s in [&b.hosts, &b.counts] {
+            assert!(!s.contains("#(") && !s.contains("#{") && !s.contains('%'));
+        }
+    }
+}

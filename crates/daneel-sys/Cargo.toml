@@ -1,0 +1,17 @@
+[package]
+name = "daneel-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The only crate allowed to use `unsafe`; cannot inherit [workspace.lints] because it overrides unsafe_code.
+# Keep the rest of this table in step with the workspace one.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"

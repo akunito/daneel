@@ -1,0 +1,19 @@
+# Hoja de ruta
+
+<p><a href="../README.es.md">← README</a> · <a href="design.es.md">Diseño</a> · <a href="concepts.es.md">Conceptos</a> · <a href="roadmap.es.md">Hoja de ruta</a> · <a href="comparison.es.md">Comparado con</a> · <a href="roadmap.md">English</a></p>
+
+**Por dónde va** (diciembre de 2026): **R1a está construida** y pasa sus pruebas en el laboratorio y acaba de llegar a su primer escritorio real. De la fase **Panel** hay un panel con sus teclas y preajustes que abre los paneles del equipo en el que está. Las demás fases no han empezado. [Qué funciona hoy](../README.es.md#estado-y-hoja-de-ruta).
+
+Cada fase sale solo con sus pruebas en verde, una auditoría independiente hecha por IA trabajada (cada hallazgo comprobado en el código) y la aprobación del dueño.
+
+| Fase | Qué | Hecha cuando |
+|---|---|---|
+| **R1a** — ver, solo lectura | recuentos de agentes y fichas de equipo en la barra, `daneel ls --json`, un panel de solo lectura en <kbd>prefijo</kbd> <kbd>g</kbd>; sondeo cada 2 s por un servicio con su propia clave de solo lectura | un cambio de estado aparece en la barra en 2,5 s o menos (percentil 95 sobre al menos 60 eventos); un equipo congelado no retrasa a los demás; la clave del sondeo no consigue un shell ni sudo |
+| **R1b** — unirse | vistas: abrir una sesión remota como pestaña, píldoras espejo con el estado remoto, cerrar la vista, restaurar | tu terminal nunca cambia el tamaño de la ventana remota mientras su propio terminal esté conectado; cerrar una vista no lanza un guardado; las vistas nunca se guardan como sesiones |
+| Panel | el panel completo, menús, teclas y preajustes, paleta, exportar, interfaz en inglés, español y polaco, avisos, despertar, cola de atención | el panel funciona a 45 columnas; marcar visto en un cliente lo quita en todos |
+| Mover y continuar | mover, continuar aquí, tarjeta de traspaso, quedársela y copias con nombre; un hub de sincronización integrado opcional | una sesión movida conserva su identificador aunque la sincronización vaya lenta; reiniciar cualquiera de los dos equipos nunca la reanuda en ambos |
+| Equipos que respetan el sueño | un inhibidor para que un equipo nunca se suspenda con un agente trabajando o un cliente conectado; despertar programado donde el hardware lo permita | un equipo con horario de sueño nunca se suspende con un agente trabajando o un cliente conectado |
+| Móvil | cliente fino por SSH, vista estrecha, avisos push, clave protegida con la huella | conectarse desde el móvil sin encoger un escritorio conectado; un aviso llega con la app cerrada |
+| Plugins | el anfitrión de plugins y el enrutado, luego traducción, acciones de texto, vista previa de rutas, redactar y revisar, después voz, y al final el supervisor | un plugin aislado no llega al socket de tmux, a `~/.ssh` ni a la red |
+| Windows y contenedor | el cliente fino por WSL y como imagen de contenedor con su propia clave y su propio nodo en la VPN | las fases principales funcionan desde Windows y desde el contenedor |
+| Dispositivo dedicado | un cliente completo independiente en un dispositivo pequeño dedicado, con identidad y claves propias y un procedimiento para cuando se pierde | aloja una sesión que el sobremesa ve y al revés; el procedimiento revoca todo |

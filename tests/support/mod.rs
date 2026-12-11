@@ -1,0 +1,176 @@
+//! A lab with the polling service.
+#![allow(dead_code)] // Each test file uses its own part.
+
+use daneel_json::{Value, parse};
+use daneel_lab::{Hosts, sshd, tmux_present};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub struct Lab {
+    pub h: Hosts,
+}
+
+impl Lab {
+    pub fn new(test: &str, poll: &str) -> Option<Self> {
+        Self::with(test, poll, &[], |_| String::new())
+    }
+
+    /// `more`: tmux servers beyond the two hosts; `extra`: goes into the configuration.
+    pub fn with(
+        test: &str,
+        poll: &str,
+        more: &[&str],
+        extra: impl Fn(&Hosts) -> String,
+    ) -> Option<Self> {
+        let (true, Some(sshd)) = (tmux_present(), sshd()) else {
+            return None;
+        };
+        let h = Hosts::start(test, &sshd, &[&["host-a", "host-b"], more].concat());
+        // Every ssh the service starts leaves a line with its destination.
+        let ssh = h.path("ssh");
+        let script = format!(
+            "#!/bin/sh\nfor a; do case $a in host-?) echo \"$a\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
+            h.path("calls").display()
+        );
+        std::fs::write(&ssh, script).expect("write");
+        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+        std::fs::create_dir_all(h.path("c/daneel")).expect("mkdir");
+        let config = format!(
+            r#"{{"hosts":{{"host-a":{{}},"host-b":{{}}}},"ssh":{{"config":"{}","program":"{}"}},"poll":{poll}{}}}"#,
+            h.ssh_config().display(),
+            ssh.display(),
+            extra(&h)
+        );
+        std::fs::write(h.path("c/daneel/config.json"), config).expect("write");
+        Some(Lab { h })
+    }
+
+    pub fn daneel(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_daneel"));
+        c.args(args)
+            .env_clear()
+            .env("PATH", self.h.client_path())
+            .env("HOME", self.h.path(""))
+            .env("XDG_CONFIG_HOME", self.h.path("c"))
+            .env("XDG_RUNTIME_DIR", self.h.runtime());
+        c
+    }
+
+    pub fn service(&self) -> Service {
+        let log = std::fs::File::create(self.h.path("service.log")).expect("create");
+        Service(
+            self.daneel(&["client", "run"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(log)
+                .spawn()
+                .expect("spawn"),
+        )
+    }
+
+    /// `ls --json`: how long it took, and its `data`.
+    pub fn ls(&self) -> (Duration, Value) {
+        let t = Instant::now();
+        let o = self.daneel(&["--json", "ls"]).output().expect("spawn");
+        let took = t.elapsed();
+        let v = parse(String::from_utf8(o.stdout).expect("utf-8").trim_end()).expect("JSON");
+        (took, v.get("data").expect("data").clone())
+    }
+
+    /// Polls `ls` until it satisfies `pred`; returns how long that took.
+    #[track_caller]
+    pub fn wait(&self, what: &str, pred: impl Fn(&Value) -> bool) -> Duration {
+        let t = Instant::now();
+        loop {
+            let (_, v) = self.ls();
+            if pred(&v) {
+                return t.elapsed();
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(15),
+                "never: {what}; last: {v}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn calls(&self, host: &str) -> usize {
+        let text = std::fs::read_to_string(self.h.path("calls")).unwrap_or_default();
+        text.lines().filter(|l| *l == host).count()
+    }
+
+    pub fn set_state(&self, host: &str, state: &str) {
+        self.h.tmux(
+            host,
+            &["set-option", "-p", "-t", "main:0", "@claude", state],
+        );
+    }
+}
+
+pub struct Service(pub Child);
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+pub fn source(v: &Value) -> Option<&str> {
+    v.get("source").and_then(Value::as_str)
+}
+
+pub fn host<'v>(v: &'v Value, name: &str) -> Option<&'v Value> {
+    v.get("hosts")?
+        .as_array()?
+        .iter()
+        .find(|h| h.get("host").and_then(Value::as_str) == Some(name))
+}
+
+pub fn ok(v: &Value, name: &str) -> bool {
+    host(v, name)
+        .and_then(|h| h.get("ok"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+pub fn state<'v>(v: &'v Value, name: &str) -> Option<&'v str> {
+    host(v, name)?
+        .get("panes")?
+        .as_array()?
+        .first()?
+        .get("state")?
+        .as_str()
+}
+
+pub fn served(v: &Value) -> bool {
+    source(v) == Some("service") && ok(v, "host-a") && ok(v, "host-b")
+}
+
+impl Lab {
+    #[track_caller]
+    pub fn status(&self) -> (String, Option<i32>) {
+        let t = Instant::now();
+        let o = self.daneel(&["status"]).output().expect("spawn");
+        assert!(
+            t.elapsed() < Duration::from_millis(700),
+            "{:?}",
+            t.elapsed()
+        );
+        (String::from_utf8(o.stdout).expect("utf-8"), o.status.code())
+    }
+
+    #[track_caller]
+    pub fn wait_status(&self, what: &str, pred: impl Fn(&str) -> bool) {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let (s, _) = self.status();
+            if pred(&s) {
+                return;
+            }
+            assert!(Instant::now() < end, "never: {what}; last: {s:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

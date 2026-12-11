@@ -1,0 +1,20 @@
+[package]
+name = "daneel-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+daneel-client = { path = "../daneel-client" }
+daneel-core = { path = "../daneel-core" }
+daneel-term = { path = "../daneel-term" }
+daneel-transport = { path = "../daneel-transport" }
+
+[dev-dependencies]
+daneel-json = { path = "../daneel-json" }
+daneel-lab = { path = "../daneel-lab" }
+
+[lints]
+workspace = true

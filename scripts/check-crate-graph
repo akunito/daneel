@@ -1,0 +1,109 @@
+#!/bin/sh
+# L0 crate-graph gate. POSIX sh + jq + cargo, no compile step, so it runs in pre-commit before anything is built.
+# Declared edges come from `cargo metadata --no-deps`; what a build actually links comes from `cargo tree -p`, because metadata's
+# resolve unifies features across the whole workspace and cannot show what a `-p daneel-cli` build pulls in.
+set -eu
+cd "$(dirname "$0")/.."
+
+# Role table: every workspace member must be in exactly one list.
+COMMON="daneel-sys daneel-json daneel-toml daneel-core daneel-proto daneel-engine daneel-transport daneel-infra"
+CLIENT="daneel-term daneel-tui daneel-client daneel-router daneel-plugins daneel-voice"
+FULL_ONLY="daneel-sync daneel-host"
+HUB_ONLY="daneel-hub-shell"
+BINARY="daneel-cli"
+TEST_ONLY="daneel-lab"
+HOST_ONLY="$FULL_ONLY $HUB_ONLY"
+# Transitive closure allowed for the hub's forced command (never daneel-core, never daneel-toml).
+HUB_SHELL_CLOSURE="daneel-hub-shell daneel-sys daneel-proto daneel-json"
+UNSAFE_ALLOWED="daneel-sys"
+
+fail=0
+err() {
+	printf 'check-crate-graph: %s\n' "$*" >&2
+	fail=1
+}
+in_list() {
+	case " $2 " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+# Package names (first field) of a `cargo tree --prefix none -f {p}` listing, one per line, deduplicated.
+# Captured before the pipe: POSIX sh has no pipefail, and a failed cargo tree must not read as an empty, passing graph.
+# Call it only as `var=$(tree_names …)` so set -e stops the script when it fails.
+tree_names() {
+	_t=$(cargo tree --offline --prefix none -f '{p}' "$@") || {
+		printf 'check-crate-graph: cargo tree %s failed\n' "$*" >&2
+		return 1
+	}
+	printf '%s\n' "$_t" | cut -d' ' -f1 | sort -u
+}
+
+meta=$(cargo metadata --format-version 1 --no-deps --offline)
+
+# 1. Zero third-party code: every dependency is a path dependency inside the workspace; Cargo.lock has no registry/git package.
+ext=$(printf '%s' "$meta" | jq -r '.packages[] as $p | $p.dependencies[] | select(.source != null or .path == null) | "\($p.name) -> \(.name) \(.req) (\(.source // "no path"))"')
+[ -z "$ext" ] || err "external dependency (std only, see CLAUDE.md): $ext"
+out=$(printf '%s' "$meta" | jq -r '.workspace_root as $r | .packages[] as $p | $p.dependencies[] | select(.path != null and (.path | startswith($r + "/crates/") | not)) | "\($p.name) -> \(.path)"' | sort -u)
+[ -z "$out" ] || err "path dependency outside the workspace: $out"
+grep -A2 -x '\[workspace.lints.rust\]' Cargo.toml | grep -qx 'unsafe_code = "forbid"' || err "[workspace.lints.rust] must keep unsafe_code = \"forbid\""
+if grep -q '^source = ' Cargo.lock; then err "Cargo.lock contains a registry or git package"; fi
+
+# 2. Role table covers every member exactly once; every member except daneel-sys inherits the workspace lints (unsafe_code = forbid).
+members=$(printf '%s' "$meta" | jq -r '.packages[] | "\(.name) \(.manifest_path)"')
+while read -r name manifest; do
+	n=0
+	for l in "$COMMON" "$CLIENT" "$FULL_ONLY" "$HUB_ONLY" "$BINARY" "$TEST_ONLY"; do
+		if in_list "$name" "$l"; then n=$((n + 1)); fi
+	done
+	[ "$n" -eq 1 ] || err "$name is in $n role lists, must be in exactly 1 (update the table in this script)"
+	if ! in_list "$name" "$UNSAFE_ALLOWED"; then
+		grep -A1 -x '\[lints\]' "$manifest" | grep -qx 'workspace = true' ||
+			err "$name does not inherit [workspace.lints] (unsafe_code = forbid applies to every crate but daneel-sys)"
+	fi
+done <<EOF
+$members
+EOF
+
+# 3. Declared normal/build edges respect the roles (dev-dependencies are test-only and exempt).
+edges=$(printf '%s' "$meta" | jq -r '.packages[] as $p | $p.dependencies[] | select(.kind != "dev") | "\($p.name) \(.name) \(.optional)"')
+while read -r from to optional; do
+	[ -n "$from" ] || continue
+	if in_list "$to" "$BINARY $TEST_ONLY $HUB_ONLY"; then err "$from depends on $to (binaries and test crates are leaves)"; fi
+	if in_list "$from" "$COMMON"; then
+		in_list "$to" "$COMMON" || err "common crate $from depends on non-common $to"
+	elif in_list "$from" "$CLIENT"; then
+		in_list "$to" "$COMMON $CLIENT" || err "client crate $from depends on $to"
+	elif in_list "$from" "$FULL_ONLY"; then
+		in_list "$to" "$COMMON $FULL_ONLY" || err "full-only crate $from depends on $to"
+	elif in_list "$from" "$HUB_ONLY"; then
+		in_list "$to" "$HUB_SHELL_CLOSURE" || err "daneel-hub-shell depends on $to"
+	elif in_list "$from" "$BINARY"; then
+		if in_list "$to" "$HOST_ONLY" && [ "$optional" != true ]; then err "$from depends on host-only $to without making it optional (thin builds would link it)"; fi
+	fi
+done <<EOF
+$edges
+EOF
+
+# 4. Resolved builds. Thin = --no-default-features --features client (and the default build): no host-only crate.
+for flags in "--no-default-features --features client" "" "--features plugins,voice"; do
+	# shellcheck disable=SC2086 # flags are intentionally split
+	thin=$(tree_names -p daneel-cli -e normal,build $flags)
+	for c in $HOST_ONLY; do
+		if printf '%s\n' "$thin" | grep -qx "$c"; then err "thin build of daneel-cli (${flags:-default features}) links host-only $c"; fi
+	done
+done
+# Full = --features host must link daneel-host, or the check above proves nothing.
+full=$(tree_names -p daneel-cli -e normal,build --features host)
+printf '%s\n' "$full" | grep -qx daneel-host || err "full build of daneel-cli does not link daneel-host (role table or features out of date)"
+
+# 5. The hub's forced command links only its allowed closure.
+hub=$(tree_names -p daneel-hub-shell -e normal,build)
+for c in $hub; do
+	in_list "$c" "$HUB_SHELL_CLOSURE" || err "daneel-hub-shell links $c (allowed: $HUB_SHELL_CLOSURE)"
+done
+
+# 6. Release guard, resolution side: the release build (-p daneel-cli --features host) never resolves `testkit`.
+rel_features=$(cargo tree --offline --prefix none -p daneel-cli -e normal,build --features host -f '{p}|,{f},')
+case "$rel_features" in *,testkit,*) err "release build of daneel-cli resolves the testkit feature" ;; esac
+
+if [ "$fail" -ne 0 ]; then exit 1; fi
+printf 'check-crate-graph: ok (%s crates, 0 external dependencies)\n' "$(printf '%s\n' "$members" | wc -l | tr -d ' ')"

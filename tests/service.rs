@@ -1,0 +1,537 @@
+//! The polling service against several hosts (L2.5).
+
+mod support;
+
+use daneel_json::{Value, parse};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use support::*;
+
+#[test]
+fn ls_comes_from_the_service_while_it_runs() {
+    let Some(l) = Lab::new("svc", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    assert_eq!(source(&l.ls().1), Some("hosts"), "no service yet");
+    let first = l.service();
+    l.wait("both hosts", served);
+    let before = l.calls("host-a");
+    let mut times: Vec<Duration> = (0..10).map(|_| l.ls().0).collect();
+    times.sort();
+    assert!(times[5] < Duration::from_millis(60), "{times:?}");
+    let polls = l.calls("host-a") - before;
+    assert!(polls <= 3, "ls asked the hosts itself: {polls} calls");
+
+    // One service at a time.
+    let mut again = l.daneel(&["--json", "client", "run"]);
+    let mut again = Service(again.stdout(Stdio::piped()).spawn().expect("spawn"));
+    let end = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(st) = again.0.try_wait().expect("wait") {
+            break st;
+        }
+        assert!(Instant::now() < end, "a second service runs");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let out = again.0.stdout.take().expect("stdout");
+    let text = std::io::read_to_string(out).expect("read");
+    assert!(
+        status.code() == Some(1) && text.contains(r#""code":"already_running""#),
+        "{text}"
+    );
+
+    // Killed, it leaves its socket behind; ls manages without it, and so does the next service.
+    drop(first);
+    assert!(l.h.runtime().join("daneel/s/client").exists());
+    assert_eq!(source(&l.ls().1), Some("hosts"));
+    let _second = l.service();
+    l.wait("both hosts again", served);
+}
+
+/// D2, the mechanics: a change on a host shows within one interval and what a poll takes, and polling keeps to its budget.
+#[test]
+fn changes_show_within_an_interval() {
+    let Some(l) = Lab::new("d2", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let (t, before) = (Instant::now(), l.calls("host-a"));
+    for i in 0..20 {
+        let (set, want) = [("ask", "blocked"), ("busy", "working"), ("done", "done")][i % 3];
+        l.set_state("host-a", set);
+        let took = l.wait(want, |v| state(v, "host-a") == Some(want));
+        assert!(took < Duration::from_millis(1000), "change {i}: {took:?}");
+    }
+    let expected = t.elapsed().as_millis() / 500;
+    let calls = l.calls("host-a") - before;
+    assert!(
+        (calls as u128) <= expected + 1,
+        "{calls} calls in {:?}",
+        t.elapsed()
+    );
+}
+
+/// D3 with the service: a frozen host delays neither `ls` nor what is seen of the others, is asked less and less often, keeps what was last known of it, and comes back.
+#[test]
+fn a_frozen_host_affects_only_itself() {
+    let Some(l) = Lab::new("svcd3", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.set_state("host-a", "ask");
+    l.wait("the state", |v| {
+        served(v) && state(v, "host-a") == Some("blocked")
+    });
+    let frozen = l.h.freeze_tmux("host-a");
+    l.wait("the failure", |v| !ok(v, "host-a"));
+    let (t, before) = (Instant::now(), l.calls("host-a"));
+    for (set, want) in [
+        ("busy", "working"),
+        ("done", "done"),
+        ("ask", "blocked"),
+        ("wait", "idle"),
+    ] {
+        l.set_state("host-b", set);
+        let took = l.wait(want, |v| state(v, "host-b") == Some(want));
+        assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
+        let (took, v) = l.ls();
+        assert!(took < Duration::from_millis(200), "{took:?}");
+        assert!(
+            !ok(&v, "host-a") && state(&v, "host-a") == Some("blocked"),
+            "{v}"
+        );
+        // Not counted: nobody knows whether it still waits.
+        assert_eq!(
+            v.get("counts")
+                .and_then(|c| c.get("blocked"))
+                .and_then(Value::as_i64),
+            Some(i64::from(set == "ask")),
+            "{v}"
+        );
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    // Twice a call: the poll, and dropping the connection that did not answer.
+    let calls = l.calls("host-a") - before;
+    assert!(calls <= 8, "{calls} calls in {:?}", t.elapsed());
+    frozen.resume();
+    l.wait("the recovery", served);
+}
+
+/// Between two polls the connection dies: one failure at most, then a new one.
+#[test]
+fn a_lost_connection_is_made_again() {
+    let Some(l) = Lab::new("lost", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let sockets: Vec<_> = std::fs::read_dir(l.h.runtime().join("daneel/c"))
+        .expect("dir")
+        .map(|e| e.expect("entry").path())
+        .collect();
+    assert_eq!(sockets.len(), 2);
+    for s in &sockets {
+        let _ = Command::new("ssh")
+            .args(["-F", "/dev/null", "-O", "exit", "-S"])
+            .arg(s)
+            .arg("x")
+            .output();
+    }
+    l.set_state("host-a", "ask");
+    l.wait("the change", |v| {
+        served(v) && state(v, "host-a") == Some("blocked")
+    });
+}
+
+/// The log says when a host goes and comes back, once each, and nothing of what the panes hold.
+#[test]
+fn the_log_has_the_changes_and_no_contents() {
+    let Some(l) = Lab::new("log", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    let canary = "CANARY-51d0";
+    l.h.tmux("host-a", &["rename-window", "-t", "main:0", canary]);
+    l.set_state("host-a", canary);
+    let _s = l.service();
+    l.wait("both hosts", served);
+    l.h.stop_tmux("host-b");
+    l.h.install_agent("host-b", "#!/bin/sh\necho CANARY-51d0\n");
+    l.wait("the failure", |v| !ok(v, "host-b"));
+    std::thread::sleep(Duration::from_millis(1500));
+    let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+    let count = |ev: &str| {
+        log.lines()
+            .map(|l| parse(l).expect("every line is JSON"))
+            .filter(|v| v.get("ev").and_then(Value::as_str) == Some(ev))
+            .count()
+    };
+    assert_eq!(
+        (count("client.start"), count("host.up"), count("host.down")),
+        (1, 2, 1),
+        "{log}"
+    );
+    assert!(
+        !log.contains(canary) && log.contains(r#""code":"agent_protocol""#),
+        "{log}"
+    );
+}
+
+/// D2 with the real interval of 2 s: 95 of 100 changes show within 2.5 s, at no more than 35 calls a minute. A gate, not a unit test: about two seconds
+/// an event. `DANEEL_D2_EVENTS=60 cargo test -p daneel-cli --test service -- --ignored --nocapture`
+#[test]
+#[ignore = "takes minutes"]
+fn gate_d2_latency() {
+    let Some(l) = Lab::new("gate", r#"{"interval_ms":2000}"#) else {
+        panic!("the gate needs tmux and sshd");
+    };
+    let events: usize =
+        std::env::var("DANEEL_D2_EVENTS").map_or(20, |n| n.parse().expect("a number"));
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let (t, before) = (Instant::now(), l.calls("host-a"));
+    let mut times = Vec::with_capacity(events);
+    let mut x = 0x9E37_79B9_u64;
+    for i in 0..events {
+        // At any moment of the interval, or every change would come right after a poll.
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        std::thread::sleep(Duration::from_millis((x >> 40) % 2000));
+        let (set, want) = [("ask", "blocked"), ("busy", "working"), ("done", "done")][i % 3];
+        l.set_state("host-a", set);
+        times.push(l.wait(want, |v| state(v, "host-a") == Some(want)));
+    }
+    let minutes = t.elapsed().as_secs_f64() / 60.0;
+    let rate = (l.calls("host-a") - before) as f64 / minutes;
+    times.sort();
+    let p95 = times[(events * 95).div_ceil(100) - 1];
+    eprintln!(
+        "D2: {events} events, median {:?}, p95 {p95:?}, max {:?}, {rate:.1} calls/min",
+        times[events / 2],
+        times[events - 1]
+    );
+    assert!(p95 <= Duration::from_millis(2500) && rate <= 35.0);
+    assert!(events >= 20, "too few to mean anything");
+}
+
+/// The service answers only for the configuration it runs with: after a change, or with another file, `ls` asks the hosts itself.
+#[test]
+fn another_configuration_is_not_served() {
+    let Some(l) = Lab::new("conf", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let file = l.h.path("c/daneel/config.json");
+    let good = std::fs::read_to_string(&file).expect("read");
+    let without_b = good.replace(r#","host-b":{}"#, "");
+    assert_ne!(good, without_b);
+    std::fs::write(&file, &without_b).expect("write");
+    let (_, v) = l.ls();
+    assert!(
+        source(&v) == Some("hosts") && ok(&v, "host-a") && host(&v, "host-b").is_none(),
+        "{v}"
+    );
+    std::fs::write(&file, "{").expect("write");
+    let o = l.daneel(&["--json", "ls"]).output().expect("spawn");
+    assert!(
+        o.status.code() == Some(1) && String::from_utf8_lossy(&o.stdout).contains("config_syntax"),
+        "{o:?}"
+    );
+    // The same configuration in another place is the same configuration.
+    std::fs::write(l.h.path("copy.json"), &good).expect("write");
+    let copy = l.h.path("copy.json");
+    let o = l
+        .daneel(&["--json", "--config", copy.to_str().expect("utf-8"), "ls"])
+        .output()
+        .expect("spawn");
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains(r#""source":"service""#),
+        "{o:?}"
+    );
+}
+
+const SLOW_AGENT: &str =
+    "#!/bin/sh\nsleep 1\nprintf 'DANEEL 1 0 hello UP 1 1 3.7b\\nEND %s\\n' \"$2\"\n";
+
+/// Until every host has been asked once, `ls` asks for itself rather than report that nothing is known.
+#[test]
+fn a_starting_service_does_not_break_ls() {
+    let Some(l) = Lab::new("start", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    l.h.install_agent("host-b", SLOW_AGENT);
+    let _s = l.service();
+    let socket = l.h.runtime().join("daneel/s/client");
+    let end = Instant::now() + Duration::from_secs(5);
+    while !socket.exists() {
+        assert!(Instant::now() < end, "no socket");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The service listens, and host-b cannot have answered it yet.
+    let (_, v) = l.ls();
+    assert!(
+        source(&v) == Some("hosts") && ok(&v, "host-a") && ok(&v, "host-b"),
+        "{v}"
+    );
+    l.wait("the service", served);
+}
+
+/// A service that starts while `ls` asks the hosts does not cut the connection it uses.
+#[test]
+fn a_starting_service_leaves_a_running_ls_alone() {
+    let Some(l) = Lab::new("mid", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    l.h.install_agent("host-a", SLOW_AGENT);
+    let ls = Service(
+        l.daneel(&["--json", "ls"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn"),
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let _s = l.service();
+    let mut ls = ls;
+    let out = std::io::read_to_string(ls.0.stdout.take().expect("stdout")).expect("read");
+    assert!(ls.0.wait().expect("wait").success(), "{out}");
+    l.wait("the service", served);
+}
+
+/// However many start at once, one stays.
+#[test]
+fn one_service_at_a_time() {
+    let Some(l) = Lab::new("one", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let mut all: Vec<Service> = (0..6).map(|_| l.service()).collect();
+    l.wait("both hosts", served);
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut running = 0;
+        for s in &mut all {
+            running += usize::from(s.0.try_wait().expect("wait").is_none());
+        }
+        assert!(running >= 1, "none stayed");
+        if running == 1 {
+            break;
+        }
+        assert!(Instant::now() < end, "{running} services run");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Never asks a host, never blank when it should not be.
+#[test]
+fn the_status_line_says_what_waits() {
+    let Some(l) = Lab::new("status", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    assert_eq!(l.status(), ("daneel ?\n".into(), Some(1)), "no service");
+    assert_eq!(l.calls("host-a"), 0);
+    l.set_state("host-a", "ask");
+    l.set_state("host-b", "done");
+    let service = l.service();
+    l.wait_status("both", |s| s == "!1 ✓1\n");
+
+    // An error of the host's making stays out of the line; tmux would expand it.
+    l.h.install_agent(
+        "host-b",
+        "#!/bin/sh\necho '#[fg=red]#(id)%H' >&2\necho '#{pid}#(id)'\nexit 255\n",
+    );
+    l.wait_status("the failure", |s| s.starts_with("!1 host-b ◐"));
+    let (s, _) = l.status();
+    assert!(!s.contains(['#', '%', '(']), "{s:?}");
+
+    let file = l.h.path("c/daneel/config.json");
+    let good = std::fs::read_to_string(&file).expect("read");
+    for bad in [good.replace("600", "700"), "{".to_owned()] {
+        std::fs::write(&file, bad).expect("write");
+        assert_eq!(
+            l.status(),
+            ("daneel ?\n".into(), Some(1)),
+            "another configuration"
+        );
+    }
+    std::fs::write(&file, &good).expect("write");
+    drop(service);
+    assert_eq!(
+        l.status(),
+        ("daneel ?\n".into(), Some(1)),
+        "the service died"
+    );
+}
+
+/// What tmux draws is the line as it is.
+#[test]
+fn the_status_line_shows_in_a_bar() {
+    let Some(l) = Lab::new("bar", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    l.set_state("host-b", "busy");
+    let _s = l.service();
+    l.wait_status("both", |s| s == "!1 ⧗1\n");
+    let s = daneel_lab::Server::start("barsut");
+    let env = |k: &str| {
+        format!(
+            "{k}='{}'",
+            l.h.path(if k == "XDG_CONFIG_HOME" { "c" } else { "r" })
+                .display()
+        )
+    };
+    let script = l.h.path("status.sh");
+    let text = format!(
+        "#!/bin/sh\n{} {} exec {} status\n",
+        env("XDG_CONFIG_HOME"),
+        env("XDG_RUNTIME_DIR"),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    std::fs::write(&script, text).expect("write");
+    s.ok(&["set-option", "-g", "status-interval", "1"]);
+    s.ok(&[
+        "set-option",
+        "-g",
+        "status-right",
+        &format!("[#(sh '{}')]", script.display()),
+    ]);
+    let outer = daneel_lab::Server::start("barout");
+    let attach = format!(
+        "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 tmux -u -S {} attach",
+        s.sock()
+    );
+    outer.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    outer.wait(&["-u", "capture-pane", "-p", "-t", "lab:0"], |f| {
+        f.contains("[!1 ⧗1]")
+    });
+}
+
+#[test]
+fn the_picker_has_a_line_for_every_pane_and_every_failure() {
+    let Some(l) = Lab::new("fzf", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    // A name of its own: otherwise tmux changes it from `tmux` to `sh` once the shell has started.
+    l.h.tmux("host-a", &["rename-window", "-t", "main:0", "named"]);
+    l.h.tmux(
+        "host-a",
+        &["new-session", "-d", "-t", "main", "-s", "grouped"],
+    );
+    l.set_state("host-a", "ask");
+    l.h.stop_tmux("host-b");
+    let picker = || {
+        let o = l
+            .daneel(&["ls", "--format", "fzf"])
+            .output()
+            .expect("spawn");
+        String::from_utf8(o.stdout).expect("utf-8")
+    };
+    let direct = picker();
+    let lines: Vec<Vec<&str>> = direct.lines().map(|l| l.split('\t').collect()).collect();
+    assert!(
+        lines.len() == 2 && lines.iter().all(|l| l.len() == 6),
+        "{direct}"
+    );
+    assert_eq!(lines[0][..3], ["host-a", "%0", "blocked"]);
+    assert_eq!(lines[1][..3], ["host-b", "-", "empty"]);
+    let _s = l.service();
+    l.wait("the service", served);
+    assert_eq!(picker(), direct, "the service lists the same");
+    l.h.install_agent("host-a", "#!/bin/sh\necho no\n");
+    l.wait("the failure", |v| !ok(v, "host-a"));
+    let failed = picker();
+    assert!(
+        failed.starts_with("host-a\t%0\tagent_protocol\t"),
+        "{failed}"
+    );
+    // An agent that sends what ours would have cleaned.
+    let record = r"P%s\037main\0370\037@0\037%%0\037a\tb\037sh\037ask\037\037\0371\0371\0370\0370\037/x\037t\nPx\n";
+    let script = format!(
+        "#!/bin/sh\nprintf 'DANEEL 1 0 snapshot UP 1 1 3.7b\n{record}END %s\n' \"$2\" \"$2\"\n"
+    );
+    l.h.install_agent("host-a", &script);
+    drop(_s);
+    let raw = picker();
+    let rows: Vec<Vec<&str>> = raw.lines().map(|l| l.split('\t').collect()).collect();
+    assert!(
+        rows.len() == 3 && rows.iter().all(|r| r.len() == 6),
+        "{raw:?}"
+    );
+    assert_eq!(
+        (rows[0][2], rows[1][2], rows[1][4]),
+        ("rejected", "blocked", "a\u{fffd}b")
+    );
+    for bad in [
+        &["ls", "--format"][..],
+        &["ls", "--format", "x"],
+        &["--json", "ls", "--format", "fzf"],
+        &["doctor", "--format", "fzf"],
+    ] {
+        assert_eq!(
+            l.daneel(bad).output().expect("spawn").status.code(),
+            Some(2),
+            "{bad:?}"
+        );
+    }
+}
+
+/// Whatever else talks to the socket, the next request is answered.
+#[test]
+fn the_service_outlives_bad_peers() {
+    use std::io::Write;
+    let Some(l) = Lab::new("peers", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let socket = l.h.runtime().join("daneel/s/client");
+    let connect = || std::os::unix::net::UnixStream::connect(&socket).expect("connect");
+    for bytes in [&b""[..], b"ls", b"ls 0\n", b"\xff\n", &[b'x'; 5000]] {
+        // Closed by the service in the middle of a write, at worst.
+        let _ = connect().write_all(bytes);
+    }
+    let silent = connect();
+    let (took, v) = l.ls();
+    assert!(
+        took < Duration::from_secs(2) && v.get("hosts").is_some(),
+        "{took:?} {v}"
+    );
+    drop(silent);
+    l.wait("the service", served);
+}
+
+/// D11 for polling: changes faster than the polls may go by unseen, but what they leave is never lost. A burst of a thousand, ending each time elsewhere.
+#[test]
+fn the_end_of_a_burst_is_never_lost() {
+    let Some(l) = Lab::new("burst", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    for (last, want) in [("ask", "blocked"), ("done", "done"), ("wait", "idle")] {
+        // Ten tmux calls of a hundred changes each.
+        let mut burst: Vec<&str> = Vec::new();
+        for i in 0..100 {
+            if i > 0 {
+                burst.push(";");
+            }
+            burst.extend([
+                "set-option",
+                "-p",
+                "-t",
+                "main:0",
+                "@claude",
+                if i % 2 == 0 { "busy" } else { "ask" },
+            ]);
+        }
+        for _ in 0..10 {
+            l.h.tmux("host-a", &burst);
+        }
+        l.set_state("host-a", last);
+        let took = l.wait(want, |v| state(v, "host-a") == Some(want));
+        assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
+        // After a calm, it is still there.
+        std::thread::sleep(Duration::from_millis(1200));
+        let (_, v) = l.ls();
+        assert_eq!(state(&v, "host-a"), Some(want));
+    }
+}

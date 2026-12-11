@@ -1,0 +1,39 @@
+# Daneel: rules for agents
+
+## Publishable at every commit
+The repository is public. Nothing private goes into code, comments, configs, test fixtures, file names or commit messages: no IP addresses, ports of real services, user names, home paths, real host names, people's names, employers, ticket ids, private project names or e-mail addresses. Use neutral placeholders (`host-a`, `host-b`, `example.org`). `scripts/scan-private-terms` runs in the pre-commit hook with the generic patterns of `.private-terms.example` plus the owner's own `.private-terms` (gitignored, never committed).
+
+## Rust std only
+- Zero third-party crates, from crates.io or git, in any build. Small stable pieces (JSON, TOML, args, TUI) are written here; anything that is cryptography, TLS, SSH or a model runs as an external process (`ssh`, `tmux`, `curl`, `sha256sum`, …) with an argv and no shell.
+- `unsafe` lives only in `daneel-sys`, with exact C types; every other crate inherits `[workspace.lints]` (`unsafe_code = "forbid"`).
+- Every crate has a role (common, client, full-only, hub-only, binary, test-only). The role table is in `scripts/check-crate-graph`; a new crate is added there first. Thin builds never link `daneel-sync`, `daneel-host` or `daneel-hub-shell`; `daneel-hub-shell` never links `daneel-core` or `daneel-toml`.
+- `testkit` exists only in lab builds. Releases are built with `-p <one package>` (a workspace build unifies features); `scripts/check-release-guard` and the crate-graph check enforce it.
+- The release profile uses `panic = "abort"`, so a panic dumps core: return an error code instead (for example when there is no tty).
+
+## Never the live tmux server
+- Every tmux command in tests and probes uses `-S <absolute short path>` under the lab root (outside `/run/user/$UID/tmux-$UID/`), `-f /dev/null` or a given config, and `default-shell /bin/sh`. Never `-L`, never the default socket.
+- Use `lab/tmux-lab.sh` (`dtl_start`, `dtl_stop`, `dtl_leak_check`); one-off probes follow the same rules and end with `kill-server` and removing the socket.
+- Run `lab/check-live-tmux-dir` after every test run and every probe; it fails on a stray socket in the live tmux dirs or a stray tmux lock in the runtime dir.
+
+## Verification first
+- Every version is pinned: `flake.lock` is committed, and `nix/versions.txt` lists what each tool must be; `checks.versions` fails when a bump changes one without saying so there. A bump is a commit of its own, decided, never a side effect of another change; that goes for new tools and inputs too. A flake that uses this one must not make its inputs follow its own (`inputs.daneel.inputs.nixpkgs.follows`). Tests run on tmux 3.7b (what the hosts run) and 3.8a, both fetched by hash.
+- Toolchains come from `nix develop` only; nothing is installed on the host. `nix flake check` is the gate; the pre-commit hook (`git config core.hooksPath .githooks`) runs the fast part.
+- Work in cycles: change, test, read the output (not just the exit code), adjust, until the result is the expected one. A skipped test is never green.
+- Every guard ships with a negative test proving it can fail. A test that passes on retry is a test bug, fixed in the same cycle.
+- Claims about tmux, OpenSSH or any tool are measured against the installed version, and the measurement is written down where it is used.
+
+## Writing code
+- Performance first: no allocation in getters or per call on hot paths, no collection built per call, cached work instead of repeated work. Measure before optimising and say what was measured.
+- Comments only for what a future session needs: a decision and its reason, a measured gotcha (kept verbatim), a constraint the code does not show.
+- Never hard-wrap prose in Markdown, messages or docs: one paragraph, one line.
+
+## Commands
+```sh
+nix develop                      # cargo, rustc, clippy, rustfmt, tmux, openssh, shellcheck, cargo-mutants, jq
+cargo build --workspace
+cargo test --workspace           # DANEEL_REQUIRE_TMUX=1, _SSHD=1, _SHELLS=1 turn a missing tool into a failure
+scripts/check-crate-graph
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo fmt --all --check
+nix flake check                  # everything above in the sandbox, plus negative tests of the guards
+```

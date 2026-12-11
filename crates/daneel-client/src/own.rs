@@ -1,0 +1,166 @@
+//! What can be done with a pane of this machine.
+
+use daneel_core::config::{Config, Host};
+use daneel_proto::MIRROR_OPTION;
+use daneel_transport::local_tmux;
+use std::time::Duration;
+
+const DEADLINE: Duration = Duration::from_secs(1);
+/// Of the window of a tab that shows another machine's pane: which one.
+const TARGET: &str = "@daneel_target";
+
+/// What the pane shows, as `tmux capture-pane -e` has it. `None`: it is gone, or that server is.
+pub fn capture(config: &Config, server: i64, pane: i64) -> Option<String> {
+    let args = ["display-message", "-p", "#{pid}", ";"];
+    let id = format!("%{pane}");
+    let show = ["capture-pane", "-p", "-e", "-t", &id];
+    let out = local_tmux(config, &[&args[..], &show].concat(), DEADLINE)?;
+    // The same number on another server is another pane.
+    let (pid, text) = out.split_once('\n')?;
+    (pid.parse() == Ok(server)).then(|| text.to_owned())
+}
+
+/// Whoever is in front of this, as tmux calls them, and the session that they are in.
+///
+/// In a popup tmux does not know which client runs the command, and takes another that was used last (measured on 3.7b), so whoever makes the popup says so.
+struct Client {
+    name: String,
+    session: String,
+}
+
+fn client(config: &Config) -> Result<Client, &'static str> {
+    let var = |k| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let pid = local_tmux(config, &["display-message", "-p", "#{pid}"], DEADLINE);
+    let pid = pid.ok_or("there is no tmux server on this machine")?;
+    // Socket, server, session.
+    let tmux = var("TMUX");
+    if tmux.as_deref().and_then(|t| t.rsplit(',').nth(1)) != Some(pid.trim()) {
+        return Err("only from a tmux client of this machine");
+    }
+    let name = match (var("DANEEL_CLIENT"), var("TMUX_PANE")) {
+        (Some(c), _) => c,
+        // In a pane of its own: whoever looks at that.
+        (None, Some(own)) => {
+            let args = ["display-message", "-p", "-t", &own, "-F", "#{client_name}"];
+            local_tmux(config, &args, DEADLINE).unwrap_or_default()
+        }
+        (None, None) => return Err("DANEEL_CLIENT is not set: whose popup is this?"),
+    };
+    let name = name.trim().to_owned();
+    let all = ["list-clients", "-F", "#{session_id} #{client_name}"];
+    let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
+    let mut all = all.lines().filter_map(|l| l.split_once(' '));
+    let session = all.find(|(_, c)| *c == name);
+    let session = session.ok_or("that tmux client is gone")?.0.to_owned();
+    Ok(Client { name, session })
+}
+
+/// Takes the client that the panel is in to the pane. `Err`: why not.
+pub fn open(config: &Config, server: i64, pane: i64) -> Result<(), &'static str> {
+    let id = format!("%{pane}");
+    let pid = local_tmux(config, &["display-message", "-p", "#{pid}"], DEADLINE);
+    if pid.and_then(|p| p.trim().parse().ok()) != Some(server) {
+        return Err("that pane is of another tmux server");
+    }
+    let places = places(config, &id);
+    if places.is_empty() {
+        return Err("that pane is gone");
+    }
+    go(config, &client(config)?, &places)
+}
+
+/// Where a pane is: a session, its window, and itself. Not the sessions that somebody looks in from another machine, which are not ones to be in. A pane by
+/// its id alone is for tmux in the one of its sessions that was used last, which may be one of those.
+fn places(config: &Config, pane: &str) -> Vec<String> {
+    let filter =
+        format!("#{{&&:#{{==:#{{pane_id}},{pane}}},#{{!:#{{m:_dnl_*,#{{session_name}}}}}}}}");
+    let what = "#{session_id}:#{window_id}.#{pane_id}";
+    let all = local_tmux(
+        config,
+        &["list-panes", "-a", "-f", &filter, "-F", what],
+        DEADLINE,
+    );
+    all.unwrap_or_default().lines().map(str::to_owned).collect()
+}
+
+/// In their own session, where it is there too.
+fn go(config: &Config, client: &Client, places: &[String]) -> Result<(), &'static str> {
+    let own = |p: &&String| p.split_once(':').is_some_and(|p| p.0 == client.session);
+    let there = places.iter().find(own).or(places.first());
+    let there = there.ok_or("that pane is gone")?;
+    let args = ["switch-client", "-c", &client.name, "-t", there];
+    let ok = local_tmux(config, &args, DEADLINE);
+    ok.map(drop).ok_or("that pane is gone")
+}
+
+/// A pane of another machine, in a tab of the session that the panel's client is in: the one that there is for it, or a new one. `server` is
+/// `<pid>-<start time>`.
+pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(), &'static str> {
+    let client = client(config)?;
+    if host.streamed {
+        return Err("its agent is not installed there: see hosts.<name>.agent");
+    }
+    // Nothing that another machine says goes into a tmux command: it would expand formats in it.
+    let target = format!("{}/{server}/{pane}", host.name);
+    let filter = format!("#{{==:#{{{TARGET}}},{target}}}");
+    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
+    let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
+    if let Some(tab) = all.lines().next() {
+        return go(config, &client, &places(config, tab));
+    }
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    // More than one word: no shell.
+    let session = format!("{}:", client.session);
+    let pane = pane.to_string();
+    let args = [
+        "new-window",
+        "-t",
+        &session,
+        "-n",
+        &host.name,
+        program,
+        "view",
+        &host.name,
+        server,
+        &pane,
+        ";",
+        // The current one of that session, as the window has just become.
+        "set-option",
+        "-w",
+        "-t",
+        &session,
+        MIRROR_OPTION,
+        &host.name,
+        ";",
+        "set-option",
+        "-w",
+        "-t",
+        &session,
+        TARGET,
+        &target,
+        ";",
+        "set-option",
+        "-w",
+        "-t",
+        &session,
+        "allow-rename",
+        "off",
+    ];
+    let ok = local_tmux(config, &args, DEADLINE);
+    ok.map(drop).ok_or("the tab cannot be opened")
+}
+
+/// One that is done has been seen. Only if it still is.
+pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str> {
+    let id = format!("%{pane}");
+    let is = format!("#{{&&:#{{==:#{{pid}},{server}}},#{{==:#{{@claude}},done}}}}");
+    let unset = format!("set-option -p -u -t {id} @claude");
+    // Neither of the two fails for a pane that is gone (measured on 3.7b).
+    let args = ["display-message", "-p", "-t", &id, "#{pid} #{pane_id}", ";"];
+    let set = ["if-shell", "-F", "-t", &id, &is, &unset];
+    let out = local_tmux(config, &[&args[..], &set].concat(), DEADLINE);
+    out.filter(|o| o.trim() == format!("{server} {id}"))
+        .map(drop)
+        .ok_or("that pane is gone")
+}

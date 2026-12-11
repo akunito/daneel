@@ -1,0 +1,508 @@
+//! `daneel`: the CLI, which is the product; thin with `client`, full with `host`.
+//!
+//! stdout carries the result (with `--json`, always exactly one envelope); stderr the error for people. Exit codes: `daneel_core::Exit`.
+
+use daneel_core::action::ACTIONS;
+use daneel_core::config::edit::Change;
+use daneel_core::config::{self, Config, Layers};
+use daneel_core::error::{envelope_err, envelope_ok};
+use daneel_core::{Code, Error, Exit};
+use daneel_json::Value;
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+// Marker text the release guard searches for in the binary (scripts/check-release-guard).
+#[cfg(feature = "testkit")]
+const BUILD: &str = " DANEEL_TESTKIT_BUILD";
+#[cfg(not(feature = "testkit"))]
+const BUILD: &str = "";
+
+const HELP: &str = "\
+usage: daneel [--json] [--config FILE] COMMAND
+
+  ls [--format fzf]       list the tmux panes of every host
+  status                  one line for the tmux status bar, from the running service
+  panel                   look through the panes of every host, from the running service
+  open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
+  client run              watch the hosts, so that ls answers at once
+  doctor                  check the configuration and every host
+  init --detect           propose a configuration
+  config validate [FILE]  check the configuration
+  config explain [KEY]    say what is configured, and where
+  config set KEY VALUE    set a key in local.toml
+  config unset KEY        take a key out of local.toml
+  actions                 list the actions
+  errors                  list the error codes
+  version, help
+
+With --dry-run, what would change something only says so. After --, nothing is an option.
+
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed.
+";
+
+struct Output {
+    text: String,
+    json: Value,
+    exit: Exit,
+}
+
+impl Output {
+    fn ok(text: String, data: Value) -> Self {
+        Output {
+            text,
+            json: envelope_ok(data),
+            exit: Exit::Ok,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Args {
+    json: bool,
+    config: Option<PathBuf>,
+    /// `--format fzf`.
+    picker: bool,
+    dry_run: bool,
+    detect: bool,
+    words: Vec<String>,
+}
+
+fn main() -> ExitCode {
+    let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // Known before the arguments are checked: the caller gets its error in the form it asked for.
+    let json = raw.iter().take_while(|a| *a != "--").any(|a| a == "--json");
+    let (out, exit) = match args(raw).and_then(|a| run(&a)) {
+        Ok(o) if json => (line(&o.json), o.exit),
+        Ok(o) => (o.text, o.exit),
+        Err(e) => {
+            let exit = e.code.exit();
+            if json {
+                (line(&envelope_err(&e)), exit)
+            } else {
+                let mut err = format!("daneel: {e}\n");
+                if let Some(h) = &e.human {
+                    err.push_str(&format!("for you to do: {h}\n"));
+                }
+                // Nothing is left to report a failure to.
+                let _ = std::io::stderr().write_all(err.as_bytes());
+                (String::new(), exit)
+            }
+        }
+    };
+    // Not println!, which panics when stdout is closed or full.
+    let mut stdout = std::io::stdout().lock();
+    if stdout
+        .write_all(out.as_bytes())
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        return ExitCode::from(Code::Output.exit() as u8);
+    }
+    ExitCode::from(exit as u8)
+}
+
+fn line(v: &Value) -> String {
+    let mut s = v.to_string();
+    s.push('\n');
+    s
+}
+
+fn usage(m: impl Into<String>) -> Error {
+    Error::new(Code::Usage, m)
+}
+
+fn args(raw: Vec<OsString>) -> Result<Args, Error> {
+    let mut a = Args {
+        json: false,
+        config: None,
+        picker: false,
+        dry_run: false,
+        detect: false,
+        words: Vec::new(),
+    };
+    let mut it = raw.into_iter();
+    let mut options = true;
+    while let Some(arg) = it.next() {
+        if !options {
+            a.words.push(word(arg)?);
+        } else if arg == "--" {
+            options = false;
+        } else if arg == "--dry-run" {
+            a.dry_run = true;
+        } else if arg == "--detect" {
+            a.detect = true;
+        } else if arg == "--json" {
+            a.json = true;
+        } else if arg == "--config" {
+            let f = it.next().ok_or_else(|| usage("--config needs a file"))?;
+            if a.config.replace(f.into()).is_some() {
+                return Err(usage("--config is given twice"));
+            }
+        } else if arg == "--format" {
+            match it.next() {
+                Some(f) if f == "fzf" => a.picker = true,
+                _ => return Err(usage("--format takes: fzf")),
+            }
+        } else {
+            let w = word(arg)?;
+            if w.starts_with('-') && !matches!(w.as_str(), "--version" | "--help" | "-h") {
+                return Err(usage(format!("unknown option {w:?}")));
+            }
+            a.words.push(w);
+        }
+    }
+    Ok(a)
+}
+
+fn word(arg: OsString) -> Result<String, Error> {
+    arg.into_string()
+        .map_err(|_| usage("an argument is not valid UTF-8"))
+}
+
+fn run(a: &Args) -> Result<Output, Error> {
+    let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    if a.picker && (a.json || words != ["ls"]) {
+        return Err(usage("--format goes with ls, without --json"));
+    }
+    if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
+        return Err(usage(
+            "--dry-run goes with a command that changes something",
+        ));
+    }
+    if a.detect != (words == ["init"]) {
+        return Err(usage("it is `daneel init --detect`"));
+    }
+    match words.as_slice() {
+        ["init"] => Ok(detect()),
+        ["version" | "--version"] => {
+            let v = env!("CARGO_PKG_VERSION");
+            Ok(Output::ok(
+                format!("daneel {v}{BUILD}\n"),
+                Value::object([("version", Value::from(v))]),
+            ))
+        }
+        ["help" | "--help" | "-h"] => Ok(Output::ok(
+            HELP.to_owned(),
+            Value::object([("help", Value::from(HELP))]),
+        )),
+        [] => Err(usage("no command; try `daneel help`")),
+        ["actions"] => Ok(actions()),
+        ["errors"] => Ok(errors()),
+        ["config", "validate"] => Ok(valid(&load(a)?)),
+        ["config", "validate", file] => {
+            if a.config.is_some() {
+                return Err(usage("two configuration files"));
+            }
+            Ok(valid(&config::load_file(file.as_ref())?))
+        }
+        ["config", "explain"] => explain(a, None),
+        ["config", "explain", key] => explain(a, Some(key)),
+        ["config", "set", key, value] => {
+            change(a, key, |dir| config::edit::set(dir, key, value, a.dry_run))
+        }
+        ["config", "unset", key] => change(a, key, |dir| config::edit::unset(dir, key, a.dry_run)),
+        #[cfg(feature = "client")]
+        ["doctor"] => Ok(daneel_client::doctor(&load(a)?, runtime().as_deref())?.into()),
+        #[cfg(feature = "client")]
+        ["ls"] => list(a),
+        #[cfg(feature = "client")]
+        ["status"] => status(a),
+        #[cfg(feature = "client")]
+        ["client", "run"] => {
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            match daneel_client::serve(&load(a)?, &runtime)? {}
+        }
+        #[cfg(feature = "client")]
+        ["panel"] if !a.json => {
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let again = a.clone();
+            daneel_tui::run(&load(a)?, move || load(&again).ok(), &runtime)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        ["panel"] => Err(usage("panel is for people: it has no --json")),
+        // What is in that tab.
+        #[cfg(feature = "client")]
+        ["view", name, server, pane] if !a.json => {
+            let c = load(a)?;
+            daneel_tui::view(&c, host(&c, name)?, server, pane)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        ["open", name, server, pane] => {
+            let c = load(a)?;
+            let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if !server
+                .split_once('-')
+                .is_some_and(|(p, s)| digits(p) && digits(s))
+            {
+                return Err(usage("SERVER is PID-START"));
+            }
+            daneel_client::own::join(&c, host(&c, name)?, server, pane.into())
+                .map_err(|e| Error::new(Code::Unknown, e))?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "testkit")]
+        ["testkit"] => Ok(Output::ok(
+            String::new(),
+            Value::object([("testkit", Value::Bool(true))]),
+        )),
+        [
+            "version" | "--version" | "help" | "--help" | "-h" | "actions" | "errors",
+            ..,
+        ]
+        | ["config", ..] => Err(usage("wrong arguments; try `daneel help`")),
+        #[cfg(feature = "client")]
+        [
+            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view",
+            ..,
+        ] => Err(usage("wrong arguments; try `daneel help`")),
+        [w, ..] => Err(Error::new(
+            Code::UnknownCommand,
+            format!("unknown command {w:?}; try `daneel help`"),
+        )),
+    }
+}
+
+#[cfg(feature = "client")]
+fn host<'c>(c: &'c Config, name: &str) -> Result<&'c config::Host, Error> {
+    let found = c.enabled_hosts().find(|h| h.name == name);
+    let found = found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+    if found.local {
+        return Err(usage(format!("{name} is this machine")));
+    }
+    Ok(found)
+}
+
+fn dir() -> Result<PathBuf, Error> {
+    config::dir().ok_or_else(|| {
+        Error::new(
+            Code::ConfigMissing,
+            "neither XDG_CONFIG_HOME nor HOME is set",
+        )
+    })
+}
+
+fn layers(a: &Args) -> Result<Layers, Error> {
+    match &a.config {
+        Some(f) => Layers::file(f),
+        None => Layers::load(&dir()?),
+    }
+}
+
+fn load(a: &Args) -> Result<Config, Error> {
+    layers(a)?.config()
+}
+
+fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
+    let all = layers(a)?.explain(key)?;
+    let mut text = String::new();
+    for e in &all {
+        text.push_str(&e.key);
+        match (&e.value, e.from.split_first()) {
+            (Some(v), Some((from, over))) => {
+                text.push_str(&format!(" = {v}  {from}"));
+                if !over.is_empty() {
+                    text.push_str(&format!(" (not {})", over.join(", ")));
+                }
+            }
+            _ => text.push_str(&format!("  not set: {}", e.default.unwrap_or("nothing"))),
+        }
+        text.push('\n');
+    }
+    let json = all
+        .into_iter()
+        .map(|e| {
+            let from = e.from.into_iter().map(Value::from).collect();
+            Value::object([
+                ("key", Value::from(e.key)),
+                ("value", e.value.unwrap_or(Value::Null)),
+                ("default", e.default.map_or(Value::Null, Value::from)),
+                ("from", Value::Array(from)),
+            ])
+        })
+        .collect();
+    Ok(Output::ok(text, Value::Array(json)))
+}
+
+fn change(
+    a: &Args,
+    key: &str,
+    make: impl Fn(&Path) -> Result<Change, Error>,
+) -> Result<Output, Error> {
+    if a.config.is_some() {
+        return Err(usage("--config is one file; a change goes to local.toml"));
+    }
+    let c = make(&dir()?)?;
+    let write = !a.dry_run && c.is_new();
+    if write {
+        c.write()?;
+    }
+    let file = c.file.display();
+    let text = if a.dry_run {
+        format!("{file} would be:\n{}", c.text)
+    } else if !write {
+        format!("{file} says so already\n")
+    } else if key.starts_with("panel.") {
+        format!("{file} changed\n")
+    } else {
+        format!("{file} changed; a service that runs has to be started again to see it\n")
+    };
+    Ok(Output::ok(
+        text,
+        Value::object([
+            ("file", Value::from(c.file.to_string_lossy().into_owned())),
+            ("text", Value::from(c.text)),
+            ("changed", Value::Bool(write)),
+        ]),
+    ))
+}
+
+#[cfg(feature = "client")]
+fn runtime() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
+
+#[cfg(feature = "client")]
+impl From<daneel_client::Report> for Output {
+    fn from(r: daneel_client::Report) -> Self {
+        Output {
+            text: r.text,
+            json: r.json,
+            exit: r.exit,
+        }
+    }
+}
+
+#[cfg(feature = "client")]
+fn list(a: &Args) -> Result<Output, Error> {
+    let config = load(a)?;
+    let runtime = runtime();
+    let cached = runtime
+        .as_deref()
+        .and_then(|r| daneel_client::cached(&config, r));
+    let report = match cached {
+        Some(r) => r,
+        None => daneel_client::list(&config, runtime.as_deref())?,
+    };
+    let picker = a.picker.then(|| daneel_client::picker(&report.json));
+    let mut out = Output::from(report);
+    if let Some(p) = picker {
+        out.text = p;
+    }
+    Ok(out)
+}
+
+/// Whatever is wrong shows in the bar: there, an error message is as good as nothing.
+#[cfg(feature = "client")]
+fn status(a: &Args) -> Result<Output, Error> {
+    let config = match load(a) {
+        Err(e) if a.json => return Err(e),
+        c => c.ok(),
+    };
+    let known = config.and_then(|c| daneel_client::status_line(&c, &runtime()?));
+    let (text, exit) = match known {
+        Some(l) => (l, Exit::Ok),
+        None => (daneel_client::UNKNOWN.to_owned(), Exit::Error),
+    };
+    let data = Value::object([("line", Value::from(text.trim_end()))]);
+    Ok(Output {
+        json: if exit == Exit::Ok {
+            envelope_ok(data)
+        } else {
+            envelope_err(&Error::new(Code::Unknown, "the service cannot say"))
+        },
+        text,
+        exit,
+    })
+}
+
+fn valid(c: &Config) -> Output {
+    let hosts = c.enabled_hosts().count();
+    Output::ok(
+        format!("the configuration is valid: {hosts} enabled hosts\n"),
+        Value::object([("enabled_hosts", Value::Int(hosts as i64))]),
+    )
+}
+
+/// The first megabyte, if it is a file at all: anything else may never end.
+fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
+    let mut b = Vec::new();
+    if std::fs::metadata(file)?.is_file() {
+        std::fs::File::open(file)?
+            .take(1 << 20)
+            .read_to_end(&mut b)?;
+    }
+    Ok(b)
+}
+
+/// What cannot be read is as good as not there.
+fn detect() -> Output {
+    let ssh = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".ssh/config"))
+        .and_then(|f| ssh_names(&f).ok())
+        .unwrap_or_default();
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let found = daneel_core::detect::detect(&host, &ssh);
+    let toml = found.to_toml();
+    let list = |v: Vec<String>| Value::Array(v.into_iter().map(Value::from).collect());
+    let hosts = found.hosts.into_iter().map(|(name, alias)| {
+        Value::object([("name", Value::from(name)), ("ssh", Value::from(alias))])
+    });
+    let json = Value::object([
+        ("self", found.self_name.map_or(Value::Null, Value::from)),
+        ("hosts", Value::Array(hosts.collect())),
+        ("unfit", list(found.unfit)),
+        ("not_read", Value::Int(found.not_read as i64)),
+        ("toml", Value::from(toml.as_str())),
+    ]);
+    Output::ok(toml, json)
+}
+
+fn actions() -> Output {
+    let text = ACTIONS
+        .iter()
+        .map(|a| format!("{}  {}\n", a.id, a.summary))
+        .collect();
+    let json = ACTIONS
+        .iter()
+        .map(|a| {
+            Value::object([
+                ("id", Value::from(a.id)),
+                (
+                    "args",
+                    Value::Array(a.args.iter().map(|&x| Value::from(x)).collect()),
+                ),
+                ("risk", Value::from(a.risk.name())),
+                ("summary", Value::from(a.summary)),
+                ("panel", Value::Bool(a.panel)),
+            ])
+        })
+        .collect();
+    Output::ok(text, Value::Array(json))
+}
+
+fn errors() -> Output {
+    let text = Code::ALL
+        .iter()
+        .map(|c| format!("{}  {}  {}\n", c.exit() as u8, c.name(), c.doc()))
+        .collect();
+    let json = Code::ALL
+        .iter()
+        .map(|c| {
+            Value::object([
+                ("code", Value::from(c.name())),
+                ("exit", Value::Int(c.exit() as i64)),
+                ("doc", Value::from(c.doc())),
+            ])
+        })
+        .collect();
+    Output::ok(text, Value::Array(json))
+}

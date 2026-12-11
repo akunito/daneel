@@ -1,0 +1,211 @@
+//! The action registry: every thing Daneel can do, declared once. Data only; the dispatch lives in the binaries.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risk {
+    /// Reads.
+    None,
+    /// Changes something; can be previewed with --dry-run.
+    Confirm,
+    /// Only a person may do it.
+    Human,
+}
+
+impl Risk {
+    pub fn name(self) -> &'static str {
+        match self {
+            Risk::None => "none",
+            Risk::Confirm => "confirm",
+            Risk::Human => "human",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Action {
+    pub id: &'static str,
+    /// Argument names; a trailing `?` marks an optional one.
+    pub args: &'static [&'static str],
+    pub risk: Risk,
+    pub summary: &'static str,
+    /// Only there, under a key.
+    pub panel: bool,
+}
+
+/// Sorted by id (a test checks it) for the binary search.
+pub static ACTIONS: &[Action] = &[
+    Action {
+        id: "action.list",
+        args: &[],
+        risk: Risk::None,
+        summary: "list the actions",
+        panel: false,
+    },
+    Action {
+        id: "config.explain",
+        args: &["key?"],
+        risk: Risk::None,
+        summary: "say what is configured, and where",
+        panel: false,
+    },
+    Action {
+        id: "config.set",
+        args: &["key", "value"],
+        risk: Risk::Confirm,
+        summary: "set a key in local.toml",
+        panel: false,
+    },
+    Action {
+        id: "config.unset",
+        args: &["key"],
+        risk: Risk::Confirm,
+        summary: "take a key out of local.toml",
+        panel: false,
+    },
+    Action {
+        id: "config.validate",
+        args: &["file?"],
+        risk: Risk::None,
+        summary: "check the configuration",
+        panel: false,
+    },
+    Action {
+        id: "doctor.run",
+        args: &[],
+        risk: Risk::None,
+        summary: "check the configuration and every host",
+        panel: false,
+    },
+    Action {
+        id: "error.list",
+        args: &[],
+        risk: Risk::None,
+        summary: "list the error codes",
+        panel: false,
+    },
+    Action {
+        id: "init.detect",
+        args: &[],
+        risk: Risk::None,
+        summary: "propose a configuration",
+        panel: false,
+    },
+    Action {
+        id: "panel.close",
+        args: &[],
+        risk: Risk::None,
+        summary: "close the panel",
+        panel: true,
+    },
+    Action {
+        id: "panel.down",
+        args: &[],
+        risk: Risk::None,
+        summary: "the next pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.filter",
+        args: &[],
+        risk: Risk::None,
+        summary: "only show what contains a text",
+        panel: true,
+    },
+    Action {
+        id: "panel.first",
+        args: &[],
+        risk: Risk::None,
+        summary: "the first pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.help",
+        args: &[],
+        risk: Risk::None,
+        summary: "show the keys",
+        panel: true,
+    },
+    Action {
+        id: "panel.last",
+        args: &[],
+        risk: Risk::None,
+        summary: "the last pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.next_group",
+        args: &[],
+        risk: Risk::None,
+        summary: "the first pane of the next machine",
+        panel: true,
+    },
+    Action {
+        id: "panel.open",
+        args: &[],
+        risk: Risk::None,
+        summary: "open the pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.page_down",
+        args: &[],
+        risk: Risk::None,
+        summary: "a page down",
+        panel: true,
+    },
+    Action {
+        id: "panel.page_up",
+        args: &[],
+        risk: Risk::None,
+        summary: "a page up",
+        panel: true,
+    },
+    Action {
+        id: "panel.prev_group",
+        args: &[],
+        risk: Risk::None,
+        summary: "the first pane of the machine before",
+        panel: true,
+    },
+    Action {
+        id: "panel.seen",
+        args: &[],
+        risk: Risk::Confirm,
+        summary: "a pane that is done no longer waits",
+        panel: true,
+    },
+    Action {
+        id: "panel.show",
+        args: &[],
+        risk: Risk::None,
+        summary: "show every machine's panes and pick one",
+        panel: false,
+    },
+    Action {
+        id: "panel.state",
+        args: &[],
+        risk: Risk::None,
+        summary: "only show what asks, failed, is done or works",
+        panel: true,
+    },
+    Action {
+        id: "panel.up",
+        args: &[],
+        risk: Risk::None,
+        summary: "the pane before",
+        panel: true,
+    },
+    Action {
+        id: "session.list",
+        args: &[],
+        risk: Risk::None,
+        summary: "list the tmux panes of every host",
+        panel: false,
+    },
+];
+
+pub fn find(id: &str) -> Option<&'static Action> {
+    ACTIONS
+        .binary_search_by(|a| a.id.cmp(id))
+        .ok()
+        .map(|i| &ACTIONS[i])
+}

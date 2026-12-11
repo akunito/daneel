@@ -1,0 +1,400 @@
+use crate::AGENT;
+use crate::run::{Finished, RunError, run, run_with};
+use daneel_core::config::{Config, Host};
+use daneel_core::{Code, Error, quote};
+use daneel_proto::{Reply, WireError, clean, nonce, parse};
+use daneel_sys::memory_file;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// Who uses a connection. Each role has its own. What the user looks at (`view`) is a connection of its own, with the user's own keys: it must not end up
+/// on one that the poller's restricted key has opened, and one that is stuck is only that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// The poller: read-only verbs.
+    Ctl,
+    /// One call each, always on a new connection: an open one says nothing about whether the next can be made.
+    Check,
+}
+
+/// A snapshot is about 160 bytes a pane.
+pub(crate) const MAX_ANSWER: usize = 4 << 20;
+
+pub(crate) struct Ssh<'a> {
+    config: &'a Config,
+    role: Role,
+    /// Where the control sockets are; `None`: no shared connections.
+    control_dir: Option<PathBuf>,
+}
+
+impl<'a> Ssh<'a> {
+    pub fn new(config: &'a Config, role: Role, runtime: Option<&Path>) -> Self {
+        Ssh {
+            config,
+            role,
+            // One that cannot be used safely is the same as none.
+            control_dir: runtime.and_then(|r| control_dir(r, role).ok()),
+        }
+    }
+
+    /// Named after the host and what the connection depends on, so that changing the configuration never reuses the old connection. Not ssh's `%C`: a stuck
+    /// connection is dropped by removing its socket, so its path has to be known.
+    fn socket(&self, host: &Host) -> Option<PathBuf> {
+        let dir = self.control_dir.as_ref()?;
+        let mut h = DefaultHasher::new();
+        // Two checks at once must not share.
+        if self.role == Role::Check {
+            std::process::id().hash(&mut h);
+        }
+        (
+            &host.ssh,
+            &self.config.ssh_config,
+            &self.config.ssh_program,
+            &self.config.ssh_identity,
+        )
+            .hash(&mut h);
+        Some(dir.join(format!("{}-{:016x}", host.name, h.finish())))
+    }
+
+    fn command(&self, host: &Host) -> Command {
+        let mut c = Command::new(&self.config.ssh_program);
+        // The options below do not reach the ssh of a ProxyJump; without a terminal (see `run`) this is the one way left for it to ask for a password.
+        c.env("SSH_ASKPASS_REQUIRE", "never");
+        if let Some(f) = &self.config.ssh_config {
+            c.arg("-F").arg(f);
+        }
+        // No terminal, no agent or X11 forwarding, never a question. RemoteCommand and LocalCommand could come from the user's own configuration and would
+        // replace or add to what is run here; LogLevel too, and QUIET would hide the messages that `failure` reads.
+        c.args(["-T", "-a", "-x"]);
+        for o in [
+            "BatchMode=yes",
+            "StrictHostKeyChecking=yes",
+            "ClearAllForwardings=yes",
+            "RemoteCommand=none",
+            "PermitLocalCommand=no",
+            "SessionType=default",
+            "ForkAfterAuthentication=no",
+            "UpdateHostKeys=no",
+            "LogLevel=ERROR",
+            "ServerAliveInterval=5",
+            "ServerAliveCountMax=2",
+        ] {
+            c.arg("-o").arg(o);
+        }
+        if let Some(key) = &self.config.ssh_identity {
+            c.args(["-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]);
+            // Not -i: given a file that does not exist, that falls back to the user's default keys (measured with `ssh -G`, OpenSSH 10.5p1).
+            c.arg("-o").arg(format!("IdentityFile=\"{key}\""));
+        }
+        c.arg("-o").arg(format!(
+            "ConnectTimeout={}",
+            self.config.poll_timeout.as_secs().max(1)
+        ));
+        match self.socket(host) {
+            Some(p) => {
+                c.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-S"])
+                    .arg(p);
+            }
+            None => {
+                c.args(["-o", "ControlMaster=no", "-S", "none"]);
+            }
+        }
+        c
+    }
+
+    /// Asks the host's agent for a verb and reads its answer.
+    pub fn ask(&self, host: &Host, verb: &str) -> Result<Reply, Error> {
+        let answer = self.call(host, verb);
+        if self.role == Role::Check {
+            self.disconnect(host);
+        }
+        answer
+    }
+
+    fn call(&self, host: &Host, verb: &str) -> Result<Reply, Error> {
+        if let Some(key) = &self.config.ssh_identity
+            && let Err(e) = std::fs::metadata(key)
+        {
+            return Err(
+                Error::new(Code::ConfigRead, format!("cannot use {key}: {e}")).at("ssh.identity"),
+            );
+        }
+        let nonce = nonce();
+        let mut c = self.command(host);
+        let (call, input) = if host.streamed {
+            // Plain words, whatever the login shell there is: csh would run a quoted script line by line. `sh` gets the script as its input. A key that
+            // is limited to the agent has the host's own one answer, by the last two words.
+            c.args(["-o", "StdinNull=no"]);
+            let script = memory_file(AGENT.as_bytes())
+                .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
+            (quote::join(["sh", "-s", "--", verb, &nonce]), script.into())
+        } else {
+            let call = quote::join([host.agent.as_str(), verb, &nonce]);
+            (call, Stdio::null())
+        };
+        c.arg("--").arg(&host.ssh).arg(call);
+        match run_with(&mut c, input, self.config.poll_timeout, MAX_ANSWER) {
+            Ok(f) => {
+                // 255 is ssh's own failure, unless the remote command chose it: with a working connection, ssh has nothing to fail at.
+                if f.status.code() == Some(255) && !self.connected(host) {
+                    return Err(failure(&String::from_utf8_lossy(&f.stderr)));
+                }
+                answer(&f, &nonce)
+            }
+            Err(RunError::Spawn(e)) => Err(Error::new(
+                Code::Spawn,
+                format!("cannot run {}: {e}", self.config.ssh_program),
+            )),
+            Err(RunError::Timeout) => {
+                // The shared connection may be dead, or its sessions used up by commands that hang on the host: start over with a new one.
+                self.disconnect(host);
+                Err(Error::new(
+                    Code::HostTimeout,
+                    format!(
+                        "no answer within {} ms",
+                        self.config.poll_timeout.as_millis()
+                    ),
+                ))
+            }
+            Err(RunError::TooLarge) => {
+                self.disconnect(host);
+                Err(Error::new(Code::AgentProtocol, "the answer is too large"))
+            }
+            Err(RunError::Io(e)) => Err(Error::new(
+                Code::HostUnreachable,
+                format!("cannot read ssh's output: {e}"),
+            )),
+        }
+    }
+
+    /// Whether there is a shared connection and it works.
+    fn connected(&self, host: &Host) -> bool {
+        if self.socket(host).is_none_or(|s| !s.exists()) {
+            return false;
+        }
+        let mut c = self.command(host);
+        c.args(["-O", "check", "--"]).arg(&host.ssh);
+        run(&mut c, Duration::from_millis(500), 4096).is_ok_and(|f| f.status.success())
+    }
+
+    pub fn retire(&self, host: &Host) {
+        if self.control_dir.is_some() {
+            let mut c = self.command(host);
+            c.args(["-O", "stop", "--"]).arg(&host.ssh);
+            let _ = run(&mut c, Duration::from_millis(500), 4096);
+        }
+    }
+
+    /// Drops the shared connection, if there is one, so that the next call makes a new one.
+    fn disconnect(&self, host: &Host) {
+        let Some(socket) = self.socket(host) else {
+            return;
+        };
+        let mut c = self.command(host);
+        c.args(["-O", "exit", "--"]).arg(&host.ssh);
+        let _ = run(&mut c, Duration::from_millis(500), 4096);
+        // A connection that is stuck does not obey; without its socket it is no longer used, and its keepalive ends it.
+        let _ = std::fs::remove_file(socket);
+    }
+}
+
+/// How a view came to its end.
+#[derive(Debug)]
+pub enum Ended {
+    /// Its window is gone, or it was detached.
+    Well,
+    /// And trying again may help.
+    Broken(Error),
+    /// It is not there any more.
+    Gone(Error),
+}
+
+/// Shows a window of the host in this terminal, for as long as it lasts. `server` is `<pid>-<start time>`.
+pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
+    if host.streamed {
+        let m =
+            "its agent is sent along with every call: to show a pane it has to be installed there";
+        return Ended::Gone(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
+    }
+    let mut c = Command::new(&config.ssh_program);
+    if let Some(f) = &config.ssh_config {
+        c.arg("-F").arg(f);
+    }
+    // A terminal and nothing else: no agent or X11 forwarding, no escape character, and none of what the user's configuration may add or put in its place.
+    c.args(["-t", "-a", "-x", "-e", "none", "-S", "none"]);
+    for o in [
+        "ControlMaster=no",
+        "StrictHostKeyChecking=yes",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "PermitLocalCommand=no",
+        "SessionType=default",
+        "ForkAfterAuthentication=no",
+        "UpdateHostKeys=no",
+        "LogLevel=ERROR",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=2",
+    ] {
+        c.arg("-o").arg(o);
+    }
+    let call = quote::join([host.agent.as_str(), "view", server, pane]);
+    c.arg("--").arg(&host.ssh).arg(call);
+    // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too.
+    let mut child = match c.stderr(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let m = format!("cannot run {}: {e}", config.ssh_program);
+            return Ended::Broken(Error::new(Code::Spawn, m));
+        }
+    };
+    // Not to its end: a ProxyCommand may keep it open.
+    let (say, said) = std::sync::mpsc::channel();
+    if let Some(e) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for l in std::io::BufRead::lines(std::io::BufReader::new(e)) {
+                let Ok(l) = l else { return };
+                if say.send(l).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    let status = match child.wait() {
+        Ok(s) => s,
+        Err(e) => return Ended::Broken(Error::new(Code::Spawn, e.to_string())),
+    };
+    let error = |code, m: &str| Error::new(code, m);
+    match status.code() {
+        Some(0) => Ended::Well,
+        Some(255) => {
+            let mut words = String::new();
+            while let Ok(l) = said.recv_timeout(Duration::from_millis(100)) {
+                words.push_str(&l);
+                words.push('\n');
+            }
+            Ended::Broken(failure(&words))
+        }
+        Some(20) => Ended::Gone(error(
+            Code::AgentError,
+            "its tmux server has started again since: the pane is another one now",
+        )),
+        Some(21) => Ended::Gone(error(Code::AgentError, "that pane is gone")),
+        Some(22) => Ended::Broken(error(Code::TmuxDown, "no tmux server answers there")),
+        Some(2) => Ended::Gone(error(
+            Code::AgentMissing,
+            "its daneel-agent is too old to show a pane",
+        )),
+        Some(126 | 127) => Ended::Gone(error(
+            Code::AgentMissing,
+            "daneel-agent is not installed on the host",
+        )),
+        _ => Ended::Broken(error(Code::AgentError, "its tmux has ended")),
+    }
+}
+
+/// The role's directory for control sockets.
+fn control_dir(runtime: &Path, role: Role) -> Result<PathBuf, Error> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = private_dir(
+        runtime,
+        match role {
+            Role::Ctl => "c",
+            Role::Check => "k",
+        },
+    )?;
+    // sun_path is 108 bytes with its NUL; after the directory come `/`, at most 32 + 1 + 16 of `socket`, and 17 that ssh adds while it creates it.
+    if dir.as_os_str().as_bytes().len() > 108 - 1 - 1 - 49 - 17 {
+        return Err(Error::new(
+            Code::Spawn,
+            format!("{} is too long for a control socket", dir.display()),
+        ));
+    }
+    Ok(dir)
+}
+
+/// Creates `daneel/<name>` in the runtime directory, for the user alone.
+pub fn private_dir(runtime: &Path, name: &str) -> Result<PathBuf, Error> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let fail = |m: String| Error::new(Code::Spawn, m);
+    let top = runtime.join("daneel");
+    let dir = top.join(name);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| fail(format!("cannot create {}: {e}", dir.display())))?;
+    // Whoever can write here can hand ssh or `ls` a connection of their own.
+    let owner = std::fs::metadata("/proc/self")
+        .map_err(|e| fail(format!("cannot read /proc/self: {e}")))?
+        .uid();
+    for d in [&top, &dir] {
+        let m = std::fs::symlink_metadata(d)
+            .map_err(|e| fail(format!("cannot read {}: {e}", d.display())))?;
+        if !m.is_dir() || m.uid() != owner || m.permissions().mode() & 0o077 != 0 {
+            return Err(fail(format!(
+                "{} must be a directory only its owner can use",
+                d.display()
+            )));
+        }
+    }
+    Ok(dir)
+}
+
+pub(crate) fn answer(f: &Finished, nonce: &str) -> Result<Reply, Error> {
+    match parse(&f.stdout, nonce) {
+        Ok(r) if f.status.success() => Ok(r),
+        Err(WireError::Agent(code)) => Err(Error::new(
+            Code::AgentError,
+            format!("the agent reported: {code}"),
+        )),
+        // What a shell says when there is no such program.
+        Err(WireError::NotAgent) if matches!(f.status.code(), Some(126 | 127)) => Err(Error::new(
+            Code::AgentMissing,
+            "daneel-agent is not installed on the host",
+        )),
+        Err(e) => Err(Error::new(Code::AgentProtocol, e.to_string())),
+        Ok(_) => Err(Error::new(
+            Code::AgentError,
+            format!("the agent ended with {}", f.status),
+        )),
+    }
+}
+
+fn failure(stderr: &str) -> Error {
+    let has = |s: &str| stderr.contains(s);
+    if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        return Error::new(
+            Code::HostKeyChanged,
+            "the host's SSH key is not the one in known_hosts",
+        )
+        .human("find out why the key changed before trusting it, then replace it in known_hosts");
+    }
+    if has("REVOKED HOST KEY") || has("marked as revoked") || has("revoked by file") {
+        return Error::new(
+            Code::HostKeyChanged,
+            "the host's SSH key is revoked in known_hosts",
+        )
+        .human("do not use the host until you know why its key was revoked");
+    }
+    if has("Host key verification failed") {
+        return Error::new(
+            Code::HostKeyUnknown,
+            "the host's SSH key is not in known_hosts",
+        )
+        .human("check the key's fingerprint and add it to known_hosts");
+    }
+    // With the parenthesis it lists the ways to log in; without, it is about a file.
+    if has("Permission denied (") || has("Too many authentication failures") {
+        return Error::new(Code::HostAuth, "the host refused the SSH login")
+            .human("authorise this machine's SSH key on the host");
+    }
+    let last = stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("ssh failed");
+    Error::new(Code::HostUnreachable, clean(last.trim()))
+}

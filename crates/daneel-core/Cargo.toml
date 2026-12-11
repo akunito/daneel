@@ -1,0 +1,16 @@
+[package]
+name = "daneel-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+daneel-json = { path = "../daneel-json" }
+daneel-proto = { path = "../daneel-proto" }
+daneel-toml = { path = "../daneel-toml" }
+daneel-sys = { path = "../daneel-sys" }
+
+[lints]
+workspace = true

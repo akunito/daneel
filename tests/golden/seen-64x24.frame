@@ -1,0 +1,72 @@
+ daneel  6 need you · 5 hosts · 3 online                        |
+ /  filter by host, project or state               all  ! ✕ ✓ ⧗ |
+────────────────────────────────────────────────────────────────|
+  ✕ host-e 0 agent           error · agent                      |
+  ✓ host-a web:12 build      done · agent                   now |
+  ✓ host-e 0 agent           done · agent                   now |
+                                                                |
+ host-a ● here                                   !1 ✕1 ✓1 ⧗1 ·3 |
+  ⧗ main:1 editor     vim · an editor                       now |
+    a session with …  agent                                     |
+    main:0 shell      shell                                 now |
+    宽宽宽宽宽宽宽:…  shell                                 now |
+ host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
+◆ ⧗ 1 vim             vim                                   now |
+       host-b · /srv/example · vim · last output now            |
+────────────────────────────────────────────────────────────────|
+ preview · host-b 1 vim · so far only of this machine's panes   |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ only what is done can be marked as seen                        |
+
+abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
+dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+ddjdnnnnnndnnnnnnndddddddddddddddddddddddddddddddddddddddddddddd|
+ddkdnnnnnndnnnnnnnnnnnndddddddddddddddddddddddddddddddddddddoood|
+ddkdnnnnnndnnnnnnnddddddddddddddddddddddddddddddddddddddddddoood|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dnnnnnndkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
+ddldddddddddddddddddddddddddddddddddddddddddddddddddddddddddoood|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddooooodddddddddddddddddddddddddddddddddoood|
+ddddddddddddddddddddddooooodddddddddddddddddddddddddddddddddoood|
+dnnnnnndldlllllllllllllllllloooooooooooooooooooooooooooooooooooo|
+pqrqsssssqqqqqqqqqqqqqsssqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
+dddddddooooooooooooooooooooooooooooooooooooooooooooodddddddddddd|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+tuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+fvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvffffffffffffffffffffffff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#14181f bg=#82aaff bold
+i: fg=#14181f bg=#ff9e64 bold
+j: fg=#f07178 bg=#171b23
+k: fg=#8fd18b bg=#171b23
+l: fg=#e6c07b bg=#171b23
+m: fg=#2f3644 bg=#171b23
+n: fg=#c9d1dc bg=#171b23 bold
+o: fg=#949dad bg=#171b23
+p: fg=#c49bff bg=#2a3242
+q: fg=#c9d1dc bg=#2a3242
+r: fg=#e6c07b bg=#2a3242
+s: fg=#949dad bg=#2a3242
+t: fg=#c9d1dc bg=#12151c
+u: fg=#949dad bg=#12151c
+v: fg=#e6c07b bg=#1b2029

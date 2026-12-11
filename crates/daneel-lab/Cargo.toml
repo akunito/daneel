@@ -1,0 +1,45 @@
+[package]
+name = "daneel-lab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+daneel-term = { path = "../daneel-term" }
+
+[dev-dependencies]
+daneel-proto = { path = "../daneel-proto" }
+
+[lints]
+workspace = true
+
+# Workspace-level integration tests live in the repo's tests/ and are owned by this test-only crate.
+[[test]]
+name = "tmux_harness"
+path = "../../tests/tmux_harness.rs"
+
+[[test]]
+name = "tmux_facts"
+path = "../../tests/tmux_facts.rs"
+
+[[test]]
+name = "guards"
+path = "../../tests/guards.rs"
+
+[[test]]
+name = "hosts"
+path = "../../tests/hosts.rs"
+
+[[test]]
+name = "agent"
+path = "../../tests/agent.rs"
+
+[[test]]
+name = "terminal"
+path = "../../tests/terminal.rs"
+
+[[test]]
+name = "view"
+path = "../../tests/view.rs"

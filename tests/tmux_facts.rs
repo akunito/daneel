@@ -1,0 +1,252 @@
+//! Characterisation of the installed tmux: facts the design relies on. A test that goes red here means tmux changed, so the design note that cites it must be revisited.
+//! Measured on 3.7b and 3.7c (identical).
+
+use daneel_lab::{Server, tmux_present};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Whether `wait-for CHANNEL` returns within 400 ms.
+fn wakes(s: &Server, channel: &str) -> bool {
+    let mut c = s
+        .command()
+        .args(["wait-for", channel])
+        .spawn()
+        .expect("spawn tmux");
+    let end = Instant::now() + Duration::from_millis(400);
+    while Instant::now() < end {
+        if let Some(st) = c.try_wait().expect("wait") {
+            assert!(st.success(), "wait-for failed");
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = c.kill();
+    let _ = c.wait();
+    false
+}
+
+/// N1: pending `wait-for -S` signals toggle, they neither latch nor count.
+#[test]
+fn n1_wait_for_signals_have_parity() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("n1");
+    for (signals, expected) in [(0, false), (1, true), (2, false), (3, true), (4, false)] {
+        let ch = format!("c{signals}");
+        for _ in 0..signals {
+            s.ok(&["wait-for", "-S", &ch]);
+        }
+        assert_eq!(wakes(&s, &ch), expected, "{signals} pending signals");
+    }
+}
+
+/// B1: with -l every argument is literal, so a trailing `Enter` is typed as text; text and key need two calls.
+#[test]
+fn b1_send_keys_literal_types_the_word_enter() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("b1");
+    s.ok(&["new-session", "-d", "-s", "b", "cat"]);
+    s.ok(&["send-keys", "-t", "b:", "-l", "abc", "Enter"]);
+    let cap = ["capture-pane", "-p", "-t", "b:"];
+    s.wait(&cap, |f| f.starts_with("abcEnter"));
+    s.ok(&["send-keys", "-t", "b:", "Enter"]);
+    // cat echoes the line back: the key, unlike the word, submits it.
+    s.wait(&cap, |f| f.lines().take(2).eq(["abcEnter", "abcEnter"]));
+}
+
+/// C4: `tmux -V` is the client binary; only `#{version}` is the running server. Needs a second tmux (DANEEL_TMUX_ALT) to tell them apart.
+#[test]
+fn c4_version_format_is_the_servers() {
+    if !tmux_present() {
+        return;
+    }
+    let version = |bin: &str| {
+        let o = Command::new(bin).arg("-V").output().expect("tmux -V");
+        let v = String::from_utf8_lossy(&o.stdout).into_owned();
+        v.trim().trim_start_matches("tmux ").to_owned()
+    };
+    let s = Server::start("c4");
+    assert_eq!(
+        s.ok(&["display-message", "-p", "#{version}"]),
+        version("tmux")
+    );
+    let Some(alt) = std::env::var_os("DANEEL_TMUX_ALT") else {
+        eprintln!("note: DANEEL_TMUX_ALT unset, client/server version skew not tested");
+        return;
+    };
+    let alt = alt.to_str().expect("utf-8 path");
+    assert_ne!(
+        version(alt),
+        version("tmux"),
+        "DANEEL_TMUX_ALT must be another version"
+    );
+    let o = Command::new(alt)
+        .args(["-S", s.sock(), "display-message", "-p", "#{version}"])
+        .env_remove("TMUX")
+        .output()
+        .expect("alt tmux");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), version("tmux"));
+}
+
+/// C2: a control client fires client-attached and client-detached. On attach `client_control_mode` tells it apart; on detach it does NOT:
+/// it is empty, or the value of another attached client. Only `hook_client` names the client that left (`client-<pid>` for a control client, a tty path for a terminal).
+#[test]
+fn c2_control_clients_fire_attach_hooks_and_detach_hides_the_mode() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("c2");
+    s.ok(&[
+        "set-hook",
+        "-g",
+        "client-attached",
+        "set -gaF @log 'A[#{client_control_mode}|#{hook_client}]'",
+    ]);
+    s.ok(&[
+        "set-hook",
+        "-g",
+        "client-detached",
+        "set -gaF @log 'D[#{client_control_mode}|#{hook_client}]'",
+    ]);
+    let log = ["show-options", "-gqv", "@log"];
+    let control = || {
+        s.ok(&["set-option", "-g", "@log", ""]);
+        let mut c = s
+            .command()
+            .args(["-C", "attach-session", "-t", "lab"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("control client");
+        let name = format!("client-{}", c.id());
+        s.wait(&log, |l| l.contains(&format!("A[1|{name}]")));
+        drop(c.stdin.take());
+        c.wait().expect("control client exit");
+        (s.wait(&log, |l| l.contains("D[")), name)
+    };
+
+    let (l, name) = control();
+    assert!(l.ends_with(&format!("D[|{name}]")), "{l}");
+
+    // With a terminal attached, the detach hook reports the terminal's mode (0) for the control client that left.
+    let outer = format!(
+        "exec env -u TMUX TERM=xterm-256color tmux -S {} attach -t lab",
+        s.sock()
+    );
+    s.ok(&["new-session", "-d", "-s", "outer", &outer]);
+    s.wait(&["list-clients", "-F", "#{client_tty}"], |l| {
+        l.starts_with("/dev/")
+    });
+    let (l, name) = control();
+    assert!(l.ends_with(&format!("D[0|{name}]")), "{l}");
+}
+
+/// A3: a new grouped session starts on the lowest-index window, not on the origin's current one; a view must select-window, which leaves the origin alone.
+#[test]
+fn a3_view_lands_on_lowest_window_unless_selected() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("a3");
+    s.ok(&["new-window", "-t", "lab:"]);
+    s.ok(&["new-window", "-t", "lab:"]);
+    let current = |ses: &str| s.ok(&["display-message", "-p", "-t", ses, "#{window_index}"]);
+    assert_eq!(current("lab:"), "2");
+    s.ok(&["new-session", "-d", "-t", "lab", "-s", "plain"]);
+    assert_eq!(current("plain:"), "0");
+    s.ok(&[
+        "new-session",
+        "-d",
+        "-t",
+        "lab",
+        "-s",
+        "view",
+        ";",
+        "select-window",
+        "-t",
+        ":1",
+    ]);
+    assert_eq!(current("view:"), "1");
+    assert_eq!(current("lab:"), "2");
+    // list-panes -a repeats every pane once per session of the group: snapshots must drop the views.
+    assert_eq!(s.ok(&["list-panes", "-a", "-F", "x"]).lines().count(), 9);
+}
+
+#[test]
+fn mouse_move_pane_is_not_bindable() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("mm");
+    let o = s.tmux(&["bind-key", "-n", "MouseMovePane", "display-message", "x"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("unknown key: MouseMovePane"), "{err}");
+    // The same command with a bindable key works, so the failure above is about the key.
+    s.ok(&["bind-key", "-n", "MouseDown1Pane", "display-message", "x"]);
+}
+
+/// `-f /dev/null` is reported as-is (not empty) and an unknown format is empty: an "is empty" check would pass vacuously.
+/// `pane_start_command` is stable from the start; `pane_current_command` can say `tmux` just after the fork.
+#[test]
+fn config_files_and_start_command_formats() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("cf");
+    let f = "#{config_files}|#{no_such_format}|#{pane_start_command}";
+    assert_eq!(
+        s.ok(&["display-message", "-p", "-t", "lab:", f]),
+        "/dev/null||/bin/sh"
+    );
+}
+
+/// A tmux client passes its stdin and stdout to the server over the socket. While the server is frozen those descriptors sit in its queue, so the pipe stays
+/// open after the client is dead: whoever reads it (sshd, for a remote command) never sees the end. A deadline on tmux alone is not enough, the output must not be a pipe.
+#[test]
+fn frozen_server_holds_the_output_of_a_dead_client() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("frozen");
+    let server = s.ok(&["display-message", "-p", "#{pid}"]);
+    let kill = |sig: &str| {
+        let st = Command::new("kill").args([sig, &server]).status();
+        assert!(st.expect("spawn kill").success(), "kill {sig}");
+    };
+    // Whether a reader of `script`'s output reaches the end within 2 s of its start.
+    let ends = |script: &str| {
+        let out = Command::new("sh")
+            .args(["-c", script, "sh", s.sock()])
+            .env("OUT", s.root().join("out"))
+            .env_remove("TMUX")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sh")
+            .stdout
+            .take()
+            .expect("stdout");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(std::io::read_to_string(out)));
+        rx.recv_timeout(Duration::from_secs(2))
+            .ok()
+            .map(|r| r.expect("read"))
+    };
+    kill("-STOP");
+    let piped = ends("timeout 0.3 tmux -S \"$1\" display-message -p x 2>/dev/null");
+    let filed = ends(
+        "timeout 0.3 tmux -S \"$1\" display-message -p x </dev/null >\"$OUT\" 2>/dev/null; echo rc=$?",
+    );
+    kill("-CONT");
+    assert_eq!(
+        piped, None,
+        "the pipe closed: tmux no longer passes its output to the server"
+    );
+    assert_eq!(filed.as_deref(), Some("rc=124\n"));
+}

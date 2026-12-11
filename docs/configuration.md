@@ -1,0 +1,171 @@
+# Configuration
+
+<p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="concepts.md">Concepts</a> · <a href="roadmap.md">Roadmap</a></p>
+
+What works today: `daneel ls`, `daneel panel`, `daneel status`, `daneel doctor`, `daneel client run` and `daneel config`, reading hosts over SSH.
+
+## Files
+
+In `$XDG_CONFIG_HOME/daneel/` (or `~/.config/daneel/`), the last one wins: `config`, `config.d/*` in name order, the `machine.<self.name>` table, `local`. Each is a `.json` or a `.toml` file, with the same keys. Objects merge key by key, anything else replaces. `--config FILE` reads that file alone. An unknown key is an error, never ignored.
+
+```toml
+[self]
+name = "host-a"
+
+[hosts]
+host-b.ssh = "host-b.example.org"
+host-c.enabled = false
+
+[machine.host-a.poll]
+interval_ms = 5000
+```
+
+The same in JSON:
+
+```json
+{
+  "self": { "name": "host-a" },
+  "hosts": {
+    "host-b": { "ssh": "host-b.example.org" },
+    "host-c": { "enabled": false }
+  },
+  "machine": { "host-a": { "poll": { "interval_ms": 5000 } } }
+}
+```
+
+| Key | Default | What |
+|---|---|---|
+| `self.name` | none | this machine's name; its `machine.<name>` table goes before everything but `local`, and it is a host like the others, read without ssh |
+| `hosts.<name>.ssh` | the name | what `ssh` connects to: an alias of the ssh configuration, or `user@host` |
+| `hosts.<name>.agent` | `daneel-agent` | the agent's program on that host |
+| `hosts.<name>.deliver` | `installed` | `streamed`: the agent is sent along with every call (about 5 KB), and nothing has to be installed on that host |
+| `hosts.<name>.enabled` | `true` | whether it is asked at all |
+| `tmux.push` | `false` | whether `client run` keeps the line of the [status bar](#in-the-tmux-status-bar) in this machine's tmux server; needs `self.name` |
+| `tmux.socket` | found | the socket of this machine's tmux server; by default `tmux-<uid>/default` in `TMUX_TMPDIR`, or when that is not set in `XDG_RUNTIME_DIR` or else `/tmp` |
+| `panel.preset` | `default` | the keys `daneel panel` starts from: `default`, or `vim`, which adds `j` `k` `h` `l` `g` `G` `C-d` `C-u` |
+| `panel.keys.open` | `Enter` | opens a pane; one of another machine, in a tab |
+| `panel.keys.down` | `Down` | the next pane |
+| `panel.keys.up` | `Up` | the pane before |
+| `panel.keys.page_down` | `PageDown` | a page down |
+| `panel.keys.page_up` | `PageUp` | a page up |
+| `panel.keys.first` | `Home` | the first pane |
+| `panel.keys.last` | `End` | the last pane |
+| `panel.keys.next_group` | `Tab`, `Right` | the first pane of the next machine |
+| `panel.keys.prev_group` | `BackTab`, `Left` | the first pane of the machine before |
+| `panel.keys.filter` | `/` | only show what contains a text |
+| `panel.keys.state` | `s` | only show what asks, then what failed, what is done, what works, and everything again |
+| `panel.keys.seen` | `x` | a pane of this machine that is done no longer waits for somebody |
+| `panel.keys.help` | `?` | the keys |
+| `panel.keys.close` | `q`, `Esc` | closes the panel; `C-c` always does |
+| `poll.interval_ms` | `2000` | how often `client run` asks each host (500 to 3600000) |
+| `poll.timeout_ms` | `5000` | how long a host has to answer (100 to 60000) |
+| `ssh.program` | `ssh` | the ssh to run |
+| `ssh.config` | the user's own | `ssh -F`; an absolute path |
+| `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd |
+| `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
+
+Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
+
+One file can serve every machine, with `self.name` in the `local.toml` of each. `hosts.<name>.ssh` and `hosts.<name>.agent` are for the others: a machine reads itself with the agent built into `daneel`. To leave it out of its own list and of nobody else's, set `machine.<name>.hosts.<name>.enabled` to `false`.
+
+Host names are 1 to 32 lower-case letters, digits and dashes, not starting with a dash.
+
+## From the command line
+
+```sh
+daneel init --detect                      # a first configuration to look through, from the names in ~/.ssh/config
+daneel config validate                    # is it right? If not: which file and, in TOML, which line
+daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything
+daneel config set poll.interval_ms 3000   # in local.toml, which goes before every other file
+daneel config unset poll.interval_ms
+```
+
+To start with: `mkdir -p ~/.config/daneel`, `daneel init --detect > ~/.config/daneel/config.toml`, look through it and switch on the hosts you want, then `daneel doctor` and `daneel client run`.
+
+`set` and `unset` leave the rest of `local.toml` as it is, comments too, and change nothing unless the whole configuration is right afterwards; with `--dry-run` they only show the result. `unset hosts.host-b` takes all of a host out of `local.toml`. A `local.toml` that is a link belongs to whatever made the link and is not touched, and neither is anything where there is a `local.json` (exit status 3). A service that runs has to be started again to see a change.
+
+## With Nix
+
+The flake has a Home Manager module, `homeModules.default`. It installs `daneel` and `daneel-agent`, writes the configuration (checked when it is built) and runs the service, which starts again when the configuration changes. Leave the flake's own inputs alone: with `inputs.daneel.inputs.nixpkgs.follows` you would run versions that nobody tested.
+
+```nix
+{
+  imports = [ inputs.daneel.homeModules.default ];
+  programs.daneel = {
+    enable = true;
+    settings = {
+      self.name = "host-a";
+      hosts.host-b.ssh = "host-b.example.org";
+      # A string, not a path: a path would copy the key into the store, where everyone can read it.
+      ssh.identity = "/path/to/the/poller/key";
+      tmux.push = true;
+    };
+  };
+  programs.tmux.extraConfig = ''
+    set -g status-right-length 100
+    set -g status-right '${config.programs.daneel.statusFormat}'
+  '';
+}
+```
+
+## On each host
+
+Install `agent/daneel-agent` (POSIX sh, needs only tmux) somewhere in the `PATH` a non-interactive `ssh host command` has, or give its path in `hosts.<name>.agent` (written out: `~` is not expanded). Host keys must already be in `known_hosts`: Daneel never accepts one by itself.
+
+Or install nothing, with `hosts.<name>.deliver = "streamed"`: that host then needs a POSIX `sh` and tmux; the login shell may be any. But the key that logs in there has to be allowed to run anything, so a service without a person watching should not have one like that.
+
+A key that can do nothing but read the list of panes, for the polling service, is one line in the host's `authorized_keys`:
+
+```
+restrict,command="daneel-agent forced" ssh-ed25519 AAAA… daneel
+```
+
+The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state.
+
+## In the tmux status bar
+
+With `tmux.push` the service keeps one line in this machine's tmux server, and draws the bar again when it changes. Put this in a status format, for example:
+
+```tmux
+set -g status-right-length 100
+set -g status-right '#{=/#{e|/|:#{client_width},2}/…:#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_STATUS},daneel ?}}'
+```
+
+The line looks like `!2 ✓1 ⧗2 host-b ◐5m`. First the panes over all machines that answer whose agent is blocked (`!`), failed (`✗`), done (`✓`) or working (`⧗`); then each host that does not answer, with how long ago it last did (`◐`, from a minute on), `⚠` when a person has to act (see `daneel doctor`), `…` when nothing is known yet, or `?3` when it answers but three panes made no sense. Blank means that nothing waits. tmux cuts the line at `status-right-length`, which is 40 unless it is set. The format gives the line at most half the width of the screen: past that, tmux would cut its start. The left side of the bar must leave it that half: see `status-left-length`.
+
+Two more formats make the bar of [the pictures](img/main.png), in its colours, on tmux's own `#1b2029`. The first is for the start of a line: the counts in a pill that is always 15 columns wide, so that nothing after it ever moves; they include those of a host that has not answered for less than ten minutes. The second is a line of its own, with every machine, and on the right this one and the time:
+
+```tmux
+set -g status-style 'bg=#1b2029,fg=#c9d1dc'
+set -g status 2
+set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]} │ #{W:#I #W  ,#[bold]#I #W#[nobold]  }'
+set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}  %H:%M '
+```
+
+`daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).
+
+`daneel status` prints the same line; it only asks the service, so it returns at once.
+
+## The panel
+
+`daneel panel` shows the panes of every machine, from the running service: first those that wait for somebody, then the rest machine by machine, and the last lines of the selected one if it is on this machine. `Enter` goes to a pane of this machine, or opens one of another machine in a tab of your session (the one it has already, if there is one). In a tmux popup:
+
+```tmux
+bind g run-shell -C "display-popup -E -E -b rounded -S fg=#c49bff,bg=#171b23 -s bg=#171b23 -w 66% -h 68% -e DANEEL_CLIENT=#{client_name} 'daneel panel'"
+```
+
+A tab of another machine is an `ssh` of your own: with your own keys and agent, not the service's key, and one connection for each tab. `daneel-agent` has to be installed there (`hosts.<name>.agent`; one that is sent along can only be read). It shows the window of the pane, and that alone: whoever is at that machine keeps the size of their terminal while they are there, and closing the tab closes nothing there and runs none of the hooks of that tmux. If the connection breaks the tab says why, and waits; it never connects again by itself. `daneel open HOST SERVER PANE` does the same from a shell.
+
+A window that shows another machine has the tmux options `@daneel_host` and `@daneel_target`, and the title of its pane is `STATE|NAME`: what the agent there is doing (empty, `busy`, `ask`, `done`…; `off` when it is not shown any more) and the window's name there. What saves tmux sessions (tmux-resurrect and the like) should leave these windows out, and on the other machine the sessions called `_dnl_*`.
+
+`DANEEL_CLIENT` says whose popup it is: tmux itself does not know, and would take another of its clients to the pane. With `-E` twice an error stays on the screen; with one it would flash by. A key is one character, `C-` and a lower-case letter, or `Enter`, `Tab`, `BackTab`, `Backspace`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown` or `Space`; a list of keys gives an action several. A key that the preset has for another action is taken from it; one that you give to two actions is an error. Alt and a key counts as `Esc` and that key.
+
+## A list to pick from
+
+`daneel ls --format fzf` prints one line per pane, with tab-separated fields: host, pane id, state, `session:window`, window name, path. A host without panes has one line, with `-` as its pane. For a host that fails, the error code takes the place of the state.
+
+## Output for programs
+
+With `--json` every command prints exactly one line: `{"v":1,"ok":true,"data":…}`, or `{"v":1,"ok":false,"error":{"code":…,"message":…}}` with `data` too when part of the work succeeded. `error.human` says what a person has to do. `daneel errors` lists the codes; codes are only ever added.
+
+Exit status: 0 done, 1 error, 2 wrong usage, 3 a person has to act, 4 some hosts failed and others did not.

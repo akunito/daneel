@@ -1,0 +1,150 @@
+//! Error codes, process exit codes and the `--json` envelope. All three are a public interface: codes are only ever added.
+
+use daneel_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Exit {
+    Ok = 0,
+    Error = 1,
+    Usage = 2,
+    /// Only a person may take the next step (accept a host key, grant access, start a server that restores sessions).
+    Human = 3,
+    /// Part of the work succeeded: some hosts answered and some did not.
+    Partial = 4,
+}
+
+macro_rules! codes {
+    ($($variant:ident $name:literal $exit:ident $doc:literal)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Code { $(#[doc = $doc] $variant),* }
+
+        impl Code {
+            pub const ALL: &[Code] = &[$(Code::$variant),*];
+
+            pub fn name(self) -> &'static str {
+                match self { $(Code::$variant => $name),* }
+            }
+
+            pub fn exit(self) -> Exit {
+                match self { $(Code::$variant => Exit::$exit),* }
+            }
+
+            pub fn doc(self) -> &'static str {
+                match self { $(Code::$variant => $doc),* }
+            }
+        }
+    };
+}
+
+codes! {
+    UnknownCommand "unknown_command" Usage "no such command"
+    Usage "usage" Usage "wrong arguments"
+    ConfigMissing "config_missing" Error "no configuration file"
+    ConfigRead "config_read" Error "a configuration file cannot be read"
+    ConfigSyntax "config_syntax" Error "a configuration file cannot be parsed"
+    ConfigInvalid "config_invalid" Error "a configuration value is wrong"
+    ConfigWrite "config_write" Error "the configuration cannot be written"
+    ManagedFile "managed_file" Human "the configuration file is somebody else's to write"
+    NoHosts "no_hosts" Error "the configuration has no enabled hosts"
+    Spawn "spawn" Error "an external program could not be started"
+    HostKeyUnknown "host_key_unknown" Human "the host's SSH key is not in known_hosts"
+    HostKeyChanged "host_key_changed" Human "the host's SSH key is not the known one"
+    HostAuth "host_auth" Human "the host refused the SSH login"
+    HostUnreachable "host_unreachable" Error "the SSH connection failed"
+    HostTimeout "host_timeout" Error "the host did not answer in time"
+    AgentMissing "agent_missing" Error "daneel-agent is not installed on the host"
+    AgentProtocol "agent_protocol" Error "the agent's answer is not understood"
+    AgentError "agent_error" Error "the agent reported an error"
+    TmuxDown "tmux_down" Human "no tmux server is running on the host"
+    NoRuntimeDir "no_runtime_dir" Error "XDG_RUNTIME_DIR is not set"
+    AlreadyRunning "already_running" Error "the client service is already running"
+    Unknown "unknown" Error "the client service does not know"
+    NoTerminal "no_terminal" Error "there is no terminal to draw in"
+    Output "output" Error "the output could not be written"
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    pub code: Code,
+    pub message: String,
+    /// Where, inside the configuration (`hosts.host-a.ssh`).
+    pub path: Option<String>,
+    /// The file that says it, with the line where that is known.
+    pub file: Option<String>,
+    /// What a person has to do.
+    pub human: Option<String>,
+}
+
+impl Error {
+    pub fn new(code: Code, message: impl Into<String>) -> Self {
+        Error {
+            code,
+            message: message.into(),
+            path: None,
+            file: None,
+            human: None,
+        }
+    }
+
+    pub fn at(mut self, path: impl Into<String>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    pub fn from_file(mut self, place: impl Into<String>) -> Self {
+        self.file = Some(place.into());
+        self
+    }
+
+    pub fn human(mut self, what: impl Into<String>) -> Self {
+        self.human = Some(what.into());
+        self
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut o = vec![
+            ("code".to_owned(), Value::from(self.code.name())),
+            ("message".to_owned(), Value::from(self.message.as_str())),
+        ];
+        for (k, v) in [
+            ("path", &self.path),
+            ("file", &self.file),
+            ("human", &self.human),
+        ] {
+            if let Some(v) = v {
+                o.push((k.to_owned(), Value::from(v.as_str())));
+            }
+        }
+        Value::Object(o)
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for p in [&self.file, &self.path].into_iter().flatten() {
+            write!(f, "{p}: ")?;
+        }
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// `{"v":1,"ok":true,"data":…}`
+pub fn envelope_ok(data: Value) -> Value {
+    Value::Object(vec![
+        ("v".to_owned(), Value::Int(1)),
+        ("ok".to_owned(), Value::Bool(true)),
+        ("data".to_owned(), data),
+    ])
+}
+
+/// `{"v":1,"ok":false,"error":{…}}`
+pub fn envelope_err(e: &Error) -> Value {
+    Value::Object(vec![
+        ("v".to_owned(), Value::Int(1)),
+        ("ok".to_owned(), Value::Bool(false)),
+        ("error".to_owned(), e.to_json()),
+    ])
+}

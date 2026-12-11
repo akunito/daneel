@@ -1,0 +1,379 @@
+{
+  description = "Daneel: see and use the tmux sessions of every machine from any of them";
+
+  # Pinned by flake.lock and nix/versions.txt. Do not point them at another flake's inputs (`follows`): Daneel is tested with these.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.home-manager = {
+    url = "github:nix-community/home-manager";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      home-manager,
+    }:
+    let
+      inherit (nixpkgs) lib;
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAll = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+
+      tmuxAt =
+        pkgs: version: hash:
+        pkgs.tmux.overrideAttrs {
+          inherit version;
+          src = pkgs.fetchFromGitHub {
+            owner = "tmux";
+            repo = "tmux";
+            rev = version;
+            inherit hash;
+          };
+        };
+
+      # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
+      toolsFor = pkgs: {
+        # What the hosts run, and the release after it.
+        tmux = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
+        tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
+        inherit (pkgs)
+          bash
+          cargo
+          cargo-mutants
+          clippy
+          dash
+          fish
+          gitMinimal
+          jq
+          nss_wrapper
+          openssh
+          procps
+          rustc
+          rustfmt
+          shellcheck
+          # Only its test files, which are data.
+          toml-test
+          zsh
+          ;
+      };
+
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./Cargo.lock
+          ./crates
+          ./tests
+          ./docs/configuration.md
+          ./agent
+          ./lab
+          ./scripts
+          ./.githooks
+          ./.private-terms.example
+        ];
+      };
+
+      # Release builds are always `-p <one package>`: building the workspace unifies features, and a test-only crate could switch on `testkit`.
+      mkDaneel =
+        pkgs:
+        {
+          pname,
+          package ? "daneel-cli",
+          features ? [ ],
+          noDefault ? false,
+        }:
+        pkgs.rustPlatform.buildRustPackage {
+          inherit pname version src;
+          cargoLock.lockFile = ./Cargo.lock;
+          cargoBuildFlags = [
+            "-p"
+            package
+          ];
+          buildNoDefaultFeatures = noDefault;
+          buildFeatures = features;
+          # Tests run in checks.test, with tmux on PATH.
+          doCheck = false;
+          meta = {
+            license = lib.licenses.gpl3Only;
+            mainProgram = "daneel";
+            platforms = lib.platforms.linux;
+          };
+        };
+
+      daneelPackages =
+        pkgs:
+        let
+          mk = mkDaneel pkgs;
+        in
+        rec {
+          full = mk {
+            pname = "daneel-full";
+            features = [ "host" ];
+          };
+          thin = mk {
+            pname = "daneel-thin";
+            noDefault = true;
+            features = [ "client" ];
+          };
+          hub-shell = mk {
+            pname = "daneel-hub-shell";
+            package = "daneel-hub-shell";
+          };
+          # Lab build: never installed by any module; exists so the release guard can prove it fails on a testkit binary.
+          lab = mk {
+            pname = "daneel-lab";
+            features = [
+              "host"
+              "testkit"
+            ];
+          };
+          agent = pkgs.runCommand "daneel-agent-${version}" { } ''
+            install -Dm755 ${./agent/daneel-agent} $out/bin/daneel-agent
+            patchShebangs $out/bin
+          '';
+          # Not a check: it needs KVM and a couple of minutes.
+          vm-test = import ./nix/vm-test.nix {
+            inherit pkgs;
+            inherit (toolsFor pkgs) tmux;
+            inherit home-manager;
+            homeModule = self.homeModules.default;
+            daneel = thin;
+            daneel-agent = agent;
+          };
+          default = pkgs.symlinkJoin {
+            name = "daneel-${version}";
+            paths = [
+              full
+              hub-shell
+            ];
+            meta.mainProgram = "daneel";
+          };
+        };
+    in
+    {
+      packages = forAll daneelPackages;
+
+      homeModules.default = import ./nix/home-manager.nix self;
+
+      devShells = forAll (
+        pkgs:
+        let
+          tools = toolsFor pkgs;
+        in
+        {
+          default = pkgs.mkShell {
+            packages = lib.attrValues (
+              removeAttrs tools [
+                "tmux-next"
+                "nss_wrapper"
+                "toml-test"
+              ]
+            );
+            DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
+            DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
+            shellHook = ''
+              if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
+                echo "daneel: git runs no checks in this clone: git config core.hooksPath .githooks" >&2
+              fi
+            '';
+          };
+        }
+      );
+
+      checks = forAll (
+        pkgs:
+        let
+          p = self.packages.${pkgs.stdenv.hostPlatform.system};
+          tools = toolsFor pkgs;
+          testTools = with tools; [
+            bash
+            dash
+            zsh
+            fish
+            gitMinimal
+            openssh
+            procps
+          ];
+          # sshd runs commands through the account's login shell, which is /noshell in the sandbox.
+          sandboxSshd = ''
+            sed 's|/noshell|/bin/sh|' /etc/passwd > "$TMPDIR/passwd"
+            grep -q ':/bin/sh$' "$TMPDIR/passwd"
+            export DANEEL_LAB_SSHD="env LD_PRELOAD=${tools.nss_wrapper}/lib/libnss_wrapper.so NSS_WRAPPER_PASSWD=$TMPDIR/passwd NSS_WRAPPER_GROUP=/etc/group ${tools.openssh}/bin/sshd"
+          '';
+          require = "export DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests";
+          rust = [
+            tools.cargo
+            tools.rustc
+          ];
+          # Each check works on a writable copy of the filtered source, offline (zero external crates, nothing to fetch).
+          mkCheck =
+            name: inputs: script:
+            pkgs.runCommandCC "daneel-check-${name}" { nativeBuildInputs = inputs; } ''
+              cp -r ${src} src
+              chmod -R u+w src
+              cd src
+              export HOME=$TMPDIR CARGO_HOME=$TMPDIR/cargo-home CARGO_TARGET_DIR=$TMPDIR/target CARGO_NET_OFFLINE=true
+              ${script}
+              touch $out
+            '';
+          shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
+        in
+        {
+          inherit (p)
+            full
+            thin
+            hub-shell
+            lab
+            ;
+
+          test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
+            ${sandboxSshd}
+            ${require}
+            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux cargo test --offline --locked --workspace --all-features
+          '';
+
+          test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
+            ${sandboxSshd}
+            ${require}
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+          '';
+
+          fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
+            cargo fmt --all --check
+          '';
+
+          clippy = mkCheck "clippy" (rust ++ [ tools.clippy ]) ''
+            cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
+            cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+          '';
+
+          crate-graph = mkCheck "crate-graph" (rust ++ [ tools.jq ]) ''
+            scripts/check-crate-graph
+          '';
+
+          # Each guard must be able to fail: break the graph one way at a time and require the matching error.
+          crate-graph-negative = mkCheck "crate-graph-negative" (rust ++ [ tools.jq ]) ''
+            expect_fail() {
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              (cd "$TMPDIR/m" && eval "$2")
+              if (cd "$TMPDIR/m" && scripts/check-crate-graph) 2>"$TMPDIR/err"; then
+                echo "check-crate-graph passed with: $2" >&2; exit 1
+              fi
+              grep -q -- "$1" "$TMPDIR/err" || { echo "wrong failure for: $2" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $1"
+            }
+            expect_fail "external dependency" 'printf "[dependencies]\nregistry-crate = \"1\"\n" >> crates/daneel-json/Cargo.toml'
+            expect_fail "daneel-hub-shell depends on daneel-core" 'sed -i "s|^daneel-sys = .*|&\ndaneel-core = { path = \"../daneel-core\" }|" crates/daneel-hub-shell/Cargo.toml'
+            expect_fail "thin build of daneel-cli" 'sed -i -e "s|^daneel-host = { path = \"../daneel-host\", optional = true }|daneel-host = { path = \"../daneel-host\" }|" -e "s|, \"dep:daneel-host\"||" crates/daneel-cli/Cargo.toml'
+            expect_fail "common crate daneel-core depends on non-common daneel-term" 'sed -i "s|^daneel-sys = .*|&\ndaneel-term = { path = \"../daneel-term\" }|" crates/daneel-core/Cargo.toml'
+            expect_fail "resolves the testkit feature" 'sed -i "s|^default = \[\"client\"\]|default = [\"client\", \"testkit\"]|" crates/daneel-cli/Cargo.toml'
+            expect_fail "resolves the testkit feature" 'printf "[features]\ntestkit = []\n" >> crates/daneel-core/Cargo.toml; sed -i "s|daneel-core\"|daneel-core\", features = [\"testkit\"]|" crates/daneel-cli/Cargo.toml'
+            expect_fail "thin build of daneel-cli" 'sed -i "s|^plugins = \[\"client\"|&, \"dep:daneel-host\"|" crates/daneel-cli/Cargo.toml'
+            expect_fail "outside the workspace" 'mkdir -p other/src && touch other/src/lib.rs && printf "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n" > other/Cargo.toml && sed -i "s|^\[dependencies\]|&\nother = { path = \"../../other\" }|" crates/daneel-cli/Cargo.toml && sed -i "s|^resolver|exclude = [\"other\"]\n&|" Cargo.toml'
+            expect_fail "must keep unsafe_code" 'sed -i "s|unsafe_code = \"forbid\"|unsafe_code = \"allow\"|" Cargo.toml'
+            expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
+          '';
+
+          release-guard = mkCheck "release-guard" [ ] ''
+            scripts/check-release-guard ${p.full}/bin
+            scripts/check-release-guard ${p.thin}/bin
+            if scripts/check-release-guard ${p.lab}/bin 2>"$TMPDIR/err"; then
+              echo "release guard passed a testkit build" >&2; exit 1
+            fi
+            grep -q "testkit marker" "$TMPDIR/err"
+          '';
+
+          shell = mkCheck "shell" (rust ++ [ tools.jq tools.shellcheck tools.tmux ]) ''
+            for f in ${shellFiles}; do sh -n "$f"; done
+            shellcheck -s sh -x -P SCRIPTDIR ${shellFiles}
+            want=$(cargo metadata --offline --format-version 1 --no-deps | jq -r '.packages[0].version')
+            got=$(DANEEL_TMUX_SOCKET=/nonexistent sh agent/daneel-agent hello | cut -d' ' -f3 | head -n1)
+            [ "$want" = "$got" ] || { echo "daneel-agent version $got != workspace $want" >&2; exit 1; }
+            rc=0; sh agent/daneel-agent bogus >/dev/null || rc=$?
+            [ "$rc" -eq 2 ]
+          '';
+
+          # dash is left out, its version reads as an IP address to scan-private-terms; the nixpkgs revision covers it.
+          # A new version is always somebody's decision: bump the lock and nix/versions.txt in one commit.
+          versions =
+            let
+              revs = {
+                nixpkgs = nixpkgs.rev;
+                home-manager = home-manager.rev;
+              };
+              found = pkgs.writeText "versions" (
+                lib.concatMapAttrsStringSep "" (name: v: "${name} ${v}\n") (revs // lib.mapAttrs (_: lib.getVersion) (removeAttrs tools [ "dash" ]))
+              );
+            in
+            mkCheck "versions" [ tools.tmux tools.openssh ] ''
+              same() { diff -u "$1" ${found}; }
+              same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
+              # It can fail, and these cannot drop off the list.
+              for t in nixpkgs home-manager tmux tmux-next openssh rustc; do
+                sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
+                if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
+              done
+              # A fetched source has the version its name says.
+              [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
+              [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
+            '';
+
+          home-manager =
+            let
+              home =
+                settings:
+                (home-manager.lib.homeManagerConfiguration {
+                  inherit pkgs;
+                  modules = [
+                    self.homeModules.default
+                    {
+                      home = {
+                        username = "alice";
+                        homeDirectory = "/h/alice";
+                        stateVersion = "26.05";
+                      };
+                      programs.daneel = {
+                        enable = true;
+                        inherit settings;
+                      };
+                    }
+                  ];
+                }).config;
+              good = home {
+                self.name = "host-a";
+                hosts.host-b = { };
+                tmux.push = true;
+              };
+              files = "${good.home.activationPackage}/home-files/.config";
+              # Fails to build, as it must.
+              bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; }).xdg.configFile."daneel/config.json".source;
+              accepted =
+                identity: (builtins.tryEval (home { ssh = { inherit identity; }; }).assertions).success;
+            in
+            assert !accepted ./flake.nix && !accepted "${./flake.nix}" && accepted "/h/alice/key";
+            mkCheck "home-manager" [ ] ''
+              unit=${files}/systemd/user/daneel.service
+              cat $unit ${files}/daneel/config.json
+              ${p.full}/bin/daneel config validate ${files}/daneel/config.json
+              # The service starts again when its configuration changes.
+              grep -q "^X-Restart-Triggers=$(readlink -f ${files}/daneel/config.json)$" $unit
+              grep -q "^ExecStart=${p.full}/bin/daneel client run$" $unit
+              [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
+              grep -q 'unknown key' ${bad}/testBuildFailure.log
+              for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "always ${toString good.programs.daneel.bar.countsWidth} columns" ]}; do
+                grep -qF -- "$format" ${./docs/configuration.md}
+              done
+            '';
+
+          publishable = mkCheck "publishable" [ ] ''
+            # The whole flake source: the docs and this file are published too, and the filtered source leaves them out.
+            scripts/scan-private-terms --tree ${self}
+          '';
+        }
+      );
+    };
+}

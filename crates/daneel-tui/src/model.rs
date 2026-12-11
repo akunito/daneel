@@ -1,0 +1,517 @@
+use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
+use daneel_core::keymap::{Do, Keymap};
+use daneel_core::state::{AgentState, Block};
+use daneel_term::{Key, Style, styled};
+
+/// What comes after a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Then {
+    Stay,
+    Close,
+    /// With a pane of this machine, on the server with that number.
+    Open {
+        server: i64,
+        pane: i64,
+    },
+    /// With a pane of another one.
+    Join {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
+    Seen {
+        server: i64,
+        pane: i64,
+    },
+}
+
+/// This machine.
+#[derive(Clone, Default)]
+pub struct Own {
+    pub name: Option<String>,
+    /// What `~` stands for.
+    pub home: Option<String>,
+}
+
+/// What a pane shows: its server, its number, the lines.
+pub(crate) type Look = (i64, i64, Vec<Vec<(char, Style)>>);
+
+/// Which states are shown: all, or one of the four that have a mark, the most urgent first.
+pub(crate) type Only = Option<usize>;
+
+pub(crate) const STATES: usize = 4;
+
+pub(crate) fn rank(s: Option<AgentState>) -> Option<usize> {
+    match s? {
+        AgentState::Blocked(_) => Some(0),
+        AgentState::Error => Some(1),
+        AgentState::Done => Some(2),
+        AgentState::Working => Some(3),
+        AgentState::Idle => None,
+    }
+}
+
+/// One pane among all there are, also after the next answer has put it somewhere else.
+#[derive(Clone, PartialEq, Eq)]
+struct Id {
+    host: String,
+    server: Option<ServerId>,
+    pane: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Line {
+    /// Over the panes that wait for somebody, whatever their host; how many.
+    Waiting(usize),
+    Host(usize),
+    Blank,
+    Pane {
+        host: usize,
+        pane: usize,
+        waiting: bool,
+    },
+}
+
+pub struct Panel {
+    pub(crate) keys: Keymap,
+    pub(crate) own: Own,
+    /// Unix time of what is shown.
+    pub(crate) now: i64,
+    /// What the pane with this number on that server shows.
+    pub(crate) preview: Option<Look>,
+    pub(crate) only: Only,
+    pub(crate) hosts: Vec<HostPanes>,
+    /// For each pane, all that a filter looks at, in lower case.
+    hay: Vec<Vec<String>>,
+    /// Why what is shown may not be so, or there is nothing to show.
+    pub(crate) trouble: Option<&'static str>,
+    pub(crate) filter: String,
+    /// What is typed goes into the filter.
+    pub(crate) typing: bool,
+    pub(crate) help: bool,
+    pub(crate) message: Option<&'static str>,
+    pub(crate) lines: Vec<Line>,
+    selected: Option<Id>,
+    /// The line of the selected pane, and of where it was once it is gone.
+    pub(crate) at: usize,
+    pub(crate) top: usize,
+    /// Moved past the first or the last pane, to what there is beyond: the selected one need not be in sight.
+    pub(crate) beyond: bool,
+    /// How many lines were last shown.
+    pub(crate) page: usize,
+}
+
+const MAX_FILTER: usize = 100;
+/// Lines of the preview.
+pub(crate) const PREVIEW: usize = 6;
+
+impl Panel {
+    pub fn new(keys: Keymap, own: Own) -> Self {
+        Panel {
+            keys,
+            own,
+            now: 0,
+            preview: None,
+            only: None,
+            hosts: Vec::new(),
+            hay: Vec::new(),
+            trouble: Some("asking the service…"),
+            filter: String::new(),
+            typing: false,
+            help: false,
+            message: None,
+            lines: Vec::new(),
+            selected: None,
+            at: 0,
+            top: 0,
+            beyond: false,
+            page: 1,
+        }
+    }
+
+    /// `now`: Unix time.
+    pub fn news(&mut self, answer: Answer, now: i64) {
+        self.now = now;
+        self.trouble = match answer {
+            Answer::Hosts(mut hosts) => {
+                // A service that has just started knows nothing of a host yet. What it last said is no longer sure, but not gone either.
+                for h in &mut hosts {
+                    if h.age.is_none()
+                        && h.health != Health::Ok
+                        && let Some(old) = self.hosts.iter_mut().find(|o| o.name == h.name)
+                    {
+                        h.panes = std::mem::take(&mut old.panes);
+                        h.server = old.server;
+                        h.age = old.age;
+                    }
+                }
+                let text = |h: &HostPanes, p: &PaneRow| {
+                    let all = [
+                        &h.name,
+                        &p.session,
+                        &p.window_name,
+                        &p.command,
+                        &p.path,
+                        &p.title,
+                    ];
+                    let state = p.state.map_or("", |s| says(s).0);
+                    let mut text = all.map(String::as_str).join("\n").to_lowercase();
+                    text.push('\n');
+                    text.push_str(state);
+                    text
+                };
+                let hay = |h: &HostPanes| h.panes.iter().map(|p| text(h, p)).collect();
+                self.hay = hosts.iter().map(hay).collect();
+                self.hosts = hosts;
+                None
+            }
+            Answer::NoService => Some("no service is running: daneel client run"),
+            Answer::OtherConfig => Some("restart the service: its settings are old"),
+            Answer::OtherVersion => Some("restart the service: it is another version"),
+            Answer::Silent => Some("the service does not answer"),
+        };
+        if self.trouble.is_some() {
+            for h in &mut self.hosts {
+                h.health = Health::Unknown;
+            }
+        }
+        self.arrange();
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        self.help = false;
+        self.typing = true;
+        for c in text.chars() {
+            self.type_in(c);
+        }
+        self.at = 0;
+        self.arrange();
+    }
+
+    fn type_in(&mut self, c: char) {
+        if !c.is_control() && self.filter.len() < MAX_FILTER {
+            self.filter.push(c);
+        }
+    }
+
+    pub fn key(&mut self, k: Key) -> Then {
+        self.message = None;
+        if k == Key::Ctrl('c') {
+            return Then::Close;
+        }
+        if std::mem::take(&mut self.help) {
+            return Then::Stay;
+        }
+        if self.typing {
+            let before = self.filter.clone();
+            match k {
+                Key::Char(c) => self.type_in(c),
+                Key::Backspace => drop(self.filter.pop()),
+                Key::Ctrl('u') => self.filter.clear(),
+                Key::Enter => self.typing = false,
+                Key::Esc => {
+                    self.typing = false;
+                    self.filter.clear();
+                }
+                Key::Up => self.step(-1),
+                Key::Down => self.step(1),
+                _ => {}
+            }
+            if self.filter != before {
+                // The first match, unless what is selected is one too.
+                self.at = 0;
+            }
+            self.arrange();
+            return Then::Stay;
+        }
+        let page = self.page.saturating_sub(1).max(1) as isize;
+        match with_name(k, |n| self.keys.find(n)) {
+            None => {}
+            Some(Do::Close) if k == Key::Esc && self.narrowed() => {
+                self.filter.clear();
+                self.only = None;
+                self.arrange();
+            }
+            Some(Do::Close) => return Then::Close,
+            // Not one that is out of sight.
+            Some(Do::Open) if self.beyond => self.beyond = false,
+            Some(Do::Open) => match (self.local(), self.selected()) {
+                (Some((server, pane)), _) => return Then::Open { server, pane },
+                (None, Some((h, p))) => match h.server {
+                    // Its own, and not to be asked just now.
+                    _ if self.own.name.as_deref() == Some(&h.name) => {
+                        self.message = Some("this machine does not answer");
+                    }
+                    Some(server) => {
+                        return Then::Join {
+                            host: h.name.clone(),
+                            server,
+                            pane: p.pane_id,
+                        };
+                    }
+                    None => self.message = Some("no tmux server answers there"),
+                },
+                (None, None) => {}
+            },
+            Some(Do::Seen) => match (self.local(), self.selected()) {
+                _ if self.beyond => {}
+                (_, Some((_, p))) if p.state != Some(AgentState::Done) => {
+                    self.message = Some("only what is done can be marked as seen");
+                }
+                (Some((server, pane)), _) => return Then::Seen { server, pane },
+                (None, Some(_)) => self.message = Some("so far only on this machine"),
+                (None, None) => {}
+            },
+            Some(Do::State) => {
+                self.only = match self.only {
+                    None => Some(0),
+                    Some(i) => Some(i + 1).filter(|i| *i < STATES),
+                };
+                self.at = 0;
+                self.arrange();
+            }
+            Some(Do::Filter) => self.typing = true,
+            Some(Do::Help) => self.help = true,
+            Some(Do::Down) => self.step(1),
+            Some(Do::Up) => self.step(-1),
+            Some(Do::PageDown) => self.step(page),
+            Some(Do::PageUp) => self.step(-page),
+            Some(Do::First) => self.step(isize::MIN),
+            Some(Do::Last) => self.step(isize::MAX),
+            Some(Do::NextGroup) => self.group(true),
+            Some(Do::PrevGroup) => self.group(false),
+        }
+        Then::Stay
+    }
+
+    pub fn say(&mut self, what: &'static str) {
+        self.message = Some(what);
+    }
+
+    /// Something is left out of the list.
+    pub(crate) fn narrowed(&self) -> bool {
+        !self.filter.is_empty() || self.only.is_some()
+    }
+
+    /// The selected pane, where it is one of this machine's: the number of its server, and its own.
+    pub fn local(&self) -> Option<(i64, i64)> {
+        let (h, p) = self.selected()?;
+        let own = self.own.name.as_deref() == Some(&h.name) && h.health == Health::Ok;
+        Some((h.server.filter(|_| own)?.pid, p.pane_id))
+    }
+
+    /// What such a pane shows, as `tmux capture-pane -e` has it; only its last lines count. Empty: it cannot be said.
+    pub fn look(&mut self, server: i64, pane: i64, text: &str) {
+        let mut style = Style::default();
+        let mut lines: Vec<_> = text.lines().map(|l| styled(l, &mut style)).collect();
+        let blank = |l: &Vec<(char, Style)>| l.iter().all(|c| c.0.is_whitespace());
+        while lines.last().is_some_and(blank) {
+            lines.pop();
+        }
+        lines.drain(..lines.len().saturating_sub(PREVIEW));
+        self.preview = Some((server, pane, lines));
+    }
+
+    /// The selected pane and its host.
+    pub(crate) fn selected(&self) -> Option<(&HostPanes, &PaneRow)> {
+        match self.lines.get(self.at)? {
+            Line::Pane { host, pane, .. } => {
+                let h = &self.hosts[*host];
+                Some((h, &h.panes[*pane]))
+            }
+            _ => None,
+        }
+    }
+
+    fn select(&mut self, at: usize) {
+        if self.at != at {
+            self.beyond = false;
+        }
+        self.at = at;
+        self.selected = self.selected().map(|(h, p)| id(h, p));
+    }
+
+    /// So many panes on, as far as there are any; past the last one the list itself moves.
+    fn step(&mut self, n: isize) {
+        let panes = || (0..self.lines.len()).filter(|&i| is_pane(&self.lines[i]));
+        let now = panes().position(|i| i == self.at);
+        let next = now.map(|now| {
+            let last = panes().count() - 1;
+            now.saturating_add_signed(n).min(last)
+        });
+        if next == now {
+            // `render` keeps it within bounds.
+            self.beyond = true;
+            self.top = self.top.saturating_add_signed(n);
+            return;
+        }
+        let to = next.and_then(|n| panes().nth(n)).unwrap_or(self.at);
+        self.select(to);
+    }
+
+    /// To the first pane under the next heading that has any, or the one before.
+    fn group(&mut self, next: bool) {
+        let firsts = || {
+            (1..self.lines.len())
+                .filter(|&i| is_pane(&self.lines[i]) && !is_pane(&self.lines[i - 1]))
+        };
+        let to = if next {
+            firsts().find(|i| *i > self.at)
+        } else {
+            let own = firsts().take_while(|i| *i <= self.at).last();
+            firsts().take_while(|i| Some(*i) != own).last()
+        };
+        if let Some(i) = to {
+            self.select(i);
+        }
+    }
+
+    /// Makes the lines anew, and finds the selected pane among them.
+    fn arrange(&mut self) {
+        let needle = self.filter.to_lowercase();
+        let hosts = &self.hosts;
+        let key = |h: usize, p: usize| {
+            let r = &hosts[h].panes[p];
+            (
+                rank(r.state).unwrap_or(STATES),
+                r.state.is_none(),
+                // Oldest first, where somebody has to come.
+                match r.activity {
+                    _ if !waits(r) => 0,
+                    0 => i64::MAX,
+                    a => a,
+                },
+                h,
+                &r.session,
+                r.window,
+                r.pane_id,
+            )
+        };
+        let mut waiting = Vec::new();
+        let mut others = Vec::new();
+        for (h, host) in hosts.iter().enumerate() {
+            for (p, r) in host.panes.iter().enumerate() {
+                if !self.hay[h][p].contains(&needle)
+                    || (self.only.is_some() && rank(r.state) != self.only)
+                {
+                    continue;
+                }
+                if host.counts() && waits(r) {
+                    waiting.push((h, p));
+                } else {
+                    others.push((h, p));
+                }
+            }
+        }
+        waiting.sort_by_key(|&(h, p)| key(h, p));
+        others.sort_by_key(|&(h, p)| (h, key(h, p)));
+        let mut lines = Vec::with_capacity(waiting.len() + others.len() + hosts.len() + 1);
+        let line = |&(host, pane): &(usize, usize), waiting| Line::Pane {
+            host,
+            pane,
+            waiting,
+        };
+        if !waiting.is_empty() {
+            lines.push(Line::Waiting(waiting.len()));
+            lines.extend(waiting.iter().map(|w| line(w, true)));
+            lines.push(Line::Blank);
+        }
+        let mut others = others.iter().peekable();
+        for h in 0..hosts.len() {
+            if !self.narrowed() || others.peek().is_some_and(|o| o.0 == h) {
+                lines.push(Line::Host(h));
+            }
+            while let Some(o) = others.next_if(|o| o.0 == h) {
+                lines.push(line(o, false));
+            }
+        }
+        let is = |l: &Line| match (l, &self.selected) {
+            (Line::Pane { host, pane, .. }, Some(s)) => {
+                let h = &hosts[*host];
+                h.panes[*pane].pane_id == s.pane && h.server == s.server && h.name == s.host
+            }
+            _ => false,
+        };
+        let found = lines.iter().position(is);
+        // Gone: whatever is there now, or the next, or the one before.
+        let near = || {
+            let at = self.at.min(lines.len());
+            let after = (at..lines.len()).find(|&i| is_pane(&lines[i]));
+            after.or_else(|| (0..at).rev().find(|&i| is_pane(&lines[i])))
+        };
+        let at = found.or_else(near).unwrap_or(0);
+        self.lines = lines;
+        // With nothing to select, as under a filter that nothing matches, it is for later.
+        if is_pane_at(&self.lines, at) {
+            self.select(at);
+        } else {
+            self.at = at;
+        }
+    }
+}
+
+fn is_pane_at(lines: &[Line], at: usize) -> bool {
+    lines.get(at).is_some_and(is_pane)
+}
+
+fn is_pane(l: &Line) -> bool {
+    matches!(l, Line::Pane { .. })
+}
+
+fn id(h: &HostPanes, p: &PaneRow) -> Id {
+    Id {
+        host: h.name.clone(),
+        server: h.server,
+        pane: p.pane_id,
+    }
+}
+
+/// What a state is called, and why it is so where that is known.
+pub(crate) fn says(s: AgentState) -> (&'static str, &'static str) {
+    match s {
+        AgentState::Blocked(b) => (
+            "asks",
+            match b {
+                Block::Unspecified => "",
+                Block::Question => " a question",
+                Block::Permission => " permission",
+                Block::Auth => " to be logged in",
+            },
+        ),
+        AgentState::Error => ("error", ""),
+        AgentState::Done => ("done", ""),
+        AgentState::Working => ("working", ""),
+        AgentState::Idle => ("idle", ""),
+    }
+}
+
+/// For a person.
+pub(crate) fn waits(p: &PaneRow) -> bool {
+    matches!(
+        p.state,
+        Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
+    )
+}
+
+/// What the configuration calls a key.
+fn with_name<T>(k: Key, f: impl FnOnce(&str) -> T) -> T {
+    let name = match k {
+        Key::Char(' ') => "Space",
+        Key::Char(c) => return f(c.encode_utf8(&mut [0; 4])),
+        Key::Ctrl(c) => return f(&format!("C-{c}")),
+        Key::Enter => "Enter",
+        Key::Tab => "Tab",
+        Key::BackTab => "BackTab",
+        Key::Backspace => "Backspace",
+        Key::Esc => "Esc",
+        Key::Up => "Up",
+        Key::Down => "Down",
+        Key::Left => "Left",
+        Key::Right => "Right",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "PageUp",
+        Key::PageDown => "PageDown",
+    };
+    f(name)
+}

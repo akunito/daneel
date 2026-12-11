@@ -1,0 +1,15 @@
+[package]
+name = "daneel-hub-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Minimal surface (forced command of the hub): daneel-sys + daneel-proto validation only. Never daneel-core or daneel-toml; scripts/check-crate-graph enforces it.
+[dependencies]
+daneel-proto = { path = "../daneel-proto" }
+daneel-sys = { path = "../daneel-sys" }
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+//! The terminal: what a screen is made of, and how to get from one to the next. tmux is the only terminal there is.
+
+mod ansi;
+mod frame;
+mod input;
+mod table;
+mod terminal;
+
+pub use ansi::styled;
+pub use frame::{BLANK, BOLD, Cell, DIM, Frame, REVERSE, Style, columns, draw, fits, is_rgb, rgb};
+pub use input::{Got, Input, Key};
+pub use terminal::{Event, Terminal};

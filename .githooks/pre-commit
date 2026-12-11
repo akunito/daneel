@@ -1,0 +1,22 @@
+#!/bin/sh
+# L0 gate. Enable once per clone: git config core.hooksPath .githooks
+# Checks the working tree (fmt, clippy, crate graph) and the staged content (private terms).
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+
+# Run cargo, do not just look for it: a rustup shim without a toolchain is on PATH and fails.
+if ! cargo --version >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+	if [ -n "${DANEEL_HOOK_IN_DEVSHELL:-}" ]; then
+		echo "pre-commit: cargo or jq missing even inside the devShell" >&2
+		exit 1
+	fi
+	DANEEL_HOOK_IN_DEVSHELL=1 exec nix develop --quiet -c "$0" "$@"
+fi
+
+scripts/scan-private-terms --staged
+cargo fmt --all --check
+cargo clippy --offline --locked --workspace --all-targets --all-features --quiet -- -D warnings
+scripts/check-crate-graph
+for f in agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*; do
+	sh -n "$f"
+done

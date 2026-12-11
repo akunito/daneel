@@ -1,0 +1,182 @@
+//! Test-only: private tmux servers and lab roots; owns the workspace-level integration tests in `tests/`.
+
+mod capture;
+mod golden;
+mod hosts;
+
+pub use capture::parse_capture;
+pub use golden::{check_golden, check_goldens, frame_text, golden};
+pub use hosts::{Frozen, Hosts, sshd};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
+
+/// A skip never counts as green: CI sets DANEEL_REQUIRE_TMUX=1 so a missing tmux fails instead.
+pub fn tmux_present() -> bool {
+    let found = Command::new("tmux")
+        .arg("-V")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !found {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX").is_none(),
+            "DANEEL_REQUIRE_TMUX is set but tmux is not on PATH"
+        );
+        eprintln!("skipped: tmux not on PATH");
+    }
+    found
+}
+
+/// A lab root private to one test (cargo runs tests in parallel; the leak check of one must not see another's servers).
+/// Drop stops every server left in it and removes it, also when the test panics.
+pub struct LabRoot(PathBuf);
+
+impl LabRoot {
+    pub fn new(name: &str) -> Self {
+        let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
+        let base = match std::fs::metadata("/tmp") {
+            Ok(m) if m.is_dir() && !m.permissions().readonly() => PathBuf::from("/tmp"),
+            _ => std::env::temp_dir(),
+        };
+        let root = base
+            .join(format!("dt-{uid}"))
+            .join(format!("{name}-{}", std::process::id()));
+        LabRoot(root)
+    }
+
+    /// Runs `script` under `sh` with the lab library sourced and DANEEL_LAB_ROOT set to this root.
+    pub fn sh(&self, script: &str) -> Output {
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!(". \"$DTL_LIB\"\n{script}"))
+            .env("DTL_LIB", LIB)
+            .env("DANEEL_LAB_ROOT", &self.0)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .output()
+            .expect("spawn sh")
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for LabRoot {
+    fn drop(&mut self) {
+        if !self.0.is_dir() {
+            return;
+        }
+        // Only tmux's own sockets (`s.*` from dtl_start, `tmux` of a fake host, `default` of a machine): a directory may hold ssh's too.
+        let out = self.sh(
+            r#"rc=0; for s in $(find "$DANEEL_LAB_ROOT" -type s \( -name 's.*' -o -name tmux -o -name default \)); do dtl_stop "$s" || rc=1; done; exit $rc"#,
+        );
+        if out.status.success() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        } else {
+            // Without its socket a surviving server could not be found again.
+            eprintln!(
+                "lab root {} kept: {}",
+                self.0.display(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
+#[track_caller]
+pub fn assert_ok(out: &Output) {
+    assert!(
+        out.status.success(),
+        "exit {:?}\nstdout:\n{}\nstderr:\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[track_caller]
+pub fn assert_fails_with(out: &Output, needle: &str) {
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains(needle),
+        "expected failure mentioning {needle:?}; exit {:?}\nstderr:\n{err}",
+        out.status.code()
+    );
+}
+
+/// A private tmux server in its own lab root; stopped and removed on drop, also on panic.
+pub struct Server {
+    root: LabRoot,
+    sock: String,
+}
+
+impl Server {
+    pub fn start(name: &str) -> Self {
+        let root = LabRoot::new(name);
+        let out = root.sh("dtl_start");
+        assert_ok(&out);
+        let sock = String::from_utf8(out.stdout).expect("utf-8 socket");
+        Server {
+            sock: sock.trim().to_owned(),
+            root,
+        }
+    }
+
+    /// `LabRoot::sh` in this server's root.
+    pub fn sh(&self, script: &str) -> Output {
+        self.root.sh(script)
+    }
+
+    pub fn sock(&self) -> &str {
+        &self.sock
+    }
+
+    pub fn root(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub fn command(&self) -> Command {
+        let mut c = Command::new("tmux");
+        c.args(["-S", &self.sock])
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color");
+        c
+    }
+
+    pub fn tmux(&self, args: &[&str]) -> Output {
+        self.command().args(args).output().expect("spawn tmux")
+    }
+
+    /// Runs a tmux command that must succeed; returns its stdout without the final newline.
+    #[track_caller]
+    pub fn ok(&self, args: &[&str]) -> String {
+        let out = self.tmux(args);
+        assert_ok(&out);
+        String::from_utf8_lossy(&out.stdout)
+            .trim_end_matches('\n')
+            .to_owned()
+    }
+
+    /// Polls a tmux command until its output satisfies `pred` (frames and hooks are asynchronous); panics with the last output after 5 s.
+    #[track_caller]
+    pub fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) -> String {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let got = self.ok(args);
+            if pred(&got) {
+                return got;
+            }
+            assert!(
+                Instant::now() < end,
+                "tmux {args:?} never matched; last output: {got:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}

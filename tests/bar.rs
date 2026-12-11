@@ -1,0 +1,631 @@
+//! The status line in the local tmux server's bar, as its clients see it: they are attached inside another private server.
+
+#[path = "support/scenes.rs"]
+mod scenes;
+mod support;
+
+use daneel_client::{BAR_COUNTS, BAR_COUNTS_WIDTH, BAR_FORMAT, BAR_HOSTS};
+use daneel_json::Value;
+use daneel_lab::{Hosts, Server, check_golden, frame_text, parse_capture, tmux_present};
+use std::os::unix::fs::MetadataExt;
+use std::time::{Duration, Instant};
+use support::*;
+
+const POLL: &str = r#"{"interval_ms":500}"#;
+
+/// This machine is `host-c`.
+fn own(push: bool) -> impl Fn(&Hosts) -> String {
+    move |h| {
+        format!(
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":{push}}}"#,
+            h.path("host-c/tmux").display()
+        )
+    }
+}
+
+impl Lab {
+    fn bar(test: &str, poll: &str, push: bool) -> Option<Self> {
+        let l = Self::with(test, poll, &["host-c", "outer"], own(push))?;
+        // A pane whose client ends is to stay, for the next one.
+        l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+        l.h.tmux("outer", &["new-window", "-d"]);
+        l.attach();
+        Some(l)
+    }
+
+    /// Two clients. Nothing but a push draws their bars again: no interval.
+    fn attach(&self) {
+        let t = |args: &[&str]| self.h.tmux("host-c", args);
+        t(&["set-option", "-g", "status-interval", "0"]);
+        t(&["set-option", "-g", "status-right-length", "60"]);
+        t(&[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_FORMAT}]"),
+        ]);
+        let attach = format!(
+            "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 tmux -u -S {} attach -t main",
+            self.h.path("host-c/tmux").display()
+        );
+        for w in ["main:0", "main:1"] {
+            self.h
+                .tmux("outer", &["respawn-pane", "-k", "-t", w, &attach]);
+        }
+        for w in 0..2 {
+            self.wait_bar(w, "attached", |b| b.is_some());
+        }
+    }
+
+    /// What is between the brackets.
+    fn bar_of(&self, window: usize) -> Option<String> {
+        let t = format!("main:{window}");
+        let frame = self.h.tmux("outer", &["capture-pane", "-p", "-t", &t]);
+        let l = frame.lines().last()?;
+        Some(l[l.rfind('[')? + 1..l.rfind(']')?].to_owned())
+    }
+
+    #[track_caller]
+    fn wait_bar(&self, window: usize, what: &str, pred: impl Fn(Option<&str>) -> bool) -> Duration {
+        let t = Instant::now();
+        loop {
+            let b = self.bar_of(window);
+            if pred(b.as_deref()) {
+                return t.elapsed();
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(20),
+                "never: {what}; last: {b:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[track_caller]
+    fn both_show(&self, want: &str) {
+        for w in 0..2 {
+            self.wait_bar(w, want, |b| b == Some(want));
+        }
+    }
+
+    fn until(&self) -> u64 {
+        let v = self
+            .h
+            .tmux("host-c", &["show-environment", "-gh", "DANEEL_UNTIL"]);
+        let (_, n) = v.split_once('=').expect("a value");
+        n.parse().expect("a number")
+    }
+}
+
+fn now() -> u64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    t.expect("after 1970").as_secs()
+}
+
+#[test]
+fn the_bar_counts_every_machine() {
+    let Some(l) = Lab::bar("bar1", POLL, true) else {
+        return;
+    };
+    l.both_show("daneel ?");
+    let _s = l.service();
+    l.both_show("");
+    // Each on its own, this machine first.
+    for (host, set, want) in [
+        ("host-c", "ask", "!1"),
+        ("host-a", "busy", "!1 ⧗1"),
+        ("host-b", "done", "!1 ✓1 ⧗1"),
+        ("host-c", "wait", "✓1 ⧗1"),
+    ] {
+        l.set_state(host, set);
+        let took = l.wait_bar(0, want, |b| b == Some(want));
+        assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
+        l.both_show(want);
+    }
+    let (_, v) = l.ls();
+    assert!(
+        source(&v) == Some("service") && ok(&v, "host-c") && state(&v, "host-c") == Some("idle"),
+        "{v}"
+    );
+    assert_eq!(l.calls("host-c"), 0, "this machine was asked over ssh");
+    // One that leaves does not keep the other from being drawn.
+    l.h.tmux("outer", &["kill-window", "-t", "main:1"]);
+    l.set_state("host-a", "ask");
+    l.wait_bar(0, "one client", |b| b == Some("!1 ✓1"));
+}
+
+/// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
+#[test]
+fn the_bar_of_the_pictures() {
+    let Some(l) = Lab::bar("pics", POLL, true) else {
+        return;
+    };
+    let counts = format!("{BAR_COUNTS}│ here");
+    for (option, value) in [
+        ("status", "2"),
+        ("status-format[0]", &counts),
+        ("status-format[1]", BAR_HOSTS),
+    ] {
+        l.h.tmux("host-c", &["set-option", "-g", option, value]);
+    }
+    let client =
+        l.h.tmux("host-c", &["list-clients", "-F", "#{client_name}"]);
+    for c in client.lines() {
+        l.h.tmux("host-c", &["refresh-client", "-S", "-t", c]);
+    }
+    let lines = || {
+        let t = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+        let n = t.lines().count();
+        let mut last = t.lines().skip(n.saturating_sub(2)).map(str::to_owned);
+        (
+            last.next().unwrap_or_default(),
+            last.next().unwrap_or_default(),
+        )
+    };
+    let wait = |what: &str, pred: &dyn Fn(&str, &str) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (a, b) = lines();
+            if pred(&a, &b) {
+                return;
+            }
+            assert!(Instant::now() < end, "never: {what}; last:\n{a}\n{b}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let at = |a: &str| a.split('│').next().map_or(0, |s| s.chars().count());
+    wait("no service", &|a, b| {
+        a.starts_with("\u{e0b6}daneel ?\u{e0b4}     │ here")
+            && b.starts_with("daneel is not running")
+    });
+    let _s = l.service();
+    wait("nothing waits", &|a, b| {
+        a.starts_with("\u{e0b6}!0 ✕0 ✓0 ⧗0\u{e0b4}  │ here")
+            && b.starts_with("hosts  host-a ●   host-b ●   host-c here ")
+    });
+    for (host, set, pill, chip) in [
+        ("host-c", "ask", "!1 ✕0 ✓0 ⧗0", "host-c here  ! 1 asks "),
+        ("host-a", "busy", "!1 ✕0 ✓0 ⧗1", "host-a ●  ⧗1 working "),
+        ("host-b", "error", "!1 ✕1 ✓0 ⧗1", "host-b ●  ✕1 error "),
+        ("host-b", "done", "!1 ✕0 ✓1 ⧗1", "host-b ●  ✓1 unseen "),
+    ] {
+        l.set_state(host, set);
+        wait(pill, &|a, b| {
+            assert_eq!(at(a), BAR_COUNTS_WIDTH, "{a}");
+            a.starts_with(&format!("\u{e0b6}{pill}\u{e0b4}  │ here")) && b.contains(chip)
+        });
+    }
+}
+
+/// The same without a service, and with doctor.
+#[test]
+fn this_machine_needs_no_ssh() {
+    let Some(l) = Lab::with("local", POLL, &["host-c"], own(false)) else {
+        return;
+    };
+    l.set_state("host-c", "ask");
+    let (_, v) = l.ls();
+    assert!(
+        source(&v) == Some("hosts") && state(&v, "host-c") == Some("blocked"),
+        "{v}"
+    );
+    let doctor = || {
+        let o = l.daneel(&["--json", "doctor"]).output().expect("spawn");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    let (rc, out) = doctor();
+    assert_eq!(rc, Some(0), "{out}");
+    assert_eq!(l.calls("host-c"), 0);
+    // Frozen, it holds up neither itself for long nor the others.
+    let frozen = l.h.freeze_tmux("host-c");
+    let (took, v) = l.ls();
+    assert!(
+        took < Duration::from_secs(6) && !ok(&v, "host-c") && ok(&v, "host-a"),
+        "{took:?} {v}"
+    );
+    frozen.resume();
+    l.h.stop_tmux("host-c");
+    let (rc, out) = doctor();
+    assert!(rc == Some(3) && out.contains("tmux_down"), "{rc:?} {out}");
+    let (_, v) = l.ls();
+    assert!(
+        ok(&v, "host-c") && host(&v, "host-c").and_then(|h| h.get("server")) == Some(&Value::Null),
+        "{v}"
+    );
+}
+
+/// What people put in their tmux configuration is what the tests draw.
+#[test]
+fn the_documented_format_is_this_one() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let doc = std::fs::read_to_string(format!("{root}/docs/configuration.md")).expect("read");
+    assert!(doc.contains(&format!("'{BAR_FORMAT}'")));
+    for f in [BAR_COUNTS, BAR_HOSTS] {
+        assert!(doc.contains(f), "{f}");
+    }
+    assert!(doc.contains(&format!("always {BAR_COUNTS_WIDTH} columns")));
+}
+
+#[test]
+fn nothing_is_pushed_unless_told_to() {
+    let Some(l) = Lab::bar("bar2", POLL, false) else {
+        return;
+    };
+    let _s = l.service();
+    l.set_state("host-a", "ask");
+    l.wait_status("the change", |s| s == "!1\n");
+    std::thread::sleep(Duration::from_millis(700));
+    l.both_show("daneel ?");
+    let env = l.h.tmux("host-c", &["show-environment", "-gh"]);
+    assert!(!env.contains("DANEEL_"), "{env}");
+}
+
+/// A line whose service is gone does not stay for good, one whose service runs does not run out.
+#[test]
+fn the_line_is_only_as_good_as_its_service() {
+    let Some(l) = Lab::bar("bar3", POLL, true) else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    let s = l.service();
+    l.both_show("!1");
+    let first = l.until();
+    assert!((now() + 15..=now() + 31).contains(&first));
+    std::thread::sleep(Duration::from_secs(12));
+    assert!(l.until() > first, "not renewed");
+    drop(s);
+    l.h.tmux("host-c", &["set-option", "-g", "status-interval", "1"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    l.both_show("!1");
+    // As if the half minute had passed.
+    let past = (now() - 1).to_string();
+    l.h.tmux("host-c", &["set-environment", "-gh", "DANEEL_UNTIL", &past]);
+    l.both_show("daneel ?");
+}
+
+/// A server that starts again knows nothing: it may say so, but not that nothing waits.
+#[test]
+fn a_new_tmux_server_gets_the_line() {
+    let Some(l) = Lab::bar("bar4", POLL, true) else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    let _s = l.service();
+    l.both_show("!1");
+    l.h.stop_tmux("host-c");
+    l.h.start_tmux("host-c");
+    l.attach();
+    let took = l.wait_bar(0, "the line", |b| {
+        assert_ne!(b, Some(""), "says that nothing waits");
+        b == Some("!1")
+    });
+    assert!(took < Duration::from_secs(13), "{took:?}");
+    l.both_show("!1");
+    l.set_state("host-a", "wait");
+    l.both_show("");
+}
+
+#[test]
+fn a_frozen_tmux_server_holds_up_nothing() {
+    let Some(l) = Lab::bar("bar5", r#"{"interval_ms":500,"timeout_ms":600}"#, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let frozen = l.h.freeze_tmux("host-c");
+    for (set, want) in [("ask", "blocked"), ("busy", "working"), ("done", "done")] {
+        l.set_state("host-a", set);
+        let took = l.wait(want, |v| state(v, "host-a") == Some(want));
+        assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
+    }
+    let logged = |ev: &str| {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+            // The last thing it says about the bar.
+            if log
+                .lines()
+                .rfind(|l| l.contains(r#""ev":"bar."#))
+                .is_some_and(|l| l.contains(ev))
+            {
+                return;
+            }
+            assert!(Instant::now() < end, "no {ev}: {log}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    logged("bar.down");
+    frozen.resume();
+    l.both_show("✓1");
+    // The line may be there first: a push that was killed is still done once the server goes on.
+    logged("bar.up");
+}
+
+/// With no socket in the configuration, the server is found where the environment says, and only there.
+#[test]
+fn the_tmux_server_is_the_one_meant() {
+    let Some(l) = Lab::with("which", POLL, &["host-c"], own(true)) else {
+        return;
+    };
+    let uid = std::fs::metadata("/proc/self").expect("proc").uid();
+    let dir = l.h.runtime().join(format!("tmux-{uid}"));
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&dir)
+        .expect("mkdir");
+    let socket = dir.join("default");
+    let socket = socket.to_str().expect("utf-8");
+    let default = |args: &[&str]| {
+        let o = std::process::Command::new("tmux")
+            .args(["-S", socket, "-f", "/dev/null"])
+            .args(args)
+            .env("SHELL", "/bin/sh")
+            .env_remove("TMUX")
+            .output()
+            .expect("spawn");
+        assert!(o.status.success(), "{o:?}");
+        String::from_utf8(o.stdout).expect("utf-8")
+    };
+    default(&["new-session", "-d", "-s", "decoy", "/bin/sh"]);
+    let has = || default(&["show-environment", "-gh"]).contains("DANEEL_STATUS");
+    let s = l.service();
+    l.wait("the configured one", |v| served(v) && ok(v, "host-c"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!has(), "another server than the configured one was changed");
+    let session = |v: &Value| {
+        let p = host(v, "host-c")?.get("panes")?.as_array()?.first()?;
+        Some(p.get("session")?.as_str()?.to_owned())
+    };
+    assert_eq!(session(&l.ls().1).as_deref(), Some("main"));
+    drop(s);
+
+    let file = l.h.path("c/daneel/config.json");
+    let text = std::fs::read_to_string(&file).expect("read");
+    let key = format!(r#""socket":"{}","#, l.h.path("host-c/tmux").display());
+    assert!(text.contains(&key), "{text}");
+    std::fs::write(&file, text.replace(&key, "")).expect("write");
+    let _s = l.service();
+    l.wait("the one of the environment", |v| {
+        served(v) && session(v).as_deref() == Some("decoy")
+    });
+    let end = Instant::now() + Duration::from_secs(5);
+    while !has() {
+        assert!(Instant::now() < end, "never pushed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(l.h.refused(), None);
+}
+
+/// Which server it is, with no socket in the configuration. Here TMUX_TMPDIR is always set, so that /tmp is never looked at.
+#[test]
+fn the_environment_names_the_tmux_server() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(l) = Lab::with("env", POLL, &[], |_| {
+        r#","self":{"name":"host-c"}"#.to_owned()
+    }) else {
+        return;
+    };
+    let uid = std::fs::metadata("/proc/self").expect("proc").uid();
+    let base = |name: &str| {
+        if name == "r" {
+            l.h.runtime()
+        } else {
+            l.h.path(name)
+        }
+    };
+    let chmod = |name: &str, mode| {
+        let dir = base(name).join(format!("tmux-{uid}"));
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    for name in ["one", "r"] {
+        let dir = base(name).join(format!("tmux-{uid}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        chmod(name, 0o700);
+        let o = std::process::Command::new("tmux")
+            .arg("-S")
+            .arg(dir.join("default"))
+            .args([
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                name,
+                "/bin/sh",
+            ])
+            .env("SHELL", "/bin/sh")
+            .env_remove("TMUX")
+            .output()
+            .expect("spawn");
+        assert!(o.status.success(), "{o:?}");
+    }
+    std::fs::create_dir(l.h.path("empty")).expect("mkdir");
+    let session = |tmpdir: Option<&str>| {
+        let mut c = l.daneel(&["--json", "ls"]);
+        // The agent obeys this one; daneel's own choice goes before it.
+        c.env("DANEEL_TMUX_SOCKET", "/nonexistent");
+        if let Some(d) = tmpdir {
+            c.env("TMUX_TMPDIR", l.h.path(d));
+        }
+        let o = c.output().expect("spawn");
+        let v = daneel_json::parse(String::from_utf8(o.stdout).expect("utf-8").trim_end());
+        let v = v.expect("JSON");
+        let h = host(v.get("data").expect("data"), "host-c")
+            .expect("host-c")
+            .clone();
+        assert!(ok(v.get("data").expect("data"), "host-c"), "{v}");
+        let p = h
+            .get("panes")
+            .and_then(Value::as_array)
+            .and_then(<[Value]>::first);
+        p.and_then(|p| p.get("session"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    assert_eq!(session(Some("one")).as_deref(), Some("one"));
+    assert_eq!(session(None).as_deref(), Some("r"), "XDG_RUNTIME_DIR");
+    assert_eq!(
+        session(Some("empty")),
+        None,
+        "only TMUX_TMPDIR when there is one"
+    );
+    // Anyone could have made it.
+    chmod("one", 0o707);
+    assert_eq!(session(Some("one")), None, "a directory open to others");
+    chmod("one", 0o700);
+    assert_eq!(session(Some("one")).as_deref(), Some("one"));
+    assert_eq!(l.h.refused(), None, "went looking by itself");
+
+    // A service that watches another server than this shell would is not believed.
+    let _s = l.service();
+    l.wait("the service", |v| served(v) && ok(v, "host-c"));
+    let mut c = l.daneel(&["status"]);
+    c.env("TMUX_TMPDIR", l.h.path("one"));
+    assert_eq!(c.output().expect("spawn").stdout, b"daneel ?\n");
+    let mut c = l.daneel(&["--json", "ls"]);
+    c.env("TMUX_TMPDIR", l.h.path("one"));
+    let out = String::from_utf8(c.output().expect("spawn").stdout).expect("utf-8");
+    assert!(out.contains(r#""source":"hosts""#), "{out}");
+}
+
+/// The lab's own guard: a service that goes for a server outside is caught.
+#[test]
+fn the_lab_keeps_other_servers_out_of_reach() {
+    let Some(l) = Lab::with("guard", POLL, &["host-c"], own(true)) else {
+        return;
+    };
+    let file = l.h.path("c/daneel/config.json");
+    let text = std::fs::read_to_string(&file).expect("read");
+    let ours = l.h.path("host-c/tmux");
+    let other = "/nonexistent/tmux";
+    std::fs::write(&file, text.replace(ours.to_str().expect("utf-8"), other)).expect("write");
+    let _s = l.service();
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(r) = l.h.refused() {
+            assert!(r.contains(other), "{r}");
+            break;
+        }
+        assert!(Instant::now() < end, "not caught");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(_s);
+    l.h.refused();
+}
+
+/// The gate for the bar: 95 of 100 changes, remote and local, are drawn within 2.5 s at the real interval, at no more than 35 calls a minute.
+/// `DANEEL_D2_EVENTS=60 cargo test -p daneel-cli --test bar -- --ignored --nocapture`
+#[test]
+#[ignore = "takes minutes"]
+fn gate_bar_latency() {
+    let Some(l) = Lab::bar("gatebar", r#"{"interval_ms":2000}"#, true) else {
+        panic!("the gate needs tmux and sshd");
+    };
+    let events: usize =
+        std::env::var("DANEEL_D2_EVENTS").map_or(20, |n| n.parse().expect("a number"));
+    // A job in the bar, as real ones have; every push runs it again.
+    let left = format!("#(date +%%N >>{0}; echo x)", l.h.path("jobs").display());
+    l.h.tmux("host-c", &["set-option", "-g", "status-left", &left]);
+    let _s = l.service();
+    l.both_show("");
+    let (t, before) = (Instant::now(), l.calls("host-a"));
+    let mut times = Vec::with_capacity(events);
+    let mut x = 0x9E37_79B9_u64;
+    for i in 0..events {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        std::thread::sleep(Duration::from_millis((x >> 40) % 2000));
+        let host = ["host-a", "host-c"][i % 2];
+        let (set, want) = [("ask", "!1"), ("busy", "⧗1"), ("done", "✓1")][i % 3];
+        let start = Instant::now();
+        l.set_state(host, set);
+        for w in 0..2 {
+            l.wait_bar(w, want, |b| b == Some(want));
+        }
+        times.push(start.elapsed());
+        l.set_state(host, "wait");
+        l.both_show("");
+    }
+    let minutes = t.elapsed().as_secs_f64() / 60.0;
+    let rate = (l.calls("host-a") - before) as f64 / minutes;
+    times.sort();
+    let p95 = times[(events * 95).div_ceil(100) - 1];
+    eprintln!(
+        "bar: {events} events, median {:?}, p95 {p95:?}, max {:?}, {rate:.1} calls/min",
+        times[events / 2],
+        times[events - 1]
+    );
+    assert!(p95 <= Duration::from_millis(2500) && rate <= 35.0);
+    assert!(events >= 20, "too few to mean anything");
+}
+
+/// What there is room for in a narrow bar, one line for each thing it can say. tmux draws it on its own here, without a service.
+#[test]
+fn the_bar_looks_as_it_should() {
+    if !tmux_present() {
+        return;
+    }
+    let (s, out) = (Server::start("barin"), Server::start("barout"));
+    for (k, v) in [
+        ("status-style", "default"),
+        // 3.8 underlines it unless told otherwise.
+        ("window-status-current-style", "default"),
+        ("status-interval", "0"),
+        ("status-right-length", "100"),
+        ("status-right", BAR_FORMAT),
+        ("status-left", "[#S] "),
+    ] {
+        s.ok(&["set-option", "-g", k, v]);
+    }
+    s.ok(&["set-option", "-g", "window-status-format", "#I:#W"]);
+    s.ok(&["set-option", "-g", "window-status-current-format", "#I:#W*"]);
+    s.ok(&["rename-window", "-t", "lab:0", "editor"]);
+    s.ok(&["new-window", "-d", "-t", "lab:1", "-n", "agent"]);
+    out.ok(&["set-option", "-g", "status", "off"]);
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "45", "-y", "4"]);
+    let attach = format!(
+        "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 tmux -u -S {} attach",
+        s.sock()
+    );
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    for (name, w) in scenes::BARS.iter().zip([45, 64, 120]) {
+        out.ok(&[
+            "resize-window",
+            "-t",
+            "lab:0",
+            "-x",
+            &w.to_string(),
+            "-y",
+            "4",
+        ]);
+        let width = w.to_string();
+        s.wait(&["list-clients", "-F", "#{client_width}"], |c| c == width);
+        let client = s.ok(&["list-clients", "-F", "#{client_name}"]);
+        let mut rows = Vec::new();
+        for (i, (line, until)) in [
+            ("", "9999999999"),
+            ("!2 ✗1 ✓1 ⧗2", "9999999999"),
+            (
+                "!12 ✓3 ⧗24 host-b ◐5m host-c ⚠ host-d … host-e ?3",
+                "9999999999",
+            ),
+            ("!2 ✗1 ✓1 ⧗2", "0"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s.ok(&["set-environment", "-gh", "DANEEL_STATUS", line]);
+            s.ok(&["set-environment", "-gh", "DANEEL_UNTIL", until]);
+            // Something that says this one has been drawn.
+            let nth = format!("[{i}] ");
+            s.ok(&["set-option", "-g", "status-left", &nth]);
+            s.ok(&["refresh-client", "-S", "-t", &client]);
+            out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+                t.lines()
+                    .nth(3)
+                    .is_some_and(|l| l.starts_with(nth.trim_end()))
+            });
+            let frame = out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+            rows.extend(parse_capture(&frame, w, 4).pop());
+        }
+        check_golden(name, &frame_text(rows.iter().map(Vec::as_slice)));
+    }
+}

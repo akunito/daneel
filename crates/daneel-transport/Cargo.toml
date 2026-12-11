@@ -1,0 +1,15 @@
+[package]
+name = "daneel-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+daneel-core = { path = "../daneel-core" }
+daneel-proto = { path = "../daneel-proto" }
+daneel-sys = { path = "../daneel-sys" }
+
+[lints]
+workspace = true

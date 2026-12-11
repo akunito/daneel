@@ -1,0 +1,7 @@
+result
+result-*
+target/
+.direnv/
+*.log
+# Owner's local list of private terms for the publishable gate (see .private-terms.example).
+.private-terms

@@ -1,0 +1,361 @@
+<h1 align="center">Daneel</h1>
+
+<p align="center">
+  See and join the tmux sessions of all your machines from any one of them. Built on tmux and plain SSH inside your own network.<br>
+  Agent states of every machine in your own tmux bar, remote sessions as tabs, new sessions on a chosen machine, sessions moved between machines, optional local-first plugins.<br>
+  <sub>Named after R. Daneel Olivaw, the robot in Isaac Asimov's novels who quietly guides humanity for twenty thousand years: agents at work across your machines, and a supervisor that only advises.</sub>
+</p>
+
+<p align="center">
+  <img alt="Status: in development, no release yet" src="https://img.shields.io/badge/status-in%20development-c7ae95?style=for-the-badge&labelColor=1c2023">
+  <img alt="Linux, tmux 3.7 or newer" src="https://img.shields.io/badge/Linux-tmux%20%E2%89%A5%203.7-95aec7?style=for-the-badge&labelColor=1c2023">
+  <img alt="Transport: OpenSSH, no relay, no cloud" src="https://img.shields.io/badge/transport-OpenSSH%20only-95c7ae?style=for-the-badge&labelColor=1c2023">
+  <img alt="Rust, standard library only" src="https://img.shields.io/badge/Rust-std%20only-c79595?style=for-the-badge&labelColor=1c2023">
+  <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-ae95c7?style=for-the-badge&labelColor=1c2023"></a>
+</p>
+
+<p align="center"><b>English</b> · <a href="README.es.md">🇪🇸 Versión en español</a></p>
+
+> **Builds on [tmux](https://github.com/tmux/tmux), [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) and [tmux-continuum](https://github.com/tmux-plugins/tmux-continuum), and borrows ideas from [Herdr](https://github.com/herdrdev/herdr).** tmux is the engine and stays the engine: this project does not replace it, it adds a layer that lets one machine see and open the sessions of the others. resurrect and continuum keep sessions across restarts. Several ideas of the panel come from Herdr (Apache-2.0) — the list is under [Features](#features); no Herdr code is used. If you want an all-in-one runtime for coding agents today, Herdr is the more complete project: star and support it.
+
+<p align="center">
+  <img src="docs/img/main.png" width="880" alt="A tmux window on the machine desk: Claude Code on the left, a dev server log on the right, and the Daneel bar at the bottom with agent counts, local pills, remote pills with host chips and a row of host states">
+</p>
+
+> **Status: in development, no release yet.** The read-only part works and passes its tests in the lab: the state of every machine's agents in a command, in the tmux bar and in a panel. It has only just reached its first real desktop, and nothing opens, starts or moves a session on another machine. [What works today](#status-and-roadmap) is the exact list; everything else in this README is planned.
+>
+> Every picture is a design mockup or a diagram with made-up data: the machines (desk, laptop, server, tablet), projects, sessions, ids and numbers are invented. Numbers marked *measured* come from tests, or from throwaway prototypes run while designing; everything else is a goal or an estimate.
+
+## What this is
+
+Daneel is a tool for people who work in tmux on more than one machine, typically with coding agents such as Claude Code, OpenCode or Codex running in several tabs. From any of your machines you see in your own tmux bar which agents ask for something, failed, finished or are working on every machine; you open a session of another machine as a tab; you start a new session on the machine you choose; and you move a Claude Code session from one machine to another, for example to free memory on a desktop or to keep working on a laptop after the desktop is shut down.
+
+It started as one person's daily problem: agents running on a desktop and a laptop at home, answered from whichever machine was at hand, with SSH and `tmux attach` as the only tools. The design keeps exactly those tools and adds a thin layer on top. It is written in **Rust using only the standard library**, with everything heavy or security-sensitive left to the programs that already do it well (`ssh`, `curl`, `tmux`, model servers), and it is designed **verification-first**: every step has a test layer that can catch its defects before it ships. Much of the code is written by an AI coding agent (Claude) under the owner's direction and reviewed by other AI models and by the owner; [Design](docs/design.md) says exactly how.
+
+Safety model in one paragraph: everything travels over the OpenSSH you already run. Daneel opens no port, runs no relay, uses no cloud service and needs no account. Its connections never forward your SSH agent. The background service that watches your machines logs in with its own key, limited to read-only commands. Daneel reads the state of your tmux servers and runs tmux commands on them; it does not touch your tmux configuration files or your project files. Anyone who can open a session through it can type into a shell on that machine, exactly as with `ssh` — the boundary is who holds a key. Plugins are all optional, off by default, meant to run sandboxed, and keep data on your own machines unless you raise that limit per task.
+
+Licence: **GPL-3.0** (`LICENSE`). You may fork, modify and redistribute it; forks and modified versions must stay under the GPL-3.0, keep the copyright notices that credit the original author and publish their source.
+
+## Download
+
+No release yet. The first one will be phase **R1a**, the read-only part (see [Status and roadmap](#status-and-roadmap)), packaged as a Nix flake with a Home Manager module, every option off by default. Until then you can [build it from source](#building-from-source).
+
+## Features
+
+This is the whole design; [what works today](#status-and-roadmap) is a small part of it. The screenshots are design mockups with made-up data.
+
+Inspired by Herdr:
+
+- **Machine catalogue with live states** — each machine shows as online, reconnecting, asleep, off or with failed authentication, and each session with its agent state. When a machine goes away, its last known tree stays visible, dimmed, with the age of the last snapshot; stale data is never shown as live.
+- **Narrow layout** — at 64 columns or less the bar turns into two status rows with a switcher, so the same tool works in a phone's SSH client.
+- **Reconnect backoff** — from 0.5 s up to 120 s between attempts, reset after 60 s of stable connection, and a retry 2 s after the machine wakes.
+- **"Seen" state** — a finished agent stays marked as new until you look at it. In Daneel "seen" is kept per tmux server, not per client: once any client shows that window, or you press <kbd>x</kbd>, it is seen everywhere.
+- **Notification delay with recheck** — before a notification goes out the state is checked again, so an agent that asks and is answered within seconds does not ping you.
+- **Protocol compatibility by announced capabilities**, not by exact version numbers, and a fresh snapshot whenever events were lost.
+
+New in this project:
+
+- **Your existing tmux sessions** — no new multiplexer and no new session format: the sessions you already have, restored by resurrect and continuum, are the ones you see and open.
+- **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, asleep or off. A pill shows the most urgent state of its panes: asks > error > done (unseen) > working > idle.
+- **Remote tabs in your own bar** — a session of another machine opens as a tab of your tmux, with a host chip on its pill and the remote agent's state on it. The tab is a client that does not resize your windows while your desktop's own terminal is attached.
+- **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.7 and 3.8 the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
+- **An attention queue across machines** — <kbd>prefix</kbd> <kbd>a</kbd> jumps to the next agent that needs you, on any machine; answering one offers the next.
+- **New session on a chosen machine** — pick the machine and the project folder; the session opens there and shows up in every bar.
+- **Move a session between machines** — the Claude Code session closes on one machine and resumes on the other with the same session id, with a handoff card: last prompt, last reply, branch, and what stays behind.
+- **Never two writers** — if a session is already open on another machine you can view it from there, take it over (it closes there first), or open a copy under a name you choose. The same transcript is never written from two machines.
+- **Continue after a shutdown** — sessions a machine released when it shut down can be continued on another one with the same id; a sleeping machine can be woken from the panel where Wake-on-LAN works.
+- **Export** — a session's history as plain text, coloured text, HTML, a Markdown transcript, an asciicast replay or a JSON bundle, with secret redaction on by default.
+- **Link preview (plugin)** — <kbd>Alt</kbd>+click a URL in any pane for a quick preview without JavaScript, or right-click it for *Open in my main browser*, *Copy URL* and *Send to phone*. A `localhost` address of another machine opens through a tunnel over the existing SSH connection, closed with the preview.
+- **Formatted viewer (plugin)** — files open formatted for their type (Markdown, code, JSON, TOML, YAML, CSV, diffs, HTML, SVG, PDF, agent transcripts) and <kbd>r</kbd> flips to the raw file, remembered per type. External tools render (bat, glow, delta, jq, chafa), with plain text when none is installed; <kbd>e</kbd> edits in your `$EDITOR` on the machine that has the file, <kbd>p</kbd> adds a live Markdown preview.
+
+### Every day
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/panel.png" alt="The panel: what needs you first, then every host with its sessions, and a preview of the selected agent"><br><sub><b>Panel</b> — <kbd>prefix</kbd> <kbd>g</kbd>: what needs you first, then every host, with a live preview</sub></td>
+    <td width="50%"><img src="docs/img/menu.png" alt="Right-click menu on a remote pill with open, view only, move to, fork here, export and close view"><br><sub><b>Right-click on a pill</b> — the session menu; <kbd>prefix</kbd> <kbd>u</kbd> opens it from the keyboard</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/palette.png" alt="Command palette searching for mo, and the which-key list of Daneel keys"><br><sub><b>Which-key and palette</b> — every Daneel key on <kbd>prefix</kbd> <kbd>y</kbd>, every action on <kbd>prefix</kbd> <kbd>v</kbd></sub></td>
+    <td width="50%"><img src="docs/img/export.png" alt="Export dialog with six formats, redaction on and a preview with a redacted key"><br><sub><b>Export</b> — six formats, redaction on by default, never overwrites</sub></td>
+  </tr>
+</table>
+
+### Across machines
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/move.png" alt="A move in progress at step 5 of 9 with a handoff card, and a move refused because the agent is busy"><br><sub><b>Move</b> — nine visible steps, refused while the agent is busy or the input box is not empty</sub></td>
+    <td width="50%"><img src="docs/img/continue.png" alt="The panel on laptop while desk sleeps: wake desk, sessions that can continue here, a held lease and a handoff card"><br><sub><b>Continue here</b> — the desktop sleeps; the sessions it released continue on the laptop</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/fork.png" alt="Dialog for a session already open on laptop: view from here, take it over, or open a named copy"><br><sub><b>Already open elsewhere</b> — view it, take it over, or open a named copy</sub></td>
+    <td width="50%"></td>
+  </tr>
+</table>
+
+### Plugins (optional)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/preview.png" alt="Path preview opened with Alt+click on a file in a remote tab, with file actions, and a floating image viewer"><br><sub><b>Path preview</b> — <kbd>Alt</kbd>+click a path in any pane, even on another machine</sub></td>
+    <td width="50%"><img src="docs/img/translate.png" alt="A translation bubble over a Polish selection, and a compose window improving a draft with a word diff"><br><sub><b>Translation and compose</b> — a local model first; the cloud only if you allow it for that task</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/links.png" alt="Alt+click on a docs link opens a text preview without JavaScript; right-click on a localhost link offers preview, open in my main browser, copy URL, send to phone and open via tunnel"><br><sub><b>Link preview</b> — a text preview, your main browser, or a tunnel for a remote <code>localhost</code></sub></td>
+    <td width="50%"><img src="docs/img/viewer.png" alt="The viewer showing a Markdown file formatted on the left and raw with line numbers on the right, with keys for raw, line numbers, wrap, search, edit, live preview and copy"><br><sub><b>Formatted viewer</b> — <kbd>r</kbd> flips formatted and raw, per file type</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/voice.png" alt="Voice overlay with three spoken commands in Spanish, English and Polish and a keyboard confirmation for a move"><br><sub><b>Voice</b> — speech to text on your machine; dangerous actions need a key</sub></td>
+    <td width="50%"><img src="docs/img/plugins.png" alt="Plugin settings with eight modules and their risk, and a routing matrix of tasks against providers"><br><sub><b>Plugins and routing</b> — every module off until you turn it on; a data ceiling per task</sub></td>
+  </tr>
+</table>
+
+### Phone
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/img/phone-inbox.png" width="260" alt="Phone inbox with the items that need you first and an extra-keys bar"><br><sub><b>Inbox</b> — the most urgent first, any machine</sub></td>
+    <td width="33%"><img src="docs/img/phone-session.png" width="260" alt="Phone attached to a session asking for permission, with quick-reply buttons"><br><sub><b>Session</b> — quick replies, sent only if the screen still matches</sub></td>
+    <td width="33%"><img src="docs/img/phone-hosts.png" width="260" alt="Phone host list with desk waking, laptop online, server reconnecting and tablet off"><br><sub><b>Hosts</b> — wake a sleeping machine from the phone</sub></td>
+  </tr>
+</table>
+
+## Requirements
+
+- Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later).
+- **tmux 3.7 or newer** on every machine; the same version everywhere is recommended.
+- **OpenSSH**: the client everywhere, `sshd` on the machines that host sessions, key authentication, host keys declared rather than accepted on first use.
+- A private network in which the machines reach each other's `sshd`: Tailscale, Headscale, WireGuard, any VPN, or a LAN. Daneel does not provide one.
+- Optional: Claude Code or OpenCode for the agent states on tmux 3.7 and 3.8, through hooks that Daneel plans to ship in `integrations/` (your own work too if they write the same pane options); any agent that emits OSC 7501 (Codex, for example) in tmux's development version, expected in 3.9. Moving and continuing sessions work for Claude Code only, and need the project at the same path and commit on both machines plus a lease-based sync of the session files.
+- Optional, for plugins: bubblewrap, and local model servers (whisper.cpp, llama.cpp or similar).
+
+## The interface
+
+<p align="center">
+  <img src="docs/img/legend.png" width="880" alt="Legend: agent states and glyphs, host states, pill anatomy, colour palette, prefix keys, panel keys, mouse actions and phone keys">
+</p>
+
+Shapes carry the state and colour only reinforces it. The same vocabulary appears on pills, host chips, the panel, the inbox, the phone and the plugins:
+
+- **asks** — blocked on a permission, a question or authentication; authentication outranks the others.
+- **error** — the agent stopped on a failure.
+- **done, unseen** — finished and not looked at yet (bold label). It becomes **seen** when any client shows the window, or with <kbd>x</kbd>; "seen" is stored once per tmux server, so all clients agree.
+- **working** — a turn is running. Static glyph, no spinner by default.
+- **idle** — nothing to say; a done-and-seen agent counts as idle.
+
+### Using it
+
+Left click and drag on pills stay as tmux has them (select and reorder). Daneel adds only right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
+
+| | |
+|---|---|
+| <kbd>prefix</kbd> <kbd>g</kbd> | panel (you add the key yourself) |
+| <kbd>prefix</kbd> <kbd>a</kbd> | next agent that needs you, on any machine |
+| <kbd>prefix</kbd> <kbd>b</kbd> | back to the previous place |
+| <kbd>prefix</kbd> <kbd>u</kbd> | actions of this tab (the right-click menu) |
+| <kbd>prefix</kbd> <kbd>v</kbd> | command palette |
+| <kbd>prefix</kbd> <kbd>y</kbd> | which-key: every Daneel key |
+| Right-click a pill | session menu: open, view only, move to, fork here, rename, mark seen, export, close view (<kbd>c</kbd>) |
+| Click the counts | open the panel |
+| <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin) |
+| In the panel: <kbd>Enter</kbd> / <kbd>v</kbd> | open / open view only (read-only, `attach -r`) |
+| In the panel: <kbd>n</kbd> / <kbd>m</kbd> / <kbd>c</kbd> | new session on… / move to… / continue here |
+| In the panel: <kbd>w</kbd> / <kbd>x</kbd> / <kbd>e</kbd> | wake host / mark seen / export… |
+| In the panel: <kbd>/</kbd> / <kbd>:</kbd> / <kbd>u</kbd> / <kbd>?</kbd> | filter / command / undo the last non-destructive action / help |
+| On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
+
+Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is planned in English, Spanish and Polish; `--json` output is never translated.
+
+## Workflows
+
+Of these workflows only the polling of the first works today; the rest is **planned**. The diagrams are animated SVGs that loop every 8 to 10.5 seconds; with reduced motion turned on in your system they show one still frame. Machines, projects, session ids and numbers in them are made up.
+
+### How it fits together
+
+<p align="center"><img src="docs/diagrams/architecture.svg" width="880" alt="laptop runs tmux, daneel-agent and the Daneel client; desk and server run tmux and daneel-agent; one SSH connection per machine; every 2 s state changes reach the pills in laptop's bar"></p>
+
+Every machine that hosts sessions runs tmux and `daneel-agent`, a small command that reports its panes and opens views. The machine you sit at also runs the Daneel client service, which keeps one warm SSH connection per online machine and, in the first release, **polls** each of them every 2 seconds, in parallel and with its own timeout per machine, so a frozen machine never delays the others. *Measured* on the design machines: 16–75 ms per call over a warm connection. A push channel comes later, only if measurements show polling is not good enough. No relay, no cloud, no new listening port, and Daneel's connections run with `ForwardAgent=no`.
+
+### Join a session on another machine
+
+<p align="center"><img src="docs/diagrams/join-session.svg" width="880" alt="From laptop, a session of desk opens as a tab with a desk chip; desk's window keeps its width while laptop sees a crop; closing the view leaves the session on desk"></p>
+
+Pick a session of another machine and it opens as a tab of your tmux, with that machine's chip on the pill. The tab is a view into the session on the other machine: you can type in it, the session keeps running there, and that machine's own screen keeps showing whichever window it had. Views attach with `ignore-size`, so they are clients that do not resize your windows while the other machine's own terminal is attached; if your terminal is smaller you see a crop. *Close view* (<kbd>c</kbd> in the pill menu) closes only the view; the session stays where it was.
+
+### Type on one machine, run on another
+
+<p align="center"><img src="docs/diagrams/develop-remote.svg" width="880" alt="You type on laptop while the agent and build run on desk and use its CPU and RAM; then the reverse"></p>
+
+A remote tab is a full interactive tab: you type on the laptop, the agent, the build and the tests run on the desktop and use its CPU and memory, and only keystrokes and screen updates cross the network. Or the other way round, to leave the desktop's memory free.
+
+### Move a session to another machine
+
+<p align="center"><img src="docs/diagrams/move-session.svg" width="880" alt="Three checks pass, desk runs /exit, the sync releases the lease, and laptop resumes the session with the same id in a new tab"></p>
+
+For Claude Code sessions. Before anything moves, Daneel checks that the agent is idle, that the input box is empty, that the project has no uncommitted or unpushed work, and that the target has the project at the same path and commit. Then the session exits on the source, a lease-based sync of the session files uploads it and releases its lease, and the target resumes it with the same session id (`claude -r <id>`) in a new tab, after printing a handoff card. Uncommitted work, local branches, per-machine MCP servers and a turn in progress do not travel. If the lease cannot be released in time, the target opens a copy under a visible name instead of writing twice: nothing is lost.
+
+### Shut a machine down and continue on another
+
+<p align="center"><img src="docs/diagrams/shutdown-continue.svg" width="880" alt="desk shuts down and uploads its three sessions; they reopen as tabs on laptop while laptop's own sessions keep running"></p>
+
+When a machine shuts down, its Claude Code sessions close and the sync uploads them and releases their leases. Your other machines show it as asleep or off, with the time of its last snapshot, and offer *continue here* for each released session; the ones you pick reopen as new tabs with the same session ids. A session whose lease is still held (it was working at shutdown) is not taken: you wake the machine or open a named copy.
+
+### The same session on two machines
+
+<p align="center"><img src="docs/diagrams/already-open.svg" width="880" alt="A session open on desk is opened from laptop: view it from here, bring it here, or open a renamed copy with its own id"></p>
+
+Daneel never lets two machines write the same session. When you open one that is already open elsewhere you choose: **view it from here** (a remote tab, nothing is copied), **take it over** (only when its agent is idle: it closes there first and resumes here with the same id), or **open a copy** under a name you pick, which gets its own id while the original is not touched.
+
+### Continue from the phone
+
+<p align="center"><img src="docs/diagrams/phone.svg" width="880" alt="Planned: an agent on desk asks a question, a self-hosted push notification reaches the phone, a fingerprint unlocks the SSH key and the answer is tapped"></p>
+
+When an agent asks for something, a push notification arrives through a notification service you host yourself ([ntfy](https://ntfy.sh) is the candidate), also with the app closed. The SSH key lives in the phone's secure hardware and needs your fingerprint. The session opens in the narrow layout, as a client that does not resize your windows. **Caveat:** that holds only while a desktop client is attached to that tmux server; with no desktop attached, the phone's smaller size shrinks the windows, and the desktop restores them when it attaches again.
+
+### Machines that sleep, go offline and come back
+
+<p align="center"><img src="docs/diagrams/offline-wake.svg" width="880" alt="desk sleeps: its tabs on laptop are dimmed; the client retries with backoff until desk is online again"></p>
+
+A machine that sleeps or drops off the network does not vanish: its last known tabs stay in your bar and in the panel, dimmed, with the age of the last snapshot. Once your VPN reports it online again, the client reconnects with backoff: 0.5 s at first, growing to at most 120 s, reset after 60 s of stable connection, and retried 2 s after the machine wakes. A sleeping machine can be woken from the panel with <kbd>w</kbd> where Wake-on-LAN works for it.
+
+## Plugins
+
+Everything in this section is optional, **off by default**, and arrives after the core. The rule: the core keeps everything that grants access, moves data between machines or types into a pane; plugins only **see** what the core hands them inside a permission, and **propose**; the core **does**. Plugins are designed to run out of process (JSON-RPC over stdin/stdout) inside a sandbox: bubblewrap with no network, no home directory and no access to tmux or SSH sockets, plus Landlock, plus memory and CPU limits.
+
+Every task that may call a model goes through one routing table: *this machine* first, then *a GPU on your own LAN*, then a *cloud API* only if you raise that task's data ceiling, with a warning. The global ceiling starts at `local`. Secrets are redacted before any call (best effort, so the defaults stay local), and an egress log records what left, where to and how many bytes, never the text.
+
+| Plugin | What it sees | Risk in plain words | Where its data may go |
+|---|---|---|---|
+| Translation bubble | only what you select | a secret you select could leave this machine if you allow the cloud for this task | local · LAN · cloud if you allow it |
+| Path preview and file actions | files you Alt+click, on any of your machines | it reads files; images and PDFs are parsed in a sandbox here; keys and credentials are never shown; pasting refuses places that run code later (`.git/`, `.claude/`, shell start-up files, `~/.ssh/`) | no model |
+| Link preview | links you Alt+click or right-click | opening an unknown URL is visiting a hostile site: the preview is a text browser without JavaScript or a sandboxed WebKit window with a throwaway profile; nothing opens by itself; a remote `localhost` opens through a tunnel that closes with the preview; URLs with credentials are masked in logs | no model |
+| Formatted viewer | the files you open in it | renderers parse files that may be hostile, so they run in the preview sandbox (no network, read-only, size and time limits); formatted Markdown never loads remote images or links by itself | no model |
+| Compose and review | what you write in the compose window | you might paste a secret; it checks for secrets before anything is sent | local · LAN; cloud with a warning |
+| Text actions, send to a session, clipboard across machines | your selection and its destination | typing commands into shells; escape sequences are stripped and a shell target with a newline needs confirmation | no model |
+| Agent output mirror (translated) | everything agents print | code, paths and secrets that tools print | **local only** |
+| Autocomplete | every key you type and your history | passwords typed in the wrong place; lines starting with a space are skipped | **local only** |
+| Voice | the room while the talk key is held | misheard commands; dangerous actions (move, close, anything typed into a remote shell) need a key, because a TV can say "yes" | **local only** |
+| Wake word | the microphone, always | an always-open microphone; audio is never saved | **local only** |
+| Supervisor | from states and timings up to transcripts | it can be manipulated by text agents read; it suggests, never types; its notes say they may be wrong | `full` level **local only** |
+
+Tasks that only ever use a local model (or a GPU on your LAN): the translated mirror of agent output, autocomplete, speech to text, voice intent, the wake word, the supervisor at its higher levels, commit messages from diffs and "explain this file".
+
+## The AI-first CLI
+
+<p align="center">
+  <img src="docs/img/cli.png" width="880" alt="daneel ls --json, daneel doctor with one item that needs a person and exit code 3, daneel capabilities, and a move dry run refused with agent_busy">
+</p>
+
+The command line is the product; the panel, menus, voice and plugins all call the same registry of actions by id (`daneel act <id>`). It is designed to be driven by people and by AI agents alike (today: `--json`, the exit codes and `doctor`; not yet `act`, `capabilities` or `--skill`):
+
+- **Every read has `--json`** and no side effects, wrapped in `{"v":1,"ok":…}`.
+- **Every change has `--dry-run --json`**, so an agent can see what would happen before it happens.
+- **Exit codes**: 0 ok, 1 error, 2 usage, **3 a person must act**, 4 partial. Error codes are stable and only ever added.
+- **Nothing that grants access is automated**: accepting a host key, editing `authorized_keys`, VPN access rules, sudo or PAM, opening ports. `daneel doctor` prints the fix for a human and exits 3.
+- **`daneel capabilities --json`** says which features are on or off and why, for example `feature_disabled` with the command that enables it.
+- **`daneel --skill`** prints an embedded skill file that teaches an agent how to use the CLI. There is no MCP server: the CLI is the control channel.
+
+Honest limit: an AI agent in your terminal runs as your Unix user, so the "person only" list is friction and guidance, not a security boundary.
+
+## How it is built
+
+- **Rust, standard library only** — no third-party crates in the published binary, `unsafe` in one small crate only, and everything heavy or security-sensitive (`ssh`, `curl`, `tmux`, `git`, bubblewrap, model servers) run as external programs, so SSH, TLS and cryptography stay in programs your distribution patches. *Measured* in a container benchmark: 294 KB, +0.12 ms start-up and 1.9 MB at rest, against 549 KB, +0.48 ms and 71 crates with a popular TUI crate stack.
+- **tmux upstream first, no fork** — anything that must change inside tmux is proposed upstream as a small patch, kept in `tmux-patches/` under tmux's ISC licence. Patches are written with an AI agent, reviewed by two AI models (one Claude, one DeepSeek) and sent only after the owner reviews them.
+- **Verification-first** — tests in layers from static checks to real tmux on private sockets, several fake hosts on one machine, NixOS VMs and real machines; tests never touch a live tmux server.
+
+Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
+
+## Status and roadmap
+
+**What works today**, in the lab: real tmux 3.7 and 3.8 servers, several fake hosts on one machine and a NixOS virtual machine.
+
+- **`daneel ls`** lists the tmux panes of every machine with the state of their agents, for people, for programs (`--json`) or for `fzf`. **`daneel doctor`** checks the configuration and every machine and says what a person has to fix.
+- **The service** (`daneel client run`) asks every machine over SSH every 2 seconds; a frozen one does not delay the others. Its key can be limited on each host to reading the list of panes.
+- **The bar**: the service pushes one line into your tmux (how many agents wait, failed, finished or work, and which machines do not answer). *Measured* over loopback: a change shows in 0.9 s (median) and in 1.8 s (95th percentile of 60 events). Asking a machine with 21 panes takes 0.44 % of one of its cores, not counting `sshd`.
+- **The panel** (`daneel panel`): every machine's panes in the terminal, those that wait for somebody first, with a filter, your own keys and the last lines of the selected one. <kbd>Enter</kbd> goes to a pane of the machine you are at, or opens one of another machine in a tab (so far only in the lab); <kbd>x</kbd> marks one of this machine as seen. How close it is to the pictures: [docs/design-fidelity.md](docs/design-fidelity.md).
+- **Configuration** in TOML or JSON, changed by hand, with `daneel config` or by the Home Manager module. How to set it up: [docs/configuration.md](docs/configuration.md).
+
+**What does not work yet**: it has only just reached its first real desktop, and nobody has used it for a day. Nothing opens a session on another machine, or starts, moves or exports one; there are no menus, remote tabs, file previews, notifications, plugins or phone support. Agent states need hooks of your own for now ([which pane options they write](docs/configuration.md#on-each-host)).
+
+The phases:
+
+- **R1a — see, read-only**: built, as above; what is left is to put it on real desktops.
+- **R1b — join**: under way. Opening a pane of another machine in a tab, and closing it, is built and passes its tests; pills with the remote state are next.
+- **Later**: the full panel, move and continue, sleep-aware hosts, the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
+
+Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).
+
+## Security and privacy
+
+- **No SSH agent forwarding.** Daneel's connections run with `ForwardAgent=no`: a session opened from another machine never gets your local keys.
+- **A read-only key for the background service.** The service that polls your machines logs in with its own key, restricted on each host to read-only commands; views and changes use your own connection, from your own pane.
+- **Nothing new listens on the network.** All traffic goes through the `sshd` you already run. No relay, no cloud, no account, no telemetry.
+- **What can leave your machines, and only if you turn it on**: plugin calls to the providers you configure (cloud only per task, logged without content); push notifications, which send the host name, the session name and a short message to the ntfy server you configure (host your own if those names are private); key presets fetched with `daneel keys import <url>` from a URL you give; and wake requests sent through a relay you configure on another machine of that LAN.
+- **Untrusted input stays data.** Window names, titles, pane options and agent status messages can hold any text a program puts there; every field is validated and never used to build tmux command strings.
+- **Plugins sandboxed by design.** Without a sandbox, a plugin running as your user could open the tmux socket and type on every machine; the plugin phase is done only when a sandboxed plugin cannot reach the tmux socket, `~/.ssh` or the network.
+- What it does not protect: an unlocked client with an open session is as good as a shell on that machine. Read-only views (`attach -r`) protect against stray keys, not against a person with the same Unix user.
+
+## Concepts and technologies
+
+Every piece Daneel uses — private networks, SSH multiplexing, tmux views and window sizes, `wait-for`, OSC 7501, resurrect, leases, phones — explained for a reader who knows basic SSH: [docs/concepts.md](docs/concepts.md).
+
+## FAQ
+
+**Does it replace tmux?**
+
+No. tmux runs your sessions exactly as now; Daneel adds a bar segment, a panel, a service that watches your other machines over SSH and a small command on each machine.
+
+**Do I have to recreate my sessions or change how I start them?**
+
+No. It works with the sessions you already have, including the ones resurrect and continuum restore.
+
+**What happens if I open the same Claude Code session on two machines?**
+
+You get a choice instead of two writers: view it where it runs, take it over (it closes on the other machine first and resumes here with the same id), or open a copy under a name you pick.
+
+**Does it need Tailscale?**
+
+No. It needs machines that reach each other's `sshd` over a network you trust. Do not open `sshd` to the internet for this.
+
+**Can the phone shrink my desktop windows?**
+
+Not while your desktop's own terminal is attached to that tmux server: the phone joins as a client that does not resize your windows and sees a crop. If no desktop client is attached, the phone's size wins and the windows shrink; the desktop restores them when it attaches again.
+
+**Do I need the plugins or any AI?**
+
+No. The core has no model and calls no AI service; every plugin is off by default.
+
+**What does it show for OpenCode and Codex?**
+
+The same states as for Claude Code: OpenCode through its plugin hook on any tmux version, Codex through OSC 7501 in tmux's development version (expected in 3.9). OpenCode sessions cannot be moved to another machine; the panel says so.
+
+## Building from source
+
+With [Nix](https://nixos.org), in a clone:
+
+```sh
+nix run . -- help           # the daneel command
+nix build .#full            # the binary with everything
+nix build .#thin            # the same without the parts that a host needs
+nix develop                 # Rust, tmux, OpenSSH and the test tools, at pinned versions
+nix flake check             # the tests: real tmux on private sockets, several hosts on one machine
+nix build .#vm-test         # the test in a NixOS virtual machine (needs KVM)
+```
+
+The repository holds code only: no host names, addresses, keys or per-machine settings, at any commit. Crate layout and the rules for contributions: [docs/design.md#repository-layout](docs/design.md#repository-layout).
+
+## Compared with
+
+Herdr, Rex, Atuin Threads, agent-deck, muxflow and claude-squad, each with its scope and how it differs: [docs/comparison.md](docs/comparison.md).
+
+## Credits and licence
+
+- **[tmux](https://github.com/tmux/tmux)** — the engine: sessions, grouped sessions, hooks, formats, popups.
+- **[tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect)** and **[tmux-continuum](https://github.com/tmux-plugins/tmux-continuum)** — keeping sessions across restarts.
+- **[Herdr](https://github.com/herdrdev/herdr)** (Apache-2.0) — ideas: the machine catalogue with online, reconnecting and attention states; the last known tree dimmed while a machine is offline; the narrow layout at 64 columns or less; the reconnect backoff; the seen/unseen state (kept per server here); the notification delay with recheck; capability-based protocol compatibility; resyncing from a fresh snapshot when events were lost. No code is copied.
+- **[OpenSSH](https://www.openssh.com)** — the only transport.
+- **[Claude Code](https://github.com/anthropics/claude-code)**, **[OpenCode](https://opencode.ai)** and **[Codex](https://github.com/openai/codex)** — the agents whose state is shown.
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)**, **[llama.cpp](https://github.com/ggml-org/llama.cpp)**, **[bubblewrap](https://github.com/containers/bubblewrap)** and **[ntfy](https://ntfy.sh)** — external programs the optional parts call.
+
+Licence: **GPL-3.0**, full text in [`LICENSE`](LICENSE). Copyright (C) 2026 akunito. Daneel is not affiliated with the tmux project, Herdr, Anthropic, the OpenCode authors or Tailscale; their names are trademarks of their owners. R. Daneel Olivaw is a character created by Isaac Asimov; this project is not affiliated with his estate.

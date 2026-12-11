@@ -1,0 +1,6 @@
+#!/bin/sh
+# Commit messages are published too.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+scripts/scan-private-terms --message "$1"
+exec scripts/check-golden --index "$1"

@@ -1,0 +1,698 @@
+//! The panel as it is run: in a tmux pane.
+
+#[path = "support/scenes.rs"]
+mod scenes;
+mod support;
+
+use daneel_lab::{LabRoot, Server, frame_text, golden, parse_capture, tmux_present};
+use scenes::{HOSTS, SCENES};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use support::*;
+
+const PANE: &str = "lab:0";
+
+/// Stands for the service: it says whatever it is told to.
+struct Fake(Arc<Mutex<String>>);
+
+impl Fake {
+    fn start(runtime: &Path, answer: &str) -> Self {
+        let dir = runtime.join("daneel/s");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let l = UnixListener::bind(dir.join("client")).expect("bind");
+        let answer = Arc::new(Mutex::new(answer.to_owned()));
+        let says = answer.clone();
+        // Ends with the test.
+        std::thread::spawn(move || {
+            for peer in l.incoming() {
+                let mut peer = peer.expect("a peer");
+                let mut line = String::new();
+                let _ = BufReader::new(&peer).read_line(&mut line);
+                assert!(line.starts_with("panel "), "{line:?}");
+                let text = says.lock().expect("lock").clone();
+                let _ = peer.write_all(text.as_bytes());
+            }
+        });
+        Fake(answer)
+    }
+
+    fn says(&self, answer: &str) {
+        answer.clone_into(&mut self.0.lock().expect("lock"));
+    }
+}
+
+/// A tmux server of that size, with a machine's files in its root.
+fn server(name: &str, w: usize, h: usize, config: &str) -> Server {
+    let s = Server::start(name);
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    resize(&s, w, h);
+    let dir = s.root().join("c/daneel");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    std::fs::create_dir_all(s.root().join("r")).expect("mkdir");
+    s
+}
+
+fn resize(s: &Server, w: usize, h: usize) {
+    s.ok(&[
+        "resize-window",
+        "-t",
+        PANE,
+        "-x",
+        &w.to_string(),
+        "-y",
+        &h.to_string(),
+    ]);
+}
+
+fn run(s: &Server, root: &Path, runtime: &Path) {
+    let cmd = format!(
+        "cd /; HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
+        root.display(),
+        runtime.display(),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    s.ok(&["respawn-pane", "-k", "-t", PANE, &cmd]);
+}
+
+/// As a golden file has it.
+fn shown(s: &Server, w: usize, h: usize) -> String {
+    let rows = parse_capture(&s.ok(&["capture-pane", "-peN", "-t", PANE]), w, h);
+    frame_text(rows.iter().map(Vec::as_slice))
+}
+
+#[track_caller]
+fn wait_for(s: &Server, what: impl Fn(&str) -> bool) -> String {
+    s.wait(&["capture-pane", "-p", "-t", PANE], what)
+}
+
+const CONFIG: &str = r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}}}"#;
+
+#[test]
+fn tmux_shows_the_golden_frames() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("golden", 80, 24, CONFIG);
+    let runtime = s.root().join("r");
+    let fake = Fake::start(&runtime, HOSTS);
+    for scene in SCENES {
+        fake.says(scene.answer);
+        resize(&s, scene.w, scene.h);
+        run(&s, s.root(), &runtime);
+        // Before the first answer keys would go to an empty list.
+        wait_for(&s, |t| {
+            !t.contains("asking")
+                && (t.contains("host-") || t.contains("ho…") || t.contains("restart"))
+        });
+        for k in scene.keys {
+            s.ok(&["send-keys", "-t", PANE, k]);
+        }
+        let want = golden(scene.name);
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let got = shown(&s, scene.w, scene.h);
+            if got == want {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "{} should be:\n{want}\nand is:\n{got}",
+                scene.name
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// The list changes under whoever is looking at it: what is selected stays so.
+#[test]
+fn the_selection_stays_on_its_pane() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("select", 80, 24, CONFIG);
+    let runtime = s.root().join("r");
+    let pane = |id: usize, state: &str| {
+        format!(
+            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"c{id}","state":{state},"path":"/","title":""}}"#
+        )
+    };
+    let answer = |start: u32, panes: &[String]| {
+        format!(
+            r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":{start}}},"panes":[{}]}}]}}"#,
+            panes.join(",")
+        )
+    };
+    let fake = Fake::start(
+        &runtime,
+        &answer(1, &[pane(1, "null"), pane(2, "null"), pane(3, "null")]),
+    );
+    run(&s, s.root(), &runtime);
+    let selected = |id: usize| {
+        wait_for(&s, |t| {
+            t.lines()
+                .any(|l| l.trim_end() == format!("       host-a · / · c{id}"))
+        })
+    };
+    wait_for(&s, |t| t.contains("w3"));
+    s.ok(&["send-keys", "-t", PANE, "Down"]);
+    selected(2);
+    // It goes up and others come in between.
+    fake.says(&answer(
+        1,
+        &[
+            pane(1, "\"blocked\""),
+            pane(2, "\"blocked\""),
+            pane(3, "\"blocked\""),
+            pane(0, "\"blocked\""),
+        ],
+    ));
+    wait_for(&s, |t| t.contains("NEED YOU"));
+    selected(2);
+    // It is gone: the one in its place.
+    fake.says(&answer(1, &[pane(1, "null"), pane(3, "null")]));
+    wait_for(&s, |t| !t.contains("w2"));
+    selected(3);
+    // It comes back, and takes nothing away from whoever looks at another by now; not even when that one moves.
+    fake.says(&answer(
+        1,
+        &[
+            pane(1, "null"),
+            pane(2, "null"),
+            pane(3, "null"),
+            pane(4, "\"blocked\""),
+        ],
+    ));
+    wait_for(&s, |t| t.contains("w2") && t.contains("NEED YOU"));
+    selected(3);
+    // A filter starts at its first match.
+    s.ok(&["send-keys", "-t", PANE, "/", "w", "1"]);
+    selected(1);
+    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    fake.says(&answer(
+        1,
+        &[pane(1, "null"), pane(2, "null"), pane(3, "null")],
+    ));
+    wait_for(&s, |t| t.contains("? help") && !t.contains("NEED YOU"));
+    // The same number on another server is another pane.
+    s.ok(&["send-keys", "-t", PANE, "Home"]);
+    selected(1);
+    s.ok(&["send-keys", "-t", PANE, "End"]);
+    selected(3);
+    fake.says(&answer(
+        2,
+        &[pane(3, "null"), pane(5, "null"), pane(6, "null")],
+    ));
+    wait_for(&s, |t| t.contains("w6"));
+    selected(6);
+    // With a filter, Escape only takes that away.
+    s.ok(&["send-keys", "-t", PANE, "/", "w", "5", "Enter"]);
+    wait_for(&s, |t| t.contains("/  w5") && !t.contains("w6"));
+    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    wait_for(&s, |t| t.contains("? help") && t.contains("w6"));
+    s.ok(&["send-keys", "-t", PANE, "q"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+}
+
+#[test]
+fn every_way_to_close_it() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server(
+        "close",
+        60,
+        12,
+        r#"{"hosts":{"host-a":{}},"panel":{"keys":{"close":"x"}}}"#,
+    );
+    let runtime = s.root().join("r");
+    let open = || {
+        run(&s, s.root(), &runtime);
+        // No service at all.
+        wait_for(&s, |t| t.contains("no service is running"));
+    };
+    for keys in [
+        &["x"][..],
+        &["C-c"],
+        &["?", "x", "x"],
+        &["/", "x", "C-c"],
+        &["/", "x", "Enter", "x"],
+    ] {
+        open();
+        for k in keys {
+            s.ok(&["send-keys", "-t", PANE, k]);
+        }
+        wait_for(&s, |t| t.contains("rc 0"));
+    }
+    // In the help a key only goes back.
+    open();
+    s.ok(&["send-keys", "-t", PANE, "?"]);
+    wait_for(&s, |t| t.contains("any key goes back"));
+    s.ok(&["send-keys", "-t", PANE, "x"]);
+    wait_for(&s, |t| t.contains("? help"));
+    s.ok(&["send-keys", "-t", PANE, "x"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+    // Not its key any more, and a paste is not typed.
+    open();
+    s.ok(&["send-keys", "-t", PANE, "q"]);
+    s.ok(&["set-buffer", "x\nx"]);
+    s.ok(&["paste-buffer", "-p", "-t", PANE]);
+    wait_for(&s, |t| t.contains("/  xx"));
+    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    wait_for(&s, |t| t.contains("? help") && !t.contains("/  xx"));
+    s.ok(&["send-keys", "-t", PANE, "x"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+}
+
+#[test]
+fn errors_are_errors() {
+    let root = LabRoot::new("panelerr");
+    std::fs::create_dir_all(root.path().join("c/daneel")).expect("mkdir");
+    let daneel = |config: &str, args: &[&str]| {
+        std::fs::write(root.path().join("c/daneel/config.json"), config).expect("write");
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_daneel"));
+        let o = c
+            .args(args)
+            .env_clear()
+            .env("XDG_CONFIG_HOME", root.path().join("c"))
+            .env("XDG_RUNTIME_DIR", root.path())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("spawn");
+        (o.status.code(), String::from_utf8(o.stderr).expect("utf-8"))
+    };
+    for (config, args, rc, what) in [
+        (CONFIG, &["panel"][..], 1, "not in a terminal"),
+        (CONFIG, &["--json", "panel"], 2, ""),
+        (CONFIG, &["panel", "x"], 2, "wrong arguments"),
+        (r#"{"hosts":{}}"#, &["panel"], 1, "no enabled hosts"),
+        (
+            r#"{"panel":{"keys":{"up":["x","x"]}}}"#,
+            &["panel"],
+            1,
+            "panel.keys.up",
+        ),
+    ] {
+        let (code, err) = daneel(config, args);
+        assert_eq!(code, Some(rc), "{args:?} {config}: {err}");
+        assert!(err.contains(what), "{err}");
+    }
+}
+
+/// D3 for the panel: a host that does not answer, and a service that has only just started, hide nothing else and delay no key.
+#[test]
+fn a_frozen_host_delays_no_key() {
+    let Some(l) = Lab::new("panel", r#"{"interval_ms":500,"timeout_ms":3000}"#) else {
+        return;
+    };
+    let s = Server::start("panelkeys");
+    s.ok(&["set-option", "-g", "status", "off"]);
+    s.ok(&["set-option", "-g", "window-style", "fg=white,bg=black"]);
+    let frozen = l.h.freeze_tmux("host-a");
+    let svc = l.service();
+    run(&s, &l.h.path(""), &l.h.runtime());
+    // One is there, the other not yet known: `ls` would have to ask both.
+    wait_for(&s, |t| t.contains("host-a … not") && t.contains("0 sh"));
+    let frozen_b = l.h.freeze_tmux("host-b");
+    let mut times = Vec::new();
+    for i in 0..60 {
+        let (key, want) = if i % 2 == 0 {
+            ("?", "any key")
+        } else {
+            ("x", "? help")
+        };
+        let t = Instant::now();
+        s.ok(&["send-keys", "-t", PANE, key]);
+        wait_for(&s, |t| t.contains(want));
+        times.push(t.elapsed());
+    }
+    times.sort();
+    // A frozen host would take 3 s. Most of this is the two tmux commands or more that see it happen: alone 95 % took under 5 ms, and with every core busy
+    // with something else up to 100.
+    eprintln!("95 % of the keys: {:?}", times[56]);
+    assert!(times[56] < Duration::from_millis(300), "{times:?}");
+    frozen.resume();
+    frozen_b.resume();
+    // It says so when the service goes, and what is there stays.
+    drop(svc);
+    wait_for(&s, |t| {
+        t.contains("no service is running") && t.contains("0 sh") && t.contains("host-b … not")
+    });
+    // One with another configuration, which the panel then reads too.
+    let config = l.h.path("c/daneel/config.json");
+    let text = std::fs::read_to_string(&config).expect("read");
+    std::fs::write(&config, text.replace("3000", "3001")).expect("write");
+    let svc = l.service();
+    wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
+    // Here it is the service that has not.
+    std::fs::write(&config, &text).expect("write");
+    run(&s, &l.h.path(""), &l.h.runtime());
+    wait_for(&s, |t| t.contains("restart the service"));
+    drop(svc);
+    let _svc = l.service();
+    wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
+    // Other keys are not another configuration.
+    let keys = text.replace("{\"hosts\"", "{\"panel\":{\"preset\":\"vim\"},\"hosts\"");
+    assert!(keys != text);
+    std::fs::write(&config, keys).expect("write");
+    run(&s, &l.h.path(""), &l.h.runtime());
+    wait_for(&s, |t| {
+        t.contains("0 sh") && !t.contains("service") && !t.contains("not known")
+    });
+}
+
+/// Those without panes cannot be selected, and the first and the last are such ones: they can be seen all the same.
+#[test]
+fn every_machine_can_be_seen() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("beyond", 40, 8, CONFIG);
+    let runtime = s.root().join("r");
+    let down = |n: &str| {
+        format!(
+            r#"{{"host":"{n}","ok":false,"current":true,"error":{{"code":"x","message":"it is down"}}}}"#
+        )
+    };
+    let panes: Vec<String> = (0..10)
+        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}{}","state":null,"path":"/","title":""}}"#, if i < 5 { "low" } else { "" }))
+        .collect();
+    let up = format!(
+        r#"{{"host":"mid","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{}]}}"#,
+        panes.join(",")
+    );
+    let names = |p: &str| {
+        (0..8)
+            .map(|i| down(&format!("{p}{i}")))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let all = format!(r#"{{"hosts":[{},{up},{}]}}"#, names("a"), names("z"));
+    let fake = Fake::start(&runtime, &all);
+    run(&s, s.root(), &runtime);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    // The first pane, though eight machines come before it.
+    wait_for(&s, |t| t.contains("w0"));
+    key("Home");
+    wait_for(&s, |t| t.starts_with(" a0"));
+    key("End");
+    wait_for(&s, |t| t.contains("w9"));
+    key("End");
+    wait_for(&s, |t| t.contains("z7"));
+    key("Up");
+    wait_for(&s, |t| t.contains("w8"));
+    key("Home");
+    wait_for(&s, |t| t.contains("w0"));
+    // One line at a time, and back by Enter to what it would open.
+    for i in (0..8).rev() {
+        key("Up");
+        wait_for(&s, |t| t.contains(&format!("a{i}")));
+    }
+    key("Enter");
+    wait_for(&s, |t| t.contains("w0") && !t.contains("only the panes"));
+    // A filter starts at its first match, though the last one is nearer.
+    for k in ["End", "/", "l", "o", "w", "Enter"] {
+        key(k);
+    }
+    wait_for(&s, |t| t.contains("mid · / · c0low") && !t.contains("w9"));
+    key("Escape");
+    wait_for(&s, |t| !t.contains("/low"));
+    // Nothing at all to select.
+    fake.says(&format!(r#"{{"hosts":[{},{}]}}"#, names("a"), names("z")));
+    wait_for(&s, |t| t.contains("a0") || t.contains("z0"));
+    key("End");
+    wait_for(&s, |t| t.contains("z7"));
+    key("Home");
+    wait_for(&s, |t| t.starts_with(" a0"));
+    // One from before there was a panel.
+    fake.says("");
+    wait_for(&s, |t| t.contains("restart the service: it is"));
+}
+
+/// After the service has started again it does not know every host at once.
+#[test]
+fn a_host_that_is_not_known_yet_keeps_its_panes() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("again", 60, 14, CONFIG);
+    let runtime = s.root().join("r");
+    let up = |n: &str, age: u32| {
+        format!(
+            r#"{{"host":"{n}","ok":true,"current":true,"age_ms":{age},"server":{{"pid":1,"start_time":1}},"panes":[{{"session":"s","window":0,"pane_id":0,"window_name":"of-{n}","command":"c","state":null,"path":"/","title":""}}]}}"#
+        )
+    };
+    let hosts = |b: &str| format!(r#"{{"hosts":[{},{b}]}}"#, up("host-a", 1));
+    let fake = Fake::start(&runtime, &hosts(&up("host-b", 1)));
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| t.contains("of-host-b"));
+    s.ok(&["send-keys", "-t", PANE, "End"]);
+    wait_for(&s, |t| t.contains("host-b · / · c"));
+    // Other panes come in before it.
+    let more = up("host-a", 1).replace(r#""panes":["#, r#""panes":[{"session":"a","window":1,"pane_id":8,"window_name":"x","command":"d","path":"/","title":""},{"session":"a","window":2,"pane_id":9,"window_name":"x","command":"d","path":"/","title":""},"#);
+    fake.says(&format!(
+        r#"{{"hosts":[{more},{{"host":"host-b","ok":true,"current":false}}]}}"#
+    ));
+    wait_for(&s, |t| t.contains("a:2") && t.contains("host-b · / · c"));
+    for (b, what) in [
+        (
+            r#"{"host":"host-b","ok":true,"current":false}"#,
+            "not known yet",
+        ),
+        (
+            r#"{"host":"host-b","ok":false,"current":true,"error":{"code":"x","message":"it is down"}}"#,
+            "it is down",
+        ),
+    ] {
+        fake.says(&hosts(b));
+        wait_for(&s, |t| {
+            t.contains(what) && t.contains("of-host-b") && t.contains("host-b · / · c")
+        });
+    }
+    // What the service does know of a host that fails is newer.
+    fake.says(&hosts(
+        &up("host-b", 5)
+            .replace(
+                r#""ok":true"#,
+                r#""ok":false,"error":{"code":"x","message":"gone"}"#,
+            )
+            .replace("of-host-b", "newer"),
+    ));
+    wait_for(&s, |t| t.contains("newer") && !t.contains("of-host-b"));
+    // An old answer says so.
+    fake.says(&hosts(&up("host-b", 75_000)));
+    wait_for(&s, |t| {
+        t.contains("host-b ● 1m ago") && t.contains("host-b · / · c")
+    });
+    // Without it for sure.
+    fake.says(&hosts(
+        r#"{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":null,"panes":[]}"#,
+    ));
+    wait_for(&s, |t| {
+        t.contains("no tmux server") && t.contains("host-a · / · c")
+    });
+}
+
+/// What can be done with the panes of the machine that the panel runs on, in the tmux that it runs in.
+#[test]
+fn the_panes_of_this_machine() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("own", 100, 40, "");
+    let runtime = s.root().join("r");
+    std::fs::write(
+        s.root().join("c/daneel/config.json"),
+        format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-b":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+            s.sock()
+        ),
+    )
+    .expect("write");
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:1",
+        "-n",
+        "other",
+        "printf 'one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nthe last\\n\\n\\n'; exec sleep 1000",
+    ]);
+    let ask = |what: &str| s.ok(&["display-message", "-p", "-t", "lab:1", what]);
+    let pane = ask("#{pane_id}");
+    let answer = |pid: &str| {
+        format!(
+            r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":{pid},"start_time":1}},"panes":[{{"session":"lab","window":1,"pane_id":{},"window_name":"other","command":"claude","state":"done","path":"/","title":"all of it"}}]}}]}}"#,
+            pane.trim_start_matches('%')
+        )
+    };
+    let pid = ask("#{pid}");
+    let fake = Fake::start(&runtime, &answer(&pid));
+    run(&s, s.root(), &runtime);
+
+    // The last lines that say anything.
+    let t = wait_for(&s, |t| t.contains("the last"));
+    assert!(t.contains("preview · host-a 1 other · last 6 lines"), "{t}");
+    assert!(t.contains(" two\n") && !t.contains(" one\n"), "{t}");
+
+    // Seen, if it is still done.
+    let state = || s.ok(&["show-options", "-pqv", "-t", "lab:1", "@claude"]);
+    let set = |v: &str| s.ok(&["set-option", "-p", "-t", "lab:1", "@claude", v]);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    set("busy");
+    key("x");
+    // The panel has done it by the time that it shows what the next key did.
+    key("?");
+    wait_for(&s, |t| t.contains("any key"));
+    assert_eq!(state(), "busy");
+    key("?");
+    set("done");
+    key("x");
+    s.wait(&["show-options", "-pqv", "-t", "lab:1", "@claude"], |v| {
+        v.is_empty()
+    });
+
+    // A pane that has gone says so; and the same number on another server is another pane.
+    set("done");
+    let id = format!("\"pane_id\":{},", pane.trim_start_matches('%'));
+    fake.says(&answer(&pid).replace(&id, "\"pane_id\":77,"));
+    wait_for(&s, |t| {
+        t.contains("last 6 lines") && !t.contains("the last")
+    });
+    key("x");
+    wait_for(&s, |t| t.contains("that pane is gone"));
+    key("Enter");
+    wait_for(&s, |t| t.contains("that pane is gone"));
+    // Back in between, to be sure of which of the two is on the screen.
+    fake.says(&answer(&pid));
+    wait_for(&s, |t| t.contains("the last"));
+    fake.says(&answer("1"));
+    wait_for(&s, |t| {
+        t.contains("last 6 lines") && !t.contains("the last")
+    });
+    key("x");
+    wait_for(&s, |t| t.contains("that pane is gone"));
+    assert_eq!(state(), "done");
+    key("Enter");
+    wait_for(&s, |t| t.contains("that pane is of another tmux server"));
+    fake.says(&answer(&pid));
+    wait_for(&s, |t| t.contains("the last"));
+    key("q");
+    wait_for(&s, |t| t.contains("rc 0"));
+
+    // Two people look at it, and each goes where they say.
+    let script = s.root().join("panel.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} exec {2} panel\n",
+            s.root().display(),
+            runtime.display(),
+            env!("CARGO_BIN_EXE_daneel")
+        ),
+    )
+    .expect("write");
+    let popup = format!(
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} 'sh {}'",
+        script.display()
+    );
+    s.ok(&["bind-key", "g", "run-shell", "-C", &popup]);
+    let bare = format!("sh {}", script.display());
+    s.ok(&["bind-key", "h", "display-popup", "-E", &bare]);
+    let out = Server::start("ownout");
+    let mut ttys = Vec::new();
+    for (i, session) in ["a", "b"].iter().enumerate() {
+        s.ok(&["new-session", "-d", "-s", session, "/bin/sh"]);
+        let window = format!("lab:{i}");
+        let attach = format!(
+            "env -u TMUX -u TMUX_PANE tmux -u -S {} attach -t {session}",
+            s.sock()
+        );
+        if i == 0 {
+            out.ok(&["respawn-pane", "-k", "-t", &window, &attach]);
+        } else {
+            out.ok(&["new-window", "-t", &window, &attach]);
+        }
+        ttys.push(out.ok(&["display-message", "-p", "-t", &window, "#{pane_tty}"]));
+    }
+    let at = |i: usize, want: &str| {
+        let want = format!("{} {want}", ttys[i]);
+        s.wait(
+            &[
+                "list-clients",
+                "-F",
+                "#{client_tty} #{session_name}:#{window_index}",
+            ],
+            |c| c.lines().any(|l| l == want),
+        );
+    };
+    at(0, "a:0");
+    at(1, "b:0");
+    let press = |i: usize, keys: &[&str]| {
+        let w = format!("lab:{i}");
+        out.ok(&[&["send-keys", "-t", &w], keys].concat());
+    };
+    let sees = |i: usize, what: &str| {
+        let w = format!("lab:{i}");
+        out.wait(&["capture-pane", "-p", "-t", &w], |t| t.contains(what));
+    };
+    press(1, &["C-b", "g"]);
+    sees(1, "NEED YOU");
+    // The other one was the last to do anything, which is whom tmux would take.
+    press(0, &["x"]);
+    sees(0, "x");
+    press(1, &["Enter"]);
+    at(1, "lab:1");
+    at(0, "a:0");
+    // Whoever makes a popup that does not say whose it is, is told so.
+    press(0, &["C-b", "h"]);
+    sees(0, "NEED YOU");
+    press(0, &["Enter"]);
+    sees(0, "DANEEL_CLIENT is not set");
+    press(0, &["q"]);
+    // In a pane it is whoever looks at that pane.
+    press(0, &["C-u", "clear; ", &bare, "Enter"]);
+    sees(0, "NEED YOU");
+    press(1, &["x"]);
+    press(0, &["Enter"]);
+    at(0, "lab:1");
+    // In a session that has its windows in common with another, one stays in one's own, whoever was last in the other.
+    s.ok(&["new-session", "-d", "-t", "lab", "-s", "twin"]);
+    s.ok(&["switch-client", "-c", &ttys[0], "-t", "=twin:0"]);
+    at(0, "twin:0");
+    press(0, &["C-b", "g"]);
+    sees(0, "NEED YOU");
+    press(1, &["x"]);
+    press(0, &["Enter"]);
+    at(0, "twin:1");
+    at(1, "lab:1");
+    // One that somebody looks at from another machine is also in the session of that view, which is not one to be in.
+    s.ok(&["switch-client", "-c", &ttys[0], "-t", "=a:"]);
+    s.ok(&["new-session", "-d", "-s", "_dnl_1", "exec sleep 1000"]);
+    s.ok(&["link-window", "-s", "lab:1", "-t", "_dnl_1:5"]);
+    let view = format!(
+        "env -u TMUX -u TMUX_PANE tmux -u -S {} attach -t =_dnl_1",
+        s.sock()
+    );
+    out.ok(&["new-window", "-d", "-t", "lab:2", &view]);
+    s.wait(&["list-clients", "-F", "#{session_name}"], |c| {
+        c.contains("_dnl_1")
+    });
+    press(0, &["C-b", "g"]);
+    sees(0, "NEED YOU");
+    press(2, &["x"]);
+    press(0, &["Enter"]);
+    s.wait(
+        &["list-clients", "-F", "#{client_tty} #{session_name}"],
+        |c| {
+            let end = |s: &str| c.lines().any(|l| l == format!("{} {s}", ttys[0]));
+            assert!(!end("_dnl_1"), "{c}");
+            end("lab") || end("twin")
+        },
+    );
+}
