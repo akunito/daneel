@@ -146,7 +146,7 @@ Shapes carry the state and colour only reinforces it. The same vocabulary appear
 
 ### Using it
 
-Left click and drag on pills stay as tmux has them (select and reorder). Daneel adds only right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
+A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, move here, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar, and a click on a count opens the panel with only those panes. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
 
 | | |
 |---|---|
