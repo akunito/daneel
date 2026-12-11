@@ -18,8 +18,28 @@ fn key(name: &str) -> Key {
     }
 }
 
+/// Board Rename of the mockups: the old name selected; then typed over, and cut where it is narrow.
+const RENAMES: [(&str, usize, &str); 4] = [
+    ("rename-120", 120, ""),
+    ("rename-typed-120", 120, "api-v2"),
+    ("rename-64", 64, ""),
+    ("rename-30", 30, ""),
+];
+
+fn rename_frames() {
+    for (name, w, typed) in RENAMES {
+        let mut r = daneel_tui::Rename::new("2 web", "web");
+        for c in typed.chars() {
+            r.key(Key::Char(c));
+        }
+        let f = r.render(w);
+        check_golden(name, &frame_text((0..f.height()).map(|y| f.row(y))));
+    }
+}
+
 #[test]
 fn every_scene_is_drawn_as_it_should() {
+    rename_frames();
     for s in SCENES {
         let mut p = Panel::new(
             Keymap::preset("default").expect("there is one"),
@@ -45,6 +65,7 @@ fn every_scene_is_drawn_as_it_should() {
         .iter()
         .map(|s| s.name)
         .chain(BARS.iter().copied())
+        .chain(RENAMES.iter().map(|r| r.0))
         .collect();
     check_goldens(&names);
 }

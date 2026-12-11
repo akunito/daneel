@@ -26,6 +26,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   status                  one line for the tmux status bar, from the running service
   panel                   look through the panes of every host, from the running service
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
+  rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   doctor                  check the configuration and every host
   init --detect           propose a configuration
@@ -233,6 +234,11 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
+        ["rename", window] if !a.json => {
+            daneel_tui::rename(&load(a)?, window)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
         ["open", name, server, pane] => {
             let c = load(a)?;
             let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
@@ -259,7 +265,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         | ["config", ..] => Err(usage("wrong arguments; try `daneel help`")),
         #[cfg(feature = "client")]
         [
-            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view",
+            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
