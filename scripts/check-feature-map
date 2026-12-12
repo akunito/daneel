@@ -1,0 +1,40 @@
+#!/bin/sh
+# check-feature-map: docs/features.md keeps up with the code. Every action of the registry (crates/daneel-core/src/action.rs) has a row;
+# every path named there exists; every test named after its file (`tests/x.rs` `a_test`) is a function of that file. Run from the root.
+set -eu
+map=docs/features.md
+bad=0
+# shellcheck disable=SC2013 # ids are single words
+for id in $(sed -n 's/^        id: "\([a-z_.]*\)",$/\1/p' crates/daneel-core/src/action.rs); do
+	grep -qF "\`$id\`" "$map" || {
+		echo "check-feature-map: the action $id has no row in $map" >&2
+		bad=1
+	}
+done
+# Every path of the table exists.
+# shellcheck disable=SC2016 # the backticks are Markdown's, not the shell's
+for w in $(grep '^| ' "$map" | grep -o '`[^`]*`' | tr -d '`' | grep / | sort -u); do
+	[ -e "$w" ] || {
+		echo "check-feature-map: $map names $w, which does not exist" >&2
+		bad=1
+	}
+done
+# The Tests column, row by row: a path sets the file that the names after it are functions of.
+awk -F'|' '/^\|---/ { rows = 1; next } rows && /^\| / { print $7 }' "$map" | while IFS= read -r cell; do
+	file=
+	# shellcheck disable=SC2016 # the backticks are Markdown's
+	for w in $(printf '%s\n' "$cell" | grep -o '`[^`]*`' | tr -d '`'); do
+		case $w in
+		*.rs) file=$w ;;
+		*[!a-z0-9_]*) ;;
+		*)
+			if [ -n "$file" ] && ! grep -qE "^ *(pub )?fn $w\(" "$file"; then
+				echo "check-feature-map: $map names $w as a test of $file, which has no such function" >&2
+				echo bad
+			fi
+			;;
+		esac
+	done
+done | grep -q bad && bad=1
+[ "$bad" = 0 ] || exit 1
+echo "check-feature-map: ok"

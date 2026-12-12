@@ -74,6 +74,7 @@
           ./crates
           ./tests
           ./docs/configuration.md
+          ./docs/features.md
           ./agent
           ./lab
           ./scripts
@@ -266,6 +267,20 @@
 
           crate-graph = mkCheck "crate-graph" (rust ++ [ tools.jq ]) ''
             scripts/check-crate-graph
+          '';
+
+          # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
+          feature-map = mkCheck "feature-map" [ ] ''
+            scripts/check-feature-map
+            for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|'; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              sed -i "$bad" "$TMPDIR/m/docs/features.md"
+              if (cd "$TMPDIR/m" && scripts/check-feature-map) 2>"$TMPDIR/err"; then
+                echo "check-feature-map passed with: $bad" >&2; exit 1
+              fi
+              grep -q 'check-feature-map:' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $bad"
+            done
           '';
 
           # Tests wait through daneel_lab::until; a fixed sleep says why. And the check can fail: a bare sleep in a test, and one whose reason is empty.
