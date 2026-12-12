@@ -186,6 +186,8 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
         }
     });
     let mut hosts = Vec::new();
+    // Why there are no hosts; `Some` until the first answer.
+    let mut down: Option<&'static str> = Some("");
     let save = |p: &mut Palette, id: &str| {
         if let Some(f) = &file {
             // Not remembered is no reason not to go.
@@ -230,16 +232,31 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                     if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
                         return Err(Error::new(Code::Unknown, "internal error"));
                     }
+                    // Every half second: made anew only when it says something else.
                     match lock(&news).take() {
-                        Some(Answer::Hosts(h)) => {
+                        Some(Answer::Hosts(h)) if h != hosts || down.is_some() => {
                             p.news(&h);
                             hosts = h;
+                            down = None;
                         }
-                        Some(Answer::NoService) => {
-                            p.say("the service is not running: daneel client run")
+                        Some(Answer::Hosts(_)) | None => {}
+                        Some(other) => {
+                            let why = match other {
+                                Answer::NoService => {
+                                    "the service is not running: daneel client run"
+                                }
+                                Answer::Silent => "the service does not answer",
+                                // The panel takes up the new configuration itself; this one is gone in a moment.
+                                _ => {
+                                    "the service runs another configuration or version: daneel client run"
+                                }
+                            };
+                            if down != Some(why) {
+                                hosts.clear();
+                                p.no_hosts(why);
+                                down = Some(why);
+                            }
                         }
-                        Some(_) => p.say("the service does not answer as this daneel expects"),
-                        None => {}
                     }
                 }
             }

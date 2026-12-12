@@ -329,11 +329,21 @@ fn bound(list: &str) -> Vec<(String, &'static str)> {
             continue;
         };
         let words: Vec<&str> = w.collect();
-        let verb = words.windows(2).find_map(|p| {
-            let program = p[0].trim_start_matches(['"', '\'', '{']);
-            let is = program == "daneel" || program.ends_with("/daneel");
-            let v = p[1].trim_end_matches(['"', '\'', '}', ';']);
-            is.then(|| VERBS.iter().find(|x| x.0 == v)).flatten()
+        let clean = |w: &str| w.trim_matches(['"', '\'', '{', '}', ';']).to_owned();
+        let at = words.iter().position(|p| {
+            let program = clean(p);
+            program == "daneel" || program.ends_with("/daneel")
+        });
+        // After the program: `--config FILE`, the verb, and nothing more (a panel with a state or a host is another one).
+        let verb = at.and_then(|at| {
+            let mut rest = words[at + 1..].iter().map(|w| clean(w));
+            let mut v = rest.next()?;
+            if v == "--config" {
+                rest.next()?;
+                v = rest.next()?;
+            }
+            let more = rest.next().is_some_and(|w| !w.is_empty());
+            VERBS.iter().find(|x| x.0 == v).filter(|_| !more)
         });
         if let Some((_, id)) = verb
             && !out.iter().any(|o| o.1 == *id)
@@ -373,7 +383,10 @@ bind-key -r -T prefix B       run-shell -b "daneel back"
 bind-key    -T prefix g       if-shell -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E 'daneel panel'" }
 bind-key    -T prefix y       run-shell -b /nix/store/y-yank/scripts/copy_line.sh
 bind-key    -T prefix n       run-shell "notdaneel next"
-bind-key    -T copy-mode a    run-shell "daneel next""##;
+bind-key    -T copy-mode a    run-shell "daneel next"
+bind-key    -T prefix s       run-shell "daneel panel asks"
+bind-key    -T prefix h       run-shell "daneel panel --host host-b"
+bind-key    -T prefix v       run-shell "/bin/daneel --config /c/f.json palette""##;
         let got = bound(list);
         assert_eq!(
             got,
@@ -381,6 +394,7 @@ bind-key    -T copy-mode a    run-shell "daneel next""##;
                 ("a".to_owned(), "client.next"),
                 ("b".to_owned(), "client.back"),
                 ("g".to_owned(), "panel.show"),
+                ("v".to_owned(), "palette.show"),
             ]
         );
     }

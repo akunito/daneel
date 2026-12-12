@@ -99,7 +99,10 @@ pub struct Palette {
     own: Option<String>,
     home: Option<String>,
     now: i64,
+    /// Why there are no hosts to look at, until there are.
+    no_hosts: Option<&'static str>,
     styled: Vec<(char, Style)>,
+    right: String,
 }
 
 const MAX_NEEDLE: usize = 64;
@@ -154,14 +157,27 @@ impl Palette {
             own,
             home,
             now,
+            no_hosts: Some("the service has not answered yet"),
             styled: Vec::new(),
+            right: String::new(),
         };
-        p.news(&[]);
+        p.build(&[]);
         p
+    }
+
+    /// No hosts to show, and why: what `next` says.
+    pub fn no_hosts(&mut self, why: &'static str) {
+        self.no_hosts = Some(why);
+        self.build(&[]);
     }
 
     /// Every item anew, from what the service says now; the selected one stays selected where it still is.
     pub fn news(&mut self, hosts: &[HostPanes]) {
+        self.no_hosts = None;
+        self.build(hosts);
+    }
+
+    fn build(&mut self, hosts: &[HostPanes]) {
         let was = self.selected().map(|i| self.items[i].id.clone());
         self.items.clear();
         let nothing_waits = !hosts
@@ -194,7 +210,8 @@ impl Palette {
                     .iter()
                     .find(|k| k.1 == id && state.is_empty())
                     .map(|k| k.0.clone()),
-                why_not: (run == Run::Next && nothing_waits).then_some("nothing waits for you"),
+                why_not: (run == Run::Next && nothing_waits)
+                    .then_some(self.no_hosts.unwrap_or("nothing waits for you")),
                 id: full,
                 label: label.to_owned(),
                 state_at: None,
@@ -226,14 +243,12 @@ impl Palette {
             label.push_str(" — ");
             label.push_str(word);
             label.push_str(why);
-            let path = match self
+            let home = self
                 .home
                 .as_deref()
-                .filter(|_| self.own.as_deref() == Some(&host.name))
-            {
-                Some(home) if pane.path.starts_with(home) => {
-                    format!("~{}", &pane.path[home.len()..])
-                }
+                .filter(|_| self.own.as_deref() == Some(&host.name));
+            let path = match home.and_then(|h| pane.path.strip_prefix(h)) {
+                Some(r) if r.is_empty() || r.starts_with('/') => format!("~{r}"),
                 _ => pane.path.clone(),
             };
             self.items.push(Item {
@@ -490,6 +505,11 @@ impl Palette {
             }
             rule(&mut f, h - 2);
         }
+        // Small: what went wrong in the place of the keys, as there is no other.
+        if !big && let Some(said) = &self.said {
+            f.put(1, h - 1, said, TROUBLE, w - 2);
+            return f;
+        }
         let mut x = 1;
         for (k, word) in [
             ("⏎", "run"),
@@ -498,13 +518,11 @@ impl Palette {
             ("esc", "close"),
         ] {
             x = f.put(x, h - 1, k, bold(TEXT), w);
-            x = f.put(x + 1, h - 1, word, DIM, w) + 3;
+            x = (f.put(x + 1, h - 1, word, DIM, w) + 3).min(w);
         }
         let why = "ranked by match, then by how often and how lately you used it";
         if big && x + columns(why) < w {
             f.put(w - 1 - columns(why), h - 1, why, DIM, w);
-        } else if !big && let Some(said) = &self.said {
-            f.put(x, h - 1, said, TROUBLE, w - x);
         }
         f
     }
@@ -521,7 +539,8 @@ impl Palette {
             );
         }
         let it = &self.items[i];
-        let mut tail = String::new();
+        let tail = &mut self.right;
+        tail.clear();
         match it.why_not {
             Some(why) => tail.push_str(why),
             None => {
@@ -540,7 +559,7 @@ impl Palette {
                 }
             }
         }
-        let tail_x = w.saturating_sub(1 + columns(&tail));
+        let tail_x = w.saturating_sub(1 + columns(tail));
         f.put(1, y, it.kind.sigil().encode_utf8(&mut [0; 4]), DIM, 1);
         self.styled.clear();
         let base = if it.why_not.is_some() { DIM } else { TEXT };
@@ -555,8 +574,26 @@ impl Palette {
             self.styled.push((c, s));
         }
         let room = tail_x.saturating_sub(4);
+        // Cut with a `…`, as the frame's put does: put_styled does not.
+        let mut used = 0;
+        let mut cut = None;
+        for (n, (c, _)) in self.styled.iter().enumerate() {
+            used += columns(c.encode_utf8(&mut [0; 4]));
+            if cut.is_none() && used > room.saturating_sub(1) {
+                cut = Some(n);
+            }
+            if used > room {
+                break;
+            }
+        }
+        if used > room
+            && let Some(n) = cut
+        {
+            self.styled.truncate(n);
+            self.styled.push(('…', base));
+        }
         f.put_styled(3, y, &self.styled, room);
-        f.put(tail_x, y, &tail, DIM, w);
+        f.put(tail_x, y, &self.right, DIM, w);
     }
 }
 
@@ -750,6 +787,89 @@ mod tests {
         let mut p = palette("", r#""done""#);
         typed(&mut p, ">next");
         assert!(matches!(p.key(Key::Enter), Then::Run(Run::Next, _)));
+    }
+
+    fn text(f: &Frame) -> String {
+        (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+            .collect()
+    }
+
+    /// Audit of 583b583: what Enter says reaches a small popup too (it overflowed below 48 columns).
+    #[test]
+    fn small_and_still_says_why() {
+        let mut p = palette("", r#""ask""#);
+        p.say("that pane is gone");
+        for w in [20, 30, 40, 47, 60] {
+            let f = p.render(w, 8);
+            assert!(
+                text(&f)
+                    .lines()
+                    .last()
+                    .is_some_and(|l| l.contains("that pane")),
+                "{w}: {}",
+                text(&f)
+            );
+        }
+    }
+
+    #[test]
+    fn next_says_why_before_any_answer() {
+        let mut p = Palette::new(Uses::default(), Vec::new(), None, None, NOW);
+        typed(&mut p, ">next");
+        p.key(Key::Enter);
+        assert_eq!(p.said.as_deref(), Some("the service has not answered yet"));
+        p.no_hosts("the service is not running: daneel client run");
+        p.key(Key::Enter);
+        assert_eq!(
+            p.said.as_deref(),
+            Some("the service is not running: daneel client run")
+        );
+    }
+
+    #[test]
+    fn home_is_a_whole_directory() {
+        let mut p = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            Some("/h".to_owned()),
+            NOW,
+        );
+        p.news(&hosts(r#""ask""#));
+        let about = |p: &Palette, n: &str| {
+            p.items
+                .iter()
+                .find(|i| i.label.starts_with(n))
+                .map(|i| i.about.0.clone())
+        };
+        assert_eq!(about(&p, "host-a").as_deref(), Some("~/x"));
+        let mut p = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            Some("/h/x".to_owned()),
+            NOW,
+        );
+        p.news(&hosts(r#""ask""#));
+        assert_eq!(about(&p, "host-a").as_deref(), Some("~"));
+        let mut p = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            Some("/".to_owned()),
+            NOW,
+        );
+        p.news(&hosts(r#""ask""#));
+        assert_eq!(about(&p, "host-a").as_deref(), Some("/h/x"));
+    }
+
+    #[test]
+    fn a_label_cut_says_so() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mob");
+        let f = p.render(26, 8);
+        assert!(text(&f).contains("…"), "{}", text(&f));
     }
 
     #[test]

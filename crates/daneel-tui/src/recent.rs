@@ -79,11 +79,13 @@ impl Uses {
                 by_id.insert(id.to_owned(), (n, t));
             }
         }
-        let mut u = Uses { by_id };
-        while u.by_id.len() > KEEP {
-            u.drop_oldest();
+        if by_id.len() > KEEP {
+            let mut all: Vec<(String, (u32, i64))> = by_id.drain().collect();
+            all.sort_unstable_by(|a, b| (b.1.1, &b.0).cmp(&(a.1.1, &a.0)));
+            all.truncate(KEEP);
+            by_id.extend(all);
         }
-        u
+        Uses { by_id }
     }
 
     pub fn text(&self) -> String {
@@ -110,21 +112,23 @@ impl Uses {
     /// How often, halved for every week since the last time; 0 for never.
     pub fn weight(&self, id: &str, now: i64) -> u32 {
         self.by_id.get(id).map_or(0, |&(n, t)| {
-            let weeks = ((now - t).max(0) / (7 * DAY)).min(31) as u32;
+            let weeks = (now.saturating_sub(t).max(0) / (7 * DAY)).min(31) as u32;
             n.saturating_mul(1024) >> weeks
         })
     }
 
     /// Used since a day ago.
     pub fn lately(&self, id: &str, now: i64) -> bool {
-        self.by_id.get(id).is_some_and(|&(_, t)| now - t < DAY)
+        self.by_id
+            .get(id)
+            .is_some_and(|&(_, t)| now.saturating_sub(t) < DAY)
     }
 
     fn drop_oldest(&mut self) {
         let oldest = self
             .by_id
             .iter()
-            .min_by_key(|(id, (_, t))| (*t, (*id).clone()));
+            .min_by(|a, b| (a.1.1, a.0).cmp(&(b.1.1, b.0)));
         if let Some(id) = oldest.map(|(id, _)| id.clone()) {
             self.by_id.remove(&id);
         }
@@ -191,6 +195,27 @@ mod tests {
             .expect("dir")
             .collect();
         assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    #[test]
+    fn a_big_file_is_read_quickly_and_odd_times_do_not_overflow() {
+        let mut big = String::new();
+        for i in 0..9000 {
+            big.push_str(&format!("i{i} 1 {}\n", NOW - i));
+        }
+        let t = std::time::Instant::now();
+        let u = Uses::parse(&big);
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(200),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(u.by_id.len(), KEEP);
+        assert!(u.weight("i0", NOW) > 0 && u.weight("i8999", NOW) == 0);
+        let u = Uses::parse(&format!("a 1 {}\nb 1 {}\n", i64::MIN, i64::MAX));
+        assert_eq!((u.weight("a", NOW), u.lately("a", NOW)), (0, false));
+        let _ = u.weight("b", NOW);
+        let _ = u.lately("b", i64::MIN);
     }
 
     #[test]

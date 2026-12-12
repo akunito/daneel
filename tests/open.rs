@@ -440,4 +440,23 @@ fn the_palette_finds_and_goes() {
     let used = std::fs::read_to_string(&state).unwrap_or_default();
     assert_eq!(used.lines().count(), 2, "{used:?}");
     assert!(used.contains("host:host-a 1 "), "{used:?}");
+    // `>next` from here: to the one that asks, on the other machine.
+    d.here(&["select-window", "-t", "main:0"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim().is_empty()
+    });
+    d.press(0, &["C-b", "v"]);
+    d.sees(0, "esc close");
+    d.press(0, &[">", "n", "e", "x", "t", "Enter"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim() == "host-b"
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !std::fs::read_to_string(&state)
+        .unwrap_or_default()
+        .contains("client.next 1 ")
+    {
+        assert!(std::time::Instant::now() < end, "never remembered");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }

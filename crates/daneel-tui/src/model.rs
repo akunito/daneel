@@ -279,13 +279,13 @@ impl Panel {
         Then::Stay
     }
 
-    /// Only the panes in one state, by its name in `STATE_NAMES`; another name is all of them.
     /// Only the panes of that machine; its heading stays, with its health, also when it has none.
     pub fn only_host(&mut self, name: &str) {
         self.only_host = Some(name.to_owned());
         self.arrange();
     }
 
+    /// Only the panes in one state, by its name in `STATE_NAMES`; another name is all of them.
     pub fn only(&mut self, state: &str) {
         self.only = STATE_NAMES.iter().position(|s| *s == state);
         self.at = 0;
