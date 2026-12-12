@@ -859,3 +859,231 @@ fn a_question_seen_twice_counts_once() {
         "{v}"
     );
 }
+
+#[derive(Clone, Debug)]
+enum Chain {
+    /// prefix a
+    A,
+    /// prefix b
+    B,
+    /// To that window of this machine by hand.
+    Hand(usize),
+    /// host-a's (0) or host-b's (1) agent asks, or works.
+    Ask(usize, bool),
+    /// Another client comes, has an a of its own, and goes.
+    Other,
+}
+
+/// P1-2 of the methodology handoff (the class of 668b6bc): random a, b, moves by hand, asks that come and go, and another client that comes
+/// and goes, against a model of the chain. An a that moves lands on a pane that waits, other than the one it left; the first a of a chain
+/// keeps where the client was, later ones keep that; an a with nowhere else to go changes nothing; b goes to where the chain began, and b
+/// again comes back; nothing is kept for a client that is gone. Run as the keys run them (DANEEL_CLIENT), so each step ends when it ends.
+/// Only asks: looking at a done pane marks it seen a little later, which would move the queue under the model.
+#[test]
+fn next_and_back_keep_to_the_chain() {
+    let Some(d) = Desk::new("opchain") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    d.here(&["new-window", "-d", "-t", "main:2", "exec cat"]);
+    d.here(&["new-session", "-d", "-s", "other", "exec cat"]);
+    let me = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let hosts = ["host-a", "host-b"];
+    // As run-shell gives it: socket, server, session.
+    let tmux = d.here(&["display-message", "-p", "#{socket_path},#{pid},0"]);
+    let run = |client: &str, verb: &str| {
+        let o = d
+            .lab
+            .daneel(&[verb])
+            .env("DANEEL_CLIENT", client)
+            .env("TMUX", tmux.trim())
+            .output()
+            .expect("spawn");
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    // Where this client is, and the host its tab shows ("" for this machine's own).
+    let place = || {
+        let all = d.here(&[
+            "list-clients",
+            "-F",
+            "#{client_name}\t#{session_id}:#{window_id}.#{pane_id}\t#{@daneel_host}",
+        ]);
+        let line = all
+            .lines()
+            .find(|l| l.split('\t').next() == Some(me.as_str()))
+            .unwrap_or("")
+            .to_owned();
+        let mut f = line.split('\t').skip(1);
+        (
+            f.next().unwrap_or("").to_owned(),
+            f.next().unwrap_or("").to_owned(),
+        )
+    };
+    let vars = || {
+        let all = d.here(&["show-environment", "-gh"]);
+        let mut v: Vec<String> = all
+            .lines()
+            .filter(|l| l.starts_with("DANEEL_BACK_") || l.starts_with("DANEEL_NEXT_"))
+            .map(str::to_owned)
+            .collect();
+        v.sort();
+        v
+    };
+    let pid = || {
+        let all = d.here(&["list-clients", "-F", "#{client_name} #{client_pid}"]);
+        let line = all
+            .lines()
+            .find(|l| l.split(' ').next() == Some(me.as_str()));
+        line.and_then(|l| l.split(' ').nth(1))
+            .unwrap_or("")
+            .to_owned()
+    };
+    let asks = |v: &daneel_json::Value, host: &str| {
+        v.get("hosts")
+            .and_then(daneel_json::Value::as_array)
+            .unwrap_or_default()
+            .iter()
+            .any(|h| {
+                h.get("host").and_then(daneel_json::Value::as_str) == Some(host)
+                    && h.to_string().contains("\"state\":\"blocked\"")
+            })
+    };
+    let set = |h: usize, ask: bool| {
+        d.lab.h.tmux(
+            hosts[h],
+            &[
+                "set-option",
+                "-p",
+                "-t",
+                "main:1",
+                "@claude",
+                if ask { "ask" } else { "busy" },
+            ],
+        );
+        d.lab
+            .wait("the service to see it", |v| asks(v, hosts[h]) == ask);
+    };
+    daneel_lab::prop::check(
+        "chain",
+        &[0xf1bb_cdcb_fa53_e0a8],
+        8,
+        |r| {
+            (0..r.range(4, 12))
+                .map(|_| match r.below(10) {
+                    0..=3 => Chain::A,
+                    4 | 5 => Chain::B,
+                    6 => Chain::Hand(*r.pick(&[0, 2])),
+                    7 | 8 => Chain::Ask(r.range(0, 1), r.below(3) != 0),
+                    _ => Chain::Other,
+                })
+                .collect()
+        },
+        |steps| {
+            // From scratch: this machine's first window, nobody asks, nothing kept.
+            for v in vars() {
+                let name = v.split('=').next().unwrap_or("").to_owned();
+                d.here(&["set-environment", "-gu", &name]);
+            }
+            // Every run alone (shrinking runs it again and again): no tab left by one before, the other session anew, the client on main:0.
+            d.here(&["switch-client", "-c", &me, "-t", "main:0"]);
+            for w in d
+                .here(&["list-windows", "-t", "main", "-F", "#{window_index}"])
+                .lines()
+            {
+                if w != "0" && w != "2" {
+                    d.here(&["kill-window", "-t", &format!("main:{w}")]);
+                }
+            }
+            d.here(&["kill-session", "-t", "other"]);
+            d.here(&["new-session", "-d", "-s", "other", "exec cat"]);
+            let mut wait = [false, false];
+            for h in 0..2 {
+                set(h, false);
+            }
+            let (mut start, mut chain): (Option<String>, Option<String>) = (None, None);
+            for (i, s) in steps.iter().enumerate() {
+                let (p0, h0) = place();
+                match s {
+                    Chain::A => {
+                        let v0 = vars();
+                        let said = run(&me, "next");
+                        let (p1, h1) = place();
+                        let q: Vec<&str> = (0..2).filter(|&h| wait[h]).map(|h| hosts[h]).collect();
+                        if q.is_empty() || (q.len() == 1 && q[0] == h0) {
+                            if p1 != p0 || vars() != v0 {
+                                return Err(format!(
+                                    "step {i}: an a with nowhere to go moved or changed {p0} -> {p1}, {v0:?} -> {:?} {said}",
+                                    vars()
+                                ));
+                            }
+                            continue;
+                        }
+                        if p1 == p0 || !q.contains(&h1.as_str()) || h1 == h0 {
+                            return Err(format!(
+                                "step {i}: a from {h0:?} went to {h1:?} ({p1}), waiting: {q:?} {said}"
+                            ));
+                        }
+                        if chain.as_deref() != Some(p0.as_str()) {
+                            start = Some(p0);
+                        }
+                        chain = Some(p1);
+                    }
+                    Chain::B => {
+                        let said = run(&me, "back");
+                        let (p1, _) = place();
+                        let want = start.clone().unwrap_or_else(|| p0.clone());
+                        if p1 != want {
+                            return Err(format!(
+                                "step {i}: b went to {p1}, not to where the chain began: {want} {said}"
+                            ));
+                        }
+                        if start.is_some() {
+                            start = Some(p0);
+                        }
+                        chain = None;
+                    }
+                    Chain::Hand(w) => {
+                        d.here(&["select-window", "-t", &format!("main:{w}")]);
+                    }
+                    Chain::Ask(h, ask) => {
+                        set(*h, *ask);
+                        wait[*h] = *ask;
+                    }
+                    Chain::Other => {
+                        d.attach(1, "other");
+                        let all = d.here(&["list-clients", "-F", "#{client_name}"]);
+                        let other = all.lines().find(|c| *c != me).unwrap_or("").to_owned();
+                        run(&other, "next");
+                        d.out.ok(&["kill-window", "-t", "lab:1"]);
+                        d.wait(&["list-clients", "-F", "x"], |c| c.lines().count() == 1);
+                    }
+                }
+                // What is kept: where this client's chain began, and where its last a put it; nothing of a client that is gone.
+                if matches!(s, Chain::A | Chain::B) {
+                    let v = vars();
+                    let mine = pid();
+                    if let Some(gone) = v.iter().find(|l| !l.contains(&format!("_{mine}="))) {
+                        return Err(format!(
+                            "step {i}: kept for a client that is gone: {gone} (clients: {:?}, mine {mine:?})",
+                            d.here(&[
+                                "list-clients",
+                                "-F",
+                                "#{client_pid} #{session_name} #{client_name}"
+                            ])
+                        ));
+                    }
+                    let back = v
+                        .iter()
+                        .find_map(|l| l.strip_prefix(&format!("DANEEL_BACK_{mine}=")));
+                    if back != start.as_deref() {
+                        return Err(format!(
+                            "step {i}: the chain began at {back:?}, the model says {start:?}"
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+}

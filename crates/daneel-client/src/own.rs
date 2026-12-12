@@ -174,6 +174,7 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
 /// When nothing waits, the client is told so.
 pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     let client = client(config)?;
+    forget_gone(config);
     let mut queue: Vec<(usize, &HostPanes, &PaneRow)> = Vec::new();
     for (i, h) in hosts.iter().enumerate() {
         if !h.counts() || h.server.is_none() {
@@ -287,6 +288,28 @@ fn get(config: &Config, var: &str) -> Option<String> {
     Some(line.trim().strip_prefix(var)?.strip_prefix('=')?.to_owned())
 }
 
+/// The chains of clients that are gone: nothing else removes them (hand check, 2026-12-12), and a new client may get an old pid.
+fn forget_gone(config: &Config) {
+    let Some(pids) = local_tmux(config, &["list-clients", "-F", "#{client_pid}"], DEADLINE) else {
+        return;
+    };
+    let Some(all) = local_tmux(config, &["show-environment", "-gh"], DEADLINE) else {
+        return;
+    };
+    for line in all.lines() {
+        let name = line.split('=').next().unwrap_or("");
+        let Some(pid) = name
+            .strip_prefix("DANEEL_BACK_")
+            .or_else(|| name.strip_prefix("DANEEL_NEXT_"))
+        else {
+            continue;
+        };
+        if !pids.lines().any(|p| p == pid) {
+            set(config, name, None);
+        }
+    }
+}
+
 fn set(config: &Config, var: &str, value: Option<&str>) {
     let args: &[&str] = match value {
         Some(v) => &["set-environment", "-gh", var, v],
@@ -298,6 +321,7 @@ fn set(config: &Config, var: &str, value: Option<&str>) {
 /// `prefix b`: the client goes back to where its chain of `next` began; from there, `b` again comes back to where it left.
 pub fn back(config: &Config) -> Result<(), &'static str> {
     let client = client(config)?;
+    forget_gone(config);
     let Place { pid, at: now, .. } =
         place(config, &client.name).ok_or("there is nowhere to go back to")?;
     let var = format!("DANEEL_BACK_{pid}");
