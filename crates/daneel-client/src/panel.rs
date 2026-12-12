@@ -60,6 +60,8 @@ pub struct PaneRow {
     pub title: String,
     /// Unix time of the last output in its window, by that host's clock; 0: not known.
     pub activity: i64,
+    /// Snoozed until then (Unix time, this machine's clock); 0: not snoozed.
+    pub snoozed: i64,
 }
 
 impl HostPanes {
@@ -74,9 +76,26 @@ impl HostPanes {
 }
 
 /// The second says whether what is known about the host still holds.
-pub(crate) fn to_wire<'a>(rows: impl Iterator<Item = (Row<'a>, bool)>) -> Value {
-    let hosts = rows.map(|(row, current)| {
+/// The third: the panes of it that are snoozed, and until when (Unix time).
+pub(crate) fn to_wire<'a>(rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>)>) -> Value {
+    let hosts = rows.map(|(row, current, snoozed)| {
         let mut o = host_json(&row, false);
+        if !snoozed.is_empty()
+            && let Some((_, Value::Array(panes))) = o.iter_mut().find(|(k, _)| k == "panes")
+        {
+            for p in panes {
+                let id = p.get("pane_id").and_then(Value::as_i64);
+                if let (Some(until), Value::Object(f)) = (
+                    snoozed
+                        .iter()
+                        .find(|z| Some(i64::from(z.0)) == id)
+                        .map(|z| z.1),
+                    p,
+                ) {
+                    f.push(("snoozed_until".to_owned(), Value::Int(until)));
+                }
+            }
+        }
         o.push(("current".to_owned(), Value::Bool(current)));
         Value::Object(o)
     });
@@ -102,6 +121,11 @@ pub fn rank(s: Option<AgentState>) -> Option<usize> {
     }
 }
 
+/// For `prefix a`: what waits, and is not snoozed.
+pub fn queued(p: &PaneRow) -> bool {
+    waits(p) && p.snoozed == 0
+}
+
 /// For a person.
 pub fn waits(p: &PaneRow) -> bool {
     matches!(
@@ -114,7 +138,12 @@ pub fn waits(p: &PaneRow) -> bool {
 /// `host`: the host's place in the answer.
 pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, usize, &str, i64, i64) {
     (
-        rank(p.state).unwrap_or(STATES),
+        // Snoozed: after what is done, before what works (board Panel: "oldest first · snoozed last").
+        match rank(p.state) {
+            Some(0) if p.snoozed > 0 => 5,
+            Some(r) => 2 * r,
+            None => 2 * STATES,
+        },
         p.state.is_none(),
         match p.activity {
             _ if !waits(p) => 0,
@@ -209,6 +238,7 @@ fn pane(v: &Value) -> Option<PaneRow> {
         path: text(v, "path")?,
         title: text(v, "title")?,
         activity: int("activity").unwrap_or(0),
+        snoozed: int("snoozed_until").unwrap_or(0),
     })
 }
 
@@ -255,11 +285,12 @@ mod tests {
             reply,
             age: reply.map(|_| Duration::from_millis(1500)),
         };
+        // The first host's pane 5 is snoozed until then; in its session group it is the same pane twice.
         let rows = [
-            (row(None, Some(&reply)), true),
-            (row(Some(&e), Some(&reply)), true),
-            (row(Some(&e), None), false),
-            (row(None, None), false),
+            (row(None, Some(&reply)), true, vec![(5, 1_000_000)]),
+            (row(Some(&e), Some(&reply)), true, vec![]),
+            (row(Some(&e), None), false, vec![]),
+            (row(None, None), false, vec![]),
         ];
         let wire = to_wire(rows.into_iter()).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
@@ -289,9 +320,14 @@ mod tests {
             assert_eq!(ids, [(5, "s"), (6, "s")]);
             assert_eq!(h.panes[0].state, Some(AgentState::Blocked(Block::Question)));
             assert_eq!(h.panes[0].activity, 17);
+            assert_eq!(h.panes[1].snoozed, 0);
             assert!(h.counts());
             assert_eq!(h.panes[1].state, None);
         }
+        assert_eq!(
+            (hosts[0].panes[0].snoozed, hosts[1].panes[0].snoozed),
+            (1_000_000, 0)
+        );
         assert!(!hosts[2].counts() && !hosts[3].counts());
         let old = HostPanes {
             age: Some(STALE),
@@ -307,5 +343,40 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// Board Panel: "NEED YOU · oldest first · snoozed last": a snoozed ask after what is done, before what works; never in prefix a's queue.
+    #[test]
+    fn a_snoozed_ask_waits_last() {
+        let p = |state: &str, snoozed: i64| PaneRow {
+            session: "s".into(),
+            window: 0,
+            pane_id: 1,
+            window_name: String::new(),
+            command: String::new(),
+            state: AgentState::from_wire(state),
+            path: String::new(),
+            title: String::new(),
+            activity: 5,
+            snoozed,
+        };
+        let all = [
+            p("blocked:question", 0),
+            p("error", 0),
+            p("done", 0),
+            p("blocked:question", 9),
+            p("working", 0),
+            p("idle", 0),
+        ];
+        let keys: Vec<_> = all.iter().map(|x| order(0, x).0).collect();
+        assert!(
+            keys.is_sorted() && keys.windows(2).all(|w| w[0] < w[1]),
+            "{keys:?}"
+        );
+        assert_eq!(
+            all.iter().map(queued).collect::<Vec<_>>(),
+            [true, true, true, false, false, false]
+        );
+        assert!(waits(&all[3]), "still shown under NEED YOU");
     }
 }

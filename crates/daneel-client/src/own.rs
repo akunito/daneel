@@ -1,6 +1,6 @@
 //! What can be done with a pane of this machine.
 
-use crate::panel::{HostPanes, PaneRow, ServerId, order, waits};
+use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::local_tmux;
@@ -179,7 +179,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
         if !h.counts() || h.server.is_none() {
             continue;
         }
-        queue.extend(h.panes.iter().filter(|p| waits(p)).map(|p| (i, h, p)));
+        queue.extend(h.panes.iter().filter(|p| queued(p)).map(|p| (i, h, p)));
     }
     if queue.is_empty() {
         tell(config, &client.name, "nothing waits for you");

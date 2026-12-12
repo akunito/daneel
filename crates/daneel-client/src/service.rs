@@ -8,7 +8,7 @@ use crate::status::{self, HostStatus};
 use crate::{Report, Source};
 use daneel_core::config::{Config, Host};
 use daneel_core::log::{Level, Logger};
-use daneel_core::state::Counts;
+use daneel_core::state::{AgentState, Counts};
 use daneel_core::{Code, Error};
 use daneel_json::{Value, parse_bytes};
 use daneel_proto::Reply;
@@ -33,8 +33,8 @@ fn request(verb: &str, config: &Config) -> String {
     format!("{verb} {:016x}\n", h.finish())
 }
 
-/// Longer than any request.
-const MAX_REQUEST: u64 = 64;
+/// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit).
+const MAX_REQUEST: u64 = 256;
 
 /// For a local peer, so that one that stops half way does not hold up the rest.
 const PEER_TIMEOUT: Duration = Duration::from_millis(500);
@@ -80,6 +80,55 @@ struct State {
     error: Option<(Error, Duration)>,
     /// The last good answer, kept while the host fails, and when it came (`since_boot`).
     last: Option<(Reply, Duration)>,
+    /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
+    /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
+    snoozed: Vec<Snooze>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Snooze {
+    server: (u32, u64),
+    pane: u32,
+    /// The ask that was snoozed, as the agent's state says it (`ask`, `blocked:permission`, …): another kind is another question. Not the
+    /// window's activity: a Claude that waits at a permission prompt prints every second (measured on Claude Code 2.1.337, inline and
+    /// fullscreen), so it would end every snooze at once. An answer and a new question of the same kind within one poll go unseen.
+    state: String,
+    /// Unix time, by this machine's clock.
+    until: i64,
+}
+
+/// How long `daneel snooze` takes an ask off the queue, in minutes (the boards: 15 m).
+pub const SNOOZE_MINUTES: i64 = 15;
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Whether the snooze holds for this answer: its server, its pane still asking the same kind of thing, before its time.
+fn holds(z: &Snooze, r: &Reply, now: i64) -> bool {
+    r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(z.server)
+        && z.until > now
+        && r.panes
+            .iter()
+            .any(|p| p.pane_id == z.pane && p.state == z.state)
+}
+
+/// Only the snoozes that still hold.
+fn holding(snoozed: &mut Vec<Snooze>, r: &Reply, now: i64) {
+    snoozed.retain(|z| holds(z, r, now));
+}
+
+/// The counts of an answer, with the asks that are snoozed left out (each pane once: a session group lists it in each session).
+fn counted(r: &Reply, snoozed: &[Snooze], now: i64) -> Counts {
+    let mut c = Counts::of(&r.panes);
+    for (i, z) in snoozed.iter().enumerate() {
+        if holds(z, r, now) && !snoozed[..i].iter().any(|y| y.pane == z.pane) {
+            c.blocked = c.blocked.saturating_sub(1);
+        }
+    }
+    c
 }
 
 impl State {
@@ -131,7 +180,7 @@ pub fn serve(config: &Config, runtime: &Path) -> Result<std::convert::Infallible
         loop {
             match listener.accept() {
                 // A peer that goes away in the middle is its own problem.
-                Ok((peer, _)) => drop(answer(peer, config, &hosts, &states)),
+                Ok((peer, _)) => drop(answer(peer, config, &hosts, &states, &changed)),
                 // Out of descriptors, most likely: accept would fail again at once.
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -223,10 +272,15 @@ fn watch(
         let wait = match answer {
             Ok(r) => {
                 backoff.good(now);
-                *lock(state) = State {
+                let mut held = lock(state);
+                let mut snoozed = std::mem::take(&mut held.snoozed);
+                holding(&mut snoozed, &r, unix_now());
+                *held = State {
                     error: None,
                     last: Some((r, since_boot())),
+                    snoozed,
                 };
+                drop(held);
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
@@ -280,7 +334,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
             let last = s.last.as_ref().filter(|_| s.is_current(now, limit));
             HostStatus {
                 host: &h.name,
-                counts: last.map(|(r, _)| Counts::of(&r.panes)),
+                counts: last.map(|(r, _)| counted(r, &s.snoozed, unix_now())),
                 rejected: last.map_or(0, |(r, _)| r.rejected),
                 error: s.error.as_ref().map(|(e, _)| e),
                 age: s.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
@@ -329,6 +383,7 @@ fn answer(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
+    changed: &Changed,
 ) -> std::io::Result<()> {
     peer.set_read_timeout(Some(PEER_TIMEOUT))?;
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
@@ -342,6 +397,17 @@ fn answer(
         g if g == request("panel", config) => {
             let text = panel_text(config, hosts, states);
             return peer.write_all(text.as_bytes());
+        }
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("snooze", config).trim_end())) =>
+        {
+            let said = snooze_in(
+                hosts,
+                states,
+                g.trim_end().splitn(3, ' ').nth(2).unwrap_or(""),
+            );
+            changed.notify();
+            return peer.write_all(said.as_bytes());
         }
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
@@ -364,6 +430,63 @@ fn answer(
     peer.write_all(report.to_wire().as_bytes())
 }
 
+/// `HOST PID-START PANE MINUTES`; 0 minutes ends a snooze. What to answer: `ok`, or `ERR` and why.
+fn snooze_in(hosts: &[&Host], states: &[Mutex<State>], args: &str) -> &'static str {
+    let mut f = args.split(' ');
+    let (Some(host), Some(server), Some(pane), Some(minutes), None) =
+        (f.next(), f.next(), f.next(), f.next(), f.next())
+    else {
+        return "ERR usage\n";
+    };
+    let server = server
+        .split_once('-')
+        .and_then(|(p, t)| Some((p.parse::<u32>().ok()?, t.parse::<u64>().ok()?)));
+    let (Some(server), Ok(pane), Ok(minutes)) =
+        (server, pane.parse::<u32>(), minutes.parse::<i64>())
+    else {
+        return "ERR usage\n";
+    };
+    if !(0..=24 * 60).contains(&minutes) {
+        return "ERR usage\n";
+    }
+    let Some(i) = hosts.iter().position(|h| h.name == host) else {
+        return "ERR no_host\n";
+    };
+    let mut held = lock(&states[i]);
+    let held = &mut *held;
+    if minutes == 0 {
+        let before = held.snoozed.len();
+        held.snoozed
+            .retain(|z| !(z.server == server && z.pane == pane));
+        return if held.snoozed.len() < before {
+            "ok\n"
+        } else {
+            "ERR not_snoozed\n"
+        };
+    }
+    let asks = held.last.as_ref().and_then(|(r, _)| {
+        let on = r.server.as_ref().map(|s| (s.pid, s.start_time)) == Some(server);
+        let p = r.panes.iter().find(|p| on && p.pane_id == pane)?;
+        matches!(
+            AgentState::from_wire(&p.state),
+            Some(AgentState::Blocked(_))
+        )
+        .then(|| p.state.clone())
+    });
+    let Some(state) = asks else {
+        return "ERR not_asking\n";
+    };
+    held.snoozed
+        .retain(|z| !(z.server == server && z.pane == pane));
+    held.snoozed.push(Snooze {
+        server,
+        pane,
+        state,
+        until: unix_now() + minutes * 60,
+    });
+    "ok\n"
+}
+
 fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
     Row {
         host: &host.name,
@@ -376,18 +499,33 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
 fn panel_text(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
-    let rows = hosts
-        .iter()
-        .zip(&held)
-        .map(|(h, s)| (row(h, s, now), s.is_current(now, limit)));
+    let at = unix_now();
+    let rows = hosts.iter().zip(&held).map(|(h, s)| {
+        let server = s
+            .last
+            .as_ref()
+            .and_then(|(r, _)| r.server.as_ref())
+            .map(|v| (v.pid, v.start_time));
+        let snoozed = s
+            .snoozed
+            .iter()
+            .filter(|z| Some(z.server) == server && z.until > at)
+            .map(|z| (z.pane, z.until))
+            .collect();
+        (row(h, s, now), s.is_current(now, limit), snoozed)
+    });
     panel::to_wire(rows).to_string()
 }
 
 fn ask(verb: &str, config: &Config, runtime: &Path, limit: Duration) -> std::io::Result<Vec<u8>> {
+    ask_line(&request(verb, config), runtime, limit)
+}
+
+fn ask_line(line: &str, runtime: &Path, limit: Duration) -> std::io::Result<Vec<u8>> {
     let mut s = UnixStream::connect(socket_path(runtime))?;
     s.set_read_timeout(Some(limit))?;
     s.set_write_timeout(Some(limit))?;
-    s.write_all(request(verb, config).as_bytes())?;
+    s.write_all(line.as_bytes())?;
     let mut b = Vec::new();
     s.read_to_end(&mut b)?;
     Ok(b)
@@ -413,6 +551,63 @@ pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
     }
 }
 
+/// Takes an ask off the queue for `minutes` (0: back on it), in the running service. `server` is PID-START.
+pub fn snooze(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    server: &str,
+    pane: u32,
+    minutes: i64,
+) -> Result<(), Error> {
+    let line = format!(
+        "{} {host} {server} {pane} {minutes}\n",
+        request("snooze", config).trim_end()
+    );
+    use std::io::ErrorKind::{ConnectionRefused, ConnectionReset, NotFound};
+    let older = || {
+        Error::new(
+            Code::NoService,
+            "restart the service: it does not know snooze, or its settings are old",
+        )
+    };
+    let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {
+            return Err(Error::new(
+                Code::NoService,
+                "no service is running: daneel client run",
+            ));
+        }
+        // An older one reads 64 bytes and closes on the rest (the audit measured ECONNRESET on Linux).
+        Err(e) if e.kind() == ConnectionReset => return Err(older()),
+        Err(e) => {
+            return Err(Error::new(
+                Code::NoService,
+                format!("the service does not answer: {e}"),
+            ));
+        }
+    };
+    match said.trim_end() {
+        "ok" => Ok(()),
+        "ERR not_asking" => Err(Error::new(
+            Code::Usage,
+            "that pane does not ask for anything now",
+        )),
+        "ERR not_snoozed" => Err(Error::new(Code::Usage, "that pane is not snoozed")),
+        "ERR no_host" => Err(Error::new(
+            Code::Usage,
+            format!("the service has no host {host:?}"),
+        )),
+        "ERR usage" => Err(Error::new(
+            Code::Usage,
+            "the service does not take that server or pane",
+        )),
+        // An older service, or one of another configuration, says nothing to it.
+        _ => Err(older()),
+    }
+}
+
 /// The status line from a running service; `None` when there is none or it cannot say. Never asks the hosts: a status bar does not wait.
 pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
     let line = ask("status", config, runtime, PEER_TIMEOUT).ok()?;
@@ -422,6 +617,139 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
+    fn reply(pid: u32, start: u64, state: &str) -> Reply {
+        let line = |session: &str| {
+            let f = [
+                session, "3", "@7", "%5", "w", "claude", state, "", "", "1", "1", "0", "17",
+                "/tmp", "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP {pid} {start} 3.7b\n{}\n{}\nEND n\n",
+            line("s"),
+            line("twin")
+        );
+        daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+    }
+
+    /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the
+    /// counts leave its pane out once, also when a session group lists it twice.
+    #[test]
+    fn a_snooze_holds_only_for_its_question() {
+        let z = Snooze {
+            server: (42, 99),
+            pane: 5,
+            state: "blocked:permission".into(),
+            until: 1000,
+        };
+        let asks = reply(42, 99, "blocked:permission");
+        assert!(holds(&z, &asks, 999));
+        assert_eq!(
+            (
+                Counts::of(&asks.panes).blocked,
+                counted(&asks, &[z.clone(), z.clone()], 999).blocked
+            ),
+            (1, 0)
+        );
+        for (r, now, why) in [
+            (&asks, 1000, "its time is up"),
+            (
+                &reply(42, 98, "blocked:permission"),
+                999,
+                "the server was started again",
+            ),
+            (
+                &reply(42, 99, "blocked:question"),
+                999,
+                "another kind of question",
+            ),
+            (&reply(42, 99, "busy"), 999, "answered"),
+        ] {
+            assert!(!holds(&z, r, now), "{why}");
+            let mut all = vec![z.clone()];
+            holding(&mut all, r, now);
+            assert!(all.is_empty(), "{why}");
+        }
+        let mut none = reply(42, 99, "blocked:permission");
+        none.server = None;
+        assert!(!holds(&z, &none, 999), "no server");
+    }
+
+    /// An older service reads 64 bytes of a request and closes on the rest; the client says to restart it, not that it does not answer.
+    #[test]
+    fn an_older_service_is_told_apart() {
+        let dir = std::env::temp_dir().join(format!("dsnz-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("daneel/s")).expect("mkdir");
+        let tree =
+            daneel_json::parse(r#"{"hosts":{"a-host-with-a-long-name-x":{}}}"#).expect("JSON");
+        let config = daneel_core::config::from_value(tree).expect("config");
+        let l = UnixListener::bind(socket_path(&dir)).expect("bind");
+        let old = std::thread::spawn(move || {
+            let (mut peer, _) = l.accept().expect("accept");
+            let mut first = [0; 64];
+            let _ = peer.read(&mut first);
+        });
+        let e = snooze(
+            &config,
+            &dir,
+            "a-host-with-a-long-name-x",
+            "4294967295-18446744073709551615",
+            4_294_967_295,
+            15,
+        );
+        old.join().expect("join");
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = e.expect_err("refused");
+        assert!(e.message.starts_with("restart the service"), "{e:?}");
+    }
+
+    /// What the socket takes for a snooze, and what it refuses.
+    #[test]
+    fn a_snooze_request_is_checked() {
+        let host = Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+        };
+        let hosts = [&host];
+        let states = [Mutex::new(State {
+            error: None,
+            last: Some((reply(42, 99, "blocked:question"), Duration::ZERO)),
+            snoozed: Vec::new(),
+        })];
+        for (args, said) in [
+            ("host-a 42-99 5", "ERR usage\n"),
+            ("host-a 42-99 5 15 x", "ERR usage\n"),
+            ("host-a 42-99 5 -1", "ERR usage\n"),
+            ("host-a 42-99 5 1441", "ERR usage\n"),
+            ("host-a 42 5 15", "ERR usage\n"),
+            ("host-a 99999999999-99 5 15", "ERR usage\n"),
+            ("host-a 42-99 %5 15", "ERR usage\n"),
+            ("host-z 42-99 5 15", "ERR no_host\n"),
+            ("host-a 42-98 5 15", "ERR not_asking\n"),
+            ("host-a 42-99 6 15", "ERR not_asking\n"),
+            ("host-a 42-99 5 0", "ERR not_snoozed\n"),
+            ("host-a 42-99 5 15", "ok\n"),
+            ("host-a 42-99 5 15", "ok\n"),
+            ("host-a 42-99 5 0", "ok\n"),
+            ("host-a 42-99 5 0", "ERR not_snoozed\n"),
+        ] {
+            assert_eq!(snooze_in(&hosts, &states, args), said, "{args}");
+        }
+        // Snoozed twice, it is there once, for the question it was given.
+        snooze_in(&hosts, &states, "host-a 42-99 5 15");
+        snooze_in(&hosts, &states, "host-a 42-99 5 15");
+        let held = lock(&states[0]);
+        assert_eq!(held.snoozed.len(), 1);
+        assert_eq!(held.snoozed[0].state, "blocked:question");
+    }
 
     #[test]
     fn backoff_doubles_to_its_limit_and_starts_over_only_after_a_stable_minute() {

@@ -12,7 +12,7 @@ mod status;
 pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS};
 pub use doctor::doctor;
 pub use list::{list, picker};
-pub use service::{cached, panel_now, serve, status_line};
+pub use service::{SNOOZE_MINUTES, cached, panel_now, serve, snooze, status_line};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 
 use daneel_core::config::{Config, Host};

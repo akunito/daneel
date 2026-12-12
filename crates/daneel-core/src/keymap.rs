@@ -16,6 +16,7 @@ pub enum Do {
     Filter,
     State,
     Seen,
+    Snooze,
     Help,
     Close,
 }
@@ -42,6 +43,7 @@ const ALL: &[Entry] = &[
     (Do::Filter, "filter", &["/"], &[]),
     (Do::State, "state", &["s"], &[]),
     (Do::Seen, "seen", &["x"], &[]),
+    (Do::Snooze, "snooze", &["z"], &[]),
     (Do::Help, "help", &["?"], &[]),
     (Do::Close, "close", &["q", "Esc"], &[]),
 ];

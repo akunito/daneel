@@ -23,6 +23,13 @@ pub enum Then {
         server: i64,
         pane: i64,
     },
+    /// Off the queue for a while (`on`), or back on it.
+    Snooze {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        on: bool,
+    },
 }
 
 /// This machine.
@@ -40,7 +47,7 @@ pub(crate) type Look = (i64, i64, Vec<Vec<(char, Style)>>);
 pub(crate) type Only = Option<usize>;
 
 pub use daneel_client::panel::STATE_NAMES;
-pub(crate) use daneel_client::panel::{STATES, order, rank, says, waits};
+pub(crate) use daneel_client::panel::{STATES, order, queued, rank, says, waits};
 
 /// One pane among all there are, also after the next answer has put it somewhere else.
 #[derive(Clone, PartialEq, Eq)]
@@ -83,6 +90,8 @@ pub struct Panel {
     pub(crate) typing: bool,
     pub(crate) help: bool,
     pub(crate) message: Option<&'static str>,
+    /// Seconds east of UTC here, for "back at HH:MM".
+    pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
     selected: Option<Id>,
     /// The line of the selected pane, and of where it was once it is gone.
@@ -114,6 +123,7 @@ impl Panel {
             typing: false,
             help: false,
             message: None,
+            utc_offset: 0,
             lines: Vec::new(),
             selected: None,
             at: 0,
@@ -257,6 +267,29 @@ impl Panel {
                 (None, Some(_)) => self.message = Some("so far only on this machine"),
                 (None, None) => {}
             },
+            Some(Do::Snooze) => match self.selected() {
+                _ if self.beyond => {}
+                Some((h, p)) => match (h.server, p.snoozed > 0, p.state) {
+                    (Some(server), true, _) => {
+                        return Then::Snooze {
+                            host: h.name.clone(),
+                            server,
+                            pane: p.pane_id,
+                            on: false,
+                        };
+                    }
+                    (Some(server), false, Some(AgentState::Blocked(_))) => {
+                        return Then::Snooze {
+                            host: h.name.clone(),
+                            server,
+                            pane: p.pane_id,
+                            on: true,
+                        };
+                    }
+                    _ => self.message = Some("only what asks can be snoozed"),
+                },
+                None => {}
+            },
             Some(Do::State) => {
                 self.only = match self.only {
                     None => Some(0),
@@ -290,6 +323,11 @@ impl Panel {
         self.only = STATE_NAMES.iter().position(|s| *s == state);
         self.at = 0;
         self.arrange();
+    }
+
+    /// Seconds east of UTC, as `date +%z` says them.
+    pub fn utc_offset(&mut self, seconds: i64) {
+        self.utc_offset = seconds;
     }
 
     pub fn say(&mut self, what: &'static str) {

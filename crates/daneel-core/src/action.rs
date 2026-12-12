@@ -202,6 +202,13 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "panel.snooze",
+        args: &[],
+        risk: Risk::None,
+        summary: "an ask off the queue for 15 minutes, or back on it",
+        panel: true,
+    },
+    Action {
         id: "panel.state",
         args: &[],
         risk: Risk::None,

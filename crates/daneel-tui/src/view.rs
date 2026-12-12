@@ -1,9 +1,8 @@
 //! docs/img/panel.png is what it should look like.
 
-use crate::model::{Line, PREVIEW, Panel, STATES, rank, says, waits};
+use crate::model::{Line, PREVIEW, Panel, STATES, queued, rank, says};
 use daneel_client::STALE;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
-use daneel_core::state::AgentState;
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Style, columns, rgb};
 use std::time::Duration;
@@ -53,8 +52,11 @@ const LEGEND: [(&str, &str); STATES] = [
     ("working", "a turn is running"),
 ];
 
-fn mark(s: Option<AgentState>) -> (&'static str, Style) {
-    rank(s).map_or((" ", TEXT), |i| MARKS[i])
+fn mark(p: &PaneRow) -> (&'static str, Style) {
+    if p.snoozed > 0 {
+        return ("◷", FAINT);
+    }
+    rank(p.state).map_or((" ", TEXT), |i| MARKS[i])
 }
 
 /// Room for what a pane says, and then for where it is too.
@@ -104,7 +106,8 @@ impl Panel {
         f.paint(0, on(TEXT, theme::TITLE));
         let mut x = f.put(1, 0, "daneel", bold(OWN), f.width()) + 2;
         let all = || self.hosts.iter().filter(|h| h.counts());
-        let need = all().flat_map(|h| &h.panes).filter(|p| waits(p)).count();
+        // Snoozed: off the queue (board Panel counts it out of "need you", and shows it).
+        let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
         let online = self.hosts.iter().filter(|h| h.health == Health::Ok).count();
         x = f.put(x, 0, &format!("{need} need you"), TEXT, f.width());
         let hosts = self.hosts.len();
@@ -266,7 +269,7 @@ impl Panel {
             f.paint(y, on(TEXT, theme::SELECTED));
             f.put(0, y, "◆", OWN, 1);
         }
-        let (m, style) = mark(p.state);
+        let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
         let name = faint(if waiting { HEAD } else { TEXT });
         let mut x = 4;
@@ -299,7 +302,7 @@ impl Panel {
                     end -= wide + 2;
                 }
             }
-            let (what, style) = work(p, waiting);
+            let (what, style) = work(p, waiting, self.now, self.utc_offset);
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
@@ -389,14 +392,19 @@ impl Panel {
         }
         // How many there are of each, on the right.
         let mut n = [0; STATES];
-        let mut idle = 0;
+        let (mut idle, mut snoozed) = (0, 0);
         for p in &h.panes {
             match rank(p.state) {
+                Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
                 None => idle += 1,
             }
         }
-        let some = n.iter().copied().zip(MARKS).chain([(idle, ("·", FAINT))]);
+        let some = n
+            .iter()
+            .copied()
+            .zip(MARKS)
+            .chain([(snoozed, ("◷", FAINT)), (idle, ("·", FAINT))]);
         let some: Vec<_> = some
             .filter(|s| s.0 > 0)
             .map(|(n, (m, style))| (m, style, n.to_string()))
@@ -450,17 +458,30 @@ impl Panel {
             f.put(x.max(17) + 1, y, what, TEXT, f.width());
             y += 1;
         }
-        if above + body < y + 2 + LEGEND.len() {
+        // The marks, and the snoozed one: with their title where there is room for it.
+        // Where room is short, first its title goes, then the blank line before it.
+        let marks = LEGEND.len() + 1;
+        let room = (above + body).saturating_sub(y);
+        if room < marks {
             return;
         }
-        y += 1;
-        f.put(1, y, "the marks, here and in the bar", FAINT, f.width());
-        for (i, (word, says)) in LEGEND.iter().enumerate() {
+        if room > marks {
             y += 1;
-            let (m, st) = MARKS[i];
+        }
+        if room > marks + 1 {
+            f.put(1, y, "the marks, here and in the bar", FAINT, f.width());
+            y += 1;
+        }
+        let snoozed = (
+            ("◷", FAINT),
+            ("snoozed", "15 minutes off the queue; shown here only; z"),
+        );
+        let all = MARKS.iter().copied().zip(LEGEND).chain([snoozed]);
+        for ((m, st), (word, says)) in all {
             let x = f.put(1, y, m, st, 2) + 1;
             let x = f.put(x, y, word, HEAD, 9);
             f.put(x.max(12) + 1, y, says, TEXT, f.width());
+            y += 1;
         }
     }
 
@@ -496,6 +517,8 @@ impl Panel {
             ("state", "state"),
             ("filter", "filter"),
             ("next_group", "hosts"),
+            // Last, as on board Panel's footer.
+            ("snooze", "snooze"),
         ];
         let width = |k: &str, label: &str| columns(k) + 1 + label.len();
         let help = self.key_of("help");
@@ -562,7 +585,7 @@ fn place(h: &HostPanes, p: &PaneRow) -> String {
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
 
 /// What goes on in it.
-fn work(p: &PaneRow, waiting: bool) -> (String, Style) {
+fn work(p: &PaneRow, waiting: bool, now: i64, offset: i64) -> (String, Style) {
     // Agents put a mark of their own before the title.
     let title = match p.title.split_once(' ') {
         Some((m, rest)) if m.chars().count() == 1 && !m.is_ascii() => rest,
@@ -578,7 +601,16 @@ fn work(p: &PaneRow, waiting: bool) -> (String, Style) {
     };
     let (what, why) = says(s);
     let title = if title.is_empty() { &p.command } else { title };
-    let t = if waiting {
+    let t = if waiting && p.snoozed > 0 {
+        // Board Panel: "asks a question · snoozed 15 m, back at 17:05".
+        let left = ((p.snoozed - now).max(0) + 59) / 60;
+        let at = (p.snoozed + offset).rem_euclid(86_400) / 60;
+        format!(
+            "{what}{why} · snoozed {left} m, back at {:02}:{:02} · {title}",
+            at / 60,
+            at % 60
+        )
+    } else if waiting {
         format!("{what}{why} · {title}")
     } else if p.command == "claude" || *title == p.command {
         title.to_owned()

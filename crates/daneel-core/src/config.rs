@@ -99,6 +99,7 @@ pub const KEYS: &[(&str, Option<&str>)] = &[
     ("panel.keys.filter", Some("the preset's")),
     ("panel.keys.state", Some("the preset's")),
     ("panel.keys.seen", Some("the preset's")),
+    ("panel.keys.snooze", Some("the preset's")),
     ("panel.keys.help", Some("the preset's")),
     ("panel.keys.close", Some("the preset's")),
     ("poll.interval_ms", Some("2000")),

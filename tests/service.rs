@@ -535,3 +535,103 @@ fn the_end_of_a_burst_is_never_lost() {
         assert_eq!(state(&v, "host-a"), Some(want));
     }
 }
+
+/// `daneel snooze`: an ask leaves the counts while it is snoozed, and comes back when unsnoozed. A snooze holds only while its pane asks: once
+/// it has been answered, the next question of the same pane counts at once. Only what asks can be snoozed, and only what is snoozed unsnoozed.
+#[test]
+fn a_snoozed_ask_leaves_the_counts() {
+    let Some(l) = Lab::new("snooze", r#"{"interval_ms":500,"timeout_ms":600}"#) else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    l.set_state("host-b", "done");
+    let _service = l.service();
+    l.wait_status("both", |s| s == "!1 ✓1\n");
+    let server =
+        l.h.tmux("host-a", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let pane = pane.trim_start_matches('%');
+    let run = |args: &[&str]| {
+        let o = l
+            .daneel(&[&["--json"], args].concat())
+            .output()
+            .expect("spawn");
+        let v = daneel_json::parse(String::from_utf8_lossy(&o.stdout).trim()).expect("JSON");
+        (o.status.code(), v)
+    };
+    let code = |v: &Value| {
+        v.get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    // What does not ask, and a server that is not this one's, are refused.
+    let bpane = l.h.tmux(
+        "host-b",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let bserver =
+        l.h.tmux("host-b", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let (rc, v) = run(&["snooze", "host-b", &bserver, bpane.trim_start_matches('%')]);
+    assert_eq!((rc, code(&v)), (Some(2), "usage".into()), "{v}");
+    assert!(v.to_string().contains("does not ask"), "{v}");
+    let (rc, v) = run(&["snooze", "host-a", "1-1", pane]);
+    assert_eq!(rc, Some(2), "{v}");
+    let (rc, v) = run(&["unsnooze", "host-a", &server, pane]);
+    assert!(
+        rc == Some(2) && v.to_string().contains("not snoozed"),
+        "{v}"
+    );
+    // Snoozed: not counted. Unsnoozed: counted again.
+    let (rc, v) = run(&["snooze", "host-a", &server, pane]);
+    assert_eq!(rc, Some(0), "{v}");
+    l.wait_status("snoozed", |s| s == "✓1\n");
+    let (rc, v) = run(&["unsnooze", "host-a", &server, pane]);
+    assert_eq!(rc, Some(0), "{v}");
+    l.wait_status("back", |s| s == "!1 ✓1\n");
+    // Answered, and asking again: that is a new question.
+    let (rc, _) = run(&["snooze", "host-a", &server, pane]);
+    assert_eq!(rc, Some(0));
+    l.wait_status("snoozed again", |s| s == "✓1\n");
+    l.set_state("host-a", "busy");
+    l.wait_status("answered", |s| s == "✓1 ⧗1\n");
+    l.set_state("host-a", "ask");
+    l.wait_status("a new question counts", |s| s == "!1 ✓1\n");
+}
+
+/// This machine's own asks are snoozed as any other's (the CLI once refused them as "this machine").
+#[test]
+fn an_ask_of_this_machine_is_snoozed_too() {
+    let Some(l) = Lab::with(
+        "snzhere",
+        r#"{"interval_ms":500,"timeout_ms":600}"#,
+        &["here"],
+        |h| {
+            format!(
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}"}}"#,
+                h.path("here/tmux").display()
+            )
+        },
+    ) else {
+        return;
+    };
+    l.set_state("here", "ask");
+    let _service = l.service();
+    l.wait_status("it asks", |s| s.starts_with("!1"));
+    let server =
+        l.h.tmux("here", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = l.h.tmux(
+        "here",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let o = l
+        .daneel(&["snooze", "here", &server, pane.trim_start_matches('%')])
+        .output()
+        .expect("spawn");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    l.wait_status("snoozed", |s| !s.contains('!'));
+}

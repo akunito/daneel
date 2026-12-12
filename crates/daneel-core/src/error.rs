@@ -60,6 +60,7 @@ codes! {
     NoRuntimeDir "no_runtime_dir" Error "XDG_RUNTIME_DIR is not set"
     AlreadyRunning "already_running" Error "the client service is already running"
     Unknown "unknown" Error "the client service does not know"
+    NoService "no_service" Error "no client service is running, or it does not answer"
     NoTerminal "no_terminal" Error "there is no terminal to draw in"
     Output "output" Error "the output could not be written"
     PaneGone "pane_gone" Error "the pane, or its tmux server, is gone"

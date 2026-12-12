@@ -3,7 +3,7 @@
 
 use crate::fuzzy::score;
 use crate::recent::Uses;
-use daneel_client::panel::{Health, HostPanes, ServerId, order, rank, says, waits};
+use daneel_client::panel::{Health, HostPanes, ServerId, order, queued, rank, says};
 use daneel_core::state::AgentState;
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
@@ -182,7 +182,7 @@ impl Palette {
         self.items.clear();
         let nothing_waits = !hosts
             .iter()
-            .any(|h| h.counts() && h.panes.iter().any(waits));
+            .any(|h| h.counts() && h.panes.iter().any(queued));
         for (id, label, state) in ACTIONS {
             let (run, full) = match id {
                 "client.next" => (Run::Next, id.to_owned()),
@@ -786,7 +786,11 @@ mod tests {
         assert_eq!(p.said.as_deref(), Some("nothing waits for you"));
         let mut p = palette("", r#""done""#);
         typed(&mut p, ">next");
-        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Next, _)));
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Next, _))); // A snoozed ask is off the queue: nothing waits.
+        let mut p = palette("", r#""ask","snoozed_until":9999999999"#);
+        typed(&mut p, ">next");
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert_eq!(p.said.as_deref(), Some("nothing waits for you"));
     }
 
     fn text(f: &Frame) -> String {

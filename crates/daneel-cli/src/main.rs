@@ -33,6 +33,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact
+  snooze HOST SERVER PANE take an ask off the queue for 15 minutes: still shown, not counted, not next;
+                          until its pane no longer asks. unsnooze HOST SERVER PANE puts it back
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   doctor                  check the configuration and every host
@@ -366,6 +368,25 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["export", name, server, pane] => export(a, name, server, pane),
         #[cfg(feature = "client")]
+        [verb @ ("snooze" | "unsnooze"), name, server, pane] => {
+            let c = load(a)?;
+            let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
+            server_id(server)?;
+            // This machine's own too: the service watches it as any other.
+            if !c.enabled_hosts().any(|h| h.name == *name) {
+                return Err(usage(format!("no host {name:?} in the configuration")));
+            }
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let minutes = if *verb == "snooze" {
+                daneel_client::SNOOZE_MINUTES
+            } else {
+                0
+            };
+            daneel_client::snooze(&c, &runtime, name, server, pane, minutes)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
         ["open", name, server, pane] => {
             let c = load(a)?;
             let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
@@ -387,7 +408,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette" | "export",
+            | "back" | "palette" | "export" | "snooze" | "unsnooze",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

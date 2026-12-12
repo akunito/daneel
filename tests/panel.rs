@@ -15,8 +15,8 @@ use support::*;
 
 const PANE: &str = "lab:0";
 
-/// Stands for the service: it says whatever it is told to.
-struct Fake(Arc<Mutex<String>>);
+/// Stands for the service: it says whatever it is told to; a snooze it keeps, and takes.
+struct Fake(Arc<Mutex<String>>, Arc<Mutex<Vec<String>>>);
 
 impl Fake {
     fn start(runtime: &Path, answer: &str) -> Self {
@@ -25,18 +25,33 @@ impl Fake {
         let l = UnixListener::bind(dir.join("client")).expect("bind");
         let answer = Arc::new(Mutex::new(answer.to_owned()));
         let says = answer.clone();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let keep = asked.clone();
         // Ends with the test.
         std::thread::spawn(move || {
             for peer in l.incoming() {
                 let mut peer = peer.expect("a peer");
                 let mut line = String::new();
                 let _ = BufReader::new(&peer).read_line(&mut line);
+                if line.starts_with("snooze ") {
+                    keep.lock().expect("lock").push(line);
+                    let _ = peer.write_all(b"ok\n");
+                    continue;
+                }
                 assert!(line.starts_with("panel "), "{line:?}");
                 let text = says.lock().expect("lock").clone();
                 let _ = peer.write_all(text.as_bytes());
             }
         });
-        Fake(answer)
+        Fake(answer, asked)
+    }
+
+    /// The snoozes it was asked for, without the configuration's hash.
+    fn snoozes(&self) -> Vec<String> {
+        let all = self.1.lock().expect("lock");
+        all.iter()
+            .map(|l| l.trim_end().splitn(3, ' ').nth(2).unwrap_or("").to_owned())
+            .collect()
     }
 
     fn says(&self, answer: &str) {
@@ -745,4 +760,68 @@ fn the_panes_of_this_machine() {
             end("lab") || end("twin")
         },
     );
+}
+
+/// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
+/// asks can be snoozed.
+#[test]
+fn z_snoozes_an_ask() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("snz", 110, 30, CONFIG);
+    let runtime = s.root().join("r");
+    // 1_000_000_000 is 01:46:40 UTC; the panel's clock is the machine's, so the minutes left are not known here: only the time.
+    let pane = |id: u32, state: &str, snoozed: &str| {
+        format!(
+            r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"claude","state":"{state}","path":"/","title":"t{id}","activity":5{snoozed}}}"#
+        )
+    };
+    let answer = |snoozed: &str| {
+        format!(
+            r#"{{"hosts":[{{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":{{"pid":42,"start_time":99}},"panes":[{},{}]}}]}}"#,
+            pane(5, "blocked", snoozed),
+            pane(6, "done", "")
+        )
+    };
+    let fake = Fake::start(&runtime, &answer(""));
+    let cmd = format!(
+        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
+        s.root().display(),
+        runtime.display(),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    s.ok(&["respawn-pane", "-k", "-t", PANE, &cmd]);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    let t = wait_for(&s, |t| t.contains("w5") && t.contains("w6"));
+    assert!(t.contains("z snooze") && t.contains("2 need you"), "{t}");
+    // The ask is the first row: z snoozes it.
+    key("z");
+    wait_for(&s, |t| t.contains("snoozed for 15 minutes"));
+    assert_eq!(fake.snoozes(), ["host-b 42-99 5 15"]);
+    // The service says so: ◷, and when it is back; after the one that is done.
+    fake.says(&answer(r#","snoozed_until":1000000000"#));
+    let t = wait_for(&s, |t| t.contains("back at 01:46"));
+    let (five, six) = (t.find("w5").expect("w5"), t.find("w6").expect("w6"));
+    assert!(six < five, "snoozed last:\n{t}");
+    assert!(
+        t.lines().any(|l| l.contains("◷") && l.contains("w5")),
+        "{t}"
+    );
+    // Off the queue: not one that needs you, and ◷ in its host's counts, not !.
+    assert!(
+        t.contains("1 need you") && t.contains("✓1 ◷1") && !t.contains("!1"),
+        "{t}"
+    );
+    // z on it again: back in the queue. On one that is done: refused, nothing asked.
+    key("End");
+    key("z");
+    wait_for(&s, |t| t.contains("back in the queue"));
+    assert_eq!(fake.snoozes(), ["host-b 42-99 5 15", "host-b 42-99 5 0"]);
+    key("Home");
+    key("z");
+    wait_for(&s, |t| t.contains("only what asks can be snoozed"));
+    assert_eq!(fake.snoozes().len(), 2);
+    key("q");
+    wait_for(&s, |t| t.contains("rc 0"));
 }

@@ -544,6 +544,55 @@ fn prefix_a_and_b_in_their_corners() {
     d.wait(&["show-environment", "-gh"], |e| !e.contains(&var("BACK")));
 }
 
+/// A snoozed ask is off prefix a's queue, and on it again once it is back.
+#[test]
+fn prefix_a_skips_a_snoozed_ask() {
+    let Some(d) = Desk::new("opsnz") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    let set = |h: &str, s: &str| {
+        d.lab
+            .h
+            .tmux(h, &["set-option", "-p", "-t", "main:1", "@claude", s]);
+    };
+    // The snoozed ask is the only one that waits: a goes nowhere (the order alone would put it after a done one, so none here).
+    set("host-a", "busy");
+    set("host-b", "ask");
+    d.lab.wait("one asks", |v| {
+        v.to_string().contains("\"state\":\"blocked\"")
+    });
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    d.here(&[
+        "bind-key",
+        "a",
+        "run-shell",
+        "-b",
+        &format!("DANEEL_CLIENT='#{{client_name}}' {bin} next"),
+    ]);
+    let snooze = |verb: &str| {
+        let o = d
+            .lab
+            .daneel(&[verb, "host-b", &d.server("host-b"), &d.pane("host-b")])
+            .output()
+            .expect("spawn");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    snooze("snooze");
+    d.press(0, &["C-b", "a"]);
+    d.said("nothing waits for you");
+    assert_eq!(
+        d.here(&["display-message", "-p", "#{@daneel_host}"]).trim(),
+        ""
+    );
+    snooze("unsnooze");
+    d.press(0, &["C-b", "a"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim() == "host-b"
+    });
+}
+
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.
 #[test]
 fn the_palette_finds_and_goes() {
