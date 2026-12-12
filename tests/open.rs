@@ -591,11 +591,12 @@ fn prefix_a_skips_a_snoozed_ask() {
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
         h.trim() == "host-b"
     });
-    // From the tab that shows it, by the tab's window, as its menu does: host-b's ask, not one of this machine.
+    // From the tab that shows it, by the tab's window, as its menu runs it: host-b's ask, not one of this machine; and said to the client.
     d.lab.wait_status("it asks", |s| s.contains('!'));
-    let window = d.here(&["display-message", "-p", "#{window_id}"]);
-    let o = d.lab.daneel(&["snooze", &window]).output().expect("spawn");
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let menu = format!("DANEEL_CLIENT='#{{client_name}}' {bin} snooze #{{window_id}}");
+    d.here(&["bind-key", "Z", "run-shell", "-b", &menu]);
+    d.press(0, &["C-b", "Z"]);
+    d.said("snoozed for 15 minutes");
     d.lab
         .wait_status("snoozed from its tab", |s| !s.contains('!'));
 }

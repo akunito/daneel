@@ -379,7 +379,19 @@ fn run(a: &Args) -> Result<Output, Error> {
             } else {
                 0
             };
-            daneel_client::snooze(&c, &runtime, &name, &server, pane, minutes)?;
+            let done = daneel_client::snooze(&c, &runtime, &name, &server, pane, minutes);
+            // From a tab's menu (run-shell has no terminal): said to the client that chose it.
+            if let Some(client) = daneel_client::own::whose(&c) {
+                let said = match &done {
+                    Ok(()) if minutes > 0 => {
+                        "snoozed for 15 minutes: off the queue, still shown".to_owned()
+                    }
+                    Ok(()) => "back in the queue".to_owned(),
+                    Err(e) => e.message.clone(),
+                };
+                daneel_client::own::tell(&c, &client, &said);
+            }
+            done?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
