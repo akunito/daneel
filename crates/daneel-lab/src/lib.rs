@@ -63,21 +63,26 @@ pub struct LabRoot(PathBuf);
 
 impl LabRoot {
     pub fn new(name: &str) -> Self {
+        LabRoot(Self::place(name))
+    }
+
+    /// Where `new(name)` puts its root, without owning it (a LabRoot removes its folder when dropped).
+    pub fn place(name: &str) -> PathBuf {
         let uid = daneel_sys::uid();
         let base = match std::fs::metadata("/tmp") {
             Ok(m) if m.is_dir() && !m.permissions().readonly() => PathBuf::from("/tmp"),
             _ => std::env::temp_dir(),
         };
-        let root = base
-            .join(format!("dt-{uid}"))
-            .join(format!("{name}-{}", std::process::id()));
-        LabRoot(root)
+        base.join(format!("dt-{uid}"))
+            .join(format!("{name}-{}", std::process::id()))
     }
 
     /// The root a lab made earlier (`daneel-lab up`), to drop it, which stops its servers and removes it: only one of this user's lab roots,
     /// `/tmp/dt-<uid>/<name>`, never anything else.
     pub fn adopt(path: &Path) -> Result<Self, String> {
         let base = Path::new("/tmp").join(format!("dt-{}", daneel_sys::uid()));
+        // macOS: /tmp is a link to /private/tmp, and the path is canonical (audit)
+        let base = base.canonicalize().unwrap_or(base);
         let real = path
             .canonicalize()
             .map_err(|e| format!("{}: {e}", path.display()))?;

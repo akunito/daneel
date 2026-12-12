@@ -272,7 +272,7 @@
           # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
           feature-map = mkCheck "feature-map" [ ] ''
             scripts/check-feature-map
-            for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|'; do
+            for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
               sed -i "$bad" "$TMPDIR/m/docs/features.md"
               if (cd "$TMPDIR/m" && scripts/check-feature-map) 2>"$TMPDIR/err"; then
@@ -336,12 +336,16 @@
 
           # No unwrap, expect or panic! in product code (the release profile aborts on a panic): one unwrap added to the client library must fail.
           no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''
-            printf '\npub fn canary_unwrap() -> u8 {\n    Some(1).unwrap()\n}\n' >> crates/daneel-client/src/lib.rs
-            if cargo clippy --offline --locked -p daneel-client --lib -- -D warnings 2>"$TMPDIR/err"; then
-              echo "clippy passed with an unwrap in product code" >&2; exit 1
-            fi
-            grep -q 'unwrap_used' "$TMPDIR/err" || { echo "wrong failure" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-            echo "rejected as expected: an unwrap in daneel-client"
+            # each of the three, and in daneel-sys too, whose lint table is its own (audits: only unwrap was proven, and daneel-sys lacked them)
+            for t in "daneel-client unwrap_used Some(1).unwrap()" "daneel-client expect_used Some(1).expect(\"x\")" "daneel-client panic panic!(\"x\")" "daneel-sys unwrap_used Some(1).unwrap()"; do
+              set -- $t; f=crates/$1/src/lib.rs; cp "$f" "$TMPDIR/keep"
+              printf '\npub fn canary() -> u8 {\n    %s;\n    1\n}\n' "$3" >> "$f"
+              if cargo clippy --offline --locked -p "$1" --lib -- -D warnings 2>"$TMPDIR/err"; then
+                echo "clippy passed with $3 in $1" >&2; exit 1
+              fi
+              grep -q "$2" "$TMPDIR/err" || { echo "wrong failure for $3 in $1" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $3 in $1"
+            done
           '';
 
           release-guard = mkCheck "release-guard" [ ] ''

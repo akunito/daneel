@@ -967,18 +967,31 @@ fn next_and_back_keep_to_the_chain() {
     };
     daneel_lab::prop::check(
         "chain",
-        &[0xf1bb_cdcb_fa53_e0a8],
+        &[0xf1bb_cdcb_fa53_e0a8, 0x1500_8779_d575_14ec],
         8,
+        // Steps, and runs of them that the properties need and single steps reach seldom (audit: one sequence each): a chain and b twice
+        // after it, another client then an a, both asking then a chain.
         |r| {
-            (0..r.range(4, 12))
-                .map(|_| match r.below(10) {
-                    0..=3 => Chain::A,
-                    4 | 5 => Chain::B,
-                    6 => Chain::Hand(*r.pick(&[0, 2])),
-                    7 | 8 => Chain::Ask(r.range(0, 1), r.below(3) != 0),
-                    _ => Chain::Other,
-                })
-                .collect()
+            let mut v = Vec::new();
+            while v.len() < r.range(4, 12) {
+                match r.below(13) {
+                    0..=3 => v.push(Chain::A),
+                    4 | 5 => v.push(Chain::B),
+                    6 => v.push(Chain::Hand(*r.pick(&[0, 2]))),
+                    7 | 8 => v.push(Chain::Ask(r.range(0, 1), r.below(3) != 0)),
+                    9 => v.push(Chain::Other),
+                    10 => v.extend([Chain::A, Chain::A, Chain::B, Chain::B]),
+                    11 => v.extend([Chain::Ask(r.range(0, 1), true), Chain::Other, Chain::A]),
+                    _ => v.extend([
+                        Chain::Ask(0, true),
+                        Chain::Ask(1, true),
+                        Chain::A,
+                        Chain::A,
+                        Chain::B,
+                    ]),
+                }
+            }
+            v
         },
         |steps| {
             // From scratch: this machine's first window, nobody asks, nothing kept.
@@ -1007,12 +1020,20 @@ fn next_and_back_keep_to_the_chain() {
                 let (p0, h0) = place();
                 match s {
                     Chain::A => {
-                        let v0 = vars();
+                        // This client's own: an a also forgets the chains of clients that are gone (audit: comparing them all called that a bug).
+                        let own = || {
+                            let tag = format!("_{}=", pid());
+                            vars()
+                                .into_iter()
+                                .filter(|l| l.contains(&tag))
+                                .collect::<Vec<_>>()
+                        };
+                        let v0 = own();
                         let said = run(&me, "next");
                         let (p1, h1) = place();
                         let q: Vec<&str> = (0..2).filter(|&h| wait[h]).map(|h| hosts[h]).collect();
                         if q.is_empty() || (q.len() == 1 && q[0] == h0) {
-                            if p1 != p0 || vars() != v0 {
+                            if p1 != p0 || own() != v0 {
                                 return Err(format!(
                                     "step {i}: an a with nowhere to go moved or changed {p0} -> {p1}, {v0:?} -> {:?} {said}",
                                     vars()

@@ -29,6 +29,53 @@ const HELP: &str = "usage: daneel-lab [--json] COMMAND
 
 Exit status: 0 done, 1 failed, 2 wrong usage.";
 
+const HOSTS: [&str; 4] = ["host-a", "host-b", "here", "outer"];
+
+/// Removes the pointer when `up` fails after writing it; `up` writes it as soon as the root exists, so that a `down` finds a lab
+/// whose `up` was killed half way (audit).
+struct Pointer(bool);
+
+impl Drop for Pointer {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = std::fs::remove_file(pointer());
+        }
+    }
+}
+
+/// The service of this lab, by its pid file: only if that pid still runs `daneel client run` (a pid can be reused), its whole group
+/// (it has its own), and waited for.
+fn stop_service(root: &Path) -> Result<(), String> {
+    let Ok(pid) = std::fs::read_to_string(root.join("service.pid")) else {
+        return Ok(());
+    };
+    let pid = pid.trim();
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("service.pid holds {pid:?}"));
+    }
+    let alive = || {
+        Command::new("ps")
+            .args(["-o", "args=", "-p", pid])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_owned())
+            .filter(|a| a.ends_with(" client run"))
+    };
+    if alive().is_none() {
+        return Ok(());
+    }
+    let _ = Command::new("kill")
+        .args(["-TERM", "--", &format!("-{pid}")])
+        .status();
+    daneel_lab::try_until(
+        "the lab's service ends",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || alive().map_or(Ok(()), Err),
+    )
+}
+
 /// Where the lab of the last `up` is: in the lab's own folder, never the developer's home.
 fn pointer() -> PathBuf {
     Path::new("/tmp")
@@ -53,6 +100,10 @@ impl Lab {
     }
 
     fn tmux(&self, host: &str, args: &[&str]) -> Result<String, String> {
+        // the lab's own hosts only: HOST is joined to the root (audit: an absolute path would have named any server's folder)
+        if !HOSTS.contains(&host) {
+            return Err(format!("no host {host} in the lab: {}", HOSTS.join(", ")));
+        }
         let mut c = Command::new("tmux");
         daneel_lab::lab_env(&mut c, &self.root.join(host))
             .arg("-u")
@@ -144,14 +195,40 @@ fn up(args: &[String]) -> Result<Value, String> {
             daneel.display()
         )
     })?;
+    // Absolute, as later calls run from anywhere; and not in the repository even when it does not exist yet (audit: canonicalize fails
+    // on a folder that is not there, which let `--runs runs` through).
+    let runs = match runs {
+        Some(r) if r.is_relative() => {
+            Some(std::env::current_dir().map_err(|e| e.to_string())?.join(r))
+        }
+        r => r,
+    };
     if let Some(r) = &runs
-        && r.canonicalize()
-            .is_ok_and(|r| r.starts_with(repo().canonicalize().unwrap_or_default()))
+        && let Ok(top) = repo().canonicalize()
+        && r.ancestors()
+            .find_map(|a| a.canonicalize().ok())
+            .is_some_and(|a| a.starts_with(&top))
     {
         return Err("the runs folder may not be in the repository".into());
     }
+    // Before anything runs: a folder that cannot be made costs nothing then.
+    let run = match runs {
+        Some(r) => {
+            let run = r.join(format!("{}-{}-{}", stamp(), sha(), std::process::id()));
+            std::fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
+            Some(run)
+        }
+        None => None,
+    };
     let sshd = sshd().ok_or("no sshd on PATH (nix develop)")?;
-    let hosts = Hosts::start("cli", &sshd, &["host-a", "host-b", "here", "outer"]);
+    // the pointer before the root: an `up` killed while its servers start leaves a lab that `down` can find
+    let place = daneel_lab::LabRoot::place("cli");
+    if let Some(dir) = pointer().parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(pointer(), place.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    let mut armed = Pointer(true);
+    let hosts = Hosts::start("cli", &sshd, &HOSTS);
     let root = hosts.path("");
     let here = hosts.path("here/tmux");
     std::fs::create_dir_all(hosts.path("c/daneel")).map_err(|e| e.to_string())?;
@@ -262,20 +339,19 @@ fn up(args: &[String]) -> Result<Value, String> {
         .spawn()
         .map_err(|e| e.to_string())?
         .id();
-    std::fs::write(hosts.path("service.pid"), pid.to_string()).map_err(|e| e.to_string())?;
-    let run = match runs {
-        Some(r) => {
-            let id = format!("{}-{}-{}", stamp(), sha(), std::process::id());
-            let run = r.join(id);
-            std::fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
-            std::fs::write(hosts.path("run"), run.as_os_str().as_encoded_bytes())
-                .map_err(|e| e.to_string())?;
-            Some(run)
-        }
-        None => None,
-    };
+    let kept =
+        std::fs::write(hosts.path("service.pid"), pid.to_string()).and_then(|()| match &run {
+            Some(run) => std::fs::write(hosts.path("run"), run.as_os_str().as_encoded_bytes()),
+            None => Ok(()),
+        });
+    if let Err(e) = kept {
+        let _ = Command::new("kill")
+            .args(["-TERM", "--", &format!("-{pid}")])
+            .status();
+        return Err(e.to_string());
+    }
     let root = hosts.keep();
-    std::fs::write(pointer(), root.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    armed.0 = false;
     let lab = Lab::find()?;
     lab.log(&format!("up {w}x{h} at {}", sha()));
     Ok(Value::Object(vec![
@@ -434,11 +510,24 @@ fn run(json: bool, words: &[String]) -> Result<Value, String> {
         }
         ["down"] => {
             let lab = Lab::find()?;
-            if let Ok(pid) = std::fs::read_to_string(lab.root.join("service.pid")) {
-                let _ = Command::new("kill").arg(pid.trim()).status();
+            if !lab.root.exists() {
+                let _ = std::fs::remove_file(pointer());
+                return Err(format!(
+                    "{} is gone already; the pointer to it is removed",
+                    lab.root.display()
+                ));
             }
+            stop_service(&lab.root)?;
             lab.log("down");
             drop(Hosts::adopt(&lab.root)?);
+            // the root stays when a server in it could not be stopped: so does the pointer, for another down
+            if lab.root.exists() {
+                return Err(format!(
+                    "{} is kept: something in it still runs; {} stays for another down",
+                    lab.root.display(),
+                    pointer().display()
+                ));
+            }
             let _ = std::fs::remove_file(pointer());
             let left = Command::new(repo().join("lab/check-live-tmux-dir"))
                 .output()

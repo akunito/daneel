@@ -55,3 +55,7 @@ path = "../../tests/terminal.rs"
 [[test]]
 name = "view"
 path = "../../tests/view.rs"
+
+[[test]]
+name = "cli"
+required-features = ["cli"]

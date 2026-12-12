@@ -37,7 +37,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 # In the developer's own home: the lab must not write into it (scripts/check-lab-hermetic).
 DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --quiet
 lab/check-live-tmux-dir
-# macOS (CLAUDE.md): a push that touches daneel-sys or a target_os cfg is checked for both Macs too (about a minute).
-if git log -p --format= HEAD --not --remotes | grep -qE '^[+-].*target_os|^\+\+\+ b/crates/daneel-sys/'; then
+# macOS (CLAUDE.md): a push that touches daneel-sys, a target_os cfg or a Linux-only call is checked for both Macs too (about a minute).
+# Prefixes and colour fixed here: a user's diff.noprefix, diff.mnemonicPrefix or color.ui=always would hide the paths (audit).
+if git -c color.ui=never log -p --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= HEAD --not --remotes |
+	grep -qE '^[+-].*(target_os|std::os::linux|/proc/|prctl|memfd)|^\+\+\+ b/crates/daneel-sys/'; then
 	scripts/check-darwin
 fi

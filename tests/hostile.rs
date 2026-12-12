@@ -100,11 +100,61 @@ fn names_chosen_by_others_stay_text() {
             },
         );
     }
+    // tmux turns the # of a name that a program sets into _ (measured on 3.7b and 3.8a), which left #(…) untested: those go in through
+    // rename-window and select-pane -T, whose formats make ## a # and leave #[ as it is (measured), so every other # is doubled.
+    for (i, s) in corpus.iter().enumerate().filter(|(_, s)| s.contains('#')) {
+        let mut d = String::with_capacity(s.len() * 2);
+        let mut it = s.chars().peekable();
+        while let Some(c) = it.next() {
+            d.push(c);
+            if c == '#' && it.peek() != Some(&'[') {
+                d.push('#');
+            }
+        }
+        l.h.tmux("host-b", &["rename-window", "-t", &panes[i], "--", &d]);
+        l.h.tmux("host-b", &["select-pane", "-t", &panes[i], "-T", &d]);
+    }
     assert!(
         canaries().is_empty(),
         "the setup ran a name: {:?}",
         canaries()
     );
+    // The ones that would run something are what tmux holds as the window's name and the pane's title (audit: without this, an
+    // escape that stopped taking effect would leave the canaries nothing to catch).
+    let mark = canary.display().to_string();
+    for (i, s) in corpus
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.contains(&mark) || s.contains('#'))
+    {
+        let what = format!("{} named as entry {i}", panes[i]);
+        // what a program names with an escape, tmux keeps with each \ doubled (measured on 3.7b and 3.8a); the # ones went in by command
+        let want = if s.contains('#') {
+            s.clone()
+        } else {
+            s.replace('\\', "\\\\")
+        };
+        daneel_lab::until(
+            &what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(20),
+            || {
+                let name = l.h.tmux(
+                    "host-b",
+                    &["display-message", "-p", "-t", &panes[i], "#{window_name}"],
+                );
+                let title = l.h.tmux(
+                    "host-b",
+                    &["display-message", "-p", "-t", &panes[i], "#{pane_title}"],
+                );
+                if name == want && title == want {
+                    Ok(())
+                } else {
+                    Err(format!("{name:?} / {title:?}"))
+                }
+            },
+        );
+    }
     let run = |args: &[&str]| {
         let o = l.daneel(args).output().expect("spawn");
         assert!(
@@ -176,6 +226,7 @@ fn names_chosen_by_others_stay_text() {
         );
     }
 
+    std::thread::sleep(std::time::Duration::from_millis(500)); // sleep: a #() job started by the last step runs in the background; time for it to show
     let ran = canaries();
     assert!(ran.is_empty(), "something ran a name: {ran:?}");
 }

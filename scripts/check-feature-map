@@ -6,7 +6,7 @@ map=docs/features.md
 bad=0
 # shellcheck disable=SC2013 # ids are single words
 for id in $(sed -n 's/^        id: "\([a-z_.]*\)",$/\1/p' crates/daneel-core/src/action.rs); do
-	grep -qF "\`$id\`" "$map" || {
+	grep '^| ' "$map" | grep -qF "\`$id\`" || {
 		echo "check-feature-map: the action $id has no row in $map" >&2
 		bad=1
 	}
@@ -28,7 +28,7 @@ awk -F'|' '/^\|---/ { rows = 1; next } rows && /^\| / { print $7 }' "$map" | whi
 		*.rs) file=$w ;;
 		*[!a-z0-9_]*) ;;
 		*)
-			if [ -n "$file" ] && ! grep -qE "^ *(pub )?fn $w\(" "$file"; then
+			if [ -n "$file" ] && ! grep -qE "^ *(pub(\([a-z]+\))? )?(async )?fn $w\(" "$file"; then
 				echo "check-feature-map: $map names $w as a test of $file, which has no such function" >&2
 				echo bad
 			fi
