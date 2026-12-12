@@ -98,7 +98,10 @@ fn go(config: &Config, client: &Client, places: &[String]) -> Result<(), &'stati
 pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(), &'static str> {
     let client = client(config)?;
     if host.streamed {
-        return Err("its agent is not installed there: see hosts.<name>.agent");
+        // Its ssh holds the terminal, so the agent cannot come along on stdin (found by the two-host VM test of the dotfiles that use this).
+        return Err(
+            "its agent is sent along with every call: to show a pane it has to be installed there (hosts.<name>.deliver)",
+        );
     }
     // Nothing that another machine says goes into a tmux command: it would expand formats in it.
     let target = format!("{}/{server}/{pane}", host.name);

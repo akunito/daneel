@@ -38,7 +38,7 @@ The same in JSON:
 | `self.name` | none | this machine's name; its `machine.<name>` table goes before everything but `local`, and it is a host like the others, read without ssh |
 | `hosts.<name>.ssh` | the name | what `ssh` connects to: an alias of the ssh configuration, or `user@host` |
 | `hosts.<name>.agent` | `daneel-agent` | the agent's program on that host |
-| `hosts.<name>.deliver` | `installed` | `streamed`: the agent is sent along with every call (about 5 KB), and nothing has to be installed on that host |
+| `hosts.<name>.deliver` | `installed` | `streamed`: the agent is sent along with every call (about 5 KB), and nothing has to be installed on that host; but a pane of it cannot be opened in a tab (`open`, Enter in the panel), whose ssh holds the terminal |
 | `hosts.<name>.enabled` | `true` | whether it is asked at all |
 | `tmux.push` | `false` | whether `client run` keeps the line of the [status bar](#in-the-tmux-status-bar) in this machine's tmux server; needs `self.name` |
 | `tmux.socket` | found | the socket of this machine's tmux server; by default `tmux-<uid>/default` in `TMUX_TMPDIR`, or when that is not set in `XDG_RUNTIME_DIR` or else `/tmp` |
