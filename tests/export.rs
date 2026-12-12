@@ -220,8 +220,9 @@ fn what_it_refuses() {
         let (rc, v) = h.export_as("here", &server, &pane, &[]);
         assert_eq!((rc, code(&v)), want, "{server} {pane}: {v}");
     }
-    let (rc, v) = h.export_as("host-a", &h.server, &h.pane, &[]);
-    assert_eq!(rc, 2, "{v}");
+    // Only a host of the configuration (another machine's pane: a_pane_of_another_machine).
+    let (rc, v) = h.export_as("host-z", &h.server, &h.pane, &[]);
+    assert_eq!((rc, code(&v)), (2, "usage"), "{v}");
     for args in [
         &["--format", "fzf"][..],
         &["--format", "html"],
@@ -328,4 +329,167 @@ fn a_pane_that_another_machine_looks_at() {
         let (rc, v) = h.export(args);
         assert_eq!((rc, code(&v)), (2, "usage"), "{args:?}: {v}");
     }
+}
+
+/// A pane of host-b, over ssh to its agent: the same file as for one of this machine, named after host-b, with the secrets taken out here.
+#[test]
+fn a_pane_of_another_machine() {
+    let Some(h) = Here::new("ex5") else {
+        return;
+    };
+    let t = |args: &[&str]| h.lab.h.tmux("host-b", args);
+    let pane = t(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-n",
+        "Build2 x",
+        SHOWN,
+    ]);
+    let server = t(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !t(&["capture-pane", "-p", "-t", &pane]).contains("link") {
+        assert!(std::time::Instant::now() < end, "the pane never printed");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let pane = pane.trim_start_matches('%').to_owned();
+    let (rc, v) = h.export_as("host-b", &server, &pane, &[]);
+    assert_eq!(rc, 0, "{v}");
+    let path = data(&v, "path").as_str().expect("path").to_owned();
+    let name = Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    // The window's name as it is (an agent once turned capitals and digits into _).
+    let index = t(&[
+        "display-message",
+        "-p",
+        "-t",
+        &format!("%{pane}"),
+        "#{window_index}",
+    ]);
+    assert!(
+        name.starts_with(&format!("host-b_Build2_x_{index}_")),
+        "{name}"
+    );
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        text.starts_with("API_KEY=«redacted:api_key»\nAuthorization: Bearer «redacted:bearer»\n")
+            && text.ends_with("C1X\n")
+            && !text.contains("CANARY")
+            && !text.contains("daneel-"),
+        "{text:?}"
+    );
+    let (rc, v) = h.export_as(
+        "host-b",
+        &server,
+        &pane,
+        &["--format", "ansi", "--no-redact", "--out", "-"],
+    );
+    assert_eq!(rc, 0, "{v}");
+    let t2 = data(&v, "text").as_str().unwrap();
+    assert!(
+        t2.contains("\x1b[31mred") && t2.contains("CANARYsecret123") && !t2.contains("CANARYurl"),
+        "{t2:?}"
+    );
+    // Another server by now, and a pane that is not there.
+    let other = format!("{}-1", server.split('-').next().unwrap());
+    for (s, p, says) in [
+        (&other, &pane[..], "started again"),
+        (&server, "999", "no pane %999 on host-b"),
+    ] {
+        let (rc, v) = h.export_as("host-b", s, p, &[]);
+        assert_eq!((rc, code(&v)), (1, "pane_gone"), "{v}");
+        assert!(v.to_string().contains(says), "{v}");
+    }
+    // A tab of host-b's that shows a pane of yet another machine: that one is exported where it runs.
+    t(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{pane}"),
+        "@daneel_host",
+        "host-c",
+    ]);
+    let (rc, v) = h.export_as("host-b", &server, &pane, &[]);
+    assert_eq!((rc, code(&v)), (2, "usage"), "{v}");
+}
+
+/// The agent's answer ends with a line of the nonce; an answer without it was cut, and nothing is written. The same answer with the line is taken
+/// (the check can pass).
+#[test]
+fn an_answer_cut_short_is_no_file() {
+    let Some(h) = Here::new("ex6") else {
+        return;
+    };
+    let fake = |end: bool| {
+        format!(
+            "#!/bin/sh\n[ \"$1\" = history ] || exit 2\nprintf '1-1\\n1\\t0\\tw\\ndaneel-history-%s\\nsome text\\n' \"$6\"\n{}",
+            if end {
+                "printf 'daneel-end-%s\\n' \"$6\"\n"
+            } else {
+                ""
+            }
+        )
+    };
+    h.lab.h.install_agent("host-b", &fake(false));
+    let (rc, v) = h.export_as("host-b", "1-1", "0", &["--out", "-"]);
+    assert_eq!(code(&v), "agent_error", "{v}");
+    assert!(v.to_string().contains("cut short") && rc != 0, "{v}");
+    h.lab.h.install_agent("host-b", &fake(true));
+    let (rc, v) = h.export_as("host-b", "1-1", "0", &["--out", "-"]);
+    assert_eq!(rc, 0, "{v}");
+    assert_eq!(data(&v, "text").as_str(), Some("some text\n"), "{v}");
+}
+
+/// What the agent says when it fails never shows the pane's text, which is not redacted yet and may hold escape sequences for the terminal: only
+/// an `ERR` code, or how it ended. A timeout is taken again with fewer lines.
+#[test]
+fn an_agent_that_fails_shows_nothing_of_the_pane() {
+    let Some(h) = Here::new("ex7") else {
+        return;
+    };
+    let head = "printf '1-1\\n1\\t0\\tw\\ndaneel-history-%s\\nAPI_KEY=CANARYsecret123 \\033]52;c;eA==\\007\\n' \"$6\"";
+    for (tail, says) in [
+        ("echo ERR tmux_timeout; exit 1", "took too long"),
+        ("echo ERR tmux_error; exit 1", "its agent says tmux_error"),
+        ("exit 1", "ended with status 1"),
+        // ssh's own status then: 255 (measured with this OpenSSH).
+        ("kill -9 $$", "ssh failed"),
+    ] {
+        h.lab.h.install_agent(
+            "host-b",
+            &format!("#!/bin/sh\n[ \"$1\" = history ] || exit 2\n{head}\n{tail}\n"),
+        );
+        let (rc, v) = h.export_as("host-b", "1-1", "0", &["--out", "-"]);
+        let text = v.to_string();
+        assert!(rc != 0 && text.contains(says), "{tail}: {text}");
+        assert!(
+            !text.contains("CANARY") && !text.contains("]52") && !text.contains("API_KEY"),
+            "{tail}: {text}"
+        );
+    }
+    // Something a login shell prints before the answer is not shown either.
+    h.lab.h.install_agent(
+        "host-b",
+        "#!/bin/sh\necho 'welcome CANARYbanner'\nprintf 'daneel-history-%s\\nx\\ndaneel-end-%s\\n' \"$6\" \"$6\"\n",
+    );
+    let (_, v) = h.export_as("host-b", "1-1", "0", &["--out", "-"]);
+    assert!(
+        code(&v) == "agent_error" && !v.to_string().contains("CANARY"),
+        "{v}"
+    );
+    // A whole history that takes too long is asked again for its newest lines: what comes is said to be cut.
+    h.lab.h.install_agent(
+        "host-b",
+        "#!/bin/sh\nif [ \"$5\" = - ]; then echo ERR tmux_timeout; exit 1; fi\nprintf '1-1\\n1\\t0\\tw\\ndaneel-history-%s\\nnewest %s\\ndaneel-end-%s\\n' \"$6\" \"$5\" \"$6\"\n",
+    );
+    let (rc, v) = h.export_as("host-b", "1-1", "0", &["--out", "-"]);
+    assert_eq!(rc, 0, "{v}");
+    assert_eq!(data(&v, "text").as_str(), Some("newest 200000\n"), "{v}");
+    assert_eq!(data(&v, "cut").as_bool(), Some(true), "{v}");
 }

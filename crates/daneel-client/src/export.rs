@@ -1,10 +1,10 @@
 //! `daneel export`: a pane's history into a file of this machine (board Export), with what looks secret taken out unless asked not to.
 
 use daneel_core::config::Config;
+use daneel_core::config::Host;
 use daneel_core::redact::{Keep, Redactions, Redactor};
 use daneel_core::{Code, Error};
-use daneel_proto::PANE_FILTER;
-use daneel_transport::local_tmux_bytes;
+use daneel_transport::{local_tmux_bytes, remote_history};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,8 @@ pub const MAX: usize = 32 << 20;
 const READ_MAX: usize = 64 << 20;
 /// 20 000 lines with colours take tmux 66 ms (measured, plan): this is for a loaded machine.
 const DEADLINE: Duration = Duration::from_secs(10);
+/// Over ssh: the agent stops tmux at 50 s.
+const REMOTE_DEADLINE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -64,12 +66,7 @@ pub fn local(
     // The pane in every session that has its window: tmux would judge it in the session used last, which can be a view of it from another machine
     // (`_dnl_*`, measured on 3.7b), and refuse the user's own pane.
     let only = format!("#{{==:#{{pane_id}},{id}}}");
-    let each = [
-        "#{?",
-        PANE_FILTER,
-        ",1,0}\t#{window_index}\t#{s/[\u{1}-\u{1f}\u{7f}]/_/:window_name}",
-    ]
-    .concat();
+    let each = daneel_proto::history_row();
     let fence = format!("daneel-history-{}", daneel_proto::nonce());
     // A history over 64 MiB is taken again with fewer lines, newest first kept.
     let mut tries = ["-", "-200000", "-50000", "-10000"].into_iter().peekable();
@@ -113,16 +110,105 @@ pub fn local(
             Err(e) => return Err(e),
         }
     };
-    let gone = || Error::new(Code::PaneGone, format!("no pane {id} here"));
-    let fence_at = find_line(&out, fence.as_bytes()).ok_or_else(gone)?;
+    parse(&out, &fence, server, &id, "here", fewer, format, redact)
+}
+
+/// A pane of another machine, over the user's own ssh login (`daneel-agent history`; never the service's restricted key). The agent's answer ends
+/// with a line of the nonce: without it, the answer was cut.
+pub fn remote(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    format: Format,
+    redact: bool,
+) -> Result<Exported, Error> {
+    let id = format!("%{pane}");
+    let nonce = daneel_proto::nonce();
+    let fence = format!("daneel-history-{nonce}");
+    let end = format!("\ndaneel-end-{nonce}\n");
+    let pane = pane.to_string();
+    let ansi = if format == Format::Ansi { "1" } else { "0" };
+    let mut tries = ["-", "200000", "50000", "10000"].into_iter().peekable();
+    let (mut out, fewer) = loop {
+        let from = tries.next().unwrap_or("10000");
+        match remote_history(
+            config,
+            host,
+            [server, &pane, ansi, from, &nonce],
+            REMOTE_DEADLINE,
+            READ_MAX,
+        ) {
+            Ok(out) => break (out, from != "-"),
+            // Over a slow link a whole history takes longer than the deadline before it is too large.
+            Err(e)
+                if matches!(e.code, Code::TooLarge | Code::HostTimeout)
+                    && tries.peek().is_some() =>
+            {
+                continue;
+            }
+            Err(e) if e.code == Code::PaneGone => {
+                return Err(Error::new(
+                    Code::PaneGone,
+                    format!("no pane {id} on {}", host.name),
+                ));
+            }
+            Err(e) => return Err(e.at(format!("hosts.{}", host.name))),
+        }
+    };
+    if !out.ends_with(end.as_bytes()) {
+        return Err(Error::new(Code::AgentError, "the answer was cut short")
+            .at(format!("hosts.{}", host.name)));
+    }
+    // The text keeps its last newline; the line of the end goes.
+    out.truncate(out.len() - end.len() + 1);
+    parse(
+        &out,
+        &fence,
+        server,
+        &id,
+        &format!("on {}", host.name),
+        fewer,
+        format,
+        redact,
+    )
+}
+
+/// What one tmux call printed: the server's id, the pane's windows (1 where it is the user's own), `fence`, the text.
+#[allow(clippy::too_many_arguments)]
+fn parse(
+    out: &[u8],
+    fence: &str,
+    server: &str,
+    id: &str,
+    on: &str,
+    fewer: bool,
+    format: Format,
+    redact: bool,
+) -> Result<Exported, Error> {
+    let gone = || Error::new(Code::PaneGone, format!("no pane {id} {on}"));
+    let fence_at = find_line(out, fence.as_bytes()).ok_or_else(gone)?;
     let head = String::from_utf8_lossy(&out[..fence_at]);
     let body = out.get(fence_at + fence.len() + 1..).unwrap_or_default();
     let mut lines = head.lines();
     let id_now = lines.next().ok_or_else(gone)?;
+    // Never shown unless it is an id: something else first is what a login shell printed, and it goes to a terminal.
+    if !id_now.split_once('-').is_some_and(|(p, t)| {
+        [p, t]
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        return Err(Error::new(
+            Code::AgentError,
+            format!(
+                "the answer {on} does not begin as an agent's: does the login shell print something?"
+            ),
+        ));
+    }
     if id_now != server {
         return Err(Error::new(
             Code::PaneGone,
-            format!("the tmux server here is {id_now}, not {server}: it was started again"),
+            format!("the tmux server {on} is {id_now}, not {server}: it was started again"),
         ));
     }
     let mut seen = false;

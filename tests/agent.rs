@@ -529,3 +529,130 @@ fn gate_cost_of_a_poll() {
     eprintln!("a poll of 21 panes: {ms:.2} ms of CPU, {percent:.2} % of a core at one every 2 s");
     assert!(percent <= 2.0);
 }
+
+/// `history` gives a pane's whole text: only over the user's own login. Under the service's forced key it is an unknown verb, however it is asked;
+/// a copy that lets the key have it answers otherwise (the test can fail).
+#[test]
+fn the_forced_key_never_exports() {
+    let dir = std::env::temp_dir().join(format!("dt-hist-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let copy = dir.join("agent");
+    let text = std::fs::read_to_string(AGENT).expect("read");
+    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    assert_eq!(
+        (text.matches(list).count(), text.matches(last).count()),
+        (1, 1)
+    );
+    std::fs::write(
+        &copy,
+        text.replace(list, "case $verb in hello | snapshot | history) ;;")
+            .replace(
+                last,
+                "history) history 1-1 1 0 - \"$nonce\" ;;\nhello) ask ;;",
+            ),
+    )
+    .expect("write");
+    let run = |agent: &str, asked: &str| {
+        let o = Command::new("sh")
+            .arg(agent)
+            .arg("forced")
+            .env("SSH_ORIGINAL_COMMAND", asked)
+            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .output()
+            .expect("spawn agent");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    let asked = [
+        "daneel-agent history abc",
+        "daneel-agent history 1-1 1 0 - abc",
+    ];
+    let real: Vec<_> = asked.iter().map(|a| run(AGENT, a)).collect();
+    let mutated = run(copy.to_str().unwrap(), asked[0]);
+    std::fs::remove_dir_all(dir).expect("rm");
+    for r in real {
+        assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()));
+    }
+    assert_ne!(mutated.1, "ERR unknown_verb\n", "{mutated:?}");
+}
+
+/// What `history` is given is checked before anything runs: a server, a pane, a flag, a number of lines and a nonce, each of its own shape.
+#[test]
+fn history_takes_only_its_shapes() {
+    for (args, err) in [
+        (["1-1;id", "0", "0", "-", "abc"], "bad_server"),
+        (["", "0", "0", "-", "abc"], "bad_server"),
+        (["1-1", "%0", "0", "-", "abc"], "bad_pane"),
+        (["1-1", "0 1", "0", "-", "abc"], "bad_pane"),
+        (["1-1", "0", "2", "-", "abc"], "bad_flag"),
+        (["1-1", "0", "0", "-5", "abc"], "bad_from"),
+        (["1-1", "0", "0", "$(id)", "abc"], "bad_from"),
+        (["1-1", "0", "0", "-", "A"], "bad_nonce"),
+        (["1-1", "0", "0", "-", "a b"], "bad_nonce"),
+    ] {
+        let o = Command::new("sh")
+            .arg(AGENT)
+            .arg("history")
+            .args(args)
+            .env("DANEEL_TMUX_SOCKET", "/nonexistent/none")
+            .output()
+            .expect("spawn agent");
+        assert_eq!(
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            ),
+            (Some(2), format!("ERR {err}\n")),
+            "{args:?}"
+        );
+    }
+}
+
+/// Only a pane that is not there is "gone" (21): any other tmux failure (another version's server, one that ended in the middle) is said as
+/// `tmux_error`, not as a gone pane.
+#[test]
+fn history_tells_a_gone_pane_from_a_tmux_error() {
+    let dir = std::env::temp_dir().join(format!("dt-herr-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).expect("mkdir");
+    // The agent takes DANEEL_TMUX_SOCKET only where a socket is; the fake tmux never connects to it.
+    let _sock = std::os::unix::net::UnixListener::bind(dir.join("sock")).expect("bind");
+    let run = |says: &str| {
+        let tmux = dir.join("bin/tmux");
+        std::fs::write(
+            &tmux,
+            format!("#!/bin/sh\ncat >&2 <<'E'\n{says}\nE\nexit 1\n"),
+        )
+        .expect("write");
+        std::fs::set_permissions(&tmux, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+        let path = format!(
+            "{}:{}",
+            dir.join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let o = Command::new("sh")
+            .arg(AGENT)
+            .args(["history", "1-1", "5", "0", "-", "abc"])
+            .env("PATH", path)
+            .env("DANEEL_TMUX_SOCKET", dir.join("sock"))
+            .output()
+            .expect("spawn agent");
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    let got = [
+        run("can't find pane: %5"),
+        run("protocol version mismatch (client 8, server 7)"),
+        run("server exited unexpectedly"),
+    ];
+    std::fs::remove_dir_all(dir).expect("rm");
+    assert_eq!(got[0].0, Some(21), "{got:?}");
+    for g in &got[1..] {
+        assert_eq!(
+            (g.0, g.1.as_str()),
+            (Some(1), "ERR tmux_error\n"),
+            "{got:?}"
+        );
+    }
+}

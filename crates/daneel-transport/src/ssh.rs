@@ -295,6 +295,101 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
     }
 }
 
+/// What `daneel-agent history` printed: the server's id, a line per session of the pane's window, the fence, the text and the end line, or why
+/// there is none. Over the user's own login, as a view (the poller's key may only list panes); no terminal, never a question.
+pub fn history(
+    config: &Config,
+    host: &Host,
+    args: [&str; 5],
+    deadline: Duration,
+    max: usize,
+) -> Result<Vec<u8>, Error> {
+    if host.streamed {
+        let m = "its agent is sent along with every call: to export a pane it has to be installed there";
+        return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
+    }
+    let mut c = Command::new(&config.ssh_program);
+    c.env("SSH_ASKPASS_REQUIRE", "never");
+    if let Some(f) = &config.ssh_config {
+        c.arg("-F").arg(f);
+    }
+    // -T: a terminal would turn every \n into \r\n and mix stderr into the text.
+    c.args(["-T", "-a", "-x", "-e", "none", "-S", "none"]);
+    for o in [
+        "BatchMode=yes",
+        "ControlMaster=no",
+        "StrictHostKeyChecking=yes",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "PermitLocalCommand=no",
+        "SessionType=default",
+        "ForkAfterAuthentication=no",
+        "UpdateHostKeys=no",
+        "LogLevel=ERROR",
+        "ConnectTimeout=10",
+        "ServerAliveInterval=5",
+        "ServerAliveCountMax=2",
+    ] {
+        c.arg("-o").arg(o);
+    }
+    let call = quote::join([host.agent.as_str(), "history"].into_iter().chain(args));
+    c.arg("--").arg(&host.ssh).arg(call);
+    let f = match run(&mut c, deadline, max) {
+        Ok(f) => f,
+        Err(RunError::Timeout) => {
+            return Err(Error::new(
+                Code::HostTimeout,
+                format!("no answer within {} s", deadline.as_secs()),
+            ));
+        }
+        Err(RunError::TooLarge) => {
+            return Err(Error::new(
+                Code::TooLarge,
+                format!("more than {} MiB", max >> 20),
+            ));
+        }
+        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+            return Err(Error::new(
+                Code::Spawn,
+                format!("cannot run {}: {e}", config.ssh_program),
+            ));
+        }
+    };
+    let error = |code, m: &str| Err(Error::new(code, m));
+    // What the agent said when it failed: only its last line, and only an `ERR` code. Never the rest of stdout: it is the pane's text, not yet
+    // redacted, and may hold escape sequences for the terminal that would show the message (audit).
+    let said = f.stdout.strip_suffix(b"\n").unwrap_or(&f.stdout);
+    let said = said.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+    let code = std::str::from_utf8(said)
+        .ok()
+        .and_then(|l| l.strip_prefix("ERR "))
+        .filter(|c| daneel_proto::is_token(c, 64));
+    match (f.status.code(), code) {
+        (Some(0), _) => Ok(f.stdout),
+        (Some(255), _) => Err(failure(&String::from_utf8_lossy(&f.stderr))),
+        (Some(21), _) => error(Code::PaneGone, "that pane is gone"),
+        (Some(22), _) => error(Code::TmuxDown, "no tmux server answers there"),
+        // The same answer for an agent that does not know the verb and for a login that is the poller's restricted key.
+        (Some(2), Some("unknown_verb")) | (Some(2), None) => error(
+            Code::AgentMissing,
+            "its daneel-agent cannot export (too old), or this login is the restricted key of the service",
+        ),
+        (Some(126 | 127), _) => error(
+            Code::AgentMissing,
+            "daneel-agent is not installed on the host",
+        ),
+        (_, Some("tmux_timeout")) => error(Code::HostTimeout, "its tmux took too long"),
+        (_, Some(c)) => Err(Error::new(Code::AgentError, format!("its agent says {c}"))),
+        (status, None) => Err(Error::new(
+            Code::AgentError,
+            match status {
+                Some(n) => format!("its agent ended with status {n}"),
+                None => "its agent was stopped by a signal".to_owned(),
+            },
+        )),
+    }
+}
+
 /// The role's directory for control sockets.
 fn control_dir(runtime: &Path, role: Role) -> Result<PathBuf, Error> {
     use std::os::unix::ffi::OsStrExt;

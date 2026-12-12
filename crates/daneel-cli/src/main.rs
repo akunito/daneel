@@ -414,17 +414,16 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
     server_id(server)?;
     let found = c.enabled_hosts().find(|h| h.name == name);
     let found = found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
-    if !found.local {
-        return Err(usage(format!(
-            "{name} is another machine: for now only this machine's panes can be exported"
-        )));
-    }
     let format = a
         .format
         .as_deref()
         .and_then(Format::parse)
         .unwrap_or(Format::Txt);
-    let e = export::local(&c, server, pane, format, !a.no_redact)?;
+    let e = if found.local {
+        export::local(&c, server, pane, format, !a.no_redact)?
+    } else {
+        export::remote(&c, found, server, pane, format, !a.no_redact)?
+    };
     let kinds = Value::Object(
         e.redactions
             .0

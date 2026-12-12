@@ -16,8 +16,8 @@
 mod agent;
 mod wire;
 
-pub use agent::agent_constants;
-pub use wire::{Agent, MAX_PANES, Pane, Reply, Server, WireError, clean, nonce, parse};
+pub use agent::{agent_constants, history_row};
+pub use wire::{Agent, MAX_PANES, Pane, Reply, Server, WireError, clean, is_token, nonce, parse};
 
 pub const PROTO: u32 = 1;
 

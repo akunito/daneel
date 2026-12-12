@@ -215,7 +215,8 @@ fn flag(s: &str) -> Option<bool> {
 }
 
 /// Letters, digits and `.`, `_`, `-`, starting with a letter or digit.
-fn is_token(s: &str, max: usize) -> bool {
+/// A word of letters, digits and `._-`, as an agent's `ERR` codes are.
+pub fn is_token(s: &str, max: usize) -> bool {
     s.len() <= max && is_word(s, b"._-")
 }
 

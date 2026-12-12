@@ -13,5 +13,18 @@ pub fn agent_constants() -> String {
         let _ = write!(s, "\\037#{{=512;s/[\\001-\\037\\177]/_/:{f}}}");
     }
     s.push_str("')\n");
+    // `history`'s line for each window of the pane: in the shell's printf, as `history_row` has it for this machine.
+    let _ = writeln!(
+        s,
+        "HISTORY_ROW=$(printf '#{{?{PANE_FILTER},1,0}}\\t#{{window_index}}\\t#{{=512;s/[\\001-\\037\\177]/_/:window_name}}')"
+    );
     s
+}
+
+/// For `daneel export` and the agent's `history`: for each window that has the pane, 1 where it is the user's own (0 in a view), its index and
+/// name, without control characters.
+pub fn history_row() -> String {
+    format!(
+        "#{{?{PANE_FILTER},1,0}}\t#{{window_index}}\t#{{=512;s/[\u{1}-\u{1f}\u{7f}]/_/:window_name}}"
+    )
 }
