@@ -215,7 +215,16 @@ impl Panel {
             match self.lines[i] {
                 Line::Waiting(_) => {
                     let x = f.put(1, y, "NEED YOU", OWN, f.width());
-                    f.put(x, y, " · oldest first", FAINT, f.width());
+                    // The queue's order (board Panel, Legend "queue"), as much of it as fits: the order the panel, prefix a and the phone share.
+                    let order = [
+                        " · asks, errors, done · oldest first in each · snoozed last",
+                        " · asks, errors, done · oldest first",
+                        " · oldest first",
+                    ]
+                    .into_iter()
+                    .find(|o| x + o.chars().count() < f.width())
+                    .unwrap_or("");
+                    f.put(x, y, order, FAINT, f.width());
                 }
                 Line::Host(h) => self.heading(f, y, &self.hosts[h]),
                 Line::Blank => {}

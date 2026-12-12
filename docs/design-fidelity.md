@@ -24,7 +24,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 | A popup with a purple border, near the top, two thirds of the screen | Yes | The shadow: terminals have none |
 | `daneel  3 need you · 4 hosts · 2 online`, `you are on desk ◆  esc` | Yes | |
 | The filter, and `all ! ✗ ✓ ⧗` | Yes; `!` goes through the states (letter table; `s` is swap); `?` also says what each mark means (`legend.png`) | Filtering by branch, with the column below; a click on a state: mouse in the panel, phase F2 |
-| `NEED YOU · oldest first`, with the selected one marked and more about it below | Yes; the most urgent state first, and in it the oldest | `last turn` is `last output`: what tmux knows. The session id comes with session ids (R1b) |
+| `NEED YOU · asks, errors, done · oldest first in each · snoozed last`, with the selected one marked and more about it below | Yes, the order and the heading (shorter where it does not fit); "oldest" is by last output, which an agent at a prompt may refresh | `last turn` is `last output`: what tmux knows. The session id comes with session ids (R1b) |
 | A machine's panes with their branch | With their path instead | The branch: the agent of each machine has to look it up (F2) |
 | `laptop ● 21 ms` | `laptop ●` | The delay: measured when connections are kept open (R1b) |
 | `reconnecting 0:12` | `stale, seen 12s ago · why` | |
