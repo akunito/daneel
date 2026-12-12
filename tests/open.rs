@@ -591,6 +591,13 @@ fn prefix_a_skips_a_snoozed_ask() {
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
         h.trim() == "host-b"
     });
+    // From the tab that shows it, by the tab's window, as its menu does: host-b's ask, not one of this machine.
+    d.lab.wait_status("it asks", |s| s.contains('!'));
+    let window = d.here(&["display-message", "-p", "#{window_id}"]);
+    let o = d.lab.daneel(&["snooze", &window]).output().expect("spawn");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    d.lab
+        .wait_status("snoozed from its tab", |s| !s.contains('!'));
 }
 
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.

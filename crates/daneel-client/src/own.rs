@@ -333,6 +333,53 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
+/// of another machine's, from `@daneel_target`.
+pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    if !window.strip_prefix('@').is_some_and(digits) {
+        return Err("WINDOW is @ and its number");
+    }
+    let fmt = format!("#{{pid}}-#{{start_time}}\t#{{pane_id}}\t#{{{TARGET}}}");
+    let at = local_tmux(
+        config,
+        &["display-message", "-p", "-t", window, &fmt],
+        DEADLINE,
+    );
+    let at = at.ok_or("that window is gone")?;
+    let mut f = at.trim_end_matches('\n').splitn(3, '\t');
+    let (server, pane, target) = (
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+    );
+    let id = |server: &str, pane: &str| {
+        let ok = server
+            .split_once('-')
+            .is_some_and(|(p, t)| digits(p) && digits(t));
+        let pane = pane.parse::<u32>().ok().filter(|_| ok);
+        pane.ok_or("that window does not say which pane it is")
+    };
+    if target.is_empty() {
+        let own = config
+            .self_name
+            .clone()
+            .ok_or("this machine has no name in the configuration (self.name)")?;
+        let pane = id(server, pane.trim_start_matches('%'))?;
+        return Ok((own, server.to_owned(), pane));
+    }
+    let mut t = target.splitn(3, '/');
+    let (host, server, pane) = (
+        t.next().unwrap_or(""),
+        t.next().unwrap_or(""),
+        t.next().unwrap_or(""),
+    );
+    if !config.enabled_hosts().any(|h| h.name == host) {
+        return Err("that tab's machine is not in this configuration");
+    }
+    Ok((host.to_owned(), server.to_owned(), id(server, pane)?))
+}
+
 /// The client goes to that pane: here, or in a tab of this tmux when it is another machine's (the panel's Enter, `prefix a`, the palette).
 pub fn show(config: &Config, host: &str, server: ServerId, pane: i64) -> Result<(), &'static str> {
     if config.self_name.as_deref() == Some(host) {

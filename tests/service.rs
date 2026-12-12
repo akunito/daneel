@@ -634,4 +634,30 @@ fn an_ask_of_this_machine_is_snoozed_too() {
         .expect("spawn");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     l.wait_status("snoozed", |s| !s.contains('!'));
+    // And by its window, as the tab menu does it: ids only.
+    let o = l
+        .daneel(&["unsnooze", "here", &server, pane.trim_start_matches('%')])
+        .output()
+        .expect("spawn");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    l.wait_status("back", |s| s.starts_with("!1"));
+    let window = l.h.tmux(
+        "here",
+        &["display-message", "-p", "-t", "main:0", "#{window_id}"],
+    );
+    let o = l.daneel(&["snooze", &window]).output().expect("spawn");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    l.wait_status("snoozed by its window", |s| !s.contains('!'));
+    for bad in ["@x", "@999", "1", "@", "@1;kill-server"] {
+        let o = l
+            .daneel(&["--json", "snooze", bad])
+            .output()
+            .expect("spawn");
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{bad}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+    }
 }
