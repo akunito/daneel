@@ -34,7 +34,7 @@ The design was reviewed by several independent AI audits (each finding checked i
 | Layer | What runs |
 |---|---|
 | L0 static | format, lints, the crate graph (no registry crates; host-only crates never in the thin client; `unsafe` in one crate only) |
-| L1 unit and properties | property tests with saved failing seeds, golden outputs, TOML and JSON test corpora, a secret-redactor corpus with mutation testing |
+| L1 unit and properties | unit tests, golden frames, the TOML (toml-test) and JSON corpora, property tests with saved failing seeds, random-input tests, and a secret-redactor corpus that keeps every bypass an audit found |
 | L1r replay | recorded inputs to the pure core with a fake clock: waits, retries and lease timeouts replayed deterministically |
 | L2 real tmux | real tmux servers on private sockets, on tmux 3.7 and 3.8; panel frames captured through an outer tmux |
 | L2.5 several hosts on one machine | one unprivileged `sshd` per fake host on loopback plus one private tmux server per host; freezing a host is a `SIGSTOP`, a crash is a killed connection: multi-host scenarios in seconds, no second machine |
@@ -43,7 +43,12 @@ The design was reviewed by several independent AI audits (each finding checked i
 | L5 real machines | two real machines over the private network, in a separate test namespace |
 | L6, L7, L8 | phone over adb, a Windows VM, and weekly compatibility runs against tmux master |
 
-Today L0, L1, L2, L2.5 and one L4 test exist and run before every push (L4 by hand); L1r, L3 and L5 to L8 do not yet.
+What exists today, and where it runs:
+
+- L0, L1, L2 and L2.5 run in `nix flake check`, on tmux 3.7b and 3.8a, with the lab's own home (`scripts/check-lab-hermetic`); the pre-push hook runs the same tests on the developer's machine.
+- In L1, property tests with saved seeds exist for the JSON parser only; random-input tests for the terminal input parser and the secret redactor. Mutation testing is not run by anything yet: `cargo-mutants` is only in the development shell, used by hand.
+- One L4 test exists (`nix build .#vm-test`, two NixOS virtual machines) and runs by hand: it needs KVM.
+- L1r, L3 and L5 to L8 do not exist yet.
 
 Two rules matter more than the table. A test in L0–L2 that passes on a retry is a test bug fixed in the same cycle, not something to quarantine. And tests never touch a live tmux server: every probe uses an absolute private socket, and a leak check fails the run if anything is left in the real tmux directory. For the same reason, development and the test lab run on a separate machine, not on the one used for daily work. *Measured* while designing: a private tmux server starts in 6.6–8.0 ms (median), so hundreds of real-tmux tests stay fast.
 

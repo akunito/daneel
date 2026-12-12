@@ -34,7 +34,7 @@ El diseño pasó por varias auditorías independientes hechas por IA (cada halla
 | Capa | Qué corre |
 |---|---|
 | L0 estática | formato, lints, el grafo de crates (ningún crate del registro; los crates solo de host nunca en el cliente fino; `unsafe` en un solo crate) |
-| L1 unidad y propiedades | pruebas de propiedades que guardan las semillas que fallan, salidas de referencia, corpus de pruebas de TOML y JSON, un corpus para el redactor de secretos con pruebas de mutación |
+| L1 unidad y propiedades | pruebas unitarias, fotogramas de referencia, los corpus de TOML (toml-test) y JSON, pruebas de propiedades que guardan las semillas que fallan, pruebas con entradas al azar y un corpus para el redactor de secretos que guarda cada fuga que encontró una auditoría |
 | L1r reproducción | entradas grabadas al núcleo puro con un reloj falso: esperas, reintentos y plazos de lease reproducidos de forma determinista |
 | L2 tmux real | servidores tmux reales en sockets privados, con tmux 3.7 y 3.8; fotogramas del panel capturados a través de un tmux exterior |
 | L2.5 varios equipos en uno | un `sshd` sin privilegios por equipo falso en loopback más un servidor tmux privado por equipo; congelar un equipo es un `SIGSTOP`, una caída es matar la conexión: escenarios de varios equipos en segundos, sin un segundo equipo |
@@ -43,7 +43,12 @@ El diseño pasó por varias auditorías independientes hechas por IA (cada halla
 | L5 equipos reales | dos equipos reales por la red privada, en un espacio de pruebas aparte |
 | L6, L7, L8 | móvil por adb, una VM de Windows y pasadas semanales de compatibilidad contra tmux master |
 
-Hoy existen L0, L1, L2, L2.5 y una prueba de L4, y corren antes de cada push (L4 a mano); L1r, L3 y de L5 a L8 todavía no.
+Lo que existe hoy, y dónde corre:
+
+- L0, L1, L2 y L2.5 corren en `nix flake check`, con tmux 3.7b y 3.8a, con un home propio del laboratorio (`scripts/check-lab-hermetic`); el hook de pre-push corre las mismas pruebas en la máquina del desarrollador.
+- En L1 hay pruebas de propiedades con semillas guardadas solo para el parser de JSON, y pruebas con entradas al azar para el parser de la entrada del terminal y para el redactor de secretos. Nada ejecuta todavía pruebas de mutación: `cargo-mutants` solo está en el entorno de desarrollo, para usarlo a mano.
+- Existe una prueba de L4 (`nix build .#vm-test`, dos máquinas virtuales de NixOS) y se corre a mano: necesita KVM.
+- L1r, L3 y de L5 a L8 todavía no existen.
 
 Dos reglas pesan más que la tabla. Una prueba de L0–L2 que pasa al repetirla es un fallo de la prueba que se arregla en el mismo ciclo, no algo que se aparca. Y las pruebas nunca tocan un servidor tmux vivo: cada sonda usa un socket privado con ruta absoluta, y una comprobación de fugas hace fallar la pasada si queda algo en el directorio real de tmux. Por lo mismo, el desarrollo y el laboratorio de pruebas corren en un equipo aparte, no en el que se usa a diario. *Medido* durante el diseño: un servidor tmux privado arranca en 6,6–8,0 ms (mediana), así que cientos de pruebas con tmux real siguen siendo rápidas.
 
