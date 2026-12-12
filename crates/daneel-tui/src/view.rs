@@ -195,6 +195,10 @@ impl Panel {
         }
         let all = self.lines.len() + more;
         self.top = self.top.min(all.saturating_sub(body));
+        // Past an edge with nothing beyond it in sight: the selected one is still on the screen, and the next Enter opens it.
+        if self.beyond && self.at >= self.top && self.at + more < self.top + body {
+            self.beyond = false;
+        }
         let cols = self.columns(f.width());
         for (y, v) in (self.top..all).take(body).enumerate() {
             let y = above + y;

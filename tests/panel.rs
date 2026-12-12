@@ -455,6 +455,35 @@ fn every_machine_can_be_seen() {
     wait_for(&s, |t| t.contains("restart the service: it is"));
 }
 
+/// Home on the first row, End on the last, when everything is in sight: nothing scrolls, so the Enter after them opens (it was spent on bringing back a
+/// selection that had never left the screen).
+#[test]
+fn enter_after_home_on_the_first_row() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("edges", 60, 12, CONFIG);
+    let runtime = s.root().join("r");
+    let panes: Vec<String> = (0..2)
+        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}","state":null,"path":"/","title":""}}"#))
+        .collect();
+    let up = format!(
+        r#"{{"hosts":[{{"host":"elsewhere","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{}]}}]}}"#,
+        panes.join(",")
+    );
+    let _fake = Fake::start(&runtime, &up);
+    run(&s, s.root(), &runtime);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    wait_for(&s, |t| t.contains("w1"));
+    for edge in ["Home", "End"] {
+        // Any key takes the last message away.
+        key(edge);
+        wait_for(&s, |t| !t.contains("not in this configuration"));
+        key("Enter");
+        wait_for(&s, |t| t.contains("not in this configuration"));
+    }
+}
+
 /// After the service has started again it does not know every host at once.
 #[test]
 fn a_host_that_is_not_known_yet_keeps_its_panes() {

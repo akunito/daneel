@@ -101,6 +101,18 @@ impl Desk {
         self.out.ok(&[&["send-keys", "-t", &w], keys].concat());
     }
 
+    /// The panel in that window, filtered to the panes named `x'$(x)`, on host-b's, which asks: the first row, under NEED YOU. Only once the service has
+    /// seen it ask: before that it is the last row of the hosts' lists, after host-a's (the test once pressed End on whichever came first).
+    #[track_caller]
+    fn filtered(&self, window: usize) {
+        self.press(window, &["/", "x'", "Enter"]);
+        let w = format!("lab:{window}");
+        self.out.wait(&["capture-pane", "-p", "-t", &w], |t| {
+            t.contains("NEED YOU") && t.contains("x'$(x)")
+        });
+        self.press(window, &["Home"]);
+    }
+
     #[track_caller]
     fn sees(&self, window: usize, what: &str) -> String {
         let w = format!("lab:{window}");
@@ -281,6 +293,12 @@ fn enter_in_the_panel() {
         "host-b",
         &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
     );
+    d.lab.wait("it asks", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("blocked"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
     let popup = format!(
         "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
         env!("CARGO_BIN_EXE_daneel")
@@ -291,8 +309,7 @@ fn enter_in_the_panel() {
     // The second of two people, though it was the first who did something last.
     d.press(1, &["C-b", "g"]);
     d.sees(1, "host-b");
-    d.press(1, &["/", "x'", "Enter", "End"]);
-    d.sees(1, "x'$(x)");
+    d.filtered(1);
     d.press(0, &["x"]);
     d.press(1, &["Enter"]);
     d.sees(1, "THIS IS host-");
@@ -304,8 +321,7 @@ fn enter_in_the_panel() {
     // From the other one's session it is the same tab, where it is.
     d.press(0, &["C-b", "g"]);
     d.sees(0, "host-b");
-    d.press(0, &["/", "x'", "Enter", "End"]);
-    d.sees(0, "x'$(x)");
+    d.filtered(0);
     d.press(0, &["Enter"]);
     d.sees(0, "THIS IS host-b");
     assert_eq!(d.tabs().len(), 3);
