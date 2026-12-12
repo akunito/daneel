@@ -511,18 +511,18 @@ impl Panel {
             return;
         }
         // In this order, as many as there is room for; never without the last.
+        // Board Panel's footer, of what is built: ⏎ open · x seen · z snooze · / filter · ! state · ? keys · ←→ hosts. As many as there is
+        // room for, in this order; never without the keys.
         let all = [
             ("open", "open"),
-            ("seen", "mark seen"),
-            ("state", "state"),
-            ("filter", "filter"),
-            ("next_group", "hosts"),
-            // Last, as on board Panel's footer.
+            ("seen", "seen"),
             ("snooze", "snooze"),
+            ("filter", "filter"),
+            ("state", "state"),
         ];
         let width = |k: &str, label: &str| columns(k) + 1 + label.len();
         let help = self.key_of("help");
-        let last = width(&help, "help");
+        let last = width(&help, "keys");
         for (name, label) in all {
             let k = self.key_of(name);
             if !k.is_empty() && x + width(&k, label) + 3 + last < w {
@@ -530,7 +530,11 @@ impl Panel {
             }
         }
         if !help.is_empty() {
-            hint(f, x, y, &help, "help");
+            x = hint(f, x, y, &help, "keys");
+        }
+        let hosts = self.key_of("next_group");
+        if !hosts.is_empty() && x + width(&hosts, "hosts") < w {
+            hint(f, x, y, &hosts, "hosts");
         }
     }
 

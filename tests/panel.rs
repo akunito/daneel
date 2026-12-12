@@ -215,7 +215,7 @@ fn the_selection_stays_on_its_pane() {
         1,
         &[pane(1, "null"), pane(2, "null"), pane(3, "null")],
     ));
-    wait_for(&s, |t| t.contains("? help") && !t.contains("NEED YOU"));
+    wait_for(&s, |t| t.contains("? keys") && !t.contains("NEED YOU"));
     // The same number on another server is another pane.
     s.ok(&["send-keys", "-t", PANE, "Home"]);
     selected(1);
@@ -231,7 +231,7 @@ fn the_selection_stays_on_its_pane() {
     s.ok(&["send-keys", "-t", PANE, "/", "w", "5", "Enter"]);
     wait_for(&s, |t| t.contains("/  w5") && !t.contains("w6"));
     s.ok(&["send-keys", "-t", PANE, "Escape"]);
-    wait_for(&s, |t| t.contains("? help") && t.contains("w6"));
+    wait_for(&s, |t| t.contains("? keys") && t.contains("w6"));
     s.ok(&["send-keys", "-t", PANE, "q"]);
     wait_for(&s, |t| t.contains("rc 0"));
 }
@@ -271,7 +271,7 @@ fn every_way_to_close_it() {
     s.ok(&["send-keys", "-t", PANE, "?"]);
     wait_for(&s, |t| t.contains("any key goes back"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
-    wait_for(&s, |t| t.contains("? help"));
+    wait_for(&s, |t| t.contains("? keys"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
     wait_for(&s, |t| t.contains("rc 0"));
     // Not its key any more, and a paste is not typed.
@@ -281,7 +281,7 @@ fn every_way_to_close_it() {
     s.ok(&["paste-buffer", "-p", "-t", PANE]);
     wait_for(&s, |t| t.contains("/  xx"));
     s.ok(&["send-keys", "-t", PANE, "Escape"]);
-    wait_for(&s, |t| t.contains("? help") && !t.contains("/  xx"));
+    wait_for(&s, |t| t.contains("? keys") && !t.contains("/  xx"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
     wait_for(&s, |t| t.contains("rc 0"));
 }
@@ -362,7 +362,7 @@ fn a_frozen_host_delays_no_key() {
         let (key, want) = if i % 2 == 0 {
             ("?", "any key")
         } else {
-            ("x", "? help")
+            ("x", "? keys")
         };
         let t = Instant::now();
         s.ok(&["send-keys", "-t", PANE, key]);

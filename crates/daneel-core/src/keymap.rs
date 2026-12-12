@@ -41,7 +41,7 @@ const ALL: &[Entry] = &[
     (Do::NextGroup, "next_group", &["Tab", "Right"], &["l"]),
     (Do::PrevGroup, "prev_group", &["BackTab", "Left"], &["h"]),
     (Do::Filter, "filter", &["/"], &[]),
-    (Do::State, "state", &["s"], &[]),
+    (Do::State, "state", &["!"], &[]),
     (Do::Seen, "seen", &["x"], &[]),
     (Do::Snooze, "snooze", &["z"], &[]),
     (Do::Help, "help", &["?"], &[]),
@@ -136,4 +136,23 @@ pub(crate) fn unfit(key: &str) -> Option<&'static str> {
         _ => false,
     };
     (!ok).then_some("not a key: one character, C- and a lower-case letter, or Enter, Tab, BackTab, Backspace, Esc, Up, Down, Left, Right, Home, End, PageUp, PageDown or Space")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The letter table: one meaning per key on every surface. `!` is the state filter everywhere (`s` is swap).
+    #[test]
+    fn the_keys_are_the_letter_tables() {
+        for preset in PRESETS {
+            let k = Keymap::preset(preset).expect("a preset");
+            assert_eq!(k.find("!"), Some(Do::State), "{preset}");
+            assert_eq!(k.find("s"), None, "{preset}: s is swap");
+            assert_eq!(k.find("x"), Some(Do::Seen), "{preset}");
+            assert_eq!(k.find("z"), Some(Do::Snooze), "{preset}");
+            assert_eq!(k.find("?"), Some(Do::Help), "{preset}");
+        }
+        assert_eq!(unfit("!"), None);
+    }
 }

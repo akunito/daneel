@@ -53,7 +53,7 @@ The same in JSON:
 | `panel.keys.next_group` | `Tab`, `Right` | the first pane of the next machine |
 | `panel.keys.prev_group` | `BackTab`, `Left` | the first pane of the machine before |
 | `panel.keys.filter` | `/` | only show what contains a text |
-| `panel.keys.state` | `s` | only show what asks, then what failed, what is done, what works, and everything again |
+| `panel.keys.state` | `!` | only show what asks, then what failed, what is done, what works, and everything again |
 | `panel.keys.seen` | `x` | a pane of this machine that is done no longer waits for somebody |
 | `panel.keys.snooze` | `z` | an ask off the queue for 15 minutes (still shown, not counted, not next), or back on it; until its pane no longer asks, or the client service restarts (kept in memory only) |
 | `panel.keys.help` | `?` | the keys |

@@ -43,6 +43,8 @@ pub const SCENES: &[Scene] = &[
     ),
     scene("nothing-45x20", 45, 20, &["/", "z", "z", "z"]),
     scene("help-64x24", 64, 24, &["?"]),
+    // `!` (letter table): only what asks.
+    scene("asks-64x24", 64, 24, &["!"]),
     Scene {
         name: "other-45x20",
         w: 45,
