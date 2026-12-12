@@ -460,3 +460,124 @@ fn the_palette_finds_and_goes() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
+
+/// D16: one question that two machines show in a tab is still one question, in `ls` and in its counts: host-a, which the service asks too, and this
+/// one look at the same pane of host-b.
+#[test]
+fn a_question_seen_twice_counts_once() {
+    let Some(d) = Desk::new("opd16") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
+    );
+    let blocked = |v: &daneel_json::Value, host: Option<&str>| {
+        let counts = match host {
+            None => v.get("counts"),
+            Some(h) => v
+                .get("hosts")
+                .and_then(|a| a.as_array())
+                .and_then(|a| {
+                    a.iter()
+                        .find(|x| x.get("host").and_then(|n| n.as_str()) == Some(h))
+                })
+                .and_then(|x| x.get("counts")),
+        };
+        counts
+            .and_then(|c| c.get("blocked"))
+            .and_then(|b| b.as_i64())
+    };
+    d.lab.wait("it asks", |v| blocked(v, None) == Some(1));
+    // Here.
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    // On host-a, with a client in front of it, as `daneel open` does it there.
+    let (here, at_a) = (d.lab.h.path("here/tmux"), d.lab.h.path("host-a/tmux"));
+    let config = std::fs::read_to_string(d.lab.h.path("c/daneel/config.json")).expect("config");
+    let other = d.lab.h.path("c-host-a.json");
+    std::fs::write(
+        &other,
+        config.replace(here.to_str().expect("UTF-8"), at_a.to_str().expect("UTF-8")),
+    )
+    .expect("write");
+    for (k, v) in d.lab.daneel(&[]).get_envs() {
+        let (k, v) = (
+            k.to_str().expect("UTF-8"),
+            v.and_then(|v| v.to_str()).expect("UTF-8"),
+        );
+        d.lab.h.tmux("host-a", &["set-environment", "-g", k, v]);
+    }
+    let attach = format!("env -u TMUX tmux -u -S {} attach -t main", at_a.display());
+    d.out.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let client = loop {
+        let c = d
+            .lab
+            .h
+            .tmux("host-a", &["list-clients", "-F", "#{client_name}"]);
+        if let Some(c) = c.lines().next() {
+            break c.to_owned();
+        }
+        assert!(std::time::Instant::now() < end, "no client on host-a");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let line = format!(
+        "DANEEL_CLIENT='{client}' {} --config {} open host-b {} {}",
+        env!("CARGO_BIN_EXE_daneel"),
+        other.display(),
+        d.server("host-b"),
+        d.pane("host-b")
+    );
+    d.lab
+        .h
+        .tmux("host-a", &["new-window", "-d", "-t", "main:7", &line]);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while d.views("host-b").matches("_dnl_").count() < 2 {
+        assert!(
+            std::time::Instant::now() < end,
+            "two views: {}",
+            d.views("host-b")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let tabs = d.lab.h.tmux(
+        "host-a",
+        &["list-windows", "-t", "main", "-F", "#{@daneel_host}"],
+    );
+    assert!(tabs.lines().any(|t| t == "host-b"), "{tabs:?}");
+    // A few rounds of the service, all with both tabs open.
+    let polls = d.lab.calls("host-a");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while d.lab.calls("host-a") < polls + 3 {
+        assert!(
+            std::time::Instant::now() < end,
+            "the service stopped asking host-a"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (_, v) = d.lab.ls();
+    // The tab on host-a is not one of its panes: a mirror has no state of its own (it never has @claude), and is not listed either.
+    let a_panes = v
+        .get("hosts")
+        .and_then(|a| a.as_array())
+        .and_then(|a| {
+            a.iter()
+                .find(|x| x.get("host").and_then(|n| n.as_str()) == Some("host-a"))
+        })
+        .and_then(|x| x.get("panes"))
+        .map(|p| p.to_string())
+        .unwrap_or_default();
+    assert!(!a_panes.contains("\"window_name\":\"host-b\""), "{a_panes}");
+    assert_eq!(
+        (
+            blocked(&v, None),
+            blocked(&v, Some("host-a")),
+            blocked(&v, Some("host-b"))
+        ),
+        (Some(1), Some(0), Some(1)),
+        "{v}"
+    );
+}
