@@ -377,11 +377,30 @@ fn prefix_a_goes_down_the_queue() {
         let s = v.to_string();
         s.contains("\"state\":\"blocked\"") && s.contains("\"state\":\"done\"")
     });
-    for want in ["host-b", "host-a", "host-b"] {
+    // next writes where the chain is just after the client has moved: the next a waits for that, or it may run on the value before (as
+    // two quick presses by hand could: found with 3.8a as the server, once in five runs).
+    let next_var = || {
+        let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
+        format!("DANEEL_NEXT_{}", pid.lines().next().unwrap_or("").trim())
+    };
+    // Not `show-environment -gh VAR`: that fails while VAR does not exist yet.
+    let value = |all: &str, var: &str| {
+        let key = format!("{var}=");
+        all.lines().find(|l| l.starts_with(&key)).map(str::to_owned)
+    };
+    let a_to = |want: &str| {
+        let var = next_var();
+        let before = value(&d.here(&["show-environment", "-gh"]), &var);
         d.press(0, &["C-b", "a"]);
         d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
             h.trim() == want
         });
+        d.wait(&["show-environment", "-gh"], |all| {
+            value(all, &var) != before
+        });
+    };
+    for want in ["host-b", "host-a", "host-b"] {
+        a_to(want);
         d.sees(0, &format!("THIS IS {want}"));
     }
     assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
@@ -405,10 +424,7 @@ fn prefix_a_goes_down_the_queue() {
         s.contains("\"state\":\"blocked\"") && s.contains("\"state\":\"done\"")
     });
     for want in ["host-b", "host-a"] {
-        d.press(0, &["C-b", "a"]);
-        d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
-            h.trim() == want
-        });
+        a_to(want);
     }
     d.press(0, &["C-b", "b"]);
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {

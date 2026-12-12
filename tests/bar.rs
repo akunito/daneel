@@ -470,11 +470,10 @@ fn the_tmux_server_is_the_one_meant() {
     let socket = dir.join("default");
     let socket = socket.to_str().expect("utf-8");
     let default = |args: &[&str]| {
-        let o = std::process::Command::new("tmux")
+        let mut c = std::process::Command::new("tmux");
+        let o = daneel_lab::lab_env(&mut c, &l.h.path("decoy"))
             .args(["-S", socket, "-f", "/dev/null"])
             .args(args)
-            .env("SHELL", "/bin/sh")
-            .env_remove("TMUX")
             .output()
             .expect("spawn");
         assert!(o.status.success(), "{o:?}");
@@ -542,7 +541,8 @@ fn the_environment_names_the_tmux_server() {
         let dir = base(name).join(format!("tmux-{uid}"));
         std::fs::create_dir_all(&dir).expect("mkdir");
         chmod(name, 0o700);
-        let o = std::process::Command::new("tmux")
+        let mut c = std::process::Command::new("tmux");
+        let o = daneel_lab::lab_env(&mut c, &l.h.path(name))
             .arg("-S")
             .arg(dir.join("default"))
             .args([
@@ -554,8 +554,6 @@ fn the_environment_names_the_tmux_server() {
                 name,
                 "/bin/sh",
             ])
-            .env("SHELL", "/bin/sh")
-            .env_remove("TMUX")
             .output()
             .expect("spawn");
         assert!(o.status.success(), "{o:?}");

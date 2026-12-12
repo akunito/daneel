@@ -33,6 +33,16 @@ fn hosts_are_reachable_and_separate() {
     );
     assert_eq!(stdout(&o), "unset unset C.UTF-8\n");
     assert_eq!(h.ssh("host-a", "exit 7").status.code(), Some(7));
+    // sshd runs the forced command through the account's login shell, in its home: the lab's home, never the developer's (audit of the
+    // hermetic lab, 2026-12-12: the shell read the developer's rc files and the session ran in the real home).
+    let dir = h.path("host-a").canonicalize().expect("host dir");
+    let o = h.ssh("host-a", "pwd -P; echo \"$DANEEL_LAB_LOGIN_HOME\"");
+    assert_eq!(
+        stdout(&o),
+        format!("{0}\n{0}/homedir\n", dir.display()),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
 }
 
 #[test]

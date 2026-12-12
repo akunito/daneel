@@ -44,12 +44,12 @@ pub fn seeds(saved: &[u64], n: u64) -> impl Iterator<Item = u64> + '_ {
         .chain((1..=n).map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15)))
 }
 
-/// `n`, or `DANEEL_PROP_CASES` when set (a night run asks for more than the pre-commit can wait for).
+/// `n` times `DANEEL_PROP_SCALE` when set (a night run asks for more than a push can wait for).
 pub fn cases(n: u64) -> u64 {
-    std::env::var("DANEEL_PROP_CASES")
+    let scale = std::env::var("DANEEL_PROP_SCALE")
         .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(n)
+        .and_then(|v| v.parse().ok());
+    n.saturating_mul(scale.unwrap_or(1))
 }
 
 thread_local! {
@@ -86,7 +86,7 @@ fn run<S>(prop: &impl Fn(&[S]) -> Result<(), String>, steps: &[S]) -> Result<(),
     }
 }
 
-/// Runs `prop` on the steps `make` gives for each seed: the saved ones, then `n` (or `DANEEL_PROP_CASES`) more. A failure is shrunk by
+/// Runs `prop` on the steps `make` gives for each seed: the saved ones, then `n` (times `DANEEL_PROP_SCALE`) more. A failure is shrunk by
 /// dropping halves, quarters, … single steps while it still fails, and reported with its seed, to be added to the test's saved ones.
 pub fn check<S: Clone + Debug>(
     name: &str,
@@ -153,12 +153,12 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "seed 0x7")]
+    #[should_panic(expected = "seed 0x7 (case 0)")]
     fn the_saved_seeds_come_first() {
         check(
             "first",
             &[7],
-            0,
+            5,
             |r| vec![r.word()],
             |_| Err("any".to_owned()),
         );

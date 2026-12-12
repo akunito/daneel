@@ -2,6 +2,8 @@
 //!
 //! Each host is a directory with its own keys, an `sshd -i` that ssh starts as its ProxyCommand, and its own private tmux server.
 //! The forced command runs the client's command under /bin/sh with a clean environment: the account's login shell may be one whose rc files point tmux at the live server.
+//! sshd runs that forced command through the login shell, in the account's home: `SetEnv` gives it the host's home (HOME, ZDOTDIR, XDG_*, no
+//! BASH_ENV or ENV), so it finds no rc file of the developer's, `PermitUserRC no` skips ~/.ssh/rc, and it starts with a `cd` to the host.
 
 use crate::{LabRoot, assert_ok};
 use std::ffi::OsString;
@@ -109,6 +111,7 @@ impl Hosts {
         for &name in names {
             let dir = hosts.path(name);
             std::fs::create_dir_all(dir.join("bin")).expect("mkdir host");
+            std::fs::create_dir_all(dir.join("homedir")).expect("mkdir host home");
             keygen(&dir.join("host_key"));
             let key = std::fs::read_to_string(dir.join("host_key.pub")).expect("host key");
             known.push_str(&format!("{name} {key}"));
@@ -121,7 +124,9 @@ impl Hosts {
                     "HostKey {d}/host_key\n\
                      AuthorizedKeysFile {}\n\
                      StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPidFile none\nMaxSessions 10\n\
-                     ForceCommand PATH={d}/bin:{path}; export PATH; exec env -i PATH=\"$PATH\" LC_ALL=C.UTF-8 DANEEL_TMUX_SOCKET={d}/tmux SSH_ORIGINAL_COMMAND=\"$SSH_ORIGINAL_COMMAND\" /bin/sh -c 'exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"'\n",
+                     PermitUserRC no\n\
+                     SetEnv HOME={d}/homedir ZDOTDIR={d}/homedir XDG_CONFIG_HOME={d}/homedir/.config XDG_STATE_HOME={d}/homedir/.local/state XDG_DATA_HOME={d}/homedir/.local/share XDG_CACHE_HOME={d}/homedir/.cache BASH_ENV= ENV=\n\
+                     ForceCommand cd {d} || exit 1; PATH={d}/bin:{path}; export PATH; exec env -i PATH=\"$PATH\" LC_ALL=C.UTF-8 DANEEL_TMUX_SOCKET={d}/tmux DANEEL_LAB_LOGIN_HOME=\"$HOME\" SSH_ORIGINAL_COMMAND=\"$SSH_ORIGINAL_COMMAND\" /bin/sh -c 'exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"'\n",
                     hosts.path("client_key.pub").display()
                 ),
             );
@@ -192,7 +197,9 @@ impl Hosts {
 
     /// `ssh HOST COMMAND` with no shared connection; killed (no exit code) after 10 s (a hung test would be killed from outside, and then nothing cleans up its servers).
     pub fn ssh(&self, host: &str, command: &str) -> Output {
-        Command::new("timeout")
+        // ssh runs its ProxyCommand through $SHELL: the lab's, with the lab's home.
+        let mut c = Command::new("timeout");
+        crate::lab_env(&mut c, self.root.path())
             .args(["-s", "KILL", "10", "ssh", "-F"])
             .arg(self.ssh_config())
             .args(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"])

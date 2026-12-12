@@ -45,8 +45,8 @@ El diseño pasó por varias auditorías independientes hechas por IA (cada halla
 
 Lo que existe hoy, y dónde corre:
 
-- L0, L1, L2 y L2.5 corren en `nix flake check`, con tmux 3.7b y 3.8a, con un home propio del laboratorio (`scripts/check-lab-hermetic`); el hook de pre-push corre las mismas pruebas en la máquina del desarrollador.
-- En L1 hay pruebas de propiedades con semillas guardadas solo para el parser de JSON, y pruebas con entradas al azar para el parser de la entrada del terminal y para el redactor de secretos. Nada ejecuta todavía pruebas de mutación: `cargo-mutants` solo está en el entorno de desarrollo, para usarlo a mano.
+- L0, L1, L2 y L2.5 corren en `nix flake check`, con tmux 3.7b y 3.8a, con un home propio del laboratorio (`scripts/check-lab-hermetic`); el hook de pre-push corre las pruebas del workspace en la máquina del desarrollador, dentro del entorno de desarrollo, con tmux 3.7b como servidor.
+- En L1 hay pruebas de propiedades con semillas guardadas para el panel, la paleta y el editor de nombres (`crates/daneel-tui/src/props.rs`), y pruebas de propiedades todavía sin ninguna para el parser de JSON; pruebas con entradas al azar para el parser de la entrada del terminal y para el redactor de secretos; y una tabla de nombres hostiles para cada camino por el que Daneel los pasa (`tests/hostile.rs`). Nada ejecuta todavía pruebas de mutación: `cargo-mutants` solo está en el entorno de desarrollo, para usarlo a mano.
 - Existe una prueba de L4 (`nix build .#vm-test`, dos máquinas virtuales de NixOS) y se corre a mano: necesita KVM.
 - L1r, L3 y de L5 a L8 todavía no existen.
 

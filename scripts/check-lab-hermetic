@@ -2,18 +2,20 @@
 # check-lab-hermetic CMD...: runs CMD (a test run) with HOME and every XDG_* base directory pointed at empty canaries, and fails when anything
 # was written into them: the lab is to have its own, by construction (daneel_lab::lab_env), never the developer's. Found 2026-12-12: a lab pane's
 # interactive shell appended to the real ~/.bash_history, and fish made its directories under the real XDG ones.
-# CARGO_HOME and the target directory stay where they were: they are cargo's, not a test's.
+# CARGO_HOME, RUSTUP_HOME and the target directory stay where they were: they are the toolchain's, not a test's. Not seen: what finds the
+# home through passwd rather than HOME (the lab's sshd sessions get theirs by SetEnv, tests/hosts.rs), and what is written after CMD exits.
 set -eu
 [ $# -gt 0 ] || { echo "usage: check-lab-hermetic CMD..." >&2; exit 2; }
 canary=$(mktemp -d "${TMPDIR:-/tmp}/daneel-canary.XXXXXX")
 trap 'rm -rf -- "$canary"' EXIT
-mkdir "$canary/home" "$canary/config" "$canary/state" "$canary/data" "$canary/cache"
-export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+mkdir "$canary/home" "$canary/config" "$canary/state" "$canary/data" "$canary/cache" "$canary/runtime"
+chmod 700 "$canary/runtime"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 rc=0
-HOME=$canary/home XDG_CONFIG_HOME=$canary/config XDG_STATE_HOME=$canary/state XDG_DATA_HOME=$canary/data XDG_CACHE_HOME=$canary/cache "$@" || rc=$?
+HOME=$canary/home XDG_RUNTIME_DIR=$canary/runtime XDG_CONFIG_HOME=$canary/config XDG_STATE_HOME=$canary/state XDG_DATA_HOME=$canary/data XDG_CACHE_HOME=$canary/cache "$@" || rc=$?
 left=$(cd "$canary" && find . -mindepth 2 | sort)
 if [ -n "$left" ]; then
-	echo "check-lab-hermetic: the tests wrote into the developer's home or XDG directories:" >&2
+	echo "check-lab-hermetic: the tests wrote into the developer's home, runtime or XDG directories:" >&2
 	printf '%s\n' "$left" | sed 's|^\./|  |' >&2
 	echo "give whatever started it its own environment with daneel_lab::lab_env (crates/daneel-lab), or set HOME and XDG_* for it" >&2
 	exit 1

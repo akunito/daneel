@@ -2,7 +2,7 @@
 //! bug that once shipped, and did so with its fix reverted (log of the commit that added them): c02b1c8 (Enter after Home on the first row),
 //! 2b05728 (a message in a popup under 48 columns overflowed), e157761 (Enter on the unchanged name renamed).
 
-use crate::model::{Own, Panel};
+use crate::model::{Own, Panel, Then};
 use crate::palette::{Kind, Palette};
 use crate::recent::Uses;
 use crate::rename::{Done, Rename};
@@ -55,14 +55,12 @@ fn answer(seed: u64) -> Answer {
     Answer::Hosts(hs)
 }
 
+/// The size asked for. Its rows cannot be of another width (Frame::row), so what this mostly proves is that drawing did not panic.
 fn rows_fit(f: &Frame, w: usize, h: usize) -> Result<(), String> {
     if f.width() != w || f.height() != h {
         return Err(format!("{w}x{h} drawn as {}x{}", f.width(), f.height()));
     }
-    match (0..h).find(|&y| f.row(y).len() != w) {
-        Some(y) => Err(format!("row {y} is {} wide, not {w}", f.row(y).len())),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 fn key(r: &mut Rng, of: &[Key], letters: &str) -> Key {
@@ -176,6 +174,19 @@ fn panel() {
                         p.at
                     ));
                 }
+            }
+            // What the marks above are for: Enter on a pane in sight opens it, or says why not (the bug of c02b1c8 was a silent Enter).
+            let body = p.page;
+            let more = usize::from(body >= 6 && p.selected().is_some());
+            let seen = p.at >= p.top && p.at + more < p.top + body;
+            if !p.help
+                && !p.typing
+                && seen
+                && p.selected().is_some()
+                && p.key(Key::Enter) == Then::Stay
+                && p.message.is_none()
+            {
+                return Err(format!("Enter on line {}, in sight, did nothing", p.at));
             }
             Ok(())
         },
