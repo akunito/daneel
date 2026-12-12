@@ -1,0 +1,291 @@
+# The tmux bar of Daneel (docs/img/main.png and legend.png, which are the authority for what is seen):
+# the counts and the tabs, then a line with every machine. Over the bar of the tmux configuration that imports it: programs.daneel.tmux.bar of nix/home-manager.nix.
+# The undo of its lines is not here: a configuration with Daneel off must not need this flake (see tmux.bar there).
+# No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
+{ lib, pkgs, daneel, save ? null }:
+let
+  ground = "#14181f";
+  status = "#1b2029";
+  text = "#c9d1dc";
+  dim = "#949dad";
+  active = "#82aaff";
+  ui = "#c49bff";
+  asks = "#ff9e64";
+  done = "#8fd18b";
+  error = "#f07178";
+  working = "#e6c07b";
+  host = "#7fd4d9";
+  hostChip = "#1c3a3f";
+  pill = "#262c37";
+  panel = "#171b23";
+  slot = "#2b2342";
+
+  # An agent: its program is in the foreground, or it has said its state (@claude, which its hooks clear when its session ends). The program
+  # alone lost the mark: Claude is started by a wrapper, `zsh -c "…claude…; exec zsh"`, which leads the pane's foreground process group, so
+  # pane_current_command is zsh (10 of 10 samples on a laptop; the Bash tool's own zsh has no tty, TPGID -1: not the cause, as first written).
+  agent = "#{||:#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}},#{@claude}}";
+  quiet = "#{m/r:^(zsh|bash|fish|sh|claude|opencode|bwrap)$,#{pane_current_command}}";
+  # the round ends of a pill (Nerd Font, U+E0B6 and U+E0B4), so written because an editor may lose them
+  left = builtins.fromJSON ''"\ue0b6"'';
+  right = builtins.fromJSON ''"\ue0b4"'';
+
+  # what the active pane of a tab is doing: the agent's state, or busy for any other program that is not a shell
+  # (@claude alone: `agent` is true wherever it is set, and the regex it would add costs on every redraw)
+  # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
+  # that machine's to choose: the state is only compared, and q/h keeps the name from being a style.
+  shows = "#{m:*|*,#{pane_title}}";
+  state = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},#{@claude},#{?${quiet},,busy}}}";
+  is = s: "#{==:${state},${s}}";
+  # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
+  named = n: "#{window_index} #{=/${toString n}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
+  # the machine, before that
+  machine = styled: let s = x: if styled == null then "" else x; in
+    "#{?#{@daneel_host},${s "#[fg=${hostChip}]"}${left}${s "#[fg=${host}]#[bg=${hostChip}]#[nobold]"}#{=/8/…:@daneel_host}${s "#[fg=${hostChip}]#[bg=${toString styled}]"}${right} ,}";
+
+  # The mark from two evaluations of the state, not five: a chain of s/// (3.7b takes several, and #[…] in what they put), and only on a
+  # state of the list, as a state is whatever another machine's title says (a test sends #[bg=red]). Each evaluation of `state` costs:
+  # line 0 with 30 tabs took 22 ms a redraw at seven a tab, 12 ms at four (measured on a laptop), and tmux cuts a format at 100 ms.
+  byState = pairs: "#{?#{m/r:^(${lib.concatMapStringsSep "|" (p: p.s) pairs})$,${state}},#{${lib.concatMapStringsSep ";" (p: "s/^${p.s}$/${p.r}/") pairs}:${state}},}";
+  # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
+  # machine's as its tab's @daneel_target (measured on 3.7b and 3.8a: formats in m:'s pattern and in an s/// replacement are expanded).
+  # `snz` for menus; on the bar only while Daneel's line is in date, as the counts are.
+  snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
+  snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
+  # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
+  tab = { paper, ink, mark, bold ? "", caps ? paper, name ? null, after ? "", marks ? true }:
+    "#[fg=${caps}]#[bg=${status}]${left}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=#{?${is "off"},${mark dim},${ink}}]${bold}${if name != null then name else "#{?#{==:#{@dense},1},${named 11},${named 15}}"}"
+    + lib.optionalString marks (byState [
+      { s = "ask"; r = " #{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!}"; } { s = "error"; r = " #[fg=${mark error}]✕"; }
+      { s = "done"; r = " #[fg=${mark done}]✓"; } { s = "busy"; r = " #[fg=${mark working}]⧗"; } { s = "off"; r = " ◐"; }
+    ])
+    + "${after}#[nobold]#[fg=${caps}]#[bg=${status}]${right}";
+  # the tab being renamed has purple ends (board Rename)
+  renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
+  resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; bold = "#{?${is "done"},#[bold],}"; };
+  # for a moment after it was dropped: in the colour that it was dragged in
+  current = let paper = "#{?${drag.dropped},${ui},${active}}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
+  # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
+  # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
+  hasCtx = "#{&&:#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}},${agent}}";
+  ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},80},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
+  # its columns, for the layout: " " + " ctx " + the digits + "% "
+  ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
+  menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
+
+  drag = import ./drag.nix {
+    inherit lib pkgs rows save;
+    bar = { inherit ui ground status text active slot dim left right machine tab resting current menuStyle; name = named; inherit (daneel.bar) hosts; };
+  };
+
+  countsCols = daneel.bar.countsWidth + 3; # and " │ "
+  minCols = 44; # of a client that gets the counts
+  hint = "prefix g daneel · prefix a next";
+  # While prefix is held the right of the first line says what comes next (board Main, key strip): the keys there are, not the planned ones.
+  strip = let k = key: what: "#[fg=#eef2f7]#[bold]${key}#[nobold]#[fg=${dim}] ${what}"; in
+    "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatStringsSep " · " [ (k "g" "panel") (k "a" "next") (k "u" "menu") (k "v" "palette") (k "?" "keys") ]} ";
+  # Its columns: `#{w:}` of literal text takes it for a variable name and is 0 (measured on 3.7b), so counted here.
+  stripCols = 56;
+  arrowCols = 5;
+
+  # Which tab goes on which line (@row, from 0), and how many lines there are: those of tabs and the one of the machines.
+  # As the tmux-status-rows of the configuration that imports it, that it stands in for, and with the same hooks. A tab takes its two ends, its mark
+  # and the blank before that, and the one after the tab, also while there is no mark: what an agent does must not change
+  # the number of lines, which resizes the pane of every agent in the session.
+  rows = pkgs.writeShellScript "tmux-status-rows" ''
+    T=${pkgs.tmux}/bin/tmux
+    # One layout for a session, and for all of a group, which have their windows in common: for the client that was used
+    # last, as tmux itself does with the size of the windows. One for each client would resize every pane back and forth.
+    # Not for one without a bar. By id: a session called 1 is window 1 to tmux, and a name may have blanks.
+    declare -A last width ids_of sess
+    while read -r a w s st g; do
+      [ "$st" != off ] || continue
+      k=''${g:-$s}
+      ids_of[$k]+="$s "
+      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s; fi
+    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{?session_grouped,#{session_group},}' 2>/dev/null)
+    declare -A done # a window that is in two sessions gets its line from one of them
+    for k in "''${!ids_of[@]}"; do
+      w=''${width[$k]} sessions=(''${ids_of[$k]})
+      ids=() w15=() w11=() curs=() idx=() on=-1
+      while read -r i a b x act c cur; do
+        (( act )) && on=''${#ids[@]}
+        ids+=("$i") w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))") idx+=("$x") curs+=("$cur")
+      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{@row}')
+      layout() {
+        nrows=1 n=0 x=1 rows=() x0=0 ws=("$@")
+        (( w >= ${toString minCols} )) && x=$((1 + ${toString countsCols}))
+        local pw; for pw in "$@"; do
+          if (( n > 0 && x + pw > w + 1 && nrows < 4 )); then nrows=$((nrows + 1)) n=0 x=1; fi
+          x=$((x + pw)) n=$((n + 1)); rows+=("$((nrows - 1))")
+          (( nrows == 1 )) && x0=$x
+        done
+      }
+      # names cut at 15, or at 11 (@dense) where that saves lines: past two
+      layout "''${w15[@]}"; dense=0
+      if (( nrows > 2 )); then
+        layout "''${w11[@]}"
+        if (( nrows <= 2 )); then dense=1; else layout "''${w15[@]}"; fi
+      fi
+      # Past four lines the last one scrolls (board Main, narrow terminal): what it has no room for is hl or hr, shown on no line, and an arrow
+      # on each side that hides some; from the first tab of that line on, so that the current one is in it.
+      sl="" sr=""
+      if (( nrows == 4 )); then
+        L=(); for n in "''${!rows[@]}"; do (( rows[n] == 3 )) && L+=("$n"); done
+        tot=1; for n in "''${L[@]}"; do tot=$((tot + ws[n])); done
+        if (( tot > w + 1 )); then
+          a=0 p=0; for j in "''${!L[@]}"; do (( L[j] == on )) && p=$j; done
+          fits() { local s=1 j; (( $1 > 0 )) && s=$((s + ${toString arrowCols})); (( $2 < ''${#L[@]} - 1 )) && s=$((s + ${toString arrowCols})); for (( j = $1; j <= $2; j++ )); do s=$((s + ws[L[j]])); done; (( s <= w + 1 )); }
+          while (( a < p )) && ! fits "$a" "$p"; do a=$((a + 1)); done
+          e=$a; while (( e + 1 < ''${#L[@]} )) && fits "$a" $((e + 1)); do e=$((e + 1)); done
+          for j in "''${!L[@]}"; do
+            if (( j < a )); then rows[L[j]]=hl sl=''${idx[L[j]]}; elif (( j > e )); then rows[L[j]]=hr; [ -n "$sr" ] || sr=''${idx[L[j]]}; fi
+          done
+        fi
+      fi
+      hint=0; (( w >= x0 + ${toString (builtins.stringLength hint + 2)} )) && hint=1
+      room=$((w - x0)) # what the end of the first line has free, for what a drag says there
+      for n in "''${!ids[@]}"; do
+        [ -z "''${done[''${ids[n]}]:-}" ] || continue
+        done[''${ids[n]}]=1
+        [ "''${curs[n]}" = "''${rows[n]}" ] || $T set -wq -t "''${ids[n]}" @row "''${rows[n]}"
+      done
+      for s in "''${sessions[@]}"; do
+        # the line of what happened while away, between the tabs and the machines, where there is a line for it
+        # one read of the session's options and one command for what changed (it was a fork for each)
+        declare -A cur=(); while read -r n v; do v=''${v#\"}; cur[$n]=''${v%\"}; done < <($T show -t "$s" 2>/dev/null)
+        extra=0; (( nrows < 4 )) && [ -n "''${cur[@away]:-}" ] && extra=1
+        cmd=()
+        for o in "@dense $dense" "@hint $hint" "@room $room" "@scroll_l $sl" "@scroll_r $sr" "status $((nrows + 1 + extra))"; do
+          [ "''${cur[''${o% *}]:-}" = "''${o#* }" ] || cmd+=(set -q -t "$s" "''${o% *}" "''${o#* }" \;)
+        done
+        (( ''${#cmd[@]} == 0 )) || $T "''${cmd[@]}"
+      done
+    done
+  '';
+
+  tabs = here:
+    let one = f: "#{?${here},#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] ,}";
+    in "#{?${drag.on},${drag.tabs here},#{W:${one "window-status-format"},${one "window-status-current-format"}}}";
+  onLine = n: "#{==:#{@row},${toString n}}";
+  machines = "#{?${drag.on},${drag.line},#[align=left] ${daneel.bar.hosts}}";
+  line = n:
+    if n == 0 then
+      "#(${rows})#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
+      + tabs "#{||:#{==:#{@row},},${onLine 0}}"
+      + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:#{client_prefix},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}"
+    else if n == 4 then machines
+    else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${lib.optionalString (n == 3) (arrow "l")}${tabs (onLine n)}${lib.optionalString (n == 3) (arrow "r")},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
+  awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for 8 s ";
+  awayPaper = "#211b30";
+  # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for 8 s (board Main). A newer line is never
+  # cleared by an older timer (@away_gen). What goes into @away is made here of numbers and a time only: the bar draws it as it is.
+  away = pkgs.writeShellScript "daneel-away" ''
+    # the session's number: its id, $N, would be a shell variable in run-shell's command
+    T=${pkgs.tmux}/bin/tmux s=$(printf '$%s' "$2")
+    urgent() { $T list-windows -t "$s" -F '#{window_id}:${state}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -E ':(ask|error|done)$'; }
+    case $1 in
+      out) $T set -q -t "$s" @away_since "$(${pkgs.coreutils}/bin/date +%H:%M)" \; set -q -t "$s" @away_before " $(urgent | ${pkgs.coreutils}/bin/tr '\n' ' ')" ;;
+      in)
+        since=$($T show -qv -t "$s" @away_since); [ -n "$since" ] || exit 0
+        before=$($T show -qv -t "$s" @away_before); $T set -qu -t "$s" @away_since \; set -qu -t "$s" @away_before
+        a=0 e=0 d=0
+        for w in $(urgent); do
+          case "$before " in *" $w "*) continue ;; esac
+          case $w in *:ask) a=$((a + 1)) ;; *:error) e=$((e + 1)) ;; *:done) d=$((d + 1)) ;; esac
+        done
+        [ $((a + e + d)) -gt 0 ] || exit 0
+        l="#[fg=${dim}]since $since"
+        [ $d -eq 0 ] || l="$l · #[fg=${done}]✓$d done#[fg=${dim}]"
+        [ $a -eq 0 ] || l="$l · #[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${awayPaper}]#[fg=${text}] $a asks#[fg=${dim}]"
+        [ $e -eq 0 ] || l="$l · #[fg=${error}]✕$e error#[fg=${dim}]"
+        g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
+        $T set -q -t "$s" @away_gen "$g" \; set -q -t "$s" @away "$l"
+        ${rows}
+        ${pkgs.coreutils}/bin/sleep 8
+        if [ "$($T show -qv -t "$s" @away_gen)" = "$g" ]; then $T set -qu -t "$s" @away; ${rows}; fi ;;
+    esac
+  '';
+  # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
+  arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
+    "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=#eef2f7]${lib.optionalString (side == "l") "‹"}"
+    + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✕,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
+    + "#[fg=#eef2f7]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
+  arrowPaper = "#20262f";
+  scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
+
+  program = lib.getExe daneel.package;
+  # run-shell -C, as that expands #{client_name}: display-popup does not, and without it the panel would move another client.
+  # Near the top; -y says where its bottom edge is. On a small screen: nearly all of it.
+  # `state`: a format that is one of Daneel's state names, or nothing; from a closed list, as it goes into a command.
+  popup = state: size: "run-shell -C \"display-popup -E -E -b rounded -S fg=${ui},bg=${panel} -s bg=${panel},fg=${text} ${size} -e DANEEL_CLIENT=#{client_name} '${program} panel${state}'\"";
+  panelWith = state: ''if -F "#{e|<|:#{client_width},140}" { ${popup state "-w 96% -h 90%"} } { ${popup state "-w 66% -h 68% -y '##{e|+|:##{popup_height},3}'"} }'';
+  panelCommand = panelWith "";
+  # board Palette: the same popup with the palette, which may put the panel in its own place
+  paletteCommand = lib.replaceStrings [ " panel'" ] [ " palette'" ] panelCommand;
+  # a click on a count of the counts (Daneel draws each as user|daneel-STATE) opens the panel with only those
+  clicked = lib.foldr (s: rest: "#{?#{==:#{mouse_status_range},daneel-${s}}, ${s},${rest}}") "" [ "asks" "error" "done" "working" ];
+
+  # docs/img/menu.png, as far as a tab of this machine goes, and then what tmux's own menu has.
+  # tmux expands the command of an item and then parses it, so a window's name, which a program in it can choose, must not
+  # be there: it would be a command itself, as it is in tmux's own menu (measured on 3.7b). So the prompt looks it up
+  # (-l: or it would be cut at commas); within braces %% is put in after the parsing. Swaps are with the neighbour of the tab
+  # that was clicked: tmux's own takes that of the current one. The current window stays so (-d
+  # would select the one it is swapped with, measured). With its session: a window that somebody looks at from another machine
+  # is in their session too, and by its id alone it is for tmux in the one that was used last. A swap in that one gives them
+  # another window, which closing the view would then close (measured).
+  # Daneel's own line editor (board Rename), in a popup of one line over the line of the machines; tmux's prompt in the same
+  # colours where that is too narrow for it. display-popup -E holds what comes after it until it closes (measured). Ids only.
+  # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
+  rename = id: index: old: lib.concatStringsSep " ; " [
+    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} { rename-window -t "${id}" -- "%%" } }''
+  ];
+  says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
+  menu = lib.concatStringsSep " " [
+    "display-menu -O ${menuStyle}"
+    ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},,#{?#{DANEEL_SELF},#{DANEEL_SELF} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
+    ''"Open here" "" { select-window } ""''
+    ''"Rename…" r { ${rename "#{window_id}" "#{window_index}" ''-I "##{W:##{?##{==:##{window_id},#{window_id}},##{window_name},}}"''} }''
+    ''"#{?${is "done"},,-}Mark seen" x { if -F "#{==:#{@claude},done}" { set -pu @claude ; display-message -d 1500 -t "#{window_id}" "##{q/h:window_name} · seen" } }''
+    # board Menu: off the queue for 15 minutes (Daneel's client service keeps it; it says to this client what came of it). Ids only.
+    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze 15 m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" } ""''
+    ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?pane_marked_set,,-}Swap marked" s { swap-window }''
+    ''"#{?pane_marked,Unmark,Mark}" m { select-pane -m } ""''
+    ''"New after" w { new-window -a } "New at end" W { new-window } ""''
+    ''"Respawn" R { respawn-window -k } "#{?#{@daneel_host},Close view,Kill}" X { kill-window }''
+  ];
+in
+{
+  inherit rows line;
+  bind = "bind g { ${panelCommand} }";
+  # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
+  next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next" }'';
+  # back to where the chain of prefix a began (daneel back); and the tab menu of the current tab from the keyboard (the right-click's twin)
+  palette = "bind v { ${paletteCommand} }";
+  back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back" }'';
+  # a double click on a tab renames it (board Rename)
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{==:#{mouse_status_range},window}" { ${lib.replaceStrings [ "##{" ] [ "#{" ] (rename "#{window_id}" "#{window_index}" "")} } }'';
+  lines = [
+    ''set -g status-style "bg=${status},fg=${text}"''
+    ''set -g message-style "bg=${panel},fg=${text}"''
+    ''setw -g window-status-format "${tab resting}"''
+    ''setw -g window-status-current-format "${tab current}"''
+  ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
+  menu = "bind -n MouseDown3Status ${menu}";
+  tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
+  # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
+  stockMenu = ''bind -n MouseDown3Status display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
+  # a press on the counts opens the panel; on a tab it may be the start of a drag
+  drag = drag.lines (press: "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${panelWith clicked} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { ${press} } }");
+  # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
+  awayLines = [
+    "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
+    "set-hook -g 'client-focus-in[11]' \"run-shell -b '${away} in #{s/[$]//:session_id}'\""
+  ];
+  unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" ];
+  # the hook runs the layout again only where something is scrolled
+  scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
+  undrag = drag.undo;
+  inherit (drag) shadowCommand;
+}

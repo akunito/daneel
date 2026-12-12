@@ -1,0 +1,214 @@
+# Dragging a tab of the bar (bar.nix): what is drawn while it goes on, and what a release does.
+# Nothing moves before the release. All the state is in hidden global variables of the tmux server (DND_*, set-environment -h:
+# an option would redraw every client whole, 2276 B an event against 698, measured), and all of it runs in the server: no fork
+# an event. Every event goes to a key table of its own (daneel-drag), entered again by each of them, which is what keeps them
+# from panes, copy mode and programs; tmux draws the status line after every key of a table, so nothing has to ask for it.
+#
+# tmux 3.7b, measured and read in server-client.c: the pane under the pointer is settled at the first event of a drag and kept
+# until the release (mouse_last_pane), from px and py that nobody has set when it began on the status line. Over another pane an
+# event has no position (mouse_x is empty) and the key is none at all (Invalid#…, only Any gets it). The release is always
+# right. So the shadow of a split can be late in a window of several panes; where it lands is not. In 3.8a every event has the
+# key of where the drag began and a position only in the active pane. A popup opened during a drag swallows the rest of it.
+{ lib, pkgs, bar, rows, save }:
+# save: a program run after a move (a session saver), or null
+let
+  inherit (bar) ui ground status text active slot dim;
+  table = "daneel-drag";
+  var = n: "#{DND_${n}}";
+  set = n: v: ''set-environment -ghF DND_${n} "${v}"'';
+  unset = ns: lib.concatMapStringsSep " ; " (n: "set-environment -gu DND_${n}") ns;
+  not = c: "#{?${c},0,1}";
+  sum = a: b: "#{e|+|:${a},${b}}";
+  diff = a: b: "#{e|-|:${a},${b}}";
+  times = a: b: "#{e|*|:${a},${b}}";
+  half = a: "#{e|/|:${a},2}";
+  less = a: b: "#{e|<|:${a},${b}}";
+  within = a: w: "#{e|>=|:${w},${a}}"; # a <= w
+  same = a: b: "#{==:${a},${b}}";
+  pad = n: "#{p/${n}/:}";
+  # a command with values in it: run-shell expands it and tmux then parses it. Ids and numbers of tmux only, never a name.
+  do = c: "run-shell -C \"${c}\"";
+
+  on = "#{&&:#{client_name},${same "#{client_name}" "#{?${var "L"},${var "C"},}"}}";
+  isSource = same "#{window_id}" (var "S");
+  overBar = "#{!=:#{mouse_status_line},}";
+  mirror = var "M"; # a tab of another machine: its pane shows that one, and goes in no window
+
+  # ---- drawn ---- (the boards Drag-lift, Drag-target and Drag-edge of the mockups)
+  # Nothing in the bar moves: the tab leaves an empty capsule where it was, and a caret stands in the blank between two tabs where
+  # it would land. So no tab slides from under the pointer, which is what made the old drag swap back and forth.
+  capsule = "#[fg=${slot}]#[bg=${status}]${bar.left}#[bg=${slot}]${pad (diff (var "W") "2")}#[fg=${slot}]#[bg=${status}]${bar.right}#[default]";
+  # P: the place it would land, as the index of the tab it would be before. Either side of its own place is no move.
+  stays = "#{||:${same (var "P") (var "I")},${same (var "P") (sum (var "I") "1")}}";
+  caretAt = p: "#{&&:${same (var "P") p},#{?#{||:${stays},${var "T"}},0,1}}"; # no caret while a tab is the target
+  caret = "#[fg=${ui}]#[bold]┃#[default]";
+  blank = p: "#{?${caretAt p},${caret}, }";
+  # A tab says by its halves where the caret goes (user ranges `l` and `r` and its index). The half nearer the tab that is held
+  # is the tab itself: resting there for 350 ms makes it the target.
+  left = less "#{window_index}" (var "I");
+  first = "#[range=user|l#{window_index}]";
+  second = "#[norange]#[range=user|r#{window_index}]";
+  label = "#{window_index} #{=/#{?${same "#{@dense}" "1"},11,15}/…:#{q/h:window_name}}";
+  wide = "#{w:${label}}";
+  halves = { paper, ink, ... }: {
+    name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${bar.name 11},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
+  };
+  aimed = same (var "T") "#{window_index}";
+  targetPill = bar.tab ({ paper = slot; caps = ui; ink = ui; mark = _: ui; bold = "#[bold]"; marks = false; after = " ⇄"; } // halves { paper = slot; ink = ui; });
+  pill = style: "${first}#{?${aimed},${targetPill},${bar.tab (style // halves style)}}#[norange default]";
+  one = style: "${blank "#{window_index}"}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{&&:#{window_end_flag},${caretAt (sum "#{window_index}" "1")}},${caret},}";
+  # A line of the status with a % in it is blank if it is longer than 8191 bytes (the buffer of tmux's strftime, measured): so
+  # what is drawn is in options, and the line has their names.
+  options = { tab = one bar.resting; current = one bar.current; ghost = line " ${bar.hosts}"; };
+  # E: expands with the flags of the line around it, strftime too: the ctx chip's %% is one % here as well (measured on 3.7b)
+  tabs = here: "#{W:#{?${here},#{E:@daneel_drag_tab},},#{?${here},#{E:@daneel_drag_current},}}";
+
+  # the machines line, with the tab under the pointer over it
+  zoneMark = "#{?${same (var "Z") "left"},◧,#{?${same (var "Z") "right"},◨,#{?${same (var "Z") "above"},⬒,#{?${same (var "Z") "below"},⬓,⇄}}}}";
+  zoneSays = "#{?${same (var "Z") "swap"},swap,split ${var "Z"}}";
+  ghost = let g = bar.tab { paper = ui; ink = ground; mark = _: ground; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; }; in "#{W:#{?${isSource},${g},},#{?${isSource},${g},}}";
+  ghostW = sum (var "W") "#{?${var "Z"},#{w: ${zoneMark} ${zoneSays}},0}";
+  most = diff "#{client_width}" ghostW;
+  from = diff (var "X") (half (var "W"));
+  x = "#{?${less from "0"},0,#{?${less most from},${most},${from}}}";
+  # Without what is on the right (the clock), which would take the ghost with it. Where the ghost would cover them the machines
+  # are not drawn: p and = do nothing to a branch with a style in it (3.7b, measured), so they cannot cut it.
+  line = machines: let m = builtins.head (lib.splitString "#[align=right]" machines); in
+    "#[align=left]#{?${less "#{w:${m}}" x},${m}${pad (diff x "#{w:${m}}")},${pad x}}${ghost}";
+  says = "#{?${var "A"},esc cancels · release in a zone drops,release outside the bar cancels}";
+  hint = "#[fg=${ui}]${says} ";
+
+  # ---- done ----
+  # There may be none any more: it goes by itself, so that a release that never comes leaves nothing.
+  shadowIs = "#{S:#{W:#{P:#{?${same "#{pane_id}" (var "H")},1,}}}}";
+  noShadow = ''if -F "${var "H"}" { if -F "${shadowIs}" { ${do "kill-pane -t '${var "H"}'"} } ; ${unset [ "H" ]} }'';
+  # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
+  # ranges, so that the next press is on no tab (measured, one in three).
+  reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" ]} ; refresh-client -S'';
+  stay = "switch-client -T ${table}";
+  # a process of its own and no shell; its arguments are how it is known again
+  # It names itself: by its name the save leaves it out and the drag finds it again. Ids only come in; the name of the window
+  # it asks tmux for, as text.
+  shadowCommand = pkgs.writeShellScript "daneel-drag-shadow" ''
+    case $2 in
+      left) m='◧ split left' w="joins this window on the left" ;; right) m='◨ split right' w="joins this window on the right" ;;
+      above) m='⬒ split above' w="joins this window above" ;; below) m='⬓ split below' w="joins this window below" ;;
+      *) m='⇄ swap' w="and this window trade places" ;;
+    esac
+    # without control characters: a name must not write to this terminal
+    n=$(${pkgs.tmux}/bin/tmux display -p -t "$1" '#{window_index} #{window_name}' 2>/dev/null | ${pkgs.coreutils}/bin/tr -d '[:cntrl:]')
+    printf '\033[?25l\n  \033[48;2;196;155;255m\033[38;2;20;24;31m\033[1m %s \033[0m\n\n  \033[38;2;238;242;247m%s %s\033[0m' "$m" "$n" "$w"
+    exec ${pkgs.coreutils}/bin/sleep 10
+  '';
+  after = s: c: ''run-shell -b -C -d ${s} "${c}"'';
+  redraw = "refresh-client -S -t '${var "C"}'";
+
+  press = lib.concatStringsSep " ; " [
+    reset
+    ''if -F "${same "#{mouse_status_range}" "window"}" { ${lib.concatStringsSep " ; " [
+      (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "R" "#{@row}") (set "M" "#{@daneel_host}")
+      (set "W" (sum "#{?window_active,#{w:#{T:window-status-current-format}},#{w:#{T:window-status-format}}}" "0")) (set "Q" "#{e|>|:#{window_panes},1}") (set "X" "#{mouse_x}") (set "D" "#{mouse_x}") (set "Y" "#{mouse_status_line}")
+      stay
+    ]} }''
+  ];
+
+  dx = diff "#{mouse_x}" (var "D");
+  far = "#{||:#{!=:#{mouse_status_line},${var "Y"}},${less "1" (times dx dx)}}";
+  gaps = "#{!=:${diff "#{W:#{?window_end_flag,#{window_index},}}" "#{W:#{?window_start_flag,#{window_index},}}"},${diff "#{session_windows}" "1"}}";
+  lift = lib.concatStringsSep " ; " [
+    ''if -F "${gaps}" { move-window -r }''
+    (set "I" "#{W:#{?${isSource},#{window_index},}}") (set "P" (var "I")) (set "L" "1")
+  ];
+
+  place = "#{s/^.//:mouse_status_range}";
+  wanted = "#{?#{m:l*,#{mouse_status_range}},${place},${sum place "1"}}";
+  near = "#{?${less place (var "I")},#{m:r*,#{mouse_status_range}},#{m:l*,#{mouse_status_range}}}";
+  # 350 ms on a tab: what is dropped is for it
+  aim = "if -F '##{&&:##{==:##{DND_O},#{mouse_status_range}},##{==:##{DND_N},${var "N"}}}' { set-environment -gh DND_T '${place}' ; ${redraw} }";
+  enter = lib.concatStringsSep " ; " [ (unset [ "T" ]) (set "O" "#{mouse_status_range}") (set "N" (sum "0${var "N"}" "1")) (after "0.35" aim) ];
+  onBar = lib.concatStringsSep " ; " [
+    (set "X" "#{mouse_x}")
+    ''if -F "${var "A"}" { ${noShadow} ; ${unset [ "A" "Z" ]} }''
+    ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" ]} } } { ${unset [ "O" "T" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
+  ];
+
+  # The outer quarter of a pane is a split at that edge, the middle a swap (board Drag-edge). Not into itself, nor into a
+  # floating pane; a tab of another machine goes into no window.
+  share = a: w: n: less (times a "4") (times w n);
+  edge = "#{?${share "#{mouse_x}" "#{pane_width}" "1"},left,#{?${share "#{mouse_x}" "#{pane_width}" "3"},#{?${share "#{mouse_y}" "#{pane_height}" "1"},above,#{?${share "#{mouse_y}" "#{pane_height}" "3"},swap,below}},right}}";
+  # a mirror has no pane to give, and join-pane moves one pane only: of a window with several, the swap alone
+  zone = "#{?#{||:${isSource},#{||:${same "#{mouse_x}" ""},#{==:#{pane_floating_flag},1}}},,#{?#{||:${mirror},${var "Q"}},#{?${same edge "swap"},swap,},${edge}}}";
+  is = z: same (var "Z") z;
+  tall = "#{||:${is "left"},${is "right"}}";
+  wholeW = "#{||:${tall},${is "swap"}}";
+  wholeH = "#{||:#{||:${is "above"},${is "below"}},${is "swap"}}";
+  # tmux takes no floating pane as wide or as high as the window ("Size or position too large")
+  lesser = a: b: "#{?${less a b},${a},${b}}";
+  shadowW = "#{?#{&&:${tall},#{?${is "swap"},0,1}},${half "#{pane_width}"},${lesser "#{pane_width}" (diff "#{window_width}" "1")}}";
+  shadowH = "#{?#{||:${is "above"},${is "below"}},${half "#{pane_height}"},${lesser "#{pane_height}" (diff "#{window_height}" "1")}}";
+  shadow = do "new-pane -d -x ${shadowW} -y ${shadowH} -X ${sum "#{pane_left}" "#{?${is "right"},${diff "#{pane_width}" shadowW},0}"} -Y ${sum "#{pane_top}" "#{?${is "below"},${diff "#{pane_height}" shadowH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${shadowCommand} '${var "S"}' '${var "Z"}'";
+  onPane = lib.concatStringsSep " ; " [
+    (set "A" "1") (unset [ "O" "T" ])
+    ''if -F "#{!=:#{mouse_x},}" { ${set "X" (sum "#{pane_left}" "#{mouse_x}")} }''
+    (set "K" zone)
+    ''if -F "#{||:#{!=:${var "K"},${var "Z"}},#{&&:${var "K"},#{!=:#{pane_id},${var "U"}}}}" { ${noShadow} ; ${set "Z" (var "K")} ; ${set "U" "#{pane_id}"} ; if -F "${var "Z"}" { ${shadow} ; ${set "H" "#{P:#{?#{m:*daneel-drag-shadow*,#{pane_start_command}},#{pane_id},}}"} } }''
+  ];
+  motion = ''if -F "${var "S"}" { ${stay} ; if -F "#{&&:${not (var "L")},${far}}" { ${lift} } ; if -F "${var "L"}" { if -F "${overBar}" { ${onBar} } { ${onPane} } } }'';
+
+  source = "${var "B"}:${var "S"}";
+  saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
+  settle = [ "run-shell -b '${rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
+  flash = lib.concatStringsSep " ; " [ (set "E" (var "S")) (after "0.2" "set-environment -gu DND_E ; ${redraw}") ];
+  drop = lib.concatStringsSep " ; " ([
+    (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
+    (do "move-window -r -t '${var "B"}:'")
+    flash
+  ] ++ settle);
+  select = do "select-window -t '${source}'";
+  splits = [ { z = "left"; f = "-h -b"; } { z = "right"; f = "-h"; } { z = "above"; f = "-v -b"; } { z = "below"; f = "-v"; } ];
+  # a swap shows the one that was dragged in the place of the other
+  join = lib.concatStringsSep " ; " ([ noShadow ] ++ map (s: ''if -F "${is s.z}" { ${do "join-pane ${s.f} -s '${source}' -t '${var "U"}'"} }'') splits
+    ++ [ ''if -F "${is "swap"}" { ${do "swap-window -s '${source}' -t '${var "U"}'"} }'' ] ++ settle);
+  target = "${var "B"}:#{W:#{?${aimed},#{window_id},}}";
+  nameOf = which: "#{W:#{?${which},#{=/20/…:#{q/h:window_name}},}}";
+  rowsNow = "run-shell -b \"${rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"${save}\"";
+  # tmux expands the command of an item, then parses it: ids only (see the menu of bar.nix)
+  menu = lib.concatStringsSep " " [
+    "display-menu -O ${bar.menuStyle}"
+    ''-T "#[fg=${ui}]#[bold]${nameOf isSource} → ${nameOf aimed}" -x M -y S''
+    ''"Swap places" s { swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''
+    ''"Move here" m "move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}" ""''
+    ''"#{?#{||:${mirror},${var "Q"}},-,}Split right into it" r { join-pane -h -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''
+    ''"#{?#{||:${mirror},${var "Q"}},-,}Split below into it" b { join-pane -v -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} } ""''
+    ''"#{?#{e|>|:#{server_sessions},1},,-}Link into session…" l { choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''
+    ''"-Move to machine ▸" "" "" ""''
+    ''"Cancel" q ""''
+  ];
+  # its window may have gone meanwhile: then there is nothing to do, and no error to show
+  exists = "#{S:#{W:#{?${isSource},1,}}}";
+  release = lib.concatStringsSep " ; " [
+    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${drop} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
+    reset
+  ];
+  places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];
+  presses = [ "MouseDown1Status" "SecondClick1Status" "TripleClick1Status" ]; # a second press within 300 ms is another key
+  bind = k: c: "bind -T ${table} ${k} { ${c} }";
+in
+{
+  inherit on tabs hint says;
+  line = "#{E:@daneel_drag_ghost}";
+  dropped = same "#{window_id}" (var "E");
+  # `other`: what a press does that is not on a tab
+  lines = other:
+    lib.mapAttrsToList (n: v: ''set -g @daneel_drag_${n} "${v}"'') options
+    ++ map (k: "bind -n ${k} { ${other "${press}"} }") presses
+    ++ [ "unbind -q -n MouseDrag1Status" ]
+    ++ map (k: bind k (other press)) presses
+    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" reset)
+         (bind "MouseDown1Pane" "${reset} ; select-pane -t = ; send-keys -M") ]
+    ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
+  # nothing in tmux puts a key back
+  undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQ") ++ [ "set-environment -gu DANEEL_RENAMING" ];
+  inherit shadowCommand;
+}

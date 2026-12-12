@@ -271,6 +271,8 @@
 
           # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
           feature-map = mkCheck "feature-map" [ ] ''
+            # the map names nix/ files too, which the source leaves out so that the packages do not depend on them
+            cp -r ${./nix} nix && chmod -R u+w nix
             scripts/check-feature-map
             for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
@@ -436,6 +438,60 @@
               grep -q 'unknown key' ${bad}/testBuildFailure.log
               for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "always ${toString good.programs.daneel.bar.countsWidth} columns" ]}; do
                 grep -qF -- "$format" ${./docs/configuration.md}
+              done
+            '';
+
+          # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into both tmux releases,
+          # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
+          # line tmux refuses.
+          tmux-bar =
+            let
+              hm =
+                (home-manager.lib.homeManagerConfiguration {
+                  inherit pkgs;
+                  modules = [
+                    self.homeModules.default
+                    {
+                      home = {
+                        username = "alice";
+                        homeDirectory = "/h/alice";
+                        stateVersion = "26.05";
+                      };
+                      programs.daneel.enable = true;
+                    }
+                  ];
+                }).config;
+              bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
+              # what the tmux configuration of a user reads (it was written for one in another repository)
+              read = [ "awayLines" "back" "bind" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" ];
+              missing = names: builtins.filter (k: !(bar ? ${k})) names;
+              on = pkgs.writeText "on.conf" (lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines));
+              off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
+              noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
+            in
+            assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
+            mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
+              # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
+              grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
+              ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
+              [ "$(grep -o 'run-shell -b' ${noSave} | wc -l)" -gt 0 ]
+              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-next}; do
+                s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
+                tm -f /dev/null new-session -d -s main /bin/sh
+                tm set -g default-shell /bin/sh
+                stock=$(tm list-keys -T root MouseDown3Status)
+                tm source-file ${on}
+                [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
+                tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
+                tm source-file ${off}
+                [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
+                [ "$(tm list-keys -T root MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
+                # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
+                # with rc 0; an unknown command or a bind with too few arguments fails with rc 1.
+                printf 'bind -n\n' >$TMPDIR/bad.conf
+                if tm source-file ${on} $TMPDIR/bad.conf 2>/dev/null; then echo "$t: a broken line loaded" >&2; exit 1; fi
+                tm kill-server; rm -f "$s"
+                echo "$t: ok"
               done
             '';
 

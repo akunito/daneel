@@ -92,6 +92,18 @@ in
         description = "A whole line of the tmux bar: every machine, and on the right this one and the time.";
       };
     };
+
+    # A function and not an option to set: a configuration that imports this module only with Daneel on cannot set an option of it
+    # with Daneel off (the option would not exist), and it calls it with what it has. Its undo lines (undrag, unaway, stockMenu) are
+    # constants that such a configuration keeps itself, so that Daneel off needs nothing from here; it should compare them with these.
+    tmux.bar = lib.mkOption {
+      type = lib.types.raw;
+      readOnly = true;
+      internal = true;
+      default = { save ? null }: import ./tmux/bar.nix { inherit lib pkgs save; daneel = cfg; };
+      defaultText = lib.literalMD "a function `{ save ? null }` returning the bar's tmux lines (nix/tmux/bar.nix)";
+      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null.";
+    };
   };
 
   config = lib.mkIf cfg.enable {

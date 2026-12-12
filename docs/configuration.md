@@ -109,6 +109,8 @@ The flake has a Home Manager module, `homeModules.default`. It installs `daneel`
 }
 ```
 
+The bar of the pictures (counts and tabs, the line of machines, the tab menu, dragging a tab) is `config.programs.daneel.tmux.bar { save = …; }`: tmux lines for a configuration to put together (`lines`, `bind`, `next`, `back`, `palette`, `menu`, `tabMenu`, `doubleClick`, `scrollHook`, `drag`, `awayLines`, the `rows` script for its status-line hooks) and what takes them out of a running server again (`undrag`, `unaway`, `stockMenu`). `save` is a program run after a drag moves a tab or a window (a session saver), or null. It is written for one configuration so far and is not a stable interface yet: read `nix/tmux/bar.nix` first; `checks.tmux-bar` in `flake.nix` is the smallest whole use.
+
 ## On each host
 
 Install `agent/daneel-agent` (POSIX sh, needs only tmux) somewhere in the `PATH` a non-interactive `ssh host command` has, or give its path in `hosts.<name>.agent` (written out: `~` is not expanded). Host keys must already be in `known_hosts`: Daneel never accepts one by itself.
@@ -121,7 +123,7 @@ A key that can do nothing but read the list of panes, for the polling service, i
 restrict,command="daneel-agent forced" ssh-ed25519 AAAA… daneel
 ```
 
-The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state.
+The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state. The bar also shows `@claude_ctx` of the current tab's pane, the share of its context window the agent has used, as a whole number from 0 to 999 (yellow from 80); an agent's status-line command has to set it, and anything else in it is not shown.
 
 ## In the tmux status bar
 
