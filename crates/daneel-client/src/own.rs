@@ -1,6 +1,8 @@
 //! What can be done with a pane of this machine.
 
+use crate::panel::{HostPanes, PaneRow};
 use daneel_core::config::{Config, Host};
+use daneel_core::state::AgentState;
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::local_tmux;
 use std::time::Duration;
@@ -166,4 +168,99 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
     out.filter(|o| o.trim() == format!("{server} {id}"))
         .map(drop)
         .ok_or("that pane is gone")
+}
+
+/// Who waits for somebody, most urgent first: asks, then failed, then done, as the panel orders them.
+fn urgency(p: &PaneRow) -> Option<u8> {
+    match p.state? {
+        AgentState::Blocked(_) => Some(0),
+        AgentState::Error => Some(1),
+        AgentState::Done => Some(2),
+        _ => None,
+    }
+}
+
+/// `prefix a`: the client goes to the next pane that waits for somebody, on any machine. In the panel's order (the most urgent first, and in it
+/// the oldest), the one after the pane that this client looks at, here or in a tab of another machine's; the first when it looks at none of them.
+/// When nothing waits, the client is told so.
+pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let mut queue: Vec<(u8, i64, usize, &HostPanes, &PaneRow)> = Vec::new();
+    for (i, h) in hosts.iter().enumerate() {
+        if !h.counts() || h.server.is_none() {
+            continue;
+        }
+        for p in &h.panes {
+            if let Some(u) = urgency(p) {
+                let age = if p.activity == 0 {
+                    i64::MAX
+                } else {
+                    p.activity
+                };
+                queue.push((u, age, i, h, p));
+            }
+        }
+    }
+    if queue.is_empty() {
+        tell(config, &client.name, "nothing waits for you");
+        return Ok(());
+    }
+    queue.sort_by_key(|q| (q.0, q.1, q.2, q.4.session.as_str(), q.4.window, q.4.pane_id));
+    // Where the client is: its pane here, and the one of another machine that the window shows, if it is such a tab.
+    let fmt = format!("#{{pid}} #{{pane_id}} #{{{TARGET}}}");
+    let at = local_tmux(
+        config,
+        &["display-message", "-p", "-c", &client.name, &fmt],
+        DEADLINE,
+    );
+    let at = at.unwrap_or_default();
+    let mut at = at.trim().splitn(3, ' ');
+    let (pid, pane, target) = (
+        at.next().unwrap_or(""),
+        at.next().unwrap_or(""),
+        at.next().unwrap_or(""),
+    );
+    let own = config.self_name.as_deref();
+    let id = |h: &HostPanes, p: &PaneRow| {
+        let s = h.server.expect("only hosts with a server are queued");
+        if own == Some(h.name.as_str()) {
+            (
+                s.pid.to_string() == pid && format!("%{}", p.pane_id) == pane,
+                None,
+            )
+        } else {
+            let t = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
+            (t == target, Some(format!("{}-{}", s.pid, s.start_time)))
+        }
+    };
+    let here = queue.iter().position(|q| id(q.3, q.4).0);
+    let (_, _, _, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
+    let s = h.server.expect("only hosts with a server are queued");
+    match id(h, p).1 {
+        None => open(config, s.pid, p.pane_id),
+        Some(server) => {
+            let host = config.enabled_hosts().find(|c| c.name == h.name);
+            join(
+                config,
+                host.ok_or("that machine is not in this configuration")?,
+                &server,
+                p.pane_id,
+            )
+        }
+    }
+}
+
+/// A word to whoever looks at that client; nothing when it cannot be said.
+pub fn tell(config: &Config, client: &str, what: &str) {
+    // `-l`: as it is, no format in it.
+    let _ = local_tmux(
+        config,
+        &["display-message", "-c", client, "-l", what],
+        DEADLINE,
+    );
+}
+
+/// The client that this is run for, to tell it something; `None` outside of tmux.
+pub fn whose(config: &Config) -> Option<String> {
+    client(config).ok().map(|c| c.name)
 }

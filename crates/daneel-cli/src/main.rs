@@ -24,6 +24,7 @@ usage: daneel [--json] [--config FILE] COMMAND
 
   ls [--format fzf]       list the tmux panes of every host
   status                  one line for the tmux status bar, from the running service
+  next                    the client goes to the next pane that waits for somebody, on any host
   panel [STATE]           look through the panes of every host, from the running service;
                           STATE: only those that are asks, error, done or working
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
@@ -231,6 +232,29 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["panel", ..] if a.json => Err(usage("panel is for people: it has no --json")),
+        // `prefix a`: from a key binding, so what goes wrong is said to the client too, where somebody sees it.
+        #[cfg(feature = "client")]
+        ["next"] if !a.json => {
+            let c = load(a)?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let done = match daneel_client::panel_now(&c, &runtime) {
+                daneel_client::panel::Answer::Hosts(h) => daneel_client::own::next(&c, &h),
+                daneel_client::panel::Answer::NoService => {
+                    Err("the service is not running: daneel client run")
+                }
+                _ => Err("the service does not answer as this daneel expects"),
+            };
+            match done {
+                Ok(()) => Ok(Output::ok(String::new(), Value::Null)),
+                Err(why) => {
+                    if let Some(c2) = daneel_client::own::whose(&c) {
+                        daneel_client::own::tell(&c, &c2, why);
+                    }
+                    Err(Error::new(Code::Unknown, why))
+                }
+            }
+        }
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
@@ -270,7 +294,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         | ["config", ..] => Err(usage("wrong arguments; try `daneel help`")),
         #[cfg(feature = "client")]
         [
-            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename",
+            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

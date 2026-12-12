@@ -13,7 +13,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 | A tab: number, name, its mark at the right; the current one blue and bold, one that is done bold, an agent that asks on a plate | Yes. A tab keeps the room for its mark also while it has none | The room inside and between tabs is whole cells: pixels are the terminal's |
 | A tab of another machine, with a chip that has that machine's name | No | Phase R1b: there are no views of other machines yet |
 | A dashed line around what is stale | No | Never: tmux has no borders in its status line. The `◐` says the same |
-| `prefix g daneel · prefix a next` at the right | `prefix g daneel`, where there is room | `prefix a` goes to the next one that waits, on whatever machine: R1b |
+| `prefix g daneel · prefix a next` at the right | `prefix g daneel`, where there is room | `daneel next` is there (asks, then failed, then done, the oldest first; round again); the hint will name `prefix a` once the configuration binds it |
 | The line of the machines: a chip for each, what waits there in words, the time at the right | Yes. `◐ ✕1 · stale, seen 3m ago` for one that stopped answering, and after ten minutes `◐ · off, seen 2h ago` | Seconds of age (the line is only drawn when it changes, so it counts in minutes) and `off since 19:42`, which needs a machine that says it goes to sleep: the power phase |
 | Line 1 is always one line | Up to four, when the tabs do not fit; the machines come after them | |
 

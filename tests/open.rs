@@ -310,3 +310,45 @@ fn enter_in_the_panel() {
     d.sees(0, "THIS IS host-b");
     assert_eq!(d.tabs().len(), 3);
 }
+
+/// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.
+#[test]
+fn prefix_a_goes_down_the_queue() {
+    let Some(d) = Desk::new("opnext") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    let set = |h: &str, s: &str| {
+        d.lab
+            .h
+            .tmux(h, &["set-option", "-p", "-t", "main:1", "@claude", s]);
+    };
+    set("host-a", "done");
+    set("host-b", "ask");
+    let next = format!(
+        "DANEEL_CLIENT='#{{client_name}}' {} next",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here(&["bind-key", "a", "run-shell", "-b", &next]);
+    let current = || d.here(&["display-message", "-p", "#{@daneel_host}"]);
+    d.lab.wait("one asks, one is done", |v| {
+        let s = v.to_string();
+        s.contains("\"state\":\"blocked\"") && s.contains("\"state\":\"done\"")
+    });
+    for want in ["host-b", "host-a", "host-b"] {
+        d.press(0, &["C-b", "a"]);
+        d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+            h.trim() == want
+        });
+        d.sees(0, &format!("THIS IS {want}"));
+    }
+    assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
+    set("host-a", "busy");
+    set("host-b", "busy");
+    d.lab.wait("none waiting", |v| {
+        !v.to_string().contains("\"state\":\"blocked\"")
+    });
+    d.press(0, &["C-b", "a"]);
+    d.wait(&["show-messages"], |m| m.contains("nothing waits for you"));
+}
