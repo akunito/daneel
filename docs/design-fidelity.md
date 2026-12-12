@@ -9,6 +9,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 | In the picture | Today | What is missing |
 |---|---|---|
 | The counts in a pill, first on the first line | Yes: `!` on a filled plate, `✕`, `✓`, `⧗`, in their colours; a zero is dim. Always 15 columns, so that a change of state moves nothing | |
+| A click on the counts opens the panel | Yes, and each count is a click of its own (`range=user\|daneel-asks` and so on): the panel opens with only those (`daneel panel asks`) | The binding is the configuration's: [the status bar](configuration.md#in-the-tmux-status-bar) |
 | A tab: number, name, its mark at the right; the current one blue and bold, one that is done bold, an agent that asks on a plate | Yes. A tab keeps the room for its mark also while it has none | The room inside and between tabs is whole cells: pixels are the terminal's |
 | A tab of another machine, with a chip that has that machine's name | No | Phase R1b: there are no views of other machines yet |
 | A dashed line around what is stale | No | Never: tmux has no borders in its status line. The `◐` says the same |
@@ -22,7 +23,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 |---|---|---|
 | A popup with a purple border, near the top, two thirds of the screen | Yes | The shadow: terminals have none |
 | `daneel  3 need you · 4 hosts · 2 online`, `you are on desk ◆  esc` | Yes | |
-| The filter, and `all ! ✕ ✓ ⧗` | Yes; `s` goes through the states | Filtering by branch, with the column below; a click on a state: mouse in the panel, phase F2 |
+| The filter, and `all ! ✕ ✓ ⧗` | Yes; `s` goes through the states; `?` also says what each mark means (`legend.png`) | Filtering by branch, with the column below; a click on a state: mouse in the panel, phase F2 |
 | `NEED YOU · oldest first`, with the selected one marked and more about it below | Yes; the most urgent state first, and in it the oldest | `last turn` is `last output`: what tmux knows. The session id comes with session ids (R1b) |
 | A machine's panes with their branch | With their path instead | The branch: the agent of each machine has to look it up (F2) |
 | `laptop ● 21 ms` | `laptop ●` | The delay: measured when connections are kept open (R1b) |
