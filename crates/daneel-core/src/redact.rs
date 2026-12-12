@@ -771,10 +771,17 @@ fn key_markers(p: &[u8], from: usize, mut each: impl FnMut(usize, usize, bool) -
 /// after the first one, and ends it.
 fn key_body(p: &[u8]) -> bool {
     let t = p.trim_ascii();
+    // A diff's `-`/`+` or a comment's `#` before it is a gutter too: after a cut there is no BEGIN line whose prefix would say so (second
+    // auditor, 2026-12-13: the headers ended the block and the body was shown).
+    let t = match t.first() {
+        Some(b'-' | b'+' | b'#') => t[1..].trim_ascii_start(),
+        _ => t,
+    };
     if header_or_nothing(t) {
         return true;
     }
-    let base64 = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=');
+    // A comma too: an editor wraps `DEK-Info: AES-256-CBC,…` at it, and the piece is `BC,0123…` (closing audit).
+    let base64 = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=' | b',');
     let g = t
         .iter()
         .position(|c| {
@@ -786,22 +793,54 @@ fn key_body(p: &[u8]) -> bool {
         })
         .unwrap_or(t.len());
     let rest = &t[g..];
-    if header_or_nothing(rest) {
+    if header(rest) {
         return true;
+    }
+    if nothing(rest) {
+        return a_gutter(&t[..g]);
     }
     let w = rest.iter().position(|c| !base64(c)).unwrap_or(rest.len());
     w > 0 && frame_after(&rest[w..])
+}
+
+/// A line that is only a gutter: a line number, at most one frame (`│`, `→`, `|`, `:`, `>`), blanks; with a number, or an ASCII frame (a mail
+/// quote). Not text in another script, box drawing, `12:30:45` or a prompt's `❯`: the gutter fix took any of those as a key's blank line, and a
+/// block whose END never came swallowed up to 1000 lines of them, unmarked (closing audit, measured against the tree before it).
+fn a_gutter(g: &[u8]) -> bool {
+    let g = g.trim_ascii();
+    let digits = g.iter().take_while(|c| c.is_ascii_digit()).count();
+    match g[digits..].trim_ascii_start() {
+        [] => true,
+        [b'|' | b':' | b'>'] => true,
+        [lead, more @ ..] => {
+            let len = match lead {
+                0xc0..=0xdf => 1,
+                0xe0..=0xef => 2,
+                0xf0..=0xf7 => 3,
+                _ => return false,
+            };
+            digits > 0 && more.len() == len && more.iter().all(|c| (0x80..=0xbf).contains(c))
+        }
+    }
+}
+
+/// Nothing, or what `cat -A` and vim's `list` show for it: `$`.
+fn nothing(rest: &[u8]) -> bool {
+    matches!(rest.trim_ascii(), [] | [b'$'])
+}
+
+fn header(rest: &[u8]) -> bool {
+    let rest = rest.trim_ascii_start();
+    [&b"Proc-Type:"[..], b"DEK-Info:", b"Comment:", b"Version:"]
+        .iter()
+        .any(|h| rest.starts_with(h))
 }
 
 /// A PEM header or an empty line: they belong to a key block wherever they are, after a gutter or a prefix too. Only taking them at the start of
 /// a line ended a block shown with line numbers, a frame or a diff's `-` at its headers, and showed the body after them (found 2026-12-12 by the
 /// tests that the mutation run asked for).
 fn header_or_nothing(rest: &[u8]) -> bool {
-    let rest = rest.trim_ascii();
-    rest.is_empty()
-        || [&b"Proc-Type:"[..], b"DEK-Info:", b"Comment:", b"Version:"]
-            .iter()
-            .any(|h| rest.starts_with(h))
+    nothing(rest) || header(rest)
 }
 
 /// After a key's marker or a body word: nothing, a box drawing (non-ASCII) and whatever is right of it, a `|` that ends the line, or a `$` that does.
@@ -828,7 +867,8 @@ fn prefixed_body(prefix: &[u8], p: &[u8]) -> bool {
             while j < p.len() && num(&p[j]) {
                 j += 1;
             }
-        } else if p.get(j) == Some(&prefix[i]) {
+        // grep -A and -C: the BEGIN line is `a.pem:` or `1:`, the lines after it `a.pem-` and `2-` (closing audit).
+        } else if p.get(j) == Some(&prefix[i]) || (prefix[i] == b':' && p.get(j) == Some(&b'-')) {
             i += 1;
             j += 1;
         } else {
@@ -841,7 +881,7 @@ fn prefixed_body(prefix: &[u8], p: &[u8]) -> bool {
     }
     let w = rest
         .iter()
-        .position(|c| !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
+        .position(|c| !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=' | b',')))
         .unwrap_or(rest.len());
     w > 0 && frame_after(&rest[w..])
 }
@@ -2121,6 +2161,103 @@ mod tests {
                 "{how}: what follows the key is text again:\n{got}"
             );
             assert_eq!(kinds(&t), vec!["private_key"], "{how}");
+        }
+    }
+
+    /// A cut inside a key that a diff (`-`, `+`) or a comment (`# `) shows: no BEGIN, so no prefix to match; the marker is a gutter of its own
+    /// (second auditor, 2026-12-13: the headers ended the block and the body was shown).
+    #[test]
+    fn a_cut_inside_a_key_of_a_diff_or_a_comment() {
+        for mark in ["-", "+", "# ", "#"] {
+            let t = [
+                "Proc-Type: 4,ENCRYPTED",
+                "DEK-Info: AES-128-CBC,0123456789ABCDEF",
+                "",
+                "MIIEowIBAAKCAQEAsecretBODY",
+                END,
+            ]
+            .iter()
+            .map(|l| {
+                if l.starts_with("-----") {
+                    format!("{l}\n")
+                } else {
+                    format!("{mark}{l}\n")
+                }
+            })
+            .collect::<String>()
+                + "after\n";
+            let (got, _) = after_a_cut(&t);
+            assert!(
+                !got.contains("secretBODY") && !got.contains("DEK-Info"),
+                "{mark:?}:\n{got}"
+            );
+            assert!(got.ends_with("after\n"), "{mark:?}:\n{got}");
+        }
+    }
+
+    /// Closing audit of the gutter fix (2026-12-13), each a way a terminal shows a key whose body was then shown: `cat -A`'s `$` on the blank
+    /// line, `grep -A`'s context lines (`-` where the BEGIN line has `:`), a diff whose BEGIN is a context line, an editor wrapping DEK-Info at
+    /// its comma.
+    #[test]
+    fn more_ways_a_key_is_shown() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        let cases: [(&str, String); 5] = [
+            (
+                "cat -A",
+                format!(
+                    "{begin}$\nProc-Type: 4,ENCRYPTED$\nDEK-Info: AES-128-CBC,0123456789ABCDEF$\n$\nMIIEowIBAAKCAQEAsecretBODY$\n{END}$\nafter\n"
+                ),
+            ),
+            (
+                "grep -n -A",
+                format!("1:{begin}\n2-MIIEowIBAAKCAQEAsecretBODY\n3-{END}\nafter\n"),
+            ),
+            (
+                "grep -r -A",
+                format!(
+                    "a.pem:{begin}\na.pem-Proc-Type: 4,ENCRYPTED\na.pem-\na.pem-MIIEowIBAAKCAQEAsecretBODY\na.pem-{END}\nafter\n"
+                ),
+            ),
+            (
+                "diff context",
+                format!(
+                    " {begin}\n Proc-Type: 4,ENCRYPTED\n-DEK-Info: AES-128-CBC,0123\n+DEK-Info: AES-128-CBC,4567\n \n-MIIEowIBAAKCAQEAsecretBODY\n+NEWsecretBODY\n {END}\nafter\n"
+                ),
+            ),
+            (
+                "wrapped DEK-Info",
+                format!(
+                    "  1 {begin}\n  2 Proc-Type: 4,ENCRYPTED\n  3 DEK-Info: AES-256-C\n    BC,0123456789ABCDEF\n  4 \n  5 MIIEowIBAAKCAQEAsecretBODY\n  6 {END}\nafter\n"
+                ),
+            ),
+        ];
+        for (how, t) in cases {
+            let got = text(&t);
+            assert!(!got.contains("secretBODY"), "{how}:\n{got}");
+            assert!(got.ends_with("after\n"), "{how}:\n{got}");
+        }
+    }
+
+    /// What is not a key's inside ends a block whose END does not come (a cut-off `head key.pem`), as before the gutter fix: text in other
+    /// scripts, box drawing, a time, a prompt. Only a gutter of numbers or one frame, with nothing after it, continues one.
+    #[test]
+    fn text_after_an_unclosed_key_is_shown() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        for line in [
+            "Привет мир",
+            "日本語のテキストです",
+            "└────┘",
+            "12:30:45",
+            "❯ ",
+            "│ Version 2 released today",
+        ] {
+            let got = text(&format!(
+                "{begin}\nMIIEowIBAAKCAQEA\n{line}\nnext line here\n"
+            ));
+            assert!(
+                got.contains(line.trim_end()) && got.contains("next line here"),
+                "{line:?}:\n{got}"
+            );
         }
     }
 }
