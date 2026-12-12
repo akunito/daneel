@@ -7,16 +7,29 @@ pub fn until<T>(
     what: &str,
     within: Duration,
     every: Duration,
-    mut f: impl FnMut() -> Result<T, String>,
+    f: impl FnMut() -> Result<T, String>,
 ) -> T {
+    match try_until(what, within, every, f) {
+        Ok(v) => v,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The same, saying it instead of failing (the daneel-lab command).
+pub fn try_until<T>(
+    what: &str,
+    within: Duration,
+    every: Duration,
+    mut f: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
     let end = Instant::now() + within;
     loop {
         match f() {
-            Ok(v) => return v,
-            Err(last) => {
-                assert!(Instant::now() < end, "never: {what}; last: {last}");
-                std::thread::sleep(every);
+            Ok(v) => return Ok(v),
+            Err(last) if Instant::now() >= end => {
+                return Err(format!("never: {what}; last: {last}"));
             }
+            Err(_) => std::thread::sleep(every),
         }
     }
 }

@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 pub use hostile::{acts, hostile};
-pub use wait::until;
+pub use wait::{try_until, until};
 
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
 
@@ -72,6 +72,23 @@ impl LabRoot {
             .join(format!("dt-{uid}"))
             .join(format!("{name}-{}", std::process::id()));
         LabRoot(root)
+    }
+
+    /// The root a lab made earlier (`daneel-lab up`), to drop it, which stops its servers and removes it: only one of this user's lab roots,
+    /// `/tmp/dt-<uid>/<name>`, never anything else.
+    pub fn adopt(path: &Path) -> Result<Self, String> {
+        let base = Path::new("/tmp").join(format!("dt-{}", daneel_sys::uid()));
+        let real = path
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        match real.strip_prefix(&base) {
+            Ok(rest) if rest.components().count() == 1 && real.is_dir() => Ok(LabRoot(real)),
+            _ => Err(format!(
+                "{} is not a lab root under {}",
+                path.display(),
+                base.display()
+            )),
+        }
     }
 
     /// Runs `script` under `sh` with the lab library sourced and DANEEL_LAB_ROOT set to this root.

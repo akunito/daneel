@@ -172,6 +172,26 @@ impl Hosts {
     }
 
     /// PATH for the program under test.
+    /// Hosts that an earlier process started and left running (`daneel-lab up`): dropping them stops everything and removes the root.
+    pub fn adopt(root: &Path) -> Result<Self, String> {
+        let root = LabRoot::adopt(root)?;
+        let mut names: Vec<String> = std::fs::read_dir(root.path())
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| e.path().join("tmux").exists())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        Ok(Hosts { root, names })
+    }
+
+    /// Leaves everything running for a later process, and says where.
+    pub fn keep(self) -> PathBuf {
+        let root = self.root.path().to_path_buf();
+        std::mem::forget(self);
+        root
+    }
+
     pub fn client_path(&self) -> OsString {
         let path = tools(&std::env::var_os("PATH").expect("PATH"));
         let dirs = std::iter::once(self.path("guard")).chain(std::env::split_paths(&path));

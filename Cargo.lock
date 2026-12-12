@@ -87,6 +87,8 @@ dependencies = [
 name = "daneel-lab"
 version = "0.0.0"
 dependencies = [
+ "daneel-client",
+ "daneel-json",
  "daneel-proto",
  "daneel-sys",
  "daneel-term",

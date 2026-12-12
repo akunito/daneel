@@ -9,6 +9,17 @@ publish = false
 [dependencies]
 daneel-sys = { path = "../daneel-sys" }
 daneel-term = { path = "../daneel-term" }
+# Only for the daneel-lab command (feature cli): the tests that link this crate do not pay for them.
+daneel-client = { path = "../daneel-client", optional = true }
+daneel-json = { path = "../daneel-json", optional = true }
+
+[features]
+cli = ["dep:daneel-client", "dep:daneel-json"]
+
+[[bin]]
+name = "daneel-lab"
+path = "src/bin/daneel-lab.rs"
+required-features = ["cli"]
 
 [dev-dependencies]
 daneel-proto = { path = "../daneel-proto" }
