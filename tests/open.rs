@@ -602,6 +602,11 @@ fn prefix_a_skips_a_snoozed_ask() {
     d.said("snoozed for 15 minutes");
     d.lab
         .wait_status("snoozed from its tab", |s| !s.contains('!'));
+    // A tab closed since its menu opened (measured on 3.7b: display-message -t of a gone window succeeds, with an empty pane_id).
+    let o = d.lab.daneel(&["snooze", "@99999"]).output().expect("spawn");
+    assert!(!o.status.success());
+    let e = String::from_utf8_lossy(&o.stderr);
+    assert!(e.contains("that window is gone"), "{e}");
 }
 
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.

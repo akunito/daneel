@@ -353,6 +353,10 @@ pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), 
         f.next().unwrap_or(""),
         f.next().unwrap_or(""),
     );
+    // Measured on 3.7b: display-message -t of a window that is gone succeeds, with an empty pane_id.
+    if pane.is_empty() {
+        return Err("that window is gone");
+    }
     let id = |server: &str, pane: &str| {
         let ok = server
             .split_once('-')
