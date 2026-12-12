@@ -17,6 +17,7 @@ impl Scratch {
         for f in [
             "scripts/scan-private-terms",
             "scripts/check-golden",
+            "scripts/check-lab-hermetic",
             ".private-terms.example",
         ] {
             std::fs::copy(format!("{REPO}/{f}"), s.0.join(f)).expect("copy");
