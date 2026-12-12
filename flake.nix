@@ -69,6 +69,8 @@
         fileset = lib.fileset.unions [
           ./Cargo.toml
           ./Cargo.lock
+          # Clippy's allowances in tests (no unwrap, expect or panic! elsewhere).
+          ./clippy.toml
           ./crates
           ./tests
           ./docs/configuration.md
