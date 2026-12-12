@@ -203,8 +203,9 @@ fn the_bar_of_the_pictures() {
     }
 }
 
-/// A click on each glyph of the pill, as the deployed bar has it (` #[range=user|daneel]` before the counts): every count opens its own panel, from
-/// its mark on. tmux 3.7b draws a range's border one cell late, so the `!` right after the cap was the outer range's (found by hand on a real bar).
+/// A click on every cell of the bar's two lines, at 45, 64 and 120 columns, the counts as the deployed bar has them (` #[range=user|daneel]` before
+/// them): each count opens its own panel, from its mark on; what is not Daneel's is no range of its. tmux 3.7b draws a range's border one cell late,
+/// so the `!` right after the cap was the outer range's (found by hand on a real bar: ba4fcbe; P1-3 of the methodology handoff made it every cell).
 #[test]
 fn a_click_on_each_count() {
     let Some(l) = Lab::bar("click", POLL, true) else {
@@ -238,61 +239,46 @@ fn a_click_on_each_count() {
             ],
         );
     }
+    // A click on no range is a StatusDefault one (tmux): "-" for that.
+    for key in [
+        "MouseDown1StatusDefault",
+        "DoubleClick1StatusDefault",
+        "TripleClick1StatusDefault",
+    ] {
+        l.h.tmux(
+            "host-c",
+            &["bind-key", "-n", key, "set-option", "-g", "@hit", "-"],
+        );
+    }
     let _s = l.service();
     l.set_state("host-c", "ask");
     l.set_state("host-a", "busy");
-    let first = || {
-        let t = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
-        let n = t.lines().count();
-        t.lines()
-            .nth(n.saturating_sub(2))
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let a = daneel_lab::until(
-        "the counts drawn",
-        Duration::from_secs(20),
-        Duration::from_millis(5),
-        || {
-            let a = first();
-            if a.contains("!1 ✕0 ✓0 ⧗1") {
-                Ok(a)
-            } else {
-                Err(a)
-            }
-        },
-    );
-    let rows: usize =
+    let rows = || -> usize {
         l.h.tmux(
             "outer",
             &["display-message", "-p", "-t", "main:0", "#{pane_height}"],
         )
         .parse()
-        .expect("height");
-    let cells: Vec<char> = a.chars().collect();
-    let col = |g: char| {
-        1 + cells
-            .iter()
-            .position(|c| *c == g)
-            .unwrap_or_else(|| panic!("no {g} in {a}"))
+        .expect("height")
     };
-    for (x, want) in [
-        (col('!'), "daneel-asks"),
-        (col('!') + 1, "daneel-asks"),
-        (col('✕'), "daneel-error"),
-        (col('✓'), "daneel-done"),
-        (col('⧗'), "daneel-working"),
-        // The cap is the last count's on 3.7b (the same cell late) and the bar's own on 3.8a (measured); what is left of the pill is the bar's own.
-        (col('\u{e0b4}'), "daneel-working|daneel"),
-        (col('\u{e0b4}') + 1, "daneel"),
-    ] {
+    // The bar's two lines, the last rows of the outer pane.
+    let lines = || {
+        let t = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+        let all: Vec<&str> = t.lines().collect();
+        let n = all.len();
+        (
+            all.get(n.wrapping_sub(2)).copied().unwrap_or("").to_owned(),
+            all.last().copied().unwrap_or("").to_owned(),
+        )
+    };
+    let click = |x: usize, y: usize| {
         l.h.tmux("host-c", &["set-option", "-g", "@hit", "none"]);
         for e in ['M', 'm'] {
-            let ev = format!("\x1b[<0;{x};{}{e}", rows - 1);
+            let ev = format!("\x1b[<0;{x};{y}{e}");
             l.h.tmux("outer", &["send-keys", "-t", "main:0", "-l", &ev]);
         }
-        let what = format!("a click at column {x}");
-        let hit = daneel_lab::until(
+        let what = format!("a click at column {x}, row {y}");
+        daneel_lab::until(
             &what,
             Duration::from_secs(5),
             Duration::from_millis(5),
@@ -300,11 +286,116 @@ fn a_click_on_each_count() {
                 let hit = l.h.tmux("host-c", &["show-options", "-gv", "@hit"]);
                 if hit != "none" { Ok(hit) } else { Err(hit) }
             },
+        )
+    };
+    l.h.tmux("outer", &["set-option", "-g", "window-size", "manual"]);
+    for width in [45, 64, 120] {
+        l.h.tmux(
+            "outer",
+            &[
+                "resize-window",
+                "-t",
+                "main:0",
+                "-x",
+                &width.to_string(),
+                "-y",
+                "24",
+            ],
         );
+        let (a, b) = daneel_lab::until(
+            "the counts drawn",
+            Duration::from_secs(20),
+            Duration::from_millis(5),
+            || {
+                let (a, b) = lines();
+                if a.contains("!1 ✕0 ✓0 ⧗1") && a.chars().count() <= width {
+                    Ok((a, b))
+                } else {
+                    Err(a)
+                }
+            },
+        );
+        let rows = rows();
+        // What each cell of the counts line belongs to: a count's mark and its digits to its state; the caps as measured (3.7b draws a range's
+        // border one cell late: the left cap is no range's there, and the right one the last count's); a blank between two to either.
+        let cells: Vec<char> = a.chars().collect();
+        let mut own: Vec<Vec<&str>> = Vec::with_capacity(cells.len());
+        let mut state = "";
+        let mut past = false;
+        for &c in &cells {
+            own.push(match c {
+                '\u{e0b6}' => vec!["daneel-asks", "-"],
+                '!' => {
+                    state = "daneel-asks";
+                    vec![state]
+                }
+                '✕' => {
+                    state = "daneel-error";
+                    vec![state]
+                }
+                '✓' => {
+                    state = "daneel-done";
+                    vec![state]
+                }
+                '⧗' => {
+                    state = "daneel-working";
+                    vec![state]
+                }
+                '0'..='9' | '+' if !past && !state.is_empty() => vec![state],
+                '\u{e0b4}' => {
+                    past = true;
+                    vec!["daneel-working", "daneel"]
+                }
+                ' ' if past => vec!["daneel", "-"],
+                ' ' => Vec::new(),
+                _ => vec!["-"],
+            });
+        }
+        // A blank between two takes either neighbour's; before the pill, none.
+        for x in 0..own.len() {
+            if own[x].is_empty() {
+                let left = own[..x]
+                    .iter()
+                    .rev()
+                    .find(|o| !o.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| vec![""]);
+                let right = own[x + 1..]
+                    .iter()
+                    .find(|o| !o.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| vec![""]);
+                own[x] = left.into_iter().chain(right).collect();
+            }
+        }
+        let mut wrong = Vec::new();
+        for (x, want) in own.iter().enumerate() {
+            let hit = click(x + 1, rows - 1);
+            if !want.contains(&hit.as_str()) {
+                wrong.push(format!(
+                    "column {} ({:?}): {hit:?}, not one of {want:?}",
+                    x + 1,
+                    cells[x]
+                ));
+            }
+        }
         assert!(
-            want.split('|').any(|w| w == hit),
-            "column {x} of {a}: {hit}, not {want}"
+            wrong.is_empty(),
+            "{width} columns, {a:?}:\n{}",
+            wrong.join("\n")
         );
+        // The hosts line has no range of Daneel's: every cell at one width (each click takes about 0.15 s, measured; the counts line, which has
+        // the ranges, gets every cell at every width).
+        if width != 64 {
+            continue;
+        }
+        for x in 1..=b.chars().count().max(1) {
+            let hit = click(x, rows);
+            assert_eq!(
+                hit, "-",
+                "{width} columns, column {x} of the hosts line {b:?}"
+            );
+        }
     }
 }
 
