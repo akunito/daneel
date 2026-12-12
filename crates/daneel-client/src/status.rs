@@ -4,7 +4,7 @@
 use crate::STALE;
 use daneel_core::state::Counts;
 use daneel_core::theme;
-use daneel_core::{Error, Exit};
+use daneel_core::{Code, Error, Exit};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -38,6 +38,12 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
                         let s = a.as_secs();
                         let _ = match s {
                             0..60 => write!(marks, "◐"),
+                            // ◐ while it is tried again and what it said is recent; off after that: `·` (board Legend, as the hosts line)
+                            _ if a >= STALE => match s {
+                                0..3600 => write!(marks, "·{}m", s / 60),
+                                3600..86_400 => write!(marks, "·{}h", s / 3600),
+                                _ => write!(marks, "·{}d", s / 86_400),
+                            },
                             60..3600 => write!(marks, "◐{}m", s / 60),
                             3600..86_400 => write!(marks, "◐{}h", s / 3600),
                             _ => write!(marks, "◐{}d", s / 86_400),
@@ -230,7 +236,14 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.code.exit() == Exit::Human => {
-            let _ = write!(out, "{}⚠ auth ", of(theme::ASKS));
+            // What the person has to fix, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
+            let what = match e.code {
+                Code::HostAuth => "auth",
+                Code::HostKeyUnknown | Code::HostKeyChanged => "host key",
+                Code::TmuxDown => "no tmux",
+                c => c.name(),
+            };
+            let _ = write!(out, "{}⚠ {what} ", of(theme::ASKS));
         }
         (Some(_), _) => {
             let stale = is_stale(h);
@@ -279,7 +292,6 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daneel_core::Code;
 
     #[test]
     fn lines() {
@@ -319,9 +331,11 @@ mod tests {
                 vec![ok(counts(1, 0, 0, 0)), bad(&hostile, Some(42))],
                 "!1 host-b ◐",
             ),
-            (vec![bad(&hostile, Some(754))], "host-b ◐12m"),
-            (vec![bad(&hostile, Some(7300))], "host-b ◐2h"),
-            (vec![bad(&hostile, Some(86_400 * 3))], "host-b ◐3d"),
+            // ◐ while it is tried again and what it said is under ten minutes old; off after that: `·` (board Legend, as the hosts line)
+            (vec![bad(&hostile, Some(300))], "host-b ◐5m"),
+            (vec![bad(&hostile, Some(754))], "host-b ·12m"),
+            (vec![bad(&hostile, Some(7300))], "host-b ·2h"),
+            (vec![bad(&hostile, Some(86_400 * 3))], "host-b ·3d"),
             (vec![bad(&hostile, None)], "host-b ◐"),
             (
                 vec![HostStatus {
@@ -432,6 +446,7 @@ mod tests {
     fn a_chip_for_every_host() {
         let human = Error::new(Code::HostAuth, "#[fg=red]#(id) %H");
         let gone = Error::new(Code::HostTimeout, "#[fg=red]#(id) %H");
+        let key = Error::new(Code::HostKeyChanged, "x");
         let host = |host, error, age| HostStatus {
             host,
             counts: Some(Counts {
@@ -456,6 +471,7 @@ mod tests {
                 host("host-c", Some(&gone), 59),
                 host("host-d", Some(&gone), 754),
                 host("host-e", Some(&human), 7200),
+                host("host-g", Some(&key), 7200),
                 HostStatus {
                     counts: None,
                     ..host("host-f", None, 0)
@@ -465,7 +481,7 @@ mod tests {
         );
         assert_eq!(
             plain(&b.hosts),
-            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d · off, seen 12m ago   host-e ⚠ auth   host-f … "
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d · off, seen 12m ago   host-e ⚠ auth   host-g ⚠ host key   host-f … "
         );
         // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
         // asks' colour, never `!`, which is an agent that asks.

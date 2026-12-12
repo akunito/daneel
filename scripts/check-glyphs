@@ -2,6 +2,8 @@
 # check-glyphs: marks the boards retired stay gone. ✕ (U+2715) was the error mark; the boards draw ✗ (U+2717) and every surface must agree.
 # Run from the repository root.
 set -eu
+# From anywhere else every path would be missing and the grep would find nothing: not a pass.
+[ -d crates ] && [ -d nix/tmux ] || { echo "check-glyphs: run it from the repository root" >&2; exit 2; }
 bad=$(grep -rn '✕' crates nix tests docs README.md README.es.md 2>/dev/null || true)
 if [ -n "$bad" ]; then
 	printf '%s\n' "$bad" >&2

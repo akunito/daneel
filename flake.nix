@@ -474,13 +474,11 @@
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
-            assert lib.all (k: !(builtins.elem k [ "j" "k" "g" "G" "q" ])) (bar.dropMenuKeys ++ [ ]);
             mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z │ < > t │ R X. Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
               [ "$keys" = "Enter r x z < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
-              for k in $keys; do case $k in j | k | g | G | q) echo "tab menu: $k is a key of tmux's menus" >&2; exit 1 ;; esac; done
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
@@ -510,14 +508,17 @@
               done
             '';
 
-          # The bar's colours are theme.rs's. It can fail: a token that differs, and a colour that is no token.
+          # The bar's colours are theme.rs's, and the Rust surfaces have none of their own. It can fail: a token that differs, a colour that is no
+          # token, a sequence's R;G;B that is none, a colour literal in the TUI.
           theme = mkCheck "theme" [ ] ''
             cp -r ${./nix} nix && chmod -R u+w nix
             scripts/check-theme
-            for bad in 's/^  error = "#f27a80";/  error = "#f07178";/' 's/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/'; do
+            for case in 'nix/tmux/bar.nix|s/^  error = "#f27a80";/  error = "#f07178";/' 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' \
+              'nix/tmux/drag.nix|s/48;2;196;155;255m/48;2;196;155;254m/' 'crates/daneel-tui/src/rename.rs|$a const X: u32 = 0x123456;'; do
+              file=''${case%%|*} bad=''${case#*|}
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
-              sed -i "$bad" "$TMPDIR/m/nix/tmux/bar.nix"
-              ! cmp -s nix/tmux/bar.nix "$TMPDIR/m/nix/tmux/bar.nix" || { echo "the mutation did not apply: $bad" >&2; exit 1; }
+              sed -i "$bad" "$TMPDIR/m/$file"
+              ! cmp -s "$file" "$TMPDIR/m/$file" || { echo "the mutation did not apply: $case" >&2; exit 1; }
               if (cd "$TMPDIR/m" && scripts/check-theme) 2>"$TMPDIR/err"; then echo "check-theme passed with: $bad" >&2; exit 1; fi
               grep -q 'check-theme: the bar and theme.rs disagree' "$TMPDIR/err"
               echo "rejected as expected: $bad"

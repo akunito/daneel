@@ -38,7 +38,8 @@ pub enum Health {
     Ok,
     /// Why it does not answer; it is tried again.
     Failed(String),
-    /// Why it does not answer, and a person must fix it (a refused login, a host key, no agent): it is not tried again by itself (board Legend ⚠).
+    /// Why it does not answer, and a person must fix it (a refused login, a host key, no agent; board Legend ⚠). It is still asked again as
+    /// any other, but waiting will not change the answer.
     Stuck(String),
     /// It has not been asked yet, or not since the machine was suspended.
     Unknown,

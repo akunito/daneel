@@ -25,6 +25,8 @@ pub const HOST_TAG: u32 = 0x1f3d44;
 pub const TITLE: u32 = 0x211b30;
 pub const PANEL: u32 = 0x171b23;
 pub const SELECTED: u32 = 0x2a3242;
+/// Selected text in a line editor (board Rename).
+pub const SELECTION: u32 = 0x3a2f55;
 pub const PREVIEW: u32 = 0x12151c;
 pub const LINE: u32 = 0x2f3644;
 

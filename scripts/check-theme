@@ -1,6 +1,7 @@
 #!/bin/sh
 # check-theme: the bar (nix/tmux/*.nix, tmux formats) and the Rust surfaces (crates/daneel-core/src/theme.rs) draw with the same tokens. Every
-# colour written in nix/tmux is the value of a theme.rs constant, and each token the bar names is the constant of that name. Run from the root.
+# colour written in nix/tmux (as #rrggbb or as a terminal sequence's R;G;B) is the value of a theme.rs constant, each token the bar names is the
+# constant of that name, and the TUI and the client have no colour literal of their own. Run from the root.
 set -eu
 theme=crates/daneel-core/src/theme.rs
 value() { sed -nE "s/^pub const $1: u32 = 0x([0-9a-f]{6});.*/#\\1/p" "$theme"; }
@@ -11,6 +12,20 @@ for hit in $(grep -on '#[0-9a-fA-F]\{6\}' nix/tmux/*.nix); do
 	c=$(printf '%s' "${hit##*:}" | tr 'A-F' 'a-f')
 	printf '%s\n' "$consts" | grep -qx "$c" || bad="$bad
 $hit: no constant of $theme has this colour"
+done
+# a colour of a terminal sequence (the drag's shadow: \033[48;2;R;G;Bm), in decimal
+# shellcheck disable=SC2013 # a match is R;G;B, no blank in it
+for rgb in $(grep -oE '[34]8;2;[0-9]+;[0-9]+;[0-9]+' nix/tmux/*.nix | sed -E 's/^.*[34]8;2;//'); do
+	r=${rgb%%;*} gb=${rgb#*;}
+	c=$(printf '#%02x%02x%02x' "$r" "${gb%%;*}" "${gb#*;}")
+	printf '%s\n' "$consts" | grep -qx "$c" || bad="$bad
+nix/tmux: $rgb ($c) is no constant of $theme"
+done
+# the Rust surfaces take theirs from theme.rs, never a literal of their own
+# shellcheck disable=SC2013 # file names of this repository have no blank
+for f in $(grep -rlE '0x[0-9a-fA-F]{6}\b' crates/daneel-tui/src crates/daneel-client/src 2>/dev/null); do
+	bad="$bad
+$f: a colour literal; use a constant of $theme"
 done
 # the bar's names → theme.rs's
 for pair in ground:GROUND status:STATUS text:TEXT bright:BRIGHT dim:DIM active:ACTIVE ui:UI asks:ASKS done:DONE error:ERROR working:WORKING \

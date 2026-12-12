@@ -23,14 +23,11 @@ const fn style(fg: u32, bg: u32, attrs: u8) -> Style {
 const PAPER: Style = style(theme::TEXT, theme::PANEL, 0);
 const LABEL: Style = style(theme::UI, theme::PANEL, BOLD);
 const WHAT: Style = style(theme::DIM, theme::PANEL, 0);
-const TEXT: Style = style(BRIGHT, theme::STATUS, 0);
-const SELECTED: Style = style(BRIGHT, SELECTION, 0);
+const TEXT: Style = style(theme::BRIGHT, theme::STATUS, 0);
+const SELECTED: Style = style(theme::BRIGHT, theme::SELECTION, 0);
 const CURSOR: Style = style(theme::GROUND, theme::UI, 0);
 const KEY: Style = style(theme::UI, theme::STATUS, BOLD);
-const BUTTON: Style = style(BRIGHT, theme::STATUS, 0);
-/// The board's text on the field and its selection.
-const BRIGHT: u32 = 0xeef2f7;
-const SELECTION: u32 = 0x3a2f55;
+const BUTTON: Style = style(theme::BRIGHT, theme::STATUS, 0);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Done {
