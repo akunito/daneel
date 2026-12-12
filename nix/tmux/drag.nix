@@ -173,17 +173,26 @@ let
   nameOf = which: "#{W:#{?${which},#{=/20/…:#{q/h:window_name}},}}";
   rowsNow = "run-shell -b \"${rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"${save}\"";
   # tmux expands the command of an item, then parses it: ids only (see the menu of bar.nix)
-  menu = lib.concatStringsSep " " [
+  # Board 19 (Drag-target) and the letter table: s i │ | - │ # m ▸ │ esc. Measured on 3.7b: | - and a quoted # are item keys (bare, # starts a
+  # comment); a greyed item's key is not shown, so the label says why; an Escape key shows "(Escape)", so Cancel has no key and says "(esc)" the
+  # way tmux draws one: Esc closes any menu, and the drag is over already (release resets after opening this). null: a separator.
+  menuItems = [
+    { name = "Swap places"; key = "s"; run = ''{ swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''; }
+    { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}"''; }
+    null
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split right into it"; key = "|"; run = ''{ join-pane -h -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''; }
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split below into it"; key = "-"; run = ''{ join-pane -v -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''; }
+    null
+    # a tab of another machine on one of here: s i m only (board 26)
+    { name = "#{?#{&&:#{e|>|:#{server_sessions},1},#{!:${mirror}}},,-}Link into session…"; key = "#"; run = ''{ choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''; }
+    { name = "-Move to machine ▸ (R1b)"; key = ""; run = ''""''; }
+    null
+    { name = "Cancel#[align=right](esc)"; key = ""; run = ''""''; }
+  ];
+  menu = lib.concatStringsSep " " ([
     "display-menu -O ${bar.menuStyle}"
     ''-T "#[fg=${ui}]#[bold]${nameOf isSource} → ${nameOf aimed}" -x M -y S''
-    ''"Swap places" s { swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''
-    ''"Move here" m "move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}" ""''
-    ''"#{?#{||:${mirror},${var "Q"}},-,}Split right into it" r { join-pane -h -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''
-    ''"#{?#{||:${mirror},${var "Q"}},-,}Split below into it" b { join-pane -v -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} } ""''
-    ''"#{?#{e|>|:#{server_sessions},1},,-}Link into session…" l { choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''
-    ''"-Move to machine ▸" "" "" ""''
-    ''"Cancel" q ""''
-  ];
+  ] ++ map (i: if i == null then ''""'' else ''"${i.name}" "${i.key}" ${i.run}'') menuItems);
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
   release = lib.concatStringsSep " ; " [
@@ -211,4 +220,5 @@ in
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
     ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQ") ++ [ "set-environment -gu DANEEL_RENAMING" ];
   inherit shadowCommand;
+  menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

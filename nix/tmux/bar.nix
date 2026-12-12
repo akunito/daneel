@@ -290,4 +290,5 @@ in
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   undrag = drag.undo;
   inherit (drag) shadowCommand;
+  dropMenuKeys = drag.menuKeys;
 }

@@ -471,6 +471,9 @@
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
+            # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
+            assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
+            assert lib.all (k: !(builtins.elem k [ "j" "k" "g" "G" "q" ])) (bar.dropMenuKeys ++ [ ]);
             mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z │ < > t │ R X. Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
@@ -489,6 +492,8 @@
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
+                # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
+                tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 tm source-file ${off}
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
                 [ "$(tm list-keys -T root MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }

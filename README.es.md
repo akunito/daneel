@@ -146,7 +146,7 @@ La forma lleva el estado y el color solo lo refuerza. El mismo vocabulario apare
 
 ### Uso
 
-El clic izquierdo y el arrastre sobre las píldoras siguen como los tiene tmux (elegir y reordenar). Daneel solo añade el clic derecho y las teclas de abajo, generadas a partir de preajustes que puedes importar, exportar y comprobar (`daneel keys check`), con un preajuste al estilo vim.
+Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedará; soltada sobre otra píldora pregunta qué hacer (intercambiar, insertar detrás, dividir dentro, enlazar en una sesión), y soltada en el borde o el centro de un panel se une a esa ventana como división o intercambia su sitio con ella; Escape cancela. Un doble clic renombra una píldora en una línea sobre la barra, y un clic en un contador abre el panel solo con esos paneles. Daneel añade el clic derecho y las teclas de abajo, generadas a partir de preajustes que puedes importar, exportar y comprobar (`daneel keys check`), con un preajuste al estilo vim.
 
 | | |
 |---|---|
