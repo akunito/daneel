@@ -26,6 +26,46 @@ const RENAMES: [(&str, usize, &str); 4] = [
     ("rename-30", 30, ""),
 ];
 
+/// Board Palette: as it opens, a needle, narrowed to the actions, and small.
+const PALETTES: [(&str, usize, usize, &str); 4] = [
+    ("palette-120x30", 120, 30, ""),
+    ("palette-typed-120x30", 120, 30, "agent"),
+    ("palette-actions-64x24", 64, 24, ">pa"),
+    ("palette-small-40x8", 40, 8, "host"),
+];
+
+/// One used today, often; the bar's keys as the dotfiles bind them.
+fn palette() -> daneel_tui::Palette {
+    let uses = daneel_tui::Uses::parse("panel.show 9 1799999000\n");
+    let keys = vec![
+        ("a".to_owned(), "client.next"),
+        ("g".to_owned(), "panel.show"),
+    ];
+    let mut p =
+        daneel_tui::Palette::new(uses, keys, Some("host-a".to_owned()), None, 1_800_000_000);
+    let Some(daneel_client::panel::Answer::Hosts(h)) =
+        from_wire(&daneel_json::parse(scenes::HOSTS).expect("JSON"))
+    else {
+        panic!("hosts");
+    };
+    p.news(&h);
+    p
+}
+
+fn palette_frames() {
+    for (name, w, h, typed) in PALETTES {
+        let mut p = palette();
+        for c in typed.chars() {
+            p.key(Key::Char(c));
+        }
+        let f = p.render(w, h);
+        check_golden(name, &frame_text((0..f.height()).map(|y| f.row(y))));
+    }
+}
+
+/// `daneel panel --host`, the palette's `@`: a stale host (its heading and why stay) and one that answers.
+const ONLY_HOST: [(&str, &str); 2] = [("host-b-64x24", "host-b"), ("host-e-64x24", "host-e")];
+
 fn rename_frames() {
     for (name, w, typed) in RENAMES {
         let mut r = daneel_tui::Rename::new("2 web", "web");
@@ -40,6 +80,7 @@ fn rename_frames() {
 #[test]
 fn every_scene_is_drawn_as_it_should() {
     rename_frames();
+    palette_frames();
     for s in SCENES {
         let mut p = Panel::new(
             Keymap::preset("default").expect("there is one"),
@@ -61,11 +102,36 @@ fn every_scene_is_drawn_as_it_should() {
         let f = p.render(s.w, s.h);
         check_golden(s.name, &frame_text((0..f.height()).map(|y| f.row(y))));
     }
+    for (name, host) in ONLY_HOST {
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            from_wire(&daneel_json::parse(scenes::HOSTS).expect("JSON")).expect("an answer"),
+            0,
+        );
+        p.only_host(host);
+        let f = p.render(64, 24);
+        check_golden(name, &frame_text((0..f.height()).map(|y| f.row(y))));
+        // Esc: every machine again.
+        p.key(Key::Esc);
+        let all = p.render(64, 24);
+        assert_ne!(
+            frame_text((0..all.height()).map(|y| all.row(y))),
+            frame_text((0..f.height()).map(|y| f.row(y)))
+        );
+    }
     let names: Vec<&str> = SCENES
         .iter()
         .map(|s| s.name)
         .chain(BARS.iter().copied())
         .chain(RENAMES.iter().map(|r| r.0))
+        .chain(ONLY_HOST.iter().map(|r| r.0))
+        .chain(PALETTES.iter().map(|r| r.0))
         .collect();
     check_goldens(&names);
 }

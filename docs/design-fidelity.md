@@ -48,4 +48,15 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 
 The marks and the colours are those of the picture, in one place for what Daneel draws itself (`crates/daneel-core/src/theme.rs`). They are written as RGB; tmux turns them into what the terminal can show. What asks for somebody is always a filled plate and every state has a shape of its own, so that nothing depends on telling two hues apart.
 
-The palette of commands (`palette.png`) is not there yet: F2.
+## Palette (`palette.png`)
+
+| The picture | Daneel today | Why, or when |
+|---|---|---|
+| `palette`, the input, `N of M` | the same; the input is a field of its own colour on the title's line | a bordered box takes three lines of a terminal |
+| narrow with `>` actions, `@` hosts, `#` sessions, `:` commands | `>`, `@`, `#` | `:` (a command line) comes with a decision on what Enter does with it; a key that does nothing yet is not shown |
+| matched letters in the accent, underlined | the same | |
+| right: key · kind · recent; why not, where it cannot run | the same; a key only where this tmux binds it to Daneel (`list-keys -T prefix`) | |
+| the selected one's `id · what it does`, over two lines | actions: their id and summary from the registry; a pane: its path and command; a host: its health | |
+| ranked by match, then how often and how lately | the same, kept in `$XDG_STATE_HOME/daneel/palette` | |
+| Move to…, Export, key presets | not there | their phases (F2b, P2) |
+| which-key on `prefix y` | not there | in this configuration `prefix y` is tmux-yank's |

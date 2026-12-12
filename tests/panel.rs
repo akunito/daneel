@@ -297,6 +297,20 @@ fn errors_are_errors() {
         ),
         (CONFIG, &["panel", "done", "asks"], 2, "wrong arguments"),
         (CONFIG, &["panel", "done"], 1, "not in a terminal"),
+        (
+            CONFIG,
+            &["panel", "--host", "host-a"],
+            1,
+            "not in a terminal",
+        ),
+        (CONFIG, &["panel", "--host", "nope"], 2, "no host \"nope\""),
+        (
+            CONFIG,
+            &["ls", "--host", "host-a"],
+            2,
+            "--host goes with panel",
+        ),
+        (CONFIG, &["panel", "--host"], 2, "--host needs a name"),
         (r#"{"hosts":{}}"#, &["panel"], 1, "no enabled hosts"),
         (
             r#"{"panel":{"keys":{"up":["x","x"]}}}"#,

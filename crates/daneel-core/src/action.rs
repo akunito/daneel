@@ -41,6 +41,20 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "client.back",
+        args: &[],
+        risk: Risk::None,
+        summary: "back to where next came from",
+        panel: false,
+    },
+    Action {
+        id: "client.next",
+        args: &[],
+        risk: Risk::None,
+        summary: "the next pane that waits for somebody, on any host",
+        panel: false,
+    },
+    Action {
         id: "config.explain",
         args: &["key?"],
         risk: Risk::None,
@@ -87,6 +101,13 @@ pub static ACTIONS: &[Action] = &[
         args: &[],
         risk: Risk::None,
         summary: "propose a configuration",
+        panel: false,
+    },
+    Action {
+        id: "palette.show",
+        args: &[],
+        risk: Risk::None,
+        summary: "find any action, agent pane or host by a few letters, and run it",
         panel: false,
     },
     Action {

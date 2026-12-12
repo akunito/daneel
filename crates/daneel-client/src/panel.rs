@@ -2,7 +2,7 @@
 
 use crate::STALE;
 use crate::list::{Row, host_json};
-use daneel_core::state::AgentState;
+use daneel_core::state::{AgentState, Block};
 use daneel_json::Value;
 use std::time::Duration;
 
@@ -85,6 +85,66 @@ pub(crate) fn to_wire<'a>(rows: impl Iterator<Item = (Row<'a>, bool)>) -> Value 
 
 pub(crate) fn other_config() -> Value {
     Value::object([("other_config", Value::Bool(true))])
+}
+
+pub const STATES: usize = 4;
+
+/// The states that have a mark, by `rank`, as the bar's counts and `daneel panel STATE` name them.
+pub const STATE_NAMES: [&str; STATES] = ["asks", "error", "done", "working"];
+
+pub fn rank(s: Option<AgentState>) -> Option<usize> {
+    match s? {
+        AgentState::Blocked(_) => Some(0),
+        AgentState::Error => Some(1),
+        AgentState::Done => Some(2),
+        AgentState::Working => Some(3),
+        AgentState::Idle => None,
+    }
+}
+
+/// For a person.
+pub fn waits(p: &PaneRow) -> bool {
+    matches!(
+        p.state,
+        Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
+    )
+}
+
+/// The panel's order, which `prefix a` and the palette follow too: the most urgent first, of those that wait the oldest first, then where it is.
+/// `host`: the host's place in the answer.
+pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, usize, &str, i64, i64) {
+    (
+        rank(p.state).unwrap_or(STATES),
+        p.state.is_none(),
+        match p.activity {
+            _ if !waits(p) => 0,
+            0 => i64::MAX,
+            a => a,
+        },
+        host,
+        &p.session,
+        p.window,
+        p.pane_id,
+    )
+}
+
+/// What a state is called, and why it is so where that is known.
+pub fn says(s: AgentState) -> (&'static str, &'static str) {
+    match s {
+        AgentState::Blocked(b) => (
+            "asks",
+            match b {
+                Block::Unspecified => "",
+                Block::Question => " a question",
+                Block::Permission => " permission",
+                Block::Auth => " to be logged in",
+            },
+        ),
+        AgentState::Error => ("error", ""),
+        AgentState::Done => ("done", ""),
+        AgentState::Working => ("working", ""),
+        AgentState::Idle => ("idle", ""),
+    }
 }
 
 pub fn from_wire(v: &Value) -> Option<Answer> {

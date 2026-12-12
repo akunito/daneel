@@ -26,8 +26,10 @@ usage: daneel [--json] [--config FILE] COMMAND
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
   back                    the client goes back to where it was before next
+  palette                 find any action, agent pane or host by a few letters, and run it
   panel [STATE]           look through the panes of every host, from the running service;
-                          STATE: only those that are asks, error, done or working
+                          STATE: only those that are asks, error, done or working;
+                          --host NAME: only that host's
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
@@ -70,6 +72,8 @@ struct Args {
     picker: bool,
     dry_run: bool,
     detect: bool,
+    /// `panel --host NAME`.
+    host: Option<String>,
     words: Vec<String>,
 }
 
@@ -124,6 +128,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         picker: false,
         dry_run: false,
         detect: false,
+        host: None,
         words: Vec::new(),
     };
     let mut it = raw.into_iter();
@@ -143,6 +148,11 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             let f = it.next().ok_or_else(|| usage("--config needs a file"))?;
             if a.config.replace(f.into()).is_some() {
                 return Err(usage("--config is given twice"));
+            }
+        } else if arg == "--host" {
+            let h = it.next().ok_or_else(|| usage("--host needs a name"))?;
+            if a.host.replace(word(h)?).is_some() {
+                return Err(usage("--host is given twice"));
             }
         } else if arg == "--format" {
             match it.next() {
@@ -167,6 +177,9 @@ fn word(arg: OsString) -> Result<String, Error> {
 
 fn run(a: &Args) -> Result<Output, Error> {
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
+    if a.host.is_some() && words.first() != Some(&"panel") {
+        return Err(usage("--host goes with panel"));
+    }
     if a.picker && (a.json || words != ["ls"]) {
         return Err(usage("--format goes with ls, without --json"));
     }
@@ -228,7 +241,19 @@ fn run(a: &Args) -> Result<Output, Error> {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let again = a.clone();
-            daneel_tui::run(&load(a)?, move || load(&again).ok(), &runtime, state)?;
+            let c = load(a)?;
+            if let Some(h) = &a.host
+                && !c.enabled_hosts().any(|e| e.name == *h)
+            {
+                return Err(usage(format!("no host {h:?} in the configuration")));
+            }
+            daneel_tui::run(
+                &c,
+                move || load(&again).ok(),
+                &runtime,
+                state,
+                a.host.as_deref(),
+            )?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
@@ -259,6 +284,34 @@ fn run(a: &Args) -> Result<Output, Error> {
                     Err(Error::new(Code::Unknown, why))
                 }
             }
+        }
+        // `prefix v`. Picking a panel puts it in the palette's place, in the same popup.
+        #[cfg(feature = "client")]
+        ["palette"] if !a.json => {
+            let c = load(a)?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let Some(daneel_tui::Run::Panel { state, host }) = daneel_tui::palette(&c, &runtime)?
+            else {
+                return Ok(Output::ok(String::new(), Value::Null));
+            };
+            use std::os::unix::process::CommandExt;
+            let program =
+                std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
+            let mut panel = std::process::Command::new(program);
+            if let Some(f) = &a.config {
+                panel.arg("--config").arg(f);
+            }
+            panel.arg("panel").args(state);
+            if let Some(h) = host {
+                panel.arg("--host").arg(h);
+            }
+            // Only comes back when it could not be started.
+            let e = panel.exec();
+            Err(Error::new(
+                Code::Unknown,
+                format!("the panel cannot be started: {e}"),
+            ))
         }
         // What is in that tab.
         #[cfg(feature = "client")]
@@ -300,7 +353,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back",
+            | "back" | "palette",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

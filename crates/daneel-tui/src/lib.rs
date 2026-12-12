@@ -1,13 +1,18 @@
 //! What is drawn in a terminal. The panel: the panes of every machine, to look through (`Panel` is all of it but the terminal). And the tab that shows one
 //! of them. And the line that renames a tab.
 
+mod fuzzy;
 mod model;
+mod palette;
+mod recent;
 mod rename;
 mod run;
 mod tab;
 mod view;
 
 pub use model::{Own, Panel, STATE_NAMES};
+pub use palette::{Kind, Palette, Run, Then as PaletteThen};
+pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};
 pub use rename::{Done, Rename, rename};
-pub use run::run;
+pub use run::{palette, run};
 pub use tab::view;

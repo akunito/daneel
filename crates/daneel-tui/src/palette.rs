@@ -1,0 +1,763 @@
+//! The command palette (board Palette, docs/img/palette.png): Daneel's actions, every agent's pane and every host, found by a few letters, the ones used
+//! often and lately first. `prefix v`.
+
+use crate::fuzzy::score;
+use crate::recent::Uses;
+use daneel_client::panel::{Health, HostPanes, ServerId, order, rank, says, waits};
+use daneel_core::state::AgentState;
+use daneel_core::{action, theme};
+use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Action,
+    Session,
+    Host,
+}
+
+impl Kind {
+    fn sigil(self) -> char {
+        match self {
+            Kind::Action => '>',
+            Kind::Session => '#',
+            Kind::Host => '@',
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Action => "action",
+            Kind::Session => "session",
+            Kind::Host => "host",
+        }
+    }
+}
+
+/// What Enter does with the selected one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Run {
+    Next,
+    Back,
+    /// `daneel panel [STATE] [--host NAME]`, in the place of the palette.
+    Panel {
+        state: Option<&'static str>,
+        host: Option<String>,
+    },
+    Show {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
+}
+
+pub enum Then {
+    Stay,
+    Close,
+    /// The selected one, by its id, for `Uses`.
+    Run(Run, String),
+}
+
+/// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
+const ACTIONS: [(&str, &str, &str); 7] = [
+    ("client.next", "Next that needs you", ""),
+    ("client.back", "Back to the previous place", ""),
+    ("panel.show", "Daneel panel", ""),
+    ("panel.state", "Panel: only what asks", "asks"),
+    ("panel.state", "Panel: only what failed", "error"),
+    ("panel.state", "Panel: only what is done", "done"),
+    ("panel.state", "Panel: only what works", "working"),
+];
+
+struct Item {
+    kind: Kind,
+    /// For `Uses`: never a name that a pane or a host chose.
+    id: String,
+    label: String,
+    /// Where the state words begin in the label, in characters, and their colour.
+    state_at: Option<(usize, Style)>,
+    /// The line under the list: bold, then the rest.
+    about: (String, String),
+    /// What Tab makes of the needle.
+    completes: String,
+    run: Run,
+    key: Option<String>,
+    weight: u32,
+    lately: bool,
+    why_not: Option<&'static str>,
+}
+
+pub struct Palette {
+    items: Vec<Item>,
+    needle: String,
+    /// Score, item, the matched characters. Kept, not made anew at each key.
+    shown: Vec<(i32, usize, u128)>,
+    sel: usize,
+    top: usize,
+    said: Option<String>,
+    uses: Uses,
+    keys: Vec<(String, &'static str)>,
+    own: Option<String>,
+    home: Option<String>,
+    now: i64,
+    styled: Vec<(char, Style)>,
+}
+
+const MAX_NEEDLE: usize = 64;
+
+const fn ink(fg: u32) -> Style {
+    Style {
+        fg: rgb(fg),
+        bg: 0,
+        attrs: 0,
+    }
+}
+
+const fn bold(s: Style) -> Style {
+    Style { attrs: BOLD, ..s }
+}
+
+const TEXT: Style = ink(theme::TEXT);
+const DIM: Style = ink(theme::DIM);
+const UI: Style = ink(theme::UI);
+const RULE: Style = ink(theme::LINE);
+const TROUBLE: Style = ink(theme::ERROR);
+const MATCHED: Style = Style {
+    attrs: UNDERLINE,
+    ..ink(theme::UI)
+};
+/// By `rank`, as the panel's marks.
+const STATE_INK: [Style; 4] = [
+    ink(theme::ASKS),
+    ink(theme::ERROR),
+    ink(theme::DONE),
+    ink(theme::WORKING),
+];
+
+impl Palette {
+    /// `keys`: what this tmux binds to which action (`own::keys`); `own`: this machine's name, `home`: what `~` stands for.
+    pub fn new(
+        uses: Uses,
+        keys: Vec<(String, &'static str)>,
+        own: Option<String>,
+        home: Option<String>,
+        now: i64,
+    ) -> Self {
+        let mut p = Palette {
+            items: Vec::new(),
+            needle: String::new(),
+            shown: Vec::new(),
+            sel: 0,
+            top: 0,
+            said: None,
+            uses,
+            keys,
+            own,
+            home,
+            now,
+            styled: Vec::new(),
+        };
+        p.news(&[]);
+        p
+    }
+
+    /// Every item anew, from what the service says now; the selected one stays selected where it still is.
+    pub fn news(&mut self, hosts: &[HostPanes]) {
+        let was = self.selected().map(|i| self.items[i].id.clone());
+        self.items.clear();
+        let nothing_waits = !hosts
+            .iter()
+            .any(|h| h.counts() && h.panes.iter().any(waits));
+        for (id, label, state) in ACTIONS {
+            let (run, full) = match id {
+                "client.next" => (Run::Next, id.to_owned()),
+                "client.back" => (Run::Back, id.to_owned()),
+                _ if state.is_empty() => (
+                    Run::Panel {
+                        state: None,
+                        host: None,
+                    },
+                    id.to_owned(),
+                ),
+                _ => (
+                    Run::Panel {
+                        state: Some(state),
+                        host: None,
+                    },
+                    format!("{id}:{state}"),
+                ),
+            };
+            let summary = action::find(id).map_or("", |a| a.summary);
+            self.items.push(Item {
+                kind: Kind::Action,
+                key: self
+                    .keys
+                    .iter()
+                    .find(|k| k.1 == id && state.is_empty())
+                    .map(|k| k.0.clone()),
+                why_not: (run == Run::Next && nothing_waits).then_some("nothing waits for you"),
+                id: full,
+                label: label.to_owned(),
+                state_at: None,
+                about: (id.to_owned(), summary.to_owned()),
+                completes: label.to_owned(),
+                run,
+                weight: 0,
+                lately: false,
+            });
+        }
+        let mut panes: Vec<(usize, usize)> = Vec::new();
+        for (h, host) in hosts.iter().enumerate() {
+            if host.server.is_some() {
+                panes.extend(
+                    (0..host.panes.len())
+                        .filter(|&p| host.panes[p].state.is_some())
+                        .map(|p| (h, p)),
+                );
+            }
+        }
+        panes.sort_by_key(|&(h, p)| order(h, &hosts[h].panes[p]));
+        for (h, p) in panes {
+            let (host, pane) = (&hosts[h], &hosts[h].panes[p]);
+            let Some(server) = host.server else { continue };
+            let state = pane.state.unwrap_or(AgentState::Idle);
+            let (word, why) = says(state);
+            let mut label = format!("{} {} {}", host.name, pane.window, pane.window_name);
+            let at = label.chars().count() + 3;
+            label.push_str(" — ");
+            label.push_str(word);
+            label.push_str(why);
+            let path = match self
+                .home
+                .as_deref()
+                .filter(|_| self.own.as_deref() == Some(&host.name))
+            {
+                Some(home) if pane.path.starts_with(home) => {
+                    format!("~{}", &pane.path[home.len()..])
+                }
+                _ => pane.path.clone(),
+            };
+            self.items.push(Item {
+                kind: Kind::Session,
+                id: format!(
+                    "session:{}/{}-{}/{}",
+                    host.name, server.pid, server.start_time, pane.pane_id
+                ),
+                completes: format!("{} {}", host.name, pane.window_name),
+                state_at: Some((at, rank(Some(state)).map_or(DIM, |r| STATE_INK[r]))),
+                label,
+                about: (path, pane.command.clone()),
+                run: Run::Show {
+                    host: host.name.clone(),
+                    server,
+                    pane: pane.pane_id,
+                },
+                key: None,
+                weight: 0,
+                lately: false,
+                why_not: None,
+            });
+        }
+        for host in hosts {
+            let health = match &host.health {
+                Health::Ok => format!("answers · {} panes", host.panes.len()),
+                Health::Failed(why) => why.clone(),
+                Health::Unknown => "not heard from yet".to_owned(),
+            };
+            self.items.push(Item {
+                kind: Kind::Host,
+                id: format!("host:{}", host.name),
+                label: host.name.clone(),
+                state_at: None,
+                about: (host.name.clone(), health),
+                completes: host.name.clone(),
+                run: Run::Panel {
+                    state: None,
+                    host: Some(host.name.clone()),
+                },
+                key: None,
+                weight: 0,
+                lately: false,
+                why_not: None,
+            });
+        }
+        for i in &mut self.items {
+            i.weight = self.uses.weight(&i.id, self.now);
+            i.lately = self.uses.lately(&i.id, self.now);
+        }
+        self.refilter();
+        if let Some(id) = was
+            && let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id)
+        {
+            self.sel = at;
+        }
+    }
+
+    fn refilter(&mut self) {
+        let (kind, needle) = match self.needle.chars().next() {
+            Some('>') => (Some(Kind::Action), &self.needle[1..]),
+            Some('#') => (Some(Kind::Session), &self.needle[1..]),
+            Some('@') => (Some(Kind::Host), &self.needle[1..]),
+            _ => (None, self.needle.as_str()),
+        };
+        let needle = needle.trim_start();
+        self.shown.clear();
+        for (i, it) in self.items.iter().enumerate() {
+            if kind.is_some_and(|k| k != it.kind) {
+                continue;
+            }
+            if let Some((s, m)) = score(needle, &it.label) {
+                self.shown.push((s, i, m));
+            }
+        }
+        let items = &self.items;
+        // By match, then how often and how lately, then actions, sessions, hosts, each in its own order.
+        self.shown.sort_by_key(|&(s, i, _)| {
+            (
+                std::cmp::Reverse(s),
+                std::cmp::Reverse(items[i].weight),
+                items[i].kind,
+                i,
+            )
+        });
+        self.sel = 0;
+        self.top = 0;
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.shown.get(self.sel).map(|s| s.1)
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        let before = self.needle.len();
+        for c in text.chars().filter(|c| !c.is_control()) {
+            if self.needle.len() >= MAX_NEEDLE {
+                break;
+            }
+            self.needle.push(c);
+        }
+        if self.needle.len() != before {
+            self.refilter();
+        }
+    }
+
+    pub fn key(&mut self, k: Key) -> Then {
+        self.said = None;
+        match k {
+            Key::Esc | Key::Ctrl('c') => return Then::Close,
+            Key::Char(c) if !c.is_control() && self.needle.len() < MAX_NEEDLE => {
+                self.needle.push(c);
+                self.refilter();
+            }
+            Key::Backspace => {
+                if self.needle.pop().is_some() {
+                    self.refilter();
+                }
+            }
+            Key::Ctrl('u') => {
+                self.needle.clear();
+                self.refilter();
+            }
+            Key::Up | Key::Ctrl('p') => self.sel = self.sel.saturating_sub(1),
+            Key::Down | Key::Ctrl('n') => {
+                self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1))
+            }
+            Key::Tab => {
+                if let Some(i) = self.selected() {
+                    let sigil = self
+                        .needle
+                        .chars()
+                        .next()
+                        .filter(|c| matches!(c, '>' | '#' | '@'));
+                    let mut n: String = sigil.into_iter().collect();
+                    n.push_str(&self.items[i].completes);
+                    let mut cut = MAX_NEEDLE.min(n.len());
+                    while !n.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    n.truncate(cut);
+                    let id = self.items[i].id.clone();
+                    self.needle = n;
+                    self.refilter();
+                    if let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id) {
+                        self.sel = at;
+                    }
+                }
+            }
+            Key::Enter => {
+                if let Some(i) = self.selected() {
+                    let it = &self.items[i];
+                    match it.why_not {
+                        Some(why) => self.said = Some(why.to_owned()),
+                        None => return Then::Run(it.run.clone(), it.id.clone()),
+                    }
+                }
+            }
+            _ => {}
+        }
+        Then::Stay
+    }
+
+    pub fn say(&mut self, what: &str) {
+        self.said = Some(what.to_owned());
+    }
+
+    /// One more use of it, now; what is to be saved.
+    pub fn used(&mut self, id: &str) -> &Uses {
+        self.uses.bump(id, self.now);
+        &self.uses
+    }
+
+    pub fn render(&mut self, w: usize, h: usize) -> Frame {
+        let mut f = Frame::new(w, h);
+        if w < 20 || h < 3 {
+            return f;
+        }
+        for y in 0..h {
+            f.paint(
+                y,
+                Style {
+                    bg: rgb(theme::PANEL),
+                    ..TEXT
+                },
+            );
+        }
+        let count = format!("{} of {}", self.shown.len(), self.items.len());
+        let right = w - 1 - columns(&count);
+        f.put(right, 0, &count, DIM, w);
+        let x = f.put(1, 0, "palette", bold(UI), w);
+        let field = Style {
+            bg: rgb(theme::STATUS),
+            ..TEXT
+        };
+        let end = right.saturating_sub(2);
+        for c in x + 1..end {
+            f.put(c, 0, " ", field, 1);
+        }
+        let room = end.saturating_sub(x + 3);
+        let shown = tail(&self.needle, room);
+        let c = f.put(x + 2, 0, shown, field, room);
+        f.put(
+            c,
+            0,
+            " ",
+            Style {
+                bg: rgb(theme::TEXT),
+                ..TEXT
+            },
+            1,
+        );
+        let big = h >= 12;
+        let mut y = 1;
+        if big {
+            rule(&mut f, 1);
+            let mut x = f.put(1, 2, "narrow with a first character:", DIM, w);
+            for (s, word) in [("> ", "actions"), ("@ ", "hosts"), ("# ", "sessions")] {
+                x = f.put(x + 3, 2, s, bold(TEXT), w);
+                x = f.put(x, 2, word, TEXT, w);
+            }
+            rule(&mut f, 3);
+            y = 4;
+        }
+        let foot = if big { 5 } else { 1 };
+        let rows = h.saturating_sub(y + foot);
+        if self.sel < self.top {
+            self.top = self.sel;
+        } else if rows > 0 && self.sel >= self.top + rows {
+            self.top = self.sel + 1 - rows;
+        }
+        if self.shown.is_empty() {
+            f.put(1, y, "nothing matches", DIM, w);
+        }
+        for r in 0..rows {
+            let Some(&(_, i, mask)) = self.shown.get(self.top + r) else {
+                break;
+            };
+            self.row(&mut f, y + r, i, mask, self.top + r == self.sel);
+        }
+        if big {
+            rule(&mut f, h - 5);
+            match (&self.said, self.selected()) {
+                (Some(said), _) => {
+                    f.put(1, h - 4, said, TROUBLE, w - 2);
+                }
+                (None, Some(i)) => {
+                    let (head, rest) = &self.items[i].about;
+                    let x = f.put(1, h - 4, head, bold(TEXT), w - 2);
+                    let x = f.put(x, h - 4, " · ", DIM, w - 2);
+                    wrap(&mut f, x, h - 4, rest, DIM);
+                }
+                (None, None) => {}
+            }
+            rule(&mut f, h - 2);
+        }
+        let mut x = 1;
+        for (k, word) in [
+            ("⏎", "run"),
+            ("↑↓", "select"),
+            ("tab", "complete"),
+            ("esc", "close"),
+        ] {
+            x = f.put(x, h - 1, k, bold(TEXT), w);
+            x = f.put(x + 1, h - 1, word, DIM, w) + 3;
+        }
+        let why = "ranked by match, then by how often and how lately you used it";
+        if big && x + columns(why) < w {
+            f.put(w - 1 - columns(why), h - 1, why, DIM, w);
+        } else if !big && let Some(said) = &self.said {
+            f.put(x, h - 1, said, TROUBLE, w - x);
+        }
+        f
+    }
+
+    fn row(&mut self, f: &mut Frame, y: usize, i: usize, mask: u128, selected: bool) {
+        let w = f.width();
+        if selected {
+            f.paint(
+                y,
+                Style {
+                    bg: rgb(theme::SELECTED),
+                    ..TEXT
+                },
+            );
+        }
+        let it = &self.items[i];
+        let mut tail = String::new();
+        match it.why_not {
+            Some(why) => tail.push_str(why),
+            None => {
+                for part in [
+                    it.key.as_deref(),
+                    Some(it.kind.word()),
+                    it.lately.then_some("recent"),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if !tail.is_empty() {
+                        tail.push_str(" · ");
+                    }
+                    tail.push_str(part);
+                }
+            }
+        }
+        let tail_x = w.saturating_sub(1 + columns(&tail));
+        f.put(1, y, it.kind.sigil().encode_utf8(&mut [0; 4]), DIM, 1);
+        self.styled.clear();
+        let base = if it.why_not.is_some() { DIM } else { TEXT };
+        for (n, c) in it.label.chars().enumerate() {
+            let mut s = match it.state_at {
+                Some((at, ink)) if n >= at => ink,
+                _ => base,
+            };
+            if n < 128 && mask >> n & 1 == 1 {
+                s = MATCHED;
+            }
+            self.styled.push((c, s));
+        }
+        let room = tail_x.saturating_sub(4);
+        f.put_styled(3, y, &self.styled, room);
+        f.put(tail_x, y, &tail, DIM, w);
+    }
+}
+
+fn rule(f: &mut Frame, y: usize) {
+    for x in 0..f.width() {
+        f.put(x, y, "─", RULE, 1);
+    }
+}
+
+/// The end of a text, in so many columns.
+fn tail(s: &str, max: usize) -> &str {
+    let mut at = s.len();
+    let mut used = 0;
+    for (i, c) in s.char_indices().rev() {
+        used += columns(c.encode_utf8(&mut [0; 4]));
+        if used > max {
+            break;
+        }
+        at = i;
+    }
+    &s[at..]
+}
+
+/// Over this line and the next, by words; what does not fit ends in the frame's `…`.
+fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
+    let w = f.width().saturating_sub(1);
+    let mut cut = 0;
+    let mut used = x;
+    for (i, word) in text.split_inclusive(' ').scan(0, |at, word| {
+        let start = *at;
+        *at += word.len();
+        Some((start, word))
+    }) {
+        let n = columns(word.trim_end());
+        if used + n > w {
+            break;
+        }
+        used += columns(word);
+        cut = i + word.len();
+    }
+    f.put(x, y, text[..cut].trim_end(), style, w.saturating_sub(x));
+    f.put(
+        1,
+        y + 1,
+        text[cut..].trim_start(),
+        style,
+        w.saturating_sub(1),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daneel_client::panel::{Answer, from_wire};
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn hosts(b_state: &str) -> Vec<HostPanes> {
+        let pane = |id: u32, name: &str, state: &str| {
+            format!(
+                r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"{name}","command":"claude","state":{state},"path":"/h/x","title":"t","activity":5}}"#
+            )
+        };
+        let host = |name: &str, panes: &str| {
+            format!(
+                r#"{{"host":"{name}","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{panes}]}}"#
+            )
+        };
+        let all = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", &pane(1, "api", r#""working""#)),
+            host("host-b", &pane(2, "mobile", b_state)),
+        );
+        match from_wire(&daneel_json::parse(&all).expect("JSON")) {
+            Some(Answer::Hosts(h)) => h,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn palette(uses: &str, b_state: &str) -> Palette {
+        let mut p = Palette::new(
+            Uses::parse(uses),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        p.news(&hosts(b_state));
+        p
+    }
+
+    fn typed(p: &mut Palette, s: &str) {
+        for c in s.chars() {
+            p.key(Key::Char(c));
+        }
+    }
+
+    fn labels(p: &Palette) -> Vec<&str> {
+        p.shown
+            .iter()
+            .map(|s| p.items[s.1].label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_first_character_narrows() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#");
+        assert!(p.shown.iter().all(|s| p.items[s.1].kind == Kind::Session) && p.shown.len() == 2);
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "@host-b");
+        assert_eq!(labels(&p), ["host-b"]);
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "> back");
+        assert_eq!(labels(&p), ["Back to the previous place"]);
+    }
+
+    #[test]
+    fn used_often_and_lately_comes_first() {
+        let p = palette("", r#""ask""#);
+        assert_eq!(labels(&p)[0], "Next that needs you");
+        let p = palette(
+            &format!("client.back 3 {NOW}\nhost:host-b 9 {}\n", NOW - 30 * 86_400),
+            r#""ask""#,
+        );
+        assert_eq!(labels(&p)[0], "Back to the previous place");
+        // A month ago counts less than three times today.
+        assert!(
+            p.items
+                .iter()
+                .find(|i| i.id == "host:host-b")
+                .expect("there")
+                .weight
+                < p.items[1].weight
+        );
+        // A better match first, however often the other one was used.
+        let mut p = palette(&format!("client.back 50 {NOW}\n"), r#""ask""#);
+        typed(&mut p, "pa");
+        assert_eq!(labels(&p)[0], "Panel: only what asks");
+    }
+
+    #[test]
+    fn tab_completes_to_where_it_is_and_keeps_it() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mob");
+        p.key(Key::Tab);
+        assert_eq!(p.needle, "#host-b mobile");
+        assert_eq!(labels(&p), ["host-b 2 mobile — asks"]);
+    }
+
+    #[test]
+    fn what_enter_does() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mob");
+        match p.key(Key::Enter) {
+            Then::Run(Run::Show { host, server, pane }, id) => {
+                assert_eq!(
+                    (host.as_str(), server, pane),
+                    (
+                        "host-b",
+                        ServerId {
+                            pid: 7,
+                            start_time: 9
+                        },
+                        2
+                    )
+                );
+                assert_eq!(id, "session:host-b/7-9/2");
+            }
+            _ => panic!("not shown"),
+        }
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "@host-b");
+        assert!(
+            matches!(p.key(Key::Enter), Then::Run(Run::Panel { state: None, host: Some(h) }, _) if h == "host-b")
+        );
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, ">only what is done");
+        assert!(
+            matches!(p.key(Key::Enter), Then::Run(Run::Panel { state: Some("done"), host: None }, ref id) if id == "panel.state:done")
+        );
+        assert!(matches!(p.key(Key::Esc), Then::Close));
+    }
+
+    #[test]
+    fn next_says_when_nothing_waits() {
+        let mut p = palette("", r#""busy""#);
+        typed(&mut p, ">next");
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert_eq!(p.said.as_deref(), Some("nothing waits for you"));
+        let mut p = palette("", r#""done""#);
+        typed(&mut p, ">next");
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Next, _)));
+    }
+
+    #[test]
+    fn a_paste_is_only_text() {
+        let mut p = palette("", r#""ask""#);
+        p.paste("mo\u{1b}[2J\nbile");
+        assert_eq!(p.needle, "mo[2Jbile");
+        p.paste(&"x".repeat(200));
+        assert_eq!(p.needle.len(), MAX_NEEDLE);
+    }
+}

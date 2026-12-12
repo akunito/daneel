@@ -1,7 +1,7 @@
 //! Golden frames: `tests/golden/*.frame` say what a screen must look like, cell by cell. `DANEEL_UPDATE_GOLDEN=1` writes them anew, and fails: what it
 //! wrote has to be looked at.
 
-use daneel_term::{BOLD, Cell, DIM, REVERSE, Style, is_rgb};
+use daneel_term::{BOLD, Cell, DIM, REVERSE, Style, UNDERLINE, is_rgb};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -36,7 +36,12 @@ pub fn frame_text<'a>(rows: impl Iterator<Item = &'a [Cell]>) -> String {
                 let _ = write!(out, " {name}={n}");
             }
         }
-        for (bit, name) in [(BOLD, "bold"), (DIM, "dim"), (REVERSE, "reverse")] {
+        for (bit, name) in [
+            (BOLD, "bold"),
+            (DIM, "dim"),
+            (UNDERLINE, "underline"),
+            (REVERSE, "reverse"),
+        ] {
             if s.attrs & bit != 0 {
                 let _ = write!(out, " {name}");
             }

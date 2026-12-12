@@ -1,0 +1,61 @@
+ palette  >pa                                           6 of 21 |
+────────────────────────────────────────────────────────────────|
+ narrow with a first character:   > actions   @ hosts   # sessi…|
+────────────────────────────────────────────────────────────────|
+ > Panel: only what asks                                 action |
+ > Panel: only what failed                               action |
+ > Panel: only what is done                              action |
+ > Panel: only what works                                action |
+ > Daneel panel                             g · action · recent |
+ > Back to the previous place                            action |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+────────────────────────────────────────────────────────────────|
+ panel.state · only show what asks, failed, is done or works    |
+                                                                |
+────────────────────────────────────────────────────────────────|
+ ⏎ run   ↑↓ select   tab complete   esc close                   |
+
+abbbbbbbaccccdccccccccccccccccccccccccccccccccccccccccaaeeeeeeea|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+aeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaggaaaaaaaaaaggaaaaaaaaggaaaaaa|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+hihjjhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhiiiiiih|
+aeakkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeea|
+aeakkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeea|
+aeakkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeea|
+aeaaaaaaaakkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeeeeeeeeeeea|
+aeaaaaaaaaaaaaaaaaaaaaaakakaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeea|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+agggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+agaeeeaaaggaeeeeeeaaagggaeeeeeeeeaaagggaeeeeeaaaaaaaaaaaaaaaaaaa|
+
+a: fg=#c9d1dc bg=#171b23
+b: fg=#c49bff bg=#171b23 bold
+c: fg=#c9d1dc bg=#1b2029
+d: fg=#c9d1dc bg=#c9d1dc
+e: fg=#949dad bg=#171b23
+f: fg=#2f3644 bg=#171b23
+g: fg=#c9d1dc bg=#171b23 bold
+h: fg=#c9d1dc bg=#2a3242
+i: fg=#949dad bg=#2a3242
+j: fg=#c49bff bg=#2a3242 underline
+k: fg=#c49bff bg=#171b23 underline

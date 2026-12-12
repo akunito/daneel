@@ -133,14 +133,27 @@ impl Panel {
         for x in 3..end {
             f.put(x, y, " ", on(TEXT, theme::STATUS), 1);
         }
-        let room = end.saturating_sub(5);
+        let mut room = end.saturating_sub(5);
+        let mut x = 4;
+        if let Some(h) = &self.only_host {
+            x = f.put(x, y, "@", on(OWN, theme::STATUS), room);
+            x = f.put(
+                x,
+                y,
+                h,
+                on(ink(theme::HOST), theme::STATUS),
+                room.saturating_sub(x - 4),
+            );
+            x += 1;
+            room = room.saturating_sub(x - 4);
+        }
         if self.typing || !self.filter.is_empty() {
-            let x = f.put(4, y, tail(&self.filter, room.saturating_sub(1)), TEXT, room);
+            let x = f.put(x, y, tail(&self.filter, room.saturating_sub(1)), TEXT, room);
             if self.typing {
                 f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
             }
-        } else {
-            f.put(4, y, "filter by host, project or state", FAINT, room);
+        } else if self.only_host.is_none() {
+            f.put(x, y, "filter by host, project or state", FAINT, room);
         }
         if chips > 0 {
             let x = end + 1;

@@ -39,6 +39,7 @@ pub fn run(
     reload: impl Fn() -> Option<Config> + Send + 'static,
     runtime: &Path,
     state: Option<&str>,
+    host: Option<&str>,
 ) -> Result<(), Error> {
     if config.enabled_hosts().next().is_none() {
         return Err(Error::new(
@@ -53,6 +54,9 @@ pub fn run(
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
     if let Some(s) = state {
         panel.only(s);
+    }
+    if let Some(h) = host {
+        panel.only_host(h);
     }
     let mut terminal = Terminal::open().map_err(failed)?;
     let news = Arc::new(Mutex::new(News::default()));
@@ -149,6 +153,93 @@ pub fn run(
                     }
                     if let Some((server, pane, text)) = new.look {
                         panel.look(server, pane, &text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `daneel palette`, until somebody closes it or picks something. `Some`: the panel that is to take its place, for the caller to start once the
+/// terminal is let go of.
+pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Error> {
+    use crate::palette::{Palette, Run, Then};
+    let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
+    let (mut woken, mut waker) = std::io::pipe().map_err(failed)?;
+    let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
+    let file = crate::recent::path();
+    let uses = file.as_deref().map(crate::recent::load).unwrap_or_default();
+    let keys = own::keys(config);
+    let mut p = Palette::new(uses, keys, config.self_name.clone(), home, unix_now());
+    let mut terminal = Terminal::open().map_err(failed)?;
+    let news: Arc<Mutex<Option<Answer>>> = Arc::default();
+    let (slot, here, runtime) = (news.clone(), config.clone(), runtime.to_owned());
+    // Never joined: it may be waiting for an answer when this ends.
+    std::thread::spawn(move || {
+        loop {
+            let answer = panel_now(&here, &runtime);
+            let had = lock(&slot).replace(answer);
+            if had.is_none() && waker.write_all(&[0]).is_err() {
+                return;
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+    let mut hosts = Vec::new();
+    let save = |p: &mut Palette, id: &str| {
+        if let Some(f) = &file {
+            // Not remembered is no reason not to go.
+            let _ = crate::recent::save(p.used(id), f);
+        }
+    };
+    loop {
+        let (w, h) = terminal.size();
+        if terminal.show(p.render(w, h)).is_err() {
+            return Ok(None);
+        }
+        for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
+            match e {
+                Event::Quit => return Ok(None),
+                Event::Key(k) => match p.key(k) {
+                    Then::Stay => {}
+                    Then::Close => return Ok(None),
+                    Then::Run(run, id) => {
+                        let done = match &run {
+                            Run::Panel { .. } => {
+                                save(&mut p, &id);
+                                return Ok(Some(run));
+                            }
+                            Run::Next => own::next(config, &hosts),
+                            Run::Back => own::back(config),
+                            Run::Show { host, server, pane } => {
+                                own::show(config, host, *server, *pane)
+                            }
+                        };
+                        match done {
+                            Ok(()) => {
+                                save(&mut p, &id);
+                                return Ok(None);
+                            }
+                            Err(why) => p.say(why),
+                        }
+                    }
+                },
+                Event::Paste(t) => p.paste(&t),
+                Event::Resize => {}
+                Event::Ready => {
+                    if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
+                        return Err(Error::new(Code::Unknown, "internal error"));
+                    }
+                    match lock(&news).take() {
+                        Some(Answer::Hosts(h)) => {
+                            p.news(&h);
+                            hosts = h;
+                        }
+                        Some(Answer::NoService) => {
+                            p.say("the service is not running: daneel client run")
+                        }
+                        Some(_) => p.say("the service does not answer as this daneel expects"),
+                        None => {}
                     }
                 }
             }

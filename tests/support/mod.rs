@@ -53,6 +53,8 @@ impl Lab {
             .env("PATH", self.h.client_path())
             .env("HOME", self.h.path(""))
             .env("XDG_CONFIG_HOME", self.h.path("c"))
+            // Also for what a lab tmux server starts, which has the test's own environment under this: the palette once wrote into the real one.
+            .env("XDG_STATE_HOME", self.h.path("state"))
             .env("XDG_RUNTIME_DIR", self.h.runtime());
         c
     }

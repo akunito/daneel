@@ -1,8 +1,7 @@
 //! What can be done with a pane of this machine.
 
-use crate::panel::{HostPanes, PaneRow};
+use crate::panel::{HostPanes, PaneRow, ServerId, order, waits};
 use daneel_core::config::{Config, Host};
-use daneel_core::state::AgentState;
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::local_tmux;
 use std::time::Duration;
@@ -170,42 +169,23 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
         .ok_or("that pane is gone")
 }
 
-/// Who waits for somebody, most urgent first: asks, then failed, then done, as the panel orders them.
-fn urgency(p: &PaneRow) -> Option<u8> {
-    match p.state? {
-        AgentState::Blocked(_) => Some(0),
-        AgentState::Error => Some(1),
-        AgentState::Done => Some(2),
-        _ => None,
-    }
-}
-
 /// `prefix a`: the client goes to the next pane that waits for somebody, on any machine. In the panel's order (the most urgent first, and in it
 /// the oldest), the one after the pane that this client looks at, here or in a tab of another machine's; the first when it looks at none of them.
 /// When nothing waits, the client is told so.
 pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     let client = client(config)?;
-    let mut queue: Vec<(u8, i64, usize, &HostPanes, &PaneRow)> = Vec::new();
+    let mut queue: Vec<(usize, &HostPanes, &PaneRow)> = Vec::new();
     for (i, h) in hosts.iter().enumerate() {
         if !h.counts() || h.server.is_none() {
             continue;
         }
-        for p in &h.panes {
-            if let Some(u) = urgency(p) {
-                let age = if p.activity == 0 {
-                    i64::MAX
-                } else {
-                    p.activity
-                };
-                queue.push((u, age, i, h, p));
-            }
-        }
+        queue.extend(h.panes.iter().filter(|p| waits(p)).map(|p| (i, h, p)));
     }
     if queue.is_empty() {
         tell(config, &client.name, "nothing waits for you");
         return Ok(());
     }
-    queue.sort_by_key(|q| (q.0, q.1, q.2, q.4.session.as_str(), q.4.window, q.4.pane_id));
+    queue.sort_by_key(|q| order(q.0, q.2));
     // Where the client is: its pane here, and the one of another machine that the window shows, if it is such a tab.
     let fmt = format!("#{{pid}} #{{pane_id}} #{{{TARGET}}}");
     let at = local_tmux(
@@ -233,22 +213,11 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
             (t == target, Some(format!("{}-{}", s.pid, s.start_time)))
         }
     };
-    let here = queue.iter().position(|q| id(q.3, q.4).0);
-    let (_, _, _, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
+    let here = queue.iter().position(|q| id(q.1, q.2).0);
+    let (_, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
     remember(config, &client.name);
     let s = h.server.expect("only hosts with a server are queued");
-    match id(h, p).1 {
-        None => open(config, s.pid, p.pane_id),
-        Some(server) => {
-            let host = config.enabled_hosts().find(|c| c.name == h.name);
-            join(
-                config,
-                host.ok_or("that machine is not in this configuration")?,
-                &server,
-                p.pane_id,
-            )
-        }
-    }
+    show(config, &h.name, s, p.pane_id)
 }
 
 /// Where a client was before `next` took it away, for `back`: a hidden variable of the server for each client (by its process, as its name has
@@ -321,6 +290,60 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
         .ok_or("that place is gone")
 }
 
+/// The client goes to that pane: here, or in a tab of this tmux when it is another machine's (the panel's Enter, `prefix a`, the palette).
+pub fn show(config: &Config, host: &str, server: ServerId, pane: i64) -> Result<(), &'static str> {
+    if config.self_name.as_deref() == Some(host) {
+        return open(config, server.pid, pane);
+    }
+    let found = config.enabled_hosts().find(|c| c.name == host);
+    let found = found.ok_or("that machine is not in this configuration")?;
+    join(
+        config,
+        found,
+        &format!("{}-{}", server.pid, server.start_time),
+        pane,
+    )
+}
+
+/// Which prefix keys of this tmux run which of Daneel's actions, from what is bound (`list-keys -T prefix`): a key is shown only where it is
+/// there. By action id; the first key found for each.
+pub fn keys(config: &Config) -> Vec<(String, &'static str)> {
+    let all = local_tmux(config, &["list-keys", "-T", "prefix"], DEADLINE);
+    bound(&all.unwrap_or_default())
+}
+
+fn bound(list: &str) -> Vec<(String, &'static str)> {
+    const VERBS: [(&str, &str); 4] = [
+        ("next", "client.next"),
+        ("back", "client.back"),
+        ("panel", "panel.show"),
+        ("palette", "palette.show"),
+    ];
+    let mut out: Vec<(String, &'static str)> = Vec::new();
+    for l in list.lines() {
+        // bind-key [-r] -T prefix KEY COMMAND…
+        let mut w = l.split_whitespace().filter(|w| *w != "-r");
+        let (Some("bind-key"), Some("-T"), Some("prefix"), Some(key)) =
+            (w.next(), w.next(), w.next(), w.next())
+        else {
+            continue;
+        };
+        let words: Vec<&str> = w.collect();
+        let verb = words.windows(2).find_map(|p| {
+            let program = p[0].trim_start_matches(['"', '\'', '{']);
+            let is = program == "daneel" || program.ends_with("/daneel");
+            let v = p[1].trim_end_matches(['"', '\'', '}', ';']);
+            is.then(|| VERBS.iter().find(|x| x.0 == v)).flatten()
+        });
+        if let Some((_, id)) = verb
+            && !out.iter().any(|o| o.1 == *id)
+        {
+            out.push((key.to_owned(), id));
+        }
+    }
+    out
+}
+
 /// A word to whoever looks at that client; nothing when it cannot be said.
 pub fn tell(config: &Config, client: &str, what: &str) {
     // `-l`: as it is, no format in it.
@@ -334,4 +357,31 @@ pub fn tell(config: &Config, client: &str, what: &str) {
 /// The client that this is run for, to tell it something; `None` outside of tmux.
 pub fn whose(config: &Config) -> Option<String> {
     client(config).ok().map(|c| c.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bound;
+
+    #[test]
+    fn keys_from_what_tmux_lists() {
+        // As tmux 3.7b lists them (measured with the bar's tmux.conf).
+        let list = r##"bind-key    -T prefix ?       list-keys -N
+bind-key    -T prefix a       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel next"
+bind-key    -T prefix b       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel back"
+bind-key -r -T prefix B       run-shell -b "daneel back"
+bind-key    -T prefix g       if-shell -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E 'daneel panel'" }
+bind-key    -T prefix y       run-shell -b /nix/store/y-yank/scripts/copy_line.sh
+bind-key    -T prefix n       run-shell "notdaneel next"
+bind-key    -T copy-mode a    run-shell "daneel next""##;
+        let got = bound(list);
+        assert_eq!(
+            got,
+            [
+                ("a".to_owned(), "client.next"),
+                ("b".to_owned(), "client.back"),
+                ("g".to_owned(), "panel.show"),
+            ]
+        );
+    }
 }

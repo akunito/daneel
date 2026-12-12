@@ -1,6 +1,6 @@
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
-use daneel_core::state::{AgentState, Block};
+use daneel_core::state::AgentState;
 use daneel_term::{Key, Style, styled};
 
 /// What comes after a key.
@@ -39,20 +39,8 @@ pub(crate) type Look = (i64, i64, Vec<Vec<(char, Style)>>);
 /// Which states are shown: all, or one of the four that have a mark, the most urgent first.
 pub(crate) type Only = Option<usize>;
 
-pub(crate) const STATES: usize = 4;
-
-/// The states that have a mark, by `rank`, as the bar's counts and `daneel panel STATE` name them.
-pub const STATE_NAMES: [&str; STATES] = ["asks", "error", "done", "working"];
-
-pub(crate) fn rank(s: Option<AgentState>) -> Option<usize> {
-    match s? {
-        AgentState::Blocked(_) => Some(0),
-        AgentState::Error => Some(1),
-        AgentState::Done => Some(2),
-        AgentState::Working => Some(3),
-        AgentState::Idle => None,
-    }
-}
+pub use daneel_client::panel::STATE_NAMES;
+pub(crate) use daneel_client::panel::{STATES, order, rank, says, waits};
 
 /// One pane among all there are, also after the next answer has put it somewhere else.
 #[derive(Clone, PartialEq, Eq)]
@@ -83,6 +71,8 @@ pub struct Panel {
     /// What the pane with this number on that server shows.
     pub(crate) preview: Option<Look>,
     pub(crate) only: Only,
+    /// Only that machine's panes (`daneel panel --host`, the palette's `@`).
+    pub(crate) only_host: Option<String>,
     pub(crate) hosts: Vec<HostPanes>,
     /// For each pane, all that a filter looks at, in lower case.
     hay: Vec<Vec<String>>,
@@ -116,6 +106,7 @@ impl Panel {
             now: 0,
             preview: None,
             only: None,
+            only_host: None,
             hosts: Vec::new(),
             hay: Vec::new(),
             trouble: Some("asking the service…"),
@@ -233,6 +224,7 @@ impl Panel {
             Some(Do::Close) if k == Key::Esc && self.narrowed() => {
                 self.filter.clear();
                 self.only = None;
+                self.only_host = None;
                 self.arrange();
             }
             Some(Do::Close) => return Then::Close,
@@ -288,6 +280,12 @@ impl Panel {
     }
 
     /// Only the panes in one state, by its name in `STATE_NAMES`; another name is all of them.
+    /// Only the panes of that machine; its heading stays, with its health, also when it has none.
+    pub fn only_host(&mut self, name: &str) {
+        self.only_host = Some(name.to_owned());
+        self.arrange();
+    }
+
     pub fn only(&mut self, state: &str) {
         self.only = STATE_NAMES.iter().position(|s| *s == state);
         self.at = 0;
@@ -300,7 +298,7 @@ impl Panel {
 
     /// Something is left out of the list.
     pub(crate) fn narrowed(&self) -> bool {
-        !self.filter.is_empty() || self.only.is_some()
+        !self.filter.is_empty() || self.only.is_some() || self.only_host.is_some()
     }
 
     /// The selected pane, where it is one of this machine's: the number of its server, and its own.
@@ -380,29 +378,14 @@ impl Panel {
     fn arrange(&mut self) {
         let needle = self.filter.to_lowercase();
         let hosts = &self.hosts;
-        let key = |h: usize, p: usize| {
-            let r = &hosts[h].panes[p];
-            (
-                rank(r.state).unwrap_or(STATES),
-                r.state.is_none(),
-                // Oldest first, where somebody has to come.
-                match r.activity {
-                    _ if !waits(r) => 0,
-                    0 => i64::MAX,
-                    a => a,
-                },
-                h,
-                &r.session,
-                r.window,
-                r.pane_id,
-            )
-        };
+        let key = |h: usize, p: usize| order(h, &hosts[h].panes[p]);
         let mut waiting = Vec::new();
         let mut others = Vec::new();
         for (h, host) in hosts.iter().enumerate() {
             for (p, r) in host.panes.iter().enumerate() {
                 if !self.hay[h][p].contains(&needle)
                     || (self.only.is_some() && rank(r.state) != self.only)
+                    || self.only_host.as_ref().is_some_and(|n| *n != host.name)
                 {
                     continue;
                 }
@@ -427,8 +410,10 @@ impl Panel {
             lines.push(Line::Blank);
         }
         let mut others = others.iter().peekable();
-        for h in 0..hosts.len() {
-            if !self.narrowed() || others.peek().is_some_and(|o| o.0 == h) {
+        let all = self.filter.is_empty() && self.only.is_none();
+        for (h, host) in hosts.iter().enumerate() {
+            let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
+            if host_ok && (all || others.peek().is_some_and(|o| o.0 == h)) {
                 lines.push(Line::Host(h));
             }
             while let Some(o) = others.next_if(|o| o.0 == h) {
@@ -474,33 +459,6 @@ fn id(h: &HostPanes, p: &PaneRow) -> Id {
         server: h.server,
         pane: p.pane_id,
     }
-}
-
-/// What a state is called, and why it is so where that is known.
-pub(crate) fn says(s: AgentState) -> (&'static str, &'static str) {
-    match s {
-        AgentState::Blocked(b) => (
-            "asks",
-            match b {
-                Block::Unspecified => "",
-                Block::Question => " a question",
-                Block::Permission => " permission",
-                Block::Auth => " to be logged in",
-            },
-        ),
-        AgentState::Error => ("error", ""),
-        AgentState::Done => ("done", ""),
-        AgentState::Working => ("working", ""),
-        AgentState::Idle => ("idle", ""),
-    }
-}
-
-/// For a person.
-pub(crate) fn waits(p: &PaneRow) -> bool {
-    matches!(
-        p.state,
-        Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
-    )
 }
 
 /// What the configuration calls a key.

@@ -374,3 +374,70 @@ fn prefix_a_goes_down_the_queue() {
     d.press(0, &["C-b", "a"]);
     d.wait(&["show-messages"], |m| m.contains("nothing waits for you"));
 }
+
+/// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.
+#[test]
+fn the_palette_finds_and_goes() {
+    let Some(d) = Desk::new("oppal") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
+    );
+    d.lab.wait("it asks", |v| {
+        v.to_string().contains("\"state\":\"blocked\"")
+    });
+    let popup = format!(
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} palette'",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here(&["bind-key", "v", "run-shell", "-C", &popup]);
+    d.press(0, &["C-b", "v"]);
+    d.sees(0, "esc close");
+    d.sees(0, "host-b 1");
+    d.press(0, &["#", "h", "o", "s", "t", "-", "b"]);
+    d.sees(0, "1 of ");
+    d.press(0, &["Enter"]);
+    d.sees(0, "THIS IS host-b");
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim() == "host-b"
+    });
+    let state = d.lab.h.path("state/daneel/palette");
+    // Written once the tab is there.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut used = String::new();
+    while used.is_empty() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        used = std::fs::read_to_string(&state).unwrap_or_default();
+    }
+    assert!(
+        used.starts_with("session:host-b/") && used.lines().count() == 1,
+        "{used:?}"
+    );
+    // A host: the panel, only its panes, in the same popup.
+    d.press(0, &["C-b", "v"]);
+    d.sees(0, "esc close");
+    d.press(0, &["@", "h", "o", "s", "t", "-", "a"]);
+    d.press(0, &["Enter"]);
+    d.sees(0, "@host-a");
+    // Esc: every machine; again: closed.
+    d.press(0, &["Escape"]);
+    d.sees(0, "filter by host");
+    d.press(0, &["Escape"]);
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        !t.contains("filter by host")
+    });
+    // Esc closes it and remembers nothing.
+    d.press(0, &["C-b", "v"]);
+    d.sees(0, "esc close");
+    d.press(0, &["Escape"]);
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        !t.contains("esc close")
+    });
+    let used = std::fs::read_to_string(&state).unwrap_or_default();
+    assert_eq!(used.lines().count(), 2, "{used:?}");
+    assert!(used.contains("host:host-a 1 "), "{used:?}");
+}
