@@ -17,7 +17,7 @@
                                              |
                                              |
                                              |
- ⏎ open   x mark seen   s state   ? help     |
+ ⏎ open   x seen   z snooze   ? keys         |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaa|
 dedfggggggggggggggggggggggggggggggggffffffffd|
@@ -38,7 +38,7 @@ ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
-fjfggggfffjfgggggggggfffjfgggggfffjfggggfffff|
+fjfggggfffjfggggfffjfggggggfffjfggggfffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

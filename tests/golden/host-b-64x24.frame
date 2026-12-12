@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
                                                                 |
- ⏎ open   x mark seen   s state   / filter   ←→ hosts   ? help  |
+ ⏎ open   x seen   z snooze   / filter   ! state   ? keys       |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfghhhhhhffffffffffffffffffffffffffffffffffffffdiiiiidjdkdldmd|
@@ -46,7 +46,7 @@ uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
 uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-fwfxxxxfffwfxxxxxxxxxfffwfxxxxxfffwfxxxxxxfffwwfxxxxxfffwfxxxxff|
+fwfxxxxfffwfxxxxfffwfxxxxxxfffwfxxxxxxfffwfxxxxxfffwfxxxxfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

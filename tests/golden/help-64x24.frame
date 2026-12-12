@@ -11,7 +11,7 @@
  Tab Right        the first pane of the next machine            |
  BackTab Left     the first pane of the machine before          |
  /                only show what contains a text                |
- s                only show what asks, failed, is done or works |
+ !                only show what asks, failed, is done or works |
  x                a pane that is done no longer waits           |
  z                an ask off the queue for 15 minutes, or back …|
  ?                show the keys                                 |

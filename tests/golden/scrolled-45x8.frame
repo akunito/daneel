@@ -5,7 +5,7 @@
  host-e ● ?3                        ✗1 ✓1 ·1 |
 ◆   1 notes                              now |
        host-e · /srv/example · vim · last ou…|
- ⏎ open   x mark seen   s state   ? help     |
+ ⏎ open   x seen   z snooze   ? keys         |
 
 abbbbbbacaccccccccccccccccccddddddddddddddddd|
 aacadddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaddda|
@@ -14,7 +14,7 @@ abbbbbbaeaddddddddddddddaaaaaaaaaaaaaaaaaaaaa|
 abbbbbbaeaddaaaaaaaaaaaaaaaaaaaaaaaaffaeeadda|
 ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhiiih|
 aaaaaaadddddddddddddddddddddddddddddddddddddd|
-jkjlllljjjkjllllllllljjjkjllllljjjkjlllljjjjj|
+jkjlllljjjkjlllljjjkjlllllljjjkjlllljjjjjjjjj|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c9d1dc bg=#171b23 bold
