@@ -467,10 +467,16 @@
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
               on = pkgs.writeText "on.conf" (lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines));
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
+              tabMenu = pkgs.writeText "tab-menu" bar.menu;
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
+              # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z │ < > t │ R X. Never j k g G q: tmux reads an
+              # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
+              keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
+              [ "$keys" = "Enter r x z < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+              for k in $keys; do case $k in j | k | g | G | q) echo "tab menu: $k is a key of tmux's menus" >&2; exit 1 ;; esac; done
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}

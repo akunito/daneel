@@ -76,7 +76,7 @@ Nuevo en este proyecto:
     <td width="50%"><img src="docs/img/menu.png" alt="Menú del clic derecho sobre una píldora remota con abrir, solo ver, mover a, bifurcar aquí, exportar y cerrar la vista"><br><sub><b>Clic derecho en una píldora</b> — el menú de la sesión; <kbd>prefijo</kbd> <kbd>u</kbd> lo abre desde el teclado</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/palette.png" alt="Paleta de órdenes buscando mo, y la lista de teclas de Daneel"><br><sub><b>Lista de teclas y paleta</b> — todas las teclas de Daneel en <kbd>prefijo</kbd> <kbd>y</kbd>, todas las acciones en <kbd>prefijo</kbd> <kbd>v</kbd></sub></td>
+    <td width="50%"><img src="docs/img/palette.png" alt="Paleta de órdenes buscando mo, y la lista de teclas de Daneel"><br><sub><b>Lista de teclas y paleta</b> — todas las teclas de Daneel en <kbd>?</kbd> en el panel, todas las acciones en <kbd>prefijo</kbd> <kbd>v</kbd></sub></td>
     <td width="50%"><img src="docs/img/export.png" alt="Diálogo de exportar con seis formatos, la redacción activada y una vista previa con una clave tapada"><br><sub><b>Exportar</b> — seis formatos, redacción activada por defecto, nunca sobrescribe</sub></td>
   </tr>
 </table>
@@ -155,8 +155,8 @@ El clic izquierdo y el arrastre sobre las píldoras siguen como los tiene tmux (
 | <kbd>prefijo</kbd> <kbd>b</kbd> | volver al sitio anterior |
 | <kbd>prefijo</kbd> <kbd>u</kbd> | acciones de esta pestaña (el menú del clic derecho) |
 | <kbd>prefijo</kbd> <kbd>v</kbd> | paleta de órdenes |
-| <kbd>prefijo</kbd> <kbd>y</kbd> | lista de todas las teclas de Daneel |
-| Clic derecho en una píldora | menú de la sesión: abrir, solo ver, mover a, bifurcar aquí, renombrar, marcar visto, exportar, cerrar la vista (<kbd>c</kbd>) |
+| <kbd>?</kbd> en el panel (<kbd>prefijo</kbd> <kbd>g</kbd> <kbd>?</kbd>) | todas las teclas de Daneel (<kbd>prefijo</kbd> <kbd>y</kbd> sigue siendo de tmux-yank) |
+| Clic derecho en una píldora | menú de la sesión: abrir, solo ver, mover a, bifurcar aquí, renombrar, marcar visto, exportar, cerrar la vista (<kbd>X</kbd>) |
 | Clic en los recuentos | abrir el panel |
 | <kbd>Alt</kbd>+clic en una ruta o un enlace | vista previa de la ruta o del enlace (plugin) |
 | En el panel: <kbd>Enter</kbd> / <kbd>v</kbd> | abrir / abrir solo para ver (solo lectura, `attach -r`) |
@@ -181,7 +181,7 @@ Cada equipo que aloja sesiones corre tmux y `daneel-agent`, una orden pequeña q
 
 <p align="center"><img src="docs/diagrams/join-session.svg" width="880" alt="Desde laptop, una sesión de desk se abre como pestaña con la ficha de desk; la ventana de desk conserva su ancho mientras laptop ve un recorte; cerrar la vista deja la sesión en desk"></p>
 
-Eliges una sesión de otro equipo y se abre como pestaña de tu tmux, con la ficha de ese equipo en la píldora. La pestaña es una vista de la sesión del otro equipo: puedes escribir en ella, la sesión sigue corriendo allí y la pantalla de ese equipo sigue mostrando la ventana que tenía. Las vistas se conectan con `ignore-size`, así que entran sin cambiar el tamaño de tus ventanas mientras el propio terminal del otro equipo esté conectado; si tu terminal es más pequeño ves un recorte. *Cerrar la vista* (<kbd>c</kbd> en el menú de la píldora) cierra solo la vista; la sesión se queda donde estaba.
+Eliges una sesión de otro equipo y se abre como pestaña de tu tmux, con la ficha de ese equipo en la píldora. La pestaña es una vista de la sesión del otro equipo: puedes escribir en ella, la sesión sigue corriendo allí y la pantalla de ese equipo sigue mostrando la ventana que tenía. Las vistas se conectan con `ignore-size`, así que entran sin cambiar el tamaño de tus ventanas mientras el propio terminal del otro equipo esté conectado; si tu terminal es más pequeño ves un recorte. *Cerrar la vista* (<kbd>X</kbd> en el menú de la píldora) cierra solo la vista; la sesión se queda donde estaba.
 
 ### Escribir en un equipo, ejecutar en otro
 

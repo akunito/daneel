@@ -76,7 +76,7 @@ New in this project:
     <td width="50%"><img src="docs/img/menu.png" alt="Right-click menu on a remote pill with open, view only, move to, fork here, export and close view"><br><sub><b>Right-click on a pill</b> — the session menu; <kbd>prefix</kbd> <kbd>u</kbd> opens it from the keyboard</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/palette.png" alt="Command palette searching for mo, and the which-key list of Daneel keys"><br><sub><b>Which-key and palette</b> — every Daneel key on <kbd>prefix</kbd> <kbd>y</kbd>, every action on <kbd>prefix</kbd> <kbd>v</kbd></sub></td>
+    <td width="50%"><img src="docs/img/palette.png" alt="Command palette searching for mo, and the which-key list of Daneel keys"><br><sub><b>Which-key and palette</b> — every Daneel key on <kbd>?</kbd> in the panel, every action on <kbd>prefix</kbd> <kbd>v</kbd></sub></td>
     <td width="50%"><img src="docs/img/export.png" alt="Export dialog with six formats, redaction on and a preview with a redacted key"><br><sub><b>Export</b> — six formats, redaction on by default, never overwrites</sub></td>
   </tr>
 </table>
@@ -155,8 +155,8 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | <kbd>prefix</kbd> <kbd>b</kbd> | back to the previous place |
 | <kbd>prefix</kbd> <kbd>u</kbd> | actions of this tab (the right-click menu) |
 | <kbd>prefix</kbd> <kbd>v</kbd> | command palette |
-| <kbd>prefix</kbd> <kbd>y</kbd> | which-key: every Daneel key |
-| Right-click a pill | session menu: open, view only, move to, fork here, rename, mark seen, export, close view (<kbd>c</kbd>) |
+| <kbd>?</kbd> in the panel (<kbd>prefix</kbd> <kbd>g</kbd> <kbd>?</kbd>) | every Daneel key (<kbd>prefix</kbd> <kbd>y</kbd> stays tmux-yank's) |
+| Right-click a pill | session menu: open, view only, move to, fork here, rename, mark seen, export, close view (<kbd>X</kbd>) |
 | Click the counts | open the panel |
 | <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin) |
 | In the panel: <kbd>Enter</kbd> / <kbd>v</kbd> | open / open view only (read-only, `attach -r`) |
@@ -181,7 +181,7 @@ Every machine that hosts sessions runs tmux and `daneel-agent`, a small command 
 
 <p align="center"><img src="docs/diagrams/join-session.svg" width="880" alt="From laptop, a session of desk opens as a tab with a desk chip; desk's window keeps its width while laptop sees a crop; closing the view leaves the session on desk"></p>
 
-Pick a session of another machine and it opens as a tab of your tmux, with that machine's chip on the pill. The tab is a view into the session on the other machine: you can type in it, the session keeps running there, and that machine's own screen keeps showing whichever window it had. Views attach with `ignore-size`, so they are clients that do not resize your windows while the other machine's own terminal is attached; if your terminal is smaller you see a crop. *Close view* (<kbd>c</kbd> in the pill menu) closes only the view; the session stays where it was.
+Pick a session of another machine and it opens as a tab of your tmux, with that machine's chip on the pill. The tab is a view into the session on the other machine: you can type in it, the session keeps running there, and that machine's own screen keeps showing whichever window it had. Views attach with `ignore-size`, so they are clients that do not resize your windows while the other machine's own terminal is attached; if your terminal is smaller you see a crop. *Close view* (<kbd>X</kbd> in the pill menu) closes only the view; the session stays where it was.
 
 ### Type on one machine, run on another
 

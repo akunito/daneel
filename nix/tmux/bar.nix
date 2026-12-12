@@ -251,10 +251,11 @@ let
     ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze 15 m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" } ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
-    ''"#{?pane_marked_set,,-}Swap marked" s { swap-window }''
-    ''"#{?pane_marked,Unmark,Mark}" m { select-pane -m } ""''
-    ''"New after" w { new-window -a } "New at end" W { new-window } ""''
-    ''"Respawn" R { respawn-window -k } "#{?#{@daneel_host},Close view,Kill}" X { kill-window }''
+    # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the
+    # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
+    # (menu.c, read on 3.7b).
+    ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" } ""''
+    ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
 in
 {
