@@ -87,12 +87,12 @@ pub(crate) struct Bar {
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
 pub const COUNTS_WIDTH: usize = INNER + 2;
-/// `!1 ✕1 ✓1 ⧗3` takes 11: there is room for two numbers of two digits.
+/// `!1 ✗1 ✓1 ⧗3` takes 11: there is room for two numbers of two digits.
 const INNER: usize = 13;
 
 const ASKS: (char, u32) = ('!', theme::ASKS);
 const REST: [(char, u32); 3] = [
-    ('✕', theme::ERROR),
+    ('✗', theme::ERROR),
     ('✓', theme::DONE),
     ('⧗', theme::WORKING),
 ];
@@ -392,16 +392,16 @@ mod tests {
             };
             let text = plain(&counts(c));
             assert_eq!(text.chars().count(), COUNTS_WIDTH, "{c:?}: {text:?}");
-            for mark in ['!', '✕', '✓', '⧗'] {
+            for mark in ['!', '✗', '✓', '⧗'] {
                 assert!(text.contains(mark), "{c:?}: {text:?}");
             }
         }
         for (c, want) in [
-            ((0, 0, 0, 0), "!0 ✕0 ✓0 ⧗0"),
-            ((1, 1, 1, 3), "!1 ✕1 ✓1 ⧗3"),
-            ((2, 0, 10, 12), "!2 ✕0 ✓10 ⧗12"),
-            ((2, 10, 10, 12), "!2 ✕10 ✓10 ⧗+"),
-            ((100, 0, 0, 1), "!+ ✕0 ✓0 ⧗1"),
+            ((0, 0, 0, 0), "!0 ✗0 ✓0 ⧗0"),
+            ((1, 1, 1, 3), "!1 ✗1 ✓1 ⧗3"),
+            ((2, 0, 10, 12), "!2 ✗0 ✓10 ⧗12"),
+            ((2, 10, 10, 12), "!2 ✗10 ✓10 ⧗+"),
+            ((100, 0, 0, 1), "!+ ✗0 ✓0 ⧗1"),
         ] {
             let c = Counts {
                 idle: 0,
@@ -457,7 +457,7 @@ mod tests {
             "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d ◐ · off, seen 12m ago   host-e ! auth   host-f … "
         );
         // Those of the hosts that answer, or did until just now.
-        assert!(plain(&b.counts).contains("!2 ✕0 ✓2 ⧗4"));
+        assert!(plain(&b.counts).contains("!2 ✗0 ✓2 ⧗4"));
         // Nothing for tmux to run or to fill in.
         for s in [&b.hosts, &b.counts] {
             assert!(!s.contains("#(") && !s.contains("#{") && !s.contains('%'));

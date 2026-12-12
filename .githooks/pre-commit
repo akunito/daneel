@@ -19,6 +19,7 @@ cargo clippy --offline --locked --workspace --all-targets --all-features --quiet
 scripts/check-crate-graph
 scripts/check-test-sleeps >/dev/null
 scripts/check-feature-map >/dev/null
+scripts/check-glyphs >/dev/null
 for f in agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*; do
 	sh -n "$f"
 done

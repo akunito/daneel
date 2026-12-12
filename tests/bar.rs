@@ -187,14 +187,14 @@ fn the_bar_of_the_pictures() {
     });
     let _s = l.service();
     wait("nothing waits", &|a, b| {
-        a.starts_with("\u{e0b6}!0 ✕0 ✓0 ⧗0\u{e0b4}  │ here")
+        a.starts_with("\u{e0b6}!0 ✗0 ✓0 ⧗0\u{e0b4}  │ here")
             && b.starts_with("hosts  host-a ●   host-b ●   host-c here ")
     });
     for (host, set, pill, chip) in [
-        ("host-c", "ask", "!1 ✕0 ✓0 ⧗0", "host-c here  ! 1 asks "),
-        ("host-a", "busy", "!1 ✕0 ✓0 ⧗1", "host-a ●  ⧗1 working "),
-        ("host-b", "error", "!1 ✕1 ✓0 ⧗1", "host-b ●  ✕1 error "),
-        ("host-b", "done", "!1 ✕0 ✓1 ⧗1", "host-b ●  ✓1 unseen "),
+        ("host-c", "ask", "!1 ✗0 ✓0 ⧗0", "host-c here  ! 1 asks "),
+        ("host-a", "busy", "!1 ✗0 ✓0 ⧗1", "host-a ●  ⧗1 working "),
+        ("host-b", "error", "!1 ✗1 ✓0 ⧗1", "host-b ●  ✗1 error "),
+        ("host-b", "done", "!1 ✗0 ✓1 ⧗1", "host-b ●  ✓1 unseen "),
     ] {
         l.set_state(host, set);
         wait(pill, &|a, b| {
@@ -309,7 +309,7 @@ fn a_click_on_each_count() {
             Duration::from_millis(5),
             || {
                 let (a, b) = lines();
-                if a.contains("!1 ✕0 ✓0 ⧗1") && a.chars().count() <= width {
+                if a.contains("!1 ✗0 ✓0 ⧗1") && a.chars().count() <= width {
                     Ok((a, b))
                 } else {
                     Err(a)
@@ -330,7 +330,7 @@ fn a_click_on_each_count() {
                     state = "daneel-asks";
                     vec![state]
                 }
-                '✕' => {
+                '✗' => {
                     state = "daneel-error";
                     vec![state]
                 }

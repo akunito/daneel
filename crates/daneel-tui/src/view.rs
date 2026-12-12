@@ -39,7 +39,7 @@ const CHIP: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
 /// The states that have a mark, by `rank`. A shape each, not only a colour; what asks for somebody is a filled plate.
 const MARKS: [(&str, Style); STATES] = [
     ("!", on(bold(ink(theme::GROUND)), theme::ASKS)),
-    ("✕", ink(theme::ERROR)),
+    ("✗", ink(theme::ERROR)),
     ("✓", ink(theme::DONE)),
     ("⧗", ink(theme::WORKING)),
 ];

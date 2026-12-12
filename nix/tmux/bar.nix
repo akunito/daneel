@@ -55,7 +55,7 @@ let
   tab = { paper, ink, mark, bold ? "", caps ? paper, name ? null, after ? "", marks ? true }:
     "#[fg=${caps}]#[bg=${status}]${left}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=#{?${is "off"},${mark dim},${ink}}]${bold}${if name != null then name else "#{?#{==:#{@dense},1},${named 11},${named 15}}"}"
     + lib.optionalString marks (byState [
-      { s = "ask"; r = " #{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!}"; } { s = "error"; r = " #[fg=${mark error}]✕"; }
+      { s = "ask"; r = " #{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!}"; } { s = "error"; r = " #[fg=${mark error}]✗"; }
       { s = "done"; r = " #[fg=${mark done}]✓"; } { s = "busy"; r = " #[fg=${mark working}]⧗"; } { s = "off"; r = " ◐"; }
     ])
     + "${after}#[nobold]#[fg=${caps}]#[bg=${status}]${right}";
@@ -197,7 +197,7 @@ let
         l="#[fg=${dim}]since $since"
         [ $d -eq 0 ] || l="$l · #[fg=${done}]✓$d done#[fg=${dim}]"
         [ $a -eq 0 ] || l="$l · #[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${awayPaper}]#[fg=${text}] $a asks#[fg=${dim}]"
-        [ $e -eq 0 ] || l="$l · #[fg=${error}]✕$e error#[fg=${dim}]"
+        [ $e -eq 0 ] || l="$l · #[fg=${error}]✗$e error#[fg=${dim}]"
         g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
         $T set -q -t "$s" @away_gen "$g" \; set -q -t "$s" @away "$l"
         ${rows}
@@ -208,7 +208,7 @@ let
   # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
   arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
     "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=#eef2f7]${lib.optionalString (side == "l") "‹"}"
-    + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✕,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
+    + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✗,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
     + "#[fg=#eef2f7]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
   arrowPaper = "#20262f";
   scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';

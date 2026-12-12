@@ -495,6 +495,16 @@
               done
             '';
 
+          # A retired mark stays gone, in the docs too (the whole flake source: the filtered one leaves them out). It can fail: ✕ in a doc.
+          glyphs = mkCheck "glyphs" [ ] ''
+            (cd ${self} && scripts/check-glyphs)
+            cp -r ${self} $TMPDIR/m && chmod -R u+w $TMPDIR/m
+            printf '\342\234\225 error\n' >>$TMPDIR/m/docs/features.md
+            if (cd $TMPDIR/m && scripts/check-glyphs) 2>$TMPDIR/err; then echo "check-glyphs passed with U+2715 in a doc" >&2; exit 1; fi
+            grep -q 'U+2715' $TMPDIR/err
+            echo "rejected as expected: U+2715 in docs/features.md"
+          '';
+
           publishable = mkCheck "publishable" [ ] ''
             # The whole flake source: the docs and this file are published too, and the filtered source leaves them out.
             scripts/scan-private-terms --tree ${self}
