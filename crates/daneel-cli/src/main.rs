@@ -31,6 +31,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           STATE: only those that are asks, error, done or working;
                           --host NAME: only that host's
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
+  export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
+                          --format txt|ansi, --out FILE (- for stdout), --no-redact
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   doctor                  check the configuration and every host
@@ -68,8 +70,11 @@ impl Output {
 struct Args {
     json: bool,
     config: Option<PathBuf>,
-    /// `--format fzf`.
-    picker: bool,
+    /// `--format`: fzf for ls, txt or ansi for export.
+    format: Option<String>,
+    /// `export --out FILE`, `-` for stdout.
+    out: Option<String>,
+    no_redact: bool,
     dry_run: bool,
     detect: bool,
     /// `panel --host NAME`.
@@ -125,7 +130,9 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
     let mut a = Args {
         json: false,
         config: None,
-        picker: false,
+        format: None,
+        out: None,
+        no_redact: false,
         dry_run: false,
         detect: false,
         host: None,
@@ -155,9 +162,24 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
                 return Err(usage("--host is given twice"));
             }
         } else if arg == "--format" {
-            match it.next() {
-                Some(f) if f == "fzf" => a.picker = true,
-                _ => return Err(usage("--format takes: fzf")),
+            let f = it.next().ok_or_else(|| usage("--format needs a name"))?;
+            if a.format.replace(word(f)?).is_some() {
+                return Err(usage("--format is given twice"));
+            }
+        } else if arg == "--out" {
+            let f = word(it.next().ok_or_else(|| usage("--out needs a file, or -"))?)?;
+            // `--out --json` would take the option for a file name.
+            if f.starts_with('-') && f != "-" {
+                return Err(usage(
+                    "--out takes a file, or -; a file that starts with - goes as ./-name",
+                ));
+            }
+            if a.out.replace(f).is_some() {
+                return Err(usage("--out is given twice"));
+            }
+        } else if arg == "--no-redact" {
+            if std::mem::replace(&mut a.no_redact, true) {
+                return Err(usage("--no-redact is given twice"));
             }
         } else {
             let w = word(arg)?;
@@ -180,8 +202,24 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.host.is_some() && words.first() != Some(&"panel") {
         return Err(usage("--host goes with panel"));
     }
-    if a.picker && (a.json || words != ["ls"]) {
-        return Err(usage("--format goes with ls, without --json"));
+    let exporting = words.first() == Some(&"export");
+    match a.format.as_deref() {
+        None => {}
+        Some("fzf") if !a.json && words == ["ls"] => {}
+        Some("fzf") => return Err(usage("--format fzf goes with ls, without --json")),
+        #[cfg(feature = "client")]
+        Some(f) if exporting && daneel_client::export::Format::parse(f).is_some() => {}
+        #[cfg(feature = "client")]
+        Some(_) if exporting => {
+            return Err(usage(format!(
+                "--format takes: {}",
+                daneel_client::export::Format::NAMES
+            )));
+        }
+        Some(_) => return Err(usage("--format takes: fzf (ls)")),
+    }
+    if (a.out.is_some() || a.no_redact) && !exporting {
+        return Err(usage("--out and --no-redact go with export"));
     }
     if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
         return Err(usage(
@@ -326,16 +364,12 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
+        ["export", name, server, pane] => export(a, name, server, pane),
+        #[cfg(feature = "client")]
         ["open", name, server, pane] => {
             let c = load(a)?;
             let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
-            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-            if !server
-                .split_once('-')
-                .is_some_and(|(p, s)| digits(p) && digits(s))
-            {
-                return Err(usage("SERVER is PID-START"));
-            }
+            server_id(server)?;
             daneel_client::own::join(&c, host(&c, name)?, server, pane.into())
                 .map_err(|e| Error::new(Code::Unknown, e))?;
             Ok(Output::ok(String::new(), Value::Null))
@@ -353,7 +387,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette",
+            | "back" | "palette" | "export",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -361,6 +395,100 @@ fn run(a: &Args) -> Result<Output, Error> {
             format!("unknown command {w:?}; try `daneel help`"),
         )),
     }
+}
+
+/// SERVER as `ls` gives it: PID-START.
+fn server_id(server: &str) -> Result<(), Error> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    match server.split_once('-') {
+        Some((p, s)) if digits(p) && digits(s) => Ok(()),
+        _ => Err(usage("SERVER is PID-START")),
+    }
+}
+
+#[cfg(feature = "client")]
+fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error> {
+    use daneel_client::export::{self, Format};
+    let c = load(a)?;
+    let pane: u32 = pane.parse().map_err(|_| usage("PANE is a number"))?;
+    server_id(server)?;
+    let found = c.enabled_hosts().find(|h| h.name == name);
+    let found = found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+    if !found.local {
+        return Err(usage(format!(
+            "{name} is another machine: for now only this machine's panes can be exported"
+        )));
+    }
+    let format = a
+        .format
+        .as_deref()
+        .and_then(Format::parse)
+        .unwrap_or(Format::Txt);
+    let e = export::local(&c, server, pane, format, !a.no_redact)?;
+    let kinds = Value::Object(
+        e.redactions
+            .0
+            .iter()
+            .map(|(k, n)| ((*k).to_owned(), Value::Int(*n as i64)))
+            .collect(),
+    );
+    let said = match e.redactions.total() {
+        0 => String::new(),
+        n => format!(
+            ", {n} redacted: {}",
+            e.redactions
+                .0
+                .iter()
+                .map(|k| k.0)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let cut = if e.cut {
+        ", the oldest lines left out"
+    } else {
+        ""
+    };
+    let mut data: Vec<(String, Value)> = vec![
+        ("lines".into(), Value::Int(e.lines as i64)),
+        ("bytes".into(), Value::Int(e.bytes.len() as i64)),
+        ("redactions".into(), kinds),
+        ("cut".into(), Value::Bool(e.cut)),
+    ];
+    if a.out.as_deref() == Some("-") {
+        // With --json the envelope is all there is on stdout: the history goes inside it.
+        // One copy of the text, in whichever of the two is printed.
+        let text = String::from_utf8_lossy(&e.bytes).into_owned();
+        if a.json {
+            data.push(("text".into(), Value::from(text)));
+            return Ok(Output::ok(String::new(), Value::Object(data)));
+        }
+        let _ = std::io::stderr()
+            .write_all(format!("daneel: {} lines{said}{cut}\n", e.lines).as_bytes());
+        return Ok(Output::ok(text, Value::Null));
+    }
+    let path = match &a.out {
+        Some(f) => {
+            let f = PathBuf::from(f);
+            export::write_at(&f, &e.bytes)?;
+            f
+        }
+        None => {
+            let file = export::file_name(
+                name,
+                &e.window_name,
+                &e.window_index,
+                &export::stamp(),
+                format.ext(),
+            );
+            export::write_new(&export::folder()?, &file, &e.bytes)?
+        }
+    };
+    data.insert(0, ("path".into(), Value::from(path.display().to_string())));
+    Ok(Output::ok(
+        format!("{} ({} lines{said}{cut})\n", path.display(), e.lines),
+        Value::Object(data),
+    ))
 }
 
 #[cfg(feature = "client")]
@@ -501,7 +629,7 @@ fn list(a: &Args) -> Result<Output, Error> {
         Some(r) => r,
         None => daneel_client::list(&config, runtime.as_deref())?,
     };
-    let picker = a.picker.then(|| daneel_client::picker(&report.json));
+    let picker = (a.format.as_deref() == Some("fzf")).then(|| daneel_client::picker(&report.json));
     let mut out = Output::from(report);
     if let Some(p) = picker {
         out.text = p;

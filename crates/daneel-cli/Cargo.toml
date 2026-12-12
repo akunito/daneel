@@ -65,6 +65,11 @@ name = "service"
 path = "../../tests/service.rs"
 required-features = ["client"]
 
+[[test]]
+name = "export"
+path = "../../tests/export.rs"
+required-features = ["client"]
+
 # thin = --no-default-features --features client; full = --features host.
 # Host-only crates may only be reached through `host`; scripts/check-crate-graph enforces it on the resolved build.
 [features]

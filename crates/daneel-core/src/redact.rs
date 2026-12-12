@@ -1,0 +1,1753 @@
+//! Best effort: secrets that a pane's history shows, taken out before it is written anywhere (board Export, "Redact secrets"), and what a terminal
+//! would act on. Bytes, not text: the history of another machine is not trusted to be UTF-8, and nothing here can panic on it. Every pattern is ASCII,
+//! so every cut falls between two characters. Every scan of a line is linear: one line can be a whole history (`capture-pane -J` joins wrapped rows),
+//! and the step audit measured 49 s for 1 MiB of `A_TOKEN=` before the scans were memoised.
+//! What it cannot see: a secret that a program broke over two lines itself (agent TUIs wrap their own text; `-J` joins only tmux's wraps).
+
+/// What was taken out, by kind, in the order first seen.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Redactions(pub Vec<(&'static str, usize)>);
+
+impl Redactions {
+    fn add(&mut self, kind: &'static str) {
+        match self.0.iter_mut().find(|k| k.0 == kind) {
+            Some(k) => k.1 += 1,
+            None => self.0.push((kind, 1)),
+        }
+    }
+
+    pub fn total(&self) -> usize {
+        self.0.iter().map(|k| k.1).sum()
+    }
+}
+
+/// What of the terminal's own sequences stays: none (.txt) or the colours (.ansi). Anything else another machine printed (titles, clipboard, cursor
+/// moves, keyboard modes, hyperlinks with whatever their URL carries) never reaches a file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Keep {
+    Text,
+    Colours,
+}
+
+/// Line by line, remembering a private key block across lines. The buffers are kept between lines. Offsets are u32: a line is at most 4 GiB (export
+/// reads 64 MiB at most); a longer one is taken out whole.
+pub struct Redactor {
+    keep: Keep,
+    redact: bool,
+    /// Lines inside an open key block, if one is open, and whether it was counted (not when it was only assumed, at a cut).
+    in_key: Option<(u32, bool)>,
+    /// What came before BEGIN on its line (`-` in a diff, `keys/id_rsa:` from grep, a gutter): each line of the block has it too.
+    key_prefix: Vec<u8>,
+    plain: Vec<u8>,
+    at: Vec<u32>,
+    spans: Vec<(u32, u32, &'static str)>,
+    pub found: Redactions,
+}
+
+const MARK_OPEN: &[u8] = "«redacted:".as_bytes();
+const MARK_CLOSE: &[u8] = "»".as_bytes();
+
+/// A key block longer than this was not one (a PGP RSA-4096 private key is about 110 lines).
+const KEY_LINES: u32 = 1000;
+/// Names longer than this are not looked at.
+const NAME_MAX: usize = 128;
+
+/// Prefixes of known credentials, the kind, and the shortest such token.
+const SHAPES: [(&[u8], &str, usize); 17] = [
+    (b"sk-ant-", "anthropic", 20),
+    (b"sk-", "openai", 20),
+    (b"github_pat_", "github", 30),
+    (b"ghp_", "github", 30),
+    (b"gho_", "github", 30),
+    (b"ghs_", "github", 30),
+    (b"ghu_", "github", 30),
+    (b"ghr_", "github", 30),
+    (b"xoxb-", "slack", 15),
+    (b"xoxp-", "slack", 15),
+    (b"xoxa-", "slack", 15),
+    (b"xoxs-", "slack", 15),
+    (b"xapp-", "slack", 15),
+    (b"glpat-", "gitlab", 20),
+    (b"AIza", "google", 39),
+    (b"AKIA", "aws", 20),
+    (b"ASIA", "aws", 20),
+];
+
+/// The word before `key` in a name that is a key for something else, not a secret.
+const NOT_SECRET_KEY: [&[u8]; 12] = [
+    b"hash",
+    b"public",
+    b"primary",
+    b"foreign",
+    b"sort",
+    b"partition",
+    b"cache",
+    b"hot",
+    b"short",
+    b"menu",
+    b"map",
+    b"host",
+];
+
+fn token_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
+}
+
+fn name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+}
+
+/// Something of the terminal's, not text: a C0 control (but tab), DEL, a C1 control, or a 0xC2 that starts no character: dropped alone, it would
+/// otherwise join a 0x9B after what is dropped between them into a C1 CSI (step audit).
+fn special(b: &[u8], i: usize) -> bool {
+    let c = b[i];
+    (c < 0x20 && c != b'\t')
+        || c == 0x7f
+        || (c == 0xc2 && !b.get(i + 1).is_some_and(|c| (0xa0..=0xbf).contains(c)))
+}
+
+/// The end of the sequence at `i` (`special(b, i)`), and whether it is a colour (SGR with only digits, `;` and `:`; `ESC [ > 4 ; 2 m` sets a
+/// keyboard mode). One that does not end is cut at the first byte that cannot be in it, which is then text again.
+fn escape(b: &[u8], i: usize) -> (usize, bool) {
+    let (kind, start) = match b[i] {
+        0x1b => match b.get(i + 1) {
+            Some(&k) => (k, i + 2),
+            None => return (b.len(), false),
+        },
+        // The C1 forms of the same sequences.
+        0xc2 => match b.get(i + 1) {
+            Some(0x9b) => (b'[', i + 2),
+            Some(0x9d) => (b']', i + 2),
+            Some(0x90) => (b'P', i + 2),
+            Some(0x9f) => (b'_', i + 2),
+            Some(0x9e) => (b'^', i + 2),
+            Some(0x98) => (b'X', i + 2),
+            Some(0x80..=0x9f) => return (i + 2, false),
+            _ => return (i + 1, false),
+        },
+        _ => return (i + 1, false),
+    };
+    match kind {
+        b'[' => {
+            let mut j = start;
+            while j < b.len() && (0x20..=0x3f).contains(&b[j]) {
+                j += 1;
+            }
+            match b.get(j) {
+                Some(&f) if (0x40..=0x7e).contains(&f) => {
+                    let colour = f == b'm'
+                        && b[i] == 0x1b
+                        && b[start..j]
+                            .iter()
+                            .all(|c| c.is_ascii_digit() || *c == b';' || *c == b':');
+                    (j + 1, colour)
+                }
+                _ => (j, false),
+            }
+        }
+        // OSC, DCS, APC, PM, SOS: to BEL or ST (ESC \ or its C1 form), whatever is inside.
+        b']' | b'P' | b'_' | b'^' | b'X' => {
+            let mut j = start;
+            while j < b.len() {
+                if b[j] == 0x07 {
+                    return (j + 1, false);
+                }
+                if (b[j] == 0x1b && b.get(j + 1) == Some(&b'\\'))
+                    || (b[j] == 0xc2 && b.get(j + 1) == Some(&0x9c))
+                {
+                    return (j + 2, false);
+                }
+                j += 1;
+            }
+            (j, false)
+        }
+        // nF: intermediates, then one final byte (`ESC ( B` chooses a character set).
+        0x20..=0x2f => {
+            let mut j = start;
+            while j < b.len() && (0x20..=0x2f).contains(&b[j]) {
+                j += 1;
+            }
+            match b.get(j) {
+                Some(&f) if (0x30..=0x7e).contains(&f) => (j + 1, false),
+                _ => (j, false),
+            }
+        }
+        0x30..=0x7e => (start, false),
+        // ESC before a byte that is not part of any sequence: ESC alone goes.
+        _ => (i + 1, false),
+    }
+}
+
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    let mut i = from;
+    while i + needle.len() <= hay.len() {
+        i += hay[i..=hay.len() - needle.len()]
+            .iter()
+            .position(|&c| c == first)?;
+        if hay[i + 1..i + needle.len()] == *rest {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The kind of secret a name says its value is, or none. Words split at `_`, `-`, `.` and where lower case turns upper (`apiKey`).
+fn secret_name(name: &[u8]) -> Option<&'static str> {
+    if name.is_empty() || name.len() > NAME_MAX {
+        return None;
+    }
+    let mut words: [&[u8]; 8] = [b""; 8];
+    let mut n = 0;
+    let mut start = 0;
+    for i in 0..=name.len() {
+        let cut = i == name.len()
+            || matches!(name[i], b'_' | b'-' | b'.')
+            || (i > start && name[i].is_ascii_uppercase() && name[i - 1].is_ascii_lowercase());
+        if cut {
+            if i > start {
+                if n == words.len() {
+                    // Keep the last ones: the end of a name says most.
+                    words.copy_within(1.., 0);
+                    n -= 1;
+                }
+                words[n] = &name[start..i];
+                n += 1;
+            }
+            start = if i < name.len() && matches!(name[i], b'_' | b'-' | b'.') {
+                i + 1
+            } else {
+                i
+            };
+        }
+    }
+    let words = &words[..n];
+    let is = |w: &[u8], s: &str| w.eq_ignore_ascii_case(s.as_bytes());
+    let &last = words.last()?;
+    // Where a secret is, not the secret: `PASSWORD_FILE`, `--password-file`, `TOKEN_PATH`.
+    if [
+        "file", "path", "dir", "env", "cmd", "command", "prompt", "stdin", "length", "len", "name",
+        "id", "ref", "label", "at", "time", "policy", "hash", "count", "type",
+    ]
+    .iter()
+    .any(|w| is(last, w))
+    {
+        return None;
+    }
+    // At the end of a word too: `PGPASSWORD`, `DBPASSWORD`, `MYSECRET`; not `passwordless`, `secretary`.
+    let inside = |s: &str| {
+        words.iter().any(|w| {
+            w.len() >= s.len() && w[w.len() - s.len()..].eq_ignore_ascii_case(s.as_bytes())
+        })
+    };
+    if inside("password") || inside("passwd") || inside("passphrase") {
+        return Some("password");
+    }
+    if inside("secret") {
+        return Some("secret");
+    }
+    if words
+        .iter()
+        .any(|w| w.len() >= 6 && w[w.len() - 6..].eq_ignore_ascii_case(b"apikey"))
+        || words
+            .windows(2)
+            .any(|p| is(p[0], "api") && (is(p[1], "key") || is(p[1], "keys")))
+    {
+        return Some("api_key");
+    }
+    // `APITOKEN`, `ACCESSTOKEN`; `TOKENIZER` and a bare `token` are not.
+    if last.len() > 5 && last[last.len() - 5..].eq_ignore_ascii_case(b"token") {
+        return Some("token");
+    }
+    let [.., before, last] = words else {
+        // One word: `PWD`, `token`, `key` are said far too often for something else.
+        return None;
+    };
+    // `max_tokens`, `input_tokens` are counts.
+    if is(last, "token") {
+        return Some("token");
+    }
+    if (is(last, "key") || is(last, "keys"))
+        && !NOT_SECRET_KEY
+            .iter()
+            .any(|w| before.eq_ignore_ascii_case(w))
+    {
+        return Some("key");
+    }
+    if is(last, "pass") || is(last, "pwd") {
+        return Some("password");
+    }
+    None
+}
+
+/// A value that is only a word for nothing (`true`, `none`), or a reference to another (`$TOKEN`, `${X}`).
+fn not_a_value(v: &[u8]) -> bool {
+    v.is_empty()
+        || v[0] == b'$'
+        || [
+            &b"true"[..],
+            b"false",
+            b"null",
+            b"none",
+            b"nil",
+            b"yes",
+            b"no",
+        ]
+        .iter()
+        .any(|w| v.eq_ignore_ascii_case(w))
+}
+
+fn skip_blanks(p: &[u8], mut i: usize) -> usize {
+    while i < p.len() && (p[i] == b' ' || p[i] == b'\t') {
+        i += 1;
+    }
+    i
+}
+
+/// A bare value's run (to a blank, a quote or what ends a shell word), and where in it the last byte of each kind is: every check of a value that
+/// starts anywhere in the run is then a comparison, not a scan (the step audit measured 44.6 s for 1 MiB of `://secret` before).
+#[derive(Clone, Copy)]
+struct Run {
+    from: usize,
+    end: usize,
+    /// Without what closes it in code: `,` `)` `]` `}` at its end.
+    trim: usize,
+    digit: Option<usize>,
+    alpha: Option<usize>,
+    /// `( ) < > { } [ ] . ,` before `trim`.
+    code: Option<usize>,
+    not_digit: Option<usize>,
+}
+
+impl Run {
+    /// The value from `s` (in the run), to `trim`: its length, and whether it has a digit, a letter, code, only digits.
+    fn facts(&self, p: &[u8], s: usize) -> (usize, bool, bool, bool, bool) {
+        let at = |x: Option<usize>| x.is_some_and(|x| x >= s);
+        let code = at(self.code) || matches!(p.get(s), Some(b'&' | b'*'));
+        (
+            self.trim.saturating_sub(s),
+            at(self.digit),
+            at(self.alpha),
+            code,
+            !at(self.not_digit),
+        )
+    }
+}
+
+/// The ends of values, remembered within a line: every place that asks again for a value in the same run gets it at once, so no line is scanned
+/// more than a few times over however it repeats a pattern.
+struct Ends {
+    run: Run,
+    /// From here on there is no closing `"` (0) or `'` (1).
+    open: [usize; 2],
+}
+
+impl Ends {
+    fn new() -> Self {
+        Ends {
+            run: Run {
+                from: usize::MAX,
+                end: 0,
+                trim: 0,
+                digit: None,
+                alpha: None,
+                code: None,
+                not_digit: None,
+            },
+            open: [usize::MAX; 2],
+        }
+    }
+
+    /// The run that `j` is in.
+    fn run(&mut self, p: &[u8], j: usize) -> Run {
+        if self.run.from <= j && j <= self.run.end {
+            return self.run;
+        }
+        let mut e = j;
+        while e < p.len()
+            && !matches!(
+                p[e],
+                b' ' | b'\t' | b'"' | b'\'' | b';' | b'&' | b'|' | b'`'
+            )
+        {
+            e += 1;
+        }
+        let mut trim = e;
+        while trim > j && matches!(p[trim - 1], b',' | b')' | b']' | b'}') {
+            trim -= 1;
+        }
+        let mut r = Run {
+            from: j,
+            end: e,
+            trim,
+            digit: None,
+            alpha: None,
+            code: None,
+            not_digit: None,
+        };
+        for (k, c) in p[j..trim].iter().enumerate().map(|(k, c)| (j + k, *c)) {
+            if c.is_ascii_digit() {
+                r.digit = Some(k);
+            } else {
+                r.not_digit = Some(k);
+                if c.is_ascii_alphabetic() {
+                    r.alpha = Some(k);
+                } else if matches!(
+                    c,
+                    b'(' | b')' | b'<' | b'>' | b'{' | b'}' | b'[' | b']' | b'.' | b','
+                ) {
+                    r.code = Some(k);
+                }
+            }
+        }
+        self.run = r;
+        r
+    }
+
+    /// The end of a bare value: at a blank, a quote or what ends a shell word.
+    fn bare(&mut self, p: &[u8], j: usize) -> usize {
+        self.run(p, j).end
+    }
+
+    /// The end of a quoted string whose opening quote is at `q`: the closing quote (a backslash escapes in double quotes), or the line's end. Where a
+    /// scan found none, none is found from any later start either: it passes every later start at the same parity of backslashes.
+    fn quoted(&mut self, p: &[u8], q: usize) -> usize {
+        let quote = p[q];
+        let k = usize::from(quote == b'\'');
+        if q + 1 >= self.open[k] {
+            return p.len();
+        }
+        let mut j = q + 1;
+        while j < p.len() {
+            if p[j] == b'\\' && quote == b'"' {
+                j += 2;
+                continue;
+            }
+            if p[j] == quote {
+                return j;
+            }
+            j += 1;
+        }
+        self.open[k] = q + 1;
+        p.len()
+    }
+
+    /// A value at `s`: quoted (without its quotes) or bare.
+    fn value(&mut self, p: &[u8], s: usize) -> (usize, usize, bool) {
+        if s < p.len() && (p[s] == b'"' || p[s] == b'\'') {
+            (s + 1, self.quoted(p, s).max(s + 1), true)
+        } else {
+            (s, self.bare(p, s), false)
+        }
+    }
+}
+
+/// An identifier that names a secret rather than being one: its last word is the secret's (`password`, `hashed_password`, `newPw`, `api_key`), as
+/// in `password=password)` and `self.password = hashed_password`. Only short ones are looked at; `secretpass` and `supersecretkey` are values.
+fn names_a_secret(v: &[u8]) -> bool {
+    if v.len() > 64
+        || !v
+            .first()
+            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        || !v.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    {
+        return false;
+    }
+    // The last word: after the last `_`, or where lower case last turns upper.
+    let mut start = 0;
+    for i in 1..v.len() {
+        if v[i - 1] == b'_' || (v[i].is_ascii_uppercase() && v[i - 1].is_ascii_lowercase()) {
+            start = i;
+        }
+    }
+    let last = &v[start..];
+    [
+        "password", "passwd", "pass", "pw", "pwd", "secret", "token", "key", "apikey",
+    ]
+    .iter()
+    .any(|w| last.eq_ignore_ascii_case(w.as_bytes()))
+}
+
+/// Type names, which follow a field's name in code (`password: String,`), not values.
+fn type_word(v: &[u8]) -> bool {
+    [
+        "string",
+        "str",
+        "&str",
+        "bool",
+        "boolean",
+        "int",
+        "integer",
+        "number",
+        "text",
+        "any",
+        "required",
+        "optional",
+        "object",
+        "bytes",
+        "undefined",
+    ]
+    .iter()
+    .any(|w| v.eq_ignore_ascii_case(w.as_bytes()))
+}
+
+/// Digits and colons only: a user and group, a port mapping (`-u 1000:1000`, `-p3306:3306`).
+fn numbers(v: &[u8]) -> bool {
+    !v.is_empty() && v.iter().all(|c| c.is_ascii_digit() || *c == b':')
+}
+
+/// The bytes that can start something that `spans` looks for.
+const TRIGGER: [bool; 256] = {
+    let mut t = [false; 256];
+    let bytes = b"sgxABabe-:=";
+    let mut i = 0;
+    while i < bytes.len() {
+        t[bytes[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
+fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
+    let mut push = |s: usize, e: usize, k| {
+        if e > s {
+            out.push((s as u32, e as u32, k));
+        }
+    };
+    let mut ends = Ends::new();
+    let n = p.len();
+    // `-pSECRET` is a password only after mysql's name.
+    let mut mysql: Option<bool> = None;
+    let mut jwt_end = 0;
+    for i in 0..n {
+        let c = p[i];
+        // Most bytes start nothing: one look in a table for them (measured, release build: 2.7 MB of coloured history, 20k lines, 23 → 17 ms; tmux takes 66 ms to capture it).
+        if !TRIGGER[c as usize] {
+            continue;
+        }
+        let word_start = i == 0 || !token_byte(p[i - 1]);
+        // Known shapes, at the start of a word.
+        if word_start && matches!(c, b's' | b'g' | b'x' | b'A') {
+            for (prefix, kind, min) in SHAPES {
+                if p[i..].starts_with(prefix) {
+                    let mut e = i + prefix.len();
+                    while e < n && token_byte(p[e]) {
+                        e += 1;
+                    }
+                    let ok = if kind == "aws" {
+                        e - i == min
+                            && p[i + 4..e]
+                                .iter()
+                                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                    } else {
+                        e - i >= min
+                    };
+                    if ok {
+                        push(i, e, kind);
+                    }
+                    break;
+                }
+            }
+        }
+        // A JSON Web Token: `eyJ` (base64 of `{"`), three parts.
+        if word_start && c == b'e' && i >= jwt_end && p[i..].starts_with(b"eyJ") {
+            let mut e = i + 3;
+            let mut dots = 0;
+            while e < n && (token_byte(p[e]) || p[e] == b'.') {
+                dots += usize::from(p[e] == b'.');
+                e += 1;
+            }
+            // A later `eyJ` inside this run ends where it does, with fewer parts.
+            jwt_end = e;
+            if dots >= 2 && e - i >= 20 {
+                push(i, e, "jwt");
+            }
+        }
+        // `Bearer X` (an Authorization header or not); `Authorization: <scheme> X`.
+        if word_start
+            && (c == b'B' || c == b'b')
+            && n - i > 7
+            && p[i..i + 6].eq_ignore_ascii_case(b"bearer")
+            && matches!(p[i + 6], b' ' | b'\t')
+        {
+            let s = skip_blanks(p, i + 7);
+            let e = ends.bare(p, s);
+            if e - s >= 8 {
+                push(s, e, "bearer");
+            }
+        }
+        if word_start
+            && (c == b'A' || c == b'a')
+            && n - i > 14
+            && p[i..i + 14].eq_ignore_ascii_case(b"authorization:")
+        {
+            let s = skip_blanks(p, i + 14);
+            let w = ends.bare(p, s);
+            let scheme = &p[s..w];
+            if !scheme.eq_ignore_ascii_case(b"bearer") {
+                let (s, kind) = if scheme.eq_ignore_ascii_case(b"basic") {
+                    (skip_blanks(p, w), "basic")
+                } else if w < n && p[w] == b' ' && scheme.len() < 16 {
+                    (skip_blanks(p, w), "authorization")
+                } else {
+                    (s, "authorization")
+                };
+                let e = ends.bare(p, s);
+                if e - s >= 8 {
+                    push(s, e, kind);
+                }
+            }
+        }
+        if c == b'-' && (i == 0 || p[i - 1] == b' ') {
+            // `curl -u user:secret`, `-uuser:secret`, `--user user:secret`, `--user=user:secret`.
+            let user = if p[i..].starts_with(b"-u ") {
+                Some(skip_blanks(p, i + 3))
+            } else if p[i..].starts_with(b"-u")
+                && p.get(i + 2).is_some_and(|c| *c != b'-' && *c != b' ')
+            {
+                Some(i + 2)
+            } else if p[i..].starts_with(b"--user ") || p[i..].starts_with(b"--user=") {
+                Some(skip_blanks(p, i + 7))
+            } else {
+                None
+            };
+            if let Some(s) = user {
+                let (s, e, _) = ends.value(p, s);
+                if let Some(colon) = p[s..e].iter().position(|&c| c == b':')
+                    && !not_a_value(&p[s + colon + 1..e])
+                    && !numbers(&p[s..e])
+                {
+                    push(s + colon + 1, e, "password");
+                }
+            }
+            // `--password secret`, `--api-token secret` (the `=` form is an assignment, below).
+            if p[i..].starts_with(b"--") {
+                let mut e = i + 2;
+                while e < n && e - i < NAME_MAX && name_byte(p[e]) {
+                    e += 1;
+                }
+                if e < n
+                    && p[e] == b' '
+                    && let Some(kind) = secret_name(&p[i + 2..e])
+                {
+                    let (s, e, quoted) = ends.value(p, skip_blanks(p, e));
+                    let v = &p[s..e];
+                    if !not_a_value(v) && (quoted || v.first() != Some(&b'-')) {
+                        push(s, e, kind);
+                    }
+                }
+            }
+            // `mysql -psecret`
+            if p[i..].starts_with(b"-p")
+                && p.get(i + 2)
+                    .is_some_and(|c| !matches!(c, b' ' | b'\t' | b'-'))
+                && *mysql.get_or_insert_with(|| {
+                    find(p, b"mysql", 0).is_some() || find(p, b"mariadb", 0).is_some()
+                })
+            {
+                let (s, e, _) = ends.value(p, i + 2);
+                // `-p3306:3306` maps a port; `-p12345678` is a password.
+                if !(numbers(&p[s..e]) && p[s..e].contains(&b':')) {
+                    push(s, e, "password");
+                }
+            }
+        }
+        // `scheme://user:secret@host`; the run to the host's end is short: it stops at the next `/`, and `://` has one.
+        if c == b':' && p[i..].starts_with(b"://") {
+            let s = i + 3;
+            let mut e = s;
+            while e < n && !matches!(p[e], b'/' | b' ' | b'\t' | b'"' | b'\'' | b'<' | b'>') {
+                e += 1;
+            }
+            if let Some(at) = p[s..e].iter().rposition(|&c| c == b'@') {
+                let user = &p[s..s + at];
+                if let Some(colon) = user.iter().position(|&c| c == b':')
+                    && colon + 1 < at
+                {
+                    push(s + colon + 1, s + at, "url_password");
+                }
+            }
+        }
+        // Assignments: `NAME=value` (a shell's), `NAME = value`, `name: value`, `"name": "value"`.
+        if c == b'=' || c == b':' {
+            if c == b'='
+                && (p.get(i + 1) == Some(&b'=')
+                    || i > 0 && matches!(p[i - 1], b'=' | b'!' | b'<' | b'>'))
+            {
+                continue;
+            }
+            if c == b':' && p.get(i + 1) == Some(&b':') || i > 0 && p[i - 1] == b':' {
+                continue;
+            }
+            let mut j = i;
+            while j > 0 && i - j < NAME_MAX && p[j - 1] == b' ' {
+                j -= 1;
+            }
+            let spaced = j < i;
+            let quoted_name = j > 0 && (p[j - 1] == b'"' || p[j - 1] == b'\'');
+            if quoted_name {
+                j -= 1;
+            }
+            let name_end = j;
+            while j > 0 && name_end - j <= NAME_MAX && name_byte(p[j - 1]) {
+                j -= 1;
+            }
+            let Some(kind) = secret_name(&p[j..name_end]) else {
+                continue;
+            };
+            // Said to be secret outright: any value counts that is not code.
+            let strong = kind == "password" || kind == "secret";
+            let s = skip_blanks(p, i + 1);
+            let (s, e, quoted) = ends.value(p, s);
+            if quoted {
+                let v = &p[s..e];
+                let shell = c == b'=' && !spaced && !quoted_name;
+                if !not_a_value(v) && (shell || strong || v.len() >= 4) {
+                    push(s, e, kind);
+                }
+                continue;
+            }
+            let run = ends.run(p, s);
+            // `NAME=value` as a shell has it; `password=password)` is a call's argument.
+            let shell = c == b'=' && !spaced && !quoted_name && s == i + 1 && run.trim == run.end;
+            let e = if shell { e } else { run.trim.max(s) };
+            let v = &p[s..e];
+            let (len, digit, alpha, code, only_digits) = run.facts(p, s);
+            // A count (`max_retries_token=3`); a key of sixteen digits is not one.
+            let counted = only_digits && !strong && len <= 6;
+            // In code's `=` only, and without a digit: `password=password)`, `x.password = hashed_password`. A shell's `API_KEY=Xsecret12` and a
+            // YAML `password: password` (the usual compose default) are values.
+            let named = c == b'=' && !shell && !digit && names_a_secret(v);
+            if not_a_value(v) || counted || named || type_word(v) {
+                continue;
+            }
+            let credential = len >= 8 && digit && alpha && !code;
+            if shell || credential || (strong && len >= 4 && !code) {
+                push(s, e, kind);
+            }
+        }
+    }
+}
+
+/// The key markers of a line, in order: `-----BEGIN … PRIVATE KEY…-----` (true) and `-----END …` (false), with where each starts and ends. Linear:
+/// each `PRIVATE KEY` is looked at once, with at most 40 bytes before it.
+fn key_markers(p: &[u8], from: usize, mut each: impl FnMut(usize, usize, bool) -> bool) {
+    const PK: &[u8] = b"PRIVATE KEY";
+    let mut at = from;
+    while let Some(k) = find(p, PK, at) {
+        at = k + PK.len();
+        let window = &p[k.saturating_sub(40).max(from)..k];
+        let found = [(&b"-----BEGIN "[..], true), (b"-----END ", false)]
+            .into_iter()
+            .find_map(|(w, begin)| {
+                let s = window.windows(w.len()).rposition(|x| x == w)?;
+                // Only the key's type between: `RSA `, `OPENSSH `, `ENCRYPTED `.
+                let between = &window[s + w.len()..];
+                between
+                    .iter()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b' ')
+                    .then_some((k - window.len() + s, begin))
+            });
+        let Some((s, begin)) = found else {
+            continue;
+        };
+        let tail = &p[at..];
+        let e = at
+            + tail
+                .iter()
+                .take(24)
+                .position(|&c| !(c.is_ascii_uppercase() || c == b' ' || c == b'-'))
+                .unwrap_or(tail.len().min(24));
+        if !each(s, e, begin) {
+            return;
+        }
+    }
+}
+
+/// A line of a key block's inside: a PEM header, nothing, or a base64 word of any length, after a gutter of line numbers or a frame (`  12 │ `,
+/// `     2→`, as editors and agents show files) and before a frame or what is right of it (a split, `cat -A`'s `$`). Short or without digits it still
+/// counts: a narrow pane wraps a key into pieces that need not look random (step audit). A cut-off block's next ordinary line has words before or
+/// after the first one, and ends it.
+fn key_body(p: &[u8]) -> bool {
+    let t = p.trim_ascii();
+    if t.is_empty()
+        || [&b"Proc-Type:"[..], b"DEK-Info:", b"Comment:", b"Version:"]
+            .iter()
+            .any(|h| t.starts_with(h))
+    {
+        return true;
+    }
+    let base64 = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=');
+    let g = t
+        .iter()
+        .position(|c| {
+            !(c.is_ascii_digit()
+                || *c == b' '
+                || *c == b'\t'
+                || *c >= 0x80
+                || matches!(c, b'|' | b':' | b'>'))
+        })
+        .unwrap_or(t.len());
+    let rest = &t[g..];
+    let w = rest.iter().position(|c| !base64(c)).unwrap_or(rest.len());
+    w > 0 && frame_after(&rest[w..])
+}
+
+/// After a key's marker or a body word: nothing, a box drawing (non-ASCII) and whatever is right of it, a `|` that ends the line, or a `$` that does.
+fn frame_after(rest: &[u8]) -> bool {
+    let rest = rest.trim_ascii();
+    match rest.first() {
+        None => true,
+        Some(c) if *c >= 0x80 => true,
+        Some(b'|' | b'$') => rest.len() == 1,
+        _ => false,
+    }
+}
+
+/// A body line with the BEGIN line's prefix: the same bytes, where runs of digits and blanks (line numbers, their alignment) may differ; then one
+/// base64 word, then a frame or nothing.
+fn prefixed_body(prefix: &[u8], p: &[u8]) -> bool {
+    let num = |c: &u8| c.is_ascii_digit() || *c == b' ' || *c == b'\t';
+    let (mut i, mut j) = (0, 0);
+    while i < prefix.len() {
+        if num(&prefix[i]) {
+            while i < prefix.len() && num(&prefix[i]) {
+                i += 1;
+            }
+            while j < p.len() && num(&p[j]) {
+                j += 1;
+            }
+        } else if p.get(j) == Some(&prefix[i]) {
+            i += 1;
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    let rest = &p[j..];
+    let w = rest
+        .iter()
+        .position(|c| !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
+        .unwrap_or(rest.len());
+    w > 0 && frame_after(&rest[w..])
+}
+
+/// A piece of a line: its text (when `text`) in runs, and of the terminal's sequences only the colours, and those only when they are kept.
+fn copy(seg: &[u8], text: bool, raw: bool, keep: Keep, out: &mut Vec<u8>) {
+    if raw {
+        if text {
+            out.extend_from_slice(seg);
+        }
+        return;
+    }
+    let mut i = 0;
+    while i < seg.len() {
+        let mut j = i;
+        while j < seg.len() && !special(seg, j) {
+            j += 1;
+        }
+        if text {
+            out.extend_from_slice(&seg[i..j]);
+        }
+        i = j;
+        if i < seg.len() {
+            if seg[i] == 0x1b || seg[i] == 0xc2 {
+                let (e, colour) = escape(seg, i);
+                if colour && keep == Keep::Colours {
+                    out.extend_from_slice(&seg[i..e]);
+                }
+                i = e;
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+impl Redactor {
+    pub fn new(keep: Keep, redact: bool) -> Self {
+        Redactor {
+            keep,
+            redact,
+            in_key: None,
+            key_prefix: Vec::new(),
+            plain: Vec::new(),
+            at: Vec::new(),
+            spans: Vec::new(),
+            found: Redactions::default(),
+        }
+    }
+
+    /// The text starts at a cut, maybe inside a key block whose BEGIN was before it: its lines are taken as such until one is not.
+    pub fn maybe_in_key(&mut self) {
+        self.in_key = Some((0, false));
+        self.key_prefix.clear();
+    }
+
+    /// Appends the line, without what looks secret, to `out`. `false`: nothing of it is left (inside a private key), and it is not to be written.
+    pub fn line(&mut self, line: &[u8], out: &mut Vec<u8>) -> bool {
+        if line.len() > u32::MAX as usize {
+            out.extend_from_slice(MARK_OPEN);
+            out.extend_from_slice(b"too_long");
+            out.extend_from_slice(MARK_CLOSE);
+            self.found.add("too_long");
+            return true;
+        }
+        let raw = !(0..line.len()).any(|i| special(line, i));
+        let p: &[u8] = if raw {
+            line
+        } else {
+            self.plain.clear();
+            self.at.clear();
+            let mut i = 0;
+            while i < line.len() {
+                if special(line, i) {
+                    i = if line[i] == 0x1b || line[i] == 0xc2 {
+                        escape(line, i).0
+                    } else {
+                        i + 1
+                    };
+                } else {
+                    self.plain.push(line[i]);
+                    self.at.push(i as u32);
+                    i += 1;
+                }
+            }
+            &self.plain
+        };
+        self.spans.clear();
+        if self.redact {
+            let mut from = 0;
+            if let Some((lines, counted)) = self.in_key {
+                let mut end = None;
+                key_markers(p, 0, |_, e, begin| {
+                    if begin {
+                        return true;
+                    }
+                    end = Some(e);
+                    false
+                });
+                match end {
+                    Some(e) => {
+                        self.in_key = None;
+                        self.spans.push((0, e as u32, "private_key"));
+                        if !counted {
+                            self.found.add("private_key");
+                        }
+                        from = e;
+                    }
+                    None if lines < KEY_LINES
+                        && (key_body(p) || prefixed_body(&self.key_prefix, p)) =>
+                    {
+                        self.in_key = Some((lines + 1, counted));
+                        return false;
+                    }
+                    // Not a key's inside: it ended without its END (cut off, or never one).
+                    None => self.in_key = None,
+                }
+            }
+            // A BEGIN opens a block only at the end of what its line says, as a key file has it (after a gutter, before a frame); in code and in
+            // grep's output it is a word like any other. With its END on the same line (a JSON string) it is one span.
+            let mut open: Option<(usize, usize)> = None;
+            let mut blocks = 0;
+            let found = &mut self.spans;
+            key_markers(p, from, |s, e, begin| {
+                match (begin, open) {
+                    (true, _) => open = Some((s, e)),
+                    (false, Some((b, _))) => {
+                        found.push((b as u32, e as u32, "private_key"));
+                        blocks += 1;
+                        open = None;
+                    }
+                    (false, None) => {}
+                }
+                true
+            });
+            if let Some((b, e)) = open {
+                // Then only blanks, or a frame: a box drawing and what is right of it (a split), `|` as a right border, `cat -A`'s `$`. Not a quote,
+                // not a word, not a pipe into a program, not a table's next cell.
+                if frame_after(&p[e..]) {
+                    self.spans.push((b as u32, p.len() as u32, "private_key"));
+                    self.in_key = Some((0, true));
+                    self.key_prefix.clear();
+                    self.key_prefix.extend_from_slice(&p[..b]);
+                    blocks += 1;
+                }
+            }
+            for _ in 0..blocks {
+                self.found.add("private_key");
+            }
+            let fixed = self.spans.len();
+            spans(p, &mut self.spans);
+            // Inside a key block nothing else is looked for.
+            if fixed > 0 {
+                let (blocks, rest) = self.spans.split_at(fixed);
+                let mut kept: Vec<(u32, u32, &'static str)> = Vec::new();
+                for s in rest {
+                    if !blocks.iter().any(|b| s.0 < b.1 && b.0 < s.1) {
+                        kept.push(*s);
+                    }
+                }
+                self.spans.truncate(fixed);
+                self.spans.extend_from_slice(&kept);
+            }
+            self.spans
+                .sort_unstable_by_key(|s| (s.0, std::cmp::Reverse(s.1)));
+            // Overlaps become one, of the first one's kind.
+            let mut w = 0;
+            for r in 0..self.spans.len() {
+                let s = self.spans[r];
+                if w > 0 && s.0 <= self.spans[w - 1].1 {
+                    self.spans[w - 1].1 = self.spans[w - 1].1.max(s.1);
+                } else {
+                    self.spans[w] = s;
+                    w += 1;
+                }
+            }
+            self.spans.truncate(w);
+            for s in &self.spans {
+                if s.2 != "private_key" {
+                    self.found.add(s.2);
+                }
+            }
+        }
+        if raw && self.spans.is_empty() {
+            out.extend_from_slice(line);
+            return true;
+        }
+        // Text outside the spans as it is; a span becomes its mark, with the colours that were inside it kept after the mark. A span starts and ends at
+        // text, so no escape sequence straddles its edges.
+        let mut pos = 0;
+        for &(s, e, kind) in &self.spans {
+            let (s, e) = if raw {
+                (s as usize, e as usize)
+            } else {
+                (
+                    self.at[s as usize] as usize,
+                    self.at[e as usize - 1] as usize + 1,
+                )
+            };
+            copy(&line[pos..s], true, raw, self.keep, out);
+            out.extend_from_slice(MARK_OPEN);
+            out.extend_from_slice(kind.as_bytes());
+            out.extend_from_slice(MARK_CLOSE);
+            copy(&line[s..e], false, raw, self.keep, out);
+            pos = e;
+        }
+        copy(&line[pos..], true, raw, self.keep, out);
+        true
+    }
+
+    /// Every line of `text` (split at `\n`), each ended with `\n`; a last line without one stays without.
+    pub fn all(&mut self, text: &[u8], out: &mut Vec<u8>) {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let (line, more, nl) = match rest.iter().position(|&c| c == b'\n') {
+                Some(e) => (&rest[..e], &rest[e + 1..], true),
+                None => (rest, &rest[rest.len()..], false),
+            };
+            if self.line(line, out) && nl {
+                out.push(b'\n');
+            }
+            rest = more;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Split, so that this file does not look like it holds a key to the repository's own scanner.
+    const PK: &str = concat!("PRIVATE", " KEY-----");
+
+    fn run(keep: Keep, text: &str) -> (String, Redactions) {
+        let mut r = Redactor::new(keep, true);
+        let mut out = Vec::new();
+        r.all(text.as_bytes(), &mut out);
+        (
+            String::from_utf8(out).expect("UTF-8 in, UTF-8 out"),
+            r.found,
+        )
+    }
+
+    fn text(t: &str) -> String {
+        run(Keep::Text, t).0
+    }
+
+    fn kinds(t: &str) -> Vec<&'static str> {
+        run(Keep::Text, t).1.0.into_iter().map(|k| k.0).collect()
+    }
+
+    /// Every secret of the corpus, and lines that hold one, with what each must become.
+    const SECRETS: [(&str, &str, &str); 30] = [
+        (
+            "API_KEY=sk3cr3tvalue99",
+            "API_KEY=«redacted:api_key»",
+            "sk3cr3tvalue99",
+        ),
+        (
+            "export GITHUB_TOKEN=abc123def",
+            "export GITHUB_TOKEN=«redacted:token»",
+            "abc123def",
+        ),
+        (
+            "SECRET_KEY_BASE=f00dfeedbeef",
+            "SECRET_KEY_BASE=«redacted:secret»",
+            "f00dfeedbeef",
+        ),
+        (
+            "API_KEYS=k1k2k3k4",
+            "API_KEYS=«redacted:api_key»",
+            "k1k2k3k4",
+        ),
+        (
+            "DB_PASS=hunter22",
+            "DB_PASS=«redacted:password»",
+            "hunter22",
+        ),
+        (
+            "db_password = \"hunter2\"",
+            "db_password = \"«redacted:password»\"",
+            "hunter2",
+        ),
+        (
+            "{\"apiKey\": \"zz9plural\"}",
+            "{\"apiKey\": \"«redacted:api_key»\"}",
+            "zz9plural",
+        ),
+        (
+            "password: hunter22x",
+            "password: «redacted:password»",
+            "hunter22x",
+        ),
+        (
+            "secret=\"ab\\\"cd-tail\" next",
+            "secret=\"«redacted:secret»\" next",
+            "cd-tail",
+        ),
+        (
+            "client_secret: 'qwerty1234'",
+            "client_secret: '«redacted:secret»'",
+            "qwerty1234",
+        ),
+        (
+            "Authorization: Bearer eyJhbGciOi.payload.sig",
+            "Authorization: Bearer «redacted:bearer»",
+            "eyJhbGciOi",
+        ),
+        (
+            "Authorization: Basic dXNlcjpwYXNz",
+            "Authorization: Basic «redacted:basic»",
+            "dXNlcjpwYXNz",
+        ),
+        (
+            "Authorization: token ghx0123456789",
+            "Authorization: token «redacted:authorization»",
+            "ghx0123456789",
+        ),
+        (
+            concat!("curl -", "u admin:hunter", "22 https://x"),
+            concat!("curl -", "u admin:«redacted:password» https://x"),
+            "hunter22",
+        ),
+        (
+            concat!("curl --", "user=admin:hunter", "22 x"),
+            concat!("curl --", "user=admin:«redacted:password» x"),
+            "hunter22",
+        ),
+        (
+            "git clone https://me:p4ssw0rd@host-a/r",
+            "git clone https://me:«redacted:url_password»@host-a/r",
+            "p4ssw0rd",
+        ),
+        (
+            "key sk-ant-api03-abcdefghijklmnop end",
+            "key «redacted:anthropic» end",
+            "sk-ant-api03",
+        ),
+        (
+            "sk-proj-abcdefghij0123456789",
+            "«redacted:openai»",
+            "sk-proj",
+        ),
+        (
+            "ghp_0123456789abcdefghijklmnopqrstuv",
+            "«redacted:github»",
+            "ghp_0123",
+        ),
+        (
+            "github_pat_0123456789abcdefghijklmnopqr",
+            "«redacted:github»",
+            "github_pat_0",
+        ),
+        ("xoxb-12345-67890-abcdef", "«redacted:slack»", "xoxb-12345"),
+        (
+            concat!("xa", "pp-1-A0123-4567-abcdef"),
+            "«redacted:slack»",
+            "xapp-1",
+        ),
+        (
+            concat!("gl", "pat-abcdefghijklmnopqrst"),
+            "«redacted:gitlab»",
+            "glpat-abc",
+        ),
+        (
+            concat!("AI", "zaSyA0123456789abcdefghijklmnopqrstuv"),
+            "«redacted:google»",
+            "AIzaSy",
+        ),
+        (
+            "id AKIAIOSFODNN7EXAMPLE x",
+            "id «redacted:aws» x",
+            "AKIAIOSF",
+        ),
+        ("ASIAIOSFODNN7EXAMPLE", "«redacted:aws»", "ASIAIOSF"),
+        (
+            concat!("'access_token': 'tok_", "9f8e7d6c'"),
+            "'access_token': '«redacted:token»'",
+            "tok_9f8e",
+        ),
+        (
+            "PRIVATE_KEY=abcd1234",
+            "PRIVATE_KEY=«redacted:key»",
+            "abcd1234",
+        ),
+        (
+            concat!("aws_secret_access_key = wJalr", "XUtnFEMI/K7MDENG"),
+            "aws_secret_access_key = «redacted:secret»",
+            "wJalrXUt",
+        ),
+        (
+            "A_TOKEN=x1 B_TOKEN=y2",
+            "A_TOKEN=«redacted:token» B_TOKEN=«redacted:token»",
+            "x1",
+        ),
+    ];
+
+    #[test]
+    fn the_corpus_never_shows_the_secret() {
+        for (line, want, secret) in SECRETS {
+            let got = text(line);
+            assert_eq!(got, want, "{line}");
+            assert!(!got.contains(secret), "{line}");
+        }
+    }
+
+    /// Each secret at the start, middle and end of a line, inside colours and with a colour inside it: the secret's bytes never reach the file, the
+    /// colours stay in .ansi, and nothing at all of the terminal's in .txt.
+    #[test]
+    fn wherever_it_is_and_whatever_colours_it() {
+        for (line, _, secret) in SECRETS {
+            let split = secret.len() / 2;
+            let cut = format!("{}\x1b[1m{}", &secret[..split], &secret[split..]);
+            for case in [
+                line.to_owned(),
+                format!("before {line}"),
+                format!("{line} after"),
+                format!("\x1b[31m{line}\x1b[0m"),
+                format!("\x1b]0;title\x07{line}\x1b]8;;https://x\x1b\\"),
+                line.replace(secret, &cut),
+            ] {
+                for keep in [Keep::Text, Keep::Colours] {
+                    let (got, found) = run(keep, &case);
+                    assert!(!got.contains(secret), "{case:?} {keep:?}: {got:?}");
+                    assert!(!got.contains(&cut), "{case:?} {keep:?}: {got:?}");
+                    assert!(found.total() >= 1, "{case:?}");
+                    assert!(!got.contains("title") && !got.contains("]8;"), "{got:?}");
+                    match keep {
+                        Keep::Text => assert!(!got.contains('\x1b'), "{got:?}"),
+                        Keep::Colours if case.contains("\x1b[") => {
+                            assert!(got.contains("\x1b["), "{got:?}")
+                        }
+                        Keep::Colours => {}
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn colours_inside_a_secret_are_kept_after_its_mark() {
+        let (got, _) = run(Keep::Colours, "API_KEY=sk3cr\x1b[1met99 x");
+        assert_eq!(got, "API_KEY=«redacted:api_key»\x1b[1m x");
+    }
+
+    #[test]
+    fn ordinary_output_stays() {
+        for line in [
+            "PWD=/srv/project",
+            "OLDPWD=/tmp",
+            "KEYBOARD=us TOKENIZER=bpe monkey=1",
+            "let token = parse(input);",
+            "    password: String,",
+            "\"key\": \"value-1\"",
+            "Press any key: continue",
+            "fn api_key(&self) -> Option<&str> {",
+            "if a == b && c != d { x <= y }",
+            "std::env::var(\"API_KEY\")",
+            "API_KEY=$API_KEY",
+            "export TOKEN=${TOKEN}",
+            "secret=true",
+            "sk-short and ghp_short",
+            "dGhpcyBpcyBiYXNlNjQgYmxvYg==",
+            "https://example.org/a:b@c",
+            "Bearer short",
+            "The basic idea: a bearer of news.",
+            "PUBLIC_KEY=ssh-ed25519 AAAAC3",
+            "~/.ssh/id_ed25519.pub",
+            "ünïcödé text, 東京, emoji 🦀",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+            assert_eq!(kinds(line), Vec::<&str>::new(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_private_key_goes_whole_with_its_lines() {
+        let block = format!(
+            "before\n-----BEGIN OPENSSH {PK}\nb3BlbnNzaC1rZXktdjEA\nAAAAB3NzaC1=\n-----END OPENSSH {PK}\nafter\n"
+        );
+        let (got, found) = run(Keep::Text, &block);
+        assert_eq!(
+            got,
+            "before\n«redacted:private_key»\n«redacted:private_key»\nafter\n"
+        );
+        assert_eq!(found.0, vec![("private_key", 1)]);
+        for header in [
+            concat!("-----BEGIN PGP PRIVATE", " KEY BLOCK-----"),
+            concat!("-----BEGIN RSA PRIVATE", " KEY-----"),
+            concat!("-----BEGIN PRIVATE", " KEY-----"),
+        ] {
+            let end = header.replace("BEGIN", "END");
+            let (got, _) = run(Keep::Text, &format!("{header}\nSECRETBODY0\n{end}\nok\n"));
+            assert!(!got.contains("SECRETBODY"), "{header}: {got}");
+            assert!(got.ends_with("ok\n"), "{header}: {got}");
+        }
+        // A colour that splits the END line does not keep the key open for the rest of the history.
+        let (got, _) = run(
+            Keep::Colours,
+            &format!("-----BEGIN RSA {PK}\nAAA\n-----E\x1b[0mND RSA {PK}\nvisible\n"),
+        );
+        assert!(got.ends_with("visible\n"), "{got:?}");
+        // On one line, as a JSON string has it.
+        let (got, _) = run(
+            Keep::Text,
+            &format!("\"-----BEGIN {PK}\\nMIIEv\\n-----END {PK}\\n\" tail"),
+        );
+        assert!(!got.contains("MIIEv") && got.contains("tail"), "{got}");
+        // A public key is not secret.
+        assert_eq!(
+            text("-----BEGIN PUBLIC KEY-----"),
+            "-----BEGIN PUBLIC KEY-----"
+        );
+    }
+
+    #[test]
+    fn counts_by_kind_in_order() {
+        let (_, found) = run(
+            Keep::Text,
+            "API_KEY=abc12345\nAuthorization: Bearer abcdefgh123\nX_API_KEY=zzz99999\n",
+        );
+        assert_eq!(found.0, vec![("api_key", 2), ("bearer", 1)]);
+        assert_eq!(found.total(), 3);
+    }
+
+    #[test]
+    fn without_redaction_only_the_terminal_goes() {
+        let mut r = Redactor::new(Keep::Colours, false);
+        let mut out = Vec::new();
+        r.all(
+            b"API_KEY=abc12345 \x1b[1mbold\x1b[0m\x1b]52;c;Zm9v\x07\x07\r\n",
+            &mut out,
+        );
+        assert_eq!(out, b"API_KEY=abc12345 \x1b[1mbold\x1b[0m\n");
+        assert_eq!(r.found.total(), 0);
+    }
+
+    /// Arbitrary bytes: no panic, never a byte of the terminal's in .txt, and UTF-8 that came in is UTF-8 that goes out.
+    #[test]
+    fn any_bytes() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let pieces: [&[u8]; 17] = [
+            b"\x1b",
+            b"\x1b[",
+            b"\x1b]",
+            b"\x1b[1",
+            b"m",
+            b"\x07",
+            b"\x1b\\",
+            "é".as_bytes(),
+            "東".as_bytes(),
+            "\u{9b}".as_bytes(),
+            b"\xff",
+            b"\xc3",
+            b"API_KEY=",
+            concat!("-----BEGIN RSA PRIVATE", " KEY-----").as_bytes(),
+            concat!("-----END RSA PRIVATE", " KEY-----").as_bytes(),
+            // At a line's start: after `ESC [ 1` an `s` ends the sequence, and then there is no such word.
+            b"\nsk-ant-0123456789abcdefghij",
+            b"\n",
+        ];
+        let mut r = Redactor::new(Keep::Text, true);
+        let mut c = Redactor::new(Keep::Colours, true);
+        let mut out = Vec::new();
+        for _ in 0..20_000 {
+            let mut input = Vec::new();
+            let mut utf8 = true;
+            for _ in 0..(seed % 12) {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let p = pieces[(seed % pieces.len() as u64) as usize];
+                utf8 &= p != b"\xff" && p != b"\xc3";
+                input.extend_from_slice(p);
+            }
+            out.clear();
+            r.all(&input, &mut out);
+            assert!(!terminal(&out), "{input:?} → {out:?}");
+            assert!(
+                !out.windows(10).any(|w| w == b"0123456789"),
+                "{input:?} → {out:?}"
+            );
+            if utf8 {
+                assert!(std::str::from_utf8(&out).is_ok(), "{input:?} → {out:?}");
+            }
+            out.clear();
+            c.all(&input, &mut out);
+            if utf8 {
+                assert!(std::str::from_utf8(&out).is_ok(), "{input:?} → {out:?}");
+            }
+        }
+    }
+
+    /// What a terminal acts on, by its own rules and not the redactor's: C0 but tab and newline, DEL, C1 as UTF-8.
+    fn terminal(out: &[u8]) -> bool {
+        out.iter()
+            .any(|&b| (b < 0x20 && b != b'\t' && b != b'\n') || b == 0x7f)
+            || out
+                .windows(2)
+                .any(|w| w[0] == 0xc2 && (0x80..=0x9f).contains(&w[1]))
+    }
+
+    /// The step audit's measurements: one line of 1 MiB made of one pattern took up to 61 s (release). Linear now; the bound is for a debug build.
+    #[test]
+    fn a_long_line_is_linear() {
+        let time = |line: &str| {
+            let mut r = Redactor::new(Keep::Colours, true);
+            let mut out = Vec::new();
+            let t = std::time::Instant::now();
+            r.line(line.as_bytes(), &mut out);
+            t.elapsed()
+        };
+        // Against plain text of the same size in the same run, not a fixed time: a loaded machine slows both.
+        let size = 1 << 20;
+        let base =
+            time(&"words and more ".repeat(size / 15)).max(std::time::Duration::from_millis(5));
+        for unit in [
+            "A_TOKEN=",
+            "A_TOKEN=\"",
+            "x_password: '",
+            "secret:",
+            "API_TOKEN:",
+            "://secret",
+            "-----BEGIN ",
+            concat!("-----BEGIN RSA PRIVATE", " KEY"),
+            "authorization:",
+            "Bearer ",
+            "--password ",
+            "-u",
+            "eyJ.",
+            "a://b",
+            "AAAAAAAA",
+        ] {
+            let took = time(&unit.repeat(size / unit.len()));
+            // Measured: about 2× at most; quadratic was 10 000× (44 s against 3 ms).
+            assert!(took < base * 40, "{unit:?}: {took:?} against {base:?}");
+        }
+    }
+
+    #[test]
+    fn c1_controls_never_reach_a_file() {
+        for keep in [Keep::Text, Keep::Colours] {
+            for line in [
+                "A\u{9b}31mB",
+                "x\u{9d}0;title\u{9c}y",
+                "\u{85}next",
+                "ok \u{9b}2J",
+            ] {
+                let (got, _) = run(keep, line);
+                assert!(!terminal(got.as_bytes()), "{line:?} {keep:?}: {got:?}");
+            }
+        }
+        assert_eq!(text("A\u{9b}31mB"), "AB");
+        // Raw bytes 0x80..0x9f are the continuation of a character, never taken out.
+        assert_eq!(text("é ü 東"), "é ü 東");
+    }
+
+    #[test]
+    fn colours_only_and_no_stray_letters() {
+        let (got, _) = run(
+            Keep::Colours,
+            "\x1b[31mred\x1b[0m \x1b[>4;2mkbd\x1b[?4m \x1b(Bset\x1b[38:5:1mx",
+        );
+        assert_eq!(got, "\x1b[31mred\x1b[0m kbd set\x1b[38:5:1mx");
+        assert_eq!(text("\x1b(Bset \x1b)0x"), "set x");
+    }
+
+    /// A marker in code, in a grep result, in documentation: a word like any other, and every line after it stays.
+    #[test]
+    fn a_marker_that_is_not_a_key() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        for line in [
+            format!("if x.starts_with(\"{begin}\") {{"),
+            format!("{begin} is what we look for"),
+            format!("src/pem.rs:12: const HEAD: &str = \"{begin}\";"),
+        ] {
+            let text_in = format!("{line}\nnext line\nand another\n");
+            let (got, found) = run(Keep::Text, &text_in);
+            assert_eq!(got, text_in, "{line}");
+            assert_eq!(found.total(), 0);
+        }
+        // A real one: shown by an editor, with a gutter; and one cut off before its END.
+        let shown = format!(
+            "  1 │ {begin}\n  2 │ MIIEowIBAAKCAQEA0123456789abcdef\n  3 │ 9f8e7d6c5b4a+/==\nafter it\n"
+        );
+        let (got, found) = run(Keep::Text, &shown);
+        assert!(
+            !got.contains("MIIE") && !got.contains("9f8e") && got.ends_with("after it\n"),
+            "{got}"
+        );
+        assert_eq!(found.0, vec![("private_key", 1)]);
+        let (got, _) = run(
+            Keep::Text,
+            &format!("{begin}\nMIIEowIBAAKCAQEA0123456789abcdef\nmake: done\n"),
+        );
+        assert!(
+            !got.contains("MIIE") && got.ends_with("make: done\n"),
+            "{got}"
+        );
+    }
+
+    /// Missed by the first version (step audit), each measured to leak.
+    #[test]
+    fn what_the_audit_found_missing() {
+        for (line, secret) in [
+            ("PGPASSWORD=hunter22", "hunter22"),
+            ("DBPASSWORD=hunter22", "hunter22"),
+            ("APITOKEN=abcd1234", "abcd1234"),
+            ("password = correcthorsebattery", "correcthorse"),
+            ("password: correcthorsebattery", "correcthorse"),
+            ("{\"password\":\"abc\"}", "abc\""),
+            (
+                concat!(
+                    "{\"token\":\"eyJhbGciOiJIUzI1NiJ9",
+                    ".eyJzdWIiOiIxIn0.c2lnbmF0dXJl\"}"
+                ),
+                "c2lnbmF0dXJl",
+            ),
+            (
+                concat!("eyJhbGciOiJIUzI1NiJ9", ".eyJzdWIiOiIxIn0.c2lnbmF0dXJl"),
+                "c2lnbmF0dXJl",
+            ),
+            (concat!("mysql -u root -p", "hunter22 db"), "hunter22"),
+            (concat!("curl -", "uadmin:hunter", "22 x"), "hunter22"),
+            (concat!("tool --pass", "word hunter22"), "hunter22"),
+            (concat!("tool --api-", "token abcd1234efgh"), "abcd1234"),
+            ("Bearer\tabcdefgh123456", "abcdefgh123456"),
+        ] {
+            let got = text(line);
+            assert!(!got.contains(secret), "{line}: {got}");
+        }
+        // And still not these.
+        for line in [
+            "ssh -p2222 host",
+            "docker run -p8080:80 x",
+            "git push -u origin main",
+            "sort -u file",
+            "tool --password-file /x",
+            "password: String,",
+            "password = self.read()",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+        }
+    }
+
+    /// The same key as programs show it (step audit, each measured to leak with the rules of the version before).
+    #[test]
+    fn keys_as_programs_show_them() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        let end = concat!("-----END RSA PRIVATE", " KEY-----");
+        let body = [
+            "MIIEowIBAAKCAQEAq9xGd0b1r2s3t4u5v6w7x8y9z0",
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN",
+            "abcdefghijklmn",
+            "Q8w==",
+        ];
+        type Show<'a> = &'a dyn Fn(usize, &str) -> String;
+        let views: [(&str, Show); 7] = [
+            ("a diff that removes it", &|_, l| format!("-{l}")),
+            ("grep with the file's name", &|_, l| {
+                format!("keys/id_rsa:{l}")
+            }),
+            ("cat -A", &|_, l| format!("{l}$")),
+            ("a vertical split", &|i, l| {
+                format!("{l:<44}│fn main() {{ {i} }}")
+            }),
+            ("a framed box", &|_, l| format!("│ {l:<44} │")),
+            ("an arrow gutter", &|i, l| format!("{:>6}→{l}", i + 1)),
+            ("a narrow pane", &|_, l| l.to_owned()),
+        ];
+        for (name, show) in views {
+            let mut text = String::new();
+            let lines: Vec<&str> = [begin].into_iter().chain(body).chain([end]).collect();
+            for (i, l) in lines.iter().enumerate() {
+                text.push_str(&show(i, l));
+                text.push('\n');
+            }
+            text.push_str("cargo build: done\n");
+            let (got, found) = run(Keep::Text, &text);
+            for b in body {
+                assert!(!got.contains(b), "{name}: {b} in {got}");
+            }
+            assert!(
+                !got.contains("-----END") && got.ends_with("cargo build: done\n"),
+                "{name}: {got}"
+            );
+            assert_eq!(found.0, vec![("private_key", 1)], "{name}");
+        }
+    }
+
+    /// Lines that the version before took for secrets (step audit): agents' own logs and code show them all day.
+    #[test]
+    fn ordinary_output_the_audit_found() {
+        for line in [
+            "max_tokens=1024,",
+            "Usage(input_tokens=12, output_tokens=345)",
+            "export MAX_TOKENS=4096",
+            "tool --max-tokens 4096",
+            "self.password = password",
+            "user.password = hashed_password",
+            "connect(host=host, password=password)",
+            "f(user, password=pw)",
+            "secretName: prod-db-credentials",
+            "password_changed_at: 2024-01-01T10:00:00Z",
+            "PASSWORD_STORE_CLIP_TIME=45",
+            "const PASSWORD_LABEL = \"Enter your password\";",
+            "\"passwordless\": \"enabled\"",
+            "secretary: JohnSmith1",
+            "aws secretsmanager get-secret-value --secret-id prod/db",
+            "dynamodb --hash-key id",
+            "docker run -u 1000:1000 img",
+            "docker run -p3306:3306 mysql:8",
+            "PasswordAuthentication=no",
+            "csrf_token = request.form['csrf']",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+        }
+        // Still taken: a call's argument that is a value, not a name.
+        assert_eq!(
+            text("connect(password=hunter22x)"),
+            "connect(password=«redacted:password»)"
+        );
+    }
+
+    /// What a terminal acts on in an .ansi file: as `terminal`, once the colours (`ESC [` digits `;` `:` `m`) are out.
+    fn terminal_but_colours(out: &[u8]) -> bool {
+        let mut left = Vec::with_capacity(out.len());
+        let mut i = 0;
+        while i < out.len() {
+            if out[i] == 0x1b && out.get(i + 1) == Some(&b'[') {
+                let mut j = i + 2;
+                while j < out.len() && (out[j].is_ascii_digit() || out[j] == b';' || out[j] == b':')
+                {
+                    j += 1;
+                }
+                if out.get(j) == Some(&b'm') {
+                    i = j + 1;
+                    continue;
+                }
+            }
+            left.push(out[i]);
+            i += 1;
+        }
+        terminal(&left)
+    }
+
+    /// A 0xC2 that starts no character, then something that is dropped, then 0x9B: once joined, a C1 CSI (step audit; only another machine's
+    /// output can hold such bytes, local tmux makes U+FFFD of them).
+    #[test]
+    fn a_c1_control_is_never_put_together() {
+        for input in [
+            &b"a\xc2\x1b[1m\x9b31mX"[..],
+            b"a\xc2\x07\x9b2J",
+            b"\xc2",
+            b"x\xc2",
+        ] {
+            for keep in [Keep::Text, Keep::Colours] {
+                let mut r = Redactor::new(keep, true);
+                let mut out = Vec::new();
+                r.all(input, &mut out);
+                let bad = if keep == Keep::Text {
+                    terminal(&out)
+                } else {
+                    terminal_but_colours(&out)
+                };
+                assert!(!bad, "{input:?} {keep:?}: {out:?}");
+            }
+        }
+        // Characters U+00A0 to U+00BF start with 0xC2 too, and stay.
+        assert_eq!(text("a\u{a0}b ¿c?"), "a\u{a0}b ¿c?");
+    }
+
+    /// What looks like a name in code is still a value in a shell, or with a digit (the lab test's canary was taken for a name).
+    #[test]
+    fn a_value_that_has_a_secret_word_in_it() {
+        for (line, secret) in [
+            (concat!("API_KEY=CANARY", "secret123"), "CANARY"),
+            ("PASSWORD=mypassword", "mypassword"),
+            ("password = secret42token", "secret42"),
+        ] {
+            assert!(!text(line).contains(secret), "{line}");
+        }
+    }
+
+    /// Third pass of the step audit: values the rules of the version before kept, and what a `|` must not open.
+    #[test]
+    fn what_the_third_pass_found() {
+        for (line, secret) in [
+            ("password: supersecretkey", "supersecret"),
+            ("POSTGRES_PASSWORD: password", ": password"),
+            ("secret: mysecretvalue", "mysecret"),
+            ("client_secret: passphrase", "passphrase"),
+            ("db_password: tokenmaster", "tokenmaster"),
+            ("client.login(password=secretpass)", "secretpass"),
+            ("MYSQL_ROOT_PASSWORD: example", "example"),
+            ("password: letmein", "letmein"),
+            (concat!("mysql -p", "12345678 db"), "12345678"),
+            (concat!("API_KEY=", "9183746518273645"), "9183746518273645"),
+        ] {
+            assert!(!text(line).contains(secret), "{line}: {}", text(line));
+        }
+        for line in [
+            "    password: String,",
+            "secret: bool",
+            "password: str",
+            "max_retries=3",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+        }
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        for (first, rest) in [
+            (
+                format!("| {begin} | PKCS1 |"),
+                "| ok | fine |\n| yes | no |\n",
+            ),
+            (format!("$ echo {begin} | openssl rsa"), "unable\nload\n"),
+        ] {
+            let all = format!("{first}\n{rest}");
+            assert_eq!(text(&all), all, "{first}");
+        }
+    }
+}

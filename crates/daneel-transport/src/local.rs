@@ -80,3 +80,37 @@ pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String
         .success()
         .then(|| String::from_utf8_lossy(&f.stdout).into_owned())
 }
+
+/// The same for what may be large (a pane's whole history): its bytes, or why not. A failed command is a pane that is gone.
+pub fn tmux_bytes(
+    config: &Config,
+    args: &[&str],
+    deadline: Duration,
+    max: usize,
+) -> Result<Vec<u8>, Error> {
+    let socket = socket(config)
+        .ok_or_else(|| Error::new(Code::TmuxDown, "no tmux server is running here"))?;
+    let mut c = Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket)
+        .args(args)
+        .env_remove("TMUX");
+    match run(&mut c, deadline, max) {
+        Ok(f) if f.status.success() => Ok(f.stdout),
+        Ok(f) => Err(Error::new(
+            Code::PaneGone,
+            String::from_utf8_lossy(&f.stderr).trim().to_owned(),
+        )),
+        Err(RunError::Timeout) => Err(Error::new(
+            Code::HostTimeout,
+            format!("tmux did not answer within {} s", deadline.as_secs()),
+        )),
+        Err(RunError::TooLarge) => Err(Error::new(
+            Code::TooLarge,
+            format!("more than {} MiB", max >> 20),
+        )),
+        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+            Err(Error::new(Code::Spawn, format!("cannot run tmux: {e}")))
+        }
+    }
+}

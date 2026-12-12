@@ -2,6 +2,7 @@
 
 mod bar;
 mod doctor;
+pub mod export;
 mod list;
 pub mod own;
 pub mod panel;

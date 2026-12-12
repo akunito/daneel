@@ -62,6 +62,11 @@ codes! {
     Unknown "unknown" Error "the client service does not know"
     NoTerminal "no_terminal" Error "there is no terminal to draw in"
     Output "output" Error "the output could not be written"
+    PaneGone "pane_gone" Error "the pane, or its tmux server, is gone"
+    TooLarge "too_large" Error "more than can be taken at once"
+    FileExists "file_exists" Human "the file is already there, and nothing is overwritten"
+    FileWrite "file_write" Error "a file cannot be written"
+    FolderNotPrivate "folder_not_private" Human "the folder is not one that only you can use"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

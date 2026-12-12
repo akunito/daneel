@@ -5,7 +5,7 @@ mod local;
 mod run;
 mod ssh;
 
-pub use local::{socket as local_socket, tmux as local_tmux};
+pub use local::{socket as local_socket, tmux as local_tmux, tmux_bytes as local_tmux_bytes};
 pub use run::{Finished, RunError, run};
 pub use ssh::{Ended, Role, private_dir, view};
 
