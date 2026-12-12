@@ -81,6 +81,24 @@ impl Desk {
         self.wait(&["list-clients", "-F", "x"], |c| c.lines().count() > window);
     }
 
+    /// Waits until tmux's messages have one with `what`. Slowly: each show-messages is a message itself, and at a poll every 5 ms the one looked
+    /// for left the list (message-limit) before it was found.
+    #[track_caller]
+    fn said(&self, what: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let got = self.here(&["show-messages"]);
+            if got.contains(what) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < end,
+                "never said {what:?}: {got}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
     fn server(&self, host: &str) -> String {
         self.lab
             .h
@@ -399,7 +417,7 @@ fn prefix_a_goes_down_the_queue() {
         !v.to_string().contains("\"state\":\"blocked\"")
     });
     d.press(0, &["C-b", "a"]);
-    d.wait(&["show-messages"], |m| m.contains("nothing waits for you"));
+    d.said("nothing waits for you");
     // An a that went nowhere changes nothing: b still goes to where the last chain began.
     d.press(0, &["C-b", "b"]);
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
@@ -411,10 +429,117 @@ fn prefix_a_goes_down_the_queue() {
     // A name, not ids: a target tmux would take, and that back must not.
     d.here(&["set-environment", "-gh", &var, "main:1.0"]);
     d.press(0, &["C-b", "b"]);
-    d.wait(&["show-messages"], |m| {
-        m.contains("there is nowhere to go back to")
-    });
+    d.said("there is nowhere to go back to");
     assert_eq!(current().trim(), "");
+}
+
+/// The corners of prefix a and b that the audit found: another client's keys in between, an a that has nowhere else to go, a chain left long
+/// ago, and a start of the chain that is gone.
+#[test]
+fn prefix_a_and_b_in_their_corners() {
+    let Some(d) = Desk::new("opab") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    let set = |h: &str, s: &str| {
+        d.lab
+            .h
+            .tmux(h, &["set-option", "-p", "-t", "main:1", "@claude", s]);
+    };
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    // A moment before it asks where the client is, in which the other client is used.
+    d.here(&[
+        "bind-key",
+        "a",
+        "run-shell",
+        "-b",
+        &format!("sleep 0.6; DANEEL_CLIENT='#{{client_name}}' {bin} next"),
+    ]);
+    d.here(&[
+        "bind-key",
+        "b",
+        "run-shell",
+        "-b",
+        &format!("DANEEL_CLIENT='#{{client_name}}' {bin} back"),
+    ]);
+    let host = |want: &'static str| {
+        d.wait(
+            &["display-message", "-p", "-t", "main:", "#{@daneel_host}"],
+            move |h| h.trim() == want,
+        );
+    };
+    let key = |k: &str| d.press(0, &["C-b", k]);
+    let var = |v: &str| {
+        let pid = d.here(&["list-clients", "-t", "main", "-F", "#{client_pid}"]);
+        format!("DANEEL_{v}_{}", pid.trim())
+    };
+    set("host-b", "ask");
+    d.lab.wait("it asks", |v| {
+        v.to_string().contains("\"state\":\"blocked\"")
+    });
+    // 1. Another client, in a session of its own, types while this one's next runs: it is still this client's chain.
+    d.here(&["new-session", "-d", "-s", "other"]);
+    d.attach(1, "other");
+    key("a");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    d.press(1, &["x"]);
+    host("host-b");
+    let other = d.here(&["list-clients", "-t", "other", "-F", "#{client_pid}"]);
+    // next writes it just after the client has moved.
+    d.wait(&["show-environment", "-gh"], |e| {
+        e.contains(&format!("{}=", var("NEXT")))
+    });
+    let all = d.here(&["show-environment", "-gh"]);
+    assert!(
+        all.contains(&format!("{}=", var("BACK"))) && !all.contains(&format!("_{}=", other.trim())),
+        "{all}"
+    );
+    // 2. With one pane waiting and the client on it, a goes nowhere and changes nothing: b still goes back.
+    key("b");
+    host("");
+    key("b");
+    host("host-b");
+    key("a");
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    key("b");
+    host("");
+    // 3. A chain left long ago does not go on: the a pressed now begins one, and b comes back to where it was pressed.
+    set("host-a", "done");
+    d.lab.wait("one is done", |v| {
+        v.to_string().contains("\"state\":\"done\"")
+    });
+    key("a");
+    host("host-b");
+    d.wait(&["show-environment", "-gh"], |e| {
+        e.contains(&format!("{}=", var("NEXT")))
+    });
+    let next = d.here(&["show-environment", "-gh", &var("NEXT")]);
+    let (place, _) = next
+        .trim()
+        .split_once('=')
+        .unwrap()
+        .1
+        .split_once(' ')
+        .expect("a place and a time");
+    d.here(&[
+        "set-environment",
+        "-gh",
+        &var("NEXT"),
+        &format!("{place} 1000"),
+    ]);
+    key("a");
+    host("host-a");
+    key("b");
+    host("host-b");
+    // 4. Where the chain began is gone: said, and forgotten, so that b is not stuck on it. (Once back has written its own: NEXT is its last.)
+    d.wait(&["show-environment", "-gh"], |e| {
+        !e.contains(&format!("{}=", var("NEXT")))
+    });
+    d.here(&["set-environment", "-gh", &var("BACK"), "$0:@999.%999"]);
+    key("b");
+    d.said("that place is gone");
+    d.wait(&["show-environment", "-gh"], |e| !e.contains(&var("BACK")));
 }
 
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.

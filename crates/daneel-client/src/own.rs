@@ -186,62 +186,98 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
         return Ok(());
     }
     queue.sort_by_key(|q| order(q.0, q.2));
-    // Where the client is: its pane here, and the one of another machine that the window shows, if it is such a tab.
-    let fmt = format!("#{{pid}} #{{pane_id}} #{{{TARGET}}}");
-    let at = local_tmux(
-        config,
-        &["display-message", "-p", "-c", &client.name, &fmt],
-        DEADLINE,
-    );
-    let at = at.unwrap_or_default();
-    let mut at = at.trim().splitn(3, ' ');
-    let (pid, pane, target) = (
-        at.next().unwrap_or(""),
-        at.next().unwrap_or(""),
-        at.next().unwrap_or(""),
-    );
+    let me = place(config, &client.name);
+    let (pid, pane, target) = me.as_ref().map_or(("", "", ""), |m| {
+        (m.server.as_str(), m.pane(), m.target.as_str())
+    });
     let own = config.self_name.as_deref();
     let id = |h: &HostPanes, p: &PaneRow| {
         let s = h.server.expect("only hosts with a server are queued");
         if own == Some(h.name.as_str()) {
-            (
-                s.pid.to_string() == pid && format!("%{}", p.pane_id) == pane,
-                None,
-            )
+            s.pid.to_string() == pid && format!("%{}", p.pane_id) == pane
         } else {
-            let t = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
-            (t == target, Some(format!("{}-{}", s.pid, s.start_time)))
+            format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id) == target
         }
     };
-    let here = queue.iter().position(|q| id(q.1, q.2).0);
-    let (_, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
-    // Where the chain began: only the first `next` of one keeps where the client was. Later ones find it where the last one put it.
-    let before = place(config, &client.name);
-    if let Some((pid, now)) = &before
-        && get(config, &format!("DANEEL_NEXT_{pid}")).as_deref() != Some(now.as_str())
-    {
-        set(config, &format!("DANEEL_BACK_{pid}"), Some(now));
+    let here = queue.iter().position(|q| id(q.1, q.2));
+    let to = here.map_or(0, |i| (i + 1) % queue.len());
+    if here == Some(to) {
+        // An a that goes nowhere changes nothing.
+        tell(config, &client.name, "nothing else waits for you");
+        return Ok(());
     }
+    let (_, h, p) = queue[to];
+    // Only the first `next` of a chain keeps where the client was; later ones find it where the last one put it, not long ago (there is no
+    // telling whether it went away by hand and came back meanwhile; a chain is a few minutes of answering).
+    let now = unix_now();
+    let chain = me.as_ref().is_some_and(|m| {
+        get(config, &format!("DANEEL_NEXT_{}", m.pid))
+            .and_then(|v| {
+                let (at, t) = v.split_once(' ')?;
+                Some(at == m.at && now.saturating_sub(t.parse().ok()?) < CHAIN.as_secs())
+            })
+            .unwrap_or(false)
+    });
     let s = h.server.expect("only hosts with a server are queued");
-    show(config, &h.name, s, p.pane_id)?;
-    if let Some((pid, now)) = place(config, &client.name) {
-        set(config, &format!("DANEEL_NEXT_{pid}"), Some(&now));
+    let shown = show(config, &h.name, s, p.pane_id);
+    // Also after an error: a tab may have been opened before a later step failed. Only where the client did move.
+    if let (Some(m), Some(after)) = (&me, place(config, &client.name))
+        && after.at != m.at
+    {
+        if !chain {
+            set(config, &format!("DANEEL_BACK_{}", m.pid), Some(&m.at));
+        }
+        set(
+            config,
+            &format!("DANEEL_NEXT_{}", m.pid),
+            Some(&format!("{} {now}", after.at)),
+        );
     }
-    Ok(())
+    shown
 }
 
-/// Where a client is: its process (its name has slashes) and `$session:@window.%pane`, ids only.
-fn place(config: &Config, client: &str) -> Option<(String, String)> {
-    let args = [
-        "display-message",
-        "-p",
-        "-c",
-        client,
-        "#{client_pid} #{session_id}:#{window_id}.#{pane_id}",
-    ];
-    let at = local_tmux(config, &args, DEADLINE)?;
-    let (pid, place) = at.trim().split_once(' ')?;
-    Some((pid.to_owned(), place.to_owned()))
+/// How long after the last `next` another one still goes on with its chain.
+const CHAIN: Duration = Duration::from_secs(600);
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Where a client is.
+struct Place {
+    /// Its process: its name has slashes.
+    pid: String,
+    /// `$session:@window.%pane`, ids only.
+    at: String,
+    /// The tmux server's.
+    server: String,
+    /// The tab's `@daneel_target`, where it shows another machine's pane.
+    target: String,
+}
+
+impl Place {
+    fn pane(&self) -> &str {
+        self.at.rsplit_once('.').map_or("", |p| p.1)
+    }
+}
+
+/// From `list-clients`, which takes each client's own session: `display-message -c` without `-t` judges in the session used last, which may be
+/// another client's (audit, from tmux's cmd-find.c: then `client_pid` is another client's too).
+fn place(config: &Config, client: &str) -> Option<Place> {
+    let fmt = format!(
+        "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t#{{{TARGET}}}"
+    );
+    let all = local_tmux(config, &["list-clients", "-F", &fmt], DEADLINE)?;
+    let line = all.lines().find(|l| l.split('\t').next() == Some(client))?;
+    let mut f = line.splitn(5, '\t').skip(1);
+    Some(Place {
+        pid: f.next()?.to_owned(),
+        at: f.next()?.to_owned(),
+        server: f.next()?.to_owned(),
+        target: f.next().unwrap_or("").to_owned(),
+    })
 }
 
 /// A hidden variable of the server, for `next` and `back`: where each client's chain of `next` began (`DANEEL_BACK_<pid>`) and where its last
@@ -262,7 +298,8 @@ fn set(config: &Config, var: &str, value: Option<&str>) {
 /// `prefix b`: the client goes back to where its chain of `next` began; from there, `b` again comes back to where it left.
 pub fn back(config: &Config) -> Result<(), &'static str> {
     let client = client(config)?;
-    let (pid, now) = place(config, &client.name).ok_or("there is nowhere to go back to")?;
+    let Place { pid, at: now, .. } =
+        place(config, &client.name).ok_or("there is nowhere to go back to")?;
     let var = format!("DANEEL_BACK_{pid}");
     let to = get(config, &var).ok_or("there is nowhere to go back to")?;
     // Only ids, as `place` wrote them: anything else is not followed.
@@ -284,7 +321,12 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
         "-t",
         &to,
     ];
-    local_tmux(config, &args, DEADLINE).ok_or("that place is gone")?;
+    if local_tmux(config, &args, DEADLINE).is_none() {
+        // Forgotten: b would be stuck on it, and an a from where the client is begins a chain again.
+        set(config, &var, None);
+        set(config, &format!("DANEEL_NEXT_{pid}"), None);
+        return Err("that place is gone");
+    }
     // The chain is over: the next `next` begins another from there.
     set(config, &var, Some(&now));
     set(config, &format!("DANEEL_NEXT_{pid}"), None);
