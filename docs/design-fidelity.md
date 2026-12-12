@@ -59,4 +59,4 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | the selected one's `id · what it does`, over two lines | actions: their id and summary from the registry; a pane: its path and command; a host: its health | |
 | ranked by match, then how often and how lately | the same, kept in `$XDG_STATE_HOME/daneel/palette` | |
 | Move to…, Export, key presets | not there | their phases (F2b, P2) |
-| which-key on `prefix y` | not there | in this configuration `prefix y` is tmux-yank's |
+| which-key on `prefix y` | every key on `?` in the panel, and the key strip (prefix held) says `g panel · a next · b back · u menu · v palette · g? keys` | the letter table: `prefix y` is tmux-yank's, and the boards were changed to `?` |

@@ -82,10 +82,14 @@ let
   minCols = 44; # of a client that gets the counts
   hint = "prefix g daneel · prefix a next";
   # While prefix is held the right of the first line says what comes next (board Main, key strip): the keys there are, not the planned ones.
-  strip = let k = key: what: "#[fg=${bright}]#[bold]${key}#[nobold]#[fg=${dim}] ${what}"; in
-    "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatStringsSep " · " [ (k "g" "panel") (k "a" "next") (k "u" "menu") (k "v" "palette") (k "?" "keys") ]} ";
-  # Its columns: `#{w:}` of literal text takes it for a variable name and is 0 (measured on 3.7b), so counted here.
-  stripCols = 56;
+  # The letter table's: Daneel's five prefix keys and where the list of all is (prefix g, then ?).
+  stripKeys = [ [ "g" "panel" ] [ "a" "next" ] [ "b" "back" ] [ "u" "menu" ] [ "v" "palette" ] [ "g?" "keys" ] ];
+  strip = let k = kw: "#[fg=${bright}]#[bold]${lib.head kw}#[nobold]#[fg=${dim}] ${lib.last kw}"; in
+    "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatMapStringsSep " · " k stripKeys} ";
+  # Its columns: `#{w:}` of literal text takes it for a variable name and is 0 (measured on 3.7b), so counted here, from the same list
+  # (" PREFIX " and a blank, each "key what", " · " between, a blank; all ASCII but the dots). checks.tmux-bar measures it with tmux.
+  stripCols = 9 + lib.foldl' (n: kw: n + lib.stringLength (lib.head kw) + 1 + lib.stringLength (lib.last kw)) 0 stripKeys
+    + 3 * (lib.length stripKeys - 1) + 1;
   arrowCols = 5;
 
   # Which tab goes on which line (@row, from 0), and how many lines there are: those of tabs and the one of the machines.
@@ -291,4 +295,6 @@ in
   undrag = drag.undo;
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
+  keyStrip = strip;
+  keyStripCols = stripCols;
 }

@@ -468,6 +468,7 @@
               on = pkgs.writeText "on.conf" (lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines));
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
               tabMenu = pkgs.writeText "tab-menu" bar.menu;
+              strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
@@ -492,6 +493,9 @@
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
+                # The key strip is as wide as the layout counts it (it shows only where that fits): tmux's #{w:} skips styles (measured)
+                tm source-file ${strip}
+                [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }
                 # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 tm source-file ${off}
