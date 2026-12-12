@@ -34,3 +34,14 @@ pub fn join<'a>(args: impl IntoIterator<Item = &'a str>) -> String {
     }
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_words_stay_unquoted() {
+        assert_eq!(join(["a", "b/c", "x.y_z-1:2,3@h+"]), "a b/c x.y_z-1:2,3@h+");
+        assert_eq!(join(["a b", "", "it's"]), "'a b' '' 'it'\\''s'");
+    }
+}

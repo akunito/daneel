@@ -1750,4 +1750,318 @@ mod tests {
             assert_eq!(text(&all), all, "{first}");
         }
     }
+
+    const BEGIN: &str = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+    const END: &str = concat!("-----END RSA PRIVATE", " KEY-----");
+    const JWT: &str = concat!("eyJhbGciOiJIUzI1NiJ9", ".eyJzdWIiOiIxIn0.c2lnbmF0dXJl");
+
+    fn after_a_cut(t: &str) -> (String, Redactions) {
+        let mut r = Redactor::new(Keep::Text, true);
+        r.maybe_in_key();
+        let mut out = Vec::new();
+        r.all(t.as_bytes(), &mut out);
+        (
+            String::from_utf8(out).expect("UTF-8 in, UTF-8 out"),
+            r.found,
+        )
+    }
+
+    /// History cut inside a key block: no BEGIN, so no prefix; each line is taken by its own shape alone (an editor's gutter, `cat -n`'s tab,
+    /// grep's `N:`, a `|` frame, a mail quote, indentation, the PEM headers, an empty line).
+    #[test]
+    fn a_text_that_starts_inside_a_key() {
+        let body = [
+            "MIIEowIBAAKCAQEAq9xGd0b1r2s3t4u5",
+            "  12 │ abcdefghijklmnop",
+            "    13\tQUJDREVGR0hJSktMTU5P",
+            "14: zyxwvutsrqponmlk",
+            "15| ponmlkjihgfedcba",
+            "> abcdEFGH0123+/==",
+            "    indented0123",
+            "Proc-Type: 4,ENCRYPTED",
+            "DEK-Info: AES-128-CBC,0123456789ABCDEF",
+            "",
+            "Comment: \"rsa-key\"",
+            "Version: 1",
+        ];
+        let t = format!("{}\n{END}\nafter\n", body.join("\n"));
+        let (got, found) = after_a_cut(&t);
+        assert_eq!(got, "«redacted:private_key»\nafter\n");
+        assert_eq!(found.0, vec![("private_key", 1)]);
+        // Without the cut, such a line is text.
+        assert_eq!(
+            text("MIIEowIBAAKCAQEAq9xGd0b1r2s3t4u5\nafter\n"),
+            "MIIEowIBAAKCAQEAq9xGd0b1r2s3t4u5\nafter\n"
+        );
+    }
+
+    #[test]
+    fn an_encrypted_key_with_its_headers() {
+        let t = format!(
+            "{BEGIN}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\nMIIEowIBAAKCAQEAq9xGd0b1\n{END}\nafter\n"
+        );
+        assert_eq!(
+            text(&t),
+            "«redacted:private_key»\n«redacted:private_key»\nafter\n"
+        );
+    }
+
+    /// Body lines that only the BEGIN line's prefix makes a key's: grep with a file name and line numbers that change width, a commented-out key.
+    #[test]
+    fn a_key_behind_the_begin_lines_prefix() {
+        let grep = format!(
+            "keys/id_rsa:9:{BEGIN}\nkeys/id_rsa:10:MIIEowIBAAKCAQEAq9xGd0b1\nkeys/id_rsa:11:Q8w==\nkeys/id_rsa:12:{END}\nnotes.txt:1:done\n"
+        );
+        assert_eq!(
+            text(&grep),
+            "keys/id_rsa:9:«redacted:private_key»\n«redacted:private_key»\nnotes.txt:1:done\n"
+        );
+        let commented = format!(
+            "# {BEGIN}\n# MIIEowIBAAKCAQEAq9xGd0b1\n#   abcdefghijklmn\n# Q8w==\n# {END}\n# done\n"
+        );
+        assert_eq!(
+            text(&commented),
+            "# «redacted:private_key»\n«redacted:private_key»\n# done\n"
+        );
+        // A bare `#` inside: whether it ends the block or not, nothing of the key shows and what follows END stays.
+        let (got, found) = run(
+            Keep::Text,
+            &format!("# {BEGIN}\n# MIIEowIBAAKCAQEAq9xGd0b1\n#\n# {END}\nafter\n"),
+        );
+        assert!(!got.contains("MIIE") && got.ends_with("after\n"), "{got}");
+        assert_eq!(found.0, vec![("private_key", 1)]);
+    }
+
+    /// A block longer than KEY_LINES was not a key: its 1001st line is text again.
+    #[test]
+    fn a_key_block_ends_after_its_line_limit() {
+        let t = format!("{BEGIN}\n{}after\n", "QUFB\n".repeat(1001));
+        assert_eq!(text(&t), "«redacted:private_key»\nQUFB\nafter\n");
+    }
+
+    /// A service account's JSON: the key's value is a key block on one line, and only the block's own mark stands for it; another secret on the
+    /// same line is still taken.
+    #[test]
+    fn a_key_on_one_line_among_other_secrets() {
+        let b = concat!("-----BEGIN PRIVATE", " KEY-----");
+        let e = concat!("-----END PRIVATE", " KEY-----");
+        let line = format!(
+            "{{\"password\": \"hunter22\", \"private_key\": \"{b}\\nMIIEv\\n{e}\\n\", \"client_id\": \"x\"}}"
+        );
+        let (got, found) = run(Keep::Text, &line);
+        assert_eq!(
+            got,
+            "{\"password\": \"«redacted:password»\", \"private_key\": \"«redacted:private_key»\\n\", \"client_id\": \"x\"}"
+        );
+        assert_eq!(found.0, vec![("private_key", 1), ("password", 1)]);
+    }
+
+    /// Spans that touch or nest become one: a token right after END, a token inside a quoted value.
+    #[test]
+    fn spans_that_touch_or_nest_become_one() {
+        let (got, found) = run(
+            Keep::Text,
+            &format!("{BEGIN}\nMIIEowIBAAKCAQEA\n{END} {JWT}\nafter\n"),
+        );
+        assert_eq!(
+            got,
+            "«redacted:private_key»\n«redacted:private_key»\nafter\n"
+        );
+        assert_eq!(found.0, vec![("private_key", 1)]);
+        let (got, found) = run(
+            Keep::Text,
+            concat!("API_KEY=\"my sk-ant-", "api03-abcdefghijklmnop key\""),
+        );
+        assert_eq!(got, "API_KEY=\"«redacted:api_key»\"");
+        assert_eq!(found.0, vec![("api_key", 1)]);
+    }
+
+    /// The C1 forms of OSC, DCS, APC, PM and SOS run to their ST as the ESC forms do; every terminator ends one, and nothing else inside does.
+    #[test]
+    fn string_sequences_and_their_terminators() {
+        for (line, want) in [
+            ("a\u{9d}0;title\u{9c}b", "ab"),
+            ("a\u{90}1$r\u{9c}b", "ab"),
+            ("a\u{9f}apc\u{9c}b", "ab"),
+            ("a\u{9e}pm\u{9c}b", "ab"),
+            ("a\u{98}sos\u{9c}b", "ab"),
+            ("abcdef\u{9d}\u{9c}xyz", "abcdefxyz"),
+            ("x\x1b]8;;a\\b\x1b\\y", "xy"),
+            ("x\x1b]0;t\x1b\\y", "xy"),
+            ("x\x1b]0;t\u{9c}y", "xy"),
+            ("x\x1b]0;¿t\x1b\\y", "xy"),
+            ("x\x1b]0;t\x07y", "xy"),
+            // nF: intermediates, then a final; one cut off at the line's end; a byte that is not a final is text again.
+            ("\x1b$(Bx", "x"),
+            ("a\x1b$(", "a"),
+            ("\x1b(é", "é"),
+            // ESC and one final byte (DECSC, RIS).
+            ("a\x1b7b\x1bc", "ab"),
+            // A C1 CSI is taken out before secrets are looked for: its parameters are not the value.
+            ("A_TOKEN=\u{9b}1;2mxyz", "A_TOKEN=«redacted:token»"),
+        ] {
+            assert_eq!(text(line), want, "{line:?}");
+        }
+    }
+
+    /// Where each sequence ends, not at the start of the line: the escape scans from its own start, never from before it.
+    #[test]
+    fn escape_ends() {
+        for k in [0x9d, 0x90, 0x9f, 0x9e, 0x98] {
+            let b = [b'a', b'b', 0x07, 0xc2, k, 0xc2, 0x9c, b'z'];
+            assert_eq!(escape(&b, 3), (7, false), "{k:#x}");
+        }
+        assert_eq!(escape(b"\x1b]0;t\x07z", 0), (6, false));
+    }
+
+    #[test]
+    fn secret_names() {
+        let long = |n: usize| {
+            let mut v = vec![b'A'; n - 9];
+            v.extend_from_slice(b"_PASSWORD");
+            v
+        };
+        assert_eq!(secret_name(&long(NAME_MAX)), Some("password"));
+        assert_eq!(secret_name(&long(NAME_MAX + 1)), None);
+        for (name, kind) in [
+            (&b"privateKey"[..], Some("key")),
+            (b"dbPass", Some("password")),
+            (b"db_pass_", Some("password")),
+            (b"a_b_c_d_e_f_g_h_i_password", Some("password")),
+            (b"password_a_b_c_d_e_f_g_h", None),
+            (b"GPG_PASSPHRASE", Some("password")),
+            (b"MYAPIKEY", Some("api_key")),
+            (b"APITOKEN", Some("token")),
+            (b"token", None),
+        ] {
+            assert_eq!(secret_name(name), kind, "{}", String::from_utf8_lossy(name));
+        }
+    }
+
+    #[test]
+    fn names_of_secrets_in_code() {
+        let long = |n: usize| {
+            let mut v = vec![b'a'; n - 9];
+            v.extend_from_slice(b"_password");
+            v
+        };
+        assert!(names_a_secret(&long(64)));
+        assert!(!names_a_secret(&long(65)));
+        for (v, is) in [
+            (&b"_password"[..], true),
+            (b"9_password", false),
+            (b"a-b_password", false),
+            (b"newPw", true),
+            (b"dbPW", true),
+        ] {
+            assert_eq!(names_a_secret(v), is, "{}", String::from_utf8_lossy(v));
+        }
+    }
+
+    /// Each line as it must come out, at the edges of the rules of `spans`.
+    #[test]
+    fn the_edges_of_each_rule() {
+        let x = |n: usize| "x".repeat(n);
+        let cases: Vec<(String, String)> = [
+            // Shapes only at a word's start; AWS ids are exactly 20 upper-case letters and digits.
+            ("mask-0123456789abcdefghij", "mask-0123456789abcdefghij"),
+            ("AKIAIOSFODNN7EXAMPLEX", "AKIAIOSFODNN7EXAMPLEX"),
+            ("AKIAiosfodnn7example", "AKIAiosfodnn7example"),
+            // A JWT has three parts and 20 bytes, wherever it starts.
+            ("eyJhbGciOiJIUzI1NiJ9", "eyJhbGciOiJIUzI1NiJ9"),
+            ("eyJ.a.b", "eyJ.a.b"),
+            (
+                "a line long enough to pass twenty eyJ.a.b",
+                "a line long enough to pass twenty eyJ.a.b",
+            ),
+            // Bearer and Authorization in any case; a scheme of 16 bytes is the credential itself; under 8 bytes is none.
+            ("bearer abcdefgh123", "bearer «redacted:bearer»"),
+            (
+                "authorization: token abcdefgh123",
+                "authorization: token «redacted:authorization»",
+            ),
+            (
+                "Authorization: abcdefgh123",
+                "Authorization: «redacted:authorization»",
+            ),
+            (
+                "Authorization: abcdefghijklmnop rest12345",
+                "Authorization: «redacted:authorization» rest12345",
+            ),
+            ("Authorization: Basic abc", "Authorization: Basic abc"),
+            // `-u` only as a word, and not before `-`; the password part is checked as a value.
+            ("x-u admin:hunter22 y", "x-u admin:hunter22 y"),
+            (
+                "ssh -L8080:localhost:80 host-a",
+                "ssh -L8080:localhost:80 host-a",
+            ),
+            ("tool -u-admin:hunter22", "tool -u-admin:hunter22"),
+            ("curl -u admin:$PASS x", "curl -u admin:$PASS x"),
+            (
+                "curl --silent --fail -uadmin:hunter22",
+                "curl --silent --fail -uadmin:«redacted:password»",
+            ),
+            // `--name value`: not at the line's end, not a word for nothing, not another flag.
+            ("tool --password", "tool --password"),
+            ("tool --password true", "tool --password true"),
+            ("tool --password --verbose", "tool --password --verbose"),
+            // `-p` after a blank, whatever is before it; an empty quoted password is no span.
+            (
+                "mysql -u x  -phunter22 db",
+                "mysql -u x  -p«redacted:password» db",
+            ),
+            ("mysql -p\"\" db", "mysql -p\"\" db"),
+            // Comparisons and paths are not assignments.
+            ("password==hunter22x", "password==hunter22x"),
+            ("=hunter22", "=hunter22"),
+            ("password::hunter22x", "password::hunter22x"),
+            // A shell's quoted value counts whatever its length; spaced or after `:` it needs four bytes.
+            ("API_KEY=\"ab\"", "API_KEY=\"«redacted:api_key»\""),
+            ("API_KEY = \"ab\"", "API_KEY = \"ab\""),
+            ("api_key:\"ab\"", "api_key:\"ab\""),
+            ("API_KEY=\"$OTHER\"", "API_KEY=\"$OTHER\""),
+            // A count is a count unless the name says password.
+            ("A_TOKEN=123", "A_TOKEN=123"),
+            ("PASSWORD=123", "PASSWORD=«redacted:password»"),
+            // A credential: eight bytes or more, a digit and a letter, no code.
+            ("api_key: abc12345", "api_key: «redacted:api_key»"),
+            ("api_key: abc1234", "api_key: abc1234"),
+            ("api_key: abcdefghij", "api_key: abcdefghij"),
+            ("api_key: abc12345.rs", "api_key: abc12345.rs"),
+        ]
+        .into_iter()
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .chain([
+            // Far into a line: the scans are relative to where they start.
+            (
+                format!("{} {JWT}", x(60)),
+                format!("{} «redacted:jwt»", x(60)),
+            ),
+            (
+                format!("{} --password hunter22", x(70)),
+                format!("{} --password «redacted:password»", x(70)),
+            ),
+            (
+                format!("{} password = hunter22x", x(130)),
+                format!("{} password = «redacted:password»", x(130)),
+            ),
+            // A flag's name up to 126 bytes, blanks before `=` up to NAME_MAX: the bounds that keep each scan linear.
+            (
+                format!("--{}password hunter22", x(119)),
+                format!("--{}password hunter22", x(119)),
+            ),
+            (
+                format!("password{}= hunter22x", " ".repeat(128)),
+                format!("password{}= «redacted:password»", " ".repeat(128)),
+            ),
+            (
+                format!("password{}= hunter22x", " ".repeat(129)),
+                format!("password{}= hunter22x", " ".repeat(129)),
+            ),
+        ])
+        .collect();
+        for (line, want) in cases {
+            assert_eq!(text(&line), want, "{line}");
+        }
+    }
 }
