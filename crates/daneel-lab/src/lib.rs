@@ -1,4 +1,5 @@
 //! Test-only: private tmux servers and lab roots; owns the workspace-level integration tests in `tests/`.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 mod capture;
 mod golden;

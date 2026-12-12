@@ -1,4 +1,5 @@
 //! `daneel config …` on real files.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_core::config::KEYS;
 use daneel_json::{Value, parse};

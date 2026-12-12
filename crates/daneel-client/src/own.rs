@@ -193,7 +193,9 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     });
     let own = config.self_name.as_deref();
     let id = |h: &HostPanes, p: &PaneRow| {
-        let s = h.server.expect("only hosts with a server are queued");
+        let Some(s) = h.server else {
+            return false;
+        };
         if own == Some(h.name.as_str()) {
             s.pid.to_string() == pid && format!("%{}", p.pane_id) == pane
         } else {
@@ -219,7 +221,9 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
             })
             .unwrap_or(false)
     });
-    let s = h.server.expect("only hosts with a server are queued");
+    let Some(s) = h.server else {
+        return Err("no tmux server answers there");
+    };
     let shown = show(config, &h.name, s, p.pane_id);
     // Also after an error: a tab may have been opened before a later step failed. Only where the client did move.
     if let (Some(m), Some(after)) = (&me, place(config, &client.name))

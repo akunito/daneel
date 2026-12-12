@@ -1,4 +1,5 @@
 //! The agent script against a real tmux server, read back through the Rust parser.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, tmux_present};
 use daneel_proto::{Reply, WireError, parse};

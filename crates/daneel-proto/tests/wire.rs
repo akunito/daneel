@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 use daneel_proto::{FIELDS, MAX_PANES, PROTO, Pane, WireError, agent_constants, nonce, parse};
 
 const AGENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agent/daneel-agent");

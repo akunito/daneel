@@ -146,7 +146,12 @@ impl Change {
     /// Puts the new file in the place of the old one in one step.
     pub fn write(&self) -> Result<(), Error> {
         let fail = |e: std::io::Error| failed(&self.file, &e);
-        let dir = self.file.parent().expect("it is in a directory");
+        let dir = self.file.parent().ok_or_else(|| {
+            Error::new(
+                Code::ConfigWrite,
+                format!("{} is in no directory", self.file.display()),
+            )
+        })?;
         let temp = dir.join(format!(".local.toml.{}", std::process::id()));
         let written = self.write_to(&temp).map_err(fail).and_then(|()| {
             // Somebody else may have been quicker.

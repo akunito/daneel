@@ -1,4 +1,5 @@
 //! The `daneel` binary against several hosts (L2.5).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_json::{Value, parse};
 use daneel_lab::{Hosts, sshd, tmux_present};

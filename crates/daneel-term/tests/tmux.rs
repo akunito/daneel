@@ -1,4 +1,5 @@
 //! What the crate takes for granted about tmux, and what it makes tmux show.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, parse_capture, tmux_present};
 use daneel_term::{BOLD, DIM, Frame, REVERSE, Style, UNDERLINE, columns, draw, rgb};

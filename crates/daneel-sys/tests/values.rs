@@ -1,5 +1,6 @@
 //! Each value that differs between Linux and macOS, used on the system the test runs on: a wrong one fails here, not in a user's terminal.
 //! The macOS CI workflow runs these on a Mac.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsFd;

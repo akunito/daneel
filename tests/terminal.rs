@@ -1,4 +1,5 @@
 //! Getting into the terminal and out of it again, whatever the way.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, tmux_present};
 use std::process::{Command, Stdio};

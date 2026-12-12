@@ -1,4 +1,5 @@
 //! What `daneel-agent view` does to a tmux server that somebody is using: its windows in one server, the view in a pane of another.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, tmux_present};
 use std::path::PathBuf;

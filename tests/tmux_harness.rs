@@ -1,4 +1,5 @@
 //! L2 harness self-test: private tmux servers start and stop through lab/tmux-lab.sh without leaking, and every guard of the harness can fail.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{LIB, LabRoot, Server, assert_fails_with, assert_ok, tmux_present};
 use std::os::unix::fs::MetadataExt;

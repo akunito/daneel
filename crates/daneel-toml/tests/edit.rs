@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 use daneel_toml::{EditError, Table, Value, parse, parse_bytes, parse_value, remove, set};
 use std::path::PathBuf;
 

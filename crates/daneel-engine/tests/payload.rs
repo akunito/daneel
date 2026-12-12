@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 use daneel_engine::TmuxCommand;
 use daneel_lab::{Server, tmux_present};
 

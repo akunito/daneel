@@ -1,4 +1,5 @@
 //! For the tests: shows what it gets, and its size. `q` ends it, `!` makes another thread panic, as in a release, where that ends the program.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_term::{Event, Frame, Key, Style, Terminal};
 use std::process::ExitCode;

@@ -1,4 +1,5 @@
 //! Self-test of the multi-host harness (L2.5): the hosts are real, separate, and every failure the scenarios inject is really a failure.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Hosts, assert_fails_with, assert_ok, sshd, tmux_present};
 use std::process::Command;

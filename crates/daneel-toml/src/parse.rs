@@ -208,7 +208,9 @@ impl Parser<'_> {
             return self.err("expected the end of the table's name");
         }
         self.end_of_line()?;
-        let (last, before) = path.split_last().expect("a key has a part");
+        let Some((last, before)) = path.split_last() else {
+            return self.err("expected a key");
+        };
         let mut t = root;
         for k in before {
             t = step(t, k, Kind::Implicit, start)?;
@@ -262,7 +264,9 @@ impl Parser<'_> {
         let from = self.i;
         let value = self.value(depth + path.len())?;
         let span = Some(from..self.i);
-        let (last, before) = path.split_last().expect("a key has a part");
+        let Some((last, before)) = path.split_last() else {
+            return self.err("expected a key");
+        };
         let mut t = table;
         for k in before {
             t = step(t, k, Kind::Dotted, start)?;

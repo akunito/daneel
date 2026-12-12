@@ -1,5 +1,6 @@
 //! Characterisation of the installed tmux: facts the design relies on. A test that goes red here means tmux changed, so the design note that cites it must be revisited.
 //! Measured on 3.7b and 3.7c (identical).
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, tmux_present};
 use std::process::{Command, Stdio};

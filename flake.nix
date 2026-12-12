@@ -317,6 +317,16 @@
             done
           '';
 
+          # No unwrap, expect or panic! in product code (the release profile aborts on a panic): one unwrap added to the client library must fail.
+          no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''
+            printf '\npub fn canary_unwrap() -> u8 {\n    Some(1).unwrap()\n}\n' >> crates/daneel-client/src/lib.rs
+            if cargo clippy --offline --locked -p daneel-client --lib -- -D warnings 2>"$TMPDIR/err"; then
+              echo "clippy passed with an unwrap in product code" >&2; exit 1
+            fi
+            grep -q 'unwrap_used' "$TMPDIR/err" || { echo "wrong failure" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+            echo "rejected as expected: an unwrap in daneel-client"
+          '';
+
           release-guard = mkCheck "release-guard" [ ] ''
             scripts/check-release-guard ${p.full}/bin
             scripts/check-release-guard ${p.thin}/bin

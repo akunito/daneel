@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 use daneel_core::action::{ACTIONS, find};
 use daneel_core::config::{Config, from_value, load_dir, load_file};
 use daneel_core::error::{Code, Exit, envelope_err, envelope_ok};
