@@ -1,7 +1,7 @@
 //! What the crate takes for granted about tmux, and what it makes tmux show.
 
 use daneel_lab::{Server, parse_capture, tmux_present};
-use daneel_term::{BOLD, DIM, Frame, REVERSE, Style, columns, draw, rgb};
+use daneel_term::{BOLD, DIM, Frame, REVERSE, Style, UNDERLINE, columns, draw, rgb};
 use std::fs::File;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -158,7 +158,15 @@ fn what_is_drawn_is_what_shows() {
             let style = Style {
                 fg: color(&mut r),
                 bg: color(&mut r),
-                attrs: [0, BOLD, DIM, REVERSE, BOLD | REVERSE][r.below(5)],
+                attrs: [
+                    0,
+                    BOLD,
+                    DIM,
+                    REVERSE,
+                    BOLD | REVERSE,
+                    UNDERLINE,
+                    UNDERLINE | DIM,
+                ][r.below(7)],
             };
             let (x, y) = (r.below(w + 2), r.below(h + 1));
             match r.below(8) {

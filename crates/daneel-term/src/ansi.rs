@@ -1,4 +1,4 @@
-use crate::frame::{BOLD, DIM, REVERSE, Style, columns, rgb};
+use crate::frame::{BOLD, DIM, REVERSE, Style, UNDERLINE, columns, rgb};
 
 /// A line of `tmux capture-pane -e`, where one style goes on until the next, from one line to another too. What else there may be in it is left out.
 pub fn styled(line: &str, style: &mut Style) -> Vec<(char, Style)> {
@@ -59,8 +59,10 @@ fn sgr(args: &str, s: &mut Style) {
             0 => *s = Style::default(),
             1 => s.attrs |= BOLD,
             2 => s.attrs |= DIM,
+            4 => s.attrs |= UNDERLINE,
             7 => s.attrs |= REVERSE,
             22 => s.attrs &= !(BOLD | DIM),
+            24 => s.attrs &= !UNDERLINE,
             27 => s.attrs &= !REVERSE,
             30..=37 => s.fg = u32::from(a) - 29,
             39 => s.fg = 0,
@@ -139,7 +141,10 @@ mod tests {
         assert_eq!(text, "a       b               c宽     d");
         assert_eq!(
             styled("\x1b[4:3;58;2;0;1;7;1mx\x1b[4;58:2::1:2:3;58;5;1my", &mut s),
-            [('x', style(0, 0, BOLD)), ('y', style(0, 0, BOLD))]
+            [
+                ('x', style(0, 0, BOLD)),
+                ('y', style(0, 0, BOLD | UNDERLINE))
+            ]
         );
         s = style(0, 5, REVERSE);
         // The next line goes on with it.

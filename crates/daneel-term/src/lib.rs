@@ -7,6 +7,8 @@ mod table;
 mod terminal;
 
 pub use ansi::styled;
-pub use frame::{BLANK, BOLD, Cell, DIM, Frame, REVERSE, Style, columns, draw, fits, is_rgb, rgb};
+pub use frame::{
+    BLANK, BOLD, Cell, DIM, Frame, REVERSE, Style, UNDERLINE, columns, draw, fits, is_rgb, rgb,
+};
 pub use input::{Got, Input, Key};
 pub use terminal::{Event, Terminal};

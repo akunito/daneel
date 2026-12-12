@@ -4,6 +4,7 @@ use std::fmt::Write;
 pub const BOLD: u8 = 1;
 pub const DIM: u8 = 2;
 pub const REVERSE: u8 = 4;
+pub const UNDERLINE: u8 = 8;
 
 /// Colours: 0 the terminal's own (as a background: that of the cell), 1 to 16 its palette, `rgb`. Not the 256: tmux writes them in other ways than they were
 /// asked for.
@@ -208,7 +209,7 @@ impl Frame {
 
 fn sgr(out: &mut String, s: Style) {
     out.push_str("\x1b[0");
-    for (bit, n) in [(BOLD, 1), (DIM, 2), (REVERSE, 7)] {
+    for (bit, n) in [(BOLD, 1), (DIM, 2), (UNDERLINE, 4), (REVERSE, 7)] {
         if s.attrs & bit != 0 {
             let _ = write!(out, ";{n}");
         }
