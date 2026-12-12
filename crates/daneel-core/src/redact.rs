@@ -771,11 +771,7 @@ fn key_markers(p: &[u8], from: usize, mut each: impl FnMut(usize, usize, bool) -
 /// after the first one, and ends it.
 fn key_body(p: &[u8]) -> bool {
     let t = p.trim_ascii();
-    if t.is_empty()
-        || [&b"Proc-Type:"[..], b"DEK-Info:", b"Comment:", b"Version:"]
-            .iter()
-            .any(|h| t.starts_with(h))
-    {
+    if header_or_nothing(t) {
         return true;
     }
     let base64 = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=');
@@ -790,8 +786,22 @@ fn key_body(p: &[u8]) -> bool {
         })
         .unwrap_or(t.len());
     let rest = &t[g..];
+    if header_or_nothing(rest) {
+        return true;
+    }
     let w = rest.iter().position(|c| !base64(c)).unwrap_or(rest.len());
     w > 0 && frame_after(&rest[w..])
+}
+
+/// A PEM header or an empty line: they belong to a key block wherever they are, after a gutter or a prefix too. Only taking them at the start of
+/// a line ended a block shown with line numbers, a frame or a diff's `-` at its headers, and showed the body after them (found 2026-12-12 by the
+/// tests that the mutation run asked for).
+fn header_or_nothing(rest: &[u8]) -> bool {
+    let rest = rest.trim_ascii();
+    rest.is_empty()
+        || [&b"Proc-Type:"[..], b"DEK-Info:", b"Comment:", b"Version:"]
+            .iter()
+            .any(|h| rest.starts_with(h))
 }
 
 /// After a key's marker or a body word: nothing, a box drawing (non-ASCII) and whatever is right of it, a `|` that ends the line, or a `$` that does.
@@ -826,6 +836,9 @@ fn prefixed_body(prefix: &[u8], p: &[u8]) -> bool {
         }
     }
     let rest = &p[j..];
+    if header_or_nothing(rest) {
+        return true;
+    }
     let w = rest
         .iter()
         .position(|c| !(c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')))
@@ -2062,6 +2075,52 @@ mod tests {
         .collect();
         for (line, want) in cases {
             assert_eq!(text(&line), want, "{line}");
+        }
+    }
+
+    /// Found by the mutation run's tests (2026-12-12): inside a block shown with a gutter or a prefix, a header line or a gutter with nothing
+    /// after it ended the block, and the body after it was shown. Every line of a key block, as an editor, `cat -n` and a diff show it.
+    #[test]
+    fn a_key_with_headers_behind_a_gutter_stays_hidden() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        type Show = fn(usize, &str) -> String;
+        let shown: [(&str, Show); 4] = [
+            ("editor", |n, l| format!("{n:>3} │ {l}")),
+            ("cat -n", |n, l| format!("{n:>6}\t{l}")),
+            ("diff", |_, l| format!("-{l}")),
+            ("quote", |_, l| format!("# {l}")),
+        ];
+        for (how, line) in shown {
+            let key = [
+                begin,
+                "Proc-Type: 4,ENCRYPTED",
+                "DEK-Info: AES-128-CBC,0123456789ABCDEF",
+                "",
+                "MIIEowIBAAKCAQEAsecretBODY",
+                "1234",
+                "abcdSECRETtail",
+                END,
+            ];
+            let mut t: String = key
+                .iter()
+                .enumerate()
+                .map(|(i, l)| line(i + 1, l) + "\n")
+                .collect();
+            t.push_str("after\n");
+            let got = text(&t);
+            for secret in [
+                "MIIEowIBAAKCAQEAsecretBODY",
+                "abcdSECRETtail",
+                "DEK-Info",
+                "Proc-Type",
+            ] {
+                assert!(!got.contains(secret), "{how}: {secret} is shown in:\n{got}");
+            }
+            assert!(
+                got.ends_with("after\n"),
+                "{how}: what follows the key is text again:\n{got}"
+            );
+            assert_eq!(kinds(&t), vec!["private_key"], "{how}");
         }
     }
 }
