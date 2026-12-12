@@ -243,13 +243,14 @@
           test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
             ${sandboxSshd}
             ${require}
-            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux cargo test --offline --locked --workspace --all-features
+            # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
+            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
 
           test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
           fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
@@ -286,6 +287,20 @@
             expect_fail "outside the workspace" 'mkdir -p other/src && touch other/src/lib.rs && printf "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n" > other/Cargo.toml && sed -i "s|^\[dependencies\]|&\nother = { path = \"../../other\" }|" crates/daneel-cli/Cargo.toml && sed -i "s|^resolver|exclude = [\"other\"]\n&|" Cargo.toml'
             expect_fail "must keep unsafe_code" 'sed -i "s|unsafe_code = \"forbid\"|unsafe_code = \"allow\"|" Cargo.toml'
             expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
+          '';
+
+          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME.
+          lab-hermetic-negative = mkCheck "lab-hermetic-negative" rust ''
+            for leak in 'std::env::var_os("XDG_STATE_HOME").map(|d| std::fs::write(std::path::Path::new(&d).join("x"), "x"));' \
+              'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));'; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              printf '\n#[test]\nfn canary_leak() {\n    let _ = %s\n}\n' "$leak" >> "$TMPDIR/m/crates/daneel-transport/tests/run.rs"
+              if (cd "$TMPDIR/m" && scripts/check-lab-hermetic cargo test --offline --locked -p daneel-transport --test run canary_leak) 2>"$TMPDIR/err"; then
+                echo "check-lab-hermetic passed with: $leak" >&2; exit 1
+              fi
+              grep -q lab_env "$TMPDIR/err" || { echo "wrong failure for: $leak" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $leak"
+            done
           '';
 
           release-guard = mkCheck "release-guard" [ ] ''

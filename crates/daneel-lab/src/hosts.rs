@@ -229,13 +229,10 @@ impl Hosts {
     fn tmux_command(&self, host: &str) -> Command {
         assert!(self.names.iter().any(|n| n == host), "no host {host}");
         let mut c = Command::new("tmux");
-        c.arg("-u")
+        crate::lab_env(&mut c, &self.path(host))
+            .arg("-u")
             .arg("-S")
-            .arg(self.path(host).join("tmux"))
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env("SHELL", "/bin/sh")
-            .env("TERM", "xterm-256color");
+            .arg(self.path(host).join("tmux"));
         c
     }
 

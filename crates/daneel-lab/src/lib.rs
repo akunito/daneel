@@ -29,6 +29,27 @@ pub fn tmux_present() -> bool {
     found
 }
 
+/// The environment of whatever the lab starts (a tmux server, and so every pane in it; a script that starts one): its own HOME and XDG base
+/// directories under `root`, never the developer's. Found 2026-12-12 (scripts/check-lab-hermetic): an interactive shell in a lab pane appended
+/// to the real ~/.bash_history. From the rest only what finds programs and draws text.
+pub fn lab_env<'c>(c: &'c mut Command, root: &Path) -> &'c mut Command {
+    let home = root.join("home");
+    let _ = std::fs::create_dir_all(&home);
+    c.env_clear();
+    for k in ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"] {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
+    c.env("SHELL", "/bin/sh")
+        .env("TERM", "xterm-256color")
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_STATE_HOME", home.join(".local/state"))
+        .env("XDG_DATA_HOME", home.join(".local/share"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("HOME", home)
+}
+
 /// A lab root private to one test (cargo runs tests in parallel; the leak check of one must not see another's servers).
 /// Drop stops every server left in it and removes it, also when the test panics.
 pub struct LabRoot(PathBuf);
@@ -48,13 +69,12 @@ impl LabRoot {
 
     /// Runs `script` under `sh` with the lab library sourced and DANEEL_LAB_ROOT set to this root.
     pub fn sh(&self, script: &str) -> Output {
-        Command::new("sh")
+        let mut c = Command::new("sh");
+        lab_env(&mut c, &self.0)
             .arg("-c")
             .arg(format!(". \"$DTL_LIB\"\n{script}"))
             .env("DTL_LIB", LIB)
             .env("DANEEL_LAB_ROOT", &self.0)
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
             .output()
             .expect("spawn sh")
     }
@@ -140,11 +160,7 @@ impl Server {
 
     pub fn command(&self) -> Command {
         let mut c = Command::new("tmux");
-        c.args(["-S", &self.sock])
-            .env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env("SHELL", "/bin/sh")
-            .env("TERM", "xterm-256color");
+        lab_env(&mut c, self.root.path()).args(["-S", &self.sock]);
         c
     }
 

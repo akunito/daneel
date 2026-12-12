@@ -58,7 +58,11 @@ dtl_start() (
 	sock=$(mktemp -u "$root/s.XXXXXX") || exit 1
 	[ "${#sock}" -le 100 ] || dtl_die "socket path is ${#sock} bytes (> 100): $sock" || exit 1
 	[ ! -e "$sock" ] || dtl_die "socket exists, refusing to reuse a server: $sock" || exit 1
-	env -u TMUX -u TMUX_PANE SHELL=/bin/sh TERM=xterm-256color \
+	# Its own HOME and XDG_* under the root, as daneel_lab::lab_env gives them: a pane's shell must never write into the developer's.
+	home=$root/home
+	mkdir -p "$home" || exit 1
+	env -i PATH="$PATH" ${LANG:+LANG="$LANG"} ${LC_ALL:+LC_ALL="$LC_ALL"} ${TZ:+TZ="$TZ"} SHELL=/bin/sh TERM=xterm-256color \
+		HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_STATE_HOME="$home/.local/state" XDG_DATA_HOME="$home/.local/share" XDG_CACHE_HOME="$home/.cache" \
 		tmux -S "$sock" -f "$conf" new-session -d -s lab -x 80 -y 24 /bin/sh \; set-option -g default-shell /bin/sh \
 		>/dev/null || dtl_die "tmux failed to start on $sock" || exit 1
 	if ! dtl_verify "$sock" "$conf"; then

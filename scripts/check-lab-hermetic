@@ -1,0 +1,21 @@
+#!/bin/sh
+# check-lab-hermetic CMD...: runs CMD (a test run) with HOME and every XDG_* base directory pointed at empty canaries, and fails when anything
+# was written into them: the lab is to have its own, by construction (daneel_lab::lab_env), never the developer's. Found 2026-12-12: a lab pane's
+# interactive shell appended to the real ~/.bash_history, and fish made its directories under the real XDG ones.
+# CARGO_HOME and the target directory stay where they were: they are cargo's, not a test's.
+set -eu
+[ $# -gt 0 ] || { echo "usage: check-lab-hermetic CMD..." >&2; exit 2; }
+canary=$(mktemp -d "${TMPDIR:-/tmp}/daneel-canary.XXXXXX")
+trap 'rm -rf -- "$canary"' EXIT
+mkdir "$canary/home" "$canary/config" "$canary/state" "$canary/data" "$canary/cache"
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+rc=0
+HOME=$canary/home XDG_CONFIG_HOME=$canary/config XDG_STATE_HOME=$canary/state XDG_DATA_HOME=$canary/data XDG_CACHE_HOME=$canary/cache "$@" || rc=$?
+left=$(cd "$canary" && find . -mindepth 2 | sort)
+if [ -n "$left" ]; then
+	echo "check-lab-hermetic: the tests wrote into the developer's home or XDG directories:" >&2
+	printf '%s\n' "$left" | sed 's|^\./|  |' >&2
+	echo "give whatever started it its own environment with daneel_lab::lab_env (crates/daneel-lab), or set HOME and XDG_* for it" >&2
+	exit 1
+fi
+exit "$rc"

@@ -448,8 +448,20 @@ fn quoting_survives_every_shell() {
             .chain(words.iter().map(String::as_str)),
     );
     let mut tested = 0;
+    // A home of their own: fish makes its directories under XDG_* even with --no-config (scripts/check-lab-hermetic).
+    let home = std::env::temp_dir().join(format!("dt-shells-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("mkdir");
     for shell in ["sh", "dash", "bash", "zsh", "fish"] {
         let mut c = Command::new(shell);
+        c.env("HOME", &home);
+        for (k, d) in [
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_CACHE_HOME", "cache"),
+        ] {
+            c.env(k, home.join(d));
+        }
         // No rc files: they are the machine's, not the shell's. The command takes the place ssh gives it.
         match shell {
             "zsh" => c.arg("-f"),
@@ -471,6 +483,7 @@ fn quoting_survives_every_shell() {
         );
         tested += 1;
     }
+    let _ = std::fs::remove_dir_all(&home);
     assert!(tested >= 1);
 }
 

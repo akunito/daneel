@@ -421,13 +421,16 @@ fn prefix_a_goes_down_the_queue() {
     d.press(0, &["C-b", "a"]);
     d.said("nothing waits for you");
     // An a that went nowhere changes nothing: b still goes to where the last chain began.
+    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
+    let var = format!("DANEEL_BACK_{}", pid.lines().next().unwrap_or("").trim());
+    let before = d.here(&["show-environment", "-gh", &var]);
     d.press(0, &["C-b", "b"]);
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
         h.trim().is_empty()
     });
+    // back writes where it came from just after the client moved: only then is the next value the test's own.
+    d.wait(&["show-environment", "-gh", &var], |v| v != before);
     // What is there is followed only if it is ids: anything else is refused, and said.
-    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
-    let var = format!("DANEEL_BACK_{}", pid.lines().next().unwrap_or("").trim());
     // A name, not ids: a target tmux would take, and that back must not.
     d.here(&["set-environment", "-gh", &var, "main:1.0"]);
     d.press(0, &["C-b", "b"]);

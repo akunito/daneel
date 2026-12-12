@@ -15,6 +15,7 @@ The repository is public. Nothing private goes into code, comments, configs, tes
 - Every tmux command in tests and probes uses `-S <absolute short path>` under the lab root (outside `/run/user/$UID/tmux-$UID/`), `-f /dev/null` or a given config, and `default-shell /bin/sh`. Never `-L`, never the default socket.
 - Use `lab/tmux-lab.sh` (`dtl_start`, `dtl_stop`, `dtl_leak_check`); one-off probes follow the same rules and end with `kill-server` and removing the socket.
 - Run `lab/check-live-tmux-dir` after every test run and every probe; it fails on a stray socket in the live tmux dirs or a stray tmux lock in the runtime dir.
+- The lab has its own HOME and XDG_* (`daneel_lab::lab_env`, `dtl_start`): whatever starts a tmux server or a shell for a test gets them, never the developer's. `scripts/check-lab-hermetic` runs the tests with empty canaries and fails when anything lands there (in `checks.test`, with a negative check).
 
 ## Verification first
 - Every version is pinned: `flake.lock` is committed, and `nix/versions.txt` lists what each tool must be; `checks.versions` fails when a bump changes one without saying so there. A bump is a commit of its own, decided, never a side effect of another change; that goes for new tools and inputs too. A flake that uses this one must not make its inputs follow its own (`inputs.daneel.inputs.nixpkgs.follows`). Tests run on tmux 3.7b (what the hosts run) and 3.8a, both fetched by hash.
