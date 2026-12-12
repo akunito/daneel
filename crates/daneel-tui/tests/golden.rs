@@ -204,3 +204,55 @@ fn ages_and_the_oldest_first() {
     has("5 w5      ~/src ");
     has("7 w7      /h/alice/src ");
 }
+
+/// Board Legend's hosts: ◐ while it is tried again and what it said is recent, `·` off after that, ⚠ when a person must fix it.
+#[test]
+fn a_host_that_does_not_answer_says_how() {
+    let host = |name: &str, code: &str, age_ms: u64| {
+        format!(
+            r#"{{"host":"{name}","ok":false,"error":{{"code":"{code}","message":"{code} here"}},"age_ms":{age_ms},"server":null,"rejected":0,"current":true,"panes":[]}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"hosts":[{},{},{}]}}"#,
+        host("host-b", "host_timeout", 300_000),
+        host("host-c", "host_timeout", 720_000),
+        host("host-d", "host_auth", 5_000)
+    );
+    let mut p = Panel::new(
+        Keymap::preset("default").expect("there is one"),
+        Own {
+            name: Some("host-a".to_owned()),
+            home: None,
+        },
+    );
+    p.news(
+        from_wire(&daneel_json::parse(&text).expect("JSON")).expect("an answer"),
+        0,
+    );
+    let f = p.render(100, 20);
+    let rows: Vec<String> = (0..f.height())
+        .map(|y| frame_text(std::iter::once(f.row(y))))
+        .collect();
+    let row = |name: &str| {
+        rows.iter()
+            .find(|r| r.starts_with(&format!(" {name} ")))
+            .unwrap_or_else(|| panic!("no heading for {name}: {rows:#?}"))
+            .clone()
+    };
+    assert!(
+        row("host-b").starts_with(" host-b ◐ stale, seen 5m ago"),
+        "{}",
+        row("host-b")
+    );
+    assert!(
+        row("host-c").starts_with(" host-c · off, seen 12m ago"),
+        "{}",
+        row("host-c")
+    );
+    assert!(
+        row("host-d").starts_with(" host-d ⚠ host_auth here"),
+        "{}",
+        row("host-d")
+    );
+}

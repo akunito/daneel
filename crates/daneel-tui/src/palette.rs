@@ -275,7 +275,7 @@ impl Palette {
         for host in hosts {
             let health = match &host.health {
                 Health::Ok => format!("answers · {} panes", host.panes.len()),
-                Health::Failed(why) => why.clone(),
+                Health::Failed(why) | Health::Stuck(why) => why.clone(),
                 Health::Unknown => "not heard from yet".to_owned(),
             };
             self.items.push(Item {

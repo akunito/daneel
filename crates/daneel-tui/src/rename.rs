@@ -1,4 +1,4 @@
-//! Renaming a tab of the bar (board Rename of the mockups): one line over the line of the machines, the old name selected, so that typing replaces it.
+//! Renaming a tab of the bar (board Rename of the mockups): one line over the hosts line, the old name selected, so that typing replaces it.
 
 use daneel_core::config::Config;
 use daneel_core::{Code, Error, theme};

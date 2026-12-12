@@ -187,8 +187,8 @@ fn is_stale(h: &HostStatus) -> bool {
     h.error.is_some() && h.age.is_some_and(|a| a < STALE)
 }
 
-/// `! 1 asks · ⧗2 working`, or without words.
-fn marks(out: &mut String, c: Counts, paper: u32, words: bool) {
+/// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
+fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
     let mut first = true;
     for (i, (n, word)) in [
         (c.blocked, "asks"),
@@ -206,6 +206,10 @@ fn marks(out: &mut String, c: Counts, paper: u32, words: bool) {
         first = false;
         let _ = write!(out, "{}{before}", ink(theme::DIM, paper));
         let _ = match (i, words) {
+            _ if stale => {
+                let mark = if i == 0 { ASKS.0 } else { REST[i - 1].0 };
+                write!(out, "{}{mark}{n}", ink(theme::DIM, paper))
+            }
             (0, true) => write!(out, "{} {n} {word} ", plate(paper)),
             (0, false) => write!(out, "{}{n}", plate(paper)),
             (_, true) => write!(
@@ -224,14 +228,21 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
     let of = |color| ink(color, paper);
     let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.host);
     match (h.error, h.counts) {
+        // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.code.exit() == Exit::Human => {
-            let _ = write!(out, "{}! auth ", of(theme::ERROR));
+            let _ = write!(out, "{}⚠ auth ", of(theme::ASKS));
         }
         (Some(_), _) => {
-            let _ = write!(out, "{}◐", of(theme::WORKING));
             let stale = is_stale(h);
+            // ◐ while it is tried again and what it said is recent; after that it is off: `·`, dim (board Legend).
+            let off = !stale && h.age.is_some();
+            let _ = if off {
+                write!(out, "{}·", of(theme::DIM))
+            } else {
+                write!(out, "{}◐", of(theme::WORKING))
+            };
             if let (true, Some(c)) = (stale, h.counts) {
-                marks(out, c, paper, false);
+                marks(out, c, paper, false, true);
             }
             let _ = match (h.age.map(|a| a.as_secs()), stale) {
                 (None, _) => write!(out, " {}no answer ", of(theme::DIM)),
@@ -244,7 +255,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                         3600..86_400 => (s / 3600, 'h'),
                         _ => (s / 86_400, 'd'),
                     };
-                    write!(out, " {}· off, seen {n}{unit} ago ", of(theme::DIM))
+                    write!(out, " {}off, seen {n}{unit} ago ", of(theme::DIM))
                 }
             };
         }
@@ -257,7 +268,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             } else {
                 let _ = write!(out, "{}● ", of(theme::DONE));
             }
-            marks(out, c, paper, true);
+            marks(out, c, paper, true, false);
             if h.rejected > 0 {
                 let _ = write!(out, "{}?{} ", of(theme::DIM), h.rejected);
             }
@@ -454,7 +465,37 @@ mod tests {
         );
         assert_eq!(
             plain(&b.hosts),
-            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d ◐ · off, seen 12m ago   host-e ! auth   host-f … "
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d · off, seen 12m ago   host-e ⚠ auth   host-f … "
+        );
+        // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
+        // asks' colour, never `!`, which is an agent that asks.
+        let part = |from: &str, to: &str| {
+            let h = &b.hosts;
+            h[h.find(from).expect("from")..h.find(to).expect("to")].to_owned()
+        };
+        let dim = format!("fg=#{:06x}", theme::DIM);
+        let stale = part("host-c", "host-d");
+        for state in [theme::ASKS, theme::DONE, theme::WORKING] {
+            let c = format!("fg=#{state:06x}");
+            assert!(
+                !stale[stale.find('◐').expect("◐") + 3..].contains(&c),
+                "stale counts in a state's colour: {stale}"
+            );
+        }
+        assert!(stale.contains(&dim));
+        let off = part("host-d", "host-e");
+        assert!(
+            !off.contains('◐') && off.contains(&format!("{dim},bg=#{:06x}]·", theme::HOST_CHIP)),
+            "{off}"
+        );
+        let auth = part("host-e", "host-f");
+        assert!(
+            auth.contains(&format!(
+                "fg=#{:06x},bg=#{:06x}]⚠ auth",
+                theme::ASKS,
+                theme::HOST_CHIP
+            )),
+            "{auth}"
         );
         // Those of the hosts that answer, or did until just now.
         assert!(plain(&b.counts).contains("!2 ✗0 ✓2 ⧗4"));

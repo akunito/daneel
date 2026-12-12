@@ -3,6 +3,7 @@
 use crate::STALE;
 use crate::list::{Row, host_json};
 use daneel_core::state::{AgentState, Block};
+use daneel_core::{Code, Exit};
 use daneel_json::Value;
 use std::time::Duration;
 
@@ -35,8 +36,10 @@ pub struct HostPanes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Health {
     Ok,
-    /// Why it does not answer.
+    /// Why it does not answer; it is tried again.
     Failed(String),
+    /// Why it does not answer, and a person must fix it (a refused login, a host key, no agent): it is not tried again by itself (board Legend ⚠).
+    Stuck(String),
     /// It has not been asked yet, or not since the machine was suspended.
     Unknown,
 }
@@ -69,7 +72,7 @@ impl HostPanes {
     pub fn counts(&self) -> bool {
         match self.health {
             Health::Ok => true,
-            Health::Failed(_) => self.age.is_some_and(|a| a < STALE),
+            Health::Failed(_) | Health::Stuck(_) => self.age.is_some_and(|a| a < STALE),
             Health::Unknown => false,
         }
     }
@@ -191,7 +194,15 @@ fn text(v: &Value, key: &str) -> Option<String> {
 fn host(v: &Value) -> Option<HostPanes> {
     let health = match (v.get("current")?.as_bool()?, v.get("error")) {
         (false, _) => Health::Unknown,
-        (true, Some(e)) => Health::Failed(text(e, "message")?),
+        (true, Some(e)) => {
+            let why = text(e, "message")?;
+            let code = text(e, "code").and_then(|c| Code::ALL.iter().find(|k| k.name() == c));
+            if code.is_some_and(|c| c.exit() == Exit::Human) {
+                Health::Stuck(why)
+            } else {
+                Health::Failed(why)
+            }
+        }
         (true, None) => Health::Ok,
     };
     let int = |v: &Value, k| v.get(k).and_then(Value::as_i64);
@@ -245,8 +256,8 @@ fn pane(v: &Value) -> Option<PaneRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use daneel_core::Error;
     use daneel_core::state::Block;
-    use daneel_core::{Code, Error};
 
     #[test]
     fn what_goes_in_comes_out() {
@@ -303,6 +314,13 @@ mod tests {
             health,
             [&Health::Ok, &failed, &Health::Unknown, &Health::Unknown]
         );
+        // A person must fix it (board Legend ⚠): the panel tells it from a host that is tried again.
+        let auth = Error::new(Code::HostAuth, "refused").at("x");
+        let wire = to_wire([(row(Some(&auth), None), true, vec![])].into_iter()).to_string();
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
+            panic!("{wire}");
+        };
+        assert_eq!(h[0].health, Health::Stuck("refused".to_owned()));
         let server = Some(ServerId {
             pid: 42,
             start_time: 99,

@@ -63,7 +63,7 @@ let
   # E: expands with the flags of the line around it, strftime too: the ctx chip's %% is one % here as well (measured on 3.7b)
   tabs = here: "#{W:#{?${here},#{E:@daneel_drag_tab},},#{?${here},#{E:@daneel_drag_current},}}";
 
-  # the machines line, with the tab under the pointer over it
+  # the hosts line, with the tab under the pointer over it
   zoneMark = "#{?${same (var "Z") "left"},◧,#{?${same (var "Z") "right"},◨,#{?${same (var "Z") "above"},⬒,#{?${same (var "Z") "below"},⬓,⇄}}}}";
   zoneSays = "#{?${same (var "Z") "swap"},swap,split ${var "Z"}}";
   ghost = let g = bar.tab { paper = ui; ink = ground; mark = _: ground; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; }; in "#{W:#{?${isSource},${g},},#{?${isSource},${g},}}";

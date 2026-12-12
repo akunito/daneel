@@ -369,8 +369,19 @@ impl Panel {
             Health::Unknown => {
                 x = f.put(x, y, "… not known yet", FAINT, w);
             }
+            // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
+            Health::Stuck(why) => {
+                x = f.put(x, y, "⚠", ink(theme::ASKS), w) + 1;
+                x = f.put(x, y, why, FAINT, w);
+            }
             Health::Failed(why) => {
-                x = f.put(x, y, "◐", WARN, w) + 1;
+                // ◐ while it is tried again and what it said is recent; after that it is off: `·` (board Legend).
+                let off = h.age.is_some_and(|a| a >= STALE);
+                x = if off {
+                    f.put(x, y, "·", FAINT, w) + 1
+                } else {
+                    f.put(x, y, "◐", WARN, w) + 1
+                };
                 let seen = match h.age {
                     Some(a) if a < STALE => format!("stale, seen {} ago", ago(a)),
                     Some(a) => format!("off, seen {} ago", ago(a)),

@@ -234,7 +234,7 @@ let
   # would select the one it is swapped with, measured). With its session: a window that somebody looks at from another machine
   # is in their session too, and by its id alone it is for tmux in the one that was used last. A swap in that one gives them
   # another window, which closing the view would then close (measured).
-  # Daneel's own line editor (board Rename), in a popup of one line over the line of the machines; tmux's prompt in the same
+  # Daneel's own line editor (board Rename), in a popup of one line over the hosts line; tmux's prompt in the same
   # colours where that is too narrow for it. display-popup -E holds what comes after it until it closes (measured). Ids only.
   # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
   rename = id: index: old: lib.concatStringsSep " ; " [
