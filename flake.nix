@@ -524,6 +524,20 @@
             done
           '';
 
+          # scripts/check-mutants runs in a night window (half an hour: not here); its comparison with nix/mutants-baseline.txt is. It can fail:
+          # a new survivor fails, the same ones moved by an edit above them pass.
+          mutants-compare = mkCheck "mutants-compare" [ ] ''
+            mkdir -p nix same moved new && cp ${./nix/mutants-baseline.txt} nix/mutants-baseline.txt
+            sed -E 's/^([^:]+): /\1:7:7: /' nix/mutants-baseline.txt >same/missed.txt
+            sed -E 's/^([^:]+): /\1:907:3: /' nix/mutants-baseline.txt >moved/missed.txt
+            { cat same/missed.txt; echo 'crates/daneel-core/src/redact.rs:1:1: replace key_body -> bool with false in key_body'; } >new/missed.txt
+            scripts/check-mutants --compare same
+            scripts/check-mutants --compare moved
+            if scripts/check-mutants --compare new 2>err; then echo "check-mutants passed a new survivor" >&2; exit 1; fi
+            grep -q 'key_body -> bool with false' err
+            echo "rejected as expected: a new survivor"
+          '';
+
           # A retired mark stays gone, in the docs too (the whole flake source: the filtered one leaves them out). It can fail: ✕ in a doc.
           glyphs = mkCheck "glyphs" [ ] ''
             (cd ${self} && scripts/check-glyphs)

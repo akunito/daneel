@@ -1,0 +1,52 @@
+#!/bin/sh
+# check-mutants: cargo-mutants over the code where a bug that no test sees costs most (the secret redactor, shell quoting), compared
+# with nix/mutants-baseline.txt: a mutant that survives (missed) and is not in the baseline fails. One that times out made the tests hang,
+# which fails any gate: caught (and a timeout's count moves with the machine's load, which would make the check flaky). It takes minutes: run
+# it in a lab machine's night window, not in a hook. A survivor is keyed by file and mutation without line:column, so an edit above it
+# does not make it new; the same mutation twice in one function counts twice.
+#   scripts/check-mutants             run, then compare
+#   scripts/check-mutants --update    run, then write the baseline (a commit of its own, saying why each new survivor is acceptable)
+#   scripts/check-mutants --compare D compare D/missed.txt (a cargo-mutants output dir) only
+# MUTANTS_ARGS adds to cargo mutants' arguments (e.g. `--re escape` for part of a run: what it does not cover is not judged).
+# Run from the repository root, inside `nix develop`.
+set -eu
+files="crates/daneel-core/src/redact.rs crates/daneel-core/src/quote.rs"
+base=nix/mutants-baseline.txt
+
+survivors() {
+	[ ! -f "$1/missed.txt" ] || sed -E 's/^([^:]+):[0-9]+:[0-9]+: /\1: /' "$1/missed.txt" | LC_ALL=C sort
+}
+
+run() {
+	out=$(mktemp -d "${TMPDIR:-/tmp}/check-mutants.XXXXXX")
+	set --
+	for f in $files; do set -- "$@" -f "$f"; done
+	# exit 2 = some missed, 3 = some timed out: both are judged against the baseline below; anything else is a failure to run
+	rc=0
+	# shellcheck disable=SC2086 # MUTANTS_ARGS is split on purpose
+	cargo mutants -p daneel-core "$@" ${MUTANTS_ARGS:-} -j "${MUTANTS_JOBS:-4}" --timeout 60 -o "$out" >&2 || rc=$?
+	case $rc in 0 | 2 | 3) ;; *) echo "check-mutants: cargo mutants failed (rc $rc), output in $out" >&2; exit 1 ;; esac
+	dir=$out/mutants.out
+}
+
+case ${1:-} in
+--compare) dir=$2 ;;
+--update)
+	[ -z "${MUTANTS_ARGS:-}" ] || { echo "check-mutants: --update needs the whole run (MUTANTS_ARGS is set)" >&2; exit 2; }
+	run; survivors "$dir" >"$base"; echo "check-mutants: $(wc -l <"$base") survivors written to $base"; exit 0 ;;
+'') run ;;
+*) echo "usage: scripts/check-mutants [--update | --compare DIR]" >&2; exit 2 ;;
+esac
+
+[ -f "$dir/caught.txt" ] || [ -f "$dir/missed.txt" ] || { echo "check-mutants: no cargo-mutants results in $dir" >&2; exit 1; }
+now=$(mktemp "${TMPDIR:-/tmp}/check-mutants-now.XXXXXX")
+survivors "$dir" >"$now"
+new=$(LC_ALL=C comm -13 "$base" "$now")
+gone=$(LC_ALL=C comm -23 "$base" "$now" | wc -l)
+rm -f "$now"
+if [ -n "$new" ]; then
+	printf '%s\n' "$new" >&2
+	echo "check-mutants: new surviving mutants (above): a test should catch each, or --update says why it may live" >&2
+	exit 1
+fi
+echo "check-mutants: ok, no new survivors ($gone of the baseline now caught: --update to drop them)"

@@ -46,7 +46,7 @@ The design was reviewed by several independent AI audits (each finding checked i
 What exists today, and where it runs:
 
 - L0, L1, L2 and L2.5 run in `nix flake check`, on tmux 3.7b and 3.8a, with the lab's own home (`scripts/check-lab-hermetic`); the pre-push hook runs the workspace tests on the developer's machine, in the development shell, with tmux 3.7b as the server.
-- In L1, property tests with saved seeds exist for the panel, the palette and the rename editor (`crates/daneel-tui/src/props.rs`), and property tests without one yet for the JSON parser; random-input tests for the terminal input parser and the secret redactor; one table of hostile names for every way Daneel passes them on (`tests/hostile.rs`). Mutation testing is not run by anything yet: `cargo-mutants` is only in the development shell, used by hand.
+- In L1, property tests with saved seeds exist for the panel, the palette and the rename editor (`crates/daneel-tui/src/props.rs`), and property tests without one yet for the JSON parser; random-input tests for the terminal input parser and the secret redactor; one table of hostile names for every way Daneel passes them on (`tests/hostile.rs`). Mutation testing covers the secret redactor and shell quoting: `scripts/check-mutants` (about half an hour on a laptop, so in a night window, not in a hook) fails when a mutant survives that `nix/mutants-baseline.txt` does not list (24 today, each judged equivalent, unreachable or not worth a test); the flake checks its comparison, with a new survivor as the negative.
 - One L4 test exists (`nix build .#vm-test`, two NixOS virtual machines) and runs by hand: it needs KVM.
 - L1r, L3 and L5 to L8 do not exist yet.
 
