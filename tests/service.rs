@@ -612,7 +612,7 @@ fn an_ask_of_this_machine_is_snoozed_too() {
         &["here"],
         |h| {
             format!(
-                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}"}}"#,
+                r#","self":{{"name":"here"}},"tmux":{{"socket":"{}","push":true}}"#,
                 h.path("here/tmux").display()
             )
         },
@@ -648,6 +648,47 @@ fn an_ask_of_this_machine_is_snoozed_too() {
     let o = l.daneel(&["snooze", &window]).output().expect("spawn");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     l.wait_status("snoozed by its window", |s| !s.contains('!'));
+    // The tabs learn it from the bar's variables: this machine's pane by its id, another machine's as its tab's @daneel_target names it.
+    l.set_state("host-b", "ask");
+    let bserver =
+        l.h.tmux("host-b", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let bpane = l.h.tmux(
+        "host-b",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let bpane = bpane.trim_start_matches('%');
+    l.wait_status("host-b asks", |s| s.contains('!'));
+    let o = l
+        .daneel(&["snooze", "host-b", &bserver, bpane])
+        .output()
+        .expect("spawn");
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let want = [pane.trim(), &format!("host-b/{bserver}/{bpane}")].map(|k| format!(" {k} "));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let env =
+            l.h.tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"]);
+        if want.iter().all(|k| env.contains(k.as_str())) {
+            break;
+        }
+        assert!(Instant::now() < end, "{env:?} lacks {want:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Back in the queue: gone from it.
+    let o = l
+        .daneel(&["unsnooze", "host-b", &bserver, bpane])
+        .output()
+        .expect("spawn");
+    assert!(o.status.success());
+    let end = Instant::now() + Duration::from_secs(10);
+    while l
+        .h
+        .tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"])
+        .contains("host-b/")
+    {
+        assert!(Instant::now() < end, "still snoozed in the bar's variable");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     for bad in ["@x", "@999", "1", "@", "@1;kill-server"] {
         let o = l
             .daneel(&["--json", "snooze", bad])

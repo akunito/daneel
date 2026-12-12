@@ -41,6 +41,13 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
         &["set-environment", "-gh", "DANEEL_HOSTS", &bar.hosts, ";"],
         &["set-environment", "-gh", "DANEEL_SELF", own, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_SNOOZED",
+            &bar.snoozed,
+            ";",
+        ],
         &["set-environment", "-gh", "DANEEL_UNTIL", &until, ";"],
         &["list-clients", "-F", "#{client_name}"],
     ]

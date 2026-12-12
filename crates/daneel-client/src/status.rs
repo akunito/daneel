@@ -80,6 +80,9 @@ pub(crate) struct Bar {
     /// Always `COUNTS_WIDTH` columns, so that what comes after it never moves.
     pub counts: String,
     pub hosts: String,
+    /// The asks that are snoozed, for the tabs to show ◷: ` %5 host-b/PID-START/7 `, this machine's by pane id, another's as a tab's
+    /// `@daneel_target` names it; blanks around each, for `#{m:* KEY *,…}`.
+    pub snoozed: String,
 }
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
@@ -121,6 +124,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>) -> Bar {
     Bar {
         counts: counts(total),
         hosts: chips,
+        snoozed: String::new(),
     }
 }
 

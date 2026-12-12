@@ -14,6 +14,7 @@ use daneel_json::{Value, parse_bytes};
 use daneel_proto::Reply;
 use daneel_sys::since_boot;
 use daneel_transport::{Agents, Role, local_socket, private_dir};
+use std::fmt::Write as _;
 use std::fs::{File, TryLockError};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -341,10 +342,26 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
             }
         })
         .collect();
-    (
-        status::line(&rows),
-        status::bar(&rows, config.self_name.as_deref()),
-    )
+    let mut bar = status::bar(&rows, config.self_name.as_deref());
+    let at = unix_now();
+    bar.snoozed.push(' ');
+    for (h, s) in hosts.iter().zip(&held) {
+        let Some((r, _)) = s.last.as_ref().filter(|_| s.is_current(now, limit)) else {
+            continue;
+        };
+        for z in s.snoozed.iter().filter(|z| holds(z, r, at)) {
+            let _ = if h.local {
+                write!(bar.snoozed, "%{} ", z.pane)
+            } else {
+                write!(
+                    bar.snoozed,
+                    "{}/{}-{}/{} ",
+                    h.name, z.server.0, z.server.1, z.pane
+                )
+            };
+        }
+    }
+    (status::line(&rows), bar)
 }
 
 fn socket_path(runtime: &Path) -> PathBuf {
