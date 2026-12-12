@@ -235,6 +235,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     };
     let here = queue.iter().position(|q| id(q.3, q.4).0);
     let (_, _, _, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
+    remember(config, &client.name);
     let s = h.server.expect("only hosts with a server are queued");
     match id(h, p).1 {
         None => open(config, s.pid, p.pane_id),
@@ -248,6 +249,76 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
             )
         }
     }
+}
+
+/// Where a client was before `next` took it away, for `back`: a hidden variable of the server for each client (by its process, as its name has
+/// slashes); what is in it is ids only.
+fn remember(config: &Config, client: &str) {
+    let args = [
+        "display-message",
+        "-p",
+        "-c",
+        client,
+        "#{client_pid} #{session_id}:#{window_id}.#{pane_id}",
+    ];
+    let Some(at) = local_tmux(config, &args, DEADLINE) else {
+        return;
+    };
+    if let Some((pid, place)) = at.trim().split_once(' ') {
+        let _ = local_tmux(
+            config,
+            &[
+                "set-environment",
+                "-gh",
+                &format!("DANEEL_BACK_{pid}"),
+                place,
+            ],
+            DEADLINE,
+        );
+    }
+}
+
+/// `prefix b`: the client goes back to where it was before `next` took it away.
+pub fn back(config: &Config) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let pid = local_tmux(
+        config,
+        &["display-message", "-p", "-c", &client.name, "#{client_pid}"],
+        DEADLINE,
+    );
+    let var = format!("DANEEL_BACK_{}", pid.unwrap_or_default().trim());
+    let place =
+        local_tmux(config, &["show-environment", "-gh", &var], DEADLINE).unwrap_or_default();
+    let place = place
+        .trim()
+        .strip_prefix(&format!("{var}="))
+        .ok_or("there is nowhere to go back to")?
+        .to_owned();
+    // Only ids, as `remember` wrote them: anything else is not followed.
+    if !place
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b"$@%:.".contains(&b))
+    {
+        return Err("there is nowhere to go back to");
+    }
+    let (window, _) = place
+        .split_once('.')
+        .ok_or("there is nowhere to go back to")?;
+    remember(config, &client.name);
+    let args = [
+        "switch-client",
+        "-c",
+        &client.name,
+        "-t",
+        window,
+        ";",
+        "select-pane",
+        "-t",
+        &place,
+    ];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("that place is gone")
 }
 
 /// A word to whoever looks at that client; nothing when it cannot be said.
