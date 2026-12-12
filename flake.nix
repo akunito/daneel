@@ -495,6 +495,20 @@
               done
             '';
 
+          # The bar's colours are theme.rs's. It can fail: a token that differs, and a colour that is no token.
+          theme = mkCheck "theme" [ ] ''
+            cp -r ${./nix} nix && chmod -R u+w nix
+            scripts/check-theme
+            for bad in 's/^  error = "#f27a80";/  error = "#f07178";/' 's/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/'; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              sed -i "$bad" "$TMPDIR/m/nix/tmux/bar.nix"
+              ! cmp -s nix/tmux/bar.nix "$TMPDIR/m/nix/tmux/bar.nix" || { echo "the mutation did not apply: $bad" >&2; exit 1; }
+              if (cd "$TMPDIR/m" && scripts/check-theme) 2>"$TMPDIR/err"; then echo "check-theme passed with: $bad" >&2; exit 1; fi
+              grep -q 'check-theme: the bar and theme.rs disagree' "$TMPDIR/err"
+              echo "rejected as expected: $bad"
+            done
+          '';
+
           # A retired mark stays gone, in the docs too (the whole flake source: the filtered one leaves them out). It can fail: ✕ in a doc.
           glyphs = mkCheck "glyphs" [ ] ''
             (cd ${self} && scripts/check-glyphs)

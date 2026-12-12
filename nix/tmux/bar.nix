@@ -12,10 +12,11 @@ let
   ui = "#c49bff";
   asks = "#ff9e64";
   done = "#8fd18b";
-  error = "#f07178";
+  error = "#f27a80";
   working = "#e6c07b";
   host = "#7fd4d9";
-  hostChip = "#1c3a3f";
+  bright = "#eef2f7";
+  hostTag = "#1f3d44";
   pill = "#262c37";
   panel = "#171b23";
   slot = "#2b2342";
@@ -40,7 +41,7 @@ let
   named = n: "#{window_index} #{=/${toString n}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
   # the machine, before that
   machine = styled: let s = x: if styled == null then "" else x; in
-    "#{?#{@daneel_host},${s "#[fg=${hostChip}]"}${left}${s "#[fg=${host}]#[bg=${hostChip}]#[nobold]"}#{=/8/…:@daneel_host}${s "#[fg=${hostChip}]#[bg=${toString styled}]"}${right} ,}";
+    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:@daneel_host}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
 
   # The mark from two evaluations of the state, not five: a chain of s/// (3.7b takes several, and #[…] in what they put), and only on a
   # state of the list, as a state is whatever another machine's title says (a test sends #[bg=red]). Each evaluation of `state` costs:
@@ -81,7 +82,7 @@ let
   minCols = 44; # of a client that gets the counts
   hint = "prefix g daneel · prefix a next";
   # While prefix is held the right of the first line says what comes next (board Main, key strip): the keys there are, not the planned ones.
-  strip = let k = key: what: "#[fg=#eef2f7]#[bold]${key}#[nobold]#[fg=${dim}] ${what}"; in
+  strip = let k = key: what: "#[fg=${bright}]#[bold]${key}#[nobold]#[fg=${dim}] ${what}"; in
     "#[fg=${ground}]#[bg=${ui}]#[bold] PREFIX #[nobold]#[bg=${status}] ${lib.concatStringsSep " · " [ (k "g" "panel") (k "a" "next") (k "u" "menu") (k "v" "palette") (k "?" "keys") ]} ";
   # Its columns: `#{w:}` of literal text takes it for a variable name and is 0 (measured on 3.7b), so counted here.
   stripCols = 56;
@@ -207,9 +208,9 @@ let
   '';
   # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
   arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
-    "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=#eef2f7]${lib.optionalString (side == "l") "‹"}"
+    "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
     + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✗,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
-    + "#[fg=#eef2f7]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
+    + "#[fg=${bright}]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
   arrowPaper = "#20262f";
   scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
 
