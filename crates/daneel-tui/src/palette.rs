@@ -68,11 +68,11 @@ const ACTIONS: [(&str, &str, &str); 7] = [
     ("panel.state", "Panel: only what works", "working"),
 ];
 
-struct Item {
-    kind: Kind,
+pub(crate) struct Item {
+    pub(crate) kind: Kind,
     /// For `Uses`: never a name that a pane or a host chose.
     id: String,
-    label: String,
+    pub(crate) label: String,
     /// Where the state words begin in the label, in characters, and their colour.
     state_at: Option<(usize, Style)>,
     /// The line under the list: bold, then the rest.
@@ -87,11 +87,11 @@ struct Item {
 }
 
 pub struct Palette {
-    items: Vec<Item>,
-    needle: String,
+    pub(crate) items: Vec<Item>,
+    pub(crate) needle: String,
     /// Score, item, the matched characters. Kept, not made anew at each key.
-    shown: Vec<(i32, usize, u128)>,
-    sel: usize,
+    pub(crate) shown: Vec<(i32, usize, u128)>,
+    pub(crate) sel: usize,
     top: usize,
     said: Option<String>,
     uses: Uses,

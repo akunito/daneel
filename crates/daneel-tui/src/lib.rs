@@ -4,6 +4,8 @@
 mod fuzzy;
 mod model;
 mod palette;
+#[cfg(test)]
+mod props;
 mod recent;
 mod rename;
 mod run;

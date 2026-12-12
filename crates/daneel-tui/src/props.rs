@@ -1,0 +1,326 @@
+//! Properties of the panel, the palette and the rename editor: random keys, pastes, answers, messages and sizes. Each one was made to find a
+//! bug that once shipped, and did so with its fix reverted (log of the commit that added them): c02b1c8 (Enter after Home on the first row),
+//! 2b05728 (a message in a popup under 48 columns overflowed), e157761 (Enter on the unchanged name renamed).
+
+use crate::model::{Own, Panel};
+use crate::palette::{Kind, Palette};
+use crate::recent::Uses;
+use crate::rename::{Done, Rename};
+use daneel_client::panel::{Answer, HostPanes, from_wire};
+use daneel_core::keymap::Keymap;
+use daneel_core::state::{AgentState, Block};
+use daneel_lab::prop::{Rng, check};
+use daneel_term::{Frame, Key};
+
+const HOSTS: &str = include_str!("../../../tests/fixtures/panel.json");
+const NOW: i64 = 1_800_000_000;
+/// Measured (debug build, on a laptop): 2000 cases took 7.3 s for the panel, 10.5 s for the palette, 0.03 s for rename; with each fix reverted the
+/// bug was found at case 2 (panel), 150 (palette) and 1 (rename). The seeds that found them run first, whatever the count.
+const CASES: u64 = 500;
+
+fn hosts() -> Vec<HostPanes> {
+    match from_wire(&daneel_json::parse(HOSTS).expect("JSON")) {
+        Some(Answer::Hosts(h)) => h,
+        _ => panic!("the fixture is a list of hosts"),
+    }
+}
+
+/// What the service may say next: the fixture with hosts and panes dropped, states shuffled and asks snoozed, or no list at all.
+fn answer(seed: u64) -> Answer {
+    let mut r = Rng::new(seed);
+    match r.below(10) {
+        0 => return Answer::NoService,
+        1 => return Answer::OtherConfig,
+        _ => {}
+    }
+    let states = [
+        None,
+        Some(AgentState::Idle),
+        Some(AgentState::Working),
+        Some(AgentState::Done),
+        Some(AgentState::Error),
+        Some(AgentState::Blocked(Block::Unspecified)),
+    ];
+    let mut hs = hosts();
+    hs.retain(|_| r.below(5) != 0);
+    for h in &mut hs {
+        h.panes.retain(|_| r.below(4) != 0);
+        for p in &mut h.panes {
+            if r.below(3) == 0 {
+                p.state = *r.pick(&states);
+            }
+            p.snoozed = if r.below(4) == 0 { NOW + 600 } else { 0 };
+        }
+    }
+    Answer::Hosts(hs)
+}
+
+fn rows_fit(f: &Frame, w: usize, h: usize) -> Result<(), String> {
+    if f.width() != w || f.height() != h {
+        return Err(format!("{w}x{h} drawn as {}x{}", f.width(), f.height()));
+    }
+    match (0..h).find(|&y| f.row(y).len() != w) {
+        Some(y) => Err(format!("row {y} is {} wide, not {w}", f.row(y).len())),
+        None => Ok(()),
+    }
+}
+
+fn key(r: &mut Rng, of: &[Key], letters: &str) -> Key {
+    if r.below(3) == 0 {
+        let cs: Vec<char> = letters.chars().collect();
+        Key::Char(*r.pick(&cs))
+    } else {
+        *r.pick(of)
+    }
+}
+
+const MOVES: [Key; 14] = [
+    Key::Up,
+    Key::Down,
+    Key::Home,
+    Key::End,
+    Key::PageUp,
+    Key::PageDown,
+    Key::Tab,
+    Key::BackTab,
+    Key::Enter,
+    Key::Esc,
+    Key::Backspace,
+    Key::Left,
+    Key::Right,
+    Key::Ctrl('u'),
+];
+
+#[derive(Clone, Debug)]
+enum Step {
+    Key(Key),
+    Paste(String),
+    News(u64),
+    Size(usize, usize),
+    Say(usize),
+}
+
+const SAID: [&str; 3] = [
+    "that pane is gone",
+    "the service is not running: daneel client run",
+    "x",
+];
+
+fn steps(r: &mut Rng, letters: &str, news: bool) -> Vec<Step> {
+    let mut v = vec![Step::Size(r.range(1, 200), r.range(1, 60))];
+    if news {
+        v.push(Step::News(r.word()));
+    }
+    for _ in 0..r.range(0, 40) {
+        v.push(match r.below(12) {
+            0 if news => Step::News(r.word()),
+            1 => Step::Size(r.range(1, 200), r.range(1, 60)),
+            2 => Step::Paste(
+                ["web", "a\tb\nc", "#[bg=red]", "日本語"][r.below(4) as usize].to_owned(),
+            ),
+            3 => Step::Say(r.below(SAID.len() as u64) as usize),
+            _ => Step::Key(key(r, &MOVES, letters)),
+        });
+    }
+    v
+}
+
+/// After each step, drawn at the size of the moment: every row as wide as asked, the selected line among the lines; in sight unless moved
+/// past an edge, and when it is in sight, not marked as past one (the next Enter opens it: c02b1c8).
+#[test]
+fn panel() {
+    check(
+        "panel",
+        &[0xdaa6_6d2c_7ddf_743f],
+        CASES,
+        |r| steps(r, "jkgG/?sz abweb>@#", true),
+        |steps| {
+            let mut p = Panel::new(
+                Keymap::preset("default").expect("there is one"),
+                Own {
+                    name: Some("host-a".to_owned()),
+                    home: None,
+                },
+            );
+            let (mut w, mut h) = (80, 24);
+            for s in steps {
+                match s {
+                    Step::Key(k) => drop(p.key(*k)),
+                    Step::Paste(t) => p.paste(t),
+                    Step::News(seed) => p.news(answer(*seed), NOW),
+                    Step::Size(a, b) => (w, h) = (*a, *b),
+                    Step::Say(_) => p.say("this machine does not answer"),
+                }
+                let f = p.render(w, h);
+                rows_fit(&f, w, h)?;
+                if p.help || p.lines.is_empty() {
+                    continue;
+                }
+                if p.at >= p.lines.len() {
+                    return Err(format!("line {} selected of {}", p.at, p.lines.len()));
+                }
+                let body = p.page;
+                let more = usize::from(body >= 6 && p.selected().is_some());
+                let seen = p.at >= p.top && p.at + more < p.top + body;
+                if !p.beyond && !seen {
+                    return Err(format!(
+                        "line {} selected, lines {}..{} shown",
+                        p.at,
+                        p.top,
+                        p.top + body
+                    ));
+                }
+                if p.beyond && seen {
+                    return Err(format!(
+                        "line {} is in sight and marked as past an edge: Enter would not open it",
+                        p.at
+                    ));
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
+/// After each step, drawn at the size of the moment, whatever was said (2b05728); the selected item among those shown; `>`, `#`, `@`
+/// show only their kind.
+#[test]
+fn palette() {
+    let keys = vec![
+        ("a".to_owned(), "client.next"),
+        ("g".to_owned(), "panel.show"),
+    ];
+    check(
+        "palette",
+        &[0x52b8_cc6a_14ef_3063],
+        CASES,
+        |r| steps(r, ">#@ abhost-webnext", true),
+        |steps| {
+            let mut p = Palette::new(
+                Uses::default(),
+                keys.clone(),
+                Some("host-a".to_owned()),
+                None,
+                NOW,
+            );
+            let (mut w, mut h) = (80, 24);
+            for s in steps {
+                match s {
+                    Step::Key(k) => drop(p.key(*k)),
+                    Step::Paste(t) => p.paste(t),
+                    Step::News(seed) => match answer(*seed) {
+                        Answer::Hosts(hs) => p.news(&hs),
+                        _ => p.no_hosts("the service is not running: daneel client run"),
+                    },
+                    Step::Size(a, b) => (w, h) = (*a, *b),
+                    Step::Say(i) => p.say(SAID[*i]),
+                }
+                let f = p.render(w, h);
+                rows_fit(&f, w, h)?;
+                if !p.shown.is_empty() && p.sel >= p.shown.len() {
+                    return Err(format!("item {} selected of {}", p.sel, p.shown.len()));
+                }
+                let only = match p.needle.chars().next() {
+                    Some('>') => Some(Kind::Action),
+                    Some('#') => Some(Kind::Session),
+                    Some('@') => Some(Kind::Host),
+                    _ => None,
+                };
+                if let Some(k) = only
+                    && let Some(s) = p.shown.iter().find(|s| p.items[s.1].kind != k)
+                {
+                    return Err(format!(
+                        "{:?} shows {:?} {:?}",
+                        p.needle, p.items[s.1].kind, p.items[s.1].label
+                    ));
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
+const NAMES: [&str; 5] = [
+    "web",
+    "",
+    "a b",
+    "日本語",
+    "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+];
+
+/// Any keys but Enter and Escape, then: drawn at any width with every row as wide; Escape keeps the name; Enter saves only a name that
+/// is not blank and not the old one (e157761: saving it unchanged also stops tmux from naming the tab after its program).
+#[test]
+fn rename() {
+    const EDIT: [Key; 8] = [
+        Key::Left,
+        Key::Right,
+        Key::Home,
+        Key::End,
+        Key::Backspace,
+        Key::Up,
+        Key::Tab,
+        Key::Ctrl('u'),
+    ];
+    check(
+        "rename",
+        &[0x3c6e_f372_fe94_f82a],
+        4 * CASES,
+        |r| {
+            let mut v = vec![
+                Step::Say(r.below(NAMES.len() as u64) as usize),
+                Step::Size(r.range(1, 200), 1),
+            ];
+            for _ in 0..r.range(0, 12) {
+                v.push(match r.below(8) {
+                    0 => Step::Paste(
+                        ["web", "a\nb", "#{pane_id}", "日本"][r.below(4) as usize].to_owned(),
+                    ),
+                    _ => Step::Key(key(r, &EDIT, "webn 2日")),
+                });
+            }
+            v
+        },
+        |steps| {
+            let made = || {
+                let mut name = "web";
+                let mut w = 80;
+                for s in steps {
+                    match s {
+                        Step::Say(i) => name = NAMES[*i],
+                        Step::Size(a, _) => w = *a,
+                        _ => {}
+                    }
+                }
+                let mut r = Rename::new("2 x", name);
+                for s in steps {
+                    match s {
+                        Step::Key(k) => assert_eq!(r.key(*k), None, "{k:?} ends nothing"),
+                        Step::Paste(t) => r.paste(t),
+                        _ => {}
+                    }
+                }
+                (r, name, w)
+            };
+            let (r, name, w) = made();
+            rows_fit(&r.render(w), w, 1)?;
+            let (mut r, _, _) = made();
+            if r.key(Key::Esc) != Some(Done::Cancel) {
+                return Err("Escape saved".to_owned());
+            }
+            let (mut r, _, _) = made();
+            let text = r.text();
+            let want = if text.trim().is_empty() || text == Rename::new("2 x", name).text() {
+                Done::Cancel
+            } else {
+                Done::Save(text.clone())
+            };
+            match r.key(Key::Enter) {
+                Some(d) if d == want => Ok(()),
+                got => Err(format!(
+                    "Enter on {text:?} (was {name:?}) gave {got:?}, not {want:?}"
+                )),
+            }
+        },
+    );
+}

@@ -6,5 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+
+[dev-dependencies]
+daneel-lab = { path = "../daneel-lab" }
+
 [lints]
 workspace = true

@@ -3,6 +3,7 @@
 mod capture;
 mod golden;
 mod hosts;
+pub mod prop;
 
 pub use capture::parse_capture;
 pub use golden::{check_golden, check_goldens, frame_text, golden};

@@ -79,6 +79,9 @@ dependencies = [
 [[package]]
 name = "daneel-json"
 version = "0.0.0"
+dependencies = [
+ "daneel-lab",
+]
 
 [[package]]
 name = "daneel-lab"

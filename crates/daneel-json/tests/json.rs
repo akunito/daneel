@@ -1,4 +1,5 @@
 use daneel_json::{ErrorKind, MAX_DEPTH, Value, parse, parse_bytes};
+use daneel_lab::prop::Rng;
 
 fn kind(s: &str) -> ErrorKind {
     match parse(s) {
@@ -145,51 +146,36 @@ fn writer_escapes_everything_a_terminal_could_act_on() {
     assert_eq!(Value::Float(1.0).to_string(), "1.0");
 }
 
-/// xorshift64*; a failing seed is printed, add it to SEEDS.
-struct Rng(u64);
+/// Random values for the properties below; a failing seed is printed, add it to SEEDS.
+fn string(r: &mut Rng) -> String {
+    (0..r.below(8))
+        .map(|_| {
+            let max = [0x20, 0x80, 0x100, 0x3000, 0x11_0000][r.below(5) as usize];
+            char::from_u32(r.below(max) as u32).unwrap_or('\u{fffd}')
+        })
+        .collect()
+}
 
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        (self.next() >> 32) % n
-    }
-
-    fn string(&mut self) -> String {
-        (0..self.below(8))
-            .map(|_| {
-                let max = [0x20, 0x80, 0x100, 0x3000, 0x11_0000][self.below(5) as usize];
-                char::from_u32(self.below(max) as u32).unwrap_or('\u{fffd}')
-            })
-            .collect()
-    }
-
-    fn value(&mut self, depth: u32) -> Value {
-        match self.below(if depth == 0 { 5 } else { 7 }) {
-            0 => Value::Null,
-            1 => Value::Bool(self.below(2) == 0),
-            2 => Value::Int((self.next() >> self.below(64)) as i64),
-            3 => {
-                let f = f64::from_bits(self.next());
-                Value::Float(if f.is_finite() { f } else { -0.0 })
-            }
-            4 => Value::Str(self.string()),
-            5 => Value::Array((0..self.below(5)).map(|_| self.value(depth - 1)).collect()),
-            _ => {
-                let mut o: Vec<(String, Value)> = Vec::new();
-                for _ in 0..self.below(5) {
-                    let k = self.string();
-                    if o.iter().all(|(have, _)| *have != k) {
-                        o.push((k, self.value(depth - 1)));
-                    }
+fn value(r: &mut Rng, depth: u32) -> Value {
+    match r.below(if depth == 0 { 5 } else { 7 }) {
+        0 => Value::Null,
+        1 => Value::Bool(r.below(2) == 0),
+        2 => Value::Int((r.word() >> r.below(64)) as i64),
+        3 => {
+            let f = f64::from_bits(r.word());
+            Value::Float(if f.is_finite() { f } else { -0.0 })
+        }
+        4 => Value::Str(string(r)),
+        5 => Value::Array((0..r.below(5)).map(|_| value(r, depth - 1)).collect()),
+        _ => {
+            let mut o: Vec<(String, Value)> = Vec::new();
+            for _ in 0..r.below(5) {
+                let k = string(r);
+                if o.iter().all(|(have, _)| *have != k) {
+                    o.push((k, value(r, depth - 1)));
                 }
-                Value::Object(o)
             }
+            Value::Object(o)
         }
     }
 }
@@ -197,16 +183,13 @@ impl Rng {
 const SEEDS: &[u64] = &[];
 
 fn seeds() -> impl Iterator<Item = u64> {
-    SEEDS
-        .iter()
-        .copied()
-        .chain((1..=5000).map(|i: u64| i.wrapping_mul(0x9E37_79B9_7F4A_7C15)))
+    daneel_lab::prop::seeds(SEEDS, 5000)
 }
 
 #[test]
 fn property_written_values_read_back_identical() {
     for seed in seeds() {
-        let v = Rng(seed).value(4);
+        let v = value(&mut Rng::new(seed), 4);
         let text = v.to_string();
         let back = parse(&text).unwrap_or_else(|e| panic!("seed {seed:#x}: {e}: {text}"));
         // Text comparison too: PartialEq says -0.0 == 0.0.
@@ -222,15 +205,15 @@ fn property_written_values_read_back_identical() {
 fn property_mutated_documents_never_panic() {
     let (mut accepted, mut rejected) = (0, 0);
     for seed in seeds() {
-        let mut r = Rng(seed);
-        let mut b = r.value(3).to_string().into_bytes();
+        let mut r = Rng::new(seed);
+        let mut b = value(&mut r, 3).to_string().into_bytes();
         for _ in 0..=r.below(3) {
             let at = r.below(b.len() as u64) as usize;
             let c = br#"{}[]",:\u0-9e.tn "#[r.below(17) as usize];
             match r.below(4) {
                 0 => b[at] = c,
                 1 => b.insert(at, c),
-                2 => b[at] = r.next() as u8,
+                2 => b[at] = r.word() as u8,
                 _ => b.truncate(at.max(1)),
             }
         }
