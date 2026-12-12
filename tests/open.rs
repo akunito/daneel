@@ -414,7 +414,9 @@ fn prefix_a_goes_down_the_queue() {
     set("host-a", "busy");
     set("host-b", "busy");
     d.lab.wait("none waiting", |v| {
-        !v.to_string().contains("\"state\":\"blocked\"")
+        let s = v.to_string();
+        // Neither: one that is still done is where a goes.
+        !s.contains("\"state\":\"blocked\"") && !s.contains("\"state\":\"done\"")
     });
     d.press(0, &["C-b", "a"]);
     d.said("nothing waits for you");
