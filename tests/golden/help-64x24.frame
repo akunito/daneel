@@ -1,5 +1,5 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  filter by host, project or state               all  ! ✕ ✓ ⧗ |
+ /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  Enter            open the pane                                 |
  Down             the next pane                                 |
@@ -17,7 +17,7 @@
  ?                show the keys                                 |
  q Esc            close the panel                               |
  ! asks      waits for a permission or an answer                |
- ✕ error     the agent stopped on a failure                     |
+ ✗ error     the agent stopped on a failure                     |
  ✓ done      finished, not looked at yet; x marks it seen       |
  ⧗ working   a turn is running                                  |
  ◷ snoozed   15 minutes off the queue; shown here only; z       |

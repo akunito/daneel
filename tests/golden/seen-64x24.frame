@@ -1,11 +1,11 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  filter by host, project or state               all  ! ✕ ✓ ⧗ |
+ /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
-  ✕ host-e 0 agent           error · agent                      |
+  ✗ host-e 0 agent           error · agent                      |
   ✓ host-a web:12 build      done · agent                   now |
   ✓ host-e 0 agent           done · agent                   now |
                                                                 |
- host-a ● here                                   !1 ✕1 ✓1 ⧗1 ·3 |
+ host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·3 |
   ⧗ main:1 editor     vim · an editor                       now |
     a session with …  agent                                     |
     main:0 shell      shell                                 now |

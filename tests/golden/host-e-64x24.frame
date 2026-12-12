@@ -1,12 +1,12 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  @host-e                                        all  ! ✕ ✓ ⧗ |
+ /  @host-e                                        all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · oldest first                                        |
-◆ ✕ host-e 0 agent   error · agent                              |
+◆ ✗ host-e 0 agent   error · agent                              |
        host-e · /srv/example · agent                            |
   ✓ host-e 0 agent   done · agent                           now |
                                                                 |
- host-e ● ?3                                           ✕1 ✓1 ·1 |
+ host-e ● ?3                                           ✗1 ✓1 ·1 |
     1 notes   vim                                           now |
                                                                 |
                                                                 |

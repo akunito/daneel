@@ -2,7 +2,7 @@
   ⧗ 1 vim                                now |
  host-c … not known yet                      |
  host-d ● no tmux server                     |
- host-e ● ?3                        ✕1 ✓1 ·1 |
+ host-e ● ?3                        ✗1 ✓1 ·1 |
 ◆   1 notes                              now |
        host-e · /srv/example · vim · last ou…|
  ⏎ open   x mark seen   s state   ? help     |

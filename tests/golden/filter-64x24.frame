@@ -1,12 +1,12 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  vim                                            all  ! ✕ ✓ ⧗ |
+ /  vim                                            all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
- host-a ● here                                   !1 ✕1 ✓1 ⧗1 ·3 |
+ host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·3 |
 ◆ ⧗ main:1 editor  vim · an editor                          now |
        host-a · /srv/example/code · vim · last output now       |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
   ⧗ 1 vim          vim                                      now |
- host-e ● ?3                                           ✕1 ✓1 ·1 |
+ host-e ● ?3                                           ✗1 ✓1 ·1 |
     1 notes        vim                                      now |
                                                                 |
                                                                 |
