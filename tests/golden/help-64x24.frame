@@ -13,14 +13,14 @@
  /                only show what contains a text                |
  s                only show what asks, failed, is done or works |
  x                a pane that is done no longer waits           |
+ z                an ask off the queue for 15 minutes, or back …|
  ?                show the keys                                 |
  q Esc            close the panel                               |
-                                                                |
- the marks, here and in the bar                                 |
  ! asks      waits for a permission or an answer                |
  ✕ error     the agent stopped on a failure                     |
  ✓ done      finished, not looked at yet; x marks it seen       |
  ⧗ working   a turn is running                                  |
+ ◷ snoozed   15 minutes off the queue; shown here only; z       |
  any key goes back                                              |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
@@ -39,13 +39,13 @@ dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dooooooooooooooooooooooooooooooddddddddddddddddddddddddddddddddd|
 didnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dkdnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dldnnnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dodnnnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 fgggggggggggggggggffffffffffffffffffffffffffffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
