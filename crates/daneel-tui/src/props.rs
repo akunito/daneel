@@ -324,3 +324,66 @@ fn rename() {
         },
     );
 }
+
+/// The hostile names of daneel_lab (tests/hostile.rs), raw, as if nothing had cleaned them on the way: in every pane's text, in what is
+/// typed and pasted, and as the name to rename. No cell may hold what acts on a terminal or reorders text, at any size.
+#[test]
+fn hostile_text_is_drawn_as_text() {
+    let corpus = daneel_lab::hostile(std::path::Path::new("/nonexistent/canary"));
+    let clean = |f: &Frame, what: &str| {
+        for y in 0..f.height() {
+            // '\0' is the frame's own mark for the second half of a wide character, never drawn (frame.rs).
+            if let Some(c) = f
+                .row(y)
+                .iter()
+                .find(|c| c.ch != '\0' && daneel_lab::acts(c.ch))
+            {
+                panic!("{what}: {:?} in row {y}", c.ch);
+            }
+        }
+    };
+    for s in &corpus {
+        let mut hs = hosts();
+        for h in &mut hs {
+            for p in &mut h.panes {
+                for f in [
+                    &mut p.session,
+                    &mut p.window_name,
+                    &mut p.command,
+                    &mut p.path,
+                    &mut p.title,
+                ] {
+                    f.clone_from(s);
+                }
+            }
+        }
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(Answer::Hosts(hs.clone()), NOW);
+        let mut q = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        q.news(&hs);
+        q.paste(s);
+        for (w, h) in [(30, 10), (64, 24), (120, 40)] {
+            clean(&p.render(w, h), "panel");
+            clean(&q.render(w, h), "palette");
+            let mut r = Rename::new("2 x", s);
+            clean(&r.render(w), "rename");
+            r.paste(s);
+            clean(&r.render(w), "rename, pasted");
+        }
+        p.key(Key::Char('/'));
+        p.paste(s);
+        clean(&p.render(64, 24), "panel, filtered");
+    }
+}

@@ -238,6 +238,21 @@ impl Hosts {
 
     /// Runs a tmux command on the host's server, which must succeed.
     #[track_caller]
+    /// A tmux command that may fail: what it said, and whether it did.
+    pub fn try_tmux(&self, host: &str, args: &[&str]) -> Result<String, String> {
+        let out = self
+            .tmux_command(host)
+            .args(args)
+            .output()
+            .expect("spawn tmux");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).trim_end_matches('\n').to_owned();
+        if out.status.success() {
+            Ok(text(&out.stdout))
+        } else {
+            Err(text(&out.stderr))
+        }
+    }
+
     pub fn tmux(&self, host: &str, args: &[&str]) -> String {
         let out = self
             .tmux_command(host)

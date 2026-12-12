@@ -2,6 +2,7 @@
 
 mod capture;
 mod golden;
+mod hostile;
 mod hosts;
 pub mod prop;
 mod wait;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
+pub use hostile::{acts, hostile};
 pub use wait::until;
 
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
