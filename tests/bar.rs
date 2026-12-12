@@ -197,6 +197,106 @@ fn the_bar_of_the_pictures() {
     }
 }
 
+/// A click on each glyph of the pill, as the deployed bar has it (` #[range=user|daneel]` before the counts): every count opens its own panel, from
+/// its mark on. tmux 3.7b draws a range's border one cell late, so the `!` right after the cap was the outer range's (found by hand on a real bar).
+#[test]
+fn a_click_on_each_count() {
+    let Some(l) = Lab::bar("click", POLL, true) else {
+        return;
+    };
+    let line = format!(" #[range=user|daneel]{BAR_COUNTS}#[norange] │ here");
+    for (option, value) in [
+        ("status", "2"),
+        ("status-format[0]", line.as_str()),
+        ("status-format[1]", BAR_HOSTS),
+        ("mouse", "on"),
+    ] {
+        l.h.tmux("host-c", &["set-option", "-g", option, value]);
+    }
+    // Clicks close together are double and triple clicks to tmux.
+    for key in [
+        "MouseDown1Status",
+        "DoubleClick1Status",
+        "TripleClick1Status",
+    ] {
+        l.h.tmux(
+            "host-c",
+            &[
+                "bind-key",
+                "-n",
+                key,
+                "set-option",
+                "-gF",
+                "@hit",
+                "#{mouse_status_range}",
+            ],
+        );
+    }
+    let _s = l.service();
+    l.set_state("host-c", "ask");
+    l.set_state("host-a", "busy");
+    let first = || {
+        let t = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+        let n = t.lines().count();
+        t.lines()
+            .nth(n.saturating_sub(2))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    let a = loop {
+        let a = first();
+        if a.contains("!1 ✕0 ✓0 ⧗1") {
+            break a;
+        }
+        assert!(Instant::now() < end, "never drawn: {a}");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let rows: usize =
+        l.h.tmux(
+            "outer",
+            &["display-message", "-p", "-t", "main:0", "#{pane_height}"],
+        )
+        .parse()
+        .expect("height");
+    let cells: Vec<char> = a.chars().collect();
+    let col = |g: char| {
+        1 + cells
+            .iter()
+            .position(|c| *c == g)
+            .unwrap_or_else(|| panic!("no {g} in {a}"))
+    };
+    for (x, want) in [
+        (col('!'), "daneel-asks"),
+        (col('!') + 1, "daneel-asks"),
+        (col('✕'), "daneel-error"),
+        (col('✓'), "daneel-done"),
+        (col('⧗'), "daneel-working"),
+        // The cap is the last count's on 3.7b (the same cell late) and the bar's own on 3.8a (measured); what is left of the pill is the bar's own.
+        (col('\u{e0b4}'), "daneel-working|daneel"),
+        (col('\u{e0b4}') + 1, "daneel"),
+    ] {
+        l.h.tmux("host-c", &["set-option", "-g", "@hit", "none"]);
+        for e in ['M', 'm'] {
+            let ev = format!("\x1b[<0;{x};{}{e}", rows - 1);
+            l.h.tmux("outer", &["send-keys", "-t", "main:0", "-l", &ev]);
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let hit = l.h.tmux("host-c", &["show-options", "-gv", "@hit"]);
+            if hit != "none" {
+                assert!(
+                    want.split('|').any(|w| w == hit),
+                    "column {x} of {a}: {hit}, not {want}"
+                );
+                break;
+            }
+            assert!(Instant::now() < end, "no click at column {x}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// The same without a service, and with doctor.
 #[test]
 fn this_machine_needs_no_ssh() {

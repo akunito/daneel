@@ -140,16 +140,20 @@ fn counts(c: Counts) -> String {
         }
     }
     let paper = theme::COUNTS;
-    let mut out = ink(paper, theme::STATUS);
+    // A click on a count is for its own state (the bar's click opens `daneel panel STATE`). Each range is written one cell early, before the cap and
+    // before the blanks: tmux 3.7b puts the border between two ranges one cell to the right of where it is written (measured, also with ASCII only;
+    // with the asks range after the cap, a click on `!` was the bar's own, found by hand on a real bar).
+    let mut out = String::from("#[range=user|daneel-asks]");
+    out.push_str(&ink(paper, theme::STATUS));
     out.push('\u{e0b6}');
     for (i, t) in text.iter().enumerate() {
-        // A click on a count is for its own state (the bar's click opens `daneel panel STATE`). Before the blank: tmux 3.7b puts the border between two
-        // ranges one cell to the right of where it is written (measured, also with ASCII only).
-        let _ = write!(
-            out,
-            "#[range=user|daneel-{}]",
-            ["asks", "error", "done", "working"][i]
-        );
+        if i > 0 {
+            let _ = write!(
+                out,
+                "#[range=user|daneel-{}]",
+                ["asks", "error", "done", "working"][i]
+            );
+        }
         if i > 0 {
             out.push(' ');
         }
