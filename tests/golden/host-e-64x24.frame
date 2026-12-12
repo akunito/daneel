@@ -58,7 +58,7 @@ g: fg=#c49bff bg=#1b2029
 h: fg=#7fd4d9 bg=#1b2029
 i: fg=#14181f bg=#82aaff bold
 j: fg=#14181f bg=#ff9e64 bold
-k: fg=#f07178 bg=#171b23
+k: fg=#f27a80 bg=#171b23
 l: fg=#8fd18b bg=#171b23
 m: fg=#e6c07b bg=#171b23
 n: fg=#2f3644 bg=#171b23
@@ -66,7 +66,7 @@ o: fg=#c49bff bg=#171b23
 p: fg=#949dad bg=#171b23
 q: fg=#c49bff bg=#2a3242
 r: fg=#c9d1dc bg=#2a3242
-s: fg=#f07178 bg=#2a3242
+s: fg=#f27a80 bg=#2a3242
 t: fg=#c9d1dc bg=#2a3242 bold
 u: fg=#c9d1dc bg=#171b23 bold
 v: fg=#c9d1dc bg=#12151c
