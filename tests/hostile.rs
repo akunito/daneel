@@ -31,6 +31,26 @@ fn names_chosen_by_others_stay_text() {
     let server =
         l.h.tmux("host-b", &["display-message", "-p", "#{pid}-#{start_time}"]);
     let mut panes = Vec::with_capacity(corpus.len());
+    // Set as a program sets them, with escape sequences that tmux takes as they are: tmux expands formats in some of its own arguments
+    // (new-window -n and -c; measured), so a test that passed the names there would test tmux, not Daneel.
+    l.h.tmux("host-b", &["set-option", "-g", "allow-rename", "on"]);
+    let script = l.h.path("set-names");
+    std::fs::write(
+        &script,
+        "cd \"$(cat \"$0.d/$1.dir\")\" || exit 1\nn=$(cat \"$0.d/$1.name\")\nprintf '\\033k%s\\033\\\\\\033]2;%s\\033\\\\' \"$n\" \"$n\"\nexec cat\n",
+    )
+    .expect("write");
+    let names = l.h.path("set-names.d");
+    std::fs::create_dir_all(&names).expect("mkdir");
+    let canaries = || {
+        let dir = canary.parent().expect("a folder");
+        let stem = canary.file_name().and_then(|n| n.to_str()).expect("a name");
+        std::fs::read_dir(dir)
+            .expect("read")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with(stem))
+            .collect::<Vec<_>>()
+    };
     for (i, s) in corpus.iter().enumerate() {
         // A directory of that name: no `/`, and at most 255 bytes.
         let mut name: String = s.replace('/', "_");
@@ -45,28 +65,45 @@ fn names_chosen_by_others_stay_text() {
                     &name
                 });
         std::fs::create_dir_all(&dir).expect("mkdir");
-        let dir = dir.to_str().expect("utf-8");
-        let window = |name: &str| {
-            let a = [
-                "new-window",
-                "-d",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "-c",
-                dir,
-                "-n",
-                name,
-                "exec cat",
-            ];
-            l.h.try_tmux("host-b", &a)
-        };
-        // tmux refuses some names itself (measured on 3.7b: "invalid window name" for one with a line end): then the title and the path have it.
-        let pane = window(s).or_else(|_| window("refused")).expect("a window");
-        let pane = pane.trim().to_owned();
-        l.h.tmux("host-b", &["select-pane", "-t", &pane, "-T", s]);
-        panes.push(pane);
+        std::fs::write(
+            names.join(format!("{i}.dir")),
+            dir.as_os_str().as_encoded_bytes(),
+        )
+        .expect("write");
+        std::fs::write(names.join(format!("{i}.name")), s).expect("write");
+        let command = format!("exec sh {} {i}", script.display());
+        let pane = l.h.tmux(
+            "host-b",
+            &["new-window", "-d", "-P", "-F", "#{pane_id}", &command],
+        );
+        panes.push(pane.trim().to_owned());
     }
+    for pane in &panes {
+        let what = format!("{pane} named");
+        daneel_lab::until(
+            &what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let c = l.h.tmux(
+                    "host-b",
+                    &[
+                        "display-message",
+                        "-p",
+                        "-t",
+                        pane,
+                        "#{pane_current_command}",
+                    ],
+                );
+                if c == "cat" { Ok(()) } else { Err(c) }
+            },
+        );
+    }
+    assert!(
+        canaries().is_empty(),
+        "the setup ran a name: {:?}",
+        canaries()
+    );
     let run = |args: &[&str]| {
         let o = l.daneel(args).output().expect("spawn");
         assert!(
@@ -138,12 +175,6 @@ fn names_chosen_by_others_stay_text() {
         );
     }
 
-    let dir = canary.parent().expect("a folder");
-    let stem = canary.file_name().and_then(|n| n.to_str()).expect("a name");
-    let ran: Vec<_> = std::fs::read_dir(dir)
-        .expect("read")
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(stem))
-        .collect();
+    let ran = canaries();
     assert!(ran.is_empty(), "something ran a name: {ran:?}");
 }
