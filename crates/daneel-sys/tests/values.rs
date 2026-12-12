@@ -61,7 +61,7 @@ fn a_memory_file_reads_back_and_is_nowhere() {
 #[test]
 fn the_clock_since_boot_runs() {
     let (a, t) = (daneel_sys::since_boot(), Instant::now());
-    std::thread::sleep(Duration::from_millis(20));
+    std::thread::sleep(Duration::from_millis(20)); // sleep: the clock is measured over it
     let d = daneel_sys::since_boot() - a;
     assert!(
         d >= Duration::from_millis(20) && d < t.elapsed() + Duration::from_millis(20),

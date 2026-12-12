@@ -4,7 +4,7 @@ use daneel_lab::{Server, parse_capture, tmux_present};
 use daneel_term::{BOLD, DIM, Frame, REVERSE, Style, UNDERLINE, columns, draw, rgb};
 use std::fs::File;
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Every character there is, with a mark at a fixed column after it: from there tmux itself says how wide it was.
 #[test]
@@ -187,11 +187,20 @@ fn what_is_drawn_is_what_shows() {
         }
         out.push_str(&format!("\x1b]2;n{n}\x1b\\"));
         pipe.write_all(out.as_bytes()).expect("write");
-        let end = Instant::now() + Duration::from_secs(5);
-        while s.ok(&["display-message", "-p", "-t", "lab:9", "#{pane_title}"]) != format!("n{n}") {
-            assert!(Instant::now() < end, "frame {n} never came");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        let want = format!("n{n}");
+        daneel_lab::until(
+            "the frame",
+            Duration::from_secs(5),
+            Duration::from_millis(1),
+            || {
+                let t = s.ok(&["display-message", "-p", "-t", "lab:9", "#{pane_title}"]);
+                if t == want {
+                    Ok(())
+                } else {
+                    Err(format!("{t:?}, not {want:?}"))
+                }
+            },
+        );
         let got = parse_capture(&s.ok(&["capture-pane", "-peN", "-t", "lab:9"]), w, h);
         for y in 0..h {
             let (got, want) = (got.get(y).map(Vec::as_slice), new.row(y));

@@ -25,14 +25,18 @@ fn ls_comes_from_the_service_while_it_runs() {
     // One service at a time.
     let mut again = l.daneel(&["--json", "client", "run"]);
     let mut again = Service(again.stdout(Stdio::piped()).spawn().expect("spawn"));
-    let end = Instant::now() + Duration::from_secs(5);
-    let status = loop {
-        if let Some(st) = again.0.try_wait().expect("wait") {
-            break st;
-        }
-        assert!(Instant::now() < end, "a second service runs");
-        std::thread::sleep(Duration::from_millis(10));
-    };
+    let status = daneel_lab::until(
+        "the second service to end",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            again
+                .0
+                .try_wait()
+                .expect("wait")
+                .ok_or_else(|| "a second service runs".to_owned())
+        },
+    );
     let out = again.0.stdout.take().expect("stdout");
     let text = std::io::read_to_string(out).expect("read");
     assert!(
@@ -109,7 +113,7 @@ fn a_frozen_host_affects_only_itself() {
             Some(i64::from(set == "ask")),
             "{v}"
         );
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(700)); // sleep: how often a frozen host is asked over time is what is counted
     }
     // Twice a call: the poll, and dropping the connection that did not answer.
     let calls = l.calls("host-a") - before;
@@ -158,7 +162,7 @@ fn the_log_has_the_changes_and_no_contents() {
     l.h.stop_tmux("host-b");
     l.h.install_agent("host-b", "#!/bin/sh\necho CANARY-51d0\n");
     l.wait("the failure", |v| !ok(v, "host-b"));
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(1500)); // sleep: what the service logs over a few polls of a failing host is counted
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
     let count = |ev: &str| {
         log.lines()
@@ -195,7 +199,7 @@ fn gate_d2_latency() {
     for i in 0..events {
         // At any moment of the interval, or every change would come right after a poll.
         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        std::thread::sleep(Duration::from_millis((x >> 40) % 2000));
+        std::thread::sleep(Duration::from_millis((x >> 40) % 2000)); // sleep: changes spread over the interval, on purpose
         let (set, want) = [("ask", "blocked"), ("busy", "working"), ("done", "done")][i % 3];
         l.set_state("host-a", set);
         times.push(l.wait(want, |v| state(v, "host-a") == Some(want)));
@@ -262,11 +266,18 @@ fn a_starting_service_does_not_break_ls() {
     l.h.install_agent("host-b", SLOW_AGENT);
     let _s = l.service();
     let socket = l.h.runtime().join("daneel/s/client");
-    let end = Instant::now() + Duration::from_secs(5);
-    while !socket.exists() {
-        assert!(Instant::now() < end, "no socket");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    daneel_lab::until(
+        "the socket",
+        Duration::from_secs(5),
+        Duration::from_millis(2),
+        || {
+            if socket.exists() {
+                Ok(())
+            } else {
+                Err("no socket".to_owned())
+            }
+        },
+    );
     // The service listens, and host-b cannot have answered it yet.
     let (_, v) = l.ls();
     assert!(
@@ -289,7 +300,7 @@ fn a_starting_service_leaves_a_running_ls_alone() {
             .spawn()
             .expect("spawn"),
     );
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(Duration::from_millis(400)); // sleep: ls has waited a while for a service that is not there yet
     let _s = l.service();
     let mut ls = ls;
     let out = std::io::read_to_string(ls.0.stdout.take().expect("stdout")).expect("read");
@@ -305,19 +316,23 @@ fn one_service_at_a_time() {
     };
     let mut all: Vec<Service> = (0..6).map(|_| l.service()).collect();
     l.wait("both hosts", served);
-    let end = Instant::now() + Duration::from_secs(5);
-    loop {
-        let mut running = 0;
-        for s in &mut all {
-            running += usize::from(s.0.try_wait().expect("wait").is_none());
-        }
-        assert!(running >= 1, "none stayed");
-        if running == 1 {
-            break;
-        }
-        assert!(Instant::now() < end, "{running} services run");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    daneel_lab::until(
+        "one service left",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let mut running = 0;
+            for s in &mut all {
+                running += usize::from(s.0.try_wait().expect("wait").is_none());
+            }
+            assert!(running >= 1, "none stayed");
+            if running == 1 {
+                Ok(())
+            } else {
+                Err(format!("{running} services run"))
+            }
+        },
+    );
 }
 
 /// Never asks a host, never blank when it should not be.
@@ -530,7 +545,7 @@ fn the_end_of_a_burst_is_never_lost() {
         let took = l.wait(want, |v| state(v, "host-a") == Some(want));
         assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
         // After a calm, it is still there.
-        std::thread::sleep(Duration::from_millis(1200));
+        std::thread::sleep(Duration::from_millis(1200)); // sleep: a calm of a few polls, after which it must still be so
         let (_, v) = l.ls();
         assert_eq!(state(&v, "host-a"), Some(want));
     }
@@ -664,31 +679,40 @@ fn an_ask_of_this_machine_is_snoozed_too() {
         .expect("spawn");
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let want = [pane.trim(), &format!("host-b/{bserver}/{bpane}")].map(|k| format!(" {k} "));
-    let end = Instant::now() + Duration::from_secs(10);
-    loop {
-        let env =
-            l.h.tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"]);
-        if want.iter().all(|k| env.contains(k.as_str())) {
-            break;
-        }
-        assert!(Instant::now() < end, "{env:?} lacks {want:?}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    daneel_lab::until(
+        "both in the bar's variable",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let env =
+                l.h.tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"]);
+            if want.iter().all(|k| env.contains(k.as_str())) {
+                Ok(())
+            } else {
+                Err(format!("{env:?} lacks {want:?}"))
+            }
+        },
+    );
     // Back in the queue: gone from it.
     let o = l
         .daneel(&["unsnooze", "host-b", &bserver, bpane])
         .output()
         .expect("spawn");
     assert!(o.status.success());
-    let end = Instant::now() + Duration::from_secs(10);
-    while l
-        .h
-        .tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"])
-        .contains("host-b/")
-    {
-        assert!(Instant::now() < end, "still snoozed in the bar's variable");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    daneel_lab::until(
+        "host-b's out of the bar's variable",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let env =
+                l.h.tmux("here", &["show-environment", "-gh", "DANEEL_SNOOZED"]);
+            if env.contains("host-b/") {
+                Err(env)
+            } else {
+                Ok(())
+            }
+        },
+    );
     for bad in ["@x", "@999", "1", "@", "@1;kill-server"] {
         let o = l
             .daneel(&["--json", "snooze", bad])

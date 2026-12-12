@@ -125,8 +125,12 @@ fn deadline_kills_what_the_program_started() {
             .expect("ps");
         !o.stdout.is_empty() && !o.stdout.starts_with(b"Z")
     };
-    while alive() {
-        assert!(Instant::now() < end, "still running");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let within = end.saturating_duration_since(Instant::now());
+    daneel_lab::until("it to end", within, Duration::from_millis(5), || {
+        if alive() {
+            Err("still running".to_owned())
+        } else {
+            Ok(())
+        }
+    });
 }

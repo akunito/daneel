@@ -36,15 +36,15 @@ impl Here {
         let server = lab
             .h
             .tmux("here", &["display-message", "-p", "#{pid}-#{start_time}"]);
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !lab
-            .h
-            .tmux("here", &["capture-pane", "-p", "-t", &pane])
-            .contains("link")
-        {
-            assert!(std::time::Instant::now() < end, "the pane never printed");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        daneel_lab::until(
+            "the pane to print",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let c = lab.h.tmux("here", &["capture-pane", "-p", "-t", &pane]);
+                if c.contains("link") { Ok(()) } else { Err(c) }
+            },
+        );
         let pane = pane.trim_start_matches('%').to_owned();
         Some(Here { lab, server, pane })
     }
@@ -349,11 +349,15 @@ fn a_pane_of_another_machine() {
         SHOWN,
     ]);
     let server = t(&["display-message", "-p", "#{pid}-#{start_time}"]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !t(&["capture-pane", "-p", "-t", &pane]).contains("link") {
-        assert!(std::time::Instant::now() < end, "the pane never printed");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    daneel_lab::until(
+        "the pane to print",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let c = t(&["capture-pane", "-p", "-t", &pane]);
+            if c.contains("link") { Ok(()) } else { Err(c) }
+        },
+    );
     let pane = pane.trim_start_matches('%').to_owned();
     let (rc, v) = h.export_as("host-b", &server, &pane, &[]);
     assert_eq!(rc, 0, "{v}");

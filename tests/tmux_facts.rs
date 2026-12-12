@@ -18,7 +18,7 @@ fn wakes(s: &Server, channel: &str) -> bool {
             assert!(st.success(), "wait-for failed");
             return true;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5)); // sleep: not woken within 400 ms is the answer: the time itself is waited for
     }
     let _ = c.kill();
     let _ = c.wait();

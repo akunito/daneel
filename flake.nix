@@ -266,6 +266,20 @@
             scripts/check-crate-graph
           '';
 
+          # Tests wait through daneel_lab::until; a fixed sleep says why. And the check can fail: a bare sleep in a test, and one whose reason is empty.
+          test-sleeps = mkCheck "test-sleeps" [ ] ''
+            scripts/check-test-sleeps
+            for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              printf '\nfn napping() {\n    %s\n}\n' "$bad" >> "$TMPDIR/m/tests/open.rs"
+              if (cd "$TMPDIR/m" && scripts/check-test-sleeps) 2>"$TMPDIR/err"; then
+                echo "check-test-sleeps passed with: $bad" >&2; exit 1
+              fi
+              grep -q 'daneel_lab::until' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $bad"
+            done
+          '';
+
           # Each guard must be able to fail: break the graph one way at a time and require the matching error.
           crate-graph-negative = mkCheck "crate-graph-negative" (rust ++ [ tools.jq ]) ''
             expect_fail() {

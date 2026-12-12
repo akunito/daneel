@@ -56,15 +56,20 @@ impl Desk {
 
     #[track_caller]
     fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let got = self.here(args);
-            if pred(&got) {
-                return;
-            }
-            assert!(std::time::Instant::now() < end, "{args:?}: {got:?}");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        let what = format!("{args:?}");
+        daneel_lab::until(
+            &what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let got = self.here(args);
+                if pred(&got) {
+                    Ok(())
+                } else {
+                    Err(format!("{got:?}"))
+                }
+            },
+        )
     }
 
     fn attach(&self, window: usize, session: &str) {
@@ -85,18 +90,16 @@ impl Desk {
     /// for left the list (message-limit) before it was found.
     #[track_caller]
     fn said(&self, what: &str) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let got = self.here(&["show-messages"]);
-            if got.contains(what) {
-                return;
-            }
-            assert!(
-                std::time::Instant::now() < end,
-                "never said {what:?}: {got}"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        // Every 100 ms: each show-messages is itself logged as a message, and faster polls pushed what is looked for out of message-limit.
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(100),
+            || {
+                let got = self.here(&["show-messages"]);
+                if got.contains(what) { Ok(()) } else { Err(got) }
+            },
+        )
     }
 
     fn server(&self, host: &str) -> String {
@@ -166,11 +169,15 @@ impl Desk {
 
     #[track_caller]
     fn no_view(&self, host: &str) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while self.views(host).contains("_dnl_") {
-            assert!(std::time::Instant::now() < end, "{}", self.views(host));
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        daneel_lab::until(
+            "no view",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let v = self.views(host);
+                if v.contains("_dnl_") { Err(v) } else { Ok(()) }
+            },
+        )
     }
 }
 
@@ -240,14 +247,14 @@ fn what_breaks_says_so_and_waits() {
     d.no_view("host-a");
     // Something that was being typed is not an answer.
     d.press(0, &["r", "q", "Enter"]);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     shows("r tries again");
     d.press(0, &["r"]);
     shows("THIS IS host-a");
     // The other machine's tmux, which another one takes the place of.
     d.lab.h.stop_tmux("host-a");
     shows("its tmux has ended");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
     shows("no tmux server answers there");
     d.lab.h.start_tmux("host-a");
@@ -261,12 +268,12 @@ fn what_breaks_says_so_and_waits() {
             "printf 'SOMETHING ELSE'; exec cat",
         ],
     );
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
     let t = shows("started again");
     assert!(!t.contains("r tries again"), "{t}");
     off();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
     shows("started again");
     d.press(0, &["Enter"]);
@@ -284,7 +291,7 @@ fn what_breaks_says_so_and_waits() {
     d.open("host-a");
     shows("Enter closes this");
     std::fs::write(&mend, good).expect("write");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
     shows("SOMETHING ELSE");
     d.here(&["kill-window", "-t", "main:1"]);
@@ -487,7 +494,7 @@ fn prefix_a_and_b_in_their_corners() {
     d.here(&["new-session", "-d", "-s", "other"]);
     d.attach(1, "other");
     key("a");
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::thread::sleep(std::time::Duration::from_millis(200)); // sleep: the other client types while this one's next is under way
     d.press(1, &["x"]);
     host("host-b");
     let other = d.here(&["list-clients", "-t", "other", "-F", "#{client_pid}"]);
@@ -506,7 +513,7 @@ fn prefix_a_and_b_in_their_corners() {
     key("b");
     host("host-b");
     key("a");
-    std::thread::sleep(std::time::Duration::from_millis(1200));
+    std::thread::sleep(std::time::Duration::from_millis(1200)); // sleep: an a that goes nowhere shows nothing to wait for; it is over well within this
     key("b");
     host("");
     // 3. A chain left long ago does not go on: the a pressed now begins one, and b comes back to where it was pressed.
@@ -641,12 +648,19 @@ fn the_palette_finds_and_goes() {
     });
     let state = d.lab.h.path("state/daneel/palette");
     // Written once the tab is there.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let mut used = String::new();
-    while used.is_empty() && std::time::Instant::now() < end {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        used = std::fs::read_to_string(&state).unwrap_or_default();
-    }
+    let used = daneel_lab::until(
+        "the palette's uses written",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let u = std::fs::read_to_string(&state).unwrap_or_default();
+            if u.is_empty() {
+                Err("nothing yet".to_owned())
+            } else {
+                Ok(u)
+            }
+        },
+    );
     assert!(
         used.starts_with("session:host-b/") && used.lines().count() == 1,
         "{used:?}"
@@ -685,14 +699,19 @@ fn the_palette_finds_and_goes() {
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
         h.trim() == "host-b"
     });
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !std::fs::read_to_string(&state)
-        .unwrap_or_default()
-        .contains("client.next 1 ")
-    {
-        assert!(std::time::Instant::now() < end, "never remembered");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    daneel_lab::until(
+        "next remembered",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let u = std::fs::read_to_string(&state).unwrap_or_default();
+            if u.contains("client.next 1 ") {
+                Ok(())
+            } else {
+                Err(u)
+            }
+        },
+    );
 }
 
 /// D16: one question that two machines show in a tab is still one question, in `ls` and in its counts: host-a, which the service asks too, and this
@@ -746,18 +765,18 @@ fn a_question_seen_twice_counts_once() {
     }
     let attach = format!("env -u TMUX tmux -u -S {} attach -t main", at_a.display());
     d.out.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let client = loop {
-        let c = d
-            .lab
-            .h
-            .tmux("host-a", &["list-clients", "-F", "#{client_name}"]);
-        if let Some(c) = c.lines().next() {
-            break c.to_owned();
-        }
-        assert!(std::time::Instant::now() < end, "no client on host-a");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
+    let client = daneel_lab::until(
+        "a client on host-a",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let c = d
+                .lab
+                .h
+                .tmux("host-a", &["list-clients", "-F", "#{client_name}"]);
+            c.lines().next().map(str::to_owned).ok_or(c)
+        },
+    );
     let line = format!(
         "DANEEL_CLIENT='{client}' {} --config {} open host-b {} {}",
         env!("CARGO_BIN_EXE_daneel"),
@@ -768,15 +787,19 @@ fn a_question_seen_twice_counts_once() {
     d.lab
         .h
         .tmux("host-a", &["new-window", "-d", "-t", "main:7", &line]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while d.views("host-b").matches("_dnl_").count() < 2 {
-        assert!(
-            std::time::Instant::now() < end,
-            "two views: {}",
-            d.views("host-b")
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    daneel_lab::until(
+        "two views",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(10),
+        || {
+            let v = d.views("host-b");
+            if v.matches("_dnl_").count() < 2 {
+                Err(v)
+            } else {
+                Ok(())
+            }
+        },
+    );
     let tabs = d.lab.h.tmux(
         "host-a",
         &["list-windows", "-t", "main", "-F", "#{@daneel_host}"],
@@ -784,14 +807,19 @@ fn a_question_seen_twice_counts_once() {
     assert!(tabs.lines().any(|t| t == "host-b"), "{tabs:?}");
     // A few rounds of the service, all with both tabs open.
     let polls = d.lab.calls("host-a");
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while d.lab.calls("host-a") < polls + 3 {
-        assert!(
-            std::time::Instant::now() < end,
-            "the service stopped asking host-a"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    daneel_lab::until(
+        "three more polls of host-a",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(10),
+        || {
+            let n = d.lab.calls("host-a");
+            if n < polls + 3 {
+                Err(format!("{n} calls"))
+            } else {
+                Ok(())
+            }
+        },
+    );
     let (_, v) = d.lab.ls();
     // The tab on host-a is not one of its panes: a mirror has no state of its own (it never has @claude), and is not listed either.
     let a_panes = v

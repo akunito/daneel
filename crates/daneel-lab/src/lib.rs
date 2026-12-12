@@ -4,13 +4,16 @@ mod capture;
 mod golden;
 mod hosts;
 pub mod prop;
+mod wait;
 
 pub use capture::parse_capture;
 pub use golden::{check_golden, check_goldens, frame_text, golden};
 pub use hosts::{Frozen, Hosts, sshd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+pub use wait::until;
 
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
 
@@ -182,17 +185,19 @@ impl Server {
     /// Polls a tmux command until its output satisfies `pred` (frames and hooks are asynchronous); panics with the last output after 5 s.
     #[track_caller]
     pub fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) -> String {
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
-            let got = self.ok(args);
-            if pred(&got) {
-                return got;
-            }
-            assert!(
-                Instant::now() < end,
-                "tmux {args:?} never matched; last output: {got:?}"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let what = format!("tmux {args:?} to match");
+        until(
+            &what,
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || {
+                let got = self.ok(args);
+                if pred(&got) {
+                    Ok(got)
+                } else {
+                    Err(format!("{got:?}"))
+                }
+            },
+        )
     }
 }

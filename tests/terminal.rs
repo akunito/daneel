@@ -82,13 +82,22 @@ fn running(s: &Server) -> String {
 #[track_caller]
 fn gone(pid: &str) {
     let end = Instant::now() + Duration::from_secs(1);
-    while std::path::Path::new(&format!("/proc/{pid}")).exists() {
-        if Instant::now() > end {
-            let _ = Command::new("kill").args(["-KILL", pid]).status();
-            panic!("still running");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let proc = format!("/proc/{pid}");
+    daneel_lab::until(
+        "it to end",
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        || {
+            if !std::path::Path::new(&proc).exists() {
+                return Ok(());
+            }
+            if Instant::now() > end {
+                let _ = Command::new("kill").args(["-KILL", pid]).status();
+                panic!("still running");
+            }
+            Err("still running".to_owned())
+        },
+    );
 }
 
 #[test]

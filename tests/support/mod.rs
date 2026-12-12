@@ -84,17 +84,19 @@ impl Lab {
     #[track_caller]
     pub fn wait(&self, what: &str, pred: impl Fn(&Value) -> bool) -> Duration {
         let t = Instant::now();
-        loop {
-            let (_, v) = self.ls();
-            if pred(&v) {
-                return t.elapsed();
-            }
-            assert!(
-                t.elapsed() < Duration::from_secs(15),
-                "never: {what}; last: {v}"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(10),
+            || {
+                let (_, v) = self.ls();
+                if pred(&v) {
+                    Ok(t.elapsed())
+                } else {
+                    Err(v.to_string())
+                }
+            },
+        )
     }
 
     pub fn calls(&self, host: &str) -> usize {
@@ -165,14 +167,18 @@ impl Lab {
 
     #[track_caller]
     pub fn wait_status(&self, what: &str, pred: impl Fn(&str) -> bool) {
-        let end = Instant::now() + Duration::from_secs(15);
-        loop {
-            let (s, _) = self.status();
-            if pred(&s) {
-                return;
-            }
-            assert!(Instant::now() < end, "never: {what}; last: {s:?}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(20),
+            || {
+                let (s, _) = self.status();
+                if pred(&s) {
+                    Ok(())
+                } else {
+                    Err(format!("{s:?}"))
+                }
+            },
+        )
     }
 }

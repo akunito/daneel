@@ -11,5 +11,8 @@ daneel-core = { path = "../daneel-core" }
 daneel-proto = { path = "../daneel-proto" }
 daneel-sys = { path = "../daneel-sys" }
 
+[dev-dependencies]
+daneel-lab = { path = "../daneel-lab" }
+
 [lints]
 workspace = true

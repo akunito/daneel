@@ -128,19 +128,20 @@ fn tmux_shows_the_golden_frames() {
             s.ok(&["send-keys", "-t", PANE, k]);
         }
         let want = golden(scene.name);
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
-            let got = shown(&s, scene.w, scene.h);
-            if got == want {
-                break;
-            }
-            assert!(
-                Instant::now() < end,
-                "{} should be:\n{want}\nand is:\n{got}",
-                scene.name
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let what = format!("{} as its golden frame:\n{want}", scene.name);
+        daneel_lab::until(
+            &what,
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                let got = shown(&s, scene.w, scene.h);
+                if got == want {
+                    Ok(())
+                } else {
+                    Err(format!("\n{got}"))
+                }
+            },
+        );
     }
 }
 

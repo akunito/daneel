@@ -68,17 +68,19 @@ impl Lab {
     #[track_caller]
     fn wait_bar(&self, window: usize, what: &str, pred: impl Fn(Option<&str>) -> bool) -> Duration {
         let t = Instant::now();
-        loop {
-            let b = self.bar_of(window);
-            if pred(b.as_deref()) {
-                return t.elapsed();
-            }
-            assert!(
-                t.elapsed() < Duration::from_secs(20),
-                "never: {what}; last: {b:?}"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        daneel_lab::until(
+            what,
+            Duration::from_secs(20),
+            Duration::from_millis(5),
+            || {
+                let b = self.bar_of(window);
+                if pred(b.as_deref()) {
+                    Ok(t.elapsed())
+                } else {
+                    Err(format!("{b:?}"))
+                }
+            },
+        )
     }
 
     #[track_caller]
@@ -163,15 +165,19 @@ fn the_bar_of_the_pictures() {
         )
     };
     let wait = |what: &str, pred: &dyn Fn(&str, &str) -> bool| {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            let (a, b) = lines();
-            if pred(&a, &b) {
-                return;
-            }
-            assert!(Instant::now() < end, "never: {what}; last:\n{a}\n{b}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        daneel_lab::until(
+            what,
+            Duration::from_secs(20),
+            Duration::from_millis(5),
+            || {
+                let (a, b) = lines();
+                if pred(&a, &b) {
+                    Ok(())
+                } else {
+                    Err(format!("\n{a}\n{b}"))
+                }
+            },
+        )
     };
     let at = |a: &str| a.split('│').next().map_or(0, |s| s.chars().count());
     wait("no service", &|a, b| {
@@ -243,15 +249,19 @@ fn a_click_on_each_count() {
             .unwrap_or_default()
             .to_owned()
     };
-    let end = Instant::now() + Duration::from_secs(20);
-    let a = loop {
-        let a = first();
-        if a.contains("!1 ✕0 ✓0 ⧗1") {
-            break a;
-        }
-        assert!(Instant::now() < end, "never drawn: {a}");
-        std::thread::sleep(Duration::from_millis(5));
-    };
+    let a = daneel_lab::until(
+        "the counts drawn",
+        Duration::from_secs(20),
+        Duration::from_millis(5),
+        || {
+            let a = first();
+            if a.contains("!1 ✕0 ✓0 ⧗1") {
+                Ok(a)
+            } else {
+                Err(a)
+            }
+        },
+    );
     let rows: usize =
         l.h.tmux(
             "outer",
@@ -281,19 +291,20 @@ fn a_click_on_each_count() {
             let ev = format!("\x1b[<0;{x};{}{e}", rows - 1);
             l.h.tmux("outer", &["send-keys", "-t", "main:0", "-l", &ev]);
         }
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
-            let hit = l.h.tmux("host-c", &["show-options", "-gv", "@hit"]);
-            if hit != "none" {
-                assert!(
-                    want.split('|').any(|w| w == hit),
-                    "column {x} of {a}: {hit}, not {want}"
-                );
-                break;
-            }
-            assert!(Instant::now() < end, "no click at column {x}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let what = format!("a click at column {x}");
+        let hit = daneel_lab::until(
+            &what,
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || {
+                let hit = l.h.tmux("host-c", &["show-options", "-gv", "@hit"]);
+                if hit != "none" { Ok(hit) } else { Err(hit) }
+            },
+        );
+        assert!(
+            want.split('|').any(|w| w == hit),
+            "column {x} of {a}: {hit}, not {want}"
+        );
     }
 }
 
@@ -354,7 +365,7 @@ fn nothing_is_pushed_unless_told_to() {
     let _s = l.service();
     l.set_state("host-a", "ask");
     l.wait_status("the change", |s| s == "!1\n");
-    std::thread::sleep(Duration::from_millis(700));
+    std::thread::sleep(Duration::from_millis(700)); // sleep: a few polls in which nothing may be pushed
     l.both_show("daneel ?");
     let env = l.h.tmux("host-c", &["show-environment", "-gh"]);
     assert!(!env.contains("DANEEL_"), "{env}");
@@ -371,11 +382,11 @@ fn the_line_is_only_as_good_as_its_service() {
     l.both_show("!1");
     let first = l.until();
     assert!((now() + 15..=now() + 31).contains(&first));
-    std::thread::sleep(Duration::from_secs(12));
+    std::thread::sleep(Duration::from_secs(12)); // sleep: the line's end is renewed only as time passes
     assert!(l.until() > first, "not renewed");
     drop(s);
     l.h.tmux("host-c", &["set-option", "-g", "status-interval", "1"]);
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(1500)); // sleep: a redraw or two at the new status-interval, which must change nothing
     l.both_show("!1");
     // As if the half minute had passed.
     let past = (now() - 1).to_string();
@@ -419,20 +430,24 @@ fn a_frozen_tmux_server_holds_up_nothing() {
         assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
     }
     let logged = |ev: &str| {
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
-            let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
-            // The last thing it says about the bar.
-            if log
-                .lines()
-                .rfind(|l| l.contains(r#""ev":"bar."#))
-                .is_some_and(|l| l.contains(ev))
-            {
-                return;
-            }
-            assert!(Instant::now() < end, "no {ev}: {log}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        daneel_lab::until(
+            ev,
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
+                // The last thing it says about the bar.
+                if log
+                    .lines()
+                    .rfind(|l| l.contains(r#""ev":"bar."#))
+                    .is_some_and(|l| l.contains(ev))
+                {
+                    Ok(())
+                } else {
+                    Err(log)
+                }
+            },
+        )
     };
     logged("bar.down");
     frozen.resume();
@@ -469,7 +484,7 @@ fn the_tmux_server_is_the_one_meant() {
     let has = || default(&["show-environment", "-gh"]).contains("DANEEL_STATUS");
     let s = l.service();
     l.wait("the configured one", |v| served(v) && ok(v, "host-c"));
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(300)); // sleep: a push to the wrong server would have come by now
     assert!(!has(), "another server than the configured one was changed");
     let session = |v: &Value| {
         let p = host(v, "host-c")?.get("panes")?.as_array()?.first()?;
@@ -487,11 +502,18 @@ fn the_tmux_server_is_the_one_meant() {
     l.wait("the one of the environment", |v| {
         served(v) && session(v).as_deref() == Some("decoy")
     });
-    let end = Instant::now() + Duration::from_secs(5);
-    while !has() {
-        assert!(Instant::now() < end, "never pushed");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    daneel_lab::until(
+        "the push",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            if has() {
+                Ok(())
+            } else {
+                Err("never pushed".to_owned())
+            }
+        },
+    );
     assert_eq!(l.h.refused(), None);
 }
 
@@ -599,15 +621,13 @@ fn the_lab_keeps_other_servers_out_of_reach() {
     let other = "/nonexistent/tmux";
     std::fs::write(&file, text.replace(ours.to_str().expect("utf-8"), other)).expect("write");
     let _s = l.service();
-    let end = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(r) = l.h.refused() {
-            assert!(r.contains(other), "{r}");
-            break;
-        }
-        assert!(Instant::now() < end, "not caught");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let r = daneel_lab::until(
+        "the refusal",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || l.h.refused().ok_or_else(|| "not caught".to_owned()),
+    );
+    assert!(r.contains(other), "{r}");
     drop(_s);
     l.h.refused();
 }
@@ -632,7 +652,7 @@ fn gate_bar_latency() {
     let mut x = 0x9E37_79B9_u64;
     for i in 0..events {
         x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        std::thread::sleep(Duration::from_millis((x >> 40) % 2000));
+        std::thread::sleep(Duration::from_millis((x >> 40) % 2000)); // sleep: changes spread over the interval, on purpose
         let host = ["host-a", "host-c"][i % 2];
         let (set, want) = [("ask", "!1"), ("busy", "⧗1"), ("done", "✓1")][i % 3];
         let start = Instant::now();

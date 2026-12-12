@@ -1,0 +1,13 @@
+#!/bin/sh
+# check-test-sleeps: a test waits for what it waits for, through daneel_lab::until, never for a guessed time: fixed sleeps made races that
+# passed on one machine and failed in the sandbox. A sleep that is the point (a clock measured, an age that must pass, events spread in
+# time) says so on its line: `// sleep: <why>`. Run from the repository root.
+set -eu
+bad=$(grep -rn --include='*.rs' -E '(^|[^_[:alnum:]])sleep\(' tests crates/*/tests crates/daneel-lab/src 2>/dev/null |
+	grep -v '^crates/daneel-lab/src/wait\.rs:' | grep -v '// sleep: [^ ]' || true)
+if [ -n "$bad" ]; then
+	printf '%s\n' "$bad" >&2
+	echo "check-test-sleeps: wait with daneel_lab::until (what, within, every, f), or say why the time itself matters: // sleep: <why>" >&2
+	exit 1
+fi
+echo "check-test-sleeps: ok"
