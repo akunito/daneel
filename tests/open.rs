@@ -360,28 +360,39 @@ fn prefix_a_goes_down_the_queue() {
         d.sees(0, &format!("THIS IS {want}"));
     }
     assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
-    // prefix b: back to before the last jump, and from there back again.
+    // prefix b: back to where the first a of the chain started (this machine's own window, no host), not to the stop before; and from there back
+    // again (found by hand: b went one stop back, and then between the last two).
     let back = format!(
         "DANEEL_CLIENT='#{{client_name}}' {} back",
         env!("CARGO_BIN_EXE_daneel")
     );
     d.here(&["bind-key", "b", "run-shell", "-b", &back]);
-    for want in ["host-a", "host-b"] {
+    for want in ["", "host-b", ""] {
         d.press(0, &["C-b", "b"]);
         d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
             h.trim() == want
         });
     }
-    // What is there is followed only if it is ids: anything else is refused, and said.
-    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
-    let var = format!("DANEEL_BACK_{}", pid.lines().next().unwrap_or("").trim());
-    // A name, not ids: a target tmux would take, and that back must not.
-    d.here(&["set-environment", "-gh", &var, "main:0.0"]);
-    d.press(0, &["C-b", "b"]);
-    d.wait(&["show-messages"], |m| {
-        m.contains("there is nowhere to go back to")
+    // A new chain from here: b comes back here, however many stops it had. (Looking at host-a's done pane marked it seen: done again.)
+    set("host-a", "done");
+    d.lab.wait("one asks, one is done again", |v| {
+        let s = v.to_string();
+        s.contains("\"state\":\"blocked\"") && s.contains("\"state\":\"done\"")
     });
-    assert_eq!(current().trim(), "host-b");
+    for want in ["host-b", "host-a"] {
+        d.press(0, &["C-b", "a"]);
+        d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+            h.trim() == want
+        });
+    }
+    d.press(0, &["C-b", "b"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim().is_empty()
+    });
+    d.press(0, &["C-b", "b"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim() == "host-a"
+    });
     set("host-a", "busy");
     set("host-b", "busy");
     d.lab.wait("none waiting", |v| {
@@ -389,6 +400,21 @@ fn prefix_a_goes_down_the_queue() {
     });
     d.press(0, &["C-b", "a"]);
     d.wait(&["show-messages"], |m| m.contains("nothing waits for you"));
+    // An a that went nowhere changes nothing: b still goes to where the last chain began.
+    d.press(0, &["C-b", "b"]);
+    d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        h.trim().is_empty()
+    });
+    // What is there is followed only if it is ids: anything else is refused, and said.
+    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
+    let var = format!("DANEEL_BACK_{}", pid.lines().next().unwrap_or("").trim());
+    // A name, not ids: a target tmux would take, and that back must not.
+    d.here(&["set-environment", "-gh", &var, "main:1.0"]);
+    d.press(0, &["C-b", "b"]);
+    d.wait(&["show-messages"], |m| {
+        m.contains("there is nowhere to go back to")
+    });
+    assert_eq!(current().trim(), "");
 }
 
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.

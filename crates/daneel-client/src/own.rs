@@ -215,14 +215,23 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     };
     let here = queue.iter().position(|q| id(q.1, q.2).0);
     let (_, h, p) = queue[here.map_or(0, |i| (i + 1) % queue.len())];
-    remember(config, &client.name);
+    // Where the chain began: only the first `next` of one keeps where the client was. Later ones find it where the last one put it.
+    let before = place(config, &client.name);
+    if let Some((pid, now)) = &before
+        && get(config, &format!("DANEEL_NEXT_{pid}")).as_deref() != Some(now.as_str())
+    {
+        set(config, &format!("DANEEL_BACK_{pid}"), Some(now));
+    }
     let s = h.server.expect("only hosts with a server are queued");
-    show(config, &h.name, s, p.pane_id)
+    show(config, &h.name, s, p.pane_id)?;
+    if let Some((pid, now)) = place(config, &client.name) {
+        set(config, &format!("DANEEL_NEXT_{pid}"), Some(&now));
+    }
+    Ok(())
 }
 
-/// Where a client was before `next` took it away, for `back`: a hidden variable of the server for each client (by its process, as its name has
-/// slashes); what is in it is ids only.
-fn remember(config: &Config, client: &str) {
+/// Where a client is: its process (its name has slashes) and `$session:@window.%pane`, ids only.
+fn place(config: &Config, client: &str) -> Option<(String, String)> {
     let args = [
         "display-message",
         "-p",
@@ -230,50 +239,40 @@ fn remember(config: &Config, client: &str) {
         client,
         "#{client_pid} #{session_id}:#{window_id}.#{pane_id}",
     ];
-    let Some(at) = local_tmux(config, &args, DEADLINE) else {
-        return;
-    };
-    if let Some((pid, place)) = at.trim().split_once(' ') {
-        let _ = local_tmux(
-            config,
-            &[
-                "set-environment",
-                "-gh",
-                &format!("DANEEL_BACK_{pid}"),
-                place,
-            ],
-            DEADLINE,
-        );
-    }
+    let at = local_tmux(config, &args, DEADLINE)?;
+    let (pid, place) = at.trim().split_once(' ')?;
+    Some((pid.to_owned(), place.to_owned()))
 }
 
-/// `prefix b`: the client goes back to where it was before `next` took it away.
+/// A hidden variable of the server, for `next` and `back`: where each client's chain of `next` began (`DANEEL_BACK_<pid>`) and where its last
+/// `next` put it (`DANEEL_NEXT_<pid>`).
+fn get(config: &Config, var: &str) -> Option<String> {
+    let line = local_tmux(config, &["show-environment", "-gh", var], DEADLINE)?;
+    Some(line.trim().strip_prefix(var)?.strip_prefix('=')?.to_owned())
+}
+
+fn set(config: &Config, var: &str, value: Option<&str>) {
+    let args: &[&str] = match value {
+        Some(v) => &["set-environment", "-gh", var, v],
+        None => &["set-environment", "-gu", var],
+    };
+    let _ = local_tmux(config, args, DEADLINE);
+}
+
+/// `prefix b`: the client goes back to where its chain of `next` began; from there, `b` again comes back to where it left.
 pub fn back(config: &Config) -> Result<(), &'static str> {
     let client = client(config)?;
-    let pid = local_tmux(
-        config,
-        &["display-message", "-p", "-c", &client.name, "#{client_pid}"],
-        DEADLINE,
-    );
-    let var = format!("DANEEL_BACK_{}", pid.unwrap_or_default().trim());
-    let place =
-        local_tmux(config, &["show-environment", "-gh", &var], DEADLINE).unwrap_or_default();
-    let place = place
-        .trim()
-        .strip_prefix(&format!("{var}="))
-        .ok_or("there is nowhere to go back to")?
-        .to_owned();
-    // Only ids, as `remember` wrote them: anything else is not followed.
-    if !place
+    let (pid, now) = place(config, &client.name).ok_or("there is nowhere to go back to")?;
+    let var = format!("DANEEL_BACK_{pid}");
+    let to = get(config, &var).ok_or("there is nowhere to go back to")?;
+    // Only ids, as `place` wrote them: anything else is not followed.
+    if !to
         .bytes()
         .all(|b| b.is_ascii_digit() || b"$@%:.".contains(&b))
     {
         return Err("there is nowhere to go back to");
     }
-    let (window, _) = place
-        .split_once('.')
-        .ok_or("there is nowhere to go back to")?;
-    remember(config, &client.name);
+    let (window, _) = to.split_once('.').ok_or("there is nowhere to go back to")?;
     let args = [
         "switch-client",
         "-c",
@@ -283,11 +282,13 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
         ";",
         "select-pane",
         "-t",
-        &place,
+        &to,
     ];
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or("that place is gone")
+    local_tmux(config, &args, DEADLINE).ok_or("that place is gone")?;
+    // The chain is over: the next `next` begins another from there.
+    set(config, &var, Some(&now));
+    set(config, &format!("DANEEL_NEXT_{pid}"), None);
+    Ok(())
 }
 
 /// The client goes to that pane: here, or in a tab of this tmux when it is another machine's (the panel's Enter, `prefix a`, the palette).
