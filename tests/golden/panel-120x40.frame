@@ -1,7 +1,7 @@
  daneel  6 need you · 5 hosts · 3 online                                                       you are on host-a ◆  esc |
  /  filter by host, project or state                                                                       all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
- NEED YOU · oldest first                                                                                                |
+ NEED YOU · asks, errors, done · oldest first in each · snoozed last                                                    |
 ◆ ! host-a web:0 review the change         asks permission · may it run the tests?                                  now |
        host-a · /srv/example/web · agent · last output now                                                              |
   ! host-b 0 agent                         asks · agent                                         stale, seen 5m ago      |
@@ -42,7 +42,7 @@
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccddddddeeaaaaaa|
 fgfhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhfjjjjjfkflfmfnf|
 oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-fppppppppqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fppppppppqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffff|
 rsksttttttstttttttttttttttttttttttssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssuuus|
 fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 ffkfqqqqqqfqqqqqqqfffffffffffffffffffffffffqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqffffff|

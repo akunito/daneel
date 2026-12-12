@@ -1,7 +1,7 @@
  daneel  6 need you · 5 hosts · 3 online                        |
  /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
- NEED YOU · oldest first                                        |
+ NEED YOU · asks, errors, done · oldest first                   |
 ◆ ! host-a web:0 review th…  asks permission · may it run…  now |
        host-a · /srv/example/web · agent · last output now      |
   ! host-b 0 agent           asks · agent                       |
@@ -26,7 +26,7 @@
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-dnnnnnnnnooooooooooooooodddddddddddddddddddddddddddddddddddddddd|
+dnnnnnnnnooooooooooooooooooooooooooooooooooooddddddddddddddddddd|
 pqiqrrrrrrqrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
 dddddddooooooooooooooooooooooooooooooooooooooooooooooooooodddddd|
 ddidoooooodooooooodddddddddddooooooooooooddddddddddddddddddddddd|
