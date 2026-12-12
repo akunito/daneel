@@ -37,3 +37,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 # In the developer's own home: the lab must not write into it (scripts/check-lab-hermetic).
 DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --quiet
 lab/check-live-tmux-dir
+# macOS (CLAUDE.md): a push that touches daneel-sys or a target_os cfg is checked for both Macs too (about a minute).
+if git log -p --format= HEAD --not --remotes | grep -qE '^[+-].*target_os|^\+\+\+ b/crates/daneel-sys/'; then
+	scripts/check-darwin
+fi
