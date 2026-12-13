@@ -73,18 +73,28 @@ fn clients_of(listed: &str) -> Vec<Client> {
 
 /// Only the toasts, and the clients redrawn: what a toast's change needs, not all that `show` sets.
 pub(crate) fn toast(config: &Config, toasts: &str) -> Option<Vec<Client>> {
+    frame(config, "DANEEL_TOAST", toasts, true)
+}
+
+/// Board 24's pulse (pulse.rs): the tabs it tints, every client redrawn.
+pub(crate) fn pulse(config: &Config, pulses: &str) -> Option<Vec<Client>> {
+    frame(config, "DANEEL_PULSE", pulses, false)
+}
+
+/// One variable set and the clients redrawn, those with a hosts line only (`toasts`) or all.
+fn frame(config: &Config, var: &str, value: &str, toasts: bool) -> Option<Vec<Client>> {
     let args = [
         "set-environment",
         "-gh",
-        "DANEEL_TOAST",
-        toasts,
+        var,
+        value,
         ";",
         "list-clients",
         "-F",
         LISTING,
     ];
     let clients = clients_of(&local_tmux(config, &args, DEADLINE)?);
-    let shown: Vec<&Client> = clients.iter().filter(|c| c.shows).collect();
+    let shown: Vec<&Client> = clients.iter().filter(|c| c.shows || !toasts).collect();
     // Line 0's #() runs the layout on every refresh-client -S (measured); a toast's frame does not need it. DANEEL_FRAME gates it, set for
     // the redraw and unset by a timer after it: run-shell without -b holds the queue until its timer, and the redraw comes first. Measured
     // on 3.7b and 3.8a with a client attached, 10 frames each: unset in the same list 10 runs, by `run-shell -d 0 -C` after the refreshes 0,

@@ -34,6 +34,10 @@ let
   pill = "#262c37";
   panel = "#171b23";
   slot = "#2b2342";
+  # board 24's pulse: a tab that just became done, asks or error, for a moment (pulse.rs)
+  tintDone = "#2a4a31";
+  tintAsks = "#4d3421";
+  tintError = "#3d2328";
 
   # An agent: its program is in the foreground, or it has said its state (@claude, which its hooks clear when its session ends). The program
   # alone lost the mark: Claude is started by a wrapper, `zsh -c "…claude…; exec zsh"`, which leads the pane's foreground process group, so
@@ -85,7 +89,12 @@ let
     + "${after}#[nobold]#[fg=${caps}]#[bg=${status}]${right}";
   # the tab being renamed has purple ends (board Rename)
   renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
+  # A resting tab while DANEEL_PULSE names one (` @ID:K `, pushed by the service): its paper the pulse's tint or the pill. The tab format
+  # asks once whether DANEEL_PULSE is set and reads this one (an option) only then: the paper in an option read three times a tab cost
+  # 1.1 ms a frame at 30 tabs, the test of DANEEL_PULSE at each of the three 0.6 (measured, 3.7b and 3.8a).
+  restingPaperText = "#{?#{DANEEL_PULSE},#{?#{m:* #{window_id}:d *,#{DANEEL_PULSE}},${tintDone},#{?#{m:* #{window_id}:a *,#{DANEEL_PULSE}},${tintAsks},#{?#{m:* #{window_id}:e *,#{DANEEL_PULSE}},${tintError},${pill}}}},${pill}}";
   resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; doneBold = true; };
+  restingPulsed = let paper = "#{E:@daneel_rpaper}"; in resting // { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; };
   # for a moment after it was dropped: in the colour that it was dragged in
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}";
@@ -334,9 +343,13 @@ in
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_state "${stateText}"''
     ''set -g @daneel_paper "${paperText}"''
+    ''set -g @daneel_rpaper "${restingPaperText}"''
+    ''set -g @daneel_tab_pulsed "${tab restingPulsed}"''
     ''set -g @daneel_arrow_l "${arrowText "l"}"''
     ''set -g @daneel_arrow_r "${arrowText "r"}"''
-    ''setw -g window-status-format "${tab resting}"''
+    ''set -g @daneel_tab "${tab resting}"''
+    # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
+    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}}"''
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
@@ -357,7 +370,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_state" "set -gu @daneel_paper" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_state" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

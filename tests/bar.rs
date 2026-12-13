@@ -185,6 +185,44 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
     });
 }
 
+/// Board 24's pulse, as the coordinator's (c): a tab of this machine that becomes done is tinted for a moment (DANEEL_PULSE names it), then
+/// not; the one the clients look at never.
+#[test]
+fn a_tab_that_becomes_done_is_tinted_for_a_moment() {
+    let Some(l) = Lab::bar("barpulse", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let w =
+        l.h.tmux(
+            "host-c",
+            &["new-window", "-d", "-P", "-F", "#{window_id}", "-t", "main"],
+        )
+        .trim()
+        .to_owned();
+    let pulse = || {
+        l.h.tmux("host-c", &["display-message", "-p", "[#{DANEEL_PULSE}]"])
+    };
+    let ms = Duration::from_millis;
+    std::thread::sleep(ms(1000)); // sleep: two polls (interval_ms 500), so that the service knows what the window was before
+    l.h.tmux("host-c", &["set-option", "-p", "-t", &w, "@claude", "done"]);
+    let want = format!(" {w}:d ");
+    daneel_lab::until("pulsed", ms(3000), ms(5), || {
+        let p = pulse();
+        if p.contains(&want) { Ok(()) } else { Err(p) }
+    });
+    // what the bar draws of it: checks.tmux-bar (this lab's tmux has tmux's own tabs)
+    daneel_lab::until("over", ms(3000), ms(5), || {
+        let p = pulse();
+        if p == "[]" { Ok(()) } else { Err(p) }
+    });
+    // the window the clients look at: never
+    l.set_state("host-c", "done");
+    std::thread::sleep(ms(1500)); // sleep: three polls; what is looked for is that nothing comes in this time
+    assert_eq!(pulse(), "[]");
+}
+
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
 #[test]
 fn the_bar_of_the_pictures() {

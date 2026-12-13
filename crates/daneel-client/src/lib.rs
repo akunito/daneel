@@ -7,6 +7,7 @@ pub mod export;
 mod list;
 pub mod own;
 pub mod panel;
+mod pulse;
 mod service;
 mod status;
 pub mod toast;

@@ -660,6 +660,17 @@
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
                 done
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
+                # board 24's pulse: the tab DANEEL_PULSE names is drawn on its state's tint, the others on the pill; with it empty, none
+                pa=$TMPDIR/pa; tq() { "$t" -S "$pa" "$@"; }
+                tq -f /dev/null new-session -d -s main -x 80 -y 10 /bin/sh; tq source-file ${on}
+                w1=$(tq new-window -d -P -F '#{window_id}' -t main /bin/sh); w2=$(tq new-window -d -P -F '#{window_id}' -t main /bin/sh)
+                tab() { tq display-message -p -t "$1" '#{T:window-status-format}'; }
+                tq set-environment -gh DANEEL_PULSE " $w1:a "
+                tab "$w1" | grep -qF '#4d3421' || { echo "$t: the pulsed tab is not on the asks tint: $(tab "$w1")" >&2; exit 1; }
+                ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
+                tq set-environment -gh DANEEL_PULSE ""
+                ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
+                tq kill-server; rm -f "$pa"
                 # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
                 # attached; the fastest of three batches of 100 (CPU time, not the clock: little moved by a busy machine). Measured on a
                 # laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after; board 22's 1.4 and the 5 asked for are not reachable

@@ -268,6 +268,10 @@ fn keep_bar(
     let bold_for = Duration::from_millis(600);
     let mut counted: Option<[usize; 4]> = None;
     let mut bold_until: [Option<Instant>; 4] = [None; 4];
+    // board 24's pulse of this machine's tabs (pulse.rs), and what DANEEL_PULSE has: once empty at the start, as a service before may have
+    // left one
+    let mut pulses = crate::pulse::Pulses::default();
+    let mut pulsed: Option<String> = None;
     loop {
         let ms = toasting.ms();
         let (toasts, recheck) = {
@@ -338,7 +342,22 @@ fn keep_bar(
             // a held slot: only whether it opened, nothing drawn (audit D3 M3)
             lock(&toasting.queue).1 = c;
         }
+        let pms = toasting.ms();
+        if config.bar.motion == daneel_core::config::Motion::Full {
+            pulses.see(pms, &local_windows(hosts, states, config));
+        }
+        let p = pulses.render();
+        if shown.is_some()
+            && pulsed.as_deref() != Some(p.as_str())
+            && let Some(c) = bar::pulse(config, &p)
+        {
+            lock(&toasting.queue).1 = c;
+            pulsed = Some(p);
+        }
         let mut wait = bar::RENEW.saturating_sub(renewed.elapsed());
+        if let Some(d) = pulses.deadline() {
+            wait = wait.min(Duration::from_millis(d.saturating_sub(toasting.ms())));
+        }
         let ms = toasting.ms();
         if let Some(d) = lock(&toasting.queue).0.deadline(ms, reveal) {
             wait = wait.min(Duration::from_millis(d.saturating_sub(toasting.ms())));
@@ -376,6 +395,42 @@ fn keep_bar(
             std::thread::sleep(Duration::from_secs(2));
         }
     }
+}
+
+/// This machine's windows for the pulse: each window's most urgent pane (asks, error, done) and whether a client looks at it, from the last
+/// answer of the host that is this machine, while it holds.
+fn local_windows(
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    config: &Config,
+) -> Vec<crate::pulse::Window> {
+    let (now, limit) = (since_boot(), age_limit(config));
+    let mut out: Vec<crate::pulse::Window> = Vec::new();
+    for (h, s) in hosts.iter().zip(states) {
+        if !h.local {
+            continue;
+        }
+        let s = lock(s);
+        let Some((r, _)) = s.last.as_ref().filter(|_| s.is_current(now, limit)) else {
+            continue;
+        };
+        for p in &r.panes {
+            let kind = crate::pulse::kind_of(daneel_core::state::AgentState::from_wire(&p.state));
+            let shown = p.window_active && p.attached > 0;
+            match out.iter_mut().find(|w| w.id == p.window_id) {
+                Some(w) => {
+                    w.kind = w.kind.max(kind);
+                    w.shown |= shown;
+                }
+                None => out.push(crate::pulse::Window {
+                    id: p.window_id,
+                    kind,
+                    shown,
+                }),
+            }
+        }
+    }
+    out
 }
 
 /// Wakes `keep_bar` when a host has been asked.
