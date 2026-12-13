@@ -30,6 +30,9 @@ if [ -n "$(git status --porcelain)" ]; then
 	echo "pre-push: working tree differs from HEAD, commit or stash first" >&2
 	exit 1
 fi
+# The remotes are public: nothing goes there whose full nix flake check was not green on this very tree (a push once went out red, the
+# fast part below being green). scripts/flake-check runs it and writes the tree down.
+scripts/check-flake-green
 # What is already on a remote has been judged.
 scripts/check-golden --commits HEAD --not --remotes
 # Git exports GIT_DIR and friends to hooks; tests that create their own repositories must not inherit them.

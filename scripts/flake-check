@@ -1,0 +1,21 @@
+#!/bin/sh
+# `nix flake check` on the commit as it is, and when it is green, its tree written down for pre-push (scripts/check-flake-green).
+# The flake reads the working tree, so it must be the commit: nothing changed, nothing untracked, and the same before and after.
+#   flake-check [NIX FLAGS...]   e.g. -L; wrap it for memory: systemd-run --user --scope -p MemoryMax=12G scripts/flake-check
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+if [ -n "$(git status --porcelain)" ]; then
+	echo "flake-check: the working tree differs from HEAD: commit or stash first, so that what is checked is a commit" >&2
+	exit 1
+fi
+tree=$(git rev-parse 'HEAD^{tree}')
+nix flake check "$@"
+if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse 'HEAD^{tree}')" != "$tree" ]; then
+	echo "flake-check: the tree changed while it ran: nothing written down" >&2
+	exit 1
+fi
+green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+# the last 200 are enough to push from
+{ [ -f "$green" ] && tail -n 199 "$green"; echo "$tree"; } >"$green.new"
+mv "$green.new" "$green"
+echo "flake-check: green, tree $tree written down"

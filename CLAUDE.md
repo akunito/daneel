@@ -39,4 +39,5 @@ scripts/check-darwin             # clippy for aarch64- and x86_64-apple-darwin (
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 nix flake check                  # everything above in the sandbox, plus negative tests of the guards
+scripts/flake-check -L           # the same on the committed tree, written down: pre-push refuses a tree without it (public remotes)
 ```

@@ -352,6 +352,21 @@
             done
           '';
 
+          # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
+          flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''
+            r=$TMPDIR/r; git init -q "$r"; cd "$r"; git config user.email t; git config user.name t
+            echo a >f; git add f; git commit -qm a
+            if ${./scripts/check-flake-green} 2>"$TMPDIR/err"; then echo "green with no record" >&2; exit 1; fi
+            grep -q "no green nix flake check" "$TMPDIR/err"
+            git rev-parse 'HEAD^{tree}' >"$(git rev-parse --git-common-dir)/daneel-flake-green"
+            ${./scripts/check-flake-green}
+            echo b >f; git commit -qam b
+            if ${./scripts/check-flake-green} 2>/dev/null; then echo "green for a tree that was not checked" >&2; exit 1; fi
+            git commit -q --amend -m "b, said otherwise" --allow-empty; git reset -q --hard HEAD~1
+            ${./scripts/check-flake-green}
+            echo "check-flake-green: only a tree written down"
+          '';
+
           release-guard = mkCheck "release-guard" [ ] ''
             scripts/check-release-guard ${p.full}/bin
             scripts/check-release-guard ${p.thin}/bin

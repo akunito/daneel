@@ -1,0 +1,12 @@
+#!/bin/sh
+# Exits 0 when `nix flake check` was green on this tree (scripts/flake-check wrote it down), 1 when not. The public remotes get no commit
+# whose full check was not green: pre-push asks this. A tree, not a commit: an amend that changes only the message keeps its record.
+#   check-flake-green [TREE]   default: HEAD's tree
+set -eu
+tree=${1:-$(git rev-parse 'HEAD^{tree}')}
+green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+if [ -f "$green" ] && grep -qx "$tree" "$green"; then
+	exit 0
+fi
+echo "check-flake-green: no green nix flake check for tree $tree: run scripts/flake-check on this commit first" >&2
+exit 1

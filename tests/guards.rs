@@ -19,6 +19,7 @@ impl Scratch {
             "scripts/scan-private-terms",
             "scripts/check-golden",
             "scripts/check-lab-hermetic",
+            "scripts/check-flake-green",
             ".private-terms.example",
         ] {
             std::fs::copy(format!("{REPO}/{f}"), s.0.join(f)).expect("copy");
@@ -353,6 +354,13 @@ fn pre_push_accepts_only_the_checked_out_commit() {
         c.wait_with_output().expect("hook")
     };
     assert_fails_with(&push(&one), "only that one is tested");
+    // no green nix flake check written down for this tree: refused before the tests
+    let head = git(&["rev-parse", "HEAD"]);
+    assert_fails_with(&push(&head), "no green nix flake check");
+    let green =
+        s.0.join(git(&["rev-parse", "--git-common-dir"]))
+            .join("daneel-flake-green");
+    std::fs::write(&green, format!("{}\n", git(&["rev-parse", "HEAD^{tree}"]))).expect("write");
     for ok in [
         git(&["rev-parse", "HEAD"]),
         git(&["rev-parse", "v"]),
