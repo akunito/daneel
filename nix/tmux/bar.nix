@@ -185,7 +185,7 @@ let
     if n == 0 then
       "#(${rows})#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + tabs "#{||:#{==:#{@row},},${onLine 0}}"
-      + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:#{client_prefix},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}"
+      + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}"
     else if n == 4 then machines
     else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${lib.optionalString (n == 3) (arrow "l")}${tabs (onLine n)}${lib.optionalString (n == 3) (arrow "r")},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";

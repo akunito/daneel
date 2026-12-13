@@ -75,6 +75,8 @@ The same in JSON:
 | `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |
 | `export.format` | `txt` | what an export is written as, `txt` or `ansi`; `--format` once |
 | `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
+| `bar.key_strip` | `true` | while prefix is held the first line of the bar says what comes next |
+| `bar.clock` | `true` | the hosts line ends with this machine's name and the time; `false`: the name only |
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
 | `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
@@ -163,7 +165,7 @@ Two more formats make the bar of [the pictures](img/main.png), in its colours, o
 set -g status-style 'bg=#1b2029,fg=#c9d1dc'
 set -g status 2
 set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]} │ #{W:#I #W  ,#[bold]#I #W#[nobold]  }'
-set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}  %H:%M '
+set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
 ```
 
 `daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).

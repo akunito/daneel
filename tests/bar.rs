@@ -478,6 +478,8 @@ fn the_line_is_only_as_good_as_its_service() {
         ("CTX_SHOW", "1"),
         ("CTX_WARN", "85"),
         ("AWAY_S", "8"),
+        ("CLOCK", "1"),
+        ("KEY_STRIP", "1"),
     ] {
         let m = l.h.tmux(
             "host-c",
@@ -851,4 +853,26 @@ fn the_bar_looks_as_it_should() {
         }
         check_golden(name, &frame_text(rows.iter().map(Vec::as_slice)));
     }
+}
+
+/// bar.clock: the hosts line ends with the time unless the service pushed DANEEL_CLOCK=0; with no service, as by default.
+#[test]
+fn the_clock_is_a_setting() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("clock");
+    s.ok(&["set-environment", "-gh", "DANEEL_SELF", "host-c"]);
+    let line = || s.ok(&["display-message", "-p", BAR_HOSTS]);
+    let time = |l: &str| {
+        l.trim_end()
+            .rsplit(' ')
+            .next()
+            .is_some_and(|t| t.len() == 5 && t.as_bytes()[2] == b':')
+    };
+    assert!(time(&line()), "{}", line());
+    s.ok(&["set-environment", "-gh", "DANEEL_CLOCK", "1"]);
+    assert!(time(&line()), "{}", line());
+    s.ok(&["set-environment", "-gh", "DANEEL_CLOCK", "0"]);
+    assert!(line().trim_end().ends_with("host-c"), "{}", line());
 }

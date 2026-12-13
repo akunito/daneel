@@ -88,7 +88,7 @@ in
       hosts = lib.mkOption {
         type = lib.types.str;
         readOnly = true;
-        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}  %H:%M ";
+        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
         description = "A whole line of the tmux bar: every machine, and on the right this one and the time.";
       };
     };

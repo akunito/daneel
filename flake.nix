@@ -509,6 +509,8 @@
                 tm set-environment -gh DANEEL_CTX_SHOW 0
                 if ctxAt 95 | grep -qF ' ctx '; then echo "$t: bar.ctx.show 0 still shows it" >&2; exit 1; fi
                 tm set-environment -gu DANEEL_CTX_SHOW; tm set-environment -gu DANEEL_CTX_WARN
+                # bar.key_strip: the strip shows under prefix only while it is not 0 (what the service pushed, else true)
+                grep -qF '#{&&:#{client_prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' ${on} || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)

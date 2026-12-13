@@ -19,8 +19,8 @@ pub const FORMAT: &str =
 /// conditional there too.
 pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]\u{e0b6}#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]\u{e0b4}     #[default]}";
 
-/// A line of the bar with every host, and on the right this one and the time.
-pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}  %H:%M ";
+/// A line of the bar with every host, and on the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
+pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
 /// How long a line may be shown, and how often it is renewed.
 const VALID: Duration = Duration::from_secs(30);
@@ -42,6 +42,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         config.bar.ctx_warn.to_string(),
     );
     let away = config.bar.away_show.to_string();
+    let flag = |on: bool| if on { "1" } else { "0" };
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
@@ -60,6 +61,20 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         &["set-environment", "-gh", "DANEEL_CTX_SHOW", ctx_show, ";"],
         &["set-environment", "-gh", "DANEEL_CTX_WARN", &ctx_warn, ";"],
         &["set-environment", "-gh", "DANEEL_AWAY_S", &away, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_CLOCK",
+            flag(config.bar.clock),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_KEY_STRIP",
+            flag(config.bar.key_strip),
+            ";",
+        ],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();

@@ -78,6 +78,10 @@ pub struct BarSettings {
     pub ctx_warn: u8,
     /// `away.show_s`: how long the line of what happened while away stays.
     pub away_show: u8,
+    /// `bar.clock`: the hosts line ends with the time.
+    pub clock: bool,
+    /// `bar.key_strip`: while prefix is held the first line says what comes next.
+    pub key_strip: bool,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -288,6 +292,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ctx_show: bc.bool("show")?.unwrap_or(true),
         ctx_warn: bc.int("warn_pct", 50, 99)?.unwrap_or(85) as u8,
         away_show: aw.int("show_s", 2, 60)?.unwrap_or(8) as u8,
+        clock: bt.bool("clock")?.unwrap_or(true),
+        key_strip: bt.bool("key_strip")?.unwrap_or(true),
     };
     let open = OnOpen {
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
