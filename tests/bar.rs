@@ -230,6 +230,150 @@ fn a_tab_that_becomes_done_is_tinted_for_a_moment() {
     }
 }
 
+/// Board 28 (D4a): `daneel menu` opens the menu of what was right-clicked on that client, built from what the service knows, and an item's
+/// key does what it says. The bar's popups are stand-ins here (this lab's tmux has no Daneel bar): what an item runs is shown as a message.
+#[test]
+fn the_bar_menus_open_on_their_client() {
+    let Some(l) = Lab::bar("barmenu", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message -d 3000 'opened panel @ARGS@'",
+    ]);
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_palette_cmd",
+        "display-message -d 3000 'opened palette'",
+    ]);
+    // what a menu's item runs in the background has the server's environment: this lab's, as a real one has the user's
+    t(&[
+        "set-environment",
+        "-g",
+        "XDG_CONFIG_HOME",
+        &l.h.path("c").display().to_string(),
+    ]);
+    t(&[
+        "set-environment",
+        "-g",
+        "XDG_RUNTIME_DIR",
+        &l.h.runtime().display().to_string(),
+    ]);
+    let client = t(&["list-clients", "-F", "#{client_name}"])
+        .lines()
+        .next()
+        .expect("a client")
+        .to_owned();
+    let screens = || {
+        (0..2)
+            .map(|w| {
+                l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let ms = Duration::from_millis;
+    let open = |what: &[&str]| {
+        let out = l
+            .daneel(&[&["menu"], what].concat())
+            .env("DANEEL_CLIENT", &client)
+            .output()
+            .expect("run");
+        assert!(
+            out.status.success(),
+            "menu {what:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let shows = |what: &str, all: &[&str]| {
+        daneel_lab::until(what, ms(3000), ms(20), || {
+            let s = screens();
+            if all.iter().all(|w| s.contains(w)) {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        });
+    };
+    // the bar's own: its items, the greyed ones with their phase; ? opens the panel on its keys
+    open(&["bar", "3"]);
+    shows(
+        "the bar menu",
+        &[
+            "Daneel panel",
+            "Command palette",
+            "Keys and help",
+            "Settings… (D6)",
+        ],
+    );
+    let key = |k: &str| {
+        for w in ["main:0", "main:1"] {
+            l.h.tmux("outer", &["send-keys", "-t", w, k]);
+        }
+    };
+    key("?");
+    shows("its ? item", &["opened panel --keys"]);
+    daneel_lab::until("the bar menu closed", ms(3000), ms(20), || {
+        let s = screens();
+        if s.contains("Command palette") {
+            Err(s)
+        } else {
+            Ok(())
+        }
+    });
+    // a host's chip: @1 is the bar's first host; online, so no Connect now
+    open(&["host", "@1", "3"]);
+    shows(
+        "the host menu",
+        &["host-a — online", "Panel for host-a", "Doctor"],
+    );
+    assert!(
+        !screens().contains("Connect now"),
+        "an online host has no Connect now"
+    );
+    key("Escape");
+    // closed before the next opens: an Escape that came late would close that one (it failed so beside the other tests)
+    daneel_lab::until("closed", ms(3000), ms(20), || {
+        let s = screens();
+        if s.contains("Panel for host-a") {
+            Err(s)
+        } else {
+            Ok(())
+        }
+    });
+    // the counts: an ask, then z snoozes every ask through the service
+    l.set_state("host-a", "ask");
+    daneel_lab::until("asks", ms(3000), ms(20), || {
+        let c = t(&["display-message", "-p", "#{DANEEL_STATUS}"]);
+        if c.contains('!') { Ok(()) } else { Err(c) }
+    });
+    open(&["counts", "3"]);
+    shows(
+        "the counts menu",
+        &[
+            "needs you · 1 asks",
+            "Snooze all asks (1)",
+            "Notifications… (D5)",
+        ],
+    );
+    key("z");
+    daneel_lab::until("snoozed", ms(5000), ms(20), || {
+        let c = t(&["display-message", "-p", "#{DANEEL_STATUS}"]);
+        if c.contains('!') { Err(c) } else { Ok(()) }
+    });
+    // without a client to open it on: refused, with why
+    let out = l.daneel(&["menu", "bar", "3"]).output().expect("run");
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("DANEEL_CLIENT")
+    );
+}
+
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
 #[test]
 fn the_bar_of_the_pictures() {
@@ -478,18 +622,51 @@ fn a_click_on_each_count() {
             "{width} columns, {a:?}:\n{}",
             wrong.join("\n")
         );
-        // The hosts line has no range of Daneel's: every cell at one width (each click takes about 0.15 s, measured; the counts line, which has
-        // the ranges, gets every cell at every width).
+        // The hosts line: each chip its host's (h1, h2… in the bar's order, board 27, D4a), from the blank before its name; before the first
+        // none; the cells between two chips either's (the border one cell late, as above); after the last its or none. Every cell at one
+        // width (each click takes about 0.15 s, measured).
         if width != 64 {
             continue;
         }
-        for x in 1..=b.chars().count().max(1) {
-            let hit = click(x, rows);
-            assert_eq!(
-                hit, "-",
-                "{width} columns, column {x} of the hosts line {b:?}"
-            );
+        let hc: Vec<char> = b.chars().collect();
+        let starts: Vec<usize> = (1..hc.len())
+            .filter(|&x| hc[x..].starts_with(&['h', 'o', 's', 't', '-']) && hc[x - 1] == ' ')
+            .collect();
+        assert!(starts.len() >= 2, "the chips of {b:?}");
+        let end = hc.iter().rposition(|c| *c != ' ').unwrap_or(0);
+        let mut wrong = Vec::new();
+        for (x, c) in hc.iter().enumerate() {
+            // the chip whose name starts at or after this cell's next one: its blank before the name is its own
+            let i = starts.iter().rposition(|&s| s <= x + 1);
+            let mut want: Vec<String> = match i {
+                None => vec!["-".into()],
+                Some(i) => vec![format!("h{}", i + 1)],
+            };
+            // the two cells before a chip's blank, and its border: either neighbour's
+            if let Some(n) = starts.iter().position(|&s| s > x + 1)
+                && x + 3 >= starts[n]
+            {
+                want.push(format!("h{}", n + 1));
+                if n == 0 {
+                    want.push("-".into());
+                }
+            }
+            if x > end {
+                want.push("-".into());
+            }
+            let hit = click(x + 1, rows);
+            if !want.contains(&hit) {
+                wrong.push(format!(
+                    "column {} ({c:?}): {hit:?}, not one of {want:?}",
+                    x + 1
+                ));
+            }
         }
+        assert!(
+            wrong.is_empty(),
+            "{width} columns, the hosts line {b:?}:\n{}",
+            wrong.join("\n")
+        );
     }
 }
 

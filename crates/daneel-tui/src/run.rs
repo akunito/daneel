@@ -41,6 +41,7 @@ pub fn run(
     runtime: &Path,
     state: Option<&str>,
     host: Option<&str>,
+    keys: bool,
 ) -> Result<(), Error> {
     if config.enabled_hosts().next().is_none() {
         return Err(Error::new(
@@ -61,6 +62,8 @@ pub fn run(
     if let Some(h) = host {
         panel.only_host(h);
     }
+    // `panel --keys`: the bar menu's "Keys and help" (board 28)
+    panel.help = keys;
     panel.utc_offset(daneel_client::utc_offset());
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;

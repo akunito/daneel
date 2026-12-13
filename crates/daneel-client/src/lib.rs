@@ -5,6 +5,7 @@ pub mod clock;
 mod doctor;
 pub mod export;
 mod list;
+pub mod menu;
 pub mod own;
 pub mod panel;
 mod pulse;
@@ -17,7 +18,7 @@ pub use clock::utc_offset;
 pub use doctor::doctor;
 pub use list::{list, picker};
 pub use service::{
-    Running, cached, dismiss_toast, panel_now, running, serve, snooze, status_line,
+    Running, cached, connect_now, dismiss_toast, panel_now, running, serve, snooze, status_line,
     toast as send_toast,
 };
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};

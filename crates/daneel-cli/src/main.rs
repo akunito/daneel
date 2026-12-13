@@ -29,13 +29,16 @@ usage: daneel [--json] [--config FILE] COMMAND
   palette                 find any action, agent pane or host by a few letters, and run it
   panel [STATE]           look through the panes of every host, from the running service;
                           STATE: only those that are asks, error, done or working;
-                          --host NAME: only that host's
+                          --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
-                          snooze @WINDOW: what that tab of this tmux shows
+                          snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
+  seen --all              mark every done pane of this tmux as seen
+  connect HOST            the service tries that host now (its waits between tries start again)
+  menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
@@ -92,8 +95,10 @@ struct Args {
     section: Option<String>,
     /// `config list --changed`: only what a file sets.
     changed: bool,
-    /// `config list --all`: also the keys with neither a value nor a default.
+    /// `config list --all`: also the keys with neither a value nor a default. `seen --all`, `snooze --all`, `unsnooze --all`: every one.
     all: bool,
+    /// `panel --keys`: it opens on its keys (help).
+    keys: bool,
     /// `config set|unset --scope`: which file; local.toml when not given.
     scope: Option<config::keys::Scope>,
     words: Vec<String>,
@@ -156,6 +161,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         section: None,
         changed: false,
         all: false,
+        keys: false,
         scope: None,
         words: Vec::new(),
     };
@@ -217,6 +223,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.changed = true;
         } else if arg == "--all" {
             a.all = true;
+        } else if arg == "--keys" {
+            a.keys = true;
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -268,8 +276,21 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.section.is_some() && !matches!(words.as_slice(), ["config", "list" | "export"]) {
         return Err(usage("--section goes with config list and config export"));
     }
-    if (a.changed || a.all) && words.as_slice() != ["config", "list"] {
-        return Err(usage("--changed and --all go with config list"));
+    if a.changed && words.as_slice() != ["config", "list"] {
+        return Err(usage("--changed goes with config list"));
+    }
+    if a.all
+        && !matches!(
+            words.as_slice(),
+            ["config", "list"] | ["seen"] | ["snooze"] | ["unsnooze"]
+        )
+    {
+        return Err(usage(
+            "--all goes with config list, seen, snooze and unsnooze",
+        ));
+    }
+    if a.keys && words.first() != Some(&"panel") {
+        return Err(usage("--keys goes with panel"));
     }
     if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..]) {
         return Err(usage(
@@ -348,17 +369,18 @@ fn run(a: &Args) -> Result<Output, Error> {
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let again = a.clone();
             let c = load(a)?;
-            if let Some(h) = &a.host
-                && !c.enabled_hosts().any(|e| e.name == *h)
-            {
-                return Err(usage(format!("no host {h:?} in the configuration")));
-            }
+            // `--host @N`: the N-th host of the bar (its chips' ranges are h1, h2…, in this order)
+            let host = match a.host.as_deref() {
+                Some(h) => Some(host_named(&c, h)?),
+                None => None,
+            };
             daneel_tui::run(
                 &c,
                 move || load(&again).ok(),
                 &runtime,
                 state,
-                a.host.as_deref(),
+                host.as_deref(),
+                a.keys,
             )?;
             Ok(Output::ok(String::new(), Value::Null))
         }
@@ -560,6 +582,127 @@ fn run(a: &Args) -> Result<Output, Error> {
             daneel_client::snooze(&c, &runtime, name, server, pane, minutes)?;
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // Board 28, the counts menu's bulk items. From a menu: what came of it is said to the client.
+        #[cfg(feature = "client")]
+        ["seen"] if a.all => {
+            let c = load(a)?;
+            let done = daneel_client::own::seen_all(&c);
+            if let Some(client) = daneel_client::own::whose(&c) {
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &done {
+                    Ok(n) => (Kind::Result, format!("{n} marked seen")),
+                    Err(e) => (Kind::Failure, (*e).to_owned()),
+                };
+                daneel_client::own::tell(&c, &client, kind, "seen", &said);
+            }
+            done.map_err(|e| Error::new(Code::Unknown, e))?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        [verb @ ("snooze" | "unsnooze")] if a.all => {
+            let c = load(a)?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let hosts = hosts_now(&c, &runtime)?;
+            let on = *verb == "snooze";
+            let minutes = if on { c.snooze_minutes } else { 0 };
+            let (mut n, mut failed) = (0, None);
+            for h in &hosts {
+                let Some(s) = h.server else { continue };
+                let server = format!("{}-{}", s.pid, s.start_time);
+                for p in &h.panes {
+                    let asks = matches!(p.state, Some(daneel_core::state::AgentState::Blocked(_)));
+                    let Ok(pane) = u32::try_from(p.pane_id) else {
+                        continue;
+                    };
+                    if !asks || (p.snoozed > 0) == on {
+                        continue;
+                    }
+                    match daneel_client::snooze(&c, &runtime, &h.name, &server, pane, minutes) {
+                        Ok(()) => n += 1,
+                        Err(e) => failed = Some(e),
+                    }
+                }
+            }
+            if let Some(client) = daneel_client::own::whose(&c) {
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &failed {
+                    Some(e) => (Kind::Failure, e.message.clone()),
+                    None if on => (
+                        Kind::Result,
+                        format!("{n} snoozed {minutes} m · off the queue, still shown"),
+                    ),
+                    None => (Kind::Result, format!("{n} back in the queue")),
+                };
+                daneel_client::own::tell(&c, &client, kind, verb, &said);
+            }
+            failed.map_or(Ok(()), Err)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        // Board 27's "Connect now": the service tries that host at once.
+        #[cfg(feature = "client")]
+        ["connect", name] => {
+            let c = load(a)?;
+            let name = host_named(&c, name)?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let done = daneel_client::connect_now(&c, &runtime, &name);
+            if let Some(client) = daneel_client::own::whose(&c) {
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &done {
+                    Ok(()) => (Kind::Host, format!("{name} · connecting now")),
+                    Err(e) => (Kind::Failure, e.message.clone()),
+                };
+                daneel_client::own::tell(&c, &client, kind, "connect", &said);
+            }
+            done?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        // Board 28: a right-click on the bar opens the menu of what is under the pointer; `x` is the pointer's column.
+        #[cfg(feature = "client")]
+        ["menu", what @ ..] if !a.json => {
+            let c = load(a)?;
+            let (what, x) = match what {
+                ["counts", x] => (daneel_client::menu::What::Counts, *x),
+                ["bar", x] => (daneel_client::menu::What::Bar, *x),
+                ["host", h, x] => (daneel_client::menu::What::Host(h), *x),
+                _ => return Err(usage("menu counts X, menu bar X or menu host NAME|@N X")),
+            };
+            if x.is_empty() || x.len() > 5 || !x.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(usage("X is the pointer's column"));
+            }
+            let client = std::env::var("DANEEL_CLIENT")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| usage("the bar opens a menu: DANEEL_CLIENT names its client"))?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let named;
+            let what = match what {
+                daneel_client::menu::What::Host(h) => {
+                    named = host_named(&c, h)?;
+                    daneel_client::menu::What::Host(&named)
+                }
+                w => w,
+            };
+            let program =
+                std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
+            let opened = hosts_now(&c, &runtime).and_then(|hosts| {
+                daneel_client::menu::open(&c, &hosts, what, &client, x, &program.to_string_lossy())
+                    .map_err(|e| Error::new(Code::Unknown, e))
+            });
+            if let Err(e) = &opened {
+                daneel_client::own::tell(
+                    &c,
+                    &client,
+                    daneel_client::toast::Kind::Failure,
+                    "menu",
+                    &e.message,
+                );
+            }
+            opened?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         #[cfg(feature = "client")]
         ["open", name, server, pane] => {
             let c = load(a)?;
@@ -582,7 +725,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast",
+            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
+            | "connect",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -716,6 +860,39 @@ fn layers(a: &Args) -> Result<Layers, Error> {
     match &a.config {
         Some(f) => Layers::file(f),
         None => Layers::load(&dir()?),
+    }
+}
+
+/// A host of the configuration by its name, or `@N`: the N-th enabled host, in the bar's order (the chips' ranges h1, h2…).
+fn host_named(c: &Config, h: &str) -> Result<String, Error> {
+    if let Some(n) = h.strip_prefix('@') {
+        let n: usize = n.parse().map_err(|_| usage("@N is a number"))?;
+        return n
+            .checked_sub(1)
+            .and_then(|i| c.enabled_hosts().nth(i))
+            .map(|e| e.name.clone())
+            .ok_or_else(|| usage(format!("there is no host {h} on the bar")));
+    }
+    if c.enabled_hosts().any(|e| e.name == h) {
+        Ok(h.to_owned())
+    } else {
+        Err(usage(format!("no host {h:?} in the configuration")))
+    }
+}
+
+/// Every host and its panes, as the running service has them.
+#[cfg(feature = "client")]
+fn hosts_now(c: &Config, runtime: &Path) -> Result<Vec<daneel_client::panel::HostPanes>, Error> {
+    match daneel_client::panel_now(c, runtime) {
+        daneel_client::panel::Answer::Hosts(h) => Ok(h),
+        daneel_client::panel::Answer::NoService => Err(Error::new(
+            Code::NoService,
+            "the service is not running: daneel client run",
+        )),
+        _ => Err(Error::new(
+            Code::NoService,
+            "the service does not answer as this daneel expects",
+        )),
     }
 }
 

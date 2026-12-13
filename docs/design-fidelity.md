@@ -15,7 +15,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 | A dashed line around what is stale | No | Never: tmux has no borders in its status line. The `◐` says the same |
 | `prefix g daneel · prefix a next` at the right | `prefix g daneel`, where there is room | `daneel next` is there (asks, then failed, then done, the oldest first; round again); the hint will name `prefix a` once the configuration binds it |
 | The hosts line: a chip for each, what waits there in words, the time at the right | Yes. From the second poll it misses (board 24; one lost answer shows nothing), `◐ 1:05 ✗1 · stale, seen 3m ago` with its last counts dim (`◐ since 16:52` with `ui.motion` off), and after `stale.after_s` `· off since 16:52` (dim, no counts); `⚠ auth` in the asks colour at once when a person must fix it, as the Legend draws it | `◐ m:ss` (`ui.motion` full and reduced) moves every 5 s, not every second: a redraw costs ≈ 6–7 ms at 30 tabs, and the coordinator's fallback for the counter is fewer frames; off says `since HH:MM`. "seen 14 s ago" is by the minute ("· stale" in the first). A host that is back has its chip green for 300 ms (full) |
-| Motion (boards 22–24, `ui.motion` full, reduced, off) | Yes: the drag's pre-arm tint at half the dwell, the drop flash and its three-frame blend, "cancelled" for a second; toasts on the hosts line (board 23's queue, each kind its own time, `notify.toast.*_s`); a count that goes up is bold for 600 ms; a tab of this machine that becomes done, asks or error is tinted for a moment; in full, a drop settles (the old slot closes as the new one opens, three frames 16 ms apart, then the move and its flash) and a cancel's ghost goes back to where the tab was taken | Fewer frames than drawn: a redraw of the bar costs ≈ 7–8 ms at 30 tabs (it was 12–15; board 22 asks for 1.4, out of reach with tmux formats), so the coordinator's fallback: the pulse is one tint and back (300 ms), not three, and the host counter moves every 5 s. A tab that shows another machine's pane does not pulse (its state is in a title), and a tab pulses by its active pane, as its mark |
+| Motion (boards 22–24, `ui.motion` full, reduced, off) | Yes: the drag's pre-arm tint at half the dwell, the drop flash and its three-frame blend, "cancelled" for a second; toasts on the hosts line (board 23's queue, each kind its own time, `notify.toast.*_s`); a count that goes up is bold for 600 ms; a tab of this machine that becomes done, asks or error is tinted for a moment; in full, a drop settles (the old slot closes as the new one opens, three frames 16 ms apart, then the move and its flash) and a cancel's ghost goes back to where the tab was taken | Fewer frames than drawn: a redraw of the bar costs ≈ 7–8 ms at 30 tabs (it was 12–15; board 22 asks for 1.4, out of reach with tmux formats; a redraw over 9 ms fails the checks, the accepted budget), so the coordinator's fallback: the pulse is one tint and back (300 ms), not three, and the host counter moves every 5 s. A tab that shows another machine's pane does not pulse (its state is in a title), and a tab pulses by its active pane, as its mark |
 | Line 1 is always one line | Up to four, when the tabs do not fit; the machines come after them | |
 
 ## The panel (`panel.png`)
@@ -44,6 +44,17 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 | Open as view only, Move to ▸, Fork here…, Close view, Host ▸ | No | R1b and the phases after it: they are about other machines |
 | Export as ▸, Save as…, Copy target id | No | P2; target ids: R1b |
 | | What tmux's own menu has (swap, mark, new, respawn, kill), so that nothing is lost | |
+
+## The bar's other menus (boards 26–28)
+
+One right-click, the menu of what is under the pointer: a tab, its tab menu (above); the counts, a host's chip or the rest of the bar, a menu `daneel menu` builds from what the service knows. A left click on a chip opens the panel for that host.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| Counts menu: Panel, Only what asks, Next, Back, Mark all done seen, Snooze all asks (Unsnooze all when all are), Notifications… | Yes, with live numbers in the labels; an item that cannot do anything now is greyed with why | Mark all done seen is this machine's only (another's through its service: R1b); Back is never greyed (the chain's state is not known to the menu); Notifications…: D5 |
+| Host chip menu, its items by the host's state (board 27's table) | Panel for the host, Connect now (reconnecting, a person must fix it, off), Doctor | New session…: D5; Wake: there is no wake address yet, so it is hidden; Rename (alias)… and Hide from bar: D4e; Settings for the host…: D6. Greyed in their place, the phase in the label. The title says online, reconnecting, off; not the round trip (21 ms): the service does not measure it |
+| Bar menu: Daneel panel, Command palette, New session on…, Keys and help, Settings… | Panel, palette, keys and help (the panel opens on its keys) | New session…: D5; Settings…: D6 |
+| A chip of a host on a pill opens the host menu | No: a pill's right-click is its tab menu | Host ▸ in the tab menu (D4c) |
 
 ## Colours and marks (`legend.png`)
 

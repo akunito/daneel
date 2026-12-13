@@ -112,6 +112,8 @@ struct State {
     lost: bool,
     /// When it came back after that: board 24's green chip for BACK_TINT.
     back: Option<Instant>,
+    /// Board 27's "Connect now": the wait before the next try ends, and the backoff starts again.
+    poke: bool,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -531,6 +533,8 @@ fn watch(
                     down: None,
                     lost: false,
                     back,
+                    // a host that answers needs no poke
+                    poke: false,
                 };
                 drop(held);
                 interval.saturating_sub(now - start)
@@ -570,26 +574,48 @@ fn watch(
             }
         };
         changed.notify();
-        if sleep_unless_suspended(start, boot, now + wait) {
-            // Whatever was open is dead, and why the host failed before no longer matters; the network needs a moment.
-            std::thread::sleep(Duration::from_secs(2));
-            agents.retire(host);
-            backoff = Backoff::new(&reconnect);
+        let poked = || std::mem::take(&mut lock(state).poke);
+        match sleep_unless_suspended(start, boot, now + wait, &poked) {
+            Woke::Time => {}
+            Woke::Poked => backoff = Backoff::new(&reconnect),
+            Woke::Suspended => {
+                // Whatever was open is dead, and why the host failed before no longer matters; the network needs a moment.
+                std::thread::sleep(Duration::from_secs(2));
+                agents.retire(host);
+                backoff = Backoff::new(&reconnect);
+            }
         }
     }
 }
 
-/// Sleeps until `end`, but not through the machine's own sleep: returns true as soon as that is over, also if it came earlier, since `start` and `boot`.
-fn sleep_unless_suspended(start: Instant, boot: Duration, end: Instant) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum Woke {
+    Time,
+    Suspended,
+    /// "Connect now" (board 27).
+    Poked,
+}
+
+/// Sleeps until `end`, but not through the machine's own sleep (as soon as that is over, also if it came earlier, since `start` and `boot`),
+/// and not past a poke: looked at every 250 ms, so that "Connect now" is within a quarter of a second.
+fn sleep_unless_suspended(
+    start: Instant,
+    boot: Duration,
+    end: Instant,
+    poked: &dyn Fn() -> bool,
+) -> Woke {
     loop {
         let now = Instant::now();
         if was_suspended(now - start, since_boot().saturating_sub(boot)) {
-            return true;
+            return Woke::Suspended;
+        }
+        if poked() {
+            return Woke::Poked;
         }
         if now >= end {
-            return false;
+            return Woke::Time;
         }
-        std::thread::sleep((end - now).min(Duration::from_secs(1)));
+        std::thread::sleep((end - now).min(Duration::from_millis(250)));
     }
 }
 
@@ -726,6 +752,19 @@ fn answer(
             );
             changed.notify();
             return peer.write_all(said.as_bytes());
+        }
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("connect", config).trim_end())) =>
+        {
+            let name = g.trim_end().splitn(3, ' ').nth(2).unwrap_or("");
+            let said: &[u8] = match hosts.iter().position(|h| h.name == name) {
+                Some(i) => {
+                    lock(&states[i]).poke = true;
+                    b"ok\n"
+                }
+                None => b"ERR no_host\n",
+            };
+            return peer.write_all(said);
         }
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("toast", config).trim_end())) =>
@@ -1025,6 +1064,26 @@ pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
             .unwrap_or(panel::Answer::Silent),
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => panel::Answer::NoService,
         Err(_) => panel::Answer::Silent,
+    }
+}
+
+/// Board 27's "Connect now": the running service tries that host at once, its backoff from the start.
+pub fn connect_now(config: &Config, runtime: &Path, host: &str) -> Result<(), Error> {
+    let line = format!("{} {host}\n", request("connect", config).trim_end());
+    match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) if b.starts_with(b"ok") => Ok(()),
+        Ok(b) if b.starts_with(b"ERR no_host") => Err(Error::new(
+            Code::Usage,
+            format!("the service has no host {host}"),
+        )),
+        Ok(_) => Err(Error::new(
+            Code::NoService,
+            "restart the service: it does not know connect",
+        )),
+        Err(e) => Err(Error::new(
+            Code::NoService,
+            format!("no service answers: {e}"),
+        )),
     }
 }
 
@@ -1430,12 +1489,37 @@ mod tests {
         assert!(was_suspended(s(0.5), s(30.0)));
         let t = Instant::now();
         let end = t + Duration::from_millis(50);
-        assert!(!sleep_unless_suspended(t, since_boot(), end) && Instant::now() >= end);
+        let never = || false;
+        assert!(
+            sleep_unless_suspended(t, since_boot(), end, &never) == Woke::Time
+                && Instant::now() >= end
+        );
         // Suspended for a minute before it got here: no sleep at all.
-        assert!(sleep_unless_suspended(
-            Instant::now(),
-            since_boot() - s(60.0),
-            end + s(60.0)
-        ));
+        assert_eq!(
+            sleep_unless_suspended(
+                Instant::now(),
+                since_boot() - s(60.0),
+                end + s(60.0),
+                &never
+            ),
+            Woke::Suspended
+        );
+        // "Connect now" ends a long wait within a quarter of a second
+        let poke = std::sync::atomic::AtomicBool::new(false);
+        let at = Instant::now();
+        let woke = std::thread::scope(|sc| {
+            sc.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100)); // sleep: the poke comes while the other waits
+                poke.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            let poked = || poke.swap(false, std::sync::atomic::Ordering::SeqCst);
+            sleep_unless_suspended(at, since_boot(), at + s(30.0), &poked)
+        });
+        assert_eq!(woke, Woke::Poked);
+        assert!(
+            at.elapsed() < Duration::from_millis(600),
+            "{:?}",
+            at.elapsed()
+        );
     }
 }

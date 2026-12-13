@@ -93,6 +93,39 @@ pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String
         .then(|| String::from_utf8_lossy(&f.stdout).into_owned())
 }
 
+/// A tmux command that stays until somebody ends it, such as display-menu: run from outside the server it waits until its menu closes
+/// (measured on 3.7b, D4a: a 1 s deadline took an open menu for a failure). Started, and watched for `settle`: an error by then is
+/// returned with what tmux said; still running, it is open, and left to its user.
+pub fn tmux_opened(config: &Config, args: &[&str], settle: Duration) -> Result<(), String> {
+    use std::process::Stdio;
+    let mut c = Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket(config).ok_or("no tmux server is running here")?)
+        .args(args)
+        .env_remove("TMUX")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("tmux: {e}"))?;
+    let end = std::time::Instant::now() + settle;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(_)) => {
+                let mut said = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = e.by_ref().take(4096).read_to_string(&mut said);
+                }
+                return Err(said.trim().to_owned());
+            }
+            Ok(None) if std::time::Instant::now() >= end => return Ok(()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
 /// The same for what may be large (a pane's whole history): its bytes, or why not. A failed command is a pane that is gone.
 pub fn tmux_bytes(
     config: &Config,

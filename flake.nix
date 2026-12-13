@@ -569,6 +569,17 @@
                 tm source-file ${strip}
                 [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }
                 tm set -gu @daneel_strip # this check's own, not the bar's
+                # board 28 (D4a): a right-click is for what is under it: a pill, its tab menu; the counts, a chip (hN), the rest of the bar,
+                # `daneel menu`; a left click on a chip, the panel for that host; the menus have the popups they open
+                r3=$(tm list-keys -T root | grep ' MouseDown3Status ') # 3.7b: list-keys -T TABLE KEY prints nothing
+                for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}' '#{==:#{mouse_status_range},window}'; do
+                  printf '%s' "$r3" | grep -qF "$want" || { echo "$t: the right-click has no '$want'" >&2; exit 1; }
+                done
+                tm list-keys -T root | grep ' MouseDown1Status ' | grep -qF 'panel --host @#{s/^h//:mouse_status_range}' || { echo "$t: a click on a chip opens no panel for it" >&2; exit 1; }
+                for o in @daneel_panel_cmd @daneel_palette_cmd; do
+                  tm show -gv $o | grep -qF "display-popup" || { echo "$t: $o has no popup" >&2; exit 1; }
+                done
+                [ "$(tm show -gv @daneel_panel_cmd | grep -o ' @ARGS@' | wc -l)" = 2 ] || { echo "$t: @daneel_panel_cmd has not two places for the arguments" >&2; exit 1; }
                 # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }

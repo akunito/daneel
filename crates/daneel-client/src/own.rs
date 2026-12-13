@@ -418,6 +418,31 @@ pub fn seen_tab(config: &Config, window: &str) -> Result<String, &'static str> {
     Ok(name.to_owned())
 }
 
+/// Board 28's "Mark all done seen": every pane of this tmux whose agent is done, at once (one tmux call to look, one to mark). How many.
+pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
+    let all = local_tmux(
+        config,
+        &["list-panes", "-a", "-F", "#{pane_id}\t#{@claude}"],
+        DEADLINE,
+    )
+    .ok_or("tmux does not answer")?;
+    let mut marks: Vec<&str> = Vec::new();
+    for l in all.lines() {
+        if let Some((pane, "done")) = l.split_once('\t') {
+            if !marks.is_empty() {
+                marks.push(";");
+            }
+            marks.extend(["set-option", "-pu", "-t", pane, "@claude"]);
+        }
+    }
+    if marks.is_empty() {
+        return Err("nothing here is done");
+    }
+    let n = marks.iter().filter(|m| **m == "set-option").count();
+    local_tmux(config, &marks, DEADLINE).ok_or("tmux does not answer")?;
+    Ok(n)
+}
+
 /// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
 /// of another machine's, from `@daneel_target`.
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {

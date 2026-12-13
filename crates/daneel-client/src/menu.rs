@@ -1,0 +1,566 @@
+//! Boards 26–28 (D4a): the menus of the bar that depend on what the service knows. The counts menu, a host chip's menu, and the bar's own
+//! menu (the background). Built here, pure, and opened by `daneel menu` with display-menu (an argv, no shell).
+//!
+//! tmux expands an item's label and command before it parses them (bar.nix, the tab menu, measured on 3.7b). So everything from outside
+//! (a host's name, the panel's popup command as the bar has it) has every # doubled, and a name that a shell or tmux would read as more
+//! than a name is not put in a command at all.
+//!
+//! What is not built yet stays in its place, greyed, with its phase in the label, as the tab menu's "Move to machine ▸ (R1b)": never a key
+//! that silently does nothing.
+
+use crate::panel::{Health, HostPanes};
+use daneel_core::config::Config;
+use daneel_core::state::AgentState;
+use daneel_core::theme;
+use daneel_transport::{local_tmux, local_tmux_opened};
+use std::fmt::Write;
+use std::time::Duration;
+
+const DEADLINE: Duration = Duration::from_secs(1);
+
+/// What was right-clicked (board 28): the counts, a host's chip, the rest of the bar.
+pub enum What<'a> {
+    Counts,
+    Bar,
+    Host(&'a str),
+}
+
+/// Opens that menu on `client`, under column `x` of its status line. The panel's and the palette's popup commands are the bar's own
+/// (`@daneel_panel_cmd`, `@daneel_palette_cmd`): a bar without them is older than these menus.
+pub fn open(
+    config: &Config,
+    hosts: &[HostPanes],
+    what: What,
+    client: &str,
+    x: &str,
+    program: &str,
+) -> Result<(), String> {
+    let older = || "this bar has no Daneel menus: reload the tmux configuration".to_owned();
+    let got = local_tmux(
+        config,
+        &[
+            "show-options",
+            "-gv",
+            "@daneel_panel_cmd",
+            ";",
+            "show-options",
+            "-gv",
+            "@daneel_palette_cmd",
+        ],
+        DEADLINE,
+    )
+    .ok_or_else(older)?;
+    let mut lines = got.lines();
+    let panel = lines
+        .next()
+        .filter(|p| p.contains(" @ARGS@"))
+        .ok_or_else(older)?;
+    let r = Reach {
+        panel,
+        palette: lines.next().unwrap_or(""),
+        program,
+    };
+    let own = config.self_name.as_deref();
+    let m = match what {
+        What::Counts => counts(hosts, own, &r),
+        What::Bar => bar(hosts, own, &r),
+        What::Host(n) => {
+            let h = hosts
+                .iter()
+                .find(|h| h.name == n)
+                .ok_or_else(|| "the service does not know that host".to_owned())?;
+            host(h, state_of(h, own), &r)
+        }
+    };
+    let argv = m.argv(client, x);
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    local_tmux_opened(config, &args, Duration::from_millis(200))
+        .map_err(|e| format!("tmux did not open the menu: {e}"))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Entry {
+    Item {
+        label: String,
+        /// "" for ⏎ only (the first item, what a click does).
+        key: &'static str,
+        run: String,
+        grey: bool,
+    },
+    Line,
+}
+
+#[derive(Debug)]
+pub struct Menu {
+    pub title: String,
+    pub entries: Vec<Entry>,
+}
+
+/// How the items reach the rest. `panel` is the bar's popup command for the panel, with ` @ARGS@` where the panel's arguments go
+/// (`@daneel_panel_cmd`). `palette` is the palette's (`@daneel_palette_cmd`). `program` is this daneel.
+pub struct Reach<'a> {
+    pub panel: &'a str,
+    pub palette: &'a str,
+    pub program: &'a str,
+}
+
+/// Board 27's columns. recon and stale are one here (the same items); asleep has no model yet (no wake address), so no Wake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostState {
+    Here,
+    Online,
+    Reconnecting,
+    /// A person must fix it (⚠).
+    Auth,
+    Off,
+}
+
+pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
+    if own == Some(h.name.as_str()) {
+        return HostState::Here;
+    }
+    match &h.health {
+        Health::Ok => HostState::Online,
+        Health::Stuck(_) => HostState::Auth,
+        Health::Unknown => HostState::Reconnecting,
+        Health::Failed(_) if h.age.is_some_and(|a| a < h.stale.after) => HostState::Reconnecting,
+        Health::Failed(_) => HostState::Off,
+    }
+}
+
+/// A host's name as it may go into a command: a config key of plain letters, digits, `.`, `_`, `-` (what ssh aliases are made of).
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn hash(s: &str) -> String {
+    s.replace('#', "##")
+}
+
+impl Reach<'_> {
+    /// The panel's popup with these arguments (in both of its sizes: the bar has one popup for a narrow client and one for the rest).
+    fn panel(&self, args: &str) -> String {
+        hash(&self.panel.replace(" @ARGS@", args))
+    }
+
+    /// This daneel in the background, named the client (run-shell has none).
+    fn run(&self, args: &str) -> String {
+        format!(
+            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args}\"",
+            hash(self.program)
+        )
+    }
+}
+
+fn item(label: impl Into<String>, key: &'static str, run: String) -> Entry {
+    Entry::Item {
+        label: label.into(),
+        key,
+        run,
+        grey: false,
+    }
+}
+
+/// Greyed: its label says why.
+fn grey(label: impl Into<String>, key: &'static str) -> Entry {
+    Entry::Item {
+        label: label.into(),
+        key,
+        run: String::new(),
+        grey: true,
+    }
+}
+
+/// Board 28, the counts menu: what the chip counts, done in bulk.
+pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
+    let (mut asks, mut snoozed, mut error, mut done, mut done_here) = (0, 0, 0, 0, 0);
+    // what the chip counts: a host's panes while what is known of them holds
+    for h in hosts.iter().filter(|h| h.counts()) {
+        for p in &h.panes {
+            match p.state {
+                Some(AgentState::Blocked(_)) if p.snoozed > 0 => snoozed += 1,
+                Some(AgentState::Blocked(_)) => asks += 1,
+                Some(AgentState::Error) => error += 1,
+                Some(AgentState::Done) => {
+                    done += 1;
+                    if own == Some(h.name.as_str()) {
+                        done_here += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let title = if asks + error + done == 0 {
+        "nothing needs you".to_owned()
+    } else {
+        format!("needs you · {asks} asks · {error} error · {done} done")
+    };
+    let mut entries = vec![
+        item("Panel", "", r.panel("")),
+        item("Only what asks", "!", r.panel(" asks")),
+        Entry::Line,
+    ];
+    entries.push(if asks + error + done > 0 {
+        item("Next that needs you", "a", r.run("next"))
+    } else {
+        grey("Next that needs you · nothing waits", "a")
+    });
+    entries.push(item("Back", "b", r.run("back")));
+    entries.push(Entry::Line);
+    // this machine's: another's done is marked through its service (R1b)
+    entries.push(if done_here > 0 {
+        item(
+            format!("Mark all done seen ({done_here})"),
+            "x",
+            r.run("seen --all"),
+        )
+    } else if done > 0 {
+        grey("Mark all done seen · only this machine's (R1b)", "x")
+    } else {
+        grey("Mark all done seen · none is done", "x")
+    });
+    entries.push(match (asks, snoozed) {
+        (0, 0) => grey("Snooze all asks · none asks", "z"),
+        (0, s) => item(format!("Unsnooze all ({s})"), "z", r.run("unsnooze --all")),
+        (a, _) => item(format!("Snooze all asks ({a})"), "z", r.run("snooze --all")),
+    });
+    entries.push(Entry::Line);
+    entries.push(grey("Notifications… (D5)", "N"));
+    Menu { title, entries }
+}
+
+/// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden).
+pub fn host(h: &HostPanes, s: HostState, r: &Reach) -> Menu {
+    let n = hash(&h.name);
+    let said = match s {
+        HostState::Here => "here",
+        HostState::Online => "online",
+        HostState::Reconnecting => "reconnecting",
+        HostState::Auth => "a person must fix it",
+        HostState::Off => "off",
+    };
+    let title = format!("{n} — {said}");
+    let ok = plain(&h.name);
+    let mut entries = Vec::new();
+    entries.push(if ok {
+        item(
+            format!("Panel for {n}"),
+            "",
+            r.panel(&format!(" --host {}", h.name)),
+        )
+    } else {
+        grey(format!("Panel for {n} · a name a command cannot carry"), "")
+    });
+    // board 27: online and here; elsewhere greyed with why (the title)
+    entries.push(grey(format!("New session on {n}… (D5)"), "n"));
+    if matches!(
+        s,
+        HostState::Reconnecting | HostState::Auth | HostState::Off
+    ) && ok
+    {
+        entries.push(item(
+            "Connect now",
+            "C",
+            r.run(&format!("connect {}", h.name)),
+        ));
+    }
+    // the popup stays after doctor ends, until a key (no -E)
+    entries.push(item(
+        "Doctor",
+        "D",
+        format!(
+            "display-popup -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
+            hash(r.program)
+        ),
+    ));
+    entries.push(grey("Rename (alias)… (D4e)", "r"));
+    if s != HostState::Here {
+        entries.push(grey("Hide from bar (D4e)", "H"));
+    }
+    entries.push(grey(format!("Settings for {n}… (D6)"), ","));
+    Menu { title, entries }
+}
+
+/// Board 28: the bar's own menu, the only mouse path to New session and Settings. Its first item is what a click on the counts does.
+pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
+    let online = hosts
+        .iter()
+        .filter(|h| matches!(state_of(h, own), HostState::Here | HostState::Online))
+        .count();
+    let here = own.map_or(String::new(), |o| format!(" · {}", hash(o)));
+    let title = format!("daneel{here} · {} hosts, {online} online", hosts.len());
+    let entries = vec![
+        item("Daneel panel", "", r.panel("")),
+        item("Command palette", ":", hash(r.palette)),
+        grey("New session on… (D5)", "n"),
+        Entry::Line,
+        item("Keys and help", "?", r.panel(" --keys")),
+        grey("Settings… (D6)", ","),
+    ];
+    Menu { title, entries }
+}
+
+impl Menu {
+    /// display-menu's arguments, in the bar's menu style (bar.nix menuStyle, from the same tokens), under the pointer's column on the
+    /// status line.
+    pub fn argv(&self, client: &str, x: &str) -> Vec<String> {
+        let c = |v: u32| format!("#{v:06x}");
+        let mut a: Vec<String> = [
+            "display-menu",
+            "-O",
+            "-b",
+            "rounded",
+            "-S",
+            &format!("fg={},bg={}", c(theme::UI), c(theme::STATUS)),
+            "-s",
+            &format!("bg={},fg={}", c(theme::STATUS), c(theme::TEXT)),
+            "-H",
+            &format!("bg={},fg={},bold", c(theme::ACTIVE), c(theme::GROUND)),
+            "-c",
+            client,
+            "-x",
+            x,
+            "-y",
+            "S",
+            "-T",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let mut t = String::new();
+        let _ = write!(t, "#[fg={}]#[bold]{}", c(theme::UI), self.title);
+        a.push(t);
+        for e in &self.entries {
+            match e {
+                Entry::Line => a.push(String::new()),
+                Entry::Item {
+                    label,
+                    key,
+                    run,
+                    grey,
+                } => {
+                    a.push(if *grey {
+                        format!("-{label}")
+                    } else {
+                        label.clone()
+                    });
+                    a.push((*key).to_owned());
+                    a.push(run.clone());
+                }
+            }
+        }
+        a
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Stale;
+    use crate::panel::PaneRow;
+    use daneel_core::state::Block;
+    use std::time::Duration;
+
+    const R: Reach = Reach {
+        panel: "PANEL @ARGS@ #{x}",
+        palette: "PALETTE",
+        program: "/bin/daneel",
+    };
+
+    fn pane(state: Option<AgentState>, snoozed: i64) -> PaneRow {
+        PaneRow {
+            session: "s".into(),
+            window: 1,
+            pane_id: 1,
+            window_name: "w".into(),
+            command: "claude".into(),
+            state,
+            path: "/".into(),
+            title: String::new(),
+            activity: 0,
+            snoozed,
+        }
+    }
+
+    fn host(name: &str, health: Health, age: Option<u64>, panes: Vec<PaneRow>) -> HostPanes {
+        HostPanes {
+            name: name.into(),
+            health,
+            age: age.map(Duration::from_secs),
+            server: None,
+            panes,
+            rejected: 0,
+            stale: Stale::DEFAULT,
+        }
+    }
+
+    fn keys(m: &Menu) -> Vec<(&'static str, bool)> {
+        m.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Item { key, grey, .. } => Some((*key, *grey)),
+                Entry::Line => None,
+            })
+            .collect()
+    }
+
+    /// Board 27's table: each state's items, shown (false), greyed (true) or hidden (absent). n is greyed everywhere until D5; w (asleep)
+    /// has no model; r H , until D4e and D6.
+    #[test]
+    fn a_host_menu_by_state() {
+        let cases = [
+            (
+                "host-a",
+                Health::Ok,
+                Some(1),
+                Some("host-a"),
+                HostState::Here,
+            ),
+            ("host-b", Health::Ok, Some(1), None, HostState::Online),
+            (
+                "host-c",
+                Health::Failed("x".into()),
+                Some(5),
+                None,
+                HostState::Reconnecting,
+            ),
+            (
+                "host-d",
+                Health::Stuck("auth".into()),
+                Some(5),
+                None,
+                HostState::Auth,
+            ),
+            (
+                "host-e",
+                Health::Failed("x".into()),
+                Some(86_400),
+                None,
+                HostState::Off,
+            ),
+            (
+                "host-f",
+                Health::Failed("x".into()),
+                None,
+                None,
+                HostState::Off,
+            ),
+        ];
+        for (name, health, age, own, want) in cases {
+            let h = host(name, health, age, vec![]);
+            let s = state_of(&h, own);
+            assert_eq!(s, want, "{name}");
+            let got = keys(&host_menu(&h, s));
+            let connect = matches!(
+                s,
+                HostState::Reconnecting | HostState::Auth | HostState::Off
+            );
+            let mut expect = vec![("", false), ("n", true)];
+            if connect {
+                expect.push(("C", false));
+            }
+            expect.extend([("D", false), ("r", true)]);
+            if s != HostState::Here {
+                expect.push(("H", true));
+            }
+            expect.push((",", true));
+            assert_eq!(got, expect, "{name}");
+        }
+    }
+
+    fn host_menu(h: &HostPanes, s: HostState) -> Menu {
+        super::host(h, s, &R)
+    }
+
+    #[test]
+    fn the_counts_menu_does_what_there_is() {
+        let ask = Some(AgentState::Blocked(Block::Unspecified));
+        let here = host(
+            "host-a",
+            Health::Ok,
+            Some(1),
+            vec![pane(Some(AgentState::Done), 0), pane(ask, 0)],
+        );
+        let there = host(
+            "host-b",
+            Health::Ok,
+            Some(1),
+            vec![pane(Some(AgentState::Done), 0), pane(ask, 99)],
+        );
+        let m = counts(&[here.clone(), there.clone()], Some("host-a"), &R);
+        assert_eq!(m.title, "needs you · 1 asks · 0 error · 2 done");
+        let label = |m: &Menu, k: &str| {
+            m.entries.iter().find_map(|e| match e {
+                Entry::Item {
+                    label, key, grey, ..
+                } if *key == k => Some((label.clone(), *grey)),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            label(&m, "x"),
+            Some(("Mark all done seen (1)".into(), false)),
+            "only this machine's"
+        );
+        assert_eq!(label(&m, "z"), Some(("Snooze all asks (1)".into(), false)));
+        // all asks snoozed: the same key unsnoozes
+        let snoozed = host("host-b", Health::Ok, Some(1), vec![pane(ask, 99)]);
+        assert_eq!(
+            label(&counts(&[snoozed], None, &R), "z"),
+            Some(("Unsnooze all (1)".into(), false))
+        );
+        // nothing: a and x and z grey, with why
+        let calm = counts(
+            &[host("host-a", Health::Ok, Some(1), vec![])],
+            Some("host-a"),
+            &R,
+        );
+        assert_eq!(calm.title, "nothing needs you");
+        for k in ["a", "x", "z", "N"] {
+            assert!(label(&calm, k).is_some_and(|(_, g)| g), "{k}");
+        }
+        // a host whose answer no longer holds is not counted
+        let gone = host(
+            "host-b",
+            Health::Failed("x".into()),
+            Some(86_400),
+            vec![pane(ask, 0)],
+        );
+        assert_eq!(counts(&[gone], None, &R).title, "nothing needs you");
+    }
+
+    /// What reaches tmux: the panel's arguments in its popup, a name's # doubled everywhere, a greyed label after `-`, an empty label for
+    /// a line; a name a command cannot carry is in no command.
+    #[test]
+    fn what_tmux_gets() {
+        let h = host("host-#x", Health::Ok, Some(1), vec![]);
+        let m = host_menu(&h, HostState::Online);
+        let a = m.argv("client-1", "12");
+        assert_eq!(&a[..3], ["display-menu", "-O", "-b"]);
+        assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
+        assert!(
+            a.iter().any(|s| s == "-New session on host-##x… (D5)"),
+            "{a:?}"
+        );
+        assert!(
+            !a.iter().any(|s| s.contains("--host")),
+            "a name with # goes in no command: {a:?}"
+        );
+        let ok = host("host-b", Health::Ok, Some(1), vec![]);
+        let a = host_menu(&ok, HostState::Online).argv("client-1", "12");
+        assert!(a.iter().any(|s| s == "PANEL --host host-b ##{x}"), "{a:?}");
+        let b = bar(&[ok], Some("host-a"), &R).argv("c", "1");
+        assert!(b.contains(&String::new()), "a line");
+        assert!(b.iter().any(|s| s == "PANEL --keys ##{x}"), "{b:?}");
+        assert!(
+            b.iter()
+                .any(|s| s.ends_with("daneel · host-a · 1 hosts, 1 online")),
+            "{b:?}"
+        );
+    }
+}

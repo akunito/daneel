@@ -132,7 +132,7 @@ fn plate(paper: u32) -> String {
 pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     let mut total = Counts::default();
     let mut chips = format!("{}hosts", ink(theme::DIM, theme::STATUS));
-    for h in hosts {
+    for (i, h) in hosts.iter().enumerate() {
         if let (Some(c), true) = (
             h.counts,
             h.error.is_none() || (h.stale.counts && is_stale(h)),
@@ -140,8 +140,12 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
             total.add(c);
         }
         chips.push_str(&ink(theme::TEXT, theme::STATUS));
-        chips.push(' ');
+        // Board 27: a click on a chip is for its host (bar.nix: left, its panel; right, its menu). A range's name has room for a few
+        // bytes, so the host's place in the bar (`daneel menu host @N`); written before the blank, as the counts' (tmux 3.7b's border
+        // between two ranges is one cell late).
+        let _ = write!(chips, "#[range=user|h{}] ", i + 1);
         chip(&mut chips, h, own == Some(h.host));
+        chips.push_str("#[norange]");
     }
     chips.push_str("#[default]");
     Bar {
@@ -352,6 +356,36 @@ mod tests {
     /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.
     /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
     /// stale.after_s, one a person must fix: since when, and nothing wakes for them.
+    /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
+    #[test]
+    fn each_chip_is_a_click_of_its_own() {
+        let ok = |host| HostStatus {
+            host,
+            counts: Some(Counts::default()),
+            rejected: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let b = bar(&[ok("host-a"), ok("host-b")], None, true);
+        let (a, z) = (
+            b.hosts.find("#[range=user|h1] ").expect("h1"),
+            b.hosts.find("#[range=user|h2] ").expect("h2"),
+        );
+        assert!(
+            a < b.hosts.find("host-a").expect("a")
+                && z < b.hosts.find("host-b").expect("b")
+                && a < z,
+            "{}",
+            b.hosts
+        );
+        assert_eq!(b.hosts.matches("#[norange]").count(), 2, "{}", b.hosts);
+    }
+
     #[test]
     fn only_a_host_that_answered_lately_counts() {
         let (gone, human) = (
