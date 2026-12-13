@@ -49,7 +49,9 @@ pub const SCENES: &[Scene] = &[
         "help-200x24",
         200,
         24,
-        &["?", "PageDown", "Down", "Down", "Down"],
+        &[
+            "?", "PageDown", "Down", "Down", "Down", "Down", "Down", "Down",
+        ],
     ),
     scene(
         "help-find-64x24",

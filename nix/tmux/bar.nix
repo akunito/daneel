@@ -306,28 +306,38 @@ let
   rename = id: index: old: lib.concatStringsSep " ; " [
     ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} { rename-window -t "${id}" -- "%%" } }''
   ];
+  # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
+  target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";
   says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},,#{?#{DANEEL_SELF},#{DANEEL_SELF} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
-    ''"Open here" "" { select-window } ""''
+    # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
+    # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
+    ''"Open here" "" { select-window }''
+    ''"-View only · not built yet" v "" "-Peek · not built yet" Space "" ""''
+    ''"-Move to ▸ · not built yet" m "" "-Fork here… · not built yet" f ""''
     ''"Rename…" r { ${rename "#{window_id}" "#{window_index}" ''-I "##{W:##{?##{==:##{window_id},#{window_id}},##{window_name},}}"''} }''
-    ''"#{?${is "done"},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{window_id}" }''
+    ''"#{?${is "done"},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{window_id} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
-    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" }''
+    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id} >/dev/null 2>&1 || :" } ""''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), at the current tab:
     # display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may
-    # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the
-    # formats into export.dir; Host ▸: the host chip menu of the machine the tab shows (this one, or @daneel_target's: the label names the
-    # host the submenu is of, `s|…|` because `/` is in the target; measured on 3.7b, and checks.tmux-bar runs it on both tmux).
+    # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the formats into export.dir.
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W" }''
-    ''"Host #{?#{@daneel_target},#{s|/.*||:@daneel_target},#{q/h:DANEEL_SELF}} ▸" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W" } ""''
+    # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
+    ''"Copy target id" Y { set-buffer -w -- "${target}" ; display-message -d 1500 "copied: ${target}" } ""''
+    ''"-Swap with… · not built yet" s ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the
     # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
     # (menu.c, read on 3.7b).
-    ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" } ""''
+    ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" }''
+    ''"-New session on… · not built yet" n "" ""''
+    # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
+    # measured on 3.7b, and checks.tmux-bar runs it on both tmux); none on a tab of this machine (hand check D4)
+    ''"#{?#{@daneel_target},Host #{s|/.*||:@daneel_target} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W" }''
     ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,

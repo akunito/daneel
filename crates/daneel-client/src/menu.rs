@@ -5,8 +5,8 @@
 //! (a host's name, the panel's popup command as the bar has it) has every # doubled, and a name that a shell or tmux would read as more
 //! than a name is not put in a command at all.
 //!
-//! What is not built yet stays in its place, greyed, with its phase in the label, as the tab menu's "Move to machine ▸ (R1b)": never a key
-//! that silently does nothing.
+//! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
+//! yet"): never a key that silently does nothing.
 
 use crate::panel::{Health, HostPanes};
 use daneel_core::config::Config;
@@ -111,13 +111,7 @@ pub fn open(
             let (h, _, _) = crate::own::tab_pane(config, w)?;
             let shown = local_tmux(
                 config,
-                &[
-                    "display-message",
-                    "-p",
-                    "-t",
-                    w,
-                    "#{window_index}:#{window_name}",
-                ],
+                &["display-message", "-p", "-t", w, "#{window_name}"],
                 DEADLINE,
             )
             .ok_or_else(|| "that window is gone".to_owned())?;
@@ -322,7 +316,7 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         (a, _) => item(format!("Snooze all asks ({a})"), "z", r.run("snooze --all")),
     });
     entries.push(Entry::Line);
-    entries.push(grey("Notifications… (D5)", "N"));
+    entries.push(grey("Notifications… · not built yet", "N"));
     Menu { title, entries }
 }
 
@@ -385,7 +379,9 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> M
         r.panel(&format!(" --host @{at}")),
     )];
     // board 27: online and here; elsewhere greyed with why (the title)
-    entries.push(grey(format!("New session on {n}… (D5)"), "n"));
+    entries.push(grey(format!("New session on {n}… · not built yet"), "n"));
+    // board 27's two lines: after what opens, and after what mends
+    entries.push(Entry::Line);
     if matches!(
         s,
         HostState::Reconnecting | HostState::Auth | HostState::Off
@@ -393,6 +389,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> M
         entries.push(item("Connect now", "C", r.run(&format!("connect @{at}"))));
     }
     entries.push(item("Doctor", "D", doctor_popup(r.program)));
+    entries.push(Entry::Line);
     entries.push(item(
         "Rename (alias)…",
         "r",
@@ -405,9 +402,9 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> M
         ),
     ));
     if s != HostState::Here {
-        entries.push(grey("Hide from bar (D4e)", "H"));
+        entries.push(grey("Hide from bar · not built yet", "H"));
     }
-    entries.push(grey(format!("Settings for {n}… (D6)"), ","));
+    entries.push(grey(format!("Settings for {n}… · not built yet"), ","));
     Menu { title, entries }
 }
 
@@ -418,14 +415,15 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         .filter(|h| matches!(state_of(h, own), HostState::Here | HostState::Online))
         .count();
     let here = own.map_or(String::new(), |o| format!(" · {}", hash(o)));
-    let title = format!("daneel{here} · {} hosts, {online} online", hosts.len());
+    let s = if hosts.len() == 1 { "" } else { "s" };
+    let title = format!("daneel{here} · {} host{s}, {online} online", hosts.len());
     let entries = vec![
         item("Daneel panel", "", r.panel("")),
         item("Command palette", ":", hash(r.palette)),
-        grey("New session on… (D5)", "n"),
+        grey("New session on… · not built yet", "n"),
         Entry::Line,
         item("Keys and help", "?", r.panel(" --keys")),
-        grey("Settings… (D6)", ","),
+        grey("Settings… · not built yet", ","),
     ];
     Menu { title, entries }
 }
@@ -688,7 +686,8 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
         assert!(
-            a.iter().any(|s| s == "-New session on host-##x… (D5)"),
+            a.iter()
+                .any(|s| s == "-New session on host-##x… · not built yet"),
             "{a:?}"
         );
         assert!(a.iter().any(|s| s == "PANEL --host @2 ##{x}"), "{a:?}");
@@ -710,7 +709,7 @@ mod tests {
         assert!(b.iter().any(|s| s == "PANEL --keys ##{x}"), "{b:?}");
         assert!(
             b.iter()
-                .any(|s| s.ends_with("daneel · host-a · 1 hosts, 1 online")),
+                .any(|s| s.ends_with("daneel · host-a · 1 host, 1 online")),
             "{b:?}"
         );
     }

@@ -333,7 +333,7 @@ fn the_bar_menus_open_on_their_client() {
             "Daneel panel",
             "Command palette",
             "Keys and help",
-            "Settings… (D6)",
+            "Settings… · not built yet",
         ],
     );
     key("?");
@@ -458,7 +458,7 @@ fn the_bar_menus_open_on_their_client() {
         &[
             "needs you · 1 asks",
             "Snooze all asks (1)",
-            "Notifications… (D5)",
+            "Notifications… · not built yet",
         ],
     );
     key("z");

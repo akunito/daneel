@@ -162,6 +162,8 @@ pub(crate) struct Help {
     /// Read from tmux when the help opens (`None`: not yet, or tmux did not answer).
     pub(crate) prefix: Option<daneel_client::own::Prefix>,
     pub(crate) looked: bool,
+    /// Rows of entries it had room for when last drawn: a page (PgUp, PgDn).
+    pub(crate) room: usize,
 }
 
 /// A key's name as the help shows it.
@@ -318,6 +320,24 @@ impl Panel {
     }
 
     /// The found rows' places, when there is a find.
+    /// Where the choice starts on a find (hand check D4: `/snooze ⏎ ⏎` did the dim "u undo…, snooze, seen"): the first row of the panel's
+    /// own (not dim) whose words begin with the find, else the first not dim, else the first.
+    fn best_found(&self) -> usize {
+        let rows = self.help_rows();
+        let find = self.help_state.find.to_lowercase();
+        let found = Self::found(&rows);
+        let entry = |i: &usize| match &rows[*i] {
+            Row::Entry { words, dim, .. } => Some((words.to_lowercase(), *dim)),
+            _ => None,
+        };
+        let lit = |want_start: bool| {
+            found.iter().position(|i| {
+                entry(i).is_some_and(|(w, dim)| !dim && (!want_start || w.starts_with(&find)))
+            })
+        };
+        lit(true).or_else(|| lit(false)).unwrap_or(0)
+    }
+
     fn found(rows: &[Row]) -> Vec<usize> {
         rows.iter()
             .enumerate()
@@ -342,8 +362,8 @@ impl Panel {
                 Key::Up | Key::Down => h.typing = false,
                 _ => {}
             }
-            h.at = 0;
             h.top = 0;
+            self.help_state.at = self.best_found();
             if !matches!(k, Key::Up | Key::Down) {
                 return Then::Stay;
             }
@@ -377,12 +397,31 @@ impl Panel {
                 }
                 Then::Stay
             }
-            (Key::PageUp, _) => {
-                self.help_state.top = self.help_state.top.saturating_sub(self.page.max(1));
+            // a page of the help, not of the list (hand check D4)
+            (Key::PageUp, _) | (_, Some(Do::PageUp)) => {
+                self.help_state.top = self
+                    .help_state
+                    .top
+                    .saturating_sub(self.help_state.room.max(1));
                 Then::Stay
             }
-            (Key::PageDown, _) => {
-                self.help_state.top += self.page.max(1);
+            (Key::PageDown, _) | (_, Some(Do::PageDown)) => {
+                self.help_state.top += self.help_state.room.max(1);
+                Then::Stay
+            }
+            // the help lists them: they move in it, as on the list (hand check D4: they closed it)
+            (Key::Home, _) | (_, Some(Do::First)) => {
+                self.help_state.at = 0;
+                self.help_state.top = 0;
+                Then::Stay
+            }
+            (Key::End, _) | (_, Some(Do::Last)) => {
+                if finding {
+                    self.help_state.at = Self::found(&self.help_rows()).len().saturating_sub(1);
+                } else {
+                    // drawing keeps it within the rows
+                    self.help_state.top = usize::MAX;
+                }
                 Then::Stay
             }
             (Key::Enter, _) if finding => {
@@ -453,6 +492,7 @@ impl Panel {
         // the legend and the mouse take the last lines, where there is room for them
         let tail = if body >= 16 { 3 } else { 0 };
         let room = body - tail;
+        self.help_state.room = room;
         // a column is 38 wide at least; when they all fit, they share the width
         let mut colw = 38;
         let cols = (w.saturating_sub(1) / colw).max(1);
@@ -671,6 +711,44 @@ mod tests {
         );
         assert!(!p.help);
         assert!(p.help_state.find.is_empty());
+    }
+
+    /// Hand check D4: `/snooze ⏎ ⏎` snoozes (the dim "u undo the last move, snooze, seen" comes first in the list); PgDn steps by the
+    /// help's own room; Home and End move in the help, which lists them, and do not close it.
+    #[test]
+    fn the_hand_check_keys() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/snooze");
+        p.key(Key::Enter);
+        assert!(
+            matches!(
+                p.key(Key::Enter),
+                Then::Snooze {
+                    pane: 1,
+                    on: true,
+                    ..
+                }
+            ),
+            "snoozed"
+        );
+        p.key(Key::Char('?'));
+        p.help_state.room = 5;
+        p.page = 30;
+        p.key(Key::PageDown);
+        assert_eq!(p.help_state.top, 5);
+        p.key(Key::PageUp);
+        assert_eq!(p.help_state.top, 0);
+        p.key(Key::End);
+        assert!(
+            p.help && p.help_state.top > 5,
+            "End: the last rows, still the help"
+        );
+        p.key(Key::Home);
+        assert!(
+            p.help && p.help_state.top == 0,
+            "Home: the first rows, still the help"
+        );
     }
 
     #[test]

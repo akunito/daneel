@@ -503,7 +503,7 @@
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-              [ "$keys" = "Enter r x z e @ < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+              [ "$keys" = "Enter r x z e Y < > t @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
               # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
               grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
@@ -604,11 +604,22 @@
                   tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
                 done
                 # its Host ▸ label names the host the submenu is of: @daneel_target's, by `s|…|` (`/` is in the target)
-                label=$(grep -oE '"Host [^"]*"' ${tabMenu} | tr -d '"')
+                label=$(grep -oE '"#[{][?]#[{]@daneel_target[}],Host [^"]*"' ${tabMenu} | tr -d '"')
+                [ -n "$label" ] || { echo "$t: no Host item in the tab menu" >&2; exit 1; }
                 tm set -w @daneel_target 'host-a/12-34/5'
                 # (this tmux prints ▸ as _ without a UTF-8 client: the name before it is what is checked)
                 case "$(tm display-message -p "$label")" in "Host host-a "?) ;; *) echo "$t: the Host label says: $(tm display-message -p "$label")" >&2; exit 1 ;; esac
                 tm set -wu @daneel_target
+                # hand check D4: no Host ▸ on a tab of this machine (an empty label is no item)
+                [ -z "$(tm display-message -p "$label")" ] || { echo "$t: a local tab has a Host item: $(tm display-message -p "$label")" >&2; exit 1; }
+                # Copy target id: a view tab's target, or this machine's HOST/PID-START/PANE, as the panel's Y
+                target=$(grep -oE 'set-buffer -w -- "[^"]*"' ${tabMenu} | head -1 | sed -E 's/^set-buffer -w -- "//; s/"$//')
+                tm set-environment -gh DANEEL_SELF host-c
+                want="host-c/$(tm display -p '#{pid}-#{start_time}')/$(tm display -p '#{pane_id}' | tr -d %)"
+                [ "$(tm display -p "$target")" = "$want" ] || { echo "$t: the local target id is $(tm display -p "$target"), not $want" >&2; exit 1; }
+                tm set -w @daneel_target 'host-a/12-34/5'
+                [ "$(tm display -p "$target")" = 'host-a/12-34/5' ] || { echo "$t: a view tab's target id is $(tm display -p "$target")" >&2; exit 1; }
+                tm set -wu @daneel_target; tm set-environment -gu DANEEL_SELF
                 tm list-keys -T root | grep ' MouseDown1Status ' | grep -qF 'panel --host @#{s/^h//:mouse_status_range}' || { echo "$t: a click on a chip opens no panel for it" >&2; exit 1; }
                 for o in @daneel_panel_cmd @daneel_palette_cmd; do
                   tm show -gv $o | grep -qF "display-popup" || { echo "$t: $o has no popup" >&2; exit 1; }

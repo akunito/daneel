@@ -512,12 +512,8 @@ impl Panel {
             return String::new();
         };
         match sub {
-            Sub::Export => format!(
-                " export {} · {}:{} as ",
-                self.label(&h.name),
-                p.window,
-                p.window_name
-            ),
+            // board 30: the tab's name, no index (hand check D4)
+            Sub::Export => format!(" export {} · {} as ", self.label(&h.name), p.window_name),
             Sub::Host => {
                 let said = match state_of(h, self.own.name.as_deref()) {
                     HostState::Here => "here",
@@ -1098,7 +1094,7 @@ mod tests {
         );
         let t = text(&mut b, 100, 40);
         assert!(
-            t.contains("export host-b · 4:mobile as")
+            t.contains("export host-b · mobile as")
                 && t.contains("Rebuilt screen")
                 && !t.contains("Mark seen"),
             "{t}"
