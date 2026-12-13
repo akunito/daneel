@@ -41,6 +41,11 @@ pub const BLEND_LEAST: u32 = 0x93a6ff;
 pub const TINT_DONE: u32 = 0x2a4a31;
 pub const TINT_ASKS: u32 = 0x4d3421;
 pub const TINT_ERROR: u32 = 0x3d2328;
+/// The same tints for the light preset (board 39, "effect tints · light theme": the state colour 16 % over white). No light token set exists
+/// yet (only dark values are drawn until a light board is built, coordinator (f)); they wait here for it. The back chip is TINT_DONE_LIGHT.
+pub const TINT_DONE_LIGHT: u32 = 0xdde8de;
+pub const TINT_ASKS_LIGHT: u32 = 0xefe0d6;
+pub const TINT_ERROR_LIGHT: u32 = 0xf4dcdf;
 
 #[cfg(test)]
 mod tests {
@@ -89,6 +94,11 @@ mod tests {
                 "{tint:06x}: {}",
                 contrast(TEXT, tint)
             );
+        }
+        // board 39's light text
+        let light_text = 0x262b35;
+        for tint in [TINT_DONE_LIGHT, TINT_ASKS_LIGHT, TINT_ERROR_LIGHT] {
+            assert!(contrast(light_text, tint) >= 4.5, "{tint:06x}");
         }
     }
 
