@@ -82,6 +82,10 @@ pub struct BarSettings {
     pub clock: bool,
     /// `bar.key_strip`: while prefix is held the first line says what comes next.
     pub key_strip: bool,
+    /// `mouse.drag.threshold_cells`: how far a press moves before it is a drag.
+    pub drag_cells: u8,
+    /// `mouse.drag.edge_pct`: the outer share of a pane that is a split at that edge.
+    pub drag_edge: u8,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -287,6 +291,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
     bt.only(&keys::under("bar"))?;
     let bc = bt.table("ctx")?;
     bc.only(&keys::under("bar.ctx"))?;
+    let mo = t.table("mouse")?;
+    mo.only(&keys::under("mouse"))?;
+    let md = mo.table("drag")?;
+    md.only(&keys::under("mouse.drag"))?;
     let aw = t.table("away")?;
     aw.only(&keys::under("away"))?;
     let bar = BarSettings {
@@ -295,6 +303,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
         away_show: aw.int("show_s", 2, 60)?.unwrap_or(8) as u8,
         clock: bt.bool("clock")?.unwrap_or(true),
         key_strip: bt.bool("key_strip")?.unwrap_or(true),
+        drag_cells: md.int("threshold_cells", 1, 4)?.unwrap_or(2) as u8,
+        drag_edge: md.int("edge_pct", 10, 40)?.unwrap_or(25) as u8,
     };
     let open = OnOpen {
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,

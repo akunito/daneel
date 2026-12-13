@@ -42,6 +42,10 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         config.bar.ctx_warn.to_string(),
     );
     let away = config.bar.away_show.to_string();
+    let (cells, edge) = (
+        config.bar.drag_cells.to_string(),
+        config.bar.drag_edge.to_string(),
+    );
     let flag = |on: bool| if on { "1" } else { "0" };
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
@@ -75,6 +79,8 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             flag(config.bar.key_strip),
             ";",
         ],
+        &["set-environment", "-gh", "DANEEL_DRAG_CELLS", &cells, ";"],
+        &["set-environment", "-gh", "DANEEL_DRAG_EDGE", &edge, ";"],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();

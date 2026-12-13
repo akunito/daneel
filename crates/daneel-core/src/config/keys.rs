@@ -527,6 +527,24 @@ pub const ALL: &[Key] = &[
         Reload,
         "how long the line of what happened while you were away stays",
     ),
+    key(
+        "mouse.drag.threshold_cells",
+        Int(1, 4),
+        Some("2"),
+        "",
+        Shared,
+        Reload,
+        "how many cells a press on a tab moves before it is a drag",
+    ),
+    key(
+        "mouse.drag.edge_pct",
+        Int(10, 40),
+        Some("25"),
+        "",
+        Shared,
+        Reload,
+        "the outer share of a pane, in percent, where a drop splits it at that edge; the middle swaps",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -669,7 +687,8 @@ mod tests {
                 "privacy",
                 "export",
                 "bar",
-                "away"
+                "away",
+                "mouse"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

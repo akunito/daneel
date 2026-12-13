@@ -20,5 +20,7 @@
   "bar.clock": true,
   "bar.ctx.show": true,
   "bar.ctx.warn_pct": 85,
-  "away.show_s": 8
+  "away.show_s": 8,
+  "mouse.drag.threshold_cells": 2,
+  "mouse.drag.edge_pct": 25
 }

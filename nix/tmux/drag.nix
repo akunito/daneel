@@ -113,7 +113,9 @@ let
   ];
 
   dx = diff "#{mouse_x}" (var "D");
-  far = "#{||:#{!=:#{mouse_status_line},${var "Y"}},${less "1" (times dx dx)}}";
+  # mouse.drag.threshold_cells (2): moved that many cells, t² - 1 < dx² (at 2, 1 < dx², as it was)
+  cells = bar.pushed "DRAG_CELLS" "mouse.drag.threshold_cells";
+  far = "#{||:#{!=:#{mouse_status_line},${var "Y"}},${less (diff (times cells cells) "1") (times dx dx)}}";
   gaps = "#{!=:${diff "#{W:#{?window_end_flag,#{window_index},}}" "#{W:#{?window_start_flag,#{window_index},}}"},${diff "#{session_windows}" "1"}}";
   lift = lib.concatStringsSep " ; " [
     ''if -F "${gaps}" { move-window -r }''
@@ -132,10 +134,12 @@ let
     ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" ]} } } { ${unset [ "O" "T" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
   ];
 
-  # The outer quarter of a pane is a split at that edge, the middle a swap (board Drag-edge). Not into itself, nor into a
-  # floating pane; a tab of another machine goes into no window.
-  share = a: w: n: less (times a "4") (times w n);
-  edge = "#{?${share "#{mouse_x}" "#{pane_width}" "1"},left,#{?${share "#{mouse_x}" "#{pane_width}" "3"},#{?${share "#{mouse_y}" "#{pane_height}" "1"},above,#{?${share "#{mouse_y}" "#{pane_height}" "3"},swap,below}},right}}";
+  # The outer mouse.drag.edge_pct (25 %) of a pane is a split at that edge, the middle a swap (board Drag-edge). Not into itself, nor into a
+  # floating pane; a tab of another machine goes into no window. a·100 < w·p: at 25, a·4 < w and a·4 < 3w, as it was.
+  pct = bar.pushed "DRAG_EDGE" "mouse.drag.edge_pct";
+  share = a: w: p: less (times a "100") (times w p);
+  rest = p: diff "100" p;
+  edge = "#{?${share "#{mouse_x}" "#{pane_width}" pct},left,#{?${share "#{mouse_x}" "#{pane_width}" (rest pct)},#{?${share "#{mouse_y}" "#{pane_height}" pct},above,#{?${share "#{mouse_y}" "#{pane_height}" (rest pct)},swap,below}},right}}";
   # a mirror has no pane to give, and join-pane moves one pane only: of a window with several, the swap alone
   zone = "#{?#{||:${isSource},#{||:${same "#{mouse_x}" ""},#{==:#{pane_floating_flag},1}}},,#{?#{||:${mirror},${var "Q"}},#{?${same edge "swap"},swap,},${edge}}}";
   is = z: same (var "Z") z;

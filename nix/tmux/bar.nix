@@ -84,7 +84,7 @@ let
 
   drag = import ./drag.nix {
     inherit lib pkgs rows save;
-    bar = { inherit ui ground status text active slot dim left right machine tab resting current menuStyle; name = named; inherit (daneel.bar) hosts; };
+    bar = { inherit ui ground status text active slot dim left right machine tab resting current menuStyle pushed; name = named; inherit (daneel.bar) hosts; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
