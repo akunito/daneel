@@ -704,6 +704,12 @@ fn get_and_list_say_where_a_key_comes_from() {
         keys(&["--section", "poll"]),
         ["poll.interval_ms", "poll.timeout_ms"]
     );
+    // a key at its default: the default is its value, from "default", as get says (closing audit L5)
+    let poll = h.ok(&["list", "--section", "poll"]).to_string();
+    assert!(
+        poll.contains(r#"{"key":"poll.timeout_ms","value":5000,"from":"default","#),
+        "{poll}"
+    );
     // in the registry's order, not the alphabet's; keys with nothing to show only with --all
     assert_eq!(keys(&["--changed"]), ["poll.interval_ms", "log.level"]);
     assert!(
@@ -834,7 +840,7 @@ fn export_and_import_carry_the_settings() {
     let keys = d.get("keys").expect("keys").to_string();
     assert_eq!(
         keys,
-        r#"[{"key":"poll.interval_ms","from":"3000","to":"3000"},{"key":"poll.timeout_ms","from":"5000","to":"4000"}]"#,
+        r#"[{"key":"poll.interval_ms","from":3000,"to":3000},{"key":"poll.timeout_ms","from":5000,"to":4000}]"#,
         "{d}"
     );
     b.ok(&["import", file]);
@@ -852,6 +858,26 @@ fn export_and_import_carry_the_settings() {
     );
     b.ok(&["import", file, "--scope", "shared"]);
     assert!(b.get("config.toml").contains("timeout_ms = 4000"));
+
+    // A host with nothing set is carried too, and an empty table never empties one that has keys (closing audit M1).
+    a.put("config.d/hosts.toml", "[hosts.host-d]\n");
+    let all = a.ok(&["export"]).to_string();
+    assert!(all.contains("\"host-d\":{}"), "{all}");
+    b.put("hosts.toml", "[hosts.host-d]\n[hosts.host-b]\n");
+    b.put(
+        "config.toml",
+        "[poll]\ninterval_ms = 3000\ntimeout_ms = 4000\n[hosts.host-b]\nssh = \"b\"\n",
+    );
+    let hosts = b.dir().join("hosts.toml");
+    b.ok(&[
+        "import",
+        hosts.to_str().expect("utf-8"),
+        "--scope",
+        "shared",
+    ]);
+    let c = b.get("config.toml");
+    assert!(c.contains("host-d") && c.contains("ssh = \"b\""), "{c}");
+    assert_eq!(b.explain("hosts.host-b.ssh").0.to_string(), "\"b\"");
 
     // one wrong key: none of them; a null, a machine table: said, nothing written
     b.put(
@@ -898,6 +924,28 @@ fn a_change_says_when_it_shows() {
         say(&["set", "poll.interval_ms", "3000"]),
         "local.toml says so already\n"
     );
+    // A file that a later one overrides: it says which, and that nothing changes here (closing audit L3).
+    let t = say(&["set", "poll.interval_ms", "4000", "--scope", "shared"]);
+    assert_eq!(
+        t,
+        "config.toml changed · local.toml goes before it: nothing changes on this machine\n"
+    );
+    // Options that belong to another command are refused (closing audit L4).
+    for bad in [
+        &["get", "poll.interval_ms", "--all"][..],
+        &["validate", "--section", "poll"],
+        &["export", "--changed"],
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .arg("config")
+            .args(bad)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn");
+        assert_eq!(o.status.code(), Some(2), "{bad:?}");
+    }
     // explain of one key says what it is and may be, its scope and what applies it; of a table, only the keys
     let one = say(&["explain", "poll.interval_ms"]);
     assert!(

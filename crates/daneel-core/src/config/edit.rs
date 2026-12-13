@@ -67,6 +67,8 @@ pub fn toml_value(v: &Json) -> Option<Value> {
         Json::Float(f) => Value::Float(*f),
         Json::Str(s) => Value::Str(s.clone()),
         Json::Array(a) => Value::Array(a.iter().map(toml_value).collect::<Option<_>>()?),
+        // A table with nothing in it says something too: `[hosts.host-a]` is a host by its own name.
+        Json::Object(o) if o.is_empty() => daneel_toml::parse_value("{}").ok()?,
         Json::Object(_) => return None,
     })
 }
@@ -75,7 +77,7 @@ pub fn toml_value(v: &Json) -> Option<Value> {
 pub fn leaves(tree: &Json) -> Vec<(Vec<String>, &Json)> {
     fn walk<'v>(v: &'v Json, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, &'v Json)>) {
         match v {
-            Json::Object(o) => {
+            Json::Object(o) if !o.is_empty() => {
                 for (k, v) in o {
                     path.push(k.clone());
                     walk(v, path, out);
@@ -148,11 +150,13 @@ pub fn export(layers: &Layers, section: Option<&str>) -> Result<(String, Json), 
     let mut text = String::new();
     let mut tree = Json::Object(Vec::new());
     for e in layers.explain(section)? {
-        let (Some(v), Some(k)) = (&e.value, super::keys::find(&e.key)) else {
-            continue;
-        };
-        if k.scope == Scope::Local {
-            continue;
+        let Some(v) = &e.value else { continue };
+        // A host with nothing set is a key-less table, which goes too (audit M1); anything else is a key of the registry.
+        let empty = v.as_object().is_some_and(<[_]>::is_empty);
+        match super::keys::find(&e.key) {
+            Some(k) if k.scope != Scope::Local => {}
+            None if empty => {}
+            _ => continue,
         }
         let path = parse_key(&e.key)?;
         let refs: Vec<&str> = path.iter().map(String::as_str).collect();
@@ -179,6 +183,15 @@ pub fn export(layers: &Layers, section: Option<&str>) -> Result<(String, Json), 
         }
     }
     Ok((text, tree))
+}
+
+/// Whether a TOML text has a table or a key at this path.
+fn path_in(text: &str, path: &[&str]) -> bool {
+    let Ok(t) = daneel_toml::parse(text) else {
+        return false;
+    };
+    let tree = t.to_json();
+    path.iter().try_fold(&tree, |v, k| v.get(k)).is_some()
 }
 
 fn machine_prefix(dir: &Path) -> Result<Vec<String>, Error> {
@@ -231,10 +244,12 @@ fn change_many(
         }
         nix_line(&p, value, key)
     };
-    let before = current(dir, &file, &nix).map_err(|e| e.at(key))?;
+    // One key: the error is about it. An import: about the file, not its first key (closing audit L7).
+    let about = |e: Error| if edits.len() == 1 { e.at(key) } else { e };
+    let before = current(dir, &file, &nix).map_err(about)?;
     let mut layers = Layers::load_any(dir)?;
     let prefix = match scope {
-        Scope::Machine => machine_prefix(dir).map_err(|e| e.at(key))?,
+        Scope::Machine => machine_prefix(dir).map_err(about)?,
         _ => Vec::new(),
     };
     let mut text = before.clone().unwrap_or_default();
@@ -245,7 +260,10 @@ fn change_many(
             .chain(own.iter())
             .map(String::as_str)
             .collect();
+        let empty = matches!(value, Some(Value::Table(t)) if t.entries.is_empty());
         text = match value {
+            // A table that is there already stays as it is: an empty one adds nothing to it.
+            Some(_) if empty && path_in(&text, &path) => Ok(text),
             Some(v) => daneel_toml::set(&text, &path, v),
             None => daneel_toml::remove(&text, &path),
         }
@@ -318,9 +336,9 @@ fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
                             .bytes()
                             .all(|c| c.is_ascii_alphanumeric() || b"._/:@+-".contains(&c)) =>
                 {
-                    (format!("{s:?}"), format!("'{}'", s.replace('\'', "'\\''")))
+                    (nix_str(s), format!("'{}'", s.replace('\'', "'\\''")))
                 }
-                Value::Str(s) => (format!("{s:?}"), s.clone()),
+                Value::Str(s) => (nix_str(s), s.clone()),
                 Value::Int(n) => (n.to_string(), n.to_string()),
                 Value::Float(f) => (f.to_string(), f.to_string()),
                 Value::Bool(b) => (b.to_string(), b.to_string()),
@@ -334,6 +352,11 @@ fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
             "take programs.daneel.settings.{path} out; or set {key} here with --scope local"
         ),
     }
+}
+
+/// A Nix string: quoted as Rust quotes it, and `${` kept from starting an interpolation (DeepSeek audit).
+fn nix_str(s: &str) -> String {
+    format!("{s:?}").replace("${", "\\${")
 }
 
 /// What the file of a change says now; `None`: there is no such file. An error if it is not a file to write to.
@@ -471,5 +494,15 @@ mod tests {
             nix_line(&["log", "level"], None, "log.level"),
             "take programs.daneel.settings.log.level out; or set log.level here with --scope local"
         );
+    }
+
+    /// A value with `${` stays text when pasted into Nix.
+    #[test]
+    fn a_nix_string_does_not_interpolate() {
+        assert_eq!(
+            nix_str("${builtins.readFile /x}"),
+            "\"\\${builtins.readFile /x}\""
+        );
+        assert_eq!(nix_str("plain"), "\"plain\"");
     }
 }

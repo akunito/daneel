@@ -6,7 +6,8 @@
 let
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
-  # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until it is there; a
+  # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until one has been
+  # pushed: the last one stays after the service stops, until the server ends or a service pushes again (closing audit L1); a
   # boolean is 1 or 0. Set means not empty, not true: tmux takes 0 for false. Measured on 3.7b and 3.8a with display -p (menu items are formats
   # too): unset gives the default, 0 stays 0, 85 is 85, and inside #{e|>=|:…} too; "Snooze 15 m" without the variable, "Snooze 30 m" with it.
   word = v: if builtins.isBool v then (if v then "1" else "0") else toString v;

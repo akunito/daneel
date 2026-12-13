@@ -785,6 +785,13 @@ fn diff_says_what_the_service_does_not_run_yet() {
         "{v}"
     );
 
+    // A host added with nothing set, or taken away, is a change too (closing audit M2).
+    std::fs::create_dir_all(l.h.path("c/daneel/config.d")).expect("mkdir");
+    std::fs::write(l.h.path("c/daneel/config.d/more.toml"), "[hosts.host-z]\n").expect("write");
+    let (_, v) = diff();
+    let rows = v.get("data").map(Value::to_string).unwrap_or_default();
+    assert!(rows.contains(r#"{"key":"hosts.host-z","running":"absent","configured":"present","file":"config.d/more.toml","apply":"reload"}"#), "{v}");
+    std::fs::remove_file(l.h.path("c/daneel/config.d/more.toml")).expect("rm");
     // board 41: since when it runs, as a time of this machine
     let o = l.daneel(&["config", "diff"]).output().expect("spawn");
     let text = String::from_utf8(o.stdout).expect("utf-8");
@@ -902,4 +909,15 @@ fn reload_restarts_the_user_service_and_nothing_else() {
         v.to_string().contains("Unit daneel.service not found."),
         "{v}"
     );
+
+    // A configuration that does not load is never restarted into (closing audit M3): systemctl is not run.
+    std::fs::remove_file(&said).expect("rm");
+    std::fs::write(l.h.path("c/daneel/local.toml"), "[poll]\ninterval_ms = 1\n").expect("write");
+    let (rc, v) = reload("0");
+    assert_eq!(rc, Some(1), "{v}");
+    assert!(
+        v.to_string().contains("config_invalid") && v.to_string().contains("nothing was restarted"),
+        "{v}"
+    );
+    assert!(!said.exists());
 }

@@ -265,6 +265,12 @@ fn run(a: &Args) -> Result<Output, Error> {
     {
         return Err(usage("--scope goes with config set, unset and import"));
     }
+    if a.section.is_some() && !matches!(words.as_slice(), ["config", "list" | "export"]) {
+        return Err(usage("--section goes with config list and config export"));
+    }
+    if (a.changed || a.all) && words.as_slice() != ["config", "list"] {
+        return Err(usage("--changed and --all go with config list"));
+    }
     if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..]) {
         return Err(usage(
             "--dry-run goes with a command that changes something",
@@ -323,7 +329,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["status"] => status(a),
         #[cfg(feature = "client")]
-        ["client", "reload"] => client_reload(),
+        ["client", "reload"] => client_reload(a),
         #[cfg(feature = "client")]
         ["client", "run"] => {
             let runtime = runtime()
@@ -800,14 +806,22 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
 }
 
 /// `client reload`: until hot reload exists, a restart of the user service, which reads its configuration once. systemctl gets only PATH, HOME and
-/// the runtime directory: the one bus it can reach is `$XDG_RUNTIME_DIR/bus`. Measured with systemd 260.5: without a bus there,
-/// `systemctl --user` prints "Failed to connect to user scope bus via local transport: No such file or directory" and ends with 1, touching nothing.
+/// the runtime directory: what it can reach is the user manager's sockets there, `systemd/private` (tried first, by systemd's sources) and `bus`.
+/// Measured with systemd 260.5: with neither there, `systemctl --user` prints "Failed to connect to user scope bus via local transport: No such
+/// file or directory" and ends with 1, touching nothing. A configuration that does not load is never restarted into: the service would stop and
+/// the new one end at once, over and over (closing audit M3).
 #[cfg(feature = "client")]
-fn client_reload() -> Result<Output, Error> {
+fn client_reload(a: &Args) -> Result<Output, Error> {
     let by_hand = "stop `daneel client run` and start it again";
+    let c = load(a).map_err(|e| {
+        let why = e.human.clone().unwrap_or_else(|| "fix it".to_owned());
+        e.human(format!("{why}; nothing was restarted"))
+    })?;
+    let hosts = c.enabled_hosts().count();
     let runtime =
         runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-    if cfg!(target_os = "macos") || !runtime.join("bus").exists() {
+    let manager = runtime.join("systemd/private").exists() || runtime.join("bus").exists();
+    if cfg!(target_os = "macos") || !manager {
         return Err(Error::new(
             Code::NoService,
             "no user service manager to restart the service with",
@@ -839,9 +853,10 @@ fn client_reload() -> Result<Output, Error> {
     }
     // Back when it answers again; it binds its socket before it asks any host.
     let end = start + std::time::Duration::from_secs(10);
-    while !matches!(
+    // One older than this binary answers nothing to `config`: it is back all the same (closing audit L10).
+    while matches!(
         daneel_client::running(&runtime),
-        daneel_client::Running::Values(_)
+        daneel_client::Running::None
     ) {
         if std::time::Instant::now() > end {
             return Err(Error::new(
@@ -853,8 +868,9 @@ fn client_reload() -> Result<Output, Error> {
     }
     let ms = start.elapsed().as_millis();
     Ok(Output::ok(
+        // board 41's two lines; a restart keeps no connection, so they are made again
         format!(
-            "reloaded in {ms} ms · a restart (systemctl --user restart daneel): the hosts are connected again\n"
+            "reloaded in {ms} ms · {hosts} hosts connected again\ntoday: a restart (systemctl --user restart daneel)\n"
         ),
         Value::object([
             ("ms", Value::Int(i64::try_from(ms).unwrap_or(i64::MAX))),
@@ -882,7 +898,6 @@ fn running_line(l: &Layers) -> Result<String, Error> {
 }
 
 /// What a key amounts to: its value, or its default.
-#[cfg(feature = "client")]
 fn effective(key: &str, v: Option<&Value>) -> Option<Value> {
     v.cloned()
         .or_else(|| meta(key)?.default.and_then(|d| daneel_json::parse(d).ok()))
@@ -937,6 +952,44 @@ fn config_diff(a: &Args) -> Result<Output, Error> {
             .and_then(|e| e.from.first())
             .map_or_else(|| "default".to_owned(), |f| file_of(f));
         rows.push((key.to_owned(), running, configured, file, k.apply));
+    }
+    // A host with nothing set but its name has no key that differs: the hosts themselves are compared (closing audit M2).
+    let host = |k: &str| {
+        k.strip_prefix("hosts.")
+            .map(|r| r.split('.').next().unwrap_or(r).to_owned())
+    };
+    let mut was: Vec<String> = ran.as_object().map_or_else(Vec::new, |o| {
+        o.iter().filter_map(|(k, _)| host(k)).collect()
+    });
+    let mut is: Vec<String> = now.iter().filter_map(|e| host(&e.key)).collect();
+    was.sort();
+    was.dedup();
+    is.sort();
+    is.dedup();
+    for n in is
+        .iter()
+        .filter(|n| !was.contains(n))
+        .chain(was.iter().filter(|n| !is.contains(n)))
+    {
+        let added = is.contains(n);
+        let key = format!("hosts.{n}");
+        let file = now
+            .iter()
+            .find(|e| host(&e.key).as_deref() == Some(n.as_str()))
+            .and_then(|e| e.from.first())
+            .map_or_else(|| "-".to_owned(), |f| file_of(f));
+        let (r, c) = if added {
+            ("absent", "present")
+        } else {
+            ("present", "absent")
+        };
+        rows.push((
+            key,
+            Some(Value::from(r)),
+            Some(Value::from(c)),
+            file,
+            config::keys::Apply::Reload,
+        ));
     }
     // board 41: "since 16:02", this machine's time
     let local = since + daneel_tui::utc_offset();
@@ -1013,9 +1066,10 @@ fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
         "says so already:"
     };
     let mut text = format!(
-        "{name} {verb} {} key{}\n",
+        "{name} {verb} {} key{}{}\n",
         changed.len(),
-        if changed.len() == 1 { "" } else { "s" }
+        if changed.len() == 1 { "" } else { "s" },
+        if changed.is_empty() { "" } else { ":" }
     );
     let mut rows = Vec::new();
     for key in &changed {
@@ -1023,6 +1077,8 @@ fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
             .as_ref()
             .and_then(|l| l.explain(Some(key)).ok())
             .and_then(|e| e.into_iter().next());
+        // typed in --json, as diff's rows are (closing audit L6)
+        let was_v = was.as_ref().and_then(|e| effective(key, e.value.as_ref()));
         let was = match was {
             Some(e) => e
                 .value
@@ -1031,10 +1087,8 @@ fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
             None => "nothing".to_owned(),
         };
         let parts: Vec<&str> = key.split('.').collect();
-        let new = parts
-            .iter()
-            .try_fold(&tree, |v, k| v.get(k))
-            .map_or_else(String::new, shown);
+        let new_v = parts.iter().try_fold(&tree, |v, k| v.get(k)).cloned();
+        let new = new_v.as_ref().map_or_else(String::new, shown);
         if was == new {
             // Another file says the same: the key is now set here too, and a change there no longer shows on this machine.
             text.push_str(&format!("● {key}  {new}, now also set in {name}\n"));
@@ -1043,8 +1097,8 @@ fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
         }
         rows.push(Value::object([
             ("key", Value::from(key.as_str())),
-            ("from", Value::from(was)),
-            ("to", Value::from(new)),
+            ("from", was_v.unwrap_or(Value::Null)),
+            ("to", new_v.unwrap_or(Value::Null)),
         ]));
     }
     Ok(Output::ok(
@@ -1106,12 +1160,16 @@ fn config_list(a: &Args) -> Result<Output, Error> {
         .map(|(e, k, _, _)| {
             Value::object([
                 ("key", Value::from(e.key.as_str())),
-                ("value", e.value.clone().unwrap_or(Value::Null)),
+                // what it amounts to, as get says it; "default" where no file sets it (closing audit L5)
+                (
+                    "value",
+                    effective(&e.key, e.value.as_ref()).unwrap_or(Value::Null),
+                ),
                 (
                     "from",
                     e.from
                         .first()
-                        .map_or(Value::Null, |f| Value::from(file_of(f))),
+                        .map_or(Value::from("default"), |f| Value::from(file_of(f))),
                 ),
                 ("scope", Value::from(k.scope.name())),
                 ("apply", Value::from(k.apply.name())),
@@ -1142,7 +1200,18 @@ fn change(
     } else if !write {
         format!("{file} says so already\n")
     } else {
-        format!("{file} changed · {}\n", when_it_shows(key))
+        // Written where a later file says otherwise, it changes nothing here: say which (closing audit L3).
+        let wins = layers(a)
+            .ok()
+            .and_then(|l| l.explain(Some(key)).ok())
+            .filter(|all| all.len() == 1 && all[0].key == key)
+            .and_then(|all| all[0].from.first().map(|f| file_of(f)));
+        match wins.filter(|w| *w != file) {
+            Some(w) => {
+                format!("{file} changed · {w} goes before it: nothing changes on this machine\n")
+            }
+            None => format!("{file} changed · {}\n", when_it_shows(key)),
+        }
     };
     Ok(Output::ok(
         text,

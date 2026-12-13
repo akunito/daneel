@@ -650,6 +650,8 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
                 Some(w) => format!("{w:?}"),
                 None => continue,
             },
+            // ssh.program and hosts.<name>.agent (DeepSeek audit)
+            Kind::Program => "\"other-program\"".to_owned(),
             _ => continue,
         };
         let (table, leaf) = k.name.rsplit_once('.').expect("dotted");
@@ -678,4 +680,59 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
         n += 1;
     }
     assert!(n >= 15, "{n}");
+}
+
+/// The registry's ranges and words are the ones validation keeps: lo and hi pass (the hash test), lo-1 and hi+1 do not, every word of an enum
+/// passes and another does not (closing audit L8).
+#[test]
+fn the_registry_ranges_are_what_validation_keeps() {
+    use daneel_core::config::keys::{ALL, Kind};
+    let with = |name: &str, value: &str| {
+        let (table, leaf) = name.rsplit_once('.').expect("dotted");
+        let mut tree = format!(r#"{{"{leaf}":{value}}}"#);
+        for part in table.replace("<name>", "host-a").rsplit('.') {
+            tree = format!(r#"{{"{part}":{tree}}}"#);
+        }
+        let tree = format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},{}"#,
+            &tree[1..]
+        );
+        cfg(&tree.replacen(r#""hosts":{"host-a":{}},"hosts":"#, r#""hosts":"#, 1))
+    };
+    let mut n = 0;
+    for k in ALL {
+        let (good, bad): (Vec<String>, Vec<String>) = match k.kind {
+            Kind::Int(lo, hi) => (
+                vec![lo.to_string(), hi.to_string()],
+                vec![(lo - 1).to_string(), (hi + 1).to_string()],
+            ),
+            Kind::Milli(lo, hi) => (
+                vec![
+                    format!("{}", lo as f64 / 1000.0),
+                    format!("{}", hi as f64 / 1000.0),
+                ],
+                vec![
+                    format!("{}", (lo - 1) as f64 / 1000.0),
+                    format!("{}", (hi + 1) as f64 / 1000.0),
+                ],
+            ),
+            Kind::Enum(words) => (
+                words.iter().map(|w| format!("{w:?}")).collect(),
+                vec!["\"nope\"".to_owned()],
+            ),
+            Kind::Bool => (
+                vec!["true".into(), "false".into()],
+                vec!["\"yes\"".into(), "1".into()],
+            ),
+            _ => continue,
+        };
+        for v in &good {
+            assert!(with(k.name, v).is_ok(), "{} = {v} is refused", k.name);
+        }
+        for v in &bad {
+            assert!(with(k.name, v).is_err(), "{} = {v} is taken", k.name);
+        }
+        n += 1;
+    }
+    assert!(n >= 20, "{n}");
 }

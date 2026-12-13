@@ -257,6 +257,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             .int("stable_s", 10, 3600)?
             .map_or(Reconnect::DEFAULT.stable, Duration::from_secs),
     };
+    // Unreachable with today's ranges (min_s ≤ 10 ≤ max_s); kept for when one of them changes.
     if reconnect.min > reconnect.max {
         return Err(invalid(
             "reconnect.min_s",
