@@ -33,6 +33,10 @@ pub struct Config {
     /// Whether the service puts the status line into the local tmux server.
     pub tmux_push: bool,
     pub keys: Keymap,
+    /// `stale.after_s`: a host silent for this long is off; until then what it said holds.
+    pub stale_after: Duration,
+    /// `counts.stale_hosts`: what a host that is stale last said is in the counts.
+    pub count_stale: bool,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -169,6 +173,13 @@ fn build(tree: &Value) -> Result<Config, Error> {
 
     let keys = keys(&t.table("panel")?)?;
 
+    let st = t.table("stale")?;
+    st.only(&keys::under("stale"))?;
+    let stale_after = st.int("after_s", 60, 86_400)?.unwrap_or(600);
+    let co = t.table("counts")?;
+    co.only(&keys::under("counts"))?;
+    let count_stale = co.bool("stale_hosts")?.unwrap_or(true);
+
     let mut hosts = Vec::new();
     let hs = t.table("hosts")?;
     for (name, v) in hs.entries {
@@ -235,6 +246,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
         tmux_socket,
         tmux_push,
         keys,
+        stale_after: Duration::from_secs(stale_after),
+        count_stale,
         hosts,
     })
 }

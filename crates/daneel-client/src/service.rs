@@ -344,6 +344,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 rejected: last.map_or(0, |(r, _)| r.rejected),
                 error: s.error.as_ref().map(|(e, _)| e),
                 age: s.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
+                stale: crate::Stale::of(config),
             }
         })
         .collect();
@@ -539,7 +540,7 @@ fn panel_text(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> Stri
             .collect();
         (row(h, s, now), s.is_current(now, limit), snoozed)
     });
-    panel::to_wire(rows).to_string()
+    panel::to_wire(rows, crate::Stale::of(config)).to_string()
 }
 
 fn ask(verb: &str, config: &Config, runtime: &Path, limit: Duration) -> std::io::Result<Vec<u8>> {

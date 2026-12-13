@@ -1,7 +1,7 @@
 //! The line for a tmux status bar. tmux expands what a `#()` prints once more, so the line is built only from numbers, fixed marks and host names, which are
 //! letters, digits and dashes: nothing a host says ever gets into it, error messages included.
 
-use crate::STALE;
+use crate::Stale;
 use daneel_core::state::Counts;
 use daneel_core::theme;
 use daneel_core::{Code, Error, Exit};
@@ -20,6 +20,7 @@ pub(crate) struct HostStatus<'a> {
     pub error: Option<&'a Error>,
     /// How old the last good answer is.
     pub age: Option<Duration>,
+    pub stale: Stale,
 }
 
 /// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
@@ -39,7 +40,7 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
                         let _ = match s {
                             0..60 => write!(marks, "◐"),
                             // ◐ while it is tried again and what it said is recent; off after that: `·` (board Legend, as the hosts line)
-                            _ if a >= STALE => match s {
+                            _ if a >= h.stale.after => match s {
                                 0..3600 => write!(marks, "·{}m", s / 60),
                                 3600..86_400 => write!(marks, "·{}h", s / 3600),
                                 _ => write!(marks, "·{}d", s / 86_400),
@@ -119,7 +120,10 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>) -> Bar {
     let mut total = Counts::default();
     let mut chips = format!("{}hosts", ink(theme::DIM, theme::STATUS));
     for h in hosts {
-        if let (Some(c), true) = (h.counts, h.error.is_none() || is_stale(h)) {
+        if let (Some(c), true) = (
+            h.counts,
+            h.error.is_none() || (h.stale.counts && is_stale(h)),
+        ) {
             total.add(c);
         }
         chips.push_str(&ink(theme::TEXT, theme::STATUS));
@@ -190,7 +194,7 @@ fn counts(c: Counts) -> String {
 
 /// It does not answer, and did until just now.
 fn is_stale(h: &HostStatus) -> bool {
-    h.error.is_some() && h.age.is_some_and(|a| a < STALE)
+    h.error.is_some() && h.age.is_some_and(|a| a < h.stale.after)
 }
 
 /// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
@@ -293,6 +297,38 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
 mod tests {
     use super::*;
 
+    /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.
+    #[test]
+    fn how_long_a_silent_host_counts_is_a_setting() {
+        let gone = Error::new(Code::HostTimeout, "x");
+        let c = Counts {
+            blocked: 1,
+            ..Counts::default()
+        };
+        let host = |age, stale| HostStatus {
+            host: "host-b",
+            counts: Some(c),
+            rejected: 0,
+            error: Some(&gone),
+            age: Some(Duration::from_secs(age)),
+            stale,
+        };
+        let soon = Stale {
+            after: Duration::from_secs(60),
+            counts: true,
+        };
+        assert_eq!(line(&[host(300, Stale::DEFAULT)]), "host-b ◐5m\n");
+        assert_eq!(line(&[host(300, soon)]), "host-b ·5m\n");
+        let none = bar(&[], None).counts;
+        let counted = |stale| bar(&[host(30, stale)], None).counts != none;
+        assert!(counted(Stale::DEFAULT));
+        assert!(counted(soon));
+        assert!(!counted(Stale {
+            counts: false,
+            ..Stale::DEFAULT
+        }));
+    }
+
     #[test]
     fn lines() {
         let counts = |blocked, error, done, working| Counts {
@@ -308,6 +344,7 @@ mod tests {
             rejected: 0,
             error: None,
             age: Some(Duration::ZERO),
+            stale: Stale::DEFAULT,
         };
         let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
         let human = Error::new(Code::HostAuth, "x");
@@ -317,6 +354,7 @@ mod tests {
             rejected: 0,
             error: Some(error),
             age: age.map(Duration::from_secs),
+            stale: Stale::DEFAULT,
         };
         for (hosts, want) in [
             (vec![], ""),
@@ -352,6 +390,7 @@ mod tests {
                     rejected: 0,
                     error: None,
                     age: None,
+                    stale: Stale::DEFAULT,
                 }],
                 "host-c …",
             ),
@@ -459,6 +498,7 @@ mod tests {
             rejected: 0,
             error,
             age: Some(Duration::from_secs(age)),
+            stale: Stale::DEFAULT,
         };
         let b = bar(
             &[

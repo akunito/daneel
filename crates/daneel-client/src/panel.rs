@@ -1,6 +1,6 @@
 //! What the panel shows, from the service to whoever draws it. Unlike `ls` it always gets an answer: what is not known is part of it.
 
-use crate::STALE;
+use crate::Stale;
 use crate::list::{Row, host_json};
 use daneel_core::state::{AgentState, Block};
 use daneel_core::{Code, Exit};
@@ -31,6 +31,8 @@ pub struct HostPanes {
     pub panes: Vec<PaneRow>,
     /// Panes whose data did not make sense.
     pub rejected: usize,
+    /// As the service judges it.
+    pub stale: Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,11 +71,16 @@ pub struct PaneRow {
 }
 
 impl HostPanes {
+    /// It does not answer, and did until less than `stale.after_s` ago.
+    pub fn is_stale(&self) -> bool {
+        self.age.is_some_and(|a| a < self.stale.after)
+    }
+
     /// What is known of its panes is what is there, or was until just now.
     pub fn counts(&self) -> bool {
         match self.health {
             Health::Ok => true,
-            Health::Failed(_) | Health::Stuck(_) => self.age.is_some_and(|a| a < STALE),
+            Health::Failed(_) | Health::Stuck(_) => self.stale.counts && self.is_stale(),
             Health::Unknown => false,
         }
     }
@@ -81,7 +88,11 @@ impl HostPanes {
 
 /// The second says whether what is known about the host still holds.
 /// The third: the panes of it that are snoozed, and until when (Unix time).
-pub(crate) fn to_wire<'a>(rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>)>) -> Value {
+/// With `stale_ms` and `stale_counts`, so that the panel judges a silent host as the service does.
+pub(crate) fn to_wire<'a>(
+    rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>)>,
+    stale: Stale,
+) -> Value {
     let hosts = rows.map(|(row, current, snoozed)| {
         let mut o = host_json(&row, false);
         if !snoozed.is_empty()
@@ -103,7 +114,12 @@ pub(crate) fn to_wire<'a>(rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i
         o.push(("current".to_owned(), Value::Bool(current)));
         Value::Object(o)
     });
-    Value::object([("hosts", Value::Array(hosts.collect()))])
+    let ms = i64::try_from(stale.after.as_millis()).unwrap_or(i64::MAX);
+    Value::object([
+        ("hosts", Value::Array(hosts.collect())),
+        ("stale_ms", Value::Int(ms)),
+        ("stale_counts", Value::Bool(stale.counts)),
+    ])
 }
 
 pub(crate) fn other_config() -> Value {
@@ -184,7 +200,19 @@ pub fn from_wire(v: &Value) -> Option<Answer> {
     if v.get("other_config").is_some() {
         return Some(Answer::OtherConfig);
     }
-    let hosts = v.get("hosts")?.as_array()?.iter().map(host);
+    // A service from before these were sent judges as the defaults do.
+    let mut stale = Stale::DEFAULT;
+    if let Some(ms) = v
+        .get("stale_ms")
+        .and_then(Value::as_i64)
+        .and_then(|m| u64::try_from(m).ok())
+    {
+        stale.after = Duration::from_millis(ms);
+    }
+    if let Some(c) = v.get("stale_counts").and_then(Value::as_bool) {
+        stale.counts = c;
+    }
+    let hosts = v.get("hosts")?.as_array()?.iter().map(|h| host(h, stale));
     hosts.collect::<Option<_>>().map(Answer::Hosts)
 }
 
@@ -192,7 +220,7 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key)?.as_str().map(str::to_owned)
 }
 
-fn host(v: &Value) -> Option<HostPanes> {
+fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
     let health = match (v.get("current")?.as_bool()?, v.get("error")) {
         (false, _) => Health::Unknown,
         (true, Some(e)) => {
@@ -230,6 +258,7 @@ fn host(v: &Value) -> Option<HostPanes> {
         server,
         panes,
         rejected: int(v, "rejected").map_or(0, |n| n as usize),
+        stale,
     })
 }
 
@@ -304,7 +333,7 @@ mod tests {
             (row(Some(&e), None), false, vec![]),
             (row(None, None), false, vec![]),
         ];
-        let wire = to_wire(rows.into_iter()).to_string();
+        let wire = to_wire(rows.into_iter(), Stale::DEFAULT).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
         let Some(Answer::Hosts(hosts)) = from_wire(&v) else {
             panic!("{wire}");
@@ -317,7 +346,11 @@ mod tests {
         );
         // A person must fix it (board Legend ⚠): the panel tells it from a host that is tried again.
         let auth = Error::new(Code::HostAuth, "refused").at("x");
-        let wire = to_wire([(row(Some(&auth), None), true, vec![])].into_iter()).to_string();
+        let wire = to_wire(
+            [(row(Some(&auth), None), true, vec![])].into_iter(),
+            Stale::DEFAULT,
+        )
+        .to_string();
         let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
             panic!("{wire}");
         };
@@ -349,10 +382,45 @@ mod tests {
         );
         assert!(!hosts[2].counts() && !hosts[3].counts());
         let old = HostPanes {
-            age: Some(STALE),
+            age: Some(Stale::DEFAULT.after),
             ..hosts[1].clone()
         };
         assert!(!old.counts());
+        // The service's own stale.after_s and counts.stale_hosts reach the panel.
+        let short = Stale {
+            after: Duration::from_secs(1),
+            counts: true,
+        };
+        let wire = to_wire(
+            [(row(Some(&e), Some(&reply)), true, vec![])].into_iter(),
+            short,
+        )
+        .to_string();
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
+            panic!("{wire}");
+        };
+        assert_eq!(h[0].stale, short);
+        assert!(!h[0].counts(), "1.5 s is past 1 s");
+        let off = Stale {
+            counts: false,
+            ..Stale::DEFAULT
+        };
+        let wire = to_wire(
+            [(row(Some(&e), Some(&reply)), true, vec![])].into_iter(),
+            off,
+        )
+        .to_string();
+        let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON")) else {
+            panic!("{wire}");
+        };
+        assert!(h[0].is_stale() && !h[0].counts());
+        // One from before: the defaults.
+        let Some(Answer::Hosts(h)) =
+            from_wire(&daneel_json::parse(r#"{"hosts":[]}"#).expect("JSON"))
+        else {
+            panic!();
+        };
+        assert!(h.is_empty());
         assert_eq!((&hosts[3].age, hosts[3].panes.len()), (&None, 0));
         assert_eq!(from_wire(&other_config()), Some(Answer::OtherConfig));
         for bad in ["{}", "[]", r#"{"hosts":1}"#, r#"{"hosts":[{}]}"#] {

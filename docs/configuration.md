@@ -63,6 +63,8 @@ The same in JSON:
 | `ssh.program` | `ssh` | the ssh to run |
 | `ssh.config` | the user's own | `ssh -F`; an absolute path |
 | `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd |
+| `stale.after_s` | `600` | a host that has not answered for this long is off (`·` and its age); until then what it last said still holds (`◐`) (60 to 86400) |
+| `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.

@@ -1,7 +1,6 @@
 //! docs/img/panel.png is what it should look like.
 
 use crate::model::{Line, PREVIEW, Panel, STATES, queued, rank, says};
-use daneel_client::STALE;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Style, columns, rgb};
@@ -376,14 +375,14 @@ impl Panel {
             }
             Health::Failed(why) => {
                 // ◐ while it is tried again and what it said is recent; after that it is off: `·` (board Legend).
-                let off = h.age.is_some_and(|a| a >= STALE);
+                let off = h.age.is_some_and(|a| a >= h.stale.after);
                 x = if off {
                     f.put(x, y, "·", FAINT, w) + 1
                 } else {
                     f.put(x, y, "◐", WARN, w) + 1
                 };
                 let seen = match h.age {
-                    Some(a) if a < STALE => format!("stale, seen {} ago", ago(a)),
+                    Some(a) if a < h.stale.after => format!("stale, seen {} ago", ago(a)),
                     Some(a) => format!("off, seen {} ago", ago(a)),
                     None => String::new(),
                 };

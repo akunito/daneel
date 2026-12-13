@@ -26,8 +26,28 @@ use daneel_transport::{Agents, Role};
 use std::path::Path;
 use std::time::Duration;
 
-/// A host that has not answered for this long is off; until then, what it last said still counts.
-pub const STALE: Duration = Duration::from_secs(600);
+/// A host that has not answered for `after` is off; until then what it last said still holds, and is in the counts unless `counts` is false
+/// (`stale.after_s`, `counts.stale_hosts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stale {
+    pub after: Duration,
+    pub counts: bool,
+}
+
+impl Stale {
+    /// What a service that says nothing of it means: the registry's defaults.
+    pub const DEFAULT: Stale = Stale {
+        after: Duration::from_secs(600),
+        counts: true,
+    };
+
+    pub fn of(c: &daneel_core::config::Config) -> Stale {
+        Stale {
+            after: c.stale_after,
+            counts: c.count_stale,
+        }
+    }
+}
 
 /// A command's result, for people (`text`) and for programs (`json`).
 pub struct Report {

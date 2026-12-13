@@ -374,6 +374,24 @@ pub const ALL: &[Key] = &[
         Reload,
         "how much the service logs",
     ),
+    key(
+        "stale.after_s",
+        Int(60, 86_400),
+        Some("600"),
+        "",
+        Shared,
+        Reload,
+        "a host silent this long is off (·); until then what it said holds (◐)",
+    ),
+    key(
+        "counts.stale_hosts",
+        Bool,
+        Some("true"),
+        "",
+        Shared,
+        Reload,
+        "what a stale host last said is in the counts",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -474,7 +492,9 @@ mod tests {
     fn sections_and_what_is_under_them() {
         assert_eq!(
             sections(),
-            ["self", "hosts", "tmux", "panel", "poll", "ssh", "log"]
+            [
+                "self", "hosts", "tmux", "panel", "poll", "ssh", "log", "stale", "counts"
+            ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);
         assert_eq!(
