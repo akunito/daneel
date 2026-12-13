@@ -764,3 +764,66 @@ fn the_registry_ranges_are_what_validation_keeps() {
     }
     assert!(n >= 20, "{n}");
 }
+
+/// hosts.<n>.alias (board 27, D4e): what is shown for a host; 1 to 12 columns, printable, no `#`, not the records' marks.
+#[test]
+fn a_host_alias() {
+    use daneel_core::config::valid_label;
+    for ok in [
+        "lap top",
+        "a",
+        "twelve-chars",
+        "仕事机",
+        "[x]",
+        "true",
+        "a\"b $(id)",
+    ] {
+        assert!(valid_label(ok), "{ok:?}");
+    }
+    for bad in [
+        "",
+        " lead",
+        "trail ",
+        "thirteen-char",
+        "仕事机仕事机仕",
+        "a#b",
+        "a␞b",
+        "a␟b",
+        "tab\there",
+        "e\u{301}",
+        "zero\u{200b}w",
+    ] {
+        assert!(!valid_label(bad), "{bad:?}");
+    }
+    let c =
+        cfg(r#"{"hosts":{"host-a":{"alias":"lap top"},"host-b":{"alias":"host-b"},"host-c":{}}}"#)
+            .expect("valid");
+    let label = |n: &str| {
+        c.hosts
+            .iter()
+            .find(|h| h.name == n)
+            .map(|h| (h.label().to_owned(), h.alias.clone()))
+    };
+    assert_eq!(
+        label("host-a"),
+        Some(("lap top".to_owned(), Some("lap top".to_owned())))
+    );
+    // its own name is no alias
+    assert_eq!(label("host-b"), Some(("host-b".to_owned(), None)));
+    assert_eq!(label("host-c"), Some(("host-c".to_owned(), None)));
+    let e = cfg(r#"{"hosts":{"host-a":{"alias":"a#{b}"}}}"#).expect_err("a # in it");
+    assert!(format!("{e:?}").contains("hosts.host-a.alias"), "{e:?}");
+    // the alias is not in the hash that requests carry: a running service takes an alias without a restart
+    let hash = |c: &Config| {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        c.hash(&mut h);
+        h.finish()
+    };
+    let a = cfg(r#"{"hosts":{"host-a":{"alias":"one"}}}"#).expect("valid");
+    let b = cfg(r#"{"hosts":{"host-a":{"alias":"two"}}}"#).expect("valid");
+    let d = cfg(r#"{"hosts":{"host-a":{"ssh":"other"}}}"#).expect("valid");
+    assert_eq!(hash(&a), hash(&b));
+    assert_ne!(hash(&a), hash(&d));
+    assert_ne!(a, b, "still another configuration");
+}

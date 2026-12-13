@@ -482,6 +482,125 @@ fn the_bar_menus_open_on_their_client() {
 }
 
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
+/// Board 27's "Rename (alias)…" (D4e): `daneel alias` changes what the bar shows for a host in the running service, with no restart (which
+/// would forget its snoozes): from the command line, and from tmux's prompt, whose text no shell reads. The lab's shared file is a
+/// config.json, which is not written: the alias goes to local.toml, and that is said.
+#[test]
+fn a_host_alias_without_a_restart() {
+    let Some(l) = Lab::bar("alias", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    for (k, v) in [
+        ("XDG_CONFIG_HOME", l.h.path("c")),
+        ("XDG_RUNTIME_DIR", l.h.runtime().to_path_buf()),
+    ] {
+        t(&["set-environment", "-g", k, &v.display().to_string()]);
+    }
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message 'panel @ARGS@'",
+    ]);
+    let client = t(&["list-clients", "-F", "#{client_name}"])
+        .lines()
+        .next()
+        .expect("a client")
+        .to_owned();
+    let ms = Duration::from_millis;
+    let var = |k: &str| t(&["show-environment", "-gh", k]);
+    let bar_has = |what: &str, want: &str| {
+        daneel_lab::until(what, ms(5000), ms(20), || {
+            let h = var("DANEEL_HOSTS");
+            if h.contains(want) { Ok(()) } else { Err(h) }
+        });
+    };
+    let alias = |args: &[&str]| {
+        let out = l
+            .daneel(&[&["alias"], args].concat())
+            .output()
+            .expect("run");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    // from the command line: the chip and the view tabs' records, in the running service
+    let (ok, said, err) = alias(&["host-a", "lap top"]);
+    assert!(ok, "{err}");
+    assert!(
+        said.contains("host-a · shown as lap top") && said.contains("local.toml"),
+        "{said}"
+    );
+    assert!(
+        !said.contains("when the service runs"),
+        "the running service took it: {said}"
+    );
+    bar_has("the alias on the bar", " lap top ");
+    assert!(var("DANEEL_ALIASES").contains("␞host-a␟lap top␞"));
+    let local = std::fs::read_to_string(l.h.path("c/daneel/local.toml")).expect("local.toml");
+    assert!(local.contains("lap top"), "{local}");
+    // as it is shown, with no argument
+    assert_eq!(alias(&["host-a"]).1, "lap top\n");
+    // what is no alias is refused, and changes nothing
+    let (ok, _, err) = alias(&["host-a", "a#{b}"]);
+    assert!(!ok && err.contains("12 columns"), "{err}");
+    // from the host menu's r: tmux's prompt with the alias in it; what is typed reaches daneel as it is (a shell would have run $(id))
+    let out = l
+        .daneel(&["menu", "host", "@1", "3"])
+        .env("DANEEL_CLIENT", &client)
+        .output()
+        .expect("run");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let keys = |k: &[&str]| t(&[&["send-keys", "-K", "-c", &client], k].concat());
+    let screens = || {
+        (0..2)
+            .map(|w| {
+                l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let shows = |what: &str, want: &str| {
+        daneel_lab::until(what, ms(3000), ms(20), || {
+            let s = screens();
+            if s.contains(want) { Ok(()) } else { Err(s) }
+        });
+    };
+    shows("the host menu", "Rename (alias)");
+    keys(&["r"]);
+    shows("the prompt", "alias of host-a");
+    keys(&["C-u"]);
+    keys(&["-l", "a\"b $(id) c"]);
+    keys(&["Enter"]);
+    bar_has("the typed alias", " a\"b $(id) c ");
+    assert!(var("DANEEL_ALIASES").contains("␞host-a␟a\"b $(id) c␞"));
+    daneel_lab::until("the prompt's variable gone", ms(3000), ms(20), || {
+        let all = t(&["show-environment", "-gh"]);
+        if all.contains("DANEEL_ALIAS_IN") {
+            Err(all)
+        } else {
+            Ok(())
+        }
+    });
+    // empty: its name again
+    let (ok, said, err) = alias(&["host-a", ""]);
+    assert!(
+        ok && said.contains("host-a · shown by its name"),
+        "{said} {err}"
+    );
+    bar_has("the name again", " host-a ");
+    assert_eq!(var("DANEEL_ALIASES").trim_end(), "DANEEL_ALIASES=␞");
+}
+
 #[test]
 fn the_bar_of_the_pictures() {
     let Some(l) = Lab::bar("pics", POLL, true) else {

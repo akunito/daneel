@@ -18,6 +18,8 @@ pub enum Kind {
     Program,
     /// A machine name (`[a-z0-9][a-z0-9-]{0,31}`).
     Name,
+    /// What is shown for something (`config::valid_label`): 1 to 12 columns, printable, no `#`.
+    Label,
     /// A key of the panel, or a list of them.
     Keys,
     /// `W%xH%`, each a percentage in this range.
@@ -108,7 +110,7 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Int, Keys, Milli, Name, Path, Program, Size};
+use Kind::{Bool, Enum, Int, Keys, Label, Milli, Name, Path, Program, Size};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -159,6 +161,15 @@ pub const ALL: &[Key] = &[
         Shared,
         Reload,
         "false: listed in the configuration, not asked",
+    ),
+    key(
+        "hosts.<name>.alias",
+        Label,
+        None,
+        "the name",
+        Shared,
+        Reload,
+        "what the bar, the panel and the menus show for it; the name stays what commands use",
     ),
     key(
         "tmux.push",
@@ -803,7 +814,7 @@ mod tests {
                             .is_some_and(|n| (lo..=hi).contains(&n))
                     })
                 }),
-                Kind::Path | Kind::Program | Kind::Name | Kind::Keys => {
+                Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }
             };
@@ -841,7 +852,7 @@ mod tests {
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);
         assert_eq!(
             under("hosts.<name>"),
-            ["ssh", "agent", "deliver", "enabled"]
+            ["ssh", "agent", "deliver", "enabled", "alias"]
         );
         assert!(
             same("hosts.<name>.ssh", "hosts.host-a.ssh")

@@ -31,6 +31,9 @@ let
   host = "#7fd4d9";
   bright = "#eef2f7";
   hostTag = "#1f3d44";
+  # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
+  # its name
+  hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
   pill = "#262c37";
   panel = "#171b23";
   slot = "#2b2342";
@@ -67,7 +70,7 @@ let
   nameAuto = "#{window_index} #{=/#{?#{==:#{@dense},1},11,15}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
   # the machine, before that
   machine = styled: let s = x: if styled == null then "" else x; in
-    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:@daneel_host}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
+    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:${hostLabel}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
 
   # The mark from one evaluation of the state, by a chain of anchored s/// (≈ 4 µs a rule; m/r and (.*) captures cost far more), and the
   # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another

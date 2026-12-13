@@ -268,6 +268,48 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
         .ok_or("tmux did not take it")
 }
 
+/// What tmux's prompt for an alias left in DANEEL_ALIAS_IN (`menu::alias_prompt`), taken out: one prompt, one alias.
+pub fn prompted(config: &Config) -> Option<String> {
+    let got = local_tmux(
+        config,
+        &[
+            "show-environment",
+            "-gh",
+            "DANEEL_ALIAS_IN",
+            ";",
+            "set-environment",
+            "-gu",
+            "DANEEL_ALIAS_IN",
+        ],
+        DEADLINE,
+    )?;
+    got.trim_end_matches('\n')
+        .strip_prefix("DANEEL_ALIAS_IN=")
+        .map(str::to_owned)
+}
+
+/// The panel's "Rename (alias)…": tmux's prompt for it on this client, once the panel's popup has gone (as `doctor_later`: a prompt under a
+/// popup would get no keys). `label`: what is shown for the host now.
+pub fn alias_later(config: &Config, host: &str, label: &str) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    if !crate::menu::shell_safe(program) || client.name.contains(['\'', '#', '"', '\\', '$']) {
+        return Err("daneel or its client has a name a command would misread");
+    }
+    let prompt =
+        crate::menu::alias_prompt(program, &format!("'{}'", client.name), label, host, host)
+            .replacen(
+                "command-prompt ",
+                &format!("command-prompt -t '{}' ", client.name),
+                1,
+            );
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", &prompt];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
 /// Board 29's "Rename…": the tab of this machine's pane, if it is still of the server with that number (it may have started anew while
 /// the name was typed, and its pane numbers with it).
 pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(), &'static str> {

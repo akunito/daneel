@@ -170,14 +170,25 @@ impl Panel {
                     _ => p.state.map_or("", |s| says(s).0),
                 };
                 let title = if state.is_empty() {
-                    format!(" {} {} {} ", h.name, p.window, p.window_name)
+                    format!(" {} {} {} ", self.label(&h.name), p.window, p.window_name)
                 } else {
-                    format!(" {} {} {} · {state} ", h.name, p.window, p.window_name)
+                    format!(
+                        " {} {} {} · {state} ",
+                        self.label(&h.name),
+                        p.window,
+                        p.window_name
+                    )
                 };
                 let rows = ITEMS
                     .iter()
                     .map(|d| {
-                        d.map(|d| (key(d), label(d, h, p, self.snooze_minutes), self.why_not(d)))
+                        d.map(|d| {
+                            (
+                                key(d),
+                                label(d, p, self.snooze_minutes, self.label(&h.name)),
+                                self.why_not(d),
+                            )
+                        })
                     })
                     .collect();
                 (title, rows, m.at)
@@ -476,7 +487,7 @@ impl Panel {
             {
                 let (h, p) = (&self.hosts[host], &self.hosts[host].panes[pane]);
                 if waiting {
-                    c.host = c.host.max(h.name.len());
+                    c.host = c.host.max(columns(self.label(&h.name)));
                 }
                 c.place = c.place.max(columns(&place(h, p)));
                 c.path = c.path.max(columns(&self.path(h, p)));
@@ -511,7 +522,7 @@ impl Panel {
         let name = faint(if waiting { HEAD } else { TEXT });
         let mut x = 4;
         if waiting {
-            f.put(x, y, &h.name, name, c.host);
+            f.put(x, y, self.label(&h.name), name, c.host);
             x += c.host + 1;
         }
         let age = self.age(p);
@@ -563,7 +574,7 @@ impl Panel {
     /// Where it is comes first, so that nothing a pane says passes for another's.
     fn detail(&self, f: &mut Frame, y: usize, h: &HostPanes, p: &PaneRow) {
         let w = f.width();
-        let mut x = f.put(7, y, &h.name, FAINT, w);
+        let mut x = f.put(7, y, self.label(&h.name), FAINT, w);
         let path = self.path(h, p);
         let age = match self.age(p) {
             Some(a) if a == "now" => "last output now".to_owned(),
@@ -591,7 +602,7 @@ impl Panel {
 
     fn heading(&self, f: &mut Frame, y: usize, h: &HostPanes) {
         let w = f.width();
-        let mut x = f.put(1, y, &h.name, HEAD, w) + 1;
+        let mut x = f.put(1, y, self.label(&h.name), HEAD, w) + 1;
         let own = self.own.name.as_deref() == Some(&h.name);
         match &h.health {
             Health::Unknown => {
@@ -681,7 +692,13 @@ impl Panel {
             f.put(1, y + 1, "preview", FAINT, w);
             return;
         };
-        let x = f.put(1, y + 1, &format!("preview · {} ", h.name), FAINT, w);
+        let x = f.put(
+            1,
+            y + 1,
+            &format!("preview · {} ", self.label(&h.name)),
+            FAINT,
+            w,
+        );
         let x = f.put(x, y + 1, &place(h, p), FAINT, w / 2);
         let Some((server, pane)) = self.local() else {
             f.put(x, y + 1, " · so far only of this machine's panes", FAINT, w);

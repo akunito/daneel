@@ -62,6 +62,8 @@ pub(crate) enum Does {
     OnlyHost,
     Connect,
     Doctor,
+    /// Rename (alias)…: tmux's prompt, once the panel has gone.
+    Alias,
     /// Greyed: not built yet.
     Nothing,
 }
@@ -103,7 +105,8 @@ fn first_key(items: &[Option<Item>]) -> &'static str {
         .map_or("", |it| it.key)
 }
 
-pub(crate) fn label(d: Do, h: &HostPanes, p: &PaneRow, snooze_minutes: i64) -> Cow<'static, str> {
+/// `shown`: what is shown for its host (`Panel::label`).
+pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow<'static, str> {
     Cow::Borrowed(match d {
         Do::Open => "Open here",
         Do::View => "View only",
@@ -117,8 +120,8 @@ pub(crate) fn label(d: Do, h: &HostPanes, p: &PaneRow, snooze_minutes: i64) -> C
         Do::Snooze => return Cow::Owned(format!("Snooze {snooze_minutes} m")),
         Do::Export => "Export as ▸",
         Do::CopyId => "Copy target id",
-        Do::Host => return Cow::Owned(format!("Host {} ▸", h.name)),
-        Do::Wake => return Cow::Owned(format!("Wake {}", h.name)),
+        Do::Host => return Cow::Owned(format!("Host {} ▸", shown)),
+        Do::Wake => return Cow::Owned(format!("Wake {}", shown)),
         Do::CloseView => "Close view",
         _ => "",
     })
@@ -152,9 +155,15 @@ impl Panel {
             Do::Open => match state_of(h, self.own.name.as_deref()) {
                 HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
                 HostState::Online => no_server(),
-                HostState::Off => Some(Cow::Owned(format!("{} is off", h.name))),
-                HostState::Reconnecting => Some(Cow::Owned(format!("{} is reconnecting", h.name))),
-                HostState::Auth => Some(Cow::Owned(format!("{}: a person must fix it", h.name))),
+                HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
+                HostState::Reconnecting => Some(Cow::Owned(format!(
+                    "{} is reconnecting",
+                    self.label(&h.name)
+                ))),
+                HostState::Auth => Some(Cow::Owned(format!(
+                    "{}: a person must fix it",
+                    self.label(&h.name)
+                ))),
             },
             Do::Rename => (!local).then(only_here),
             Do::Seen if p.state != Some(AgentState::Done) => Some(Cow::Borrowed("it is not done")),
@@ -173,16 +182,22 @@ impl Panel {
             }),
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
             Do::Export => no_server().or_else(|| match state_of(h, self.own.name.as_deref()) {
-                HostState::Off => Some(Cow::Owned(format!("{} is off", h.name))),
-                HostState::Reconnecting => Some(Cow::Owned(format!("{} is reconnecting", h.name))),
-                HostState::Auth => Some(Cow::Owned(format!("{}: a person must fix it", h.name))),
+                HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
+                HostState::Reconnecting => Some(Cow::Owned(format!(
+                    "{} is reconnecting",
+                    self.label(&h.name)
+                ))),
+                HostState::Auth => Some(Cow::Owned(format!(
+                    "{}: a person must fix it",
+                    self.label(&h.name)
+                ))),
                 HostState::Here | HostState::Online => None,
             }),
             Do::Host => None,
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
             Do::Wake if state_of(h, None) == HostState::Online => {
-                Some(Cow::Owned(format!("{} is online", h.name)))
+                Some(Cow::Owned(format!("{} is online", self.label(&h.name))))
             }
             Do::Wake => Some(Cow::Borrowed("no wake address")),
             _ => Some(Cow::Borrowed(NOT_BUILT)),
@@ -255,7 +270,10 @@ impl Panel {
             return Then::Stay;
         };
         if let Some(why) = self.why(d, h, p) {
-            let said = format!("{}: {why}", label(d, h, p, self.snooze_minutes));
+            let said = format!(
+                "{}: {why}",
+                label(d, p, self.snooze_minutes, self.label(&h.name))
+            );
             self.brief(said);
             return Then::Stay;
         }
@@ -457,7 +475,7 @@ impl Panel {
             // Board 27's table, as `daneel_client::menu::host` has it: Connect now only where it is not connected; no Hide for this machine
             Sub::Host => {
                 let s = state_of(h, self.own.name.as_deref());
-                let n = &h.name;
+                let n = self.label(&h.name);
                 let later = |key, label: String| {
                     Some(Item {
                         key,
@@ -478,7 +496,7 @@ impl Panel {
                     v.push(it("C", Cow::Borrowed("Connect now"), Does::Connect));
                 }
                 v.push(it("D", Cow::Borrowed("Doctor"), Does::Doctor));
-                v.push(not_built("r", "Rename (alias)…"));
+                v.push(it("r", Cow::Borrowed("Rename (alias)…"), Does::Alias));
                 if s != HostState::Here {
                     v.push(not_built("H", "Hide from bar"));
                 }
@@ -494,7 +512,12 @@ impl Panel {
             return String::new();
         };
         match sub {
-            Sub::Export => format!(" export {} · {}:{} as ", h.name, p.window, p.window_name),
+            Sub::Export => format!(
+                " export {} · {}:{} as ",
+                self.label(&h.name),
+                p.window,
+                p.window_name
+            ),
             Sub::Host => {
                 let said = match state_of(h, self.own.name.as_deref()) {
                     HostState::Here => "here",
@@ -503,7 +526,7 @@ impl Panel {
                     HostState::Auth => "a person must fix it",
                     HostState::Off => "off",
                 };
-                format!(" {} — {said} ", h.name)
+                format!(" {} — {said} ", self.label(&h.name))
             }
         }
     }
@@ -561,6 +584,7 @@ impl Panel {
                 Then::Connect(host)
             }
             Does::Doctor => Then::Doctor,
+            Does::Alias => Then::Alias(host),
         }
     }
 
@@ -1253,5 +1277,26 @@ mod tests {
             // footer
             assert_eq!(t.contains('├'), h >= 25, "{h}:\n{t}");
         }
+    }
+
+    /// hosts.<n>.alias (D4e): what the panel shows for a host; the name stays what is done with. r in its host submenu asks tmux's prompt.
+    #[test]
+    fn a_host_shown_by_its_alias() {
+        let mut p = panel();
+        p.labels = vec![("host-a".to_owned(), "lap top".to_owned())];
+        // the ask of host-a, this machine, is first
+        let (h, pane) = p
+            .selected()
+            .map(|(h, r)| (h.name.clone(), r.pane_id))
+            .expect("selected");
+        assert_eq!((h.as_str(), pane), ("host-a", 1));
+        assert_eq!(p.sub_title(Sub::Host).trim(), "lap top — here");
+        let (_, row) = p.selected().expect("selected");
+        assert_eq!(
+            label(Do::Host, row, 15, p.label("host-a")),
+            "Host lap top ▸"
+        );
+        p.key(Key::Char('@'));
+        assert_eq!(p.key(Key::Char('r')), Then::Alias("host-a".to_owned()));
     }
 }

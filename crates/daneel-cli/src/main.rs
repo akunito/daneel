@@ -38,6 +38,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
   seen --all              mark every done pane of this tmux as seen
   connect HOST            the service tries that host now (its waits between tries start again)
+  alias HOST [TEXT]       what the bar, the panel and the menus show for a host (empty: its name); no TEXT: what they show
   menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
                           menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
@@ -664,6 +665,10 @@ fn run(a: &Args) -> Result<Output, Error> {
             failed.map_or(Ok(()), Err)?;
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // Board 27's "Rename (alias)…": what is shown for a host; TEXT empty, the name again. No TEXT: what is shown now, or, from tmux's
+        // prompt (DANEEL_PROMPTED), what was typed there.
+        #[cfg(feature = "client")]
+        ["alias", host, text @ ..] if text.len() <= 1 => alias(a, host, text.first().copied()),
         // Board 27's "Connect now": the service tries that host at once.
         #[cfg(feature = "client")]
         ["connect", name] => {
@@ -902,6 +907,97 @@ fn host_named(c: &Config, h: &str) -> Result<String, Error> {
     } else {
         Err(usage(format!("no host {h:?} in the configuration")))
     }
+}
+
+/// `daneel alias`: written where the catalogue says (shared), or in local.toml where Home Manager writes the shared file (board 41: a linked
+/// file is never written; then it is this machine's only, and said so); then the running service takes it at once, without a restart.
+#[cfg(feature = "client")]
+fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
+    use config::keys::Scope;
+    let c = load(a)?;
+    let name = host_named(&c, host)?;
+    let typed = match text {
+        Some(t) => t.to_owned(),
+        None if std::env::var_os("DANEEL_PROMPTED").is_some() => {
+            daneel_client::own::prompted(&c).ok_or_else(|| usage("nothing was typed"))?
+        }
+        None => {
+            let shown = c
+                .hosts
+                .iter()
+                .find(|h| h.name == name)
+                .map_or(name.as_str(), |h| h.label());
+            return Ok(Output::ok(
+                format!("{shown}\n"),
+                Value::object([
+                    ("host", Value::from(name.clone())),
+                    ("shown", Value::from(shown)),
+                ]),
+            ));
+        }
+    };
+    let text = typed.trim();
+    let back = text.is_empty() || text == name;
+    if !back && !config::valid_label(text) {
+        return Err(usage(
+            "an alias is 1 to 12 columns of printable characters, without #",
+        ));
+    }
+    let key = format!("hosts.{name}.alias");
+    let dir = dir()?;
+    let write = |scope| {
+        if back {
+            config::edit::unset_in(&dir, scope, &key, false)
+        } else {
+            config::edit::set_text_in(&dir, scope, &key, text, false)
+        }
+    };
+    let (change, here_only) = match write(Scope::Shared) {
+        Err(e) if e.code == Code::ManagedFile => (write(Scope::Local)?, true),
+        r => (r?, false),
+    };
+    if change.is_new() {
+        change.write()?;
+    }
+    // what the files say now, all layers: that is what the service shows
+    let now = load(a)?;
+    let shown = now
+        .hosts
+        .iter()
+        .find(|h| h.name == name)
+        .and_then(|h| h.alias.clone());
+    let told = runtime()
+        .map(|rt| daneel_client::alias_now(&c, &rt, &name, shown.as_deref().unwrap_or("")));
+    let mut said = match &shown {
+        Some(s) => format!("{name} · shown as {s}"),
+        None => format!("{name} · shown by its name"),
+    };
+    if here_only {
+        said.push_str(" · on this machine only (local.toml: the shared file is not written here)");
+    }
+    if !matches!(told, Some(Ok(()))) {
+        said.push_str(" · the bar shows it when the service runs");
+    }
+    if let Some(client) = daneel_client::own::whose(&c) {
+        daneel_client::own::tell(
+            &c,
+            &client,
+            daneel_client::toast::Kind::Host,
+            "alias",
+            &said,
+        );
+    }
+    Ok(Output::ok(
+        format!("{said}\n"),
+        Value::object([
+            ("host", Value::from(name.clone())),
+            ("alias", shown.map_or(Value::Null, Value::from)),
+            (
+                "file",
+                Value::from(change.file.to_string_lossy().into_owned()),
+            ),
+        ]),
+    ))
 }
 
 /// Every host and its panes, as the running service has them.

@@ -50,6 +50,17 @@ pub fn set_in(
     }
 }
 
+/// `key = "text"`: text whatever it looks like (an alias may be `[x]` or `true`).
+pub fn set_text_in(
+    dir: &Path,
+    scope: Scope,
+    key: &str,
+    text: &str,
+    dry: bool,
+) -> Result<Change, Error> {
+    change(dir, scope, key, Some(&Value::Str(text.to_owned())), dry)
+}
+
 pub fn unset(dir: &Path, key: &str, dry: bool) -> Result<Change, Error> {
     unset_in(dir, Scope::Local, key, dry)
 }

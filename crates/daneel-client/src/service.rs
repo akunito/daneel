@@ -117,6 +117,9 @@ struct State {
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
+    /// hosts.<n>.alias as the service shows it: from the configuration, and as `daneel alias` changed it since (no restart, which would
+    /// forget the snoozes).
+    alias: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,7 +207,15 @@ pub fn serve(
     let agents = Agents::new(config, Role::Ctl, Some(runtime));
     let (listener, _lock) = listen(runtime)?;
     let log: Log = Mutex::new(Logger::new(std::io::stderr(), config.log_level, "client"));
-    let states: Vec<Mutex<State>> = hosts.iter().map(|_| Mutex::default()).collect();
+    let states: Vec<Mutex<State>> = hosts
+        .iter()
+        .map(|h| {
+            Mutex::new(State {
+                alias: h.alias.clone(),
+                ..State::default()
+            })
+        })
+        .collect();
     lock(&log).event(
         Level::Info,
         "client.start",
@@ -525,10 +536,12 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
+                let alias = held.alias.take();
                 *held = State {
                     error: None,
                     last: Some((r, since_boot())),
                     snoozed,
+                    alias,
                     misses: 0,
                     down: None,
                     lost: false,
@@ -656,6 +669,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
             let last = s.last.as_ref().filter(|_| s.is_current(now, limit));
             HostStatus {
                 host: &h.name,
+                label: s.alias.as_deref().unwrap_or(&h.name),
                 counts: last.map(|(r, _)| counted(r, &s.snoozed, unix_now())),
                 rejected: last.map_or(0, |(r, _)| r.rejected),
                 // One poll missed is not shown yet (board 24); what a person must fix is, at once.
@@ -675,6 +689,14 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
         })
         .collect();
     let mut bar = status::bar(&rows, config.self_name.as_deref(), config.bar.counts_fixed);
+    // the view tabs' host tags (bar.nix hostLabel): `␞NAME␟ALIAS` records; a label has neither mark (config::valid_label), and a name is
+    // [a-z0-9-]: neither ends a record or means anything in the format's regex
+    bar.aliases.push('␞');
+    for (h, s) in hosts.iter().zip(&held) {
+        if let Some(a) = &s.alias {
+            let _ = write!(bar.aliases, "{}␟{a}␞", h.name);
+        }
+    }
     let at = unix_now();
     bar.snoozed.push(' ');
     for (h, s) in hosts.iter().zip(&held) {
@@ -770,6 +792,26 @@ fn answer(
                     b"ok\n"
                 }
                 None => b"ERR no_host\n",
+            };
+            return peer.write_all(said);
+        }
+        // `daneel alias`: NAME, a blank and the alias (nothing: the name again), checked here as the configuration checks it
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("alias", config).trim_end())) =>
+        {
+            let rest = g.trim_end_matches('\n').splitn(3, ' ').nth(2).unwrap_or("");
+            let (name, text) = rest.split_once(' ').unwrap_or((rest, ""));
+            let said: &[u8] = match hosts.iter().position(|h| h.name == name) {
+                None => b"ERR no_host\n",
+                Some(_) if !text.is_empty() && !daneel_core::config::valid_label(text) => {
+                    b"ERR label\n"
+                }
+                Some(i) => {
+                    lock(&states[i]).alias =
+                        (!text.is_empty() && text != name).then(|| text.to_owned());
+                    changed.notify();
+                    b"ok\n"
+                }
             };
             return peer.write_all(said);
         }
@@ -1095,6 +1137,30 @@ pub fn connect_now(config: &Config, runtime: &Path, host: &str) -> Result<(), Er
     }
 }
 
+/// hosts.<n>.alias in the running service, at once (`text` empty: the name again): what the bar shows, without a restart.
+pub fn alias_now(config: &Config, runtime: &Path, host: &str, text: &str) -> Result<(), Error> {
+    let line = format!("{} {host} {text}\n", request("alias", config).trim_end());
+    match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+        Ok(b) if b.starts_with(b"ok") => Ok(()),
+        Ok(b) if b.starts_with(b"ERR no_host") => Err(Error::new(
+            Code::Usage,
+            format!("the service has no host {host}"),
+        )),
+        Ok(b) if b.starts_with(b"ERR label") => Err(Error::new(
+            Code::Usage,
+            "the service does not take that alias",
+        )),
+        Ok(_) => Err(Error::new(
+            Code::NoService,
+            "the service does not take it: restart it (it is older, or its configuration changed)",
+        )),
+        Err(e) => Err(Error::new(
+            Code::NoService,
+            format!("no service answers: {e}"),
+        )),
+    }
+}
+
 /// Takes an ask off the queue for `minutes` (0: back on it), in the running service. `server` is PID-START.
 pub fn snooze(
     config: &Config,
@@ -1206,6 +1272,7 @@ mod tests {
             streamed: false,
             enabled: true,
             local,
+            alias: None,
         };
         let (here, there) = (host(true), host(false));
         assert!(local_windows(&[&here], &[Mutex::new(State::default())], &config).is_none());
@@ -1326,6 +1393,7 @@ mod tests {
             streamed: false,
             enabled: true,
             local: false,
+            alias: None,
         };
         let chip_of = |config: &Config, misses, down, code, back: Option<Instant>| {
             let states = [Mutex::new(State {
@@ -1386,6 +1454,7 @@ mod tests {
             streamed: false,
             enabled: true,
             local: false,
+            alias: None,
         };
         let hosts = [&host];
         let states = [Mutex::new(State {

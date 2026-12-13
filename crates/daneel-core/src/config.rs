@@ -144,7 +144,7 @@ impl Reconnect {
     };
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     pub name: String,
     /// What ssh connects to: an alias of the ssh configuration or `user@host`.
@@ -155,6 +155,32 @@ pub struct Host {
     pub enabled: bool,
     /// This machine: asked without ssh.
     pub local: bool,
+    /// What is shown for it (hosts.<n>.alias, board 27); `None`: the name.
+    pub alias: Option<String>,
+}
+
+/// Without the alias: a request carries the configuration's hash, and `daneel alias` changes it in a running service, whose requests must
+/// still be taken after it (and the panel's: it reloads on another hash).
+impl std::hash::Hash for Host {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let Host {
+            name,
+            ssh,
+            agent,
+            streamed,
+            enabled,
+            local,
+            alias: _,
+        } = self;
+        (name, ssh, agent, streamed, enabled, local).hash(state);
+    }
+}
+
+impl Host {
+    /// What the bar, the panel and the menus show for it.
+    pub fn label(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.name)
+    }
 }
 
 impl Config {
@@ -425,6 +451,13 @@ fn build(tree: &Value) -> Result<Config, Error> {
                 ));
             }
         };
+        let alias = h.str("alias")?;
+        if alias.is_some_and(|a| !valid_label(a)) {
+            return Err(invalid(
+                &format!("{path}.alias"),
+                "must be 1 to 12 columns of printable characters, without #",
+            ));
+        }
         hosts.push(Host {
             name: name.clone(),
             ssh: ssh.to_owned(),
@@ -432,6 +465,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             streamed,
             enabled: h.bool("enabled")?.unwrap_or(true),
             local: self_name.as_deref() == Some(name),
+            alias: alias.filter(|a| a != name).map(str::to_owned),
         });
     }
     if let Some(n) = &self_name
@@ -444,6 +478,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             streamed: false,
             enabled: true,
             local: true,
+            alias: None,
         });
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));
@@ -542,6 +577,23 @@ fn size(s: &str) -> Option<(u8, u8)> {
             .filter(|n| (30..=100).contains(n))
     };
     Some((one(w)?, one(h)?))
+}
+
+/// A label (hosts.<n>.alias): 1 to 12 columns, counted from above (anything from U+1100 on as two, which tmux may draw as one), so that it
+/// never takes more; printable, no space at either end; no `#` (tmux would read a format or a style in it) and not ␞ or ␟ (what separates
+/// the records of DANEEL_ALIASES and DANEEL_HIDDEN); none of the characters that join with the one before or take no column.
+pub fn valid_label(s: &str) -> bool {
+    let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{20d0}'..='\u{20ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
+    let mut cols = 0;
+    for c in s.chars() {
+        if c.is_control() || joins(c) || matches!(c, '#' | '␞' | '␟') {
+            return false;
+        }
+        cols += if c < '\u{1100}' { 1 } else { 2 };
+    }
+    (1..=12).contains(&cols)
+        && !s.starts_with(char::is_whitespace)
+        && !s.ends_with(char::is_whitespace)
 }
 
 /// `[a-z0-9][a-z0-9-]{0,31}`: host names become tmux session names, file names and arguments.

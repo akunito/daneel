@@ -56,6 +56,8 @@ pub enum Then {
     Connect(String),
     /// The host menu's Doctor: in a popup of its own, once the panel's has closed.
     Doctor,
+    /// The host menu's Rename (alias)…: tmux's prompt for that host, once the panel's popup has closed.
+    Alias(String),
 }
 
 /// This machine.
@@ -99,6 +101,8 @@ pub(crate) enum Line {
 pub struct Panel {
     pub(crate) keys: Keymap,
     pub(crate) own: Own,
+    /// hosts.<n>.alias of the configuration it opened with: what is shown for a host (board 27), `(name, alias)`.
+    pub labels: Vec<(String, String)>,
     /// Unix time of what is shown.
     pub(crate) now: i64,
     /// What the pane with this number on that server shows.
@@ -164,6 +168,7 @@ impl Panel {
         Panel {
             keys,
             own,
+            labels: Vec::new(),
             now: 0,
             preview: None,
             only: None,
@@ -245,6 +250,14 @@ impl Panel {
             }
         }
         self.arrange();
+    }
+
+    /// What is shown for that host: its alias, or its name.
+    pub(crate) fn label<'a>(&'a self, name: &'a str) -> &'a str {
+        self.labels
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(name, |(_, a)| a.as_str())
     }
 
     pub fn paste(&mut self, text: &str) {

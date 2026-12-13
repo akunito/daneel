@@ -13,6 +13,8 @@ pub const UNKNOWN: &str = "daneel ?\n";
 
 pub(crate) struct HostStatus<'a> {
     pub host: &'a str,
+    /// What its chip shows: hosts.<n>.alias, or the name.
+    pub label: &'a str,
     /// `None` while nothing is known that still holds.
     pub counts: Option<Counts>,
     /// Panes whose data did not make sense.
@@ -103,6 +105,8 @@ pub(crate) struct Bar {
     pub total: [usize; 4],
     /// A chip says `◐ m:ss` (`ticks`): the service wakes at its next step.
     pub ticking: bool,
+    /// hosts.<n>.alias for the view tabs (DANEEL_ALIASES), filled in by the service.
+    pub aliases: String,
 }
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
@@ -154,6 +158,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         snoozed: String::new(),
         total: [total.blocked, total.error, total.done, total.working],
         ticking: hosts.iter().any(ticks),
+        aliases: String::new(),
     }
 }
 
@@ -284,7 +289,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
         theme::HOST_CHIP
     };
     let of = |color| ink(color, paper);
-    let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.host);
+    let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.label);
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.code.exit() == Exit::Human => {
@@ -358,6 +363,7 @@ mod tests {
     fn each_chip_is_a_click_of_its_own() {
         let ok = |host| HostStatus {
             host,
+            label: host,
             counts: Some(Counts::default()),
             rejected: 0,
             error: None,
@@ -393,6 +399,7 @@ mod tests {
         );
         let h = |error, age: Option<u64>| HostStatus {
             host: "host-b",
+            label: "host-b",
             counts: None,
             rejected: 0,
             error: Some(error),
@@ -434,6 +441,7 @@ mod tests {
         };
         let host = |age, stale| HostStatus {
             host: "host-b",
+            label: "host-b",
             counts: Some(c),
             rejected: 0,
             error: Some(&gone),
@@ -471,6 +479,7 @@ mod tests {
         };
         let ok = |c| HostStatus {
             host: "host-a",
+            label: "host-a",
             counts: Some(c),
             rejected: 0,
             error: None,
@@ -485,6 +494,7 @@ mod tests {
         let human = Error::new(Code::HostAuth, "x");
         let bad = |error, age: Option<u64>| HostStatus {
             host: "host-b",
+            label: "host-b",
             counts: Some(counts(7, 7, 7, 7)),
             rejected: 0,
             error: Some(error),
@@ -525,6 +535,7 @@ mod tests {
             (
                 vec![HostStatus {
                     host: "host-c",
+                    label: "host-c",
                     counts: None,
                     rejected: 0,
                     error: None,
@@ -677,6 +688,7 @@ mod tests {
         let key = Error::new(Code::HostKeyChanged, "x");
         let host = |host, error, age| HostStatus {
             host,
+            label: host,
             counts: Some(Counts {
                 idle: 5,
                 working: 2,

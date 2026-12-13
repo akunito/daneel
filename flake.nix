@@ -541,6 +541,16 @@
                 tm set-environment -gh DANEEL_CTX_SHOW 0
                 if ctxAt 95 | grep -qF ' ctx '; then echo "$t: bar.ctx.show 0 still shows it" >&2; exit 1; fi
                 tm set-environment -gu DANEEL_CTX_SHOW; tm set-environment -gu DANEEL_CTX_WARN
+                # hosts.<n>.alias (D4e): a view tab's host tag is its machine's alias (DANEEL_ALIASES), else its name; another machine's
+                # alias is not this one's
+                tm set -w -t main @daneel_host host-a
+                tag() { tm display -p -t main '#{E:window-status-current-format}'; }
+                tag | grep -qF 'host-a' || { echo "$t: a view tab without an alias does not say its host" >&2; exit 1; }
+                tm set-environment -gh DANEEL_ALIASES '␞host-b␟other␞'
+                tag | grep -qF 'host-a' || { echo "$t: another machine's alias took this tab's" >&2; exit 1; }
+                tm set-environment -gh DANEEL_ALIASES '␞host-b␟other␞host-a␟lap top␞'
+                { tag | grep -qF 'lap top' && ! tag | grep -qF 'host-a'; } || { echo "$t: the alias is not the tab's host tag: $(tag)" >&2; exit 1; }
+                tm set-environment -gu DANEEL_ALIASES; tm set -wu -t main @daneel_host
                 # bar.key_strip: the strip shows under prefix only while it is not 0 (what the service pushed, else true)
                 grep -qF '#{&&:#{client_prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' ${on} || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }
                 # mouse.drag.dwell_ms and motion.drop_flash_ms: run-shell -d takes no format, so an outer run-shell -C expands the delay

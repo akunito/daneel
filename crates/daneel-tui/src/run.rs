@@ -54,6 +54,11 @@ pub fn run(
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
+    panel.labels = config
+        .hosts
+        .iter()
+        .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
+        .collect();
     panel.snooze_minutes = config.snooze_minutes;
     panel.preview_lines = usize::from(config.open.preview_lines);
     if let Some(s) = state {
@@ -247,6 +252,17 @@ pub fn run(
                         Ok(()) => return Ok(()),
                         Err(why) => panel.say(why),
                     },
+                    // a name of this configuration only: it goes into a tmux command
+                    Then::Alias(host) => {
+                        let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
+                            panel.say("that machine is not in this configuration");
+                            continue;
+                        };
+                        match own::alias_later(&mine, &h.name, h.label()) {
+                            Ok(()) => return Ok(()),
+                            Err(why) => panel.say(why),
+                        }
+                    }
                     // the host as this configuration names it, as for a view (join): nothing the service says goes into a tmux format
                     Then::CloseView { host, server, pane } => {
                         let server = format!("{}-{}", server.pid, server.start_time);

@@ -177,6 +177,13 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
         &[
             "set-environment",
             "-gh",
+            "DANEEL_ALIASES",
+            &bar.aliases,
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
             "DANEEL_SNOOZED",
             &bar.snoozed,
             ";",

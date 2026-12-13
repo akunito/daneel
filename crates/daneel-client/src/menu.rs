@@ -89,7 +89,18 @@ pub fn open(
             .iter()
             .position(|h| h.name == n)
             .ok_or_else(|| "the service does not know that host".to_owned())?;
-        Ok::<_, String>(host(&hosts[at], state_of(&hosts[at], own), at + 1, &r))
+        let label = config
+            .hosts
+            .iter()
+            .find(|h| h.name == n)
+            .map_or(n, |h| h.label());
+        Ok::<_, String>(host(
+            &hosts[at],
+            state_of(&hosts[at], own),
+            at + 1,
+            label,
+            &r,
+        ))
     };
     let m = match what {
         What::Counts => counts(hosts, own, &r),
@@ -184,6 +195,40 @@ pub(crate) fn shell_safe(path: &str) -> bool {
 
 fn hash(s: &str) -> String {
     s.replace('#', "##")
+}
+
+/// Text between "…" in a tmux command: \\, " and $ are what such a string reads in it.
+fn tmux_quoted(s: &str) -> String {
+    format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('$', "\\$")
+    )
+}
+
+/// Board 27's "Rename (alias)…": tmux's prompt with what is shown now in it. What is typed goes into DANEEL_ALIAS_IN as it is (%%% quotes it
+/// for "…": measured on 3.7b and 3.8a, `a"b $(id) c;d \e ~f 'g' #{h}` arrived whole), and `daneel alias HOST` takes it from there with
+/// DANEEL_PROMPTED: no shell reads it. `who`: DANEEL_CLIENT's value, between '…' (a format, or a client's name); `host`: @N or a name.
+pub(crate) fn alias_prompt(
+    program: &str,
+    who: &str,
+    label: &str,
+    name: &str,
+    host: &str,
+) -> String {
+    // the template as one "…" string, not a { } block: tmux keeps a block as its commands printed again, which lost the quotes around
+    // %%% (measured on 3.7b: `a"b $(id) c` came to set-environment as three words, and daneel never saw it)
+    let template = format!(
+        "set-environment -gh DANEEL_ALIAS_IN \"%%%\" ; run-shell -b \"DANEEL_CLIENT={who} DANEEL_PROMPTED=1 '{}' alias {host}\"",
+        hash(program)
+    );
+    format!(
+        "command-prompt -I {} -p {} {}",
+        tmux_quoted(&hash(label)),
+        tmux_quoted(&format!("alias of {name} (empty: the name):")),
+        tmux_quoted(&template)
+    )
 }
 
 impl Reach<'_> {
@@ -321,8 +366,9 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
 
 /// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden). `at`: its place on the bar, 1 first:
 /// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
-pub fn host(h: &HostPanes, s: HostState, at: usize, r: &Reach) -> Menu {
-    let n = hash(&h.name);
+/// `label`: what is shown for it (hosts.<n>.alias, or its name).
+pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> Menu {
+    let n = hash(label);
     let said = match s {
         HostState::Here => "here",
         HostState::Online => "online",
@@ -345,7 +391,17 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, r: &Reach) -> Menu {
         entries.push(item("Connect now", "C", r.run(&format!("connect @{at}"))));
     }
     entries.push(item("Doctor", "D", doctor_popup(r.program)));
-    entries.push(grey("Rename (alias)… (D4e)", "r"));
+    entries.push(item(
+        "Rename (alias)…",
+        "r",
+        alias_prompt(
+            r.program,
+            "'#{client_name}'",
+            label,
+            &h.name,
+            &format!("@{at}"),
+        ),
+    ));
     if s != HostState::Here {
         entries.push(grey("Hide from bar (D4e)", "H"));
     }
@@ -534,7 +590,7 @@ mod tests {
             if connect {
                 expect.push(("C", false));
             }
-            expect.extend([("D", false), ("r", true)]);
+            expect.extend([("D", false), ("r", false)]);
             if s != HostState::Here {
                 expect.push(("H", true));
             }
@@ -544,7 +600,7 @@ mod tests {
     }
 
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {
-        super::host(h, s, 2, &R)
+        super::host(h, s, 2, h.name.as_str(), &R)
     }
 
     #[test]
