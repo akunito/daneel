@@ -1,4 +1,4 @@
- daneel  keys · keys check: 0 conflicts                                                                                                          esc  |
+ daneel  keys · preset default · keys check: 0 conflicts                                                                                         esc  |
  /  find a key or what it does                                                                                                                        |
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
  every list and menu                              a session                                        copy mode · on a selection                         |
@@ -6,7 +6,7 @@
  Home End  first · last                           ␣         peek, no tab                           gt gi     translate · improve                      |
  ←→        other host                             m         move to ▸                              gs        send to a session…                       |
  ⏎         do it · open here                      f         fork here                              go        preview the path                         |
- q esc     close, back · C-c                      c         continue here                          gg        top · tmux's g                           |
+ esc       close, back · q, C-c                   c         continue here                          gg        top · tmux's g                           |
  /         filter                                 T         take it over here                                                                         |
  .         menu of this row                       r         rename                                 a viewer                                           |
  :         command palette                        x         mark seen                              o O       open outside · via tunnel                |
@@ -39,7 +39,7 @@
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it                                                                                       |
  esc back   / find   ⏎ on a found row: do it   one meaning per key on every surface                                                                   |
 
-abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+abbbbbbaacccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
 hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddiiiiiiiiiddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddd|
@@ -47,7 +47,7 @@ deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjj
 deeeeeeeedddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjdddddddddddddddddddddddddddjjjjjdddddjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
 deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
-deeeeeddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
+deeeddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddd|

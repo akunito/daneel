@@ -1,4 +1,4 @@
- daneel  keys · keys check: 0 conflicts                    esc  |
+ daneel  keys · preset default · keys check: 0 conflicts   esc  |
  /  find a key or what it does                                  |
 ────────────────────────────────────────────────────────────────|
  every list and menu                                            |
@@ -6,7 +6,7 @@
  Home End  first · last                                         |
  ←→        other host                                           |
  ⏎         do it · open here                                    |
- q esc     close, back · C-c                                    |
+ esc       close, back · q, C-c                                 |
  /         filter                                               |
  .         menu of this row                                     |
  :         command palette                                      |
@@ -23,7 +23,7 @@
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
  esc back   / find   ⏎ on a found row: do it   one meaning per …|
 
-abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaa|
+abbbbbbaacccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaa|
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffd|
 hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 diiiiiiiiiiiiiiiiiiidddddddddddddddddddddddddddddddddddddddddddd|
@@ -31,7 +31,7 @@ deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deeeeeeeeddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-deeeeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddd|

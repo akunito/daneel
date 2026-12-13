@@ -3,17 +3,17 @@
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
 ◆ ! host-a web:0 review th…  asks permission · may it run…  now |
-  ╭─ export host-a · review the change as ──────────╮t now      |
-  │ 1   Plain text · the pane                       │           |
-  │ 2   Markdown transcript           not built yet │b · …  now |
-  │ 3   Rebuilt screen · its colours                │           |
+       host-a · /srv/example/web · agent · last output now      |
+  ╭─ export host-a · review the change as ──────────╮           |
+  │ 1   Plain text · the pane                       │b · …  now |
+  │ 2   Markdown transcript           not built yet │           |
+  │ 3   Rebuilt screen · its colours                │       now |
   ├─────────────────────────────────────────────────┤       now |
-  │ v   View it in a tab              not built yet │       now |
-  │ y   Copy as Markdown              not built yet │           |
- h├─────────────────────────────────────────────────┤1 ✓1 ⧗1 ·3 |
-  │     saved to ~/exports                          │       now |
-  ╰─────────────────────────────────────────────────╯           |
-────────────────────────────────────────────────────────────────|
+  │ v   View it in a tab              not built yet │           |
+ h│ y   Copy as Markdown              not built yet │1 ✓1 ⧗1 ·3 |
+  ├─────────────────────────────────────────────────┤       now |
+  │     saved to ~/exports                          │           |
+──╰─────────────────────────────────────────────────╯───────────|
  preview · host-a web:0 review the change · last 6 lines        |
                                                                 |
                                                                 |
@@ -28,17 +28,17 @@ dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 dnnnnnnnnooooooooooooooooooooooooooooooooooooddddddddddddddddddd|
 pqiqrrrrrrqrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
-ddttuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuutttttttttttooooodddddd|
-ddthhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhtddddddddddd|
-ddtfgfffgggggggggggggggggggfffffffffffvvvvvvvvvvvvvftdddddddoood|
-ddtfuffffffffffffffffffffffffffffffffffffffffffffffftddddddddddd|
+dddddddooooooooooooooooooooooooooooooooooooooooooooooooooodddddd|
+ddttuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuutttttttttttddddddddddd|
+ddthhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhtdddddddoood|
+ddtfgfffgggggggggggggggggggfffffffffffvvvvvvvvvvvvvftddddddddddd|
+ddtfuffffffffffffffffffffffffffffffffffffffffffffffftdddddddoood|
 ddtttttttttttttttttttttttttttttttttttttttttttttttttttdddddddoood|
-ddtfgfffggggggggggggggggffffffffffffffvvvvvvvvvvvvvftdddddddoood|
 ddtfgfffggggggggggggggggffffffffffffffvvvvvvvvvvvvvftddddddddddd|
-dwtttttttttttttttttttttttttttttttttttttttttttttttttttjdkkdlldood|
-ddtfffffggggggggggggggggggfffffffffffffffffffffffffftdddddddoood|
-ddtttttttttttttttttttttttttttttttttttttttttttttttttttddddddddddd|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+dwtfgfffggggggggggggggggffffffffffffffvvvvvvvvvvvvvftjdkkdlldood|
+ddtttttttttttttttttttttttttttttttttttttttttttttttttttdddddddoood|
+ddtfffffggggggggggggggggggfffffffffffffffffffffffffftddddddddddd|
+mmtttttttttttttttttttttttttttttttttttttttttttttttttttmmmmmmmmmmm|
 xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyxxxxxxxx|
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
