@@ -188,9 +188,9 @@ let
       + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:#{client_prefix},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}"
     else if n == 4 then machines
     else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${lib.optionalString (n == 3) (arrow "l")}${tabs (onLine n)}${lib.optionalString (n == 3) (arrow "r")},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
-  awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for 8 s ";
+  awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
   awayPaper = "#211b30";
-  # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for 8 s (board Main). A newer line is never
+  # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for away.show_s (8 s, board Main). A newer line is never
   # cleared by an older timer (@away_gen). What goes into @away is made here of numbers and a time only: the bar draws it as it is.
   away = pkgs.writeShellScript "daneel-away" ''
     # the session's number: its id, $N, would be a shell variable in run-shell's command
@@ -214,7 +214,10 @@ let
         g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
         $T set -q -t "$s" @away_gen "$g" \; set -q -t "$s" @away "$l"
         ${rows}
-        ${pkgs.coreutils}/bin/sleep 8
+        # away.show_s, as the line says it; only digits, whatever the variable holds
+        secs=$($T display -p -t "$s" '${pushed "AWAY_S" "away.show_s"}')
+        case $secs in ""|*[!0-9]*) secs=${word defaults."away.show_s"} ;; esac
+        ${pkgs.coreutils}/bin/sleep "$secs"
         if [ "$($T show -qv -t "$s" @away_gen)" = "$g" ]; then $T set -qu -t "$s" @away; ${rows}; fi ;;
     esac
   '';

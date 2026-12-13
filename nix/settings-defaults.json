@@ -17,5 +17,6 @@
   "privacy.palette_history": true,
   "export.format": "txt",
   "bar.ctx.show": true,
-  "bar.ctx.warn_pct": 85
+  "bar.ctx.warn_pct": 85,
+  "away.show_s": 8
 }

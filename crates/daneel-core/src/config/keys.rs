@@ -500,6 +500,15 @@ pub const ALL: &[Key] = &[
         Reload,
         "from this many percent the context is shown in yellow",
     ),
+    key(
+        "away.show_s",
+        Int(2, 60),
+        Some("8"),
+        "",
+        Shared,
+        Reload,
+        "how long the line of what happened while you were away stays",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -641,7 +650,8 @@ mod tests {
                 "reconnect",
                 "privacy",
                 "export",
-                "bar"
+                "bar",
+                "away"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

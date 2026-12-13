@@ -473,7 +473,12 @@ fn the_line_is_only_as_good_as_its_service() {
     let s = l.service();
     l.both_show("!1");
     // What the tmux side reads of the settings comes with the line (snooze.minutes, bar.ctx.*; here their defaults).
-    for (k, v) in [("SNOOZE_M", "15"), ("CTX_SHOW", "1"), ("CTX_WARN", "85")] {
+    for (k, v) in [
+        ("SNOOZE_M", "15"),
+        ("CTX_SHOW", "1"),
+        ("CTX_WARN", "85"),
+        ("AWAY_S", "8"),
+    ] {
         let m = l.h.tmux(
             "host-c",
             &["show-environment", "-gh", &format!("DANEEL_{k}")],

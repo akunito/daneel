@@ -76,6 +76,8 @@ pub struct BarSettings {
     pub ctx_show: bool,
     /// `bar.ctx.warn_pct`: from this many percent in yellow.
     pub ctx_warn: u8,
+    /// `away.show_s`: how long the line of what happened while away stays.
+    pub away_show: u8,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -280,9 +282,12 @@ fn build(tree: &Value) -> Result<Config, Error> {
     bt.only(&keys::under("bar"))?;
     let bc = bt.table("ctx")?;
     bc.only(&keys::under("bar.ctx"))?;
+    let aw = t.table("away")?;
+    aw.only(&keys::under("away"))?;
     let bar = BarSettings {
         ctx_show: bc.bool("show")?.unwrap_or(true),
         ctx_warn: bc.int("warn_pct", 50, 99)?.unwrap_or(85) as u8,
+        away_show: aw.int("show_s", 2, 60)?.unwrap_or(8) as u8,
     };
     let open = OnOpen {
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,

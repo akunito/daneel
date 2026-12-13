@@ -77,6 +77,7 @@ The same in JSON:
 | `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
+| `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.

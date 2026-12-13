@@ -509,6 +509,11 @@
                 tm set-environment -gh DANEEL_CTX_SHOW 0
                 if ctxAt 95 | grep -qF ' ctx '; then echo "$t: bar.ctx.show 0 still shows it" >&2; exit 1; fi
                 tm set-environment -gu DANEEL_CTX_SHOW; tm set-environment -gu DANEEL_CTX_WARN
+                # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
+                grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
+                awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)
+                grep -qF "display -p -t \"\$s\" '#{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8}'" "$awayScript" || { echo "$t: the away script does not wait away.show_s" >&2; exit 1; }
+                ! grep -q 'sleep 8' "$awayScript" || { echo "$t: the away script still waits 8 s" >&2; exit 1; }
                 # The key strip is as wide as the layout counts it (it shows only where that fits): tmux's #{w:} skips styles (measured)
                 tm source-file ${strip}
                 [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }

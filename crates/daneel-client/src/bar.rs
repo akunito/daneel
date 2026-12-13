@@ -41,6 +41,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         if config.bar.ctx_show { "1" } else { "0" },
         config.bar.ctx_warn.to_string(),
     );
+    let away = config.bar.away_show.to_string();
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
@@ -58,6 +59,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         &["set-environment", "-gh", "DANEEL_SNOOZE_M", &snooze, ";"],
         &["set-environment", "-gh", "DANEEL_CTX_SHOW", ctx_show, ";"],
         &["set-environment", "-gh", "DANEEL_CTX_WARN", &ctx_warn, ";"],
+        &["set-environment", "-gh", "DANEEL_AWAY_S", &away, ";"],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();
