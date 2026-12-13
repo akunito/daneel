@@ -660,6 +660,40 @@
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
                 done
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
+                # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
+                # attached; the fastest of three batches of 100 (CPU time, not the clock: little moved by a busy machine). Measured on a
+                # laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after; board 22's 1.4 and the 5 asked for are not reachable
+                # with formats (plan d3-motion, "Frame cost (b)"). Above 9 ms fails. /proc's ticks are of 10 ms (USER_HZ is 100 on Linux).
+                perf() {
+                  i=$TMPDIR/pi o=$TMPDIR/po; tp() { "$t" -S "$i" "$@"; }
+                  tp -f /dev/null new-session -d -s main -x 160 -y 12 /bin/sh
+                  tp set -g default-shell /bin/sh; tp source-file ${on}; tp set -g status-interval 0
+                  if [ "$1" = slow ]; then
+                    for f in window-status-format window-status-current-format; do v=$(tp show -gv $f); tp setw -ga $f "$v"; tp setw -ga $f "$v"; done
+                  fi
+                  for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
+                  "$t" -S "$o" -f $TMPDIR/o.conf new-session -d -s lab -x 160 -y 14 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
+                  for _ in $(seq 100); do [ -n "$(tp list-clients -F x)" ] && break; sleep 0.05; done
+                  c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; return 1; }
+                  tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1
+                  pid=$(tp display -p '#{pid}') best=999999
+                  for _ in 1 2 3; do
+                    a=$(awk '{print $14+$15}' /proc/$pid/stat)
+                    # 20 ms apart, as on the laptop. In this sandbox 3.8a measures ≈ 2.8 ms with the layout of 3.7b's 6.3; on the laptop both ≈ 7:
+                    # not explained (it is so with and without the pause), hence the negative below is relative.
+                    for _ in $(seq 100); do tp refresh-client -S -t "$c"; sleep 0.02; done
+                    sleep 0.3; z=$(awk '{print $14+$15}' /proc/$pid/stat)
+                    [ $(( (z - a) * 100 )) -lt $best ] && best=$(( (z - a) * 100 ))
+                  done
+                  "$t" -S "$o" kill-server; tp kill-server; rm -f "$i" "$o"
+                  echo "$best"
+                }
+                us=$(perf "") || exit 1
+                [ "$us" -le 9000 ] || { echo "$t: a redraw of the bar costs $us µs, over 9000" >&2; exit 1; }
+                # and it measures the work: each tab's format three times over costs more than 1.8 times as much, on both releases
+                slow=$(perf slow) || exit 1
+                [ $(( slow * 10 )) -gt $(( us * 18 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab three times ($us once)" >&2; exit 1; }
+                echo "$t: a redraw $us µs (the slowed one $slow)"
                 echo "$t: ok"
               done
             '';

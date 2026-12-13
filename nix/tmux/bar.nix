@@ -38,8 +38,10 @@ let
   # An agent: its program is in the foreground, or it has said its state (@claude, which its hooks clear when its session ends). The program
   # alone lost the mark: Claude is started by a wrapper, `zsh -c "…claude…; exec zsh"`, which leads the pane's foreground process group, so
   # pane_current_command is zsh (10 of 10 samples on a laptop; the Bash tool's own zsh has no tty, TPGID -1: not the cause, as first written).
-  agent = "#{||:#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}},#{@claude}}";
-  quiet = "#{m/r:^(zsh|bash|fish|sh|claude|opencode|bwrap)$,#{pane_current_command}}";
+  # Globs, not m/r: in a #{W:} loop an alternation regex costs ≈ 13 µs an evaluation (compiled each time) and the glob ≈ 3 (measured on 3.7b
+  # and 3.8a, D3 frame cost). A command name with * ? [ in it could match wrongly: the mark only.
+  agent = "#{||:#{m:*:#{pane_current_command}:*,:claude:opencode:bwrap:},#{@claude}}";
+  quiet = "#{m:*:#{pane_current_command}:*,:zsh:bash:fish:sh:claude:opencode:bwrap:}";
   # the round ends of a pill (Nerd Font, U+E0B6 and U+E0B4), so written because an editor may lose them
   left = builtins.fromJSON ''"\ue0b6"'';
   right = builtins.fromJSON ''"\ue0b4"'';
@@ -49,36 +51,45 @@ let
   # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
   # that machine's to choose: the state is only compared, and q/h keeps the name from being a style.
   shows = "#{m:*|*,#{pane_title}}";
-  state = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},#{@claude},#{?${quiet},,busy}}}";
+  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},#{@claude},#{?${quiet},,busy}}}";
+  # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
+  # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
+  state = "#{E:@daneel_state}";
   is = s: "#{==:${state},${s}}";
   # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
   named = n: "#{window_index} #{=/${toString n}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
+  # the same, 11 or 15 wide by @dense, in one: two copies cost a third of a tab (=/N/ takes a format, measured on 3.7b and 3.8a)
+  nameAuto = "#{window_index} #{=/#{?#{==:#{@dense},1},11,15}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
   # the machine, before that
   machine = styled: let s = x: if styled == null then "" else x; in
     "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:@daneel_host}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
 
-  # The mark from two evaluations of the state, not five: a chain of s/// (3.7b takes several, and #[…] in what they put), and only on a
-  # state of the list, as a state is whatever another machine's title says (a test sends #[bg=red]). Each evaluation of `state` costs:
-  # line 0 with 30 tabs took 22 ms a redraw at seven a tab, 12 ms at four (measured on a laptop), and tmux cuts a format at 100 ms.
-  byState = pairs: "#{?#{m/r:^(${lib.concatMapStringsSep "|" (p: p.s) pairs})$,${state}},#{${lib.concatMapStringsSep ";" (p: "s/^${p.s}$/${p.r}/") pairs}:${state}},}";
+  # The mark from one evaluation of the state, by a chain of anchored s/// (≈ 4 µs a rule; m/r and (.*) captures cost far more), and the
+  # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another
+  # machine's title says (a test sends #[bg=red]): the first rule turns anything that begins with a blank or # into x, the last takes away
+  # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. An empty state matches nothing.
+  markChain = mark: "#{s/^[ #].*$/x/;s/^ask$/ ${askMark}/;s/^error$/ #[fg=${mark error}]✗/;s/^done$/ #[fg=${mark done}]✓/;s/^busy$/ #[fg=${mark working}]⧗/;s/^off$/ ◐/;s/^[^ ].*$//:${state}}";
+  # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it
+  prefixChain = mark: doneBold: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${state}}";
   # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
   # machine's as its tab's @daneel_target (measured on 3.7b and 3.8a: formats in m:'s pattern and in an s/// replacement are expanded).
   # `snz` for menus; on the bar only while Daneel's line is in date, as the counts are.
   snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
   snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
+  # with nothing snoozed (most of the time) none of that is looked at: a chain's replacements are all expanded, whichever matches
+  askMark = "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!},#[fg=${ground}]#[bg=${asks}]#[bold]!}";
   # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
-  tab = { paper, ink, mark, bold ? "", caps ? paper, name ? null, after ? "", marks ? true }:
-    "#[fg=${caps}]#[bg=${status}]${left}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=#{?${is "off"},${mark dim},${ink}}]${bold}${if name != null then name else "#{?#{==:#{@dense},1},${named 11},${named 15}}"}"
-    + lib.optionalString marks (byState [
-      { s = "ask"; r = " #{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!}"; } { s = "error"; r = " #[fg=${mark error}]✗"; }
-      { s = "done"; r = " #[fg=${mark done}]✓"; } { s = "busy"; r = " #[fg=${mark working}]⧗"; } { s = "off"; r = " ◐"; }
-    ])
+  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true }:
+    "#[fg=${caps}]#[bg=${status}]${left}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else nameAuto}"
+    + lib.optionalString marks (markChain mark)
     + "${after}#[nobold]#[fg=${caps}]#[bg=${status}]${right}";
   # the tab being renamed has purple ends (board Rename)
   renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
-  resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; bold = "#{?${is "done"},#[bold],}"; };
+  resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
-  current = let paper = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
+  # in an option, as the state: it is written five times in the current tab
+  paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}";
+  current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
@@ -181,7 +192,7 @@ let
         declare -A cur=(); while read -r n v; do v=''${v#\"}; cur[$n]=''${v%\"}; done < <($T show -t "$s" 2>/dev/null)
         extra=0; (( nrows < 4 )) && [ -n "''${cur[@away]:-}" ] && extra=1
         cmd=()
-        for o in "@dense $dense" "@hint $hint" "@room $room" "@scroll_l $sl" "@scroll_r $sr" "status $((nrows + 1 + extra))"; do
+        for o in "@dense $dense" "@hint $hint" "@room $room" "@scroll_l $sl" "@scroll_r $sr" "@daneel_nrows $nrows" "status $((nrows + 1 + extra))"; do
           [ "''${cur[''${o% *}]:-}" = "''${o#* }" ] || cmd+=(set -q -t "$s" "''${o% *}" "''${o#* }" \;)
         done
         (( ''${#cmd[@]} == 0 )) || $T "''${cmd[@]}"
@@ -196,6 +207,9 @@ let
     let one = f: "#{?${here},#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] ,}";
     in "#{?${drag.on},${drag.tabs here},#{W:${one "window-status-format"},${one "window-status-current-format"}}}";
   onLine = n: "#{==:#{@row},${toString n}}";
+  # whether line n has tabs: from the layout's count of them (@daneel_nrows), not a loop over every window (≈ 100 µs a line); the loop
+  # where a layout of an older Daneel is there
+  hasLine = n: "#{?#{@daneel_nrows},#{e|<|:${toString n},#{@daneel_nrows}},#{W:#{?${onLine n},1,},#{?${onLine n},1,}}}";
   machines = "#{?${drag.on},${drag.line},#[align=left] ${daneel.bar.hosts}}";
   line = n:
     if n == 0 then
@@ -203,7 +217,7 @@ let
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
       + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines
-    else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
+    else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
   awayPaper = "#211b30";
   # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for away.show_s (8 s, board Main). A newer line is never
@@ -243,9 +257,12 @@ let
   # the arrows of the line that scrolls: the last of the layout that is there (@daneel_rows_at, which the layout checked; before its first run the
   # default), not of what was pushed and not laid out yet. At 4, line 3 alone, as it was.
   scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:#{?#{@daneel_rows_at},#{@daneel_rows_at},${word defaults."bar.rows_max"}},1}},${arrow side},}";
-  arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
-    "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
-    + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✗,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
+  # What the hidden tabs of a side are doing, in one loop and one chain (it was four loops, each with the state of every window: 2.2 ms of
+  # a frame at 30 tabs, measured): each hidden tab adds _STATE_ (not :, which ends the list of modifiers: measured, the chain came out as text), and the chain gives the most urgent mark or a blank. Its last rule takes
+  # whatever is left, so a title that says anything gives one of the five, never its own text. The bodies are options, read with #{E:}.
+  arrow = side: "#{E:@daneel_arrow_${side}}";
+  arrowText = side: "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
+    + "#{s/^.*_ask_.*z$/#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}]/;s/^.*_error_.*z$/#[fg=${error}]✗/;s/^.*_done_.*z$/#[fg=${done}]#[bold]✓#[nobold]/;s/^.*_busy_.*z$/#[fg=${working}]⧗/;s/^.*z$/ /:#{W:#{?#{==:#{@row},h${side}},_${state}_,}}z}"
     + "#[fg=${bright}]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
   arrowPaper = "#20262f";
   scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
@@ -314,6 +331,11 @@ in
     ''set -g message-style "bg=${panel},fg=${text}"''
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
     "set -g @daneel_rows '${rows}'"
+    # read with #{E:} by the tabs and the arrows (D3 frame cost)
+    ''set -g @daneel_state "${stateText}"''
+    ''set -g @daneel_paper "${paperText}"''
+    ''set -g @daneel_arrow_l "${arrowText "l"}"''
+    ''set -g @daneel_arrow_r "${arrowText "r"}"''
     ''setw -g window-status-format "${tab resting}"''
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
@@ -335,7 +357,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_state" "set -gu @daneel_paper" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
