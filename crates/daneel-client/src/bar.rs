@@ -130,6 +130,13 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             ";",
         ],
         &["set-environment", "-gh", "DANEEL_ROWS_MAX", &rows, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_MOTION",
+            config.bar.motion.word(),
+            ";",
+        ],
         // bar.rows_max: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one there is for another value.
         // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
         &[

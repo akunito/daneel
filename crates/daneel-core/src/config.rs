@@ -69,6 +69,25 @@ impl std::hash::Hash for OnOpen {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
+/// `ui.motion` (board 22): every effect, the movement only, or no timed decoration. An effect never says anything alone, so each mode ends
+/// in the same static frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Motion {
+    Full,
+    Reduced,
+    Off,
+}
+
+impl Motion {
+    pub fn word(self) -> &'static str {
+        match self {
+            Motion::Full => "full",
+            Motion::Reduced => "reduced",
+            Motion::Off => "off",
+        }
+    }
+}
+
 /// What the bar shows, pushed by the service beside its lines: the tmux side reads them as DANEEL_<NAME> (nix/tmux/bar.nix `pushed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BarSettings {
@@ -103,6 +122,8 @@ pub struct BarSettings {
     pub rows_max: u8,
     /// `bar.counts_fixed`: the counts take their 15 columns always; false, as wide as their text.
     pub counts_fixed: bool,
+    /// `ui.motion`.
+    pub motion: Motion,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -314,6 +335,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
     md.only(&keys::under("mouse.drag"))?;
     let mt = t.table("motion")?;
     mt.only(&keys::under("motion"))?;
+    let ui = t.table("ui")?;
+    ui.only(&keys::under("ui"))?;
     let aw = t.table("away")?;
     aw.only(&keys::under("away"))?;
     let bar = BarSettings {
@@ -333,6 +356,12 @@ fn build(tree: &Value) -> Result<Config, Error> {
         away_on: aw.bool("enabled")?.unwrap_or(true),
         rows_max: bt.int("rows_max", 1, 4)?.unwrap_or(4) as u8,
         counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
+        motion: match ui.str("motion")? {
+            None | Some("full") => Motion::Full,
+            Some("reduced") => Motion::Reduced,
+            Some("off") => Motion::Off,
+            Some(_) => return Err(invalid(&ui.at("motion"), "must be full, reduced or off")),
+        },
         panel_size: match t.table("panel")?.str("size")? {
             None => (66, 68),
             Some(s) => size(s).ok_or_else(|| {

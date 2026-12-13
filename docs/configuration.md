@@ -88,6 +88,7 @@ The same in JSON:
 | `mouse.double_click` | `rename` | a double click on a tab renames it; `off`: nothing |
 | `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
 | `away.enabled` | `true` | the line of what happened while you were away |
+| `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |

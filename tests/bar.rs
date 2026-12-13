@@ -508,6 +508,7 @@ fn the_line_is_only_as_good_as_its_service() {
         ("DRAG_ON", "1"),
         ("AWAY_ON", "1"),
         ("ROWS_MAX", "4"),
+        ("MOTION", "full"),
     ] {
         let m = l.h.tmux(
             "host-c",

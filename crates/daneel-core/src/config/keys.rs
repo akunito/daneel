@@ -629,6 +629,15 @@ pub const ALL: &[Key] = &[
         "how long a dragged tab rests on another before a drop is for that one",
     ),
     key(
+        "ui.motion",
+        Enum(&["full", "reduced", "off"]),
+        Some("\"full\""),
+        "",
+        Machine,
+        Reload,
+        "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame",
+    ),
+    key(
         "motion.drop_flash_ms",
         Int(0, 1000),
         Some("200"),
@@ -788,6 +797,7 @@ mod tests {
                 "bar",
                 "away",
                 "mouse",
+                "ui",
                 "motion"
             ]
         );

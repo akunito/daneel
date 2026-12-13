@@ -32,5 +32,6 @@
   "mouse.drag.threshold_cells": 2,
   "mouse.drag.edge_pct": 25,
   "mouse.drag.dwell_ms": 350,
+  "ui.motion": "full",
   "motion.drop_flash_ms": 200
 }
