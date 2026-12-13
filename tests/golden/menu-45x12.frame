@@ -3,9 +3,9 @@
 │ r   Rename…         so far only on this m…│|
 │ x   Mark seen       it is not done        │|
 │ z   Snooze 15 m                           │|
-│ e   Export as ▸     not built yet         │|
+│ e   Export as ▸                           │|
 │ Y   Copy target id                        │|
-│ @   Host host-b ▸   not built yet         │|
+│ @   Host host-b ▸                         │|
 │ w   Wake host-b     no wake address       │|
 │ X   Close view                            │|
 ╰───────────────────────────────────────────╯|
@@ -16,9 +16,9 @@ acdcccdddddddddddddccceeeeeeeeeeeeeccccccccca|
 acdcccdddddddccccccccceeeeeeeeeeeeeeeeeeeeeea|
 acdcccdddddddddccccccceeeeeeeeeeeeeecccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|
-acdcccdddddddddddccccceeeeeeeeeeeeeccccccccca|
 afffffffffffffffffffffffffffffffffffffffffffa|
-acdcccdddddddddddddccceeeeeeeeeeeeeccccccccca|
+acbccccccccccccccccccccccccccccccccccccccccca|
+acbccccccccccccccccccccccccccccccccccccccccca|
 acdcccdddddddddddccccceeeeeeeeeeeeeeeccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|

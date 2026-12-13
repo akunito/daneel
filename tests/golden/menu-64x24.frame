@@ -13,9 +13,9 @@
  h│ r   Rename…                                      │ ✓1 ⧗1 ·3 |
   │ x   Mark seen       it is not done               │      now |
   │ z   Snooze 15 m                                  │          |
-──│ e   Export as ▸     not built yet                │──────────|
+──│ e   Export as ▸                                  │──────────|
  p│ Y   Copy target id                               │es        |
-  │ @   Host host-a ▸   not built yet                │          |
+  │ @   Host host-a ▸                                │          |
   │ w   Wake host-a     it is the machine you are on │          |
   │ X   Close view      it is no view: it runs here  │          |
   ╰──────────────────────────────────────────────────╯          |
@@ -38,9 +38,9 @@ ddtfgfffgggggggggggggfffvvvvvvvvvvvvvfffffffffffffffftdddddddddd|
 dwtfufffffffffffffffffffffffffffffffffffffffffffffffftdkkdlldood|
 ddtfgfffgggggggggfffffffvvvvvvvvvvvvvvffffffffffffffftddddddoood|
 ddtfufffffffffffffffffffffffffffffffffffffffffffffffftdddddddddd|
-mmtfgfffgggggggggggfffffvvvvvvvvvvvvvfffffffffffffffftmmmmmmmmmm|
+mmtfufffffffffffffffffffffffffffffffffffffffffffffffftmmmmmmmmmm|
 xytfufffffffffffffffffffffffffffffffffffffffffffffffftyyxxxxxxxx|
-xxtfgfffgggggggggggggfffvvvvvvvvvvvvvfffffffffffffffftxxxxxxxxxx|
+xxtfufffffffffffffffffffffffffffffffffffffffffffffffftxxxxxxxxxx|
 xxtfgfffgggggggggggfffffvvvvvvvvvvvvvvvvvvvvvvvvvvvvftxxxxxxxxxx|
 xxtfgfffggggggggggffffffvvvvvvvvvvvvvvvvvvvvvvvvvvvfftxxxxxxxxxx|
 xxttttttttttttttttttttttttttttttttttttttttttttttttttttxxxxxxxxxx|
