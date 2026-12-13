@@ -22,5 +22,7 @@
   "bar.ctx.warn_pct": 85,
   "away.show_s": 8,
   "mouse.drag.threshold_cells": 2,
-  "mouse.drag.edge_pct": 25
+  "mouse.drag.edge_pct": 25,
+  "mouse.drag.dwell_ms": 350,
+  "motion.drop_flash_ms": 200
 }

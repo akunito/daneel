@@ -545,6 +545,24 @@ pub const ALL: &[Key] = &[
         Reload,
         "the outer share of a pane, in percent, where a drop splits it at that edge; the middle swaps",
     ),
+    key(
+        "mouse.drag.dwell_ms",
+        Int(150, 1000),
+        Some("350"),
+        "",
+        Shared,
+        Reload,
+        "how long a dragged tab rests on another before a drop is for that one",
+    ),
+    key(
+        "motion.drop_flash_ms",
+        Int(0, 1000),
+        Some("200"),
+        "",
+        Shared,
+        Reload,
+        "how long a dropped tab stays in the drag's colour; 0: not at all",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -688,7 +706,8 @@ mod tests {
                 "export",
                 "bar",
                 "away",
-                "mouse"
+                "mouse",
+                "motion"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

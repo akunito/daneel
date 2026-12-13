@@ -511,6 +511,10 @@
                 tm set-environment -gu DANEEL_CTX_SHOW; tm set-environment -gu DANEEL_CTX_WARN
                 # bar.key_strip: the strip shows under prefix only while it is not 0 (what the service pushed, else true)
                 grep -qF '#{&&:#{client_prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' ${on} || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }
+                # mouse.drag.dwell_ms and motion.drop_flash_ms: run-shell -d takes no format, so an outer run-shell -C expands the delay
+                grep -qF 'run-shell -C "run-shell -b -C -d #{e|/|f|3:#{?#{!=:#{DANEEL_DRAG_DWELL},},#{DANEEL_DRAG_DWELL},350},1000}' ${on} || { echo "$t: the dwell is not mouse.drag.dwell_ms" >&2; exit 1; }
+                grep -qF '#{DANEEL_DROP_FLASH},200},1000}' ${on} || { echo "$t: the drop flash is not motion.drop_flash_ms" >&2; exit 1; }
+                if grep -qE 'run-shell -b -C -d 0\.(35|2) ' ${on}; then echo "$t: a fixed delay is left" >&2; exit 1; fi
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)

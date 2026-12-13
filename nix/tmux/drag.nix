@@ -100,7 +100,11 @@ let
     printf '\033[?25l\n  \033[48;2;196;155;255m\033[38;2;20;24;31m\033[1m %s \033[0m\n\n  \033[38;2;238;242;247m%s %s\033[0m' "$m" "$n" "$w"
     exec ${pkgs.coreutils}/bin/sleep 10
   '';
-  after = s: c: ''run-shell -b -C -d ${s} "${c}"'';
+  # c after a setting's milliseconds (`name` pushed, `key` its default). run-shell -d takes no format (3.7b and 3.8a: "invalid delay time:
+  # #{…}"), so an outer run-shell -C expands the delay first; both expand at the call, not after the delay (measured: a value changed meanwhile
+  # is not seen), so c's every # is doubled for the outer pass, which hands the inner one c as it was. Measured on both releases: the same
+  # options set, at the same time, as `run-shell -b -C -d 0.35 "c"`. c has no double quote.
+  later = name: key: c: ''run-shell -C "run-shell -b -C -d #{e|/|f|3:${bar.pushed name key},1000} \"${lib.replaceStrings [ "#" ] [ "##" ] c}\""'';
   redraw = "refresh-client -S -t '${var "C"}'";
 
   press = lib.concatStringsSep " ; " [
@@ -125,9 +129,9 @@ let
   place = "#{s/^.//:mouse_status_range}";
   wanted = "#{?#{m:l*,#{mouse_status_range}},${place},${sum place "1"}}";
   near = "#{?${less place (var "I")},#{m:r*,#{mouse_status_range}},#{m:l*,#{mouse_status_range}}}";
-  # 350 ms on a tab: what is dropped is for it
+  # mouse.drag.dwell_ms (350) on a tab: what is dropped is for it
   aim = "if -F '##{&&:##{==:##{DND_O},#{mouse_status_range}},##{==:##{DND_N},${var "N"}}}' { set-environment -gh DND_T '${place}' ; ${redraw} }";
-  enter = lib.concatStringsSep " ; " [ (unset [ "T" ]) (set "O" "#{mouse_status_range}") (set "N" (sum "0${var "N"}" "1")) (after "0.35" aim) ];
+  enter = lib.concatStringsSep " ; " [ (unset [ "T" ]) (set "O" "#{mouse_status_range}") (set "N" (sum "0${var "N"}" "1")) (later "DRAG_DWELL" "mouse.drag.dwell_ms" aim) ];
   onBar = lib.concatStringsSep " ; " [
     (set "X" "#{mouse_x}")
     ''if -F "${var "A"}" { ${noShadow} ; ${unset [ "A" "Z" ]} }''
@@ -162,7 +166,7 @@ let
   source = "${var "B"}:${var "S"}";
   saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
   settle = [ "run-shell -b '${rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
-  flash = lib.concatStringsSep " ; " [ (set "E" (var "S")) (after "0.2" "set-environment -gu DND_E ; ${redraw}") ];
+  flash = lib.concatStringsSep " ; " [ (set "E" (var "S")) (later "DROP_FLASH" "motion.drop_flash_ms" "set-environment -gu DND_E ; ${redraw}") ];
   drop = lib.concatStringsSep " ; " ([
     (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
     (do "move-window -r -t '${var "B"}:'")

@@ -482,6 +482,8 @@ fn the_line_is_only_as_good_as_its_service() {
         ("KEY_STRIP", "1"),
         ("DRAG_CELLS", "2"),
         ("DRAG_EDGE", "25"),
+        ("DRAG_DWELL", "350"),
+        ("DROP_FLASH", "200"),
     ] {
         let m = l.h.tmux(
             "host-c",

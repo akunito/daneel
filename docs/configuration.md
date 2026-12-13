@@ -82,6 +82,8 @@ The same in JSON:
 | `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
+| `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
+| `motion.drop_flash_ms` | `200` | how long a dropped tab stays in the drag's colour; 0: not at all (0 to 1000) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
