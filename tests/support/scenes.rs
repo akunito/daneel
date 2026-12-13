@@ -44,6 +44,13 @@ pub const SCENES: &[Scene] = &[
     scene("nothing-45x20", 45, 20, &["/", "z", "z", "z"]),
     scene("help-64x24", 64, 24, &["?"]),
     scene("help-150x40", 150, 40, &["?"]),
+    // a section taller than the room: one column that scrolls, down to the last of "a session" (audit D4d)
+    scene(
+        "help-200x24",
+        200,
+        24,
+        &["?", "PageDown", "Down", "Down", "Down"],
+    ),
     scene(
         "help-find-64x24",
         64,

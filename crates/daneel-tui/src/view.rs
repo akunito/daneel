@@ -740,7 +740,11 @@ impl Panel {
                 }
                 return;
             }
-            for (k, label) in [("esc", "back"), ("/", "find"), ("↑↓", "scroll")] {
+            for (k, label) in [
+                ("esc", "back"),
+                ("/", "find"),
+                ("⏎", "on a found row: do it"),
+            ] {
                 if x + columns(k) + 1 + label.len() < w {
                     x = hint(f, x, y, k, label);
                 }

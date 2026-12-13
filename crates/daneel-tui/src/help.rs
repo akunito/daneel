@@ -290,7 +290,7 @@ impl Panel {
                 ((*k).to_owned(), words, dim, None)
             })
             .collect();
-        daneel.push(("g ?".to_owned(), "this screen".to_owned(), false, None));
+        daneel.push(("g?".to_owned(), "this screen".to_owned(), false, None));
         section(&title, daneel, &mut rows);
         if let Some(p) = p {
             let yours: Vec<_> = p
@@ -309,7 +309,7 @@ impl Panel {
                 })
                 .collect();
             section(
-                "yours and your plugins, so that nothing collides",
+                "yours and your plugins, shown so nothing collides",
                 yours,
                 &mut rows,
             );
@@ -394,13 +394,32 @@ impl Panel {
                             Row::Entry { does, .. } => *does,
                             _ => None,
                         });
+                let found = !Self::found(&rows).is_empty();
+                let dim = Self::found(&rows)
+                    .get(self.help_state.at)
+                    .is_some_and(|&i| matches!(&rows[i], Row::Entry { dim: true, .. }));
                 match does {
+                    // the selected pane is out of sight (`beyond`): the list's first key brings it back and does nothing else, so from here
+                    // too, and it says so (audit D4d: it was silent)
+                    Some(_) if self.beyond => {
+                        self.close_help();
+                        self.beyond = false;
+                        self.brief("the selected pane is back in sight: do it there".to_owned());
+                        Then::Stay
+                    }
                     Some(d) => {
                         self.close_help();
                         self.list_do(d, false)
                     }
                     None => {
-                        self.brief("only the panel's own keys can be done from here".to_owned());
+                        let why = if !found {
+                            "nothing found"
+                        } else if dim {
+                            "not built yet"
+                        } else {
+                            "a key to press, not a thing to do from here"
+                        };
+                        self.brief(why.to_owned());
                         Then::Stay
                     }
                 }
@@ -457,7 +476,16 @@ impl Panel {
             i = end + 1;
         }
         cut.push((start, rows.len()));
-        if cut.len() <= cols {
+        // columns only when each one's rows fit: a section taller than the room gets a column of its own, which would be cut short with
+        // no way to scroll to the rest (audit D4d: "a session" at 200x24); then one column that scrolls
+        let tall = |&(a, b): &(usize, usize)| {
+            rows[a..b]
+                .iter()
+                .rposition(|r| !matches!(r, Row::Blank))
+                .map_or(0, |p| p + 1)
+        };
+        let columned = cut.len() <= cols && cut.iter().all(|c| tall(c) <= room);
+        if columned {
             colw = w.saturating_sub(1) / cut.len();
         }
         let line = |f: &mut Frame, x: usize, y: usize, r: &Row, maxw: usize, chosen: bool| match r {
@@ -477,7 +505,7 @@ impl Panel {
             }
             Row::Blank => {}
         };
-        if cut.len() <= cols {
+        if columned {
             for (c, (a, b)) in cut.iter().enumerate() {
                 for (n, r) in rows[*a..*b].iter().enumerate().take(room) {
                     line(
@@ -485,7 +513,7 @@ impl Panel {
                         1 + c * colw,
                         above + n,
                         r,
-                        colw - 2,
+                        colw.saturating_sub(2),
                         Some(a + n) == chosen,
                     );
                 }
@@ -653,10 +681,60 @@ mod tests {
         p.key(Key::Enter);
         assert!(matches!(p.key(Key::Enter), Then::Stay));
         assert!(p.help, "still the help");
+        assert_eq!(p.message.as_deref(), Some("not built yet"));
+    }
+
+    #[test]
+    fn a_paste_in_the_help() {
+        // typing the find: it goes there
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        p.key(Key::Char('/'));
+        p.paste("rename\n");
         assert!(
-            p.message
-                .as_deref()
-                .is_some_and(|m| m.contains("only the panel's own keys"))
+            p.help && p.help_state.find == "rename",
+            "{:?}",
+            p.help_state.find
+        );
+        assert!(p.filter.is_empty());
+        // not typing: the help goes, cleanly, and the list filters
+        p.key(Key::Enter);
+        p.paste("api");
+        assert!(!p.help);
+        assert!(p.help_state.find.is_empty() && !p.help_state.typing);
+        assert_eq!(p.filter, "api");
+    }
+
+    #[test]
+    fn enter_says_why_it_does_nothing() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/zzzz");
+        p.key(Key::Enter);
+        p.key(Key::Enter);
+        assert_eq!(p.message.as_deref(), Some("nothing found"));
+        p.key(Key::Esc);
+        typed(&mut p, "/move");
+        p.key(Key::Enter);
+        // ↑↓ move first: a key to press
+        p.key(Key::Enter);
+        assert_eq!(
+            p.message.as_deref(),
+            Some("a key to press, not a thing to do from here")
+        );
+        // the selected pane out of sight: it comes back, and that is said
+        p.key(Key::Esc);
+        p.key(Key::Esc);
+        p.key(Key::Up);
+        assert!(p.beyond);
+        p.key(Key::Char('?'));
+        typed(&mut p, "/unsnooze");
+        p.key(Key::Enter);
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert!(!p.help && !p.beyond);
+        assert_eq!(
+            p.message.as_deref(),
+            Some("the selected pane is back in sight: do it there")
         );
     }
 

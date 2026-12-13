@@ -906,8 +906,6 @@ fn the_row_menu_acts() {
     assert_eq!(flags().trim(), "00");
 }
 
-/// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
-/// asks can be snoozed.
 /// Board 31: `?` reads this tmux's prefix table when it opens: the prefix key, a Daneel key another binding took, and the user's keys
 /// apart from tmux's own.
 #[test]
@@ -950,12 +948,17 @@ fn the_help_reads_the_prefix() {
     wait_for(&s, |t| {
         t.contains("split-window -h") && !t.contains("command palette")
     });
+    // esc clears the find (all of it again), the second goes back to the list
     key("Escape");
+    wait_for(&s, |t| {
+        t.contains("command palette") && t.contains("find a key or what it does")
+    });
     key("Escape");
-    key("Escape");
-    wait_for(&s, |t| !t.contains("prefix C-a"));
+    wait_for(&s, |t| t.contains("? keys") && !t.contains("prefix C-a"));
 }
 
+/// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
+/// asks can be snoozed.
 #[test]
 fn z_snoozes_an_ask() {
     if !tmux_present() {

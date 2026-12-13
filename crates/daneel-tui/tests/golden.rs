@@ -15,6 +15,7 @@ fn key(name: &str) -> Key {
         "End" => Key::End,
         "Tab" => Key::Tab,
         "Enter" => Key::Enter,
+        "PageDown" => Key::PageDown,
         n => Key::Char(n.chars().next().expect("a character")),
     }
 }

@@ -256,7 +256,19 @@ impl Panel {
         if self.menu.is_some() {
             return;
         }
-        self.help = false;
+        // the help's find while it is typed; otherwise the help goes, as it does for a key (audit D4d: it set only `help`)
+        if self.help {
+            if self.help_state.typing {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    if self.help_state.find.chars().count() < 40 {
+                        self.help_state.find.push(c);
+                    }
+                }
+                self.help_state.at = 0;
+                return;
+            }
+            self.close_help();
+        }
         self.typing = true;
         for c in text.chars() {
             self.type_in(c);
@@ -317,33 +329,31 @@ impl Panel {
     /// What `d` does on the list: from its key, or from the help's find (board 31: ⏎ on a found row does it). `esc`: it came as Esc.
     pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
         let page = self.page.saturating_sub(1).max(1) as isize;
-        match Some(d) {
-            None => {}
-            Some(Do::Close) if esc && self.narrowed() => {
+        match d {
+            Do::Close if esc && self.narrowed() => {
                 self.filter.clear();
                 self.only = None;
                 self.only_host = None;
                 self.arrange();
             }
-            Some(Do::Close) => return Then::Close,
-            Some(Do::Menu) => self.open_menu(),
-            Some(
-                d @ (Do::Open
-                | Do::Seen
-                | Do::Snooze
-                | Do::View
-                | Do::Peek
-                | Do::Move
-                | Do::Fork
-                | Do::Continue
-                | Do::Rename
-                | Do::Export
-                | Do::CopyId
-                | Do::Host
-                | Do::Wake
-                | Do::CloseView),
-            ) => return self.act(d),
-            Some(Do::State) => {
+            Do::Close => return Then::Close,
+            Do::Menu => self.open_menu(),
+
+            d @ (Do::Open
+            | Do::Seen
+            | Do::Snooze
+            | Do::View
+            | Do::Peek
+            | Do::Move
+            | Do::Fork
+            | Do::Continue
+            | Do::Rename
+            | Do::Export
+            | Do::CopyId
+            | Do::Host
+            | Do::Wake
+            | Do::CloseView) => return self.act(d),
+            Do::State => {
                 self.only = match self.only {
                     None => Some(0),
                     Some(i) => Some(i + 1).filter(|i| *i < STATES),
@@ -351,16 +361,16 @@ impl Panel {
                 self.at = 0;
                 self.arrange();
             }
-            Some(Do::Filter) => self.typing = true,
-            Some(Do::Help) => self.help = true,
-            Some(Do::Down) => self.step(1),
-            Some(Do::Up) => self.step(-1),
-            Some(Do::PageDown) => self.step(page),
-            Some(Do::PageUp) => self.step(-page),
-            Some(Do::First) => self.step(isize::MIN),
-            Some(Do::Last) => self.step(isize::MAX),
-            Some(Do::NextGroup) => self.group(true),
-            Some(Do::PrevGroup) => self.group(false),
+            Do::Filter => self.typing = true,
+            Do::Help => self.help = true,
+            Do::Down => self.step(1),
+            Do::Up => self.step(-1),
+            Do::PageDown => self.step(page),
+            Do::PageUp => self.step(-page),
+            Do::First => self.step(isize::MIN),
+            Do::Last => self.step(isize::MAX),
+            Do::NextGroup => self.group(true),
+            Do::PrevGroup => self.group(false),
         }
         Then::Stay
     }
