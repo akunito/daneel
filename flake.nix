@@ -605,6 +605,27 @@
                 if shows; then echo "$t: cancelled stayed past 1 s" >&2; exit 1; fi
                 ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape; sleep 0.3
                 if shows; then echo "$t: cancelled with nothing lifted" >&2; exit 1; fi
+                # board 22 "Pre-arm tint": a lifted tab resting on the near half of another, full motion: J at half the dwell (175 ms), T at
+                # 350 ms; reduced: no J, T still. Real mouse events (SGR) typed into the client's pane.
+                ti set -g mouse on
+                for mode in full reduced; do
+                  ti set-environment -gh DANEEL_MOTION "$mode"; sleep 0.2
+                  cap=$("$t" -S "$o" capture-pane -p -t lab)
+                  y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1)
+                  line=$(printf '%s\n' "$cap" | sed -n "''${y}p")
+                  # columns, not bytes: the pills' ends and │ are several bytes each
+                  col() { echo $(( $(printf '%s' "''${line%%"$1"*}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
+                  xt=$(col " two"); xf=$(col "3 four")
+                  m() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$y" "$3")"; }
+                  m 0 $((xt + 2)) M; m 32 $((xt + 5)) M; m 32 $((xf + 20)) M; sleep 0.1; m 32 $((xf + 1)) M
+                  sleep 0.26; j=$(ti show-environment -gh DND_J 2>/dev/null || true); tt=$(ti show-environment -gh DND_T 2>/dev/null || true)
+                  sleep 0.3; t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
+                  m 0 $((xf + 1)) m; sleep 0.3
+                  want=; [ "$mode" = full ] && want=DND_J=3
+                  [ "$j" = "$want" ] && [ -z "$tt" ] && [ "$t2" = DND_T=3 ] || { echo "$t: $mode: at 260 ms J=[$j] T=[$tt], at 560 ms T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                  # the release opened the drop menu (a target): close it
+                  ti send-keys -K -c "$c" Escape 2>/dev/null || true; sleep 0.2
+                done
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
                 echo "$t: ok"
               done

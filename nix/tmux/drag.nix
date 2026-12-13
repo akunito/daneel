@@ -54,8 +54,10 @@ let
     name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${bar.name 11},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
   };
   aimed = same (var "T") "#{window_index}";
+  preArmed = same (var "J") "#{window_index}";
+  preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; } // halves { paper = slot; ink = ui; });
   targetPill = bar.tab ({ paper = slot; caps = ui; ink = ui; mark = _: ui; bold = "#[bold]"; marks = false; after = " ⇄"; } // halves { paper = slot; ink = ui; });
-  pill = style: "${first}#{?${aimed},${targetPill},${bar.tab (style // halves style)}}#[norange default]";
+  pill = style: "${first}#{?${aimed},${targetPill},#{?${preArmed},${preArmPill},${bar.tab (style // halves style)}}}#[norange default]";
   one = style: "${blank "#{window_index}"}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{&&:#{window_end_flag},${caretAt (sum "#{window_index}" "1")}},${caret},}";
   # A line of the status with a % in it is blank if it is longer than 8191 bytes (the buffer of tmux's strftime, measured): so
   # what is drawn is in options, and the line has their names.
@@ -84,7 +86,7 @@ let
   noShadow = ''if -F "${var "H"}" { if -F "${shadowIs}" { ${do "kill-pane -t '${var "H"}'"} } ; ${unset [ "H" ]} }'';
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
   # ranges, so that the next press is on no tab (measured, one in three).
-  reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" ]} ; refresh-client -S'';
+  reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" "J" ]} ; refresh-client -S'';
   stay = "switch-client -T ${table}";
   # Board 22 "Cancel": a drag that ends in nothing says "cancelled" on the right of line 0 for 1 s, of that client only, in every
   # ui.motion. A generation (G) so that the timer of an earlier cancel does not take a later one's text away.
@@ -112,7 +114,8 @@ let
   # #{…}"), so an outer run-shell -C expands the delay first; both expand at the call, not after the delay (measured: a value changed meanwhile
   # is not seen), so c's every # is doubled for the outer pass, which hands the inner one c as it was. Measured on both releases: the same
   # options set, at the same time, as `run-shell -b -C -d 0.35 "c"`. c has no double quote.
-  later = name: key: c: ''run-shell -C "run-shell -b -C -d #{e|/|f|3:${bar.pushed name key},1000} \"${lib.replaceStrings [ "#" ] [ "##" ] c}\""'';
+  laterMs = ms: c: ''run-shell -C "run-shell -b -C -d #{e|/|f|3:${ms},1000} \"${lib.replaceStrings [ "#" ] [ "##" ] c}\""'';
+  later = name: key: laterMs (bar.pushed name key);
   redraw = "refresh-client -S -t '${var "C"}'";
 
   press = lib.concatStringsSep " ; " [
@@ -138,12 +141,18 @@ let
   wanted = "#{?#{m:l*,#{mouse_status_range}},${place},${sum place "1"}}";
   near = "#{?${less place (var "I")},#{m:r*,#{mouse_status_range}},#{m:l*,#{mouse_status_range}}}";
   # mouse.drag.dwell_ms (350) on a tab: what is dropped is for it
-  aim = "if -F '##{&&:##{==:##{DND_O},#{mouse_status_range}},##{==:##{DND_N},${var "N"}}}' { set-environment -gh DND_T '${place}' ; ${redraw} }";
-  enter = lib.concatStringsSep " ; " [ (unset [ "T" ]) (set "O" "#{mouse_status_range}") (set "N" (sum "0${var "N"}" "1")) (later "DRAG_DWELL" "mouse.drag.dwell_ms" aim) ];
+  stillThere = "##{&&:##{==:##{DND_O},#{mouse_status_range}},##{==:##{DND_N},${var "N"}}}";
+  aim = "if -F '${stillThere}' { set-environment -gh DND_T '${place}' ; ${redraw} }";
+  # Board 22 "Pre-arm tint": at half the dwell, ui.motion full only, the tab says "keep still and this arms" (J); the armed tab (T) wins.
+  prearm = "if -F '${stillThere}' { set-environment -gh DND_J '${place}' ; ${redraw} }";
+  dwell = bar.pushed "DRAG_DWELL" "mouse.drag.dwell_ms";
+  enter = lib.concatStringsSep " ; " [ (unset [ "T" "J" ]) (set "O" "#{mouse_status_range}") (set "N" (sum "0${var "N"}" "1"))
+    ''if -F "#{==:${bar.pushed "MOTION" "ui.motion"},full}" { ${laterMs "#{e|/|:${dwell},2}" prearm} }''
+    (laterMs dwell aim) ];
   onBar = lib.concatStringsSep " ; " [
     (set "X" "#{mouse_x}")
     ''if -F "${var "A"}" { ${noShadow} ; ${unset [ "A" "Z" ]} }''
-    ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" ]} } } { ${unset [ "O" "T" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
+    ''if -F "#{m:[lr]*,#{mouse_status_range}}" { ${set "P" wanted} ; if -F "${near}" { if -F "#{!=:#{mouse_status_range},${var "O"}}" { ${enter} } } { ${unset [ "O" "T" "J" ]} } } { ${unset [ "O" "T" "J" ]} ; if -F "${same "#{mouse_status_range}" "s"}" { ${set "P" (var "I")} } }''
   ];
 
   # The outer mouse.drag.edge_pct (25 %) of a pane is a split at that edge, the middle a swap (board Drag-edge). Not into itself, nor into a
@@ -164,7 +173,7 @@ let
   shadowH = "#{?#{||:${is "above"},${is "below"}},${half "#{pane_height}"},${lesser "#{pane_height}" (diff "#{window_height}" "1")}}";
   shadow = do "new-pane -d -x ${shadowW} -y ${shadowH} -X ${sum "#{pane_left}" "#{?${is "right"},${diff "#{pane_width}" shadowW},0}"} -Y ${sum "#{pane_top}" "#{?${is "below"},${diff "#{pane_height}" shadowH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${shadowCommand} '${var "S"}' '${var "Z"}'";
   onPane = lib.concatStringsSep " ; " [
-    (set "A" "1") (unset [ "O" "T" ])
+    (set "A" "1") (unset [ "O" "T" "J" ])
     ''if -F "#{!=:#{mouse_x},}" { ${set "X" (sum "#{pane_left}" "#{mouse_x}")} }''
     (set "K" zone)
     ''if -F "#{||:#{!=:${var "K"},${var "Z"}},#{&&:${var "K"},#{!=:#{pane_id},${var "U"}}}}" { ${noShadow} ; ${set "Z" (var "K")} ; ${set "U" "#{pane_id}"} ; if -F "${var "Z"}" { ${shadow} ; ${set "H" "#{P:#{?#{m:*daneel-drag-shadow*,#{pane_start_command}},#{pane_id},}}"} } }''
@@ -235,7 +244,7 @@ in
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVG") ++ [ "set-environment -gu DANEEL_RENAMING" ];
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJ") ++ [ "set-environment -gu DANEEL_RENAMING" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }
