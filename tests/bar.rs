@@ -405,6 +405,8 @@ fn the_bar_menus_open_on_their_client() {
         "@daneel_target",
         "host-a/12-34/5",
     ]);
+    // it is not the current window: display-menu -t @W -x W -y W shows nothing for such a one (measured on 3.7b and 3.8a; on 3.8a this
+    // failed), so the submenu at a tab opens at the client's current tab
     open(&["tab-host", view, "W"]);
     shows(
         "the view tab's host menu",

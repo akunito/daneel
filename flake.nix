@@ -682,12 +682,12 @@
                   done
                   # what was seen, the window ids left out: E set, then each step, then nothing
                   got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
-                  # the settle's frames 2 and 3 are 16 ms each: a sample every ≈ 4 ms plus a tmux spawn misses one under a loaded machine (it
-                  # did in a full flake check: ":/1 :/3"). Frame 1 must come first and the others in order when seen; each frame's drawing is
-                  # checked held by hand below.
-                  got=$(printf '%s' "$got" | sed -E 's# :/2( :/3)?# :/3#; s# :/3##')
+                  # the settle's frames are 16 ms each: a sample every ≈ 4 ms plus a tmux spawn misses some under a loaded machine (full flake
+                  # checks did: ":/1 :/3" on cc6d026; the snap's frame 1 too, below, with two checks built at once). At least one must be seen
+                  # (without the settle there is none: its negative), then the flash; each frame's drawing is checked held by hand below.
+                  got=$(printf '%s' "$got" | sed -E 's#( :/[123])+# :/S#')
                   case $mode in
-                    full) want=" :/1 E:/ E:1/ E:2/ E:3/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
+                    full) want=" :/S E:/ E:1/ E:2/ E:3/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
                   esac
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
                 done
@@ -728,11 +728,18 @@
                     full) want=" 1/$((x0 + (d - x0) / 16))/1 2/$((x0 + (d - x0) * 8 / 16))/1 3/$((x0 + (d - x0) * 15 / 16))/1 /$((x0 + (d - x0) * 15 / 16))/" ;; # X stays as it was; L goes
                     reduced) want=" /$x0/" ;;
                   esac
-                  # frames 2 and 3 may be missed under load (as the settle's, above): taken out of both when the rest is the same
+                  # any frame may be missed under load, all three too (a full check with two checks built at once saw only " /53/"): each one
+                  # seen at its own place (1/16, 8/16, 15/16 of the way), and the end exact. The end alone tells the snap: without it X stays
+                  # where it was (its negative: " /88/")
                   if [ "$mode" = full ]; then
-                    mid2=" 2/$((x0 + (d - x0) * 8 / 16))/1" mid3=" 3/$((x0 + (d - x0) * 15 / 16))/1"
-                    seen=$(printf '%s' "$seen" | sed -E "s#$mid2( |$)#\\1#; s#$mid3( |$)#\\1#")
-                    want=" 1/$((x0 + (d - x0) / 16))/1 /$((x0 + (d - x0) * 15 / 16))/"
+                    e1=$((x0 + (d - x0) / 16)) e2=$((x0 + (d - x0) * 8 / 16)) e3=$((x0 + (d - x0) * 15 / 16))
+                    frames=$(printf '%s' "$seen" | grep -oE ' [123]/[0-9]+/1' || true)
+                    for f in $frames; do
+                      k=''${f%%/*} v=''${f#*/}; v=''${v%/*}; eval "e=\$e$k"
+                      [ "$v" = "$e" ] || { echo "$t: cancel, full: frame $k at $v, not $e: $seen (D=$d X=$x0)" >&2; exit 1; }
+                    done
+                    seen=$(printf '%s' "$seen" | sed -E 's#( [123]/[0-9]+/1)+##')
+                    want=" /$e3/"
                   fi
                   [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done

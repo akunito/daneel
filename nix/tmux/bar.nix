@@ -312,7 +312,9 @@ let
     ''"#{?${is "done"},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{window_id}" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" }''
-    # board 30: tmux has no submenus, so a ▸ item opens a second display-menu at the tab, built by `daneel menu` (ids only). Export as ▸: the
+    # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), at the current tab:
+    # display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may
+    # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the
     # formats into export.dir; Host ▸: the host chip menu of the machine the tab shows (this one, or @daneel_target's: the label names the
     # host the submenu is of, `s|…|` because `/` is in the target; measured on 3.7b, and checks.tmux-bar runs it on both tmux).
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W" }''

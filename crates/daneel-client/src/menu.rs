@@ -29,8 +29,8 @@ pub enum What<'a> {
     TabHost(&'a str),
 }
 
-/// Where a menu opens: under a column of the status line (a right click), or at a tab, as tmux's own tab menu does (a submenu of the tab
-/// menu, which a key may have opened: there is no pointer then). tmux has no submenus: the second display-menu opens in the first's place.
+/// Where a menu opens: under a column of the status line (a right click), or at the client's current tab (a submenu of the tab menu,
+/// which a key may have opened: there is no pointer then). tmux has no submenus: the second display-menu opens near the first.
 #[derive(Clone, Copy)]
 pub enum At<'a> {
     Column(&'a str),
@@ -117,7 +117,9 @@ pub fn open(
     };
     let (target, x) = match at {
         At::Column(x) => (pane, x),
-        At::Tab(w) => (w, "W"),
+        // the clicked client's own pane, at its current tab: display-menu -t @W -x W -y W shows nothing for a window that is not the
+        // current one (measured on 3.7b and 3.8a), and the tab menu may be of any tab
+        At::Tab(_) => (pane, "W"),
     };
     let argv = m.argv(client, x, target);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
