@@ -174,8 +174,8 @@ let
   source = "${var "B"}:${var "S"}";
   saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
   settle = [ "run-shell -b '${rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
-  # motion.drop_flash_ms 0: no flash at all, not one for the frame before a timer of 0 ms
-  flash = ''if -F "#{!=:${bar.pushed "DROP_FLASH" "motion.drop_flash_ms"},0}" { ${lib.concatStringsSep " ; " [ (set "E" (var "S")) (later "DROP_FLASH" "motion.drop_flash_ms" "set-environment -gu DND_E ; ${redraw}") ]} }'';
+  # motion.drop_flash_ms 0, or ui.motion off (board 22: "off: none"): no flash at all, not one for the frame before a timer of 0 ms
+  flash = ''if -F "#{&&:#{!=:${bar.pushed "DROP_FLASH" "motion.drop_flash_ms"},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}" { ${lib.concatStringsSep " ; " [ (set "E" (var "S")) (later "DROP_FLASH" "motion.drop_flash_ms" "set-environment -gu DND_E ; ${redraw}") ]} }'';
   drop = lib.concatStringsSep " ; " ([
     (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
     (do "move-window -r -t '${var "B"}:'")

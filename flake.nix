@@ -546,7 +546,7 @@
                 tm list-keys -T daneel-drag | grep -qF '#{DANEEL_DRAG_CELLS}' || { echo "$t: the drag does not read mouse.drag.threshold_cells" >&2; exit 1; }
                 tm list-keys -T daneel-drag | grep -qF '#{DANEEL_DRAG_EDGE}' || { echo "$t: the drag does not read mouse.drag.edge_pct" >&2; exit 1; }
                 # motion.drop_flash_ms 0: no flash, not one frame of it
-                tm list-keys -T daneel-drag | grep -qF 'if-shell -F "#{!=:#{?#{!=:#{DANEEL_DROP_FLASH},},#{DANEEL_DROP_FLASH},200},0}"' || { echo "$t: a drop flash of 0 still flashes" >&2; exit 1; }
+                tm list-keys -T daneel-drag | grep -qF 'if-shell -F "#{&&:#{!=:#{?#{!=:#{DANEEL_DROP_FLASH},},#{DANEEL_DROP_FLASH},200},0},#{!=:#{?#{!=:#{DANEEL_MOTION},},#{DANEEL_MOTION},full},off}}"' || { echo "$t: a drop flash of 0, or with ui.motion off, still flashes" >&2; exit 1; }
                 # away.enabled: the away script asks it first
                 awayScript=$(grep -oE '/nix/store/[a-z0-9]+-daneel-away' ${on} | head -1)
                 grep -qF 'DANEEL_AWAY_ON' "$awayScript" || { echo "$t: the away script does not read away.enabled" >&2; exit 1; }
