@@ -60,6 +60,7 @@ pub fn run(
         .iter()
         .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
         .collect();
+    panel.hidden = own::hidden(config).unwrap_or_default();
     panel.snooze_minutes = config.snooze_minutes;
     panel.preview_lines = usize::from(config.open.preview_lines);
     if let Some(s) = state {
@@ -261,6 +262,26 @@ pub fn run(
                         };
                         match own::alias_later(&mine, &h.name, h.label()) {
                             Ok(()) => return Ok(()),
+                            Err(why) => panel.say(why),
+                        }
+                    }
+                    Then::Hide(host, on) => {
+                        let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
+                            panel.say("that machine is not in this configuration");
+                            continue;
+                        };
+                        match own::hide(&mine, &h.name, on) {
+                            Ok(()) => {
+                                panel.hidden.retain(|x| *x != h.name);
+                                if on {
+                                    panel.hidden.push(h.name.clone());
+                                }
+                                panel.say(if on {
+                                    "hidden from this bar"
+                                } else {
+                                    "shown in this bar"
+                                });
+                            }
                             Err(why) => panel.say(why),
                         }
                     }

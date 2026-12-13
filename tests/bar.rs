@@ -762,7 +762,8 @@ fn a_host_alias_without_a_restart() {
     // a ~ first and a comma come back whole in the prompt: ⏎ on it keeps them (the prompt did not open for `~…`; -I was cut at the comma)
     let (ok, _, err) = alias(&["host-a", "~a,b"]);
     assert!(ok, "{err}");
-    bar_has("~ and a comma", " ~a,b ");
+    // as the variable has it: a chip that a client can hide is a branch, where a comma is #,
+    bar_has("~ and a comma", " ~a#,b ");
     let out = l
         .daneel(&["menu", "host", "@1", "3"])
         .env("DANEEL_CLIENT", &client)
@@ -1777,4 +1778,115 @@ fn the_clock_is_a_setting() {
     assert!(time(&line()), "{}", line());
     s.ok(&["set-environment", "-gh", "DANEEL_CLOCK", "0"]);
     assert!(line().trim_end().ends_with("host-c"), "{}", line());
+}
+
+/// Board 27's Hide from bar (D4e): `daneel hide` takes a host's chip off one client's bar only, the host menu then offers Show in bar,
+/// and `daneel show` puts it back; this machine's chip cannot go.
+#[test]
+fn a_host_hidden_from_one_bar() {
+    let Some(l) = Lab::bar("hide", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    for (k, v) in [
+        ("XDG_CONFIG_HOME", l.h.path("c")),
+        ("XDG_RUNTIME_DIR", l.h.runtime().to_path_buf()),
+    ] {
+        t(&["set-environment", "-g", k, &v.display().to_string()]);
+    }
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message 'panel @ARGS@'",
+    ]);
+    t(&["set-option", "-g", "status-right-length", "200"]);
+    t(&[
+        "set-option",
+        "-g",
+        "status-right",
+        &format!("[#{{@mark}}{BAR_HOSTS}]"),
+    ]);
+    for w in 0..2 {
+        l.wait_bar(w, "every chip", |b| {
+            b.is_some_and(|b| b.contains("host-a") && b.contains("host-b"))
+        });
+    }
+    // client 0 is the one in the outer window 0: its tty
+    let tty = l.h.tmux(
+        "outer",
+        &["display-message", "-p", "-t", "main:0", "#{pane_tty}"],
+    );
+    let client = tty.trim().to_owned();
+    assert!(
+        t(&["list-clients", "-F", "#{client_name}"])
+            .lines()
+            .any(|c| c == client)
+    );
+    // as run-shell gives it: socket, server, session
+    let tmux = t(&["display-message", "-p", "#{socket_path},#{pid},0"]);
+    let run = |args: &[&str]| {
+        let out = l
+            .daneel(args)
+            .env("DANEEL_CLIENT", &client)
+            .env("TMUX", tmux.trim())
+            .output()
+            .expect("run");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, said, err) = run(&["hide", "host-b"]);
+    assert!(
+        ok && said.contains("host-b · hidden from this bar"),
+        "{said}{err}"
+    );
+    // every client drawn again after the change, each read once it shows the mark (hide redraws its own client only: an old frame of
+    // client 1 would pass for one that kept host-b)
+    t(&["set-option", "-g", "@mark", "1"]);
+    for c in t(&["list-clients", "-F", "#{client_name}"]).lines() {
+        t(&["refresh-client", "-S", "-t", c]);
+    }
+    l.wait_bar(0, "host-b gone from client 0", |b| {
+        b.is_some_and(|b| b.starts_with('1') && b.contains("host-a") && !b.contains("host-b"))
+    });
+    l.wait_bar(1, "host-b still on client 1", |b| {
+        b.is_some_and(|b| b.starts_with('1') && b.contains("host-b"))
+    });
+    // this machine's chip stays
+    let (ok, _, err) = run(&["hide", "host-c"]);
+    assert!(!ok && err.contains("always on the bar"), "{err}");
+    // the host menu of client 0 offers to show it again
+    let (ok, _, err) = run(&["menu", "host", "@2", "3"]);
+    assert!(ok, "{err}");
+    daneel_lab::until(
+        "Show in bar",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            let s = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+            if s.contains("Show in bar") && !s.contains("Hide from bar") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    t(&["send-keys", "-K", "-c", &client, "q"]);
+    let (ok, said, err) = run(&["show", "@2"]);
+    assert!(
+        ok && said.contains("host-b · shown in this bar"),
+        "{said}{err}"
+    );
+    l.wait_bar(0, "host-b back on client 0", |b| {
+        b.is_some_and(|b| b.contains("host-b"))
+    });
+    assert_eq!(
+        t(&["show-environment", "-gh", "DANEEL_HIDDEN"]).trim_end(),
+        "DANEEL_HIDDEN=␞"
+    );
 }

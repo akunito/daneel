@@ -64,16 +64,17 @@ pub fn open(
             "-p",
             "-c",
             client,
-            "#{pane_id}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}",
+            "#{pane_id}\t#{client_pid}\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}",
         ],
         DEADLINE,
     )
     .ok_or_else(|| "that client is gone".to_owned())?;
-    let mut f = got.trim_end_matches('\n').splitn(3, '\t');
+    let mut f = got.trim_end_matches('\n').splitn(5, '\t');
     let pane = f
         .next()
         .filter(|p| p.starts_with('%'))
         .ok_or_else(|| "that client is gone".to_owned())?;
+    let (pid, records) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
     let panel = f
         .next()
         .filter(|p| p.contains(" @ARGS@"))
@@ -94,11 +95,13 @@ pub fn open(
             .iter()
             .find(|h| h.name == n)
             .map_or(n, |h| h.label());
+        let hidden = crate::own::hidden_in(records, pid).any(|h| h == n);
         Ok::<_, String>(host(
             &hosts[at],
             state_of(&hosts[at], own),
             at + 1,
             label,
+            hidden,
             &r,
         ))
     };
@@ -368,7 +371,7 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
 /// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden). `at`: its place on the bar, 1 first:
 /// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
 /// `label`: what is shown for it (hosts.<n>.alias, or its name).
-pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> Menu {
+pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r: &Reach) -> Menu {
     let n = hash(label);
     let said = match s {
         HostState::Here => "here",
@@ -407,8 +410,13 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> M
             &format!("@{at}"),
         ),
     ));
+    // board 27: for this client only (own::hide); "here" has no H
     if s != HostState::Here {
-        entries.push(grey("Hide from bar · not built yet", "H"));
+        entries.push(if hidden {
+            item("Show in bar", "H", r.run(&format!("show @{at}")))
+        } else {
+            item("Hide from bar", "H", r.run(&format!("hide @{at}")))
+        });
     }
     entries.push(grey(format!("Settings for {n}… · not built yet"), ","));
     Menu { title, entries }
@@ -598,7 +606,7 @@ mod tests {
             }
             expect.extend([("D", false), ("r", false)]);
             if s != HostState::Here {
-                expect.push(("H", true));
+                expect.push(("H", false));
             }
             expect.push((",", true));
             assert_eq!(got, expect, "{name}");
@@ -626,8 +634,42 @@ mod tests {
         );
     }
 
+    /// Board 27: H hides the host from this client's bar, and on a host it hides it reads Show in bar.
+    #[test]
+    fn hide_and_show_in_the_host_menu() {
+        let h = host("host-b", Health::Ok, Some(1), vec![]);
+        let words = |m: &Menu| -> Vec<(String, String)> {
+            m.entries
+                .iter()
+                .filter_map(|e| match e {
+                    Entry::Item {
+                        label,
+                        key,
+                        run,
+                        grey,
+                    } if *key == "H" && !grey => Some((label.clone(), run.clone())),
+                    _ => None,
+                })
+                .collect()
+        };
+        let m = super::host(&h, HostState::Online, 2, "host-b", false, &R);
+        let got = words(&m);
+        assert_eq!(got.len(), 1);
+        assert!(
+            got[0].0 == "Hide from bar" && got[0].1.contains(" hide @2 >/dev/null"),
+            "{got:?}"
+        );
+        let m = super::host(&h, HostState::Online, 2, "host-b", true, &R);
+        let got = words(&m);
+        assert!(
+            got[0].0 == "Show in bar" && got[0].1.contains(" show @2 >/dev/null"),
+            "{got:?}"
+        );
+        assert!(words(&super::host(&h, HostState::Here, 2, "host-b", false, &R)).is_empty());
+    }
+
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {
-        super::host(h, s, 2, h.name.as_str(), &R)
+        super::host(h, s, 2, h.name.as_str(), false, &R)
     }
 
     #[test]

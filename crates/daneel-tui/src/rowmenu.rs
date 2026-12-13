@@ -64,6 +64,8 @@ pub(crate) enum Does {
     Doctor,
     /// Rename (alias)…: tmux's prompt, once the panel has gone.
     Alias,
+    /// Hide from bar, or Show in bar where it is hidden (this client's bar).
+    Hide,
     /// Greyed: not built yet.
     Nothing,
 }
@@ -497,8 +499,14 @@ impl Panel {
                 }
                 v.push(it("D", Cow::Borrowed("Doctor"), Does::Doctor));
                 v.push(it("r", Cow::Borrowed("Rename (alias)…"), Does::Alias));
+                // board 27: "H there reads Show in bar"
                 if s != HostState::Here {
-                    v.push(not_built("H", "Hide from bar"));
+                    let l = if self.hides(&h.name) {
+                        "Show in bar"
+                    } else {
+                        "Hide from bar"
+                    };
+                    v.push(it("H", Cow::Borrowed(l), Does::Hide));
                 }
                 v.push(later(",", format!("Settings for {n}…")));
                 v
@@ -581,6 +589,11 @@ impl Panel {
             }
             Does::Doctor => Then::Doctor,
             Does::Alias => Then::Alias(host),
+            Does::Hide => {
+                self.close_menu();
+                let on = !self.hides(&host);
+                Then::Hide(host, on)
+            }
         }
     }
 
@@ -1300,6 +1313,40 @@ mod tests {
         );
         p.key(Key::Char('@'));
         assert_eq!(p.key(Key::Char('r')), Then::Alias("host-a".to_owned()));
+    }
+
+    /// Board 27's Hide from bar (D4e): H in a host's submenu hides it from this client's bar, or shows it where it is hidden ("H there
+    /// reads Show in bar"); the panel still lists it, dimmed and marked hidden. This machine has none.
+    #[test]
+    fn hide_from_bar_in_the_panel() {
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('@'));
+        assert_eq!(b.key(Key::Char('H')), Then::Hide("host-b".to_owned(), true));
+        assert!(b.menu.is_none());
+        b.hidden = vec!["host-b".to_owned()];
+        let t = text(&mut b, 100, 40);
+        let line = t
+            .lines()
+            .find(|l| l.starts_with(" host-b"))
+            .unwrap_or_default();
+        assert!(line.contains("host-b hidden ·"), "{t}");
+        b.key(Key::Char('@'));
+        let t = text(&mut b, 100, 40);
+        assert!(
+            t.contains("Show in bar") && !t.contains("Hide from bar"),
+            "{t}"
+        );
+        assert_eq!(
+            b.key(Key::Char('H')),
+            Then::Hide("host-b".to_owned(), false)
+        );
+        let mut a = panel();
+        a.key(Key::Char('@'));
+        let t = text(&mut a, 100, 40);
+        assert!(
+            !t.contains("Hide from bar") && !t.contains("Show in bar"),
+            "here: {t}"
+        );
     }
 
     /// Hand check D4: a host's line counts what is snoozed of it, ◷N.

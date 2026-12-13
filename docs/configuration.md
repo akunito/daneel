@@ -40,7 +40,7 @@ The same in JSON:
 | `hosts.<name>.agent` | `daneel-agent` | the agent's program on that host |
 | `hosts.<name>.deliver` | `installed` | `streamed`: the agent is sent along with every call (about 5 KB), and nothing has to be installed on that host; but a pane of it cannot be opened in a tab (`open`, Enter in the panel), whose ssh holds the terminal |
 | `hosts.<name>.enabled` | `true` | whether it is asked at all |
-| `hosts.<name>.alias` | the name | what the bar, the panel and the menus show for it: 1 to 12 columns, printable, no `#`. Commands keep using the name. `daneel alias HOST TEXT` (or the host menu's Rename (alias)…, `r`) writes it and the running service shows it at once, with no restart; where the shared file is not written (Home Manager's, or a config.json), it goes to local.toml and is this machine's only |
+| `hosts.<name>.alias` | the name | what the bar, the panel and the menus show for it: 1 to 12 columns, printable, no `#` or `%`. Commands keep using the name. `daneel alias HOST TEXT` (or the host menu's Rename (alias)…, `r`) writes it and the running service shows it at once, with no restart; where the shared file is not written (Home Manager's, or a config.json), it goes to local.toml and is this machine's only |
 | `tmux.push` | `false` | whether `client run` keeps the line of the [status bar](#in-the-tmux-status-bar) in this machine's tmux server; needs `self.name` |
 | `tmux.socket` | found | the socket of this machine's tmux server; by default `tmux-<uid>/default` in `TMUX_TMPDIR`, or when that is not set in `XDG_RUNTIME_DIR` or else `/tmp` |
 | `panel.preset` | `default` | the keys `daneel panel` starts from: `default`, or `vim`, which adds `j` `k` `h` `l` `g` `G` `C-d` `C-u` |
@@ -183,7 +183,7 @@ Two more formats make the bar of [the pictures](img/main.png), in its colours, o
 set -g status-style 'bg=#1b2029,fg=#c9d1dc'
 set -g status 2
 set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]} │ #{W:#I #W  ,#[bold]#I #W#[nobold]  }'
-set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
+set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
 ```
 
 `daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).

@@ -39,6 +39,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   seen --all              mark every done pane of this tmux as seen
   connect HOST            the service tries that host now (its waits between tries start again)
   alias HOST [TEXT]       what the bar, the panel and the menus show for a host (empty: its name); no TEXT: what they show
+  hide HOST, show HOST    take a host's chip and views off this client's bar, or put them back (not saved)
   menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
                           menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
@@ -676,6 +677,27 @@ fn run(a: &Args) -> Result<Output, Error> {
         // prompt (DANEEL_PROMPTED), what was typed there.
         #[cfg(feature = "client")]
         ["alias", host, text @ ..] if text.len() <= 1 => alias(a, host, text.first().copied()),
+        // board 27's Hide from bar and Show in bar: this client's bar only (DANEEL_CLIENT, or the one this runs in), not saved
+        #[cfg(feature = "client")]
+        [verb @ ("hide" | "show"), host] => {
+            let c = load(a)?;
+            let name = host_named(&c, host).map_err(|e| told(&c, verb, e))?;
+            if c.self_name.as_deref() == Some(name.as_str()) {
+                return Err(told(
+                    &c,
+                    verb,
+                    usage("this machine's own chip is always on the bar"),
+                ));
+            }
+            daneel_client::own::hide(&c, &name, *verb == "hide")
+                .map_err(|why| told(&c, verb, Error::new(Code::Unknown, why)))?;
+            let said = if *verb == "hide" {
+                "hidden from this bar"
+            } else {
+                "shown in this bar"
+            };
+            Ok(Output::ok(format!("{name} · {said}\n"), Value::Null))
+        }
         // Board 27's "Connect now": the service tries that host at once.
         #[cfg(feature = "client")]
         ["connect", name] => {
@@ -789,7 +811,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
             | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect",
+            | "connect" | "alias" | "hide" | "show",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

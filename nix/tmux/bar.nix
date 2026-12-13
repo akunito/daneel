@@ -145,20 +145,23 @@ let
     read -r max at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
     declare -A last width ids_of sess
-    while read -r a w s st g; do
+    declare -A pid
+    while read -r a w s st p g; do
       [ "$st" != off ] || continue
       k=''${g:-$s}
       ids_of[$k]+="$s "
-      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s; fi
-    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{?session_grouped,#{session_group},}' 2>/dev/null)
+      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s pid[$k]=$p; fi
+    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{client_pid} #{?session_grouped,#{session_group},}' 2>/dev/null)
     declare -A done # a window that is in two sessions gets its line from one of them
     for k in "''${!ids_of[@]}"; do
       w=''${width[$k]} sessions=(''${ids_of[$k]})
       ids=() w15=() w11=() curs=() idx=() on=-1
-      while read -r i a b x act c cur; do
+      # a tab its client hides (hiddenTab) takes no room in that client's layout
+      while read -r i a b x act c hid cur; do
         (( act )) && on=''${#ids[@]}
-        ids+=("$i") w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))") idx+=("$x") curs+=("$cur")
-      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{@row}')
+        if (( hid )); then w15+=(0) w11+=(0); else w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))"); fi
+        ids+=("$i") idx+=("$x") curs+=("$cur")
+      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{?#{&&:#{@daneel_host},#{m:*␞'"''${pid[$k]}"' #{@daneel_host}␞*,#{DANEEL_HIDDEN}}},1,0} #{@row}')
       layout() {
         nrows=1 n=0 x=1 rows=() x0=0 ws=("$@")
         (( w >= ${toString minCols} )) && x=$((1 + ${toString countsCols}))
@@ -216,8 +219,15 @@ let
     [ "$at" = "$max" ] || $T set -gq @daneel_rows_at "$max"
   '';
 
-  tabs = here:
-    let one = f: "#{?${here},#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] ,}";
+  # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞PID HOST␞ records; a
+  # glob, exact for one client and host, measured on 3.7b and 3.8a in #{W:} and #{E:})
+  # In an option, read with E: as @daneel_tab_state, and inside the tab's own branch (checks.tmux-bar's redraw, two runs each: none 7400 µs
+  # on 3.7b and 3600 on 3.8a; written out in each line's formats 8200-8800 and 3800-4000; so 7900 and 3800). A tab of this machine never
+  # reaches the glob.
+  hiddenTab = "#{?#{@daneel_host},#{?#{m:*␞#{client_pid} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0},0}";
+  tabs = here0:
+    let here = "#{?${here0},#{?#{E:@daneel_tab_hidden},0,1},0}";
+        one = f: "#{?${here0},#{?#{E:@daneel_tab_hidden},,#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] },}";
     in "#{?${drag.on},${drag.tabs here},#{W:${one "window-status-format"},${one "window-status-current-format"}}}";
   onLine = n: "#{==:#{@row},${toString n}}";
   # whether line n has tabs: from the layout's count of them (@daneel_nrows), not a loop over every window (≈ 100 µs a line); the loop
@@ -376,6 +386,7 @@ in
     "set -g @daneel_rows '${rows}'"
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_tab_state "${stateText}"''
+    ''set -g @daneel_tab_hidden "${hiddenTab}"''
     ''set -g @daneel_paper "${paperText}"''
     ''set -g @daneel_rpaper "${restingPaperText}"''
     ''set -g @daneel_tab_pulsed "${tab restingPulsed}"''
@@ -415,7 +426,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

@@ -147,9 +147,22 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         // Board 27: a click on a chip is for its host (bar.nix: left, its panel; right, its menu). A range's name has room for a few
         // bytes, so the host's place in the bar (`daneel menu host @N`); written before the blank, as the counts' (tmux 3.7b's border
         // between two ranges is one cell late).
-        let _ = write!(chips, "#[range=user|h{}] ", i + 1);
-        chip(&mut chips, h, own == Some(h.host));
-        chips.push_str("#[norange]");
+        let here = own == Some(h.host);
+        let mut one = format!("#[range=user|h{}] ", i + 1);
+        chip(&mut one, h, here);
+        one.push_str("#[norange]");
+        if here {
+            chips.push_str(&one);
+        } else {
+            // board 27's Hide from bar, per client (own::hide's records; the hosts line is #{E:DANEEL_HOSTS}, so this is evaluated for
+            // each client): the chip is a branch, where , and } are written #, and #} (measured on 3.7b and 3.8a; a label has no #)
+            let _ = write!(
+                chips,
+                "#{{?#{{m:*␞#{{client_pid}} {}␞*,#{{DANEEL_HIDDEN}}}},,{}}}",
+                h.host,
+                one.replace(',', "#,").replace('}', "#}")
+            );
+        }
     }
     chips.push_str("#[default]");
     Bar {
@@ -375,18 +388,16 @@ mod tests {
             back: false,
         };
         let b = bar(&[ok("host-a"), ok("host-b")], None, true);
+        let hosts = shown(&b.hosts);
         let (a, z) = (
-            b.hosts.find("#[range=user|h1] ").expect("h1"),
-            b.hosts.find("#[range=user|h2] ").expect("h2"),
+            hosts.find("#[range=user|h1] ").expect("h1"),
+            hosts.find("#[range=user|h2] ").expect("h2"),
         );
         assert!(
-            a < b.hosts.find("host-a").expect("a")
-                && z < b.hosts.find("host-b").expect("b")
-                && a < z,
-            "{}",
-            b.hosts
+            a < hosts.find("host-a").expect("a") && z < hosts.find("host-b").expect("b") && a < z,
+            "{hosts}"
         );
-        assert_eq!(b.hosts.matches("#[norange]").count(), 2, "{}", b.hosts);
+        assert_eq!(hosts.matches("#[norange]").count(), 2, "{hosts}");
     }
 
     /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
@@ -553,6 +564,63 @@ mod tests {
             assert_eq!(got, format!("{want}\n"));
             assert!(!got.contains(['#', '%']));
         }
+    }
+
+    const HIDES: &str = "#{?#{m:*␞#{client_pid} ";
+
+    /// The hosts line as a client that hides nothing gets it (#{E:DANEEL_HOSTS}): each hidden-or-not branch taken, #, and #} unescaped.
+    fn shown(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find(HIDES) {
+            out.push_str(&rest[..i]);
+            let body = &rest[i..];
+            let body = &body[body.find("},,").expect("the test's end") + 3..];
+            let b = body.as_bytes();
+            let end = (0..b.len())
+                .find(|&e| b[e] == b'}' && (e == 0 || b[e - 1] != b'#'))
+                .expect("the branch's end");
+            out.push_str(&body[..end].replace("#,", ",").replace("#}", "}"));
+            rest = &body[end + 1..];
+        }
+        out + rest
+    }
+
+    /// Board 27's Hide from bar: every chip but this machine's is a branch that a client's record in DANEEL_HIDDEN takes away; what tmux
+    /// reads in a branch (, and }) is escaped, so an alias with them shows as it is.
+    #[test]
+    fn a_chip_a_client_can_hide() {
+        let h = |host, label| HostStatus {
+            host,
+            label,
+            counts: Some(Counts::default()),
+            rejected: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: crate::Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let b = bar(
+            &[h("host-a", "here"), h("host-b", "a,b}c")],
+            Some("host-a"),
+            true,
+        );
+        assert_eq!(b.hosts.matches(HIDES).count(), 1, "{}", b.hosts);
+        assert!(
+            b.hosts
+                .contains("#{?#{m:*␞#{client_pid} host-b␞*,#{DANEEL_HIDDEN}},,"),
+            "{}",
+            b.hosts
+        );
+        assert!(
+            b.hosts.contains(" a#,b#}c "),
+            "escaped in its branch: {}",
+            b.hosts
+        );
+        assert!(plain(&shown(&b.hosts)).contains(" a,b}c "), "{}", b.hosts);
     }
 
     /// What tmux draws of it, for lines with no formats in them.
@@ -727,13 +795,14 @@ mod tests {
             true,
         );
         assert_eq!(
-            plain(&b.hosts),
+            plain(&shown(&b.hosts)),
             "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 !1 ✓1 ⧗2 · stale   host-d · off since 17:52   host-e ⚠ auth   host-g ⚠ host key   host-f … "
         );
         // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
         // asks' colour, never `!`, which is an agent that asks.
+        let shown_hosts = shown(&b.hosts);
         let part = |from: &str, to: &str| {
-            let h = &b.hosts;
+            let h = &shown_hosts;
             h[h.find(from).expect("from")..h.find(to).expect("to")].to_owned()
         };
         let dim = format!("fg=#{:06x}", theme::DIM);
@@ -762,9 +831,20 @@ mod tests {
         );
         // Those of the hosts that answer, or did until just now.
         assert!(plain(&b.counts).contains("!2 ✗0 ✓2 ⧗4"));
-        // Nothing for tmux to run or to fill in.
-        for s in [&b.hosts, &b.counts] {
-            assert!(!s.contains("#(") && !s.contains("#{") && !s.contains('%'));
+        // Nothing for tmux to run or to fill in: the hosts line is expanded again (#{E:DANEEL_HOSTS}), and its only formats are the hide
+        // branches, four #{ each (#{?, #{m:, #{client_pid}, #{DANEEL_HIDDEN}).
+        for s in [&shown(&b.hosts), &b.counts] {
+            assert!(
+                !s.contains("#(") && !s.contains("#{") && !s.contains('%'),
+                "{s}"
+            );
         }
+        assert_eq!(
+            b.hosts.matches("#{").count(),
+            4 * b.hosts.matches(HIDES).count(),
+            "{}",
+            b.hosts
+        );
+        assert!(!b.hosts.contains("#(") && !b.hosts.contains('%'));
     }
 }

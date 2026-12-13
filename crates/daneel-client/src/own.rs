@@ -268,6 +268,107 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
         .ok_or("tmux did not take it")
 }
 
+/// The hosts a client hides, in DANEEL_HIDDEN's `␞PID HOST␞` records: one a pair, so the bar tests one with a glob,
+/// #{m:*␞#{client_pid} HOST␞*,#{DANEEL_HIDDEN}} (exact for this client and host: names are [a-z0-9-], a pid digits; a glob is ≈ 3 µs in a
+/// #{W:} loop, a regex ≈ 13: bar.nix).
+pub fn hidden_in<'a>(records: &'a str, pid: &'a str) -> impl Iterator<Item = &'a str> {
+    records
+        .split('␞')
+        .filter_map(move |r| r.split_once(' ').filter(|(p, _)| *p == pid).map(|(_, h)| h))
+}
+
+/// DANEEL_HIDDEN after `pid` hides (`on`) or shows `host`: the records of clients still attached (`live`); a host once.
+pub fn hidden_after(records: &str, live: &[&str], pid: &str, host: &str, on: bool) -> String {
+    let mut out = String::from("␞");
+    for r in records.split('␞') {
+        if let Some((p, h)) = r.split_once(' ')
+            && live.contains(&p)
+            && !(p == pid && h == host)
+            && !out.contains(&format!("␞{r}␞"))
+        {
+            out.push_str(r);
+            out.push('␞');
+        }
+    }
+    if on {
+        out.push_str(pid);
+        out.push(' ');
+        out.push_str(host);
+        out.push('␞');
+    }
+    out
+}
+
+/// Board 27's "Hide from bar" (`on`) and "Show in bar": for this client only, while it is attached (its pid names its record; records of
+/// clients gone are dropped at the next change). Not saved: a client that attaches again shows every host. The bar's formats test a
+/// record with a glob (`hidden_in`; measured on 3.7b and 3.8a: another client's record or host does not match, also in #{E:} and #{W:}).
+pub fn hide(config: &Config, host: &str, on: bool) -> Result<(), &'static str> {
+    let c = client(config)?;
+    let got = local_tmux(
+        config,
+        &[
+            "list-clients",
+            "-F",
+            "#{client_pid} #{client_name}",
+            ";",
+            "display-message",
+            "-p",
+            "H#{DANEEL_HIDDEN}",
+        ],
+        DEADLINE,
+    )
+    .ok_or("tmux did not answer")?;
+    let mut live = Vec::new();
+    let (mut pid, mut records) = (None, "");
+    for l in got.lines() {
+        if let Some(r) = l.strip_prefix('H') {
+            records = r;
+        } else if let Some((p, name)) = l.split_once(' ') {
+            live.push(p);
+            if name == c.name {
+                pid = Some(p);
+            }
+        }
+    }
+    let pid = pid.ok_or("that tmux client is gone")?;
+    let after = hidden_after(records, &live, pid, host, on);
+    local_tmux(
+        config,
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_HIDDEN",
+            &after,
+            ";",
+            "refresh-client",
+            "-S",
+            "-t",
+            &c.name,
+        ],
+        DEADLINE,
+    )
+    .map(drop)
+    .ok_or("tmux did not take it")
+}
+
+/// The hosts this client hides from its bar (`hide`); `None`: tmux did not say.
+pub fn hidden(config: &Config) -> Option<Vec<String>> {
+    let c = client(config).ok()?;
+    let got = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-c",
+            &c.name,
+            "#{client_pid}\t#{DANEEL_HIDDEN}",
+        ],
+        DEADLINE,
+    )?;
+    let (pid, records) = got.trim_end_matches('\n').split_once('\t')?;
+    Some(hidden_in(records, pid).map(str::to_owned).collect())
+}
+
 /// What tmux's prompt for an alias left in DANEEL_ALIAS_IN_<the client's pid> (`menu::alias_prompt`), taken out: one prompt, one alias.
 pub fn prompted(config: &Config, pid: &str) -> Option<String> {
     if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
@@ -821,7 +922,33 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound, in_chain};
+    use super::{bound, hidden_after, hidden_in, in_chain};
+
+    /// Board 27's Hide from bar: per client, records of clients gone dropped, a host once, an empty record gone.
+    #[test]
+    fn hidden_hosts_per_client() {
+        let r = hidden_after("", &["10"], "10", "host-b", true);
+        assert_eq!(r, "␞10 host-b␞");
+        let r = hidden_after(&r, &["10", "20"], "20", "host-a", true);
+        assert_eq!(r, "␞10 host-b␞20 host-a␞");
+        let r = hidden_after(&r, &["10", "20"], "10", "host-c", true);
+        assert_eq!(r, "␞10 host-b␞20 host-a␞10 host-c␞");
+        assert_eq!(
+            hidden_in(&r, "10").collect::<Vec<_>>(),
+            ["host-b", "host-c"]
+        );
+        assert_eq!(hidden_in(&r, "1").count(), 0, "not a prefix of another pid");
+        // twice: once
+        let r = hidden_after(&r, &["10", "20"], "10", "host-c", true);
+        assert_eq!(
+            hidden_in(&r, "10").collect::<Vec<_>>(),
+            ["host-b", "host-c"]
+        );
+        // 20 is gone; 10 shows its hosts again: nothing left
+        let r = hidden_after(&r, &["10"], "10", "host-b", false);
+        assert_eq!(r, "␞10 host-c␞");
+        assert_eq!(hidden_after(&r, &["10"], "10", "host-c", false), "␞");
+    }
     use std::time::Duration;
 
     /// next.chain_s: how long after the last `next` another one still goes on with its chain.

@@ -58,6 +58,8 @@ pub enum Then {
     Doctor,
     /// The host menu's Rename (alias)…: tmux's prompt for that host, once the panel's popup has closed.
     Alias(String),
+    /// The host menu's Hide from bar (true) or Show in bar (false), for this client.
+    Hide(String, bool),
 }
 
 /// This machine.
@@ -103,6 +105,8 @@ pub struct Panel {
     pub(crate) own: Own,
     /// hosts.<n>.alias of the configuration it opened with: what is shown for a host (board 27), `(name, alias)`.
     pub labels: Vec<(String, String)>,
+    /// The hosts this client hides from its bar (board 27; daneel_client::own::hide): listed here dimmed, marked hidden.
+    pub hidden: Vec<String>,
     /// panel.preset, for the help's title (board 31).
     pub keys_preset: &'static str,
     /// Unix time of what is shown.
@@ -171,6 +175,7 @@ impl Panel {
             keys,
             own,
             labels: Vec::new(),
+            hidden: Vec::new(),
             keys_preset: "default",
             now: 0,
             preview: None,
@@ -256,6 +261,10 @@ impl Panel {
     }
 
     /// What is shown for that host: its alias, or its name.
+    pub(crate) fn hides(&self, name: &str) -> bool {
+        self.hidden.iter().any(|h| h == name)
+    }
+
     pub(crate) fn label<'a>(&'a self, name: &'a str) -> &'a str {
         self.labels
             .iter()

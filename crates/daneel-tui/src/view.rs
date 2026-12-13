@@ -604,7 +604,18 @@ impl Panel {
 
     fn heading(&self, f: &mut Frame, y: usize, h: &HostPanes) {
         let w = f.width();
-        let mut x = f.put(1, y, self.label(&h.name), HEAD, w) + 1;
+        let hidden = self.hides(&h.name);
+        let mut x = f.put(
+            1,
+            y,
+            self.label(&h.name),
+            if hidden { FAINT } else { HEAD },
+            w,
+        ) + 1;
+        // board 27: still listed, dimmed and marked
+        if hidden {
+            x = f.put(x, y, "hidden ·", FAINT, w) + 1;
+        }
         let own = self.own.name.as_deref() == Some(&h.name);
         match &h.health {
             Health::Unknown => {

@@ -662,6 +662,27 @@
                   echo "$t: rows $(ti list-windows -t main -F '#{@row}' | tr '\n' ' '), not $1" >&2; return 1; }
                 laid "0 0 1 1 1 1 2 2 2 2 3 3 "
                 [ "$(ti show -gv @daneel_rows_at)" = 4 ] || { echo "$t: the layout did not say what it was for" >&2; exit 1; }
+                # board 27's Hide from bar (D4e): views of a machine this client hides are not drawn for it and take no room in its layout
+                # (own::hide's ␞PID HOST␞ records); shown again, the layout is what it was
+                cpid=$(ti list-clients -F '#{client_pid}')
+                for w in 1 2 3 4; do ti set -w -t main:$w @daneel_host host-b; done
+                ti set-environment -gh DANEEL_HIDDEN "␞$cpid host-b␞"
+                ti run-shell "$(ti show -gv @daneel_rows)"
+                rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
+                # eight tabs left: three lines, not four
+                [ "$rows" = "0 1 2 " ] || { echo "$t: hidden views still take room: rows $rows" >&2; exit 1; }
+                ti refresh-client -S
+                for _ in $(seq 50); do ! "$t" -S "$o" capture-pane -p -t lab | grep -qE 'three|four' && break; sleep 0.1; done
+                cap=$("$t" -S "$o" capture-pane -p -t lab)
+                { ! printf '%s' "$cap" | grep -qE 'three|four|five' && printf '%s' "$cap" | grep -q six; } || { echo "$t: hidden views are drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                ti set-environment -gh DANEEL_HIDDEN "␞1 host-b␞"
+                ti run-shell "$(ti show -gv @daneel_rows)"
+                rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
+                # the views drawn, with their host tags: wider than the tabs were (four lines and a scroll at 45 columns)
+                [ "$rows" = "0 1 2 3 hr " ] || { echo "$t: another client's record hid views from this one: rows $rows" >&2; exit 1; }
+                ti set-environment -gu DANEEL_HIDDEN; for w in 1 2 3 4; do ti set -wu -t main:$w @daneel_host; done
+                ti run-shell "$(ti show -gv @daneel_rows)"
+                laid "0 0 1 1 1 1 2 2 2 2 3 3 "
                 ti set-environment -gh DANEEL_ROWS_MAX 2
                 ti if-shell -F "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}" 'run-shell -b "#{@daneel_rows}"'
                 laid "0 0 1 1 1 hr hr hr hr hr hr hr "
