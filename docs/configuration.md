@@ -75,6 +75,8 @@ The same in JSON:
 | `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |
 | `export.format` | `txt` | what an export is written as, `txt` or `ansi`; `--format` once |
 | `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
+| `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
+| `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
@@ -141,7 +143,7 @@ A key that can do nothing but read the list of panes, for the polling service, i
 restrict,command="daneel-agent forced" ssh-ed25519 AAAA… daneel
 ```
 
-The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state. The bar also shows `@claude_ctx` of the current tab's pane, the share of its context window the agent has used, as a whole number from 0 to 999 (yellow from 80); an agent's status-line command has to set it, and anything else in it is not shown.
+The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state. The bar also shows `@claude_ctx` of the current tab's pane, the share of its context window the agent has used, as a whole number from 0 to 999 (yellow from `bar.ctx.warn_pct`, 85; `bar.ctx.show` false hides it); an agent's status-line command has to set it, and anything else in it is not shown.
 
 ## In the tmux status bar
 

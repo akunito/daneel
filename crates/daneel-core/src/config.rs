@@ -44,6 +44,7 @@ pub struct Config {
     /// `reconnect.*`.
     pub reconnect: Reconnect,
     pub open: OnOpen,
+    pub bar: BarSettings,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -66,6 +67,15 @@ pub struct OnOpen {
 
 impl std::hash::Hash for OnOpen {
     fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+/// What the bar shows, pushed by the service beside its lines: the tmux side reads them as DANEEL_<NAME> (nix/tmux/bar.nix `pushed`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BarSettings {
+    /// `bar.ctx.show`: how much context the current tab's agent has used.
+    pub ctx_show: bool,
+    /// `bar.ctx.warn_pct`: from this many percent in yellow.
+    pub ctx_warn: u8,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -266,6 +276,14 @@ fn build(tree: &Value) -> Result<Config, Error> {
             "must be an absolute path or one under ~/",
         ));
     }
+    let bt = t.table("bar")?;
+    bt.only(&keys::under("bar"))?;
+    let bc = bt.table("ctx")?;
+    bc.only(&keys::under("bar.ctx"))?;
+    let bar = BarSettings {
+        ctx_show: bc.bool("show")?.unwrap_or(true),
+        ctx_warn: bc.int("warn_pct", 50, 99)?.unwrap_or(85) as u8,
+    };
     let open = OnOpen {
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
         redact_export: pv.bool("redact_export")?.unwrap_or(true),
@@ -346,6 +364,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         next_chain: Duration::from_secs(next_chain),
         reconnect,
         open,
+        bar,
         hosts,
     })
 }

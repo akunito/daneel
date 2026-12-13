@@ -15,5 +15,7 @@
   "reconnect.stable_s": 60,
   "privacy.redact_export": true,
   "privacy.palette_history": true,
-  "export.format": "txt"
+  "export.format": "txt",
+  "bar.ctx.show": true,
+  "bar.ctx.warn_pct": 85
 }

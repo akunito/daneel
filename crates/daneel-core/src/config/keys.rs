@@ -482,6 +482,24 @@ pub const ALL: &[Key] = &[
         Open,
         "where exports go: an absolute path or one under ~/, made only yours",
     ),
+    key(
+        "bar.ctx.show",
+        Bool,
+        Some("true"),
+        "",
+        Shared,
+        Reload,
+        "the current tab shows how much context its agent has used",
+    ),
+    key(
+        "bar.ctx.warn_pct",
+        Int(50, 99),
+        Some("85"),
+        "",
+        Shared,
+        Reload,
+        "from this many percent the context is shown in yellow",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -622,7 +640,8 @@ mod tests {
                 "next",
                 "reconnect",
                 "privacy",
-                "export"
+                "export",
+                "bar"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

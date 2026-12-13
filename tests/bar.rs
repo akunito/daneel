@@ -472,10 +472,14 @@ fn the_line_is_only_as_good_as_its_service() {
     l.set_state("host-a", "ask");
     let s = l.service();
     l.both_show("!1");
-    // What the tab menu's Snooze says comes with the line (snooze.minutes, here its default).
-    let m =
-        l.h.tmux("host-c", &["show-environment", "-gh", "DANEEL_SNOOZE_M"]);
-    assert_eq!(m.trim_end(), "DANEEL_SNOOZE_M=15");
+    // What the tmux side reads of the settings comes with the line (snooze.minutes, bar.ctx.*; here their defaults).
+    for (k, v) in [("SNOOZE_M", "15"), ("CTX_SHOW", "1"), ("CTX_WARN", "85")] {
+        let m = l.h.tmux(
+            "host-c",
+            &["show-environment", "-gh", &format!("DANEEL_{k}")],
+        );
+        assert_eq!(m.trim_end(), format!("DANEEL_{k}={v}"));
+    }
     let first = l.until();
     assert!((now() + 15..=now() + 31).contains(&first));
     std::thread::sleep(Duration::from_secs(12)); // sleep: the line's end is renewed only as time passes

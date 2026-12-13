@@ -6,9 +6,11 @@
 let
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
-  # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until it is there.
-  # Measured on 3.7b and 3.8a with display -p (menu items are formats too): "Snooze 15 m" without the variable, "Snooze 30 m" with it, nested too.
-  pushed = name: key: "#{?#{DANEEL_${name}},#{DANEEL_${name}},${toString defaults.${key}}}";
+  # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until it is there; a
+  # boolean is 1 or 0. Set means not empty, not true: tmux takes 0 for false. Measured on 3.7b and 3.8a with display -p (menu items are formats
+  # too): unset gives the default, 0 stays 0, 85 is 85, and inside #{e|>=|:…} too; "Snooze 15 m" without the variable, "Snooze 30 m" with it.
+  word = v: if builtins.isBool v then (if v then "1" else "0") else toString v;
+  pushed = name: key: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${word defaults.${key}}}";
   ground = "#14181f";
   status = "#1b2029";
   text = "#c9d1dc";
@@ -72,8 +74,9 @@ let
   current = let paper = "#{?${drag.dropped},${ui},${active}}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
-  hasCtx = "#{&&:#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}},${agent}}";
-  ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},80},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
+  # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
+  hasCtx = "#{&&:#{&&:#{!=:${pushed "CTX_SHOW" "bar.ctx.show"},0},#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}},${agent}}";
+  ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
   # its columns, for the layout: " " + " ctx " + the digits + "% "
   ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";

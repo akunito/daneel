@@ -482,7 +482,7 @@
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
               [ "$keys" = "Enter r x z < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
               # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
-              grep -qF 'Snooze #{?#{DANEEL_SNOOZE_M},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
+              grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
@@ -495,6 +495,20 @@
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
+                # bar.ctx: yellow (working) from bar.ctx.warn_pct, 85 by default (board Legend; it was 80); what the service pushed wins, and
+                # bar.ctx.show 0 hides it. The current tab's format, expanded for an agent's pane.
+                tm set -p -t main @claude ask
+                ctxAt() { tm set -p -t main @claude_ctx "$1"; tm display -p -t main '#{E:window-status-current-format}'; }
+                yellow() { ctxAt "$1" | grep -qF '#[fg=#e6c07b]#[bold] ctx '"$1"; }
+                ctxAt 84 | grep -qF ' ctx 84' || { echo "$t: no ctx" >&2; exit 1; }
+                if yellow 84; then echo "$t: 84 is yellow" >&2; exit 1; fi
+                yellow 85 || { echo "$t: 85 is not yellow" >&2; exit 1; }
+                tm set-environment -gh DANEEL_CTX_WARN 90
+                if yellow 85; then echo "$t: a pushed warn_pct is not read" >&2; exit 1; fi
+                yellow 90 || { echo "$t: 90 is not yellow at 90" >&2; exit 1; }
+                tm set-environment -gh DANEEL_CTX_SHOW 0
+                if ctxAt 95 | grep -qF ' ctx '; then echo "$t: bar.ctx.show 0 still shows it" >&2; exit 1; fi
+                tm set-environment -gu DANEEL_CTX_SHOW; tm set-environment -gu DANEEL_CTX_WARN
                 # The key strip is as wide as the layout counts it (it shows only where that fits): tmux's #{w:} skips styles (measured)
                 tm source-file ${strip}
                 [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }
