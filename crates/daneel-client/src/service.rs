@@ -205,7 +205,10 @@ pub fn serve(
     let changed = Changed::default();
     let toasting = Toasting {
         start: Instant::now(),
-        queue: Mutex::default(),
+        queue: Mutex::new((
+            crate::toast::Toasts::with(config.bar.toast_ms.map(u64::from)),
+            Vec::new(),
+        )),
     };
     std::thread::scope(|s| {
         if config.tmux_push {

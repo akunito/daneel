@@ -32,12 +32,11 @@ impl Kind {
         }
     }
 
-    fn shown_ms(self) -> u64 {
-        match self {
-            Kind::Failure => 4000,
-            Kind::Host | Kind::Result => 1500,
-            Kind::Hint => 3000,
-        }
+    /// Board 23's times, as notify.toast.{failure,host,result,hint}_s give them by default.
+    pub const SHOWN_MS: [u64; 4] = [4000, 1500, 1500, 3000];
+
+    fn shown_ms(self, lengths: &[u64; 4]) -> u64 {
+        lengths[self as usize]
     }
 
     /// A result or a hint that waited this long is old news; failures and hosts wait.
@@ -94,23 +93,41 @@ struct Slot {
     queue: VecDeque<Waiting>,
     held: bool,
     opens: u64,
+    lengths: [u64; 4],
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Toasts {
     slots: Vec<Slot>,
+    /// How long each kind is shown (notify.toast.*_s), by `Kind as usize`.
+    lengths: [u64; 4],
     /// Toasts for every client of the last `OLD_MS`, for a client that comes after them: the service learns its clients after the hosts
     /// have said something (a ⚠ at its start), and a client may attach just after.
     recent: VecDeque<(u64, Toast)>,
 }
 
+impl Default for Toasts {
+    fn default() -> Toasts {
+        Toasts::with(Kind::SHOWN_MS)
+    }
+}
+
 impl Toasts {
+    /// With these times for failure, host, result and hint, in milliseconds.
+    pub fn with(lengths: [u64; 4]) -> Toasts {
+        Toasts {
+            slots: Vec::new(),
+            lengths,
+            recent: VecDeque::new(),
+        }
+    }
+
     /// A toast for one client (`Some(pid)`), or for every client there is (a host toast).
     pub fn push(&mut self, now: u64, to: Option<u32>, toast: &Toast) {
         if let Some(pid) = to
             && !self.slots.iter().any(|s| s.pid == pid)
         {
-            self.slots.push(Slot::new(pid));
+            self.slots.push(Slot::new(pid, self.lengths));
         }
         for s in self
             .slots
@@ -142,7 +159,7 @@ impl Toasts {
             match self.slots.iter_mut().find(|s| s.pid == pid) {
                 Some(s) => s.tick(now, held),
                 None => {
-                    let mut s = Slot::new(pid);
+                    let mut s = Slot::new(pid, self.lengths);
                     for (t, r) in &self.recent {
                         s.push(*t, r.clone());
                     }
@@ -220,13 +237,14 @@ impl Toasts {
 }
 
 impl Slot {
-    fn new(pid: u32) -> Slot {
+    fn new(pid: u32, lengths: [u64; 4]) -> Slot {
         Slot {
             pid,
             shown: None,
             queue: VecDeque::new(),
             held: false,
             opens: 0,
+            lengths,
         }
     }
 
@@ -235,7 +253,7 @@ impl Slot {
         if let Some(sh) = self.shown.as_mut().filter(|sh| same(&sh.toast)) {
             sh.toast = toast;
             sh.since = now;
-            sh.length = sh.toast.kind.shown_ms();
+            sh.length = sh.toast.kind.shown_ms(&self.lengths);
             return;
         }
         if let Some(w) = self.queue.iter_mut().find(|w| same(&w.toast)) {
@@ -316,7 +334,9 @@ impl Slot {
             && let Some(w) = self.queue.pop_front()
         {
             self.shown = Some(Shown {
-                length: w.left.unwrap_or_else(|| w.toast.kind.shown_ms()),
+                length: w
+                    .left
+                    .unwrap_or_else(|| w.toast.kind.shown_ms(&self.lengths)),
                 toast: w.toast,
                 since: now,
             });
@@ -582,6 +602,25 @@ mod tests {
     }
 
     /// One shown while its slot becomes held goes back to the head with what is left, and comes again 300 ms after the hold.
+    /// notify.toast.*_s: each kind its own time.
+    #[test]
+    fn the_times_are_the_settings() {
+        let mut t = Toasts::with([200, 300, 400, 500]);
+        t.tick(0, &BOTH);
+        t.push(0, Some(A), &toast(Kind::Result, "seen", "seen"));
+        t.tick(0, &BOTH);
+        t.tick(399, &BOTH);
+        assert_eq!(shown(&t, 399), ["11:◆ seen"]);
+        t.tick(400, &BOTH);
+        assert!(shown(&t, 400).is_empty());
+        t.push(400, Some(A), &toast(Kind::Failure, "f", "failed"));
+        t.tick(400, &BOTH);
+        t.tick(599, &BOTH);
+        assert_eq!(shown(&t, 599), ["11:✗ failed"]);
+        t.tick(600, &BOTH);
+        assert!(shown(&t, 600).is_empty());
+    }
+
     #[test]
     fn a_hold_gives_the_shown_one_back() {
         let mut t = Toasts::default();

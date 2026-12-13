@@ -41,6 +41,24 @@ fn config_defaults_and_values() {
     assert_eq!(c.enabled_hosts().count(), 1);
 }
 
+/// notify.toast.*_s (board 23): board 23's times by default, seconds that need not be whole, 0.5 to 10.
+#[test]
+fn toast_times_are_settings() {
+    assert_eq!(
+        cfg("{}").expect("valid").bar.toast_ms,
+        [4000, 1500, 1500, 3000]
+    );
+    let c = cfg(r#"{"notify":{"toast":{"result_s":0.7,"failure_s":10}}}"#).expect("valid");
+    assert_eq!(c.bar.toast_ms, [10_000, 1500, 700, 3000]);
+    for bad in [
+        r#"{"notify":{"toast":{"hint_s":0.2}}}"#,
+        r#"{"notify":{"toast":{"host_s":11}}}"#,
+        r#"{"notify":{"toast":{"other_s":1}}}"#,
+    ] {
+        assert!(cfg(bad).is_err(), "{bad}");
+    }
+}
+
 /// Each mistake is reported at its own place.
 #[test]
 fn config_errors_name_the_key() {

@@ -638,6 +638,42 @@ pub const ALL: &[Key] = &[
         "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame",
     ),
     key(
+        "notify.toast.failure_s",
+        Milli(500, 10_000),
+        Some("4"),
+        "",
+        Shared,
+        Reload,
+        "how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) (board 23)",
+    ),
+    key(
+        "notify.toast.host_s",
+        Milli(500, 10_000),
+        Some("1.5"),
+        "",
+        Shared,
+        Reload,
+        "how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) (board 23)",
+    ),
+    key(
+        "notify.toast.result_s",
+        Milli(500, 10_000),
+        Some("1.5"),
+        "",
+        Shared,
+        Reload,
+        "how long a toast is shown on the hosts line: what you just did (◆) (board 23)",
+    ),
+    key(
+        "notify.toast.hint_s",
+        Milli(500, 10_000),
+        Some("3"),
+        "",
+        Shared,
+        Reload,
+        "how long a toast is shown on the hosts line: a hint (?) (board 23)",
+    ),
+    key(
         "motion.drop_flash_ms",
         Int(0, 1000),
         Some("200"),
@@ -798,6 +834,7 @@ mod tests {
                 "away",
                 "mouse",
                 "ui",
+                "notify",
                 "motion"
             ]
         );

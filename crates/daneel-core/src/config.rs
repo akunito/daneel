@@ -124,6 +124,8 @@ pub struct BarSettings {
     pub counts_fixed: bool,
     /// `ui.motion`.
     pub motion: Motion,
+    /// `notify.toast.{failure,host,result,hint}_s`, in milliseconds, in that order (board 23).
+    pub toast_ms: [u32; 4],
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -339,6 +341,11 @@ fn build(tree: &Value) -> Result<Config, Error> {
     ui.only(&keys::under("ui"))?;
     let aw = t.table("away")?;
     aw.only(&keys::under("away"))?;
+    let nf = t.table("notify")?;
+    nf.only(&keys::under("notify"))?;
+    let nt = nf.table("toast")?;
+    nt.only(&keys::under("notify.toast"))?;
+    let shown = |k: &str, d: u64| nt.millis(k, 500, 10_000).map(|v| v.unwrap_or(d) as u32);
     let bar = BarSettings {
         ctx_show: bc.bool("show")?.unwrap_or(true),
         ctx_warn: bc.int("warn_pct", 50, 99)?.unwrap_or(85) as u8,
@@ -356,6 +363,12 @@ fn build(tree: &Value) -> Result<Config, Error> {
         away_on: aw.bool("enabled")?.unwrap_or(true),
         rows_max: bt.int("rows_max", 1, 4)?.unwrap_or(4) as u8,
         counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
+        toast_ms: [
+            shown("failure_s", 4000)?,
+            shown("host_s", 1500)?,
+            shown("result_s", 1500)?,
+            shown("hint_s", 3000)?,
+        ],
         motion: match ui.str("motion")? {
             None | Some("full") => Motion::Full,
             Some("reduced") => Motion::Reduced,

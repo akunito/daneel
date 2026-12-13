@@ -92,6 +92,10 @@ The same in JSON:
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
+| `notify.toast.failure_s` | `4` | how long a toast is shown on the hosts line: your action failed, or a host needs a person (0.5 to 10 seconds) |
+| `notify.toast.host_s` | `1.5` | how long a toast is shown on the hosts line: a host drops or comes back (0.5 to 10 seconds) |
+| `notify.toast.result_s` | `1.5` | how long a toast is shown on the hosts line: what you just did (0.5 to 10 seconds) |
+| `notify.toast.hint_s` | `3` | how long a toast is shown on the hosts line: a hint (0.5 to 10 seconds) |
 | `motion.drop_flash_ms` | `200` | how long a dropped tab stays in the drag's colour; 0: not at all (0 to 1000) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 

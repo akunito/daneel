@@ -33,5 +33,9 @@
   "mouse.drag.edge_pct": 25,
   "mouse.drag.dwell_ms": 350,
   "ui.motion": "full",
+  "notify.toast.failure_s": 4,
+  "notify.toast.host_s": 1.5,
+  "notify.toast.result_s": 1.5,
+  "notify.toast.hint_s": 3,
   "motion.drop_flash_ms": 200
 }
