@@ -21,7 +21,7 @@
  mouse click: counts → panel by state · chip → panel by host ·… |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
- esc back   / find   ↑↓ scroll   one meaning per key on every s…|
+ esc back   / find   ⏎ on a found row: do it   one meaning per …|
 
 abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffd|
@@ -46,7 +46,7 @@ djdddddddddjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddd|
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjd|
 diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
-fkkkfggggfffkfggggfffkkfggggggfffggggggggggggggggggggggggggggggg|
+fkkkfggggfffkfggggfffkfgggggggggggggggggggggfffggggggggggggggggg|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

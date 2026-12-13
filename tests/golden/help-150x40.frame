@@ -19,7 +19,7 @@
  b         back where it began (prefix b)         t         new tab (tab menu)                     b         back                                     |
  N         notifications                          | -       split beside · below                   u         menu of this tab                         |
  u         undo the last move, snooze, seen       M         clicks go to the app                   v         command palette                          |
-                                                  R         respawn (tab menu)                     g ?       this screen                              |
+                                                  R         respawn (tab menu)                     g?        this screen                              |
                                                   X         close view · kill · close pane                                                            |
                                                                                                                                                       |
                                                   a host · daneel                                                                                     |
@@ -37,7 +37,7 @@
  mouse click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it            |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed                                                                                                 |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it                                                                                       |
- esc back   / find   ↑↓ scroll   one meaning per key on every surface                                                                                 |
+ esc back   / find   ⏎ on a found row: do it   one meaning per key on every surface                                                                   |
 
 abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
@@ -60,7 +60,7 @@ djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeeeddddddddddddddddddddddddddd
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddeeedddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -78,7 +78,7 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddd|
 diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fkkkfggggfffkfggggfffkkfggggggfffggggggggggggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fkkkfggggfffkfggggfffkfgggggggggggggggggggggfffggggggggggggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
