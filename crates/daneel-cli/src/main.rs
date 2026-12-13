@@ -438,8 +438,46 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
-        ["export", name, server, pane] => export(a, name, server, pane),
-        #[cfg(feature = "client")]
+        ["export", name, server, pane] => {
+            let done = export(a, name, server, pane);
+            // board 23: the client that asked for it (a menu, a key) hears where it went, or why not
+            if let Ok(c) = load(a)
+                && let Some(client) = daneel_client::own::whose(&c)
+            {
+                use daneel_client::toast::Kind;
+                match &done {
+                    Ok(o) => {
+                        let file = o
+                            .json
+                            .get("data")
+                            .and_then(|d| d.get("path"))
+                            .and_then(Value::as_str)
+                            .map(|p| {
+                                std::path::Path::new(p)
+                                    .file_name()
+                                    .map_or(p.to_owned(), |f| f.to_string_lossy().into_owned())
+                            });
+                        if let Some(f) = file {
+                            daneel_client::own::tell(
+                                &c,
+                                &client,
+                                Kind::Result,
+                                "export",
+                                &format!("{f} · exported"),
+                            );
+                        }
+                    }
+                    Err(e) => daneel_client::own::tell(
+                        &c,
+                        &client,
+                        Kind::Failure,
+                        "export",
+                        &format!("export failed · {}", e.message),
+                    ),
+                }
+            }
+            done
+        }
         // A right click on a toast (board 23): for the client that clicked.
         #[cfg(feature = "client")]
         ["toast", "dismiss"] => {

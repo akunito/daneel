@@ -634,6 +634,30 @@ fn prefix_a_skips_a_snoozed_ask() {
     assert!(e.contains("that window is gone"), "{e}");
 }
 
+/// Board 23: an export run for a client (a menu, a key) tells it the file's name, or why not (with no service that pushes, by tmux's message).
+#[test]
+fn an_export_says_where_it_went() {
+    let Some(d) = Desk::new("opexp") else {
+        return;
+    };
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    let cmd = format!(
+        "DANEEL_CLIENT='#{{client_name}}' {bin} export host-b {} {}",
+        d.server("host-b"),
+        d.pane("host-b")
+    );
+    d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
+    d.press(0, &["C-b", "Y"]);
+    d.said(" · exported");
+    let bad = format!(
+        "DANEEL_CLIENT='#{{client_name}}' {bin} export host-b {} 99999",
+        d.server("host-b")
+    );
+    d.here(&["bind-key", "Y", "run-shell", "-b", &bad]);
+    d.press(0, &["C-b", "Y"]);
+    d.said("export failed · ");
+}
+
 /// The tab menu's "Mark seen" (`daneel seen WINDOW`): the done mark goes and the client that chose it is told the tab's name; a tab with
 /// nothing done says so and keeps what it has. With no service that pushes, by tmux's own message (board 23's toast otherwise).
 #[test]
