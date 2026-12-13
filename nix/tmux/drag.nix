@@ -50,7 +50,8 @@ let
   caretAt = p: "#{&&:${same (var "P") p},#{?#{||:#{||:${stays},${var "T"}},${var "SE"}},0,1}}"; # no caret while a tab is the target, nor after the release
   opensAt = p: "#{&&:${settling},${same (var "P") p}}";
   caret = "#[fg=${ui}]#[bold]┃#[default]";
-  blank = p: "#{?${caretAt p},${caret}, #{?${opensAt p},${capsuleOf newW}#{?${less "0" newW}, ,},}}";
+  # the opening slot takes the blank's place, so that the line keeps its width as the old one closes (audit D3d: one cell wider)
+  blank = p: "#{?${caretAt p},${caret},#{?#{&&:${opensAt p},${less "0" newW}},${capsuleOf newW} , }}";
   # A tab says by its halves where the caret goes (user ranges `l` and `r` and its index). The half nearer the tab that is held
   # is the tab itself: resting there for 350 ms makes it the target.
   left = less "#{window_index}" (var "I");
@@ -199,16 +200,19 @@ let
   # Full then blends to the current tab's colour in three frames 17 ms apart (board 22: 3 frames, 48 ms; ≥ 16.5 ms a frame): each step its own
   # timer from the release, none inside another, each only while E is still this tab (a later drop owns it).
   hold = bar.pushed "DROP_FLASH" "motion.drop_flash_ms";
-  stillE = "##{==:##{DND_E},${var "S"}}";
-  step = ms: c: laterMs ms "if -F '${stillE}' { ${c} ; ${redraw} }";
   full = "#{==:${bar.pushed "MOTION" "ui.motion"},full}";
-  flash = ''if -F "#{&&:#{!=:${hold},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}" { ${lib.concatStringsSep " ; " [
-    (set "E" (var "S")) (unset [ "F" ])
+  # of the window in DND_<s>, redrawn on the client in DND_<c> (S and C at a drop; the finish's copies FS and FC)
+  flashOf = s: c: let
+    stillE = "##{==:##{DND_E},${var s}}";
+    step = ms: cmd: laterMs ms "if -F '${stillE}' { ${cmd} ; refresh-client -S -t '${var c}' }";
+  in ''if -F "#{&&:#{!=:${hold},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}" { ${lib.concatStringsSep " ; " [
+    (set "E" (var s)) (unset [ "F" ])
     ''if -F "${full}" { ${lib.concatStringsSep " ; " [
       (step hold "set-environment -gh DND_F 1") (step "#{e|+|:${hold},17}" "set-environment -gh DND_F 2")
       (step "#{e|+|:${hold},34}" "set-environment -gh DND_F 3") (step "#{e|+|:${hold},51}" "set-environment -gu DND_E ; set-environment -gu DND_F")
     ]} } { ${step hold "set-environment -gu DND_E"} }''
   ]} }'';
+  flash = flashOf "S" "C";
   drop = lib.concatStringsSep " ; " ([
     (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
     (do "move-window -r -t '${var "B"}:'")
@@ -222,19 +226,23 @@ let
   current = "##{&&:##{==:##{DND_SG},${var "SG"}},##{DND_SK}}";
   frame = n: "if -F '${current}' { set-environment -gh DND_SE ${n} ; ${redraw} }";
   fourth = laterMs "48" "if -F '${current}' { run-shell -C '##{@daneel_drag_finish}' }";
-  # Not at once: a run-shell -C in it lets another client's command in between (measured: the flash's E seen with SE still 3). So the drag
-  # stops being drawn first (L, SE), and the move, which reads S B SM ST, comes after.
-  finish = lib.concatStringsSep " ; " ([
-    (unset [ "L" "SE" ])
-    ''if -F "${settling}" { ${lib.concatStringsSep " ; " ([
-      (do "move-window ${var "SM"} -s '${source}' -t '${var "B"}:${var "ST"}'") (do "move-window -r -t '${var "B"}:'") flash ] ++ settle)} }''
-    noShadow
+  # Not at once: a run-shell -C in it lets another client's command in between (measured: the flash's E seen with SE still 3), and a
+  # press there may start a drag of its own (audit D3d). So, before its first wait, it copies what it needs (FK FS FB FM FT FC) and
+  # clears the drag: the other drag keeps its own state, and the move reads the copies. Only while SE is set: a press and the fourth
+  # timer in the same loop turn run it once.
+  finish = ''if -F "${var "SE"}" { ${lib.concatStringsSep " ; " [
+    (set "FK" (var "SK")) (set "FS" (var "S")) (set "FB" (var "B")) (set "FM" (var "SM")) (set "FT" (var "ST")) (set "FC" (var "C"))
     (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" ])
-    # a timer has no client, so it is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so
-    # through run-shell -C, and last
-    (do "refresh-client -S -t '${var "C"}'")
-  ]);
+    ''if -F "${same (var "FK") "m"}" { ${lib.concatStringsSep " ; " ([
+      (do "move-window ${var "FM"} -s '${var "FB"}:${var "FS"}' -t '${var "FB"}:${var "FT"}'") (do "move-window -r -t '${var "FB"}:'") (flashOf "FS" "FC") ] ++ settle)} }''
+    # a timer's client is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so through
+    # run-shell -C, and last
+    (do "refresh-client -S -t '${var "FC"}'")
+  ]} }'';
   finishNow = ''if -F "${var "SE"}" { ${bump} ; run-shell -C '#{@daneel_drag_finish}' }'';
+  # The timers run on their client's queue and end with it (audit D3d, measured on 3.7b and 3.8a: a detach within the 48 ms left the drag
+  # drawn, and the flash's E). When the drag's client goes, its frames finish and its flash and "cancelled" go.
+  detached = ''set-hook -g 'client-detached[11]' { if -F "#{==:#{hook_client},${var "C"}}" { ${finishNow} ; ${unset [ "E" "F" ]} } ; if -F "#{==:#{hook_client},${var "V"}}" { ${unset [ "V" ]} } }'';
   last = "#{W:#{?window_end_flag,#{window_index},}}";
   settleNow = lib.concatStringsSep " ; " [
     bump (set "SM" "#{?${less last (var "P")},-a,-b}") (set "ST" "#{?${less last (var "P")},${diff (var "P") "1"},${var "P"}}")
@@ -283,7 +291,7 @@ let
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
   release = lib.concatStringsSep " ; " [
-    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
+    ''if -F "#{&&:${on},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},#{&&:${not (var "L")},${exists}}}" { ${select} } }''
     ends
   ];
   places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];
@@ -304,12 +312,12 @@ in
     ++ map (k: "bind -n ${k} { ${other "${press}"} }") presses
     ++ [ "unbind -q -n MouseDrag1Status" ]
     ++ map (k: bind k (other press)) presses
-    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${var "L"}" { ${giveUp} } ; ${ends}'')
-         (bind "MouseDown1Pane" "${reset} ; select-pane -t = ; send-keys -M") ]
+    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${finishNow} ; ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${on}" { ${giveUp} } ; ${ends}'')
+         (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; select-pane -t = ; send-keys -M") detached ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" ]) ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "FK" "FS" "FB" "FM" "FT" "FC" ]) ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

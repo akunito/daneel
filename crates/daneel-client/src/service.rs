@@ -377,12 +377,22 @@ fn keep_bar(
         }
         // the chip of a host that is down ticks (`◐ m:ss`), and the green of one that is back ends: wake for each, and at no other time
         if config.bar.motion != daneel_core::config::Motion::Off {
+            let stale_after = crate::Stale::of(config).after;
             let unix_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
             for s in states {
                 let s = lock(s);
-                if let (Some(d), true) = (s.down, ticking && s.misses >= 2) {
+                // as status::ticks: a host that answered lately and that a retry may bring back (not each host down, audit D3d)
+                let ticks = ticking
+                    && s.misses >= 2
+                    && s.error
+                        .as_ref()
+                        .is_some_and(|(e, _)| e.code.exit() != daneel_core::Exit::Human)
+                    && s.last
+                        .as_ref()
+                        .is_some_and(|(_, at)| since_boot().saturating_sub(*at) < stale_after);
+                if let (Some(d), true) = (s.down, ticks) {
                     let step = DOWN_TICK_S * 1000;
                     let next = d * 1000 + ((unix_ms - d * 1000).max(0) / step + 1) * step;
                     wait = wait.min(Duration::from_millis((next - unix_ms).max(1) as u64));

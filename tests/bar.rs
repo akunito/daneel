@@ -226,6 +226,7 @@ fn a_tab_that_becomes_done_is_tinted_for_a_moment() {
     let end = std::time::Instant::now() + ms(1500);
     while std::time::Instant::now() < end {
         assert_eq!(pulse(), "[]", "the window the clients look at pulsed");
+        std::thread::sleep(ms(20)); // sleep: a look every 20 ms is enough for a 300 ms tint, and spares the machine
     }
 }
 

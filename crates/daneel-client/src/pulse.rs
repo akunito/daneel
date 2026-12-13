@@ -10,8 +10,8 @@ const AGAIN_MS: u64 = 10_000;
 /// Tabs tinted at once, at most.
 const AT_ONCE: usize = 3;
 
-/// What a window shows, the most urgent of its panes: asks before error before done; `None` for anything else.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// What a tab shows of its active pane's state, as its mark: done, error, asks; `None` for anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Done,
     Error,

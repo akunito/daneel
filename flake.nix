@@ -703,7 +703,18 @@
                   esac
                   [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done
-                "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
+                # audit D3d: a client that goes during the frames takes its timers with it; client-detached finishes them. A settle held
+                # by hand (no timer), two bound for the end; the lab's client detaches: two is last, and no drag nor flash is left
+                ti set-environment -gh DANEEL_MOTION full
+                last=$(ti list-windows -t main -F '#{window_index}' | sort -n | tail -1)
+                for kv in "S=$(ti display -p -t main:two '#{window_id}')" "I=$(ti display -p -t main:two '#{window_index}')" "B=$(ti display -p -t main '#{session_id}')" \
+                  "C=$c" "L=1" "SE=1" "SK=m" "SM=-a" "ST=$last" "P=$((last + 1))" "W=9"; do ti set-environment -gh "DND_''${kv%%=*}" "''${kv#*=}"; done
+                ti detach-client -t "$c"
+                for _ in $(seq 40); do [ "$(ti list-windows -t main -F '#W' | tail -1)" = two ] && [ -z "$(ti display -p '#{DND_L}#{DND_SE}#{DND_E}')" ] && break; sleep 0.05; done
+                [ "$(ti list-windows -t main -F '#W' | tail -1)" = two ] && [ -z "$(ti display -p '#{DND_L}#{DND_SE}#{DND_E}')" ] || {
+                  echo "$t: a detach during the settle: order $(ti list-windows -t main -F '#W' | tr '\n' ' '), L SE E [$(ti display -p '#{DND_L} #{DND_SE} #{DND_E}')]" >&2; exit 1; }
+                # the lab's client is gone, and with it the outer session
+                "$t" -S "$o" kill-server 2>/dev/null || true; ti kill-server; rm -f "$i" "$o"
                 # board 24's pulse: the tab DANEEL_PULSE names is drawn on its state's tint, the others on the pill; with it empty, none
                 pa=$TMPDIR/pa; tq() { "$t" -S "$pa" "$@"; }
                 tq -f /dev/null new-session -d -s main -x 80 -y 10 /bin/sh; tq source-file ${on}
