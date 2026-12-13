@@ -589,10 +589,16 @@
                 # board 28 (D4a): a right-click is for what is under it: a pill, its tab menu; the counts, a chip (hN), the rest of the bar,
                 # `daneel menu`; a left click on a chip, the panel for that host; the menus have the popups they open
                 r3=$(tm list-keys -T root | grep ' MouseDown3Status ') # 3.7b: list-keys -T TABLE KEY prints nothing
-                for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}' '#{==:#{mouse_status_range},window}'; do
-                  printf '%s' "$r3" | grep -qF "$want" || { echo "$t: the right-click has no '$want'" >&2; exit 1; }
+                u3=$(tm list-keys -T root | grep ' MouseUp3Status ' || true)
+                printf '%s' "$r3" | grep -qF '#{==:#{mouse_status_range},window}' || { echo "$t: the right press opens no tab menu" >&2; exit 1; }
+                # hand check D4: what `daneel menu` opens from the press closed at the release (measured, bar.nix): those open at the release,
+                # and nothing of theirs is left on the press
+                for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}'; do
+                  printf '%s' "$u3" | grep -qF "$want" || { echo "$t: the right release has no '$want'" >&2; exit 1; }
+                  if printf '%s' "$r3" | grep -qF "$want"; then echo "$t: '$want' opens on the press, and closes at the release" >&2; exit 1; fi
                 done
-                tm list-keys -T root | grep ' MouseDown3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
+                tm list-keys -T root | grep ' MouseUp3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
+                if tm list-keys -T root | grep -q ' MouseDown3StatusDefault '; then echo "$t: the bare bar's press is bound" >&2; exit 1; fi
                 # board 30: the tab menu's submenus open at the tab, by window id
                 for sub in 'menu export #{window_id} W' 'menu tab-host #{window_id} W'; do
                   tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
@@ -615,7 +621,7 @@
                 tm source-file ${off}
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 # and every global option of the bar's (audit D3a: undrag was checked for two)
-                ! tm list-keys -T root | grep -q ' MouseDown3StatusDefault ' || { echo "$t: the undo left the right-click on the bare bar" >&2; exit 1; }
+                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
                 left=$(tm show -g | grep -E '^@daneel_' || true)
                 [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }

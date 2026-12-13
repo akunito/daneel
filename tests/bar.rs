@@ -381,6 +381,18 @@ fn the_bar_menus_open_on_their_client() {
     );
     key("1");
     shows("exported", &["· exported"]);
+    // hand check D4: what an item's run-shell printed (the file's path) took the active pane into view mode; nothing may show there
+    std::thread::sleep(ms(500)); // sleep: run-shell's output comes when the command ends, a moment after its toast
+    let modes = t(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_id} #{pane_in_mode} #{pane_mode}",
+    ]);
+    assert!(
+        !modes.lines().any(|l| l.split(' ').nth(1) == Some("1")),
+        "a pane went into a mode: {modes}"
+    );
     // Host ▸: the host chip menu of the machine the tab shows, this one
     open(&["tab-host", window, "W"]);
     shows("the tab's host menu", &["host-c — here", "Doctor"]);
@@ -482,6 +494,136 @@ fn the_bar_menus_open_on_their_client() {
 }
 
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
+/// Hand check D4: the menus that `daneel menu` builds closed at the right button's release. tmux closes a menu that another process
+/// (run-shell, then display-menu) opened while the button was down; opened from the release, it stays (bar.nix: MouseUp3Status). Real
+/// clicks on a host chip, with a running service and the real `daneel menu`: on the release it stays; on the press it is gone, as it was.
+#[test]
+fn a_bar_menu_stays_after_the_release() {
+    let Some(l) = Lab::bar("barrel", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    t(&[
+        "set-option",
+        "-g",
+        "status-right",
+        &format!("[{BAR_HOSTS}]"),
+    ]);
+    t(&["set-option", "-g", "status-right-length", "200"]);
+    for (k, v) in [
+        ("XDG_CONFIG_HOME", l.h.path("c")),
+        ("XDG_RUNTIME_DIR", l.h.runtime().to_path_buf()),
+    ] {
+        t(&["set-environment", "-g", k, &v.display().to_string()]);
+    }
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message 'panel @ARGS@'",
+    ]);
+    t(&["set-option", "-g", "mouse", "on"]);
+    // a client asks its terminal for the mouse at a redraw after `mouse on`: a click before that never comes (the outer pane says when)
+    for c in t(&["list-clients", "-F", "#{client_name}"]).lines() {
+        t(&["refresh-client", "-t", c]);
+    }
+    daneel_lab::until(
+        "the mouse asked for",
+        Duration::from_millis(5000),
+        Duration::from_millis(20),
+        || {
+            let f = l.h.tmux(
+                "outer",
+                &["display-message", "-p", "-t", "main:0", "#{mouse_sgr_flag}"],
+            );
+            if f.trim() == "1" { Ok(()) } else { Err(f) }
+        },
+    );
+    let _s = l.service();
+    let ms = Duration::from_millis;
+    let frame = |w: usize| {
+        l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+    };
+    daneel_lab::until("the chips", ms(10000), ms(20), || {
+        let f = frame(0);
+        if f.lines().last().is_some_and(|l| l.contains(" host-a ")) {
+            Ok(())
+        } else {
+            Err(f)
+        }
+    });
+    let menu = format!(
+        "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' menu host @#{{s/^h//:mouse_status_range}} #{{mouse_x}}\"",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    // the menu is on one client: the one of window 0's outer pane. Whether it was there while the button was down, and after the release.
+    let click = |key: &str| {
+        t(&[
+            "bind-key",
+            "-n",
+            key,
+            &format!("if -F '#{{m:h[0-9]*,#{{mouse_status_range}}}}' {{ {menu} }}"),
+        ]);
+        let f = frame(0);
+        let y = f.lines().count();
+        let last = f.lines().last().unwrap_or("");
+        let x = last[..last.find(" host-a ").expect("its chip")]
+            .chars()
+            .count()
+            + 3;
+        let ev = |e: char| {
+            l.h.tmux(
+                "outer",
+                &[
+                    "send-keys",
+                    "-t",
+                    "main:0",
+                    "-l",
+                    &format!("\x1b[<2;{x};{y}{e}"),
+                ],
+            )
+        };
+        let shown = || frame(0).contains("host-a — online");
+        // within: whether it shows at some point in that time
+        let within = |d: Duration| {
+            let start = Instant::now();
+            loop {
+                if shown() {
+                    return true;
+                }
+                if start.elapsed() > d {
+                    return false;
+                }
+                std::thread::sleep(ms(20)); // sleep: looking again for a menu that may never come
+            }
+        };
+        ev('M');
+        // a hand's press: 600 ms, the menu opened from the press long before its end
+        let down = within(ms(600));
+        ev('m');
+        std::thread::sleep(ms(500)); // sleep: what the release closes is gone by then
+        let after = within(ms(1500));
+        l.h.tmux("outer", &["send-keys", "-t", "main:0", "Escape"]);
+        daneel_lab::until("closed", ms(3000), ms(20), || {
+            if shown() { Err(frame(0)) } else { Ok(()) }
+        });
+        t(&["unbind-key", "-n", key]);
+        (down, after)
+    };
+    // as bar.nix has it: the press on a chip does nothing (tmux's own binding there is its window menu, which would take the release)
+    t(&["bind-key", "-n", "MouseDown3Status", "if -F 0 {}"]);
+    assert_eq!(
+        click("MouseUp3Status"),
+        (false, true),
+        "opened on the release, the menu stays"
+    );
+    assert_eq!(
+        click("MouseDown3Status"),
+        (true, false),
+        "opened on the press, it was there and the release closed it (why bar.nix opens on the release)"
+    );
+}
+
 /// Board 27's "Rename (alias)…" (D4e): `daneel alias` changes what the bar shows for a host in the running service, with no restart (which
 /// would forget its snoozes): from the command line, and from tmux's prompt, whose text no shell reads. The lab's shared file is a
 /// config.json, which is not written: the alias goes to local.toml, and that is said.

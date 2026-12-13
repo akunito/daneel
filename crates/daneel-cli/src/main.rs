@@ -482,7 +482,9 @@ fn run(a: &Args) -> Result<Output, Error> {
                 _ => unreachable!("one or three"),
             };
             // board 23: the client that asked for it (a menu, a key: DANEEL_CLIENT) hears where it went, or why not; not a shell that runs it, and
-            // not with --out -, where the history goes to stdout (audit D3 L4)
+            // not with --out -, where the history goes to stdout (audit D3 L4). Told so, it prints nothing: what a run-shell prints goes over the
+            // active pane in view mode (hand check D4: it took over an agent's pane).
+            let mut done = done;
             if std::env::var_os("DANEEL_CLIENT").is_some()
                 && a.out.as_deref() != Some("-")
                 && let Ok(c) = load(a)
@@ -509,6 +511,9 @@ fn run(a: &Args) -> Result<Output, Error> {
                                 "export",
                                 &format!("{f} · exported"),
                             );
+                        }
+                        if let Ok(o) = &mut done {
+                            o.text.clear();
                         }
                     }
                     Err(e) => daneel_client::own::tell(

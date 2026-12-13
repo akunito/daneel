@@ -226,7 +226,7 @@ pub(crate) fn alias_prompt(
     format!(
         "command-prompt -I {} -p {} {}",
         tmux_quoted(&hash(label)),
-        tmux_quoted(&format!("alias of {name} (empty: the name):")),
+        tmux_quoted(&hash(&format!("alias of {name} (empty: the name):"))),
         tmux_quoted(&template)
     )
 }
@@ -238,9 +238,11 @@ impl Reach<'_> {
     }
 
     /// This daneel in the background, named the client (run-shell has none).
+    /// Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over the active pane in view mode (hand
+    /// check D4: an export's path took over an agent's pane). Each of these commands tells the client by a toast, failures too.
     fn run(&self, args: &str) -> String {
         format!(
-            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args}\"",
+            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args} >/dev/null 2>&1 || :\"",
             hash(self.program)
         )
     }
@@ -691,7 +693,11 @@ mod tests {
         );
         assert!(a.iter().any(|s| s == "PANEL --host @2 ##{x}"), "{a:?}");
         let off = host_menu(&h, HostState::Off).argv("client-1", "12", "%3");
-        assert!(off.iter().any(|s| s.contains("' connect @2\"")), "{off:?}");
+        assert!(
+            off.iter()
+                .any(|s| s.contains("' connect @2 >/dev/null 2>&1 || :\"")),
+            "{off:?}"
+        );
         assert!(
             !a.iter()
                 .chain(&off)

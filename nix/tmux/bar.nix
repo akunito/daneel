@@ -332,11 +332,15 @@ let
   ];
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
+  # Those three open on the button's release: a menu that another process opens (run-shell, then display-menu) while the button is down
+  # closes at its release, -O or not; opened from the release it stays (measured on 3.7b and 3.8a, a fresh server per case, a press of 50
+  # and of 400 ms; hand check D4: they closed at once). The tab menu is display-menu from the binding itself, which the release leaves.
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x}"'';
-  rightClick = lib.concatStrings [
-    "if -F \"#{==:#{mouse_status_range},window}\" { ${menu} } "
-    "{ if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
-    "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } { ${menuOf "bar"} } } }"
+  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
+  rightRelease = lib.concatStrings [
+    "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
+    "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } "
+    "{ if -F \"#{&&:#{!=:#{mouse_status_range},window},#{!=:#{mouse_status_range},toast}}\" { ${menuOf "bar"} } } }"
   ];
   # a right click on a toast takes it away (board 23)
   dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss"'';
@@ -376,10 +380,11 @@ in
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
-  # A cell of no range is MouseDown3StatusDefault to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a, list-keys;
-  # audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too.
-  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightClick} } { ${stockMenuBody} } } }\n"
-    + "bind -n MouseDown3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
+  # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
+  # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
+  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
+    + "bind -n MouseUp3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } }\n"
+    + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
@@ -396,7 +401,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
