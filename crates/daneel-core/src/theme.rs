@@ -23,6 +23,8 @@ pub const HOST_CHIP: u32 = 0x20262f;
 /// Behind a host's name on a tab of another machine (board Legend).
 pub const HOST_TAG: u32 = 0x1f3d44;
 pub const TITLE: u32 = 0x211b30;
+/// A failure toast's paper (board 23); the others are on TITLE.
+pub const TOAST_FAILURE: u32 = 0x33202a;
 pub const PANEL: u32 = 0x171b23;
 pub const SELECTED: u32 = 0x2a3242;
 /// Selected text in a line editor (board Rename).

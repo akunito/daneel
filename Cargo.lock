@@ -29,6 +29,7 @@ dependencies = [
  "daneel-json",
  "daneel-proto",
  "daneel-sys",
+ "daneel-term",
  "daneel-transport",
 ]
 

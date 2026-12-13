@@ -13,6 +13,7 @@ daneel-infra = { path = "../daneel-infra" }
 daneel-json = { path = "../daneel-json" }
 daneel-proto = { path = "../daneel-proto" }
 daneel-sys = { path = "../daneel-sys" }
+daneel-term = { path = "../daneel-term" }
 daneel-transport = { path = "../daneel-transport" }
 
 [lints]

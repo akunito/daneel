@@ -9,6 +9,7 @@ pub mod own;
 pub mod panel;
 mod service;
 mod status;
+pub mod toast;
 
 pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS};
 pub use clock::utc_offset;
