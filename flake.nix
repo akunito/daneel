@@ -617,14 +617,37 @@
                   col() { echo $(( $(printf '%s' "''${line%%"$1"*}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
                   xt=$(col " two"); xf=$(col "3 four")
                   m() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$y" "$3")"; }
-                  m 0 $((xt + 2)) M; m 32 $((xt + 5)) M; m 32 $((xf + 20)) M; sleep 0.1; m 32 $((xf + 1)) M
+                  m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 20)) M; sleep 0.1; m 32 $((xf + 1)) M
                   sleep 0.26; j=$(ti show-environment -gh DND_J 2>/dev/null || true); tt=$(ti show-environment -gh DND_T 2>/dev/null || true)
                   sleep 0.3; t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
-                  m 0 $((xf + 1)) m; sleep 0.3
+                  # cancel before the release, so that no drop menu opens over the client
+                  ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m; sleep 0.3
                   want=; [ "$mode" = full ] && want=DND_J=3
                   [ "$j" = "$want" ] && [ -z "$tt" ] && [ "$t2" = DND_T=3 ] || { echo "$t: $mode: at 260 ms J=[$j] T=[$tt], at 560 ms T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
-                  # the release opened the drop menu (a target): close it
-                  ti send-keys -K -c "$c" Escape 2>/dev/null || true; sleep 0.2
+                done
+                # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E
+                for mode in full reduced off; do
+                  # the order of before: the last mode's drop put two after four
+                  ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
+                  ti set-environment -gh DANEEL_MOTION "$mode"; ti refresh-client -S -t "$c"; sleep 0.3
+                  cap=$("$t" -S "$o" capture-pane -p -t lab)
+                  y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "''${y}p")
+                  xt=$(col " two"); xf=$(col "3 four")
+                  # 50 ms between events, as a hand does: sent back to back, a motion was once taken before the lift had been noted
+                  m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 5)) M; sleep 0.05; m 0 $((xf + 5)) m
+                  seen=; last=
+                  for _ in $(seq 120); do
+                    # both in one command: two reads could fall either side of a step
+                    v=$(ti display -p '#{DND_E}:#{DND_F}')
+                    [ "$v" = "$last" ] || { seen="$seen ''${v#*@}"; last=$v; }
+                    sleep 0.004
+                  done
+                  # what was seen, the window ids left out: E set, then each step, then nothing
+                  got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
+                  case $mode in
+                    full) want=" E: E:1 E:2 E:3 :" ;; reduced) want=" E: :" ;; off) want=" :" ;;
+                  esac
+                  [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
                 done
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
                 echo "$t: ok"

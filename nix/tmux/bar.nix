@@ -21,6 +21,8 @@ let
   text = "#c9d1dc";
   dim = "#949dad";
   active = "#82aaff";
+  # theme.rs BLEND_*: the dropped tab from ui to active after its flash, ui.motion full
+  blend = [ "#b49fff" "#a3a3ff" "#93a6ff" ];
   ui = "#c49bff";
   asks = "#ff9e64";
   done = "#8fd18b";
@@ -76,7 +78,7 @@ let
   renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
   resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; bold = "#{?${is "done"},#[bold],}"; };
   # for a moment after it was dropped: in the colour that it was dragged in
-  current = let paper = "#{?${drag.dropped},${ui},${active}}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
+  current = let paper = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).

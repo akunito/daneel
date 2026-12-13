@@ -184,7 +184,19 @@ let
   saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
   settle = [ "run-shell -b '${rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
   # motion.drop_flash_ms 0, or ui.motion off (board 22: "off: none"): no flash at all, not one for the frame before a timer of 0 ms
-  flash = ''if -F "#{&&:#{!=:${bar.pushed "DROP_FLASH" "motion.drop_flash_ms"},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}" { ${lib.concatStringsSep " ; " [ (set "E" (var "S")) (later "DROP_FLASH" "motion.drop_flash_ms" "set-environment -gu DND_E ; ${redraw}") ]} }'';
+  # Full then blends to the current tab's colour in three frames 17 ms apart (board 22: 3 frames, 48 ms; ≥ 16.5 ms a frame): each step its own
+  # timer from the release, none inside another, each only while E is still this tab (a later drop owns it).
+  hold = bar.pushed "DROP_FLASH" "motion.drop_flash_ms";
+  stillE = "##{==:##{DND_E},${var "S"}}";
+  step = ms: c: laterMs ms "if -F '${stillE}' { ${c} ; ${redraw} }";
+  full = "#{==:${bar.pushed "MOTION" "ui.motion"},full}";
+  flash = ''if -F "#{&&:#{!=:${hold},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}" { ${lib.concatStringsSep " ; " [
+    (set "E" (var "S")) (unset [ "F" ])
+    ''if -F "${full}" { ${lib.concatStringsSep " ; " [
+      (step hold "set-environment -gh DND_F 1") (step "#{e|+|:${hold},17}" "set-environment -gh DND_F 2")
+      (step "#{e|+|:${hold},34}" "set-environment -gh DND_F 3") (step "#{e|+|:${hold},51}" "set-environment -gu DND_E ; set-environment -gu DND_F")
+    ]} } { ${step hold "set-environment -gu DND_E"} }''
+  ]} }'';
   drop = lib.concatStringsSep " ; " ([
     (do "move-window #{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},-a,-b} -s '${source}' -t '${var "B"}:#{?${less "#{W:#{?window_end_flag,#{window_index},}}" (var "P")},${diff (var "P") "1"},${var "P"}}'")
     (do "move-window -r -t '${var "B"}:'")
@@ -233,6 +245,7 @@ in
   inherit on tabs hint says cancelledHere;
   line = "#{E:@daneel_drag_ghost}";
   dropped = same "#{window_id}" (var "E");
+  blendAt = n: same (var "F") (toString n);
   # `other`: what a press does that is not on a tab
   lines = other:
     lib.mapAttrsToList (n: v: ''set -g @daneel_drag_${n} "${v}"'') options
@@ -244,7 +257,7 @@ in
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJ") ++ [ "set-environment -gu DANEEL_RENAMING" ];
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF") ++ [ "set-environment -gu DANEEL_RENAMING" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

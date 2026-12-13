@@ -29,6 +29,11 @@ pub const SELECTED: u32 = 0x2a3242;
 pub const SELECTION: u32 = 0x3a2f55;
 pub const PREVIEW: u32 = 0x12151c;
 pub const LINE: u32 = 0x2f3644;
+/// Board 22 "Drop flash", ui.motion full: after the hold a dropped tab goes from UI to ACTIVE in three frames, 75, 50 and 25 % of UI (MOST,
+/// HALF, LEAST; no digits: check-theme reads names of capitals).
+pub const BLEND_MOST: u32 = 0xb49fff;
+pub const BLEND_HALF: u32 = 0xa3a3ff;
+pub const BLEND_LEAST: u32 = 0x93a6ff;
 
 #[cfg(test)]
 mod tests {
@@ -52,6 +57,22 @@ mod tests {
     }
 
     /// Every state's ink stays readable on every ground it is drawn on (4.5:1, WCAG AA for text): the selected row is the darkest test.
+    /// Each blend step is that share of UI over ACTIVE, channel by channel, rounded.
+    #[test]
+    fn the_blend_goes_from_ui_to_active() {
+        let mix = |t: f64| {
+            let ch = |s: u32| {
+                let (u, a) = (f64::from((UI >> s) & 0xff), f64::from((ACTIVE >> s) & 0xff));
+                ((u * t + a * (1.0 - t)).round() as u32) << s
+            };
+            ch(16) | ch(8) | ch(0)
+        };
+        assert_eq!(
+            [BLEND_MOST, BLEND_HALF, BLEND_LEAST],
+            [mix(0.75), mix(0.5), mix(0.25)]
+        );
+    }
+
     #[test]
     fn the_marks_can_be_read_where_they_are_drawn() {
         for (name, ink) in [
