@@ -55,6 +55,13 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "config.diff",
+        args: &[],
+        risk: Risk::None,
+        summary: "what is configured against what the running service runs",
+        panel: false,
+    },
+    Action {
         id: "config.explain",
         args: &["key?"],
         risk: Risk::None,

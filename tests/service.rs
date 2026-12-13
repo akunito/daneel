@@ -727,3 +727,79 @@ fn an_ask_of_this_machine_is_snoozed_too() {
         );
     }
 }
+
+/// `config diff` (board 41): what the files say against what the running service runs; keys a popup reads when it opens are not the service's.
+#[test]
+fn diff_says_what_the_service_does_not_run_yet() {
+    let Some(l) = Lab::new("cdiff", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let diff = || {
+        let o = l
+            .daneel(&["--json", "config", "diff"])
+            .output()
+            .expect("spawn");
+        let text = String::from_utf8(o.stdout).expect("utf-8");
+        (
+            o.status.code(),
+            parse(text.trim_end()).unwrap_or_else(|e| panic!("{e}: {text}")),
+        )
+    };
+    let (rc, v) = diff();
+    assert_eq!(
+        (
+            rc,
+            v.get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_str)
+        ),
+        (Some(1), Some("no_service")),
+        "{v}"
+    );
+    let s = l.service();
+    l.wait("both hosts", served);
+    let (rc, v) = diff();
+    assert_eq!(
+        (rc, v.get("data").map(Value::to_string).as_deref()),
+        (Some(0), Some("[]")),
+        "{v}"
+    );
+
+    let file = l.h.path("c/daneel/config.json");
+    let good = std::fs::read_to_string(&file).expect("read");
+    let changed = good.replacen(
+        r#""interval_ms":500"#,
+        r#""interval_ms":500,"timeout_ms":4000"#,
+        1,
+    );
+    assert_ne!(good, changed);
+    let changed = changed.replacen('{', r#"{"panel":{"preset":"vim"},"#, 1);
+    std::fs::write(&file, &changed).expect("write");
+    let (rc, v) = diff();
+    assert_eq!(rc, Some(0), "{v}");
+    assert_eq!(
+        v.get("data").map(Value::to_string).as_deref(),
+        Some(
+            r#"[{"key":"poll.timeout_ms","running":5000,"configured":4000,"file":"config.json","apply":"reload"}]"#
+        ),
+        "{v}"
+    );
+
+    // One that answers nothing to it is older than config diff.
+    drop(s);
+    let sock = l.h.runtime().join("daneel/s/client");
+    let _ = std::fs::remove_file(&sock);
+    let quiet = std::os::unix::net::UnixListener::bind(&sock).expect("bind");
+    // As an older service does: it reads the line, knows no such verb, and closes.
+    let t = std::thread::spawn(move || {
+        let (peer, _) = quiet.accept().expect("accept");
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&peer), &mut line).expect("read");
+        assert_eq!(line, "config\n");
+    });
+    let (rc, v) = diff();
+    t.join().expect("join");
+    let e = v.get("error").expect("error");
+    assert_eq!(rc, Some(1), "{v}");
+    assert!(e.to_string().contains("older"), "{v}");
+}

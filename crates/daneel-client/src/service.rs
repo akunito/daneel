@@ -151,7 +151,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 type Log = Mutex<Logger<std::io::Stderr>>;
 
 /// Runs until the process is killed.
-pub fn serve(config: &Config, runtime: &Path) -> Result<std::convert::Infallible, Error> {
+/// `running`: one JSON line of what it runs, key by key (`config diff`), answered to a bare `config` line.
+pub fn serve(
+    config: &Config,
+    runtime: &Path,
+    running: &str,
+) -> Result<std::convert::Infallible, Error> {
     let hosts: Vec<&Host> = config.enabled_hosts().collect();
     if hosts.is_empty() {
         return Err(Error::new(
@@ -181,7 +186,7 @@ pub fn serve(config: &Config, runtime: &Path) -> Result<std::convert::Infallible
         loop {
             match listener.accept() {
                 // A peer that goes away in the middle is its own problem.
-                Ok((peer, _)) => drop(answer(peer, config, &hosts, &states, &changed)),
+                Ok((peer, _)) => drop(answer(peer, config, running, &hosts, &states, &changed)),
                 // Out of descriptors, most likely: accept would fail again at once.
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -398,6 +403,7 @@ fn listen(runtime: &Path) -> Result<(UnixListener, File), Error> {
 fn answer(
     mut peer: UnixStream,
     config: &Config,
+    running: &str,
     hosts: &[&Host],
     states: &[Mutex<State>],
     changed: &Changed,
@@ -429,6 +435,8 @@ fn answer(
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
         }
+        // Without the hash: what the service runs is what is asked, whatever the asker's configuration.
+        g if g == "config\n" => return peer.write_all(running.as_bytes()),
         _ => return Ok(()),
     }
     let (now, limit) = (since_boot(), age_limit(config));
@@ -546,6 +554,24 @@ fn ask_line(line: &str, runtime: &Path, limit: Duration) -> std::io::Result<Vec<
     let mut b = Vec::new();
     s.read_to_end(&mut b)?;
     Ok(b)
+}
+
+/// What `config diff` hears from the service.
+pub enum Running {
+    /// No service, or a socket nobody answers on.
+    None,
+    /// One older than `config diff`: it answers nothing.
+    Older,
+    Values(daneel_json::Value),
+}
+
+/// What the running service runs, key by key.
+pub fn running(runtime: &Path) -> Running {
+    match ask_line("config\n", runtime, PEER_TIMEOUT) {
+        Ok(b) if b.is_empty() => Running::Older,
+        Ok(b) => parse_bytes(&b).map_or(Running::Older, Running::Values),
+        Err(_) => Running::None,
+    }
 }
 
 /// `ls` from a running service; `None` when there is none, or it does not answer as expected, and the hosts have to be asked directly.

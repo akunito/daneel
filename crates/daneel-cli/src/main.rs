@@ -46,6 +46,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   config list             every key: --section S, --changed (what a file sets), --all
   config export           what the configuration sets, as TOML (--section S; local keys are left out)
   config import FILE      every key of FILE into local.toml, or the file of --scope; --dry-run shows what changes
+  config diff             what is configured against what the running service runs
   config set KEY VALUE    set a key in local.toml; --scope shared: config.toml, machine: its [machine.SELF] table
   config unset KEY        take a key out of local.toml, or of the file of --scope
   actions                 list the actions
@@ -297,6 +298,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["config", "get", key] => get(a, key),
         ["config", "list"] => config_list(a),
         ["config", "export"] => config_export(a),
+        #[cfg(feature = "client")]
+        ["config", "diff"] => config_diff(a),
         ["config", "import", file] => config_import(a, file),
         ["config", "explain"] => explain(a, None),
         ["config", "explain", key] => explain(a, Some(key)),
@@ -322,7 +325,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["client", "run"] => {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-            match daneel_client::serve(&load(a)?, &runtime)? {}
+            let l = layers(a)?;
+            let c = l.config()?;
+            match daneel_client::serve(&c, &runtime, &running_line(&l)?)? {}
         }
         #[cfg(feature = "client")]
         ["panel", state @ ..] if !a.json && state.len() <= 1 => {
@@ -752,6 +757,121 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
         ),
     ]);
     Ok(Output::ok(text, json))
+}
+
+/// What the service runs, for `config diff`: when it started and the value of every key that a file sets.
+#[cfg(feature = "client")]
+fn running_line(l: &Layers) -> Result<String, Error> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let values = l
+        .explain(None)?
+        .into_iter()
+        .filter_map(|e| Some((e.key, e.value?)))
+        .collect::<Vec<_>>();
+    let line = Value::object([
+        ("since", Value::Int(i64::try_from(since).unwrap_or(0))),
+        ("values", Value::Object(values)),
+    ]);
+    Ok(line.to_string())
+}
+
+/// What a key amounts to: its value, or its default.
+#[cfg(feature = "client")]
+fn effective(key: &str, v: Option<&Value>) -> Option<Value> {
+    v.cloned()
+        .or_else(|| meta(key)?.default.and_then(|d| daneel_json::parse(d).ok()))
+}
+
+/// `config diff`: what the files say now against what the running service runs (board 41). Keys applied when a popup opens are not the
+/// service's: they show at the next open, and are left out.
+#[cfg(feature = "client")]
+fn config_diff(a: &Args) -> Result<Output, Error> {
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    let l = layers(a)?;
+    let now = l.explain(None)?;
+    let got = match daneel_client::running(&runtime) {
+        daneel_client::Running::Values(v) => v,
+        daneel_client::Running::Older => {
+            return Err(Error::new(
+                Code::NoService,
+                "the service that runs is older than config diff",
+            )
+            .human("restart it: daneel client reload"));
+        }
+        daneel_client::Running::None => {
+            return Err(Error::new(Code::NoService, "no client service is running"));
+        }
+    };
+    let since = got.get("since").and_then(Value::as_i64).unwrap_or(0);
+    let empty = Value::Object(Vec::new());
+    let ran = got.get("values").unwrap_or(&empty);
+    let mut keys: Vec<&str> = now.iter().map(|e| e.key.as_str()).collect();
+    if let Some(o) = ran.as_object() {
+        keys.extend(
+            o.iter()
+                .map(|(k, _)| k.as_str())
+                .filter(|k| !now.iter().any(|e| e.key == *k)),
+        );
+    }
+    keys.sort_by_key(|k| rank(k));
+    let mut rows = Vec::new();
+    for key in keys {
+        let Some(k) = meta(key) else { continue };
+        if k.apply == config::keys::Apply::Open {
+            continue;
+        }
+        let e = now.iter().find(|e| e.key == key);
+        let configured = effective(key, e.and_then(|e| e.value.as_ref()));
+        let running = effective(key, ran.get(key));
+        if configured == running {
+            continue;
+        }
+        let file = e
+            .and_then(|e| e.from.first())
+            .map_or_else(|| "default".to_owned(), |f| file_of(f));
+        rows.push((key.to_owned(), running, configured, file, k.apply));
+    }
+    let age = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+        .saturating_sub(u64::try_from(since).unwrap_or(0));
+    let ago = match age {
+        0..60 => format!("{age} s"),
+        60..3600 => format!("{} min", age / 60),
+        3600..86400 => format!("{} h", age / 3600),
+        _ => format!("{} d", age / 86400),
+    };
+    let word = |v: &Option<Value>| v.as_ref().map_or_else(|| "nothing".to_owned(), shown);
+    let mut text = format!("configured, against the service that runs (since {ago})\n");
+    let wk = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+    for (key, running, configured, file, apply) in &rows {
+        let change = format!("{} → {}", word(running), word(configured));
+        text.push_str(&format!(
+            "● {key:wk$}  {change}  {file}  {}\n",
+            apply.name()
+        ));
+    }
+    text.push_str(&match rows.len() {
+        0 => "the service runs what is configured\n".to_owned(),
+        1 => "1 change · daneel client reload\n".to_owned(),
+        n => format!("{n} changes · daneel client reload\n"),
+    });
+    let json = rows
+        .into_iter()
+        .map(|(key, running, configured, file, apply)| {
+            Value::object([
+                ("key", Value::from(key)),
+                ("running", running.unwrap_or(Value::Null)),
+                ("configured", configured.unwrap_or(Value::Null)),
+                ("file", Value::from(file)),
+                ("apply", Value::from(apply.name())),
+            ])
+        })
+        .collect();
+    Ok(Output::ok(text, Value::Array(json)))
 }
 
 /// `config export [--section S]`: what the configuration sets there, as TOML with a line that says where it comes from, or the tree with --json.
