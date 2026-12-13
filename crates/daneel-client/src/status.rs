@@ -21,6 +21,10 @@ pub(crate) struct HostStatus<'a> {
     /// How old the last good answer is.
     pub age: Option<Duration>,
     pub stale: Stale,
+    /// Since when it is down (unix seconds): from the second poll it missed (board 24), so one lost answer shows nothing.
+    pub down: Option<i64>,
+    /// Seconds east of UTC, for `since HH:MM`.
+    pub utc: i64,
 }
 
 /// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
@@ -251,29 +255,27 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
         }
         (Some(_), _) => {
             let stale = is_stale(h);
-            // ◐ while it is tried again and what it said is recent; after that it is off: `·`, dim (board Legend).
+            // Board 24: ◐ while it is tried again and what it said is recent, its counts dim; after stale.after_s it is off, `·` and no counts.
+            // Since when: the static frame of every ui.motion (the 1 Hz m:ss of full and reduced waits for the frame decision).
             let off = !stale && h.age.is_some();
-            let _ = if off {
-                write!(out, "{}·", of(theme::DIM))
-            } else {
-                write!(out, "{}◐", of(theme::WORKING))
+            let since = h.down.map(|d| crate::clock::hm(d.max(0) as u64, h.utc));
+            let _ = match (off, &since) {
+                (true, Some(t)) => write!(out, "{}· off since {t} ", of(theme::DIM)),
+                (true, None) => write!(out, "{}· off ", of(theme::DIM)),
+                (false, Some(t)) => {
+                    write!(out, "{}◐ {}since {t}", of(theme::WORKING), of(theme::DIM))
+                }
+                (false, None) => write!(out, "{}◐", of(theme::WORKING)),
             };
+            if off {
+                return;
+            }
             if let (true, Some(c)) = (stale, h.counts) {
                 marks(out, c, paper, false, true);
             }
-            let _ = match (h.age.map(|a| a.as_secs()), stale) {
-                (None, _) => write!(out, " {}no answer ", of(theme::DIM)),
-                // Coarse: the bar is drawn again whenever the line changes.
-                (Some(0..60), _) => write!(out, " {}· stale ", of(theme::DIM)),
-                (Some(s), true) => write!(out, " {}· stale, seen {}m ago ", of(theme::DIM), s / 60),
-                (Some(s), false) => {
-                    let (n, unit) = match s {
-                        0..3600 => (s / 60, 'm'),
-                        3600..86_400 => (s / 3600, 'h'),
-                        _ => (s / 86_400, 'd'),
-                    };
-                    write!(out, " {}off, seen {n}{unit} ago ", of(theme::DIM))
-                }
+            let _ = match h.age {
+                None => write!(out, " {}no answer ", of(theme::DIM)),
+                Some(_) => write!(out, " "),
             };
         }
         (None, None) => {
@@ -312,6 +314,8 @@ mod tests {
             error: Some(&gone),
             age: Some(Duration::from_secs(age)),
             stale,
+            down: None,
+            utc: 0,
         };
         let soon = Stale {
             after: Duration::from_secs(60),
@@ -345,6 +349,8 @@ mod tests {
             error: None,
             age: Some(Duration::ZERO),
             stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
         };
         let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
         let human = Error::new(Code::HostAuth, "x");
@@ -355,6 +361,8 @@ mod tests {
             error: Some(error),
             age: age.map(Duration::from_secs),
             stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
         };
         for (hosts, want) in [
             (vec![], ""),
@@ -391,6 +399,8 @@ mod tests {
                     error: None,
                     age: None,
                     stale: Stale::DEFAULT,
+                    down: None,
+                    utc: 0,
                 }],
                 "host-c …",
             ),
@@ -520,6 +530,9 @@ mod tests {
             error,
             age: Some(Duration::from_secs(age)),
             stale: Stale::DEFAULT,
+            // 16:52:30 UTC, shown an hour east
+            down: error.map(|_| 1_797_180_750),
+            utc: 3600,
         };
         let b = bar(
             &[
@@ -543,7 +556,7 @@ mod tests {
         );
         assert_eq!(
             plain(&b.hosts),
-            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ !1 ✓1 ⧗2 · stale   host-d · off, seen 12m ago   host-e ⚠ auth   host-g ⚠ host key   host-f … "
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 !1 ✓1 ⧗2   host-d · off since 17:52   host-e ⚠ auth   host-g ⚠ host key   host-f … "
         );
         // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
         // asks' colour, never `!`, which is an agent that asks.

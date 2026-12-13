@@ -65,7 +65,7 @@ The same in JSON:
 | `ssh.program` | `ssh` | the ssh to run |
 | `ssh.config` | the user's own | `ssh -F`; an absolute path |
 | `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd |
-| `stale.after_s` | `600` | a host that has not answered for this long is off (`·` and its age); until then what it last said still holds (`◐`) (60 to 86400) |
+| `stale.after_s` | `600` | a host that has not answered for this long is off on its chip (`· off since HH:MM`); until then what it last said still holds (`◐ since HH:MM`, from the second poll it missed) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |
 | `next.chain_s` | `600` | how long after the last `daneel next` (`prefix a`) another one goes on with its chain, and `back` returns to where the chain began (60 to 3600) |

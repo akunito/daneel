@@ -85,6 +85,10 @@ struct State {
     error: Option<(Error, Duration)>,
     /// The last good answer, kept while the host fails, and when it came (`since_boot`).
     last: Option<(Reply, Duration)>,
+    /// Polls missed in a row, and since when (unix seconds) the host is down: from the second (board 24: one lost answer shows nothing),
+    /// kept through every failure after it, so `since HH:MM` does not move.
+    misses: u32,
+    down: Option<i64>,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -305,12 +309,20 @@ fn watch(
                     error: None,
                     last: Some((r, since_boot())),
                     snoozed,
+                    misses: 0,
+                    down: None,
                 };
                 drop(held);
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
-                lock(state).error = Some((e, since_boot()));
+                let mut held = lock(state);
+                held.error = Some((e, since_boot()));
+                held.misses = held.misses.saturating_add(1);
+                if held.misses == 2 {
+                    held.down = Some(unix_now());
+                }
+                drop(held);
                 // Never more often than a host that works.
                 backoff.bad().max(interval.saturating_sub(now - start))
             }
@@ -356,6 +368,12 @@ fn age_limit(config: &Config) -> Limit {
 fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (String, status::Bar) {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
+    // `date +%z` only while a host is down, which is when a time is shown
+    let utc = if held.iter().any(|s| s.down.is_some()) {
+        crate::clock::utc_offset_cached()
+    } else {
+        0
+    };
     let rows: Vec<HostStatus> = hosts
         .iter()
         .zip(&held)
@@ -365,9 +383,16 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 host: &h.name,
                 counts: last.map(|(r, _)| counted(r, &s.snoozed, unix_now())),
                 rejected: last.map_or(0, |(r, _)| r.rejected),
-                error: s.error.as_ref().map(|(e, _)| e),
+                // One poll missed is not shown yet (board 24); what a person must fix is, at once.
+                error: s
+                    .error
+                    .as_ref()
+                    .filter(|(e, _)| s.misses >= 2 || e.code.exit() == daneel_core::Exit::Human)
+                    .map(|(e, _)| e),
                 age: s.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
                 stale: crate::Stale::of(config),
+                down: s.down,
+                utc,
             }
         })
         .collect();
@@ -774,6 +799,47 @@ mod tests {
         assert!(e.message.starts_with("restart the service"), "{e:?}");
     }
 
+    /// Board 24: one missed poll shows nothing on the bar; from the second, ◐ since when; what a person must fix, at once.
+    #[test]
+    fn a_host_is_down_from_its_second_missed_poll() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let host = Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+        };
+        let chip = |misses, down, code| {
+            let states = [Mutex::new(State {
+                last: Some((reply(42, 99, "working"), since_boot())),
+                error: Some((Error::new(code, "x"), since_boot())),
+                misses,
+                down,
+                ..State::default()
+            })];
+            // what tmux draws of it: the styles out
+            let mut out = String::new();
+            let hosts = status_now(&config, &[&host], &states).1.hosts;
+            let mut rest = hosts.as_str();
+            while let Some((before, after)) = rest.split_once("#[") {
+                out.push_str(before);
+                rest = after.split_once(']').expect("closed").1;
+            }
+            out + rest
+        };
+        let one = chip(1, None, Code::HostTimeout);
+        assert!(one.contains("host-a ●") && !one.contains('◐'), "{one}");
+        let two = chip(2, Some(unix_now()), Code::HostTimeout);
+        assert!(two.contains("host-a ◐ since "), "{two}");
+        let auth = chip(1, None, Code::HostAuth);
+        assert!(auth.contains("host-a ⚠ auth"), "{auth}");
+    }
+
     /// What the socket takes for a snooze, and what it refuses.
     #[test]
     fn a_snooze_request_is_checked() {
@@ -787,9 +853,8 @@ mod tests {
         };
         let hosts = [&host];
         let states = [Mutex::new(State {
-            error: None,
             last: Some((reply(42, 99, "blocked:question"), Duration::ZERO)),
-            snoozed: Vec::new(),
+            ..State::default()
         })];
         for (args, said) in [
             ("host-a 42-99 5", "ERR usage\n"),

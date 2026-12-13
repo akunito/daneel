@@ -61,7 +61,7 @@ pub fn run(
     if let Some(h) = host {
         panel.only_host(h);
     }
-    panel.utc_offset(utc_offset());
+    panel.utc_offset(daneel_client::utc_offset());
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;
     let news = Arc::new(Mutex::new(News::default()));
@@ -307,34 +307,6 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
     }
 }
 
-/// Seconds east of UTC, from `date +%z` (std has no time zone); 0 when it cannot be told. Once: a panel is open for minutes.
-pub fn utc_offset() -> i64 {
-    let out = std::process::Command::new("date").arg("+%z").output();
-    let z = out
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| o.stdout)
-        .unwrap_or_default();
-    offset_of(std::str::from_utf8(&z).unwrap_or("").trim())
-}
-
-/// `+0100`, `-0330`, `+0545`: seconds east of UTC; anything else 0.
-fn offset_of(z: &str) -> i64 {
-    let (sign, digits) = match z.as_bytes().first() {
-        Some(b'+') => (1, &z[1..]),
-        Some(b'-') => (-1, &z[1..]),
-        _ => return 0,
-    };
-    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return 0;
-    }
-    let (h, m): (i64, i64) = (
-        digits[..2].parse().unwrap_or(0),
-        digits[2..].parse().unwrap_or(0),
-    );
-    sign * (h * 3600 + m * 60)
-}
-
 #[cfg(test)]
 mod tests {
     /// privacy.palette_history false: the palette has no file to read or write.
@@ -347,22 +319,5 @@ mod tests {
         let off = c(r#"{"hosts":{"host-a":{}},"privacy":{"palette_history":false}}"#);
         assert_eq!(super::history_file(&on), crate::recent::path());
         assert_eq!(super::history_file(&off), None);
-    }
-
-    #[test]
-    fn offsets_as_date_says_them() {
-        for (z, s) in [
-            ("+0000", 0),
-            ("+0100", 3600),
-            ("-0330", -12_600),
-            ("+0545", 20_700),
-            ("-1200", -43_200),
-            ("", 0),
-            ("CET", 0),
-            ("+01", 0),
-            ("+01:00", 0),
-        ] {
-            assert_eq!(super::offset_of(z), s, "{z}");
-        }
     }
 }

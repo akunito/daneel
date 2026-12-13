@@ -1,6 +1,7 @@
 //! What a client does with its hosts: ask them all at once, report on them (`doctor`), list their panes (`ls`), keep watching them (`client run`).
 
 mod bar;
+pub mod clock;
 mod doctor;
 pub mod export;
 mod list;
@@ -10,6 +11,7 @@ mod service;
 mod status;
 
 pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS};
+pub use clock::utc_offset;
 pub use doctor::doctor;
 pub use list::{list, picker};
 pub use service::{Running, cached, panel_now, running, serve, snooze, status_line};
