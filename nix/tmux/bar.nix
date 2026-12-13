@@ -145,23 +145,26 @@ let
     read -r max at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
     declare -A last width ids_of sess
-    declare -A pid
+    declare -A keys_of
     while read -r a w s st p g; do
       [ "$st" != off ] || continue
       k=''${g:-$s}
-      ids_of[$k]+="$s "
-      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s pid[$k]=$p; fi
-    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{client_pid} #{?session_grouped,#{session_group},}' 2>/dev/null)
+      ids_of[$k]+="$s " keys_of[$k]+="$p "
+      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s; fi
+    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{client_pid}.#{client_created} #{?session_grouped,#{session_group},}' 2>/dev/null)
     declare -A done # a window that is in two sessions gets its line from one of them
     for k in "''${!ids_of[@]}"; do
       w=''${width[$k]} sessions=(''${ids_of[$k]})
       ids=() w15=() w11=() curs=() idx=() on=-1
-      # a tab its client hides (hiddenTab) takes no room in that client's layout
-      while read -r i a b x act c hid cur; do
+      # A view hidden (hiddenTab) by every client of these sessions that has a bar takes no room: one layout serves them all, so a tab
+      # that one of them still draws keeps its room (else its lines would overflow there and lose tabs; a gap where it is hidden is all
+      # that costs). The current tab is always drawn. (audit D4e-2)
+      hid="1"; for p in ''${keys_of[$k]}; do hid="#{&&:$hid,#{m:*␞$p #{@daneel_host}␞*,#{DANEEL_HIDDEN}}}"; done
+      while read -r i a b x act c h cur; do
         (( act )) && on=''${#ids[@]}
-        if (( hid )); then w15+=(0) w11+=(0); else w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))"); fi
+        if (( h && ! act )); then w15+=(0) w11+=(0); else w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))"); fi
         ids+=("$i") idx+=("$x") curs+=("$cur")
-      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{?#{&&:#{@daneel_host},#{m:*␞'"''${pid[$k]}"' #{@daneel_host}␞*,#{DANEEL_HIDDEN}}},1,0} #{@row}')
+      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{?#{@daneel_host},'"$hid"',0} #{@row}')
       layout() {
         nrows=1 n=0 x=1 rows=() x0=0 ws=("$@")
         (( w >= ${toString minCols} )) && x=$((1 + ${toString countsCols}))
@@ -219,12 +222,13 @@ let
     [ "$at" = "$max" ] || $T set -gq @daneel_rows_at "$max"
   '';
 
-  # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞PID HOST␞ records; a
-  # glob, exact for one client and host, measured on 3.7b and 3.8a in #{W:} and #{E:})
+  # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞KEY HOST␞ records, KEY
+  # its pid and when it was made; a glob, exact for one client and host, measured on 3.7b and 3.8a in #{W:} and #{E:}). The current tab
+  # is drawn all the same: a bar without the tab one looks at says nothing of where one is (audit D4e-2).
   # In an option, read with E: as @daneel_tab_state, and inside the tab's own branch (checks.tmux-bar's redraw, two runs each: none 7400 µs
   # on 3.7b and 3600 on 3.8a; written out in each line's formats 8200-8800 and 3800-4000; so 7900 and 3800). A tab of this machine never
   # reaches the glob.
-  hiddenTab = "#{?#{@daneel_host},#{?#{m:*␞#{client_pid} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0},0}";
+  hiddenTab = "#{?#{@daneel_host},#{?window_active,0,#{?#{m:*␞#{client_pid}.#{client_created} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0}},0}";
   tabs = here0:
     let here = "#{?${here0},#{?#{E:@daneel_tab_hidden},0,1},0}";
         one = f: "#{?${here0},#{?#{E:@daneel_tab_hidden},,#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] },}";

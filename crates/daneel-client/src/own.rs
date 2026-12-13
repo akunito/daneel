@@ -268,8 +268,18 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
         .ok_or("tmux did not take it")
 }
 
-/// The hosts a client hides, in DANEEL_HIDDEN's `␞PID HOST␞` records: one a pair, so the bar tests one with a glob,
-/// #{m:*␞#{client_pid} HOST␞*,#{DANEEL_HIDDEN}} (exact for this client and host: names are [a-z0-9-], a pid digits; a glob is ≈ 3 µs in a
+/// What names a client in DANEEL_HIDDEN: its pid and when it was made, so that a later client with the same pid is not taken for it
+/// (audit D4e-2: records stay until the next change; measured on 3.7b and 3.8a, e.g. `3016606.1797178778`).
+/// A macro, so that concat! builds each format with it at compile time.
+#[macro_export]
+macro_rules! client_key {
+    () => {
+        "#{client_pid}.#{client_created}"
+    };
+}
+
+/// The hosts a client hides, in DANEEL_HIDDEN's `␞KEY HOST␞` records (client_key!): one a pair, so the bar tests one with a glob,
+/// #{m:*␞KEY HOST␞*,#{DANEEL_HIDDEN}} (exact for this client and host: names are [a-z0-9-], a key digits and a dot; a glob is ≈ 3 µs in a
 /// #{W:} loop, a regex ≈ 13: bar.nix).
 pub fn hidden_in<'a>(records: &'a str, pid: &'a str) -> impl Iterator<Item = &'a str> {
     records
@@ -309,7 +319,7 @@ pub fn hide(config: &Config, host: &str, on: bool) -> Result<(), &'static str> {
         &[
             "list-clients",
             "-F",
-            "#{client_pid} #{client_name}",
+            concat!(client_key!(), " #{client_name}"),
             ";",
             "display-message",
             "-p",
@@ -331,6 +341,7 @@ pub fn hide(config: &Config, host: &str, on: bool) -> Result<(), &'static str> {
         }
     }
     let pid = pid.ok_or("that tmux client is gone")?;
+    // read, then written: two clients that change theirs at the same moment may lose one change (accepted: a click again mends it)
     let after = hidden_after(records, &live, pid, host, on);
     local_tmux(
         config,
@@ -361,7 +372,7 @@ pub fn hidden(config: &Config) -> Option<Vec<String>> {
             "-p",
             "-c",
             &c.name,
-            "#{client_pid}\t#{DANEEL_HIDDEN}",
+            concat!(client_key!(), "\t#{DANEEL_HIDDEN}"),
         ],
         DEADLINE,
     )?;
@@ -923,6 +934,7 @@ pub fn whose(config: &Config) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{bound, hidden_after, hidden_in, in_chain};
+    use std::time::Duration;
 
     /// Board 27's Hide from bar: per client, records of clients gone dropped, a host once, an empty record gone.
     #[test]
@@ -949,7 +961,6 @@ mod tests {
         assert_eq!(r, "␞10 host-c␞");
         assert_eq!(hidden_after(&r, &["10"], "10", "host-c", false), "␞");
     }
-    use std::time::Duration;
 
     /// next.chain_s: how long after the last `next` another one still goes on with its chain.
     #[test]

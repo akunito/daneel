@@ -1,5 +1,6 @@
-//! The line for a tmux status bar. tmux expands what a `#()` prints once more, so the line is built only from numbers, fixed marks and host names, which are
-//! letters, digits and dashes: nothing a host says ever gets into it, error messages included.
+//! The line for a tmux status bar. tmux expands what a `#()` prints once more, and the hosts line itself again (#{E:DANEEL_HOSTS}: a `#(…)`
+//! there runs, a `%` goes through strftime), so the line is built only from numbers, fixed marks, host names (letters, digits and dashes)
+//! and labels with any `#` and `%` doubled: nothing a host says ever gets into it, error messages included.
 
 use crate::Stale;
 use daneel_core::state::Counts;
@@ -158,7 +159,8 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
             // each client): the chip is a branch, where , and } are written #, and #} (measured on 3.7b and 3.8a; a label has no #)
             let _ = write!(
                 chips,
-                "#{{?#{{m:*␞#{{client_pid}} {}␞*,#{{DANEEL_HIDDEN}}}},,{}}}",
+                "#{{?#{{m:*␞{} {}␞*,#{{DANEEL_HIDDEN}}}},,{}}}",
+                crate::client_key!(),
                 h.host,
                 one.replace(',', "#,").replace('}', "#}")
             );
@@ -302,7 +304,14 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
         theme::HOST_CHIP
     };
     let of = |color| ink(color, paper);
-    let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.label);
+    // valid_label refuses # and %, so this copies nothing today; but the hosts line is expanded again (#{E:DANEEL_HOSTS}), where a # would
+    // be #(…) run by tmux and a % strftime (audit D4e-2, measured on 3.7b and 3.8a): one relaxed check must not become that
+    if h.label.contains(['#', '%']) {
+        let safe = h.label.replace('#', "##").replace('%', "%%");
+        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), safe);
+    } else {
+        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.label);
+    }
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.code.exit() == Exit::Human => {
@@ -566,7 +575,7 @@ mod tests {
         }
     }
 
-    const HIDES: &str = "#{?#{m:*␞#{client_pid} ";
+    const HIDES: &str = concat!("#{?#{m:*␞", crate::client_key!(), " ");
 
     /// The hosts line as a client that hides nothing gets it (#{E:DANEEL_HOSTS}): each hidden-or-not branch taken, #, and #} unescaped.
     fn shown(s: &str) -> String {
@@ -611,7 +620,7 @@ mod tests {
         assert_eq!(b.hosts.matches(HIDES).count(), 1, "{}", b.hosts);
         assert!(
             b.hosts
-                .contains("#{?#{m:*␞#{client_pid} host-b␞*,#{DANEEL_HIDDEN}},,"),
+                .contains("#{?#{m:*␞#{client_pid}.#{client_created} host-b␞*,#{DANEEL_HIDDEN}},,"),
             "{}",
             b.hosts
         );
@@ -621,6 +630,30 @@ mod tests {
             b.hosts
         );
         assert!(plain(&shown(&b.hosts)).contains(" a,b}c "), "{}", b.hosts);
+    }
+
+    /// The hosts line is expanded again: a label that got past valid_label with # or % in it is shown as it is, never run or strftimed.
+    #[test]
+    fn a_label_is_never_a_format() {
+        let h = HostStatus {
+            host: "host-b",
+            label: "a#(x)%Y",
+            counts: Some(Counts::default()),
+            rejected: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: crate::Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let b = bar(&[h], Some("host-a"), true);
+        assert!(
+            b.hosts.contains(" a##(x)%%Y ") && !b.hosts.contains("a#(x)"),
+            "{}",
+            b.hosts
+        );
     }
 
     /// What tmux draws of it, for lines with no formats in them.
@@ -832,7 +865,7 @@ mod tests {
         // Those of the hosts that answer, or did until just now.
         assert!(plain(&b.counts).contains("!2 ✗0 ✓2 ⧗4"));
         // Nothing for tmux to run or to fill in: the hosts line is expanded again (#{E:DANEEL_HOSTS}), and its only formats are the hide
-        // branches, four #{ each (#{?, #{m:, #{client_pid}, #{DANEEL_HIDDEN}).
+        // branches, five #{ each (#{?, #{m:, #{client_pid}, #{client_created}, #{DANEEL_HIDDEN}).
         for s in [&shown(&b.hosts), &b.counts] {
             assert!(
                 !s.contains("#(") && !s.contains("#{") && !s.contains('%'),
@@ -841,7 +874,7 @@ mod tests {
         }
         assert_eq!(
             b.hosts.matches("#{").count(),
-            4 * b.hosts.matches(HIDES).count(),
+            5 * b.hosts.matches(HIDES).count(),
             "{}",
             b.hosts
         );

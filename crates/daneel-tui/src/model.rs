@@ -260,11 +260,12 @@ impl Panel {
         self.arrange();
     }
 
-    /// What is shown for that host: its alias, or its name.
+    /// Whether this client hides that host from its bar.
     pub(crate) fn hides(&self, name: &str) -> bool {
         self.hidden.iter().any(|h| h == name)
     }
 
+    /// What is shown for that host: its alias, or its name.
     pub(crate) fn label<'a>(&'a self, name: &'a str) -> &'a str {
         self.labels
             .iter()

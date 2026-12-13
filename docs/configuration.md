@@ -186,6 +186,8 @@ set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b
 set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
 ```
 
+The hosts line is read as `#{E:DANEEL_HOSTS}`: each client draws it for itself, without the chips it hides (`daneel hide`). A format written before that, with a plain `#{DANEEL_HOSTS}`, shows tmux's markup instead of the chips: change it to `#{E:DANEEL_HOSTS}`.
+
 `daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).
 
 `daneel status` prints the same line; it only asks the service, so it returns at once.

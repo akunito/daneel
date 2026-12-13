@@ -664,7 +664,7 @@
                 [ "$(ti show -gv @daneel_rows_at)" = 4 ] || { echo "$t: the layout did not say what it was for" >&2; exit 1; }
                 # board 27's Hide from bar (D4e): views of a machine this client hides are not drawn for it and take no room in its layout
                 # (own::hide's ␞PID HOST␞ records); shown again, the layout is what it was
-                cpid=$(ti list-clients -F '#{client_pid}')
+                cpid=$(ti list-clients -F '#{client_pid}.#{client_created}')
                 for w in 1 2 3 4; do ti set -w -t main:$w @daneel_host host-b; done
                 ti set-environment -gh DANEEL_HIDDEN "␞$cpid host-b␞"
                 ti run-shell "$(ti show -gv @daneel_rows)"
@@ -675,6 +675,26 @@
                 for _ in $(seq 50); do ! "$t" -S "$o" capture-pane -p -t lab | grep -qE 'three|four' && break; sleep 0.1; done
                 cap=$("$t" -S "$o" capture-pane -p -t lab)
                 { ! printf '%s' "$cap" | grep -qE 'three|four|five' && printf '%s' "$cap" | grep -q six; } || { echo "$t: hidden views are drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                # the current tab is drawn all the same
+                ti select-window -t main:2; ti refresh-client -S
+                for _ in $(seq 50); do "$t" -S "$o" capture-pane -p -t lab | grep -q three && break; sleep 0.1; done
+                cap=$("$t" -S "$o" capture-pane -p -t lab)
+                { printf '%s' "$cap" | grep -q three && ! printf '%s' "$cap" | grep -qE 'four|five'; } || { echo "$t: the current tab, hidden, is not drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                ti select-window -t main:0
+                # a second client of the session, which hides nothing: one layout serves both, so the views keep their room; hidden by both, not
+                "$t" -S "$o" new-window -d -t lab "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
+                for _ in $(seq 50); do [ "$(ti list-clients | wc -l)" = 2 ] && break; sleep 0.1; done
+                ti run-shell "$(ti show -gv @daneel_rows)"
+                rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
+                [ "$rows" = "0 1 2 3 hr " ] || { echo "$t: a view one client hides took the room another draws it in: rows $rows" >&2; exit 1; }
+                # the records built here: tmux writes ␞ in a -F of its own as _ in this sandbox's locale
+                rec=␞; for k in $(ti list-clients -F '#{client_pid}.#{client_created}'); do rec="$rec$k host-b␞"; done
+                ti set-environment -gh DANEEL_HIDDEN "$rec"
+                ti run-shell "$(ti show -gv @daneel_rows)"
+                rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
+                [ "$rows" = "0 1 2 " ] || { echo "$t: views every client hides still take room: rows $rows" >&2; exit 1; }
+                "$t" -S "$o" kill-window -t lab:1
+                for _ in $(seq 50); do [ "$(ti list-clients | wc -l)" = 1 ] && break; sleep 0.1; done
                 ti set-environment -gh DANEEL_HIDDEN "␞1 host-b␞"
                 ti run-shell "$(ti show -gv @daneel_rows)"
                 rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')

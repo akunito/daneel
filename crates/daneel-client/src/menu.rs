@@ -64,7 +64,11 @@ pub fn open(
             "-p",
             "-c",
             client,
-            "#{pane_id}\t#{client_pid}\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}",
+            concat!(
+                "#{pane_id}\t",
+                crate::client_key!(),
+                "\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}"
+            ),
         ],
         DEADLINE,
     )
