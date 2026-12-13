@@ -20,6 +20,8 @@ pub enum Kind {
     Name,
     /// A key of the panel, or a list of them.
     Keys,
+    /// `W%xH%`, each a percentage in this range.
+    Size(i64, i64),
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -106,7 +108,7 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Int, Keys, Milli, Name, Path, Program};
+use Kind::{Bool, Enum, Int, Keys, Milli, Name, Path, Program, Size};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -184,6 +186,15 @@ pub const ALL: &[Key] = &[
         Machine,
         Open,
         "the panel's keys: default or vim",
+    ),
+    key(
+        "panel.size",
+        Size(30, 100),
+        Some("\"66%x68%\""),
+        "",
+        Machine,
+        Reload,
+        "the panel's popup, width x height of the client, in a client of 140 columns or more (narrower: 96%x90%)",
     ),
     key(
         "panel.preview_lines",
@@ -677,6 +688,13 @@ mod tests {
                     .strip_prefix('"')
                     .and_then(|d| d.strip_suffix('"'))
                     .is_some_and(|w| words.contains(&w)),
+                Kind::Size(lo, hi) => d.trim_matches('"').split_once('x').is_some_and(|(w, h)| {
+                    [w, h].iter().all(|p| {
+                        p.strip_suffix('%')
+                            .and_then(|n| n.parse::<i64>().ok())
+                            .is_some_and(|n| (lo..=hi).contains(&n))
+                    })
+                }),
                 Kind::Path | Kind::Program | Kind::Name | Kind::Keys => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }

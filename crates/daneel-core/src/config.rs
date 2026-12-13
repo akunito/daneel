@@ -90,6 +90,8 @@ pub struct BarSettings {
     pub drag_dwell: u16,
     /// `motion.drop_flash_ms`: how long a dropped tab stays in the drag's colour; 0, not at all.
     pub drop_flash: u16,
+    /// `panel.size`: the panel's popup in a wide client, percent of its width and height.
+    pub panel_size: (u8, u8),
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -313,6 +315,15 @@ fn build(tree: &Value) -> Result<Config, Error> {
         drag_edge: md.int("edge_pct", 10, 40)?.unwrap_or(25) as u8,
         drag_dwell: md.int("dwell_ms", 150, 1000)?.unwrap_or(350) as u16,
         drop_flash: mt.int("drop_flash_ms", 0, 1000)?.unwrap_or(200) as u16,
+        panel_size: match t.table("panel")?.str("size")? {
+            None => (66, 68),
+            Some(s) => size(s).ok_or_else(|| {
+                invalid(
+                    "panel.size",
+                    "must be W%xH%, each from 30 to 100, as 66%x68%",
+                )
+            })?,
+        },
     };
     let open = OnOpen {
         preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
@@ -449,6 +460,18 @@ fn wrong(path: &str, want: &str, got: &Value) -> Error {
         v => v.kind().to_owned(),
     };
     invalid(path, &format!("must be {want}, not {got}"))
+}
+
+/// `W%xH%`, each 30 to 100.
+fn size(s: &str) -> Option<(u8, u8)> {
+    let (w, h) = s.split_once('x')?;
+    let one = |p: &str| {
+        p.strip_suffix('%')?
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (30..=100).contains(n))
+    };
+    Some((one(w)?, one(h)?))
 }
 
 /// `[a-z0-9][a-z0-9-]{0,31}`: host names become tmux session names, file names and arguments.

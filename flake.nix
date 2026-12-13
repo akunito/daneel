@@ -515,6 +515,8 @@
                 grep -qF 'run-shell -C "run-shell -b -C -d #{e|/|f|3:#{?#{!=:#{DANEEL_DRAG_DWELL},},#{DANEEL_DRAG_DWELL},350},1000}' ${on} || { echo "$t: the dwell is not mouse.drag.dwell_ms" >&2; exit 1; }
                 grep -qF '#{DANEEL_DROP_FLASH},200},1000}' ${on} || { echo "$t: the drop flash is not motion.drop_flash_ms" >&2; exit 1; }
                 if grep -qE 'run-shell -b -C -d 0\.(35|2) ' ${on}; then echo "$t: a fixed delay is left" >&2; exit 1; fi
+                # panel.size: the popup in a wide client is what the service pushed, else 66%x68%
+                grep -qF -- '-w #{?#{!=:#{DANEEL_PANEL_W},},#{DANEEL_PANEL_W},66}% -h #{?#{!=:#{DANEEL_PANEL_H},},#{DANEEL_PANEL_H},68}%' ${on} || { echo "$t: the panel is not panel.size" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)

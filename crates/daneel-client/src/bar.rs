@@ -50,6 +50,10 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         config.bar.drag_dwell.to_string(),
         config.bar.drop_flash.to_string(),
     );
+    let (pw, ph) = (
+        config.bar.panel_size.0.to_string(),
+        config.bar.panel_size.1.to_string(),
+    );
     let flag = |on: bool| if on { "1" } else { "0" };
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
@@ -87,6 +91,8 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         &["set-environment", "-gh", "DANEEL_DRAG_EDGE", &edge, ";"],
         &["set-environment", "-gh", "DANEEL_DRAG_DWELL", &dwell, ";"],
         &["set-environment", "-gh", "DANEEL_DROP_FLASH", &flash, ";"],
+        &["set-environment", "-gh", "DANEEL_PANEL_W", &pw, ";"],
+        &["set-environment", "-gh", "DANEEL_PANEL_H", &ph, ";"],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();

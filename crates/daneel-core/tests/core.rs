@@ -652,6 +652,7 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
             },
             // ssh.program and hosts.<name>.agent (DeepSeek audit)
             Kind::Program => "\"other-program\"".to_owned(),
+            Kind::Size(..) => "\"50%x50%\"".to_owned(),
             _ => continue,
         };
         let (table, leaf) = k.name.rsplit_once('.').expect("dotted");
@@ -723,6 +724,15 @@ fn the_registry_ranges_are_what_validation_keeps() {
             Kind::Bool => (
                 vec!["true".into(), "false".into()],
                 vec!["\"yes\"".into(), "1".into()],
+            ),
+            Kind::Size(lo, hi) => (
+                vec![format!("\"{lo}%x{hi}%\""), format!("\"{hi}%x{lo}%\"")],
+                vec![
+                    format!("\"{}%x50%\"", lo - 1),
+                    format!("\"50%x{}%\"", hi + 1),
+                    "\"50x50\"".into(),
+                    "\"50%\"".into(),
+                ],
             ),
             _ => continue,
         };

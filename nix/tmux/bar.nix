@@ -11,6 +11,8 @@ let
   # boolean is 1 or 0. Set means not empty, not true: tmux takes 0 for false. Measured on 3.7b and 3.8a with display -p (menu items are formats
   # too): unset gives the default, 0 stays 0, 85 is 85, and inside #{e|>=|:…} too; "Snooze 15 m" without the variable, "Snooze 30 m" with it.
   word = v: if builtins.isBool v then (if v then "1" else "0") else toString v;
+  # panel.size, W%xH%: the service pushes each number (PANEL_W, PANEL_H); the default is the registry's string, taken apart here
+  pushedSize = name: i: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${lib.removeSuffix "%" (lib.elemAt (lib.splitString "x" defaults."panel.size") i)}}";
   pushed = name: key: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${word defaults.${key}}}";
   ground = "#14181f";
   status = "#1b2029";
@@ -235,7 +237,7 @@ let
   # Near the top; -y says where its bottom edge is. On a small screen: nearly all of it.
   # `state`: a format that is one of Daneel's state names, or nothing; from a closed list, as it goes into a command.
   popup = state: size: "run-shell -C \"display-popup -E -E -b rounded -S fg=${ui},bg=${panel} -s bg=${panel},fg=${text} ${size} -e DANEEL_CLIENT=#{client_name} '${program} panel${state}'\"";
-  panelWith = state: ''if -F "#{e|<|:#{client_width},140}" { ${popup state "-w 96% -h 90%"} } { ${popup state "-w 66% -h 68% -y '##{e|+|:##{popup_height},3}'"} }'';
+  panelWith = state: ''if -F "#{e|<|:#{client_width},140}" { ${popup state "-w 96% -h 90%"} } { ${popup state "-w ${pushedSize "PANEL_W" 0}% -h ${pushedSize "PANEL_H" 1}% -y '##{e|+|:##{popup_height},3}'"} }'';
   panelCommand = panelWith "";
   # board Palette: the same popup with the palette, which may put the panel in its own place
   paletteCommand = lib.replaceStrings [ " panel'" ] [ " palette'" ] panelCommand;

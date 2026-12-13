@@ -43,6 +43,7 @@ The same in JSON:
 | `tmux.push` | `false` | whether `client run` keeps the line of the [status bar](#in-the-tmux-status-bar) in this machine's tmux server; needs `self.name` |
 | `tmux.socket` | found | the socket of this machine's tmux server; by default `tmux-<uid>/default` in `TMUX_TMPDIR`, or when that is not set in `XDG_RUNTIME_DIR` or else `/tmp` |
 | `panel.preset` | `default` | the keys `daneel panel` starts from: `default`, or `vim`, which adds `j` `k` `h` `l` `g` `G` `C-d` `C-u` |
+| `panel.size` | `66%x68%` | the panel's popup, width x height of the client, each 30 to 100 %, in a client of 140 columns or more (narrower: 96%x90%) |
 | `panel.preview_lines` | `6` | lines of the selected pane under the panel's list (0 to 20; 0: none) |
 | `panel.keys.open` | `Enter` | opens a pane; one of another machine, in a tab |
 | `panel.keys.down` | `Down` | the next pane |

@@ -1,6 +1,7 @@
 {
   "tmux.push": false,
   "panel.preset": "default",
+  "panel.size": "66%x68%",
   "panel.preview_lines": 6,
   "poll.interval_ms": 2000,
   "poll.timeout_ms": 5000,
