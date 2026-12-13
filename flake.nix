@@ -500,10 +500,10 @@
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
-              # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z │ < > t │ R X. Never j k g G q: tmux reads an
+              # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-              [ "$keys" = "Enter r x z < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+              [ "$keys" = "Enter r x z e @ < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
               # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
               grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
@@ -576,6 +576,10 @@
                   printf '%s' "$r3" | grep -qF "$want" || { echo "$t: the right-click has no '$want'" >&2; exit 1; }
                 done
                 tm list-keys -T root | grep ' MouseDown3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
+                # board 30: the tab menu's submenus open at the tab, by window id
+                for sub in 'menu export #{window_id} W' 'menu tab-host #{window_id} W'; do
+                  tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
+                done
                 tm list-keys -T root | grep ' MouseDown1Status ' | grep -qF 'panel --host @#{s/^h//:mouse_status_range}' || { echo "$t: a click on a chip opens no panel for it" >&2; exit 1; }
                 for o in @daneel_panel_cmd @daneel_palette_cmd; do
                   tm show -gv $o | grep -qF "display-popup" || { echo "$t: $o has no popup" >&2; exit 1; }

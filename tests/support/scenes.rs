@@ -48,6 +48,8 @@ pub const SCENES: &[Scene] = &[
     // Board 29: the selected row's menu, and in a panel too low for all of it
     scene("menu-64x24", 64, 24, &["."]),
     scene("menu-45x12", 45, 12, &["Down", ".", "Down"]),
+    // board 30: a ▸ item's submenu in the box's place
+    scene("export-64x24", 64, 24, &["e"]),
     Scene {
         name: "other-45x20",
         w: 45,

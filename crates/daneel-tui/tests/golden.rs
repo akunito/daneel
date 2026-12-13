@@ -94,6 +94,8 @@ fn every_scene_is_drawn_as_it_should() {
             from_wire(&daneel_json::parse(s.answer).expect("JSON")).expect("an answer"),
             0,
         );
+        // as tests/panel.rs configures it (export.dir ~/exports)
+        p.export_dir("~/exports".to_owned());
         // The program draws after each key.
         p.render(s.w, s.h);
         for k in s.keys {

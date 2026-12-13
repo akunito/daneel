@@ -139,16 +139,63 @@ impl Panel {
 
     /// Board 29: the selected pane's menu, a box over the list under its row, or above it where there is no room below. Where neither has
     /// room, first the lines between groups go; where it still does not fit, it lies over its row and shows the items around the chosen one.
+    /// Board 30: an open submenu takes the box's place.
     fn row_menu(&mut self, f: &mut Frame, above: usize) {
         use crate::rowmenu::{ITEMS, label};
         let (Some(m), Some((h, p))) = (&self.menu, self.selected()) else {
             return;
         };
+        let key = |d| {
+            let k = self.key_of(daneel_core::keymap::name(d));
+            if k == "Space" { "spc".to_owned() } else { k }
+        };
+        // this level's rows (None: a line between groups) and the chosen one
+        let (title, all, chosen): (String, Vec<Option<ItemText>>, usize) = match m.sub {
+            Some((sub, at)) => {
+                let items = self.sub_items(sub);
+                let rows = items
+                    .into_iter()
+                    .map(|it| {
+                        it.map(|it| {
+                            (
+                                it.key.to_owned(),
+                                it.label,
+                                it.why
+                                    .or((it.key.is_empty())
+                                        .then_some(std::borrow::Cow::Borrowed(""))),
+                            )
+                        })
+                    })
+                    .collect();
+                (self.sub_title(sub), rows, at)
+            }
+            None => {
+                let state = match daneel_client::menu::state_of(h, self.own.name.as_deref()) {
+                    daneel_client::menu::HostState::Off => "off",
+                    daneel_client::menu::HostState::Reconnecting => "reconnecting",
+                    daneel_client::menu::HostState::Auth => "a person must fix it",
+                    _ if p.snoozed > 0 => "snoozed",
+                    _ => p.state.map_or("", |s| says(s).0),
+                };
+                let title = if state.is_empty() {
+                    format!(" {} {} {} ", h.name, p.window, p.window_name)
+                } else {
+                    format!(" {} {} {} · {state} ", h.name, p.window, p.window_name)
+                };
+                let rows = ITEMS
+                    .iter()
+                    .map(|d| {
+                        d.map(|d| (key(d), label(d, h, p, self.snooze_minutes), self.why_not(d)))
+                    })
+                    .collect();
+                (title, rows, m.at)
+            }
+        };
         let rows = f.height().saturating_sub(1);
         let sel = above + self.at.saturating_sub(self.top);
         let below = rows.saturating_sub(sel + 1);
-        let full = ITEMS.len() + 2;
-        let compact = ITEMS.iter().flatten().count() + 2;
+        let full = all.len() + 2;
+        let compact = all.iter().flatten().count() + 2;
         // (with the lines between groups, the first row of the box); None: over its row (audit D4b: at 64×24 it covered its row)
         let (lines, at_y) = if full <= below {
             (true, Some(sel + 1))
@@ -161,45 +208,29 @@ impl Panel {
         } else {
             (false, None)
         };
-        let mut shown: Vec<usize> = (0..ITEMS.len())
-            .filter(|&i| lines || ITEMS[i].is_some())
+        let mut shown: Vec<usize> = (0..all.len())
+            .filter(|&i| lines || all[i].is_some())
             .collect();
         let room = rows.saturating_sub(2);
         if room == 0 {
             return;
         }
         if shown.len() > room {
-            let pos = shown.iter().position(|&i| i == m.at).unwrap_or(0);
+            let pos = shown.iter().position(|&i| i == chosen).unwrap_or(0);
             let start = pos.saturating_sub(room / 2).min(shown.len() - room);
             shown = shown[start..start + room].to_vec();
         }
-        let key = |d| {
-            let k = self.key_of(daneel_core::keymap::name(d));
-            if k == "Space" { "spc".to_owned() } else { k }
+        let widest = |f: &dyn Fn(&ItemText) -> usize| {
+            shown
+                .iter()
+                .filter_map(|&i| all[i].as_ref())
+                .map(f)
+                .max()
+                .unwrap_or(0)
         };
-        let texts: Vec<Option<ItemText>> = shown
-            .iter()
-            .map(|&i| {
-                ITEMS[i].map(|d| (key(d), label(d, h, p, self.snooze_minutes), self.why_not(d)))
-            })
-            .collect();
-        let widest =
-            |f: &dyn Fn(&ItemText) -> usize| texts.iter().flatten().map(f).max().unwrap_or(0);
         let kw = widest(&|t| columns(&t.0)).max(3);
         let lw = widest(&|t| columns(&t.1));
         let rw = widest(&|t| t.2.as_deref().map_or(0, columns));
-        let state = match daneel_client::menu::state_of(h, self.own.name.as_deref()) {
-            daneel_client::menu::HostState::Off => "off",
-            daneel_client::menu::HostState::Reconnecting => "reconnecting",
-            daneel_client::menu::HostState::Auth => "a person must fix it",
-            _ if p.snoozed > 0 => "snoozed",
-            _ => p.state.map_or("", |s| says(s).0),
-        };
-        let title = if state.is_empty() {
-            format!(" {} {} {} ", h.name, p.window, p.window_name)
-        } else {
-            format!(" {} {} {} · {state} ", h.name, p.window, p.window_name)
-        };
         let w = f.width();
         let inner =
             (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
@@ -221,14 +252,14 @@ impl Panel {
         };
         across(f, y0, "╭", "╮");
         f.put(x0 + 2, y0, &title, M_TITLE, width.saturating_sub(4));
-        for (n, t) in texts.iter().enumerate() {
+        for (n, &i) in shown.iter().enumerate() {
             let y = y0 + 1 + n;
-            let Some((k, l, why)) = t else {
+            let Some((k, l, why)) = &all[i] else {
                 across(f, y, "├", "┤");
                 continue;
             };
-            self.menu_rows.push((y, x0, end, shown[n]));
-            let chosen = shown[n] == m.at;
+            self.menu_rows.push((y, x0, end, i));
+            let chosen = i == chosen;
             let paper = if chosen { M_CHOSEN } else { M_TEXT };
             f.put(x0, y, "│", M_BORDER, 1);
             for x in x0 + 1..end {
@@ -245,7 +276,7 @@ impl Panel {
             f.put(x, y, k, ks, inside);
             let lx = x + kw + 1;
             f.put(lx, y, l, ls, end.saturating_sub(lx));
-            if let Some(why) = why {
+            if let Some(why) = why.as_deref().filter(|w| !w.is_empty()) {
                 let rx = lx + lw + 2;
                 f.put(
                     rx,
@@ -730,12 +761,13 @@ impl Panel {
             f.put(x, y, "any key goes back", FAINT, w);
             return;
         }
-        if self.menu.is_some() {
-            for (k, label) in [
-                ("⏎", "do it"),
-                ("↑↓", "choose"),
-                ("esc", "back to the list"),
-            ] {
+        if let Some(m) = &self.menu {
+            let back = if m.sub.is_some() {
+                "back to the menu"
+            } else {
+                "back to the list"
+            };
+            for (k, label) in [("⏎", "do it"), ("↑↓", "choose"), ("esc", back)] {
                 if x + columns(k) + 1 + label.len() < w {
                     x = hint(f, x, y, k, label);
                 }

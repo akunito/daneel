@@ -366,6 +366,40 @@ fn the_bar_menus_open_on_their_client() {
             Ok(())
         }
     });
+    // board 30: a tab's submenus open at the tab (W). Export as ▸: 1 saves the pane as plain text and tells the client where it went
+    let window = t(&["display-message", "-p", "-c", &client, "#{window_id}"]);
+    let window = window.trim();
+    open(&["export", window, "W"]);
+    shows(
+        "the export menu",
+        &[
+            "Plain text · the pane",
+            "Rebuilt screen",
+            "Markdown transcript · not built yet",
+            "saved to ",
+        ],
+    );
+    key("1");
+    shows("exported", &["· exported"]);
+    // Host ▸: the host chip menu of the machine the tab shows, this one
+    open(&["tab-host", window, "W"]);
+    shows("the tab's host menu", &["host-c — here", "Doctor"]);
+    key("Escape");
+    daneel_lab::until("closed", ms(3000), ms(20), || {
+        let s = screens();
+        if s.contains("host-c — here") {
+            Err(s)
+        } else {
+            Ok(())
+        }
+    });
+    // not a window: refused before anything opens
+    let out = l
+        .daneel(&["menu", "export", "%1", "W"])
+        .env("DANEEL_CLIENT", &client)
+        .output()
+        .expect("run");
+    assert!(!out.status.success());
     // a bar without the palette's popup still has the other menus (audit D4a: one failed call took them all)
     t(&["set-option", "-gu", "@daneel_palette_cmd"]);
     // the counts: an ask, then z snoozes every ask through the service
@@ -388,6 +422,26 @@ fn the_bar_menus_open_on_their_client() {
         let c = t(&["display-message", "-p", "#{DANEEL_STATUS}"]);
         if c.contains('!') { Err(c) } else { Ok(()) }
     });
+    // board 30 in the panel, in its popup: @ then D closes the panel, and doctor's popup comes in its place
+    let panel = format!(
+        "display-popup -c '{client}' -E -w 90% -h 90% \"DANEEL_CLIENT='{client}' '{}' panel\"",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    t(&["run-shell", "-b", "-C", &panel]);
+    shows("the panel", &["need you"]);
+    key("@");
+    shows("its host menu", &["Doctor", "Panel for "]);
+    key("D");
+    shows("doctor's popup", &[" doctor "]);
+    daneel_lab::until("the panel gone", ms(3000), ms(20), || {
+        let s = screens();
+        if s.contains("need you") {
+            Err(s)
+        } else {
+            Ok(())
+        }
+    });
+    key("Escape");
     // without a client to open it on: refused, with why
     let out = l.daneel(&["menu", "bar", "3"]).output().expect("run");
     assert!(

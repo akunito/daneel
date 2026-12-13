@@ -45,6 +45,17 @@ pub enum Then {
         server: ServerId,
         pane: i64,
     },
+    /// Board 30: the pane's history into `export.dir`, in that format (`txt`, `ansi`).
+    Export {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        format: &'static str,
+    },
+    /// The service tries that host now (the host menu's Connect now).
+    Connect(String),
+    /// The host menu's Doctor: in a popup of its own, once the panel's has closed.
+    Doctor,
 }
 
 /// This machine.
@@ -116,6 +127,8 @@ pub struct Panel {
     pub(crate) views: Option<Vec<String>>,
     /// Looked up for this menu already (where tmux did not answer, `views` stays `None`: not known, Close view is not dim).
     pub(crate) looked: bool,
+    /// Where exports go, as the export menu says it (`~/…`); empty: it is not said.
+    pub(crate) export_dir: String,
     /// Where the menu box was last drawn: first and last row, first and last column. A click in it that is on no item does nothing.
     pub(crate) menu_box: Option<(usize, usize, usize, usize)>,
     /// What the last drawing put on each row: the line of the list (a click selects it).
@@ -162,6 +175,7 @@ impl Panel {
             renaming: None,
             views: None,
             looked: false,
+            export_dir: String::new(),
             menu_box: None,
             rows: Vec::new(),
             menu_rows: Vec::new(),
@@ -357,7 +371,9 @@ impl Panel {
             _ => return Then::Stay,
         };
         if by != 0 {
-            if self.menu.is_some() {
+            if self.menu.as_ref().is_some_and(|m| m.sub.is_some()) {
+                self.sub_step(by);
+            } else if self.menu.is_some() {
                 self.menu_step(by);
             } else {
                 self.step(by);
@@ -375,6 +391,9 @@ impl Panel {
             });
             match (m.button, item) {
                 (0, Some(i)) => {
+                    if let Some((sub, _)) = self.menu.as_ref().and_then(|m| m.sub) {
+                        return self.sub_do(sub, i);
+                    }
                     return match crate::rowmenu::ITEMS[i] {
                         Some(d) => self.choose(d),
                         None => Then::Stay,
@@ -410,6 +429,11 @@ impl Panel {
     }
 
     /// Seconds east of UTC, as `date +%z` says them.
+    /// Where exports go, as the export menu shows it.
+    pub fn export_dir(&mut self, shown: String) {
+        self.export_dir = shown;
+    }
+
     pub fn utc_offset(&mut self, seconds: i64) {
         self.utc_offset = seconds;
     }

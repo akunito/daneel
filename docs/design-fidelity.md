@@ -73,6 +73,17 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | Why in italics, after the label | The same, in a column after the labels | The board's reasons where a state decides; "not built yet" where the item is not built whatever the state |
 | The panel's help | `.` and one line with the menu's keys | Board 31's help (D4d); at 64×24 the legend no longer fits under the keys |
 
+## Submenus (board 30)
+
+tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at the tab, built by `daneel menu export|tab-host @WINDOW W` (ids only; `W` because a key may have opened the tab menu, with no pointer). In the panel a ▸ item's submenu takes the box's place, and esc goes back to the menu (board 29); q and `.` close both. `e` and `@` on the panel's list open the menu on them.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| Export as ▸: 1 Plain text, 2 Markdown transcript, 3 Rebuilt screen, v View it in a tab, y Copy as Markdown, "saved to …" | 1 (txt) and 3 (ansi: the capture with its colours) save into export.dir and say where (a toast from the tab menu, the footer in the panel); "saved to" names the folder without making it | 2, v and y: greyed, "not built yet" (the Export board's transcript and viewer) |
+| Host ▸: exactly the host chip menu | The same items, keys and hidden ones per host state (board 27) as the bar's chip menu: the tab menu opens that very menu; the panel draws it. Doctor from the panel closes the panel, and doctor's popup takes its place | As the chip menu (D5, D4e, D6 items greyed) |
+| Move to ▸ | Greyed (the tab menu, R1b) and dim in the panel | The Move board |
+| Split ▸ (the pane menu) | Not there | Waits with pane-drag (HOLD) |
+
 ## Colours and marks (`legend.png`)
 
 The marks and the colours are those of the picture, in one place for what Daneel draws itself (`crates/daneel-core/src/theme.rs`). They are written as RGB; tmux turns them into what the terminal can show. What asks for somebody is always a filled plate and every state has a shape of its own, so that nothing depends on telling two hues apart.

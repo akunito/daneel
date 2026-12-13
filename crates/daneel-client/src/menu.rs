@@ -23,6 +23,18 @@ pub enum What<'a> {
     Counts,
     Bar,
     Host(&'a str),
+    /// Board 30: a tab's Export as ▸ (its window, `@N`).
+    Export(&'a str),
+    /// Board 30: a tab's Host ▸, the host chip menu of the machine that tab shows (its window, `@N`).
+    TabHost(&'a str),
+}
+
+/// Where a menu opens: under a column of the status line (a right click), or at a tab, as tmux's own tab menu does (a submenu of the tab
+/// menu, which a key may have opened: there is no pointer then). tmux has no submenus: the second display-menu opens in the first's place.
+#[derive(Clone, Copy)]
+pub enum At<'a> {
+    Column(&'a str),
+    Tab(&'a str),
 }
 
 /// Opens that menu on `client`, under column `x` of its status line. The panel's and the palette's popup commands are the bar's own
@@ -32,7 +44,7 @@ pub fn open(
     hosts: &[HostPanes],
     what: What,
     client: &str,
-    x: &str,
+    at: At,
     program: &str,
 ) -> Result<(), String> {
     let older = || "this bar has no Daneel menus: reload the tmux configuration".to_owned();
@@ -72,18 +84,48 @@ pub fn open(
         program,
     };
     let own = config.self_name.as_deref();
+    let host_menu = |n: &str| {
+        let at = hosts
+            .iter()
+            .position(|h| h.name == n)
+            .ok_or_else(|| "the service does not know that host".to_owned())?;
+        Ok::<_, String>(host(&hosts[at], state_of(&hosts[at], own), at + 1, &r))
+    };
     let m = match what {
         What::Counts => counts(hosts, own, &r),
         What::Bar => bar(hosts, own, &r),
-        What::Host(n) => {
-            let at = hosts
-                .iter()
-                .position(|h| h.name == n)
-                .ok_or_else(|| "the service does not know that host".to_owned())?;
-            host(&hosts[at], state_of(&hosts[at], own), at + 1, &r)
+        What::Host(n) => host_menu(n)?,
+        What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0)?,
+        What::Export(w) => {
+            let (h, _, _) = crate::own::tab_pane(config, w)?;
+            let shown = local_tmux(
+                config,
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    w,
+                    "#{window_index}:#{window_name}",
+                ],
+                DEADLINE,
+            )
+            .ok_or_else(|| "that window is gone".to_owned())?;
+            let dir =
+                crate::export::place(config.open.export_dir.as_deref()).map_err(|e| e.message)?;
+            let dir = dir.display().to_string();
+            let home = std::env::var("HOME").unwrap_or_default();
+            let dir = match dir.strip_prefix(&home) {
+                Some(rest) if home.len() > 1 && rest.starts_with('/') => format!("~{rest}"),
+                _ => dir,
+            };
+            export(&h, shown.trim_end_matches('\n'), w, &dir, &r)
         }
     };
-    let argv = m.argv(client, x, pane);
+    let (target, x) = match at {
+        At::Column(x) => (pane, x),
+        At::Tab(w) => (w, "W"),
+    };
+    let argv = m.argv(client, x, target);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     local_tmux_opened(config, &args, Duration::from_millis(200))
         .map_err(|e| format!("tmux did not open the menu: {e}"))
@@ -140,7 +182,7 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
 }
 
 /// A path that goes between '…' in a shell's command line as it is: none of ' " $ ` \ or a newline.
-fn shell_safe(path: &str) -> bool {
+pub(crate) fn shell_safe(path: &str) -> bool {
     !path.bytes().any(|b| b"'\"$`\\\n".contains(&b))
 }
 
@@ -241,6 +283,46 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     Menu { title, entries }
 }
 
+/// Doctor in a popup, as the bar's popups; without -E it stays when doctor ends, and Escape or C-c closes it (also while doctor runs). A
+/// tmux command that tmux expands first: `#` doubled.
+pub(crate) fn doctor_popup(program: &str) -> String {
+    let c = |v: u32| format!("#{v:06x}");
+    format!(
+        "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
+        c(theme::UI),
+        c(theme::PANEL),
+        c(theme::PANEL),
+        c(theme::TEXT),
+        hash(program)
+    )
+}
+
+/// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
+/// what is not built yet is greyed with why. `window` is shown only (its name is the program's: # doubled), `id` is `@N`.
+pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
+    Menu {
+        title: format!("export {} · {} as", hash(host), hash(window)),
+        entries: vec![
+            item(
+                "Plain text · the pane",
+                "1",
+                r.run(&format!("export {id} --format txt")),
+            ),
+            grey("Markdown transcript · not built yet", "2"),
+            item(
+                "Rebuilt screen · its colours",
+                "3",
+                r.run(&format!("export {id} --format ansi")),
+            ),
+            Entry::Line,
+            grey("View it in a tab · not built yet", "v"),
+            grey("Copy as Markdown · not built yet", "y"),
+            Entry::Line,
+            grey(format!("saved to {}", hash(dir)), ""),
+        ],
+    }
+}
+
 /// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden). `at`: its place on the bar, 1 first:
 /// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
 pub fn host(h: &HostPanes, s: HostState, at: usize, r: &Reach) -> Menu {
@@ -266,20 +348,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, r: &Reach) -> Menu {
     ) {
         entries.push(item("Connect now", "C", r.run(&format!("connect @{at}"))));
     }
-    // as the bar's popups; without -E it stays when doctor ends, and Escape or C-c closes it (also while doctor runs)
-    let c = |v: u32| format!("#{v:06x}");
-    entries.push(item(
-        "Doctor",
-        "D",
-        format!(
-            "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
-            c(theme::UI),
-            c(theme::PANEL),
-            c(theme::PANEL),
-            c(theme::TEXT),
-            hash(r.program)
-        ),
-    ));
+    entries.push(item("Doctor", "D", doctor_popup(r.program)));
     entries.push(grey("Rename (alias)… (D4e)", "r"));
     if s != HostState::Here {
         entries.push(grey("Hide from bar (D4e)", "H"));
@@ -310,7 +379,8 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
 impl Menu {
     /// display-menu's arguments, in the bar's menu style (bar.nix menuStyle, from the same tokens), under the pointer's column on the
     /// status line.
-    pub fn argv(&self, client: &str, x: &str, pane: &str) -> Vec<String> {
+    /// `x`: a column, or `W` at the tab of `target` (a window); `target`: where the items run.
+    pub fn argv(&self, client: &str, x: &str, target: &str) -> Vec<String> {
         let c = |v: u32| format!("#{v:06x}");
         let mut a: Vec<String> = [
             "display-menu",
@@ -326,11 +396,11 @@ impl Menu {
             "-c",
             client,
             "-t",
-            pane,
+            target,
             "-x",
             x,
             "-y",
-            "S",
+            if x == "W" { "W" } else { "S" },
             "-T",
         ]
         .iter()

@@ -54,6 +54,51 @@ pub struct Exported {
     pub window_name: String,
 }
 
+impl Exported {
+    /// What the line that says where it went adds: `N lines`, what was redacted, whether the oldest lines were left out.
+    pub fn summary(&self) -> String {
+        let mut s = format!("{} lines", self.lines);
+        if self.redactions.total() > 0 {
+            s.push_str(&format!(", {} redacted: ", self.redactions.total()));
+            for (i, k) in self.redactions.0.iter().enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                s.push_str(k.0);
+            }
+        }
+        if self.cut {
+            s.push_str(", the oldest lines left out");
+        }
+        s
+    }
+}
+
+/// A pane's history into a new file of `export.dir`, named after the host and its window (the CLI without --out, the menus, the panel).
+pub fn save(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    format: Format,
+    redact: bool,
+) -> Result<(PathBuf, Exported), Error> {
+    let e = if host.local {
+        local(config, server, pane, format, redact)?
+    } else {
+        remote(config, host, server, pane, format, redact)?
+    };
+    let file = file_name(
+        &host.name,
+        &e.window_name,
+        &e.window_index,
+        &stamp(),
+        format.ext(),
+    );
+    let path = write_new(&folder(config.open.export_dir.as_deref())?, &file, &e.bytes)?;
+    Ok((path, e))
+}
+
 /// A pane of this machine's tmux. `server` is PID-START: the same pane number on a server started since is another pane.
 pub fn local(
     config: &Config,
@@ -400,9 +445,8 @@ fn utc(secs: u64) -> String {
     )
 }
 
-/// Where exports go: `export.dir` (absolute or `~/…`), else `daneel` in the user's downloads folder (`XDG_DOWNLOAD_DIR`, then `user-dirs.dirs`,
-/// then `~/Downloads`); made 0700 and only used when it is a directory of this user that nobody else can use.
-pub fn folder(own: Option<&str>) -> Result<PathBuf, Error> {
+/// Where `folder` is, made or not: what a menu says ("saved to …"), without making it.
+pub fn place(own: Option<&str>) -> Result<PathBuf, Error> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -418,6 +462,13 @@ pub fn folder(own: Option<&str>) -> Result<PathBuf, Error> {
             .unwrap_or_else(|| home.join("Downloads"))
             .join("daneel"),
     };
+    Ok(dir)
+}
+
+/// Where exports go: `export.dir` (absolute or `~/…`), else `daneel` in the user's downloads folder (`XDG_DOWNLOAD_DIR`, then `user-dirs.dirs`,
+/// then `~/Downloads`); made 0700 and only used when it is a directory of this user that nobody else can use.
+pub fn folder(own: Option<&str>) -> Result<PathBuf, Error> {
+    let dir = place(own)?;
     let fail = |m: String| Error::new(Code::FileWrite, m);
     if let Some(base) = dir.parent()
         && !base.is_dir()

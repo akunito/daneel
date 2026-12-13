@@ -182,6 +182,27 @@ pub fn views(config: &Config) -> Option<Vec<String>> {
     )
 }
 
+/// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its
+/// place (the panel would end by losing its terminal), and `run-shell -b -C -d 0.3 "display-popup -c CLIENT …"` from a popup's program
+/// opens it once that popup has gone. The delay lets the panel end by itself first; doctor's popup comes either way.
+pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    if !crate::menu::shell_safe(program) || client.name.contains(['\'', '#']) {
+        return Err("daneel or its client has a name a command would misread");
+    }
+    let popup = crate::menu::doctor_popup(program).replacen(
+        "display-popup ",
+        &format!("display-popup -c '{}' ", client.name),
+        1,
+    );
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", &popup];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
 /// Board 29's "Rename…": the tab of this machine's pane, if it is still of the server with that number (it may have started anew while
 /// the name was typed, and its pane numbers with it).
 pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(), &'static str> {

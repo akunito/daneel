@@ -106,7 +106,9 @@ fn wait_for(s: &Server, what: impl Fn(&str) -> bool) -> String {
     s.wait(&["capture-pane", "-p", "-t", PANE], what)
 }
 
-const CONFIG: &str = r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}}}"#;
+// export.dir under HOME: the export menu says "saved to ~/exports" here and in the golden frames, whatever the lab's root is
+const CONFIG: &str =
+    r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}},"export":{"dir":"~/exports"}}"#;
 
 #[test]
 fn tmux_shows_the_golden_frames() {

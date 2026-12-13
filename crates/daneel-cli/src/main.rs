@@ -460,8 +460,17 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
-        ["export", name, server, pane] => {
-            let done = export(a, name, server, pane);
+        ["export", target @ ..] if matches!(target.len(), 1 | 3) => {
+            // `@WINDOW`: the pane that tab shows, here or another machine's (board 30: the tab menu's Export as ▸ passes ids only)
+            let done = match target {
+                [name, server, pane] => export(a, name, server, pane),
+                [window] => load(a).and_then(|c| {
+                    let (host, server, pane) = daneel_client::own::tab_pane(&c, window)
+                        .map_err(|e| Error::new(Code::Usage, e))?;
+                    export(a, &host, &server, &pane.to_string())
+                }),
+                _ => unreachable!("one or three"),
+            };
             // board 23: the client that asked for it (a menu, a key: DANEEL_CLIENT) hears where it went, or why not; not a shell that runs it, and
             // not with --out -, where the history goes to stdout (audit D3 L4)
             if std::env::var_os("DANEEL_CLIENT").is_some()
@@ -669,15 +678,36 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["menu", what @ ..] if !a.json => {
             let c = load(a)?;
-            let (what, x) = match what {
-                ["counts", x] => (daneel_client::menu::What::Counts, *x),
-                ["bar", x] => (daneel_client::menu::What::Bar, *x),
-                ["host", h, x] => (daneel_client::menu::What::Host(h), *x),
-                _ => return Err(usage("menu counts X, menu bar X or menu host NAME|@N X")),
+            use daneel_client::menu::{At, What};
+            let window = |w: &str| {
+                w.strip_prefix('@').is_some_and(|d| {
+                    !d.is_empty() && d.len() <= 10 && d.bytes().all(|b| b.is_ascii_digit())
+                })
             };
-            if x.is_empty() || x.len() > 5 || !x.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(usage("X is the pointer's column"));
-            }
+            let (what, x) = match what {
+                ["counts", x] => (What::Counts, *x),
+                ["bar", x] => (What::Bar, *x),
+                ["host", h, x] => (What::Host(h), *x),
+                ["export", w, x] if window(w) => (What::Export(w), *x),
+                ["tab-host", w, x] if window(w) => (What::TabHost(w), *x),
+                _ => {
+                    return Err(usage(
+                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W or menu tab-host @WINDOW X|W",
+                    ));
+                }
+            };
+            // W: at the tab (a submenu of the tab menu)
+            let at = match (&what, x) {
+                (What::Export(w) | What::TabHost(w), "W") => At::Tab(w),
+                _ if !x.is_empty() && x.len() <= 5 && x.bytes().all(|b| b.is_ascii_digit()) => {
+                    At::Column(x)
+                }
+                _ => {
+                    return Err(usage(
+                        "X is the pointer's column (W: at the tab, for export and tab-host)",
+                    ));
+                }
+            };
             let client = std::env::var("DANEEL_CLIENT")
                 .ok()
                 .filter(|v| !v.is_empty())
@@ -696,16 +726,16 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             let named;
             let what = match what {
-                daneel_client::menu::What::Host(h) => {
+                What::Host(h) => {
                     named = host_named(&c, h).inspect_err(tell)?;
-                    daneel_client::menu::What::Host(&named)
+                    What::Host(&named)
                 }
                 w => w,
             };
             let program =
                 std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
             let opened = hosts_now(&c, &runtime).and_then(|hosts| {
-                daneel_client::menu::open(&c, &hosts, what, &client, x, &program.to_string_lossy())
+                daneel_client::menu::open(&c, &hosts, what, &client, at, &program.to_string_lossy())
                     .map_err(|e| Error::new(Code::Unknown, e))
             });
             if let Err(e) = &opened {
@@ -773,78 +803,52 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
         .and_then(Format::parse)
         .unwrap_or(Format::Txt);
     let redact = c.open.redact_export && !a.no_redact;
-    let e = if found.local {
-        export::local(&c, server, pane, format, redact)?
-    } else {
-        export::remote(&c, found, server, pane, format, redact)?
-    };
-    let kinds = Value::Object(
-        e.redactions
-            .0
-            .iter()
-            .map(|(k, n)| ((*k).to_owned(), Value::Int(*n as i64)))
-            .collect(),
-    );
-    let said = match e.redactions.total() {
-        0 => String::new(),
-        n => format!(
-            ", {n} redacted: {}",
+    let data = |e: &export::Exported| -> Vec<(String, Value)> {
+        let kinds = Value::Object(
             e.redactions
                 .0
                 .iter()
-                .map(|k| k.0)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+                .map(|(k, n)| ((*k).to_owned(), Value::Int(*n as i64)))
+                .collect(),
+        );
+        vec![
+            ("lines".into(), Value::Int(e.lines as i64)),
+            ("bytes".into(), Value::Int(e.bytes.len() as i64)),
+            ("redactions".into(), kinds),
+            ("cut".into(), Value::Bool(e.cut)),
+        ]
     };
-    let cut = if e.cut {
-        ", the oldest lines left out"
-    } else {
-        ""
-    };
-    let mut data: Vec<(String, Value)> = vec![
-        ("lines".into(), Value::Int(e.lines as i64)),
-        ("bytes".into(), Value::Int(e.bytes.len() as i64)),
-        ("redactions".into(), kinds),
-        ("cut".into(), Value::Bool(e.cut)),
-    ];
-    if a.out.as_deref() == Some("-") {
-        // With --json the envelope is all there is on stdout: the history goes inside it.
-        // One copy of the text, in whichever of the two is printed.
-        let text = String::from_utf8_lossy(&e.bytes).into_owned();
-        if a.json {
-            data.push(("text".into(), Value::from(text)));
-            return Ok(Output::ok(String::new(), Value::Object(data)));
-        }
-        let _ = std::io::stderr()
-            .write_all(format!("daneel: {} lines{said}{cut}\n", e.lines).as_bytes());
-        return Ok(Output::ok(text, Value::Null));
-    }
-    let path = match &a.out {
-        Some(f) => {
-            let f = PathBuf::from(f);
+    let (path, e) = match a.out.as_deref() {
+        None => export::save(&c, found, server, pane, format, redact)?,
+        Some(out) => {
+            let e = if found.local {
+                export::local(&c, server, pane, format, redact)?
+            } else {
+                export::remote(&c, found, server, pane, format, redact)?
+            };
+            if out == "-" {
+                // With --json the envelope is all there is on stdout: the history goes inside it.
+                // One copy of the text, in whichever of the two is printed.
+                let text = String::from_utf8_lossy(&e.bytes).into_owned();
+                if a.json {
+                    let mut d = data(&e);
+                    d.push(("text".into(), Value::from(text)));
+                    return Ok(Output::ok(String::new(), Value::Object(d)));
+                }
+                let _ =
+                    std::io::stderr().write_all(format!("daneel: {}\n", e.summary()).as_bytes());
+                return Ok(Output::ok(text, Value::Null));
+            }
+            let f = PathBuf::from(out);
             export::write_at(&f, &e.bytes)?;
-            f
-        }
-        None => {
-            let file = export::file_name(
-                name,
-                &e.window_name,
-                &e.window_index,
-                &export::stamp(),
-                format.ext(),
-            );
-            export::write_new(
-                &export::folder(c.open.export_dir.as_deref())?,
-                &file,
-                &e.bytes,
-            )?
+            (f, e)
         }
     };
-    data.insert(0, ("path".into(), Value::from(path.display().to_string())));
+    let mut d = data(&e);
+    d.insert(0, ("path".into(), Value::from(path.display().to_string())));
     Ok(Output::ok(
-        format!("{} ({} lines{said}{cut})\n", path.display(), e.lines),
-        Value::Object(data),
+        format!("{} ({})\n", path.display(), e.summary()),
+        Value::Object(d),
     ))
 }
 

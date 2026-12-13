@@ -42,6 +42,35 @@ pub(crate) struct Open {
     pub(crate) pane: i64,
     /// The chosen item, in `ITEMS`.
     pub(crate) at: usize,
+    /// Board 30: a ▸ item's submenu, in the box's place; esc goes back to the menu. Its chosen item.
+    pub(crate) sub: Option<(Sub, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sub {
+    Export,
+    Host,
+}
+
+/// What a submenu's item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Does {
+    /// Into `export.dir` in that format (`daneel export --format`).
+    Export(&'static str),
+    /// The panel shows only that host's panes (the host menu's ⏎, as `daneel panel --host`).
+    OnlyHost,
+    Connect,
+    Doctor,
+    /// Greyed: not built yet.
+    Nothing,
+}
+
+/// A submenu's item: its key (the letter table's; not a setting), its label, why it is dim.
+pub(crate) struct Item {
+    pub(crate) key: &'static str,
+    pub(crate) label: Cow<'static, str>,
+    pub(crate) why: Option<Cow<'static, str>>,
+    pub(crate) does: Does,
 }
 
 /// What an item does, when it can.
@@ -126,6 +155,8 @@ impl Panel {
                 let views = self.views.as_ref()?;
                 (!views.contains(&target)).then_some(Cow::Borrowed("not open here"))
             }),
+            Do::Export => no_server(),
+            Do::Host => None,
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
             Do::Wake if state_of(h, None) == HostState::Online => {
@@ -206,6 +237,24 @@ impl Panel {
             self.brief(said);
             return Then::Stay;
         }
+        if let Some(sub) = match d {
+            Do::Export => Some(Sub::Export),
+            Do::Host => Some(Sub::Host),
+            _ => None,
+        } {
+            // from the list: the menu opens on its submenu
+            if self.menu.is_none() {
+                self.open_menu();
+            }
+            let first = (0..self.sub_items(sub).len())
+                .find(|&i| self.sub_choosable(sub, i))
+                .unwrap_or(0);
+            if let Some(m) = &mut self.menu {
+                m.at = ITEMS.iter().position(|i| *i == Some(d)).unwrap_or(m.at);
+                m.sub = Some((sub, first));
+            }
+            return Then::Stay;
+        }
         match self.then(d, h, p) {
             Some(Can::Then(t)) => t,
             Some(Can::Rename {
@@ -241,6 +290,7 @@ impl Panel {
             server: h.server,
             pane: p.pane_id,
             at: 0,
+            sub: None,
         };
         m.at = (0..ITEMS.len()).find(|&i| self.choosable(i)).unwrap_or(0);
         self.menu = Some(m);
@@ -299,6 +349,9 @@ impl Panel {
         let Some(at) = self.menu.as_ref().map(|m| m.at) else {
             return Then::Stay;
         };
+        if let Some((sub, i)) = self.menu.as_ref().and_then(|m| m.sub) {
+            return self.sub_key(sub, i, k);
+        }
         let d = with_name(k, |n| self.keys.find(n));
         let chosen = match (k, d) {
             (Key::Enter, _) => ITEMS[at],
@@ -325,10 +378,233 @@ impl Panel {
 
     /// An item of the menu, by key, ⏎ or a click: a dim one says why and the menu stays.
     pub(crate) fn choose(&mut self, d: Do) -> Then {
-        if self.why_not(d).is_none() {
+        if self.why_not(d).is_none() && !matches!(d, Do::Export | Do::Host) {
             self.close_menu();
         }
         self.act(d)
+    }
+
+    /// Board 30's submenus, as the panel draws them (the tab menu's are `daneel menu export|tab-host`, the same items). `None`: a line.
+    pub(crate) fn sub_items(&self, sub: Sub) -> Vec<Option<Item>> {
+        let Some((h, _)) = self.selected() else {
+            return Vec::new();
+        };
+        let it = |key, label: Cow<'static, str>, does| {
+            Some(Item {
+                key,
+                label,
+                why: None,
+                does,
+            })
+        };
+        let not_built = |key, label: &'static str| {
+            Some(Item {
+                key,
+                label: Cow::Borrowed(label),
+                why: Some(Cow::Borrowed(NOT_BUILT)),
+                does: Does::Nothing,
+            })
+        };
+        match sub {
+            Sub::Export => {
+                let mut v = vec![
+                    it(
+                        "1",
+                        Cow::Borrowed("Plain text · the pane"),
+                        Does::Export("txt"),
+                    ),
+                    not_built("2", "Markdown transcript"),
+                    it(
+                        "3",
+                        Cow::Borrowed("Rebuilt screen · its colours"),
+                        Does::Export("ansi"),
+                    ),
+                    None,
+                    not_built("v", "View it in a tab"),
+                    not_built("y", "Copy as Markdown"),
+                ];
+                if !self.export_dir.is_empty() {
+                    v.push(None);
+                    v.push(Some(Item {
+                        key: "",
+                        label: Cow::Owned(format!("saved to {}", self.export_dir)),
+                        why: None,
+                        does: Does::Nothing,
+                    }));
+                }
+                v
+            }
+            // Board 27's table, as `daneel_client::menu::host` has it: Connect now only where it is not connected; no Hide for this machine
+            Sub::Host => {
+                let s = state_of(h, self.own.name.as_deref());
+                let n = &h.name;
+                let mut v = vec![
+                    it("⏎", Cow::Owned(format!("Panel for {n}")), Does::OnlyHost),
+                    not_built("n", "New session…"),
+                ];
+                if matches!(
+                    s,
+                    HostState::Reconnecting | HostState::Auth | HostState::Off
+                ) {
+                    v.push(it("C", Cow::Borrowed("Connect now"), Does::Connect));
+                }
+                v.push(it("D", Cow::Borrowed("Doctor"), Does::Doctor));
+                v.push(not_built("r", "Rename (alias)…"));
+                if s != HostState::Here {
+                    v.push(not_built("H", "Hide from bar"));
+                }
+                v.push(not_built(",", "Settings for the host…"));
+                v
+            }
+        }
+    }
+
+    /// The title of a submenu: what it is of.
+    pub(crate) fn sub_title(&self, sub: Sub) -> String {
+        let Some((h, p)) = self.selected() else {
+            return String::new();
+        };
+        match sub {
+            Sub::Export => format!(" export {} · {}:{} as ", h.name, p.window, p.window_name),
+            Sub::Host => {
+                let said = match state_of(h, self.own.name.as_deref()) {
+                    HostState::Here => "here",
+                    HostState::Online => "online",
+                    HostState::Reconnecting => "reconnecting",
+                    HostState::Auth => "a person must fix it",
+                    HostState::Off => "off",
+                };
+                format!(" {} — {said} ", h.name)
+            }
+        }
+    }
+
+    fn sub_choosable(&self, sub: Sub, i: usize) -> bool {
+        self.sub_items(sub)
+            .get(i)
+            .and_then(Option::as_ref)
+            .is_some_and(|it| it.why.is_none() && it.does != Does::Nothing)
+    }
+
+    /// A submenu's item, by its key, ⏎ or a click.
+    pub(crate) fn sub_do(&mut self, sub: Sub, i: usize) -> Then {
+        let items = self.sub_items(sub);
+        let Some(Some(it)) = items.get(i) else {
+            return Then::Stay;
+        };
+        if let Some(why) = &it.why {
+            let said = format!("{}: {why}", it.label);
+            self.brief(said);
+            return Then::Stay;
+        }
+        let Some((h, p)) = self.selected() else {
+            return Then::Stay;
+        };
+        let (host, server, pane) = (h.name.clone(), h.server, p.pane_id);
+        let does = it.does;
+        drop(items);
+        match does {
+            Does::Nothing => Then::Stay,
+            Does::Export(format) => match server {
+                Some(server) => {
+                    self.close_menu();
+                    Then::Export {
+                        host,
+                        server,
+                        pane,
+                        format,
+                    }
+                }
+                None => {
+                    self.brief("Export: no tmux server answers there".to_owned());
+                    Then::Stay
+                }
+            },
+            Does::OnlyHost => {
+                self.close_menu();
+                self.only_host(&host);
+                Then::Stay
+            }
+            Does::Connect => {
+                self.close_menu();
+                Then::Connect(host)
+            }
+            Does::Doctor => Then::Doctor,
+        }
+    }
+
+    /// A key while a submenu is open: its items' own keys, ↑↓, ⏎; esc goes back to the menu (board 29: one level), q and `.` close both.
+    fn sub_key(&mut self, sub: Sub, at: usize, k: Key) -> Then {
+        let d = with_name(k, |n| self.keys.find(n));
+        let n = self.sub_items(sub).len();
+        let step = |me: &Self, by: isize| {
+            let mut i = at as isize;
+            for _ in 0..n {
+                i = (i + by).rem_euclid(n as isize);
+                if me.sub_choosable(sub, i as usize) {
+                    return i as usize;
+                }
+            }
+            at
+        };
+        let set = |me: &mut Self, to: usize| {
+            if let Some(m) = &mut me.menu {
+                m.sub = Some((sub, to));
+            }
+        };
+        match (k, d) {
+            (Key::Enter, _) => self.sub_do(sub, at),
+            (Key::Esc, _) => {
+                if let Some(m) = &mut self.menu {
+                    m.sub = None;
+                }
+                Then::Stay
+            }
+            (_, Some(Do::Close | Do::Menu)) => {
+                self.close_menu();
+                Then::Stay
+            }
+            (Key::Up, _) | (_, Some(Do::Up)) => {
+                let to = step(self, -1);
+                set(self, to);
+                Then::Stay
+            }
+            (Key::Down, _) | (_, Some(Do::Down)) => {
+                let to = step(self, 1);
+                set(self, to);
+                Then::Stay
+            }
+            (Key::Char(c), _) => {
+                let mut b = [0; 4];
+                let c = &*c.encode_utf8(&mut b);
+                match self
+                    .sub_items(sub)
+                    .iter()
+                    .position(|it| it.as_ref().is_some_and(|it| it.key == c))
+                {
+                    Some(i) => self.sub_do(sub, i),
+                    None => Then::Stay,
+                }
+            }
+            _ => Then::Stay,
+        }
+    }
+
+    /// The wheel or ↑↓ in an open submenu.
+    pub(crate) fn sub_step(&mut self, by: isize) {
+        if let Some((sub, at)) = self.menu.as_ref().and_then(|m| m.sub) {
+            let n = self.sub_items(sub).len() as isize;
+            let mut i = at as isize;
+            for _ in 0..n {
+                i = (i + by).rem_euclid(n);
+                if self.sub_choosable(sub, i as usize) {
+                    if let Some(m) = &mut self.menu {
+                        m.sub = Some((sub, i as usize));
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     /// A key while the tab's new name is typed.
@@ -418,6 +694,11 @@ mod tests {
         assert_eq!(why(&p, Do::Rename), None);
         assert_eq!(why(&p, Do::Snooze), None);
         assert_eq!(why(&p, Do::CopyId), None);
+        assert_eq!(
+            (why(&p, Do::Export), why(&p, Do::Host)),
+            (None, None),
+            "▸: their submenus"
+        );
         assert_eq!(why(&p, Do::Seen).as_deref(), Some("it is not done"));
         assert_eq!(
             why(&p, Do::CloseView).as_deref(),
@@ -427,15 +708,7 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        for d in [
-            Do::View,
-            Do::Peek,
-            Do::Move,
-            Do::Fork,
-            Do::Continue,
-            Do::Export,
-            Do::Host,
-        ] {
+        for d in [Do::View, Do::Peek, Do::Move, Do::Fork, Do::Continue] {
             assert_eq!(why(&p, d), not_built, "{d:?}");
         }
         let b = on("host-b", 5);
@@ -541,7 +814,7 @@ mod tests {
         p.key(Key::Up);
         assert_eq!(
             p.menu.as_ref().map(|m| ITEMS[m.at]),
-            Some(Some(Do::CopyId)),
+            Some(Some(Do::Host)),
             "round to the last that can be done"
         );
         p.key(Key::Char('x'));
@@ -766,6 +1039,104 @@ mod tests {
         none.key(Key::Enter);
         none.key(Key::Char('Y'));
         assert_eq!(none.message.as_deref(), Some("nothing is selected"));
+    }
+
+    /// Board 30: a ▸ item's submenu takes the box's place; its own keys, ⏎ and ↑↓; esc goes back to the menu, q closes both. `e` and `@`
+    /// on the list open the menu on them.
+    #[test]
+    fn the_submenus() {
+        let mut b = on("host-b", 5);
+        let server = b.selected().and_then(|(h, _)| h.server).expect("a server");
+        assert_eq!(b.key(Key::Char('e')), Then::Stay);
+        assert_eq!(b.menu.as_ref().and_then(|m| m.sub), Some((Sub::Export, 0)));
+        let t = text(&mut b, 100, 40);
+        assert!(
+            t.contains("export host-b · 4:mobile as")
+                && t.contains("Rebuilt screen")
+                && !t.contains("Mark seen"),
+            "{t}"
+        );
+        assert_eq!(b.key(Key::Char('2')), Then::Stay);
+        assert_eq!(
+            b.message.as_deref(),
+            Some("Markdown transcript: not built yet")
+        );
+        assert_eq!(
+            b.key(Key::Char('3')),
+            Then::Export {
+                host: "host-b".to_owned(),
+                server,
+                pane: 5,
+                format: "ansi"
+            }
+        );
+        assert!(b.menu.is_none());
+        // esc: back one level, then out
+        b.key(Key::Char('.'));
+        b.key(Key::Char('e'));
+        assert!(b.menu.as_ref().is_some_and(|m| m.sub.is_some()));
+        b.key(Key::Esc);
+        assert!(
+            b.menu
+                .as_ref()
+                .is_some_and(|m| m.sub.is_none() && ITEMS[m.at] == Some(Do::Export)),
+            "back on Export as ▸"
+        );
+        b.key(Key::Esc);
+        assert!(b.menu.is_none());
+        b.key(Key::Char('e'));
+        b.key(Key::Char('q'));
+        assert!(b.menu.is_none(), "q closes both");
+        // the host menu, by the host's state: online, so no Connect now; ⏎ is its panel
+        b.key(Key::Char('@'));
+        let t = text(&mut b, 100, 40);
+        assert!(
+            t.contains("host-b — online")
+                && t.contains("Doctor")
+                && !t.contains("Connect now")
+                && t.contains("Hide from bar"),
+            "{t}"
+        );
+        assert_eq!(b.key(Key::Enter), Then::Stay);
+        assert_eq!(b.only_host.as_deref(), Some("host-b"));
+        let mut c = on("host-c", 7);
+        c.key(Key::Char('@'));
+        assert_eq!(c.key(Key::Char('C')), Then::Connect("host-c".to_owned()));
+        c.key(Key::Char('@'));
+        assert_eq!(c.key(Key::Char('D')), Then::Doctor);
+        // this machine: no Connect now, no Hide from bar
+        let mut a = on("host-a", 1);
+        a.key(Key::Char('@'));
+        let t = text(&mut a, 100, 40);
+        assert!(
+            t.contains("host-a — here")
+                && !t.contains("Hide from bar")
+                && !t.contains("Connect now"),
+            "{t}"
+        );
+        // a click on an item of the submenu does it
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('e'));
+        let t = text(&mut b, 100, 40);
+        let y = t
+            .lines()
+            .position(|l| l.contains("Plain text"))
+            .expect("the item");
+        let then = b.mouse(daneel_term::Mouse {
+            button: 0,
+            x: 10,
+            y: u16::try_from(y).expect("small"),
+            press: true,
+        });
+        assert_eq!(
+            then,
+            Then::Export {
+                host: "host-b".to_owned(),
+                server,
+                pane: 5,
+                format: "txt"
+            }
+        );
     }
 
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.

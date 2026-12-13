@@ -65,6 +65,15 @@ pub fn run(
     // `panel --keys`: the bar menu's "Keys and help" (board 28)
     panel.help = keys;
     panel.utc_offset(daneel_client::utc_offset());
+    // what the export menu says: "saved to ~/…" (not made until something is saved)
+    if let Ok(dir) = daneel_client::export::place(config.open.export_dir.as_deref()) {
+        let dir = dir.display().to_string();
+        let home = std::env::var("HOME").unwrap_or_default();
+        panel.export_dir(match dir.strip_prefix(&home) {
+            Some(rest) if home.len() > 1 && rest.starts_with('/') => format!("~{rest}"),
+            _ => dir,
+        });
+    }
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;
     // board 29: a right click on a row opens its menu (a popup passes the mouse only once asked); without it the keys still do all
@@ -199,6 +208,39 @@ pub fn run(
                     }
                     Then::Copy(id) => match own::copy(&mine, &id) {
                         Ok(()) => panel.say(format!("copied: {id}")),
+                        Err(why) => panel.say(why),
+                    },
+                    Then::Export {
+                        host,
+                        server,
+                        pane,
+                        format,
+                    } => {
+                        use daneel_client::export::{Format, save};
+                        let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                            panel.say("that machine is not in this configuration");
+                            continue;
+                        };
+                        let server = format!("{}-{}", server.pid, server.start_time);
+                        let format = Format::parse(format).unwrap_or(Format::Txt);
+                        let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                        panel.say(
+                            match save(&mine, h, &server, pane, format, mine.open.redact_export) {
+                                Ok((path, e)) => {
+                                    format!("saved to {} ({})", path.display(), e.summary())
+                                }
+                                Err(e) => format!("export failed: {}", e.message),
+                            },
+                        )
+                    }
+                    Then::Connect(host) => {
+                        panel.say(match daneel_client::connect_now(&mine, &service, &host) {
+                            Ok(()) => format!("trying {host} now"),
+                            Err(e) => e.message,
+                        })
+                    }
+                    Then::Doctor => match own::doctor_later(&mine) {
+                        Ok(()) => return Ok(()),
                         Err(why) => panel.say(why),
                     },
                     // the host as this configuration names it, as for a view (join): nothing the service says goes into a tmux format
