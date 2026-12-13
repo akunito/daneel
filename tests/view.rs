@@ -93,11 +93,30 @@ impl Two {
         all.lines().filter(|s| s.starts_with("_dnl_")).count()
     }
 
-    fn no_view(&self) {
-        self.there
-            .wait(&["list-sessions", "-F", "#{session_name}"], |t| {
-                !t.contains("_dnl_")
-            });
+    /// The view's session is gone after `how` closed it. Once (2026-12-13, checks.test-tmux-alt, 3.8a) a `_dnl_` session was still there,
+    /// unrenamed, after 5 s and it did not happen again in 20 runs, 12 of them under load: so a failure says which way, what is there, and
+    /// whether it went later or never, before it fails.
+    fn no_view(&self, how: &str) {
+        let sessions = || self.there.ok(&["list-sessions", "-F", "#{session_name}"]);
+        let gone = || {
+            let t = sessions();
+            if t.contains("_dnl_") { Err(t) } else { Ok(()) }
+        };
+        let ms = std::time::Duration::from_millis;
+        let start = std::time::Instant::now();
+        let Err(last) = daneel_lab::try_until("the view gone", ms(5000), ms(5), gone) else {
+            return;
+        };
+        let clients = self.there.ok(&[
+            "list-clients",
+            "-F",
+            "#{client_name} #{client_pid} #{session_name}",
+        ]);
+        let later = match daneel_lab::try_until("the view gone", ms(20_000), ms(50), gone) {
+            Ok(()) => format!("gone after {:?}", start.elapsed()),
+            Err(e) => format!("still there after {:?}: {e}", start.elapsed()),
+        };
+        panic!("closed by {how}: {last}; clients {clients:?}; then {later}");
     }
 }
 
@@ -224,7 +243,7 @@ fn hooks(test: &str, script: &str) -> String {
         settle();
         std::fs::write(&log, "").expect("write");
         close();
-        t.no_view();
+        t.no_view(name);
         settle();
         for l in read().lines() {
             ran.push_str(&format!("{name}: {l}\n"));
