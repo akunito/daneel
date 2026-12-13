@@ -58,7 +58,8 @@ let
   stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},#{@claude},#{?${quiet},,busy}}}";
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
-  state = "#{E:@daneel_state}";
+  # @daneel_tab_state, not @daneel_state: that name is for an option of a mirror's window (docs/concepts.md), which tmux would find first
+  state = "#{E:@daneel_tab_state}";
   is = s: "#{==:${state},${s}}";
   # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
   named = n: "#{window_index} #{=/${toString n}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
@@ -224,7 +225,7 @@ let
     if n == 0 then
       "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
-      + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
+      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines
     else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
@@ -341,7 +342,7 @@ in
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
     "set -g @daneel_rows '${rows}'"
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
-    ''set -g @daneel_state "${stateText}"''
+    ''set -g @daneel_tab_state "${stateText}"''
     ''set -g @daneel_paper "${paperText}"''
     ''set -g @daneel_rpaper "${restingPaperText}"''
     ''set -g @daneel_tab_pulsed "${tab restingPulsed}"''
@@ -349,7 +350,8 @@ in
     ''set -g @daneel_arrow_r "${arrowText "r"}"''
     ''set -g @daneel_tab "${tab resting}"''
     # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
-    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}}"''
+    # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
+    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}},#{E:@daneel_tab}}"''
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
@@ -370,7 +372,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_state" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

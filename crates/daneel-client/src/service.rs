@@ -288,6 +288,7 @@ fn keep_bar(
             )
         };
         let mut now = status_now(config, hosts, states);
+        let ticking = now.1.ticking;
         let at = Instant::now();
         if let Some(was) = counted
             && config.bar.motion != daneel_core::config::Motion::Off
@@ -343,9 +344,13 @@ fn keep_bar(
             lock(&toasting.queue).1 = c;
         }
         let pms = toasting.ms();
-        if config.bar.motion == daneel_core::config::Motion::Full {
-            pulses.see(pms, &local_windows(hosts, states, config));
-        }
+        // no answer of this machine that holds (the start, a resume): what its windows were is kept, so that what was so does not pulse
+        match local_windows(hosts, states, config) {
+            Some(w) if config.bar.motion == daneel_core::config::Motion::Full => {
+                pulses.see(pms, &w)
+            }
+            _ => pulses.expire(pms),
+        };
         let p = pulses.render();
         if shown.is_some()
             && pulsed.as_deref() != Some(p.as_str())
@@ -377,7 +382,7 @@ fn keep_bar(
                 .map_or(0, |d| d.as_millis() as i64);
             for s in states {
                 let s = lock(s);
-                if let (Some(d), true) = (s.down, s.misses >= 2) {
+                if let (Some(d), true) = (s.down, ticking && s.misses >= 2) {
                     let step = DOWN_TICK_S * 1000;
                     let next = d * 1000 + ((unix_ms - d * 1000).max(0) / step + 1) * step;
                     wait = wait.min(Duration::from_millis((next - unix_ms).max(1) as u64));
@@ -397,15 +402,16 @@ fn keep_bar(
     }
 }
 
-/// This machine's windows for the pulse: each window's most urgent pane (asks, error, done) and whether a client looks at it, from the last
-/// answer of the host that is this machine, while it holds.
+/// This machine's windows for the pulse: what each tab shows (its active pane's state, as the tab's mark: board 24 "pulses only if what
+/// the parent shows changes") and whether a client looks at it, from the last answer of the host that is this machine. `None` while there
+/// is none that holds.
 fn local_windows(
     hosts: &[&Host],
     states: &[Mutex<State>],
     config: &Config,
-) -> Vec<crate::pulse::Window> {
+) -> Option<Vec<crate::pulse::Window>> {
     let (now, limit) = (since_boot(), age_limit(config));
-    let mut out: Vec<crate::pulse::Window> = Vec::new();
+    let mut out: Option<Vec<crate::pulse::Window>> = None;
     for (h, s) in hosts.iter().zip(states) {
         if !h.local {
             continue;
@@ -414,12 +420,17 @@ fn local_windows(
         let Some((r, _)) = s.last.as_ref().filter(|_| s.is_current(now, limit)) else {
             continue;
         };
+        let out = out.get_or_insert_with(Vec::new);
         for p in &r.panes {
-            let kind = crate::pulse::kind_of(daneel_core::state::AgentState::from_wire(&p.state));
+            let kind = if p.pane_active {
+                crate::pulse::kind_of(daneel_core::state::AgentState::from_wire(&p.state))
+            } else {
+                None
+            };
             let shown = p.window_active && p.attached > 0;
             match out.iter_mut().find(|w| w.id == p.window_id) {
                 Some(w) => {
-                    w.kind = w.kind.max(kind);
+                    w.kind = w.kind.or(kind);
                     w.shown |= shown;
                 }
                 None => out.push(crate::pulse::Window {
@@ -1091,8 +1102,6 @@ mod tests {
         daneel_proto::parse(text.as_bytes(), "n").expect("parses")
     }
 
-    /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the
-    /// counts leave its pane out once, also when a session group lists it twice.
     /// Audit D3 L6: a long text is cut to what the socket takes, on a char boundary, never refused.
     #[test]
     fn a_long_toast_is_cut_not_refused() {
@@ -1105,6 +1114,51 @@ mod tests {
         }
     }
 
+    /// Audit D3a: the pulse sees this machine only while its answer holds (else what was so at the start would pulse), and a tab is what
+    /// its active pane says, as its mark.
+    #[test]
+    fn the_pulse_sees_what_the_tabs_show_only_with_an_answer() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let host = |local| Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local,
+        };
+        let (here, there) = (host(true), host(false));
+        assert!(local_windows(&[&here], &[Mutex::new(State::default())], &config).is_none());
+        let with = |first: &str, second: &str| {
+            let mut r = reply(42, 99, first);
+            r.panes[1].pane_id = 6;
+            r.panes[1].pane_active = false;
+            r.panes[1].state = second.into();
+            [Mutex::new(State {
+                last: Some((r, since_boot())),
+                ..State::default()
+            })]
+        };
+        let asks = with("blocked:question", "working");
+        assert!(
+            local_windows(&[&there], &asks, &config).is_none(),
+            "another machine's"
+        );
+        let w = local_windows(&[&here], &asks, &config).expect("an answer");
+        assert_eq!((w.len(), w[0].kind), (1, Some(crate::pulse::Kind::Asks)));
+        let behind = with("working", "blocked:question");
+        let w = local_windows(&[&here], &behind, &config).expect("an answer");
+        assert_eq!(
+            w[0].kind, None,
+            "an inactive pane's ask is not what the tab shows"
+        );
+    }
+
+    /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the
+    /// counts leave its pane out once, also when a session group lists it twice.
     #[test]
     fn a_snooze_holds_only_for_its_question() {
         let z = Snooze {

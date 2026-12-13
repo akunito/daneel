@@ -47,11 +47,16 @@ pub struct Pulses {
 }
 
 impl Pulses {
-    /// This machine's windows as they are now. True when what is tinted changed.
-    pub fn see(&mut self, now: u64, windows: &[Window]) -> bool {
+    /// The tints whose time is over end. True when one did.
+    pub fn expire(&mut self, now: u64) -> bool {
         let before = self.on.len();
         self.on.retain(|&(_, _, until)| now < until);
-        let mut changed = self.on.len() != before;
+        self.on.len() != before
+    }
+
+    /// This machine's windows as they are now. True when what is tinted changed.
+    pub fn see(&mut self, now: u64, windows: &[Window]) -> bool {
+        let mut changed = self.expire(now);
         if let Some(was) = &self.was {
             for w in windows {
                 let Some(kind) = w.kind else { continue };

@@ -101,6 +101,8 @@ pub(crate) struct Bar {
     pub snoozed: String,
     /// What the counts are: asks, errors, done, working (the order they are drawn in), for what has gone up (board 24).
     pub total: [usize; 4],
+    /// A chip says `◐ m:ss` (`ticks`): the service wakes at its next step.
+    pub ticking: bool,
 }
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
@@ -147,6 +149,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         hosts: chips,
         snoozed: String::new(),
         total: [total.blocked, total.error, total.done, total.working],
+        ticking: hosts.iter().any(ticks),
     }
 }
 
@@ -215,6 +218,15 @@ fn is_stale(h: &HostStatus) -> bool {
     h.error.is_some() && h.age.is_some_and(|a| a < h.stale.after)
 }
 
+/// Its chip counts how long it has been down (board 24, `◐ m:ss`): it answered until recently, a retry may help, and ui.motion moves. Not a
+/// host that never answered, nor one off since stale.after_s, nor one a person must fix: those say since when, and nothing redraws them.
+pub(crate) fn ticks(h: &HostStatus) -> bool {
+    h.tick.is_some()
+        && h.down.is_some()
+        && is_stale(h)
+        && h.error.is_some_and(|e| e.code.exit() != Exit::Human)
+}
+
 /// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
 fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
     let mut first = true;
@@ -279,7 +291,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
         (Some(_), _) => {
             let stale = is_stale(h);
             // Board 24: ◐ while it is tried again and what it said is recent, its counts dim; after stale.after_s it is off, `·` and no counts.
-            // Since when: the static frame of every ui.motion (the 1 Hz m:ss of full and reduced waits for the frame decision).
+            // How long (`ticks`), or since when.
             let off = !stale && h.age.is_some();
             let since = h.down.map(|d| crate::clock::hm(d.max(0) as u64, h.utc));
             let _ = match (off, &since) {
@@ -287,7 +299,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                 (true, None) => write!(out, "{}· off ", of(theme::DIM)),
                 (false, Some(t)) => match (h.tick, h.down) {
                     // how long it has been down, m:ss, in steps of 5 s
-                    (Some(now), Some(d)) => {
+                    (Some(now), Some(d)) if ticks(h) => {
                         let e = (now - d).max(0) / 5 * 5;
                         write!(
                             out,
@@ -338,6 +350,47 @@ mod tests {
     use super::*;
 
     /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.
+    /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
+    /// stale.after_s, one a person must fix: since when, and nothing wakes for them.
+    #[test]
+    fn only_a_host_that_answered_lately_counts() {
+        let (gone, human) = (
+            Error::new(Code::HostTimeout, "x"),
+            Error::new(Code::HostAuth, "x"),
+        );
+        let h = |error, age: Option<u64>| HostStatus {
+            host: "host-b",
+            counts: None,
+            rejected: 0,
+            error: Some(error),
+            age: age.map(Duration::from_secs),
+            stale: Stale::DEFAULT,
+            down: Some(1000),
+            utc: 0,
+            tick: Some(1067),
+            back: false,
+        };
+        let drawn = |h: HostStatus| bar(&[h], None, true);
+        let recent = drawn(h(&gone, Some(5)));
+        assert!(
+            recent.ticking && recent.hosts.contains("1:05"),
+            "{}",
+            recent.hosts
+        );
+        for (what, x) in [
+            ("never answered", h(&gone, None)),
+            ("off", h(&gone, Some(86_400))),
+            ("a person", h(&human, Some(5))),
+        ] {
+            let b = drawn(x);
+            assert!(
+                !b.ticking && !b.hosts.contains("1:05"),
+                "{what}: {}",
+                b.hosts
+            );
+        }
+    }
+
     #[test]
     fn how_long_a_silent_host_counts_is_a_setting() {
         let gone = Error::new(Code::HostTimeout, "x");
@@ -468,8 +521,6 @@ mod tests {
         out + rest
     }
 
-    /// Each count a range of its own, from the blank before it (tmux 3.7b draws a border between ranges one cell late), and the end of the pill the
-    /// bar's own (`daneel`): nothing of it is a place where a click does nothing.
     /// Board 24, "count goes up": the digit that rose in bold, the others as they were, the width the same; a 0 never.
     #[test]
     fn a_count_that_rose_is_bold() {
@@ -491,6 +542,8 @@ mod tests {
         assert_eq!(plain(&bolder), plain(&plainly));
     }
 
+    /// Each count a range of its own, from the blank before it (tmux 3.7b draws a border between ranges one cell late), and the end of the pill the
+    /// bar's own (`daneel`): nothing of it is a place where a click does nothing.
     #[test]
     fn each_count_is_a_click_of_its_own() {
         let c = counts(

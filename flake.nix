@@ -568,12 +568,16 @@
                 # The key strip is as wide as the layout counts it (it shows only where that fits): tmux's #{w:} skips styles (measured)
                 tm source-file ${strip}
                 [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }
+                tm set -gu @daneel_strip # this check's own, not the bar's
                 # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
                 tm set -g @daneel_rows_at 2
                 tm source-file ${off}
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
+                # and every global option of the bar's (audit D3a: undrag was checked for two)
+                left=$(tm show -g | grep -E '^@daneel_' || true)
+                [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
                 [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
                 # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
@@ -635,7 +639,8 @@
                   want=; [ "$mode" = full ] && want=DND_J=3
                   [ "$j" = "$want" ] && [ -z "$tt" ] && [ "$t2" = DND_T=3 ] || { echo "$t: $mode: at 260 ms J=[$j] T=[$tt], at 560 ms T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
                 done
-                # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E
+                # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
+                # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it
                 for mode in full reduced off; do
                   # the order of before: the last mode's drop put two after four
                   ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
@@ -646,18 +651,57 @@
                   # 50 ms between events, as a hand does: sent back to back, a motion was once taken before the lift had been noted
                   m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 5)) M; sleep 0.05; m 0 $((xf + 5)) m
                   seen=; last=
-                  for _ in $(seq 120); do
+                  for _ in $(seq 140); do
                     # both in one command: two reads could fall either side of a step
-                    v=$(ti display -p '#{DND_E}:#{DND_F}')
+                    v=$(ti display -p '#{DND_E}:#{DND_F}/#{DND_SE}')
                     [ "$v" = "$last" ] || { seen="$seen ''${v#*@}"; last=$v; }
                     sleep 0.004
                   done
                   # what was seen, the window ids left out: E set, then each step, then nothing
                   got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
                   case $mode in
-                    full) want=" E: E:1 E:2 E:3 :" ;; reduced) want=" E: :" ;; off) want=" :" ;;
+                    full) want=" :/1 :/2 :/3 E:/ E:1/ E:2/ E:3/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
                   esac
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
+                done
+                # board 22 "Drop settle" drawn (D3d): the frames held by hand (no timer), two lifted and bound for before one. The old slot
+                # closes and a new one opens at the caret: each frame is another line, none has the caret, and with SK gone it is the drag
+                ti set-environment -gh DANEEL_MOTION full
+                cap=$("$t" -S "$o" capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1)
+                sw=$(ti display -p -t main:two '#{window_id}'); si=$(ti display -p -t main:two '#{window_index}'); oi=$(ti display -p -t main:one '#{window_index}')
+                for kv in "S=$sw" "I=$si" "P=$oi" "W=9" "L=1" "C=$c" "B=$(ti display -p -t main '#{session_id}')"; do ti set-environment -gh "DND_''${kv%%=*}" "''${kv#*=}"; done
+                frameline() { ti set-environment -gh DND_SK m; ti set-environment -gh DND_SE "$1"; ti refresh-client -S -t "$c"; sleep 0.2
+                  "$t" -S "$o" capture-pane -p -t lab | sed -n "''${y}p"; }
+                f1=$(frameline 1); f2=$(frameline 2); f3=$(frameline 3)
+                ti set-environment -gu DND_SK; ti set-environment -gu DND_SE; ti refresh-client -S -t "$c"; sleep 0.2
+                f0=$("$t" -S "$o" capture-pane -p -t lab | sed -n "''${y}p")
+                for f in "$f1" "$f2" "$f3"; do case $f in *┃*) echo "$t: a settle frame has the caret: $f" >&2; exit 1 ;; esac; done
+                case $f0 in *┃*) ;; *) echo "$t: no caret in the drag: $f0" >&2; exit 1 ;; esac
+                [ "$f1" != "$f2" ] && [ "$f2" != "$f3" ] && [ "$f1" != "$f3" ] || { printf '%s: the settle does not move:\n%s\n%s\n%s\n' "$t" "$f1" "$f2" "$f3" >&2; exit 1; }
+                for v in S I P W L B; do ti set-environment -gu "DND_$v"; done; ti refresh-client -S -t "$c"
+                # board 22 "Cancel" in full (D3d): the ghost goes back to where the tab was taken (X → D) in three frames, then the drag ends;
+                # reduced: at once. "cancelled" in both.
+                for mode in full reduced; do
+                  ti set-environment -gh DANEEL_MOTION "$mode"; ti refresh-client -S -t "$c"; sleep 0.3
+                  cap=$("$t" -S "$o" capture-pane -p -t lab)
+                  y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "''${y}p")
+                  xt=$(col " two")
+                  m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xt + 40)) M; sleep 0.1
+                  d=$(ti display -p '#{DND_D}'); x0=$(ti display -p '#{DND_X}')
+                  ti send-keys -K -c "$c" Escape
+                  seen=; last=
+                  for _ in $(seq 60); do
+                    v=$(ti display -p '#{DND_SE}/#{DND_X}/#{DND_L}')
+                    [ "$v" = "$last" ] || { seen="$seen $v"; last=$v; }
+                    sleep 0.004
+                  done
+                  # the release of the press: no drag is on by then, so it does nothing
+                  m 0 $((xt + 40)) m; sleep 0.1
+                  case $mode in
+                    full) want=" 1/$((x0 + (d - x0) / 16))/1 2/$((x0 + (d - x0) * 8 / 16))/1 3/$((x0 + (d - x0) * 15 / 16))/1 /$((x0 + (d - x0) * 15 / 16))/" ;; # X stays as it was; L goes
+                    reduced) want=" /$x0/" ;;
+                  esac
+                  [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
                 # board 24's pulse: the tab DANEEL_PULSE names is drawn on its state's tint, the others on the pill; with it empty, none
@@ -666,6 +710,10 @@
                 w1=$(tq new-window -d -P -F '#{window_id}' -t main /bin/sh); w2=$(tq new-window -d -P -F '#{window_id}' -t main /bin/sh)
                 tab() { tq display-message -p -t "$1" '#{T:window-status-format}'; }
                 tq set-environment -gh DANEEL_PULSE " $w1:a "
+                # from a service that lives: DANEEL_UNTIL ahead; one in the past (a service that died) draws no tint
+                tq set-environment -gh DANEEL_UNTIL 1
+                ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: a dead service's pulse tints a tab" >&2; exit 1; }
+                tq set-environment -gh DANEEL_UNTIL 99999999999
                 tab "$w1" | grep -qF '#4d3421' || { echo "$t: the pulsed tab is not on the asks tint: $(tab "$w1")" >&2; exit 1; }
                 ! tab "$w2" | grep -qF '#4d3421' || { echo "$t: another tab is on the asks tint" >&2; exit 1; }
                 tq set-environment -gh DANEEL_PULSE ""
@@ -685,15 +733,18 @@
                   for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
                   "$t" -S "$o" -f $TMPDIR/o.conf new-session -d -s lab -x 160 -y 14 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
                   for _ in $(seq 100); do [ -n "$(tp list-clients -F x)" ] && break; sleep 0.05; done
-                  c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; return 1; }
+                  c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; "$t" -S "$o" kill-server; tp kill-server; return 1; }
+                  # utime + stime: fields 14 and 15 of /proc/PID/stat, counted after the comm, which is "(tmux: server)" with a blank in it (audit
+                  # D3a: awk's $14+$15 were cmajflt + utime)
+                  cpu() { sed 's/^.*) //' /proc/$pid/stat | awk '{print $12+$13}'; }
                   tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1
                   pid=$(tp display -p '#{pid}') best=999999
                   for _ in 1 2 3; do
-                    a=$(awk '{print $14+$15}' /proc/$pid/stat)
+                    a=$(cpu)
                     # 20 ms apart, as on the laptop. In this sandbox 3.8a measures ≈ 2.8 ms with the layout of 3.7b's 6.3; on the laptop both ≈ 7:
                     # not explained (it is so with and without the pause), hence the negative below is relative.
                     for _ in $(seq 100); do tp refresh-client -S -t "$c"; sleep 0.02; done
-                    sleep 0.3; z=$(awk '{print $14+$15}' /proc/$pid/stat)
+                    sleep 0.3; z=$(cpu)
                     [ $(( (z - a) * 100 )) -lt $best ] && best=$(( (z - a) * 100 ))
                   done
                   "$t" -S "$o" kill-server; tp kill-server; rm -f "$i" "$o"

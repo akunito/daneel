@@ -37,12 +37,20 @@ let
   # ---- drawn ---- (the boards Drag-lift, Drag-target and Drag-edge of the mockups)
   # Nothing in the bar moves: the tab leaves an empty capsule where it was, and a caret stands in the blank between two tabs where
   # it would land. So no tab slides from under the pointer, which is what made the old drag swap back and forth.
-  capsule = "#[fg=${slot}]#[bg=${status}]${bar.left}#[bg=${slot}]${pad (diff (var "W") "2")}#[fg=${slot}]#[bg=${status}]${bar.right}#[default]";
+  capsuleOf = w: "#{?${less w "2"},#[bg=${slot}]${pad w}#[default],#[fg=${slot}]#[bg=${status}]${bar.left}#[bg=${slot}]${pad (diff w "2")}#[fg=${slot}]#[bg=${status}]${bar.right}#[default]}";
+  # Board 22 "Drop settle" and "Cancel" (D3d), ui.motion full: the release keeps the drag drawn three frames more, 16 ms apart (SE 1 2 3;
+  # SK m: a move settles, c: a cancel's ghost goes back), and the fourth does it. Every DND_ letter is taken: these are two.
+  settling = same (var "SK") "m";
+  # the old slot 8 → 4 → 1 cells of 8 (ease-out) while the new one opens as much at the caret
+  capW = "#{?${settling},#{?${same (var "SE") "2"},${half (var "W")},#{?${same (var "SE") "3"},#{e|/|:${var "W"},8},${var "W"}}},${var "W"}}";
+  newW = diff (var "W") capW;
+  capsule = capsuleOf capW;
   # P: the place it would land, as the index of the tab it would be before. Either side of its own place is no move.
   stays = "#{||:${same (var "P") (var "I")},${same (var "P") (sum (var "I") "1")}}";
-  caretAt = p: "#{&&:${same (var "P") p},#{?#{||:${stays},${var "T"}},0,1}}"; # no caret while a tab is the target
+  caretAt = p: "#{&&:${same (var "P") p},#{?#{||:#{||:${stays},${var "T"}},${var "SE"}},0,1}}"; # no caret while a tab is the target, nor after the release
+  opensAt = p: "#{&&:${settling},${same (var "P") p}}";
   caret = "#[fg=${ui}]#[bold]┃#[default]";
-  blank = p: "#{?${caretAt p},${caret}, }";
+  blank = p: "#{?${caretAt p},${caret}, #{?${opensAt p},${capsuleOf newW}#{?${less "0" newW}, ,},}}";
   # A tab says by its halves where the caret goes (user ranges `l` and `r` and its index). The half nearer the tab that is held
   # is the tab itself: resting there for 350 ms makes it the target.
   left = less "#{window_index}" (var "I");
@@ -58,7 +66,7 @@ let
   preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; } // halves { paper = slot; ink = ui; });
   targetPill = bar.tab ({ paper = slot; caps = ui; ink = ui; mark = _: ui; bold = "#[bold]"; marks = false; after = " ⇄"; } // halves { paper = slot; ink = ui; });
   pill = style: "${first}#{?${aimed},${targetPill},#{?${preArmed},${preArmPill},${bar.tab (style // halves style)}}}#[norange default]";
-  one = style: "${blank "#{window_index}"}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{&&:#{window_end_flag},${caretAt (sum "#{window_index}" "1")}},${caret},}";
+  one = style: "${blank "#{window_index}"}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{window_end_flag},#{?${caretAt (sum "#{window_index}" "1")},${caret},#{?${opensAt (sum "#{window_index}" "1")}, ${capsuleOf newW},}},}";
   # A line of the status with a % in it is blank if it is longer than 8191 bytes (the buffer of tmux's strftime, measured): so
   # what is drawn is in options, and the line has their names.
   options = { tab = one bar.resting; current = one bar.current; ghost = line " ${bar.hosts}"; };
@@ -86,7 +94,10 @@ let
   noShadow = ''if -F "${var "H"}" { if -F "${shadowIs}" { ${do "kill-pane -t '${var "H"}'"} } ; ${unset [ "H" ]} }'';
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
   # ranges, so that the next press is on no tab (measured, one in three).
-  reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" "J" ]} ; refresh-client -S'';
+  reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" ]} ; refresh-client -S'';
+  # after a release that plays: what the frames do not read goes, the rest stays until the fourth
+  keep = ''${noShadow} ; ${unset [ "O" "T" "Z" "A" "J" ]} ; refresh-client -S'';
+  ends = ''if -F "${var "SE"}" { ${keep} } { ${reset} }'';
   stay = "switch-client -T ${table}";
   # Board 22 "Cancel": a drag that ends in nothing says "cancelled" on the right of line 0 for 1 s, of that client only, in every
   # ui.motion. A generation (G) so that the timer of an earlier cancel does not take a later one's text away.
@@ -119,6 +130,7 @@ let
   redraw = "refresh-client -S -t '${var "C"}'";
 
   press = lib.concatStringsSep " ; " [
+    finishNow
     reset
     ''if -F "${same "#{mouse_status_range}" "window"}" { ${lib.concatStringsSep " ; " [
       (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "R" "#{@row}") (set "M" "#{@daneel_host}")
@@ -202,6 +214,43 @@ let
     (do "move-window -r -t '${var "B"}:'")
     flash
   ] ++ settle);
+  # D3d. The fourth frame runs from a timer, which has no client, mouse or session (#{W:} may answer for another): what it needs is
+  # worked out at the release (SM the flag, ST the index) and it reads only DND_ variables. Its commands are an option (@daneel_drag_finish,
+  # a { } block) run by `run-shell -C '#{@daneel_drag_finish}'`: the drop nests run-shell -C quotes, which laterMs cannot carry (3.7b: the
+  # block is kept as text, parsed and run then, its conditions and run-shell -C expanded when it runs). A press meanwhile finishes it at once.
+  bump = set "SG" (sum "0${var "SG"}" "1");
+  current = "##{&&:##{==:##{DND_SG},${var "SG"}},##{DND_SK}}";
+  frame = n: "if -F '${current}' { set-environment -gh DND_SE ${n} ; ${redraw} }";
+  fourth = laterMs "48" "if -F '${current}' { run-shell -C '##{@daneel_drag_finish}' }";
+  # Not at once: a run-shell -C in it lets another client's command in between (measured: the flash's E seen with SE still 3). So the drag
+  # stops being drawn first (L, SE), and the move, which reads S B SM ST, comes after.
+  finish = lib.concatStringsSep " ; " ([
+    (unset [ "L" "SE" ])
+    ''if -F "${settling}" { ${lib.concatStringsSep " ; " ([
+      (do "move-window ${var "SM"} -s '${source}' -t '${var "B"}:${var "ST"}'") (do "move-window -r -t '${var "B"}:'") flash ] ++ settle)} }''
+    noShadow
+    (unset [ "S" "L" "O" "T" "Z" "A" "J" "SE" "SK" "SM" "ST" ])
+    # a timer has no client, so it is named; -t takes no format (3.7b: "can't find client: #{DND_C}", and the error stopped the list), so
+    # through run-shell -C, and last
+    (do "refresh-client -S -t '${var "C"}'")
+  ]);
+  finishNow = ''if -F "${var "SE"}" { ${bump} ; run-shell -C '#{@daneel_drag_finish}' }'';
+  last = "#{W:#{?window_end_flag,#{window_index},}}";
+  settleNow = lib.concatStringsSep " ; " [
+    bump (set "SM" "#{?${less last (var "P")},-a,-b}") (set "ST" "#{?${less last (var "P")},${diff (var "P") "1"},${var "P"}}")
+    (set "SK" "m") (set "SE" "1") (laterMs "16" (frame "2")) (laterMs "32" (frame "3")) fourth
+  ];
+  # the ghost back to where the tab was taken (D, the press), ease-in-out: 1/16, 1/2, 15/16 of the way; the timers' values worked out now
+  towards = k: sum (var "X") "#{e|/|:${times (diff (var "D") (var "X")) k},16}";
+  snapNow = lib.concatStringsSep " ; " [
+    bump (set "SK" "c") (set "SE" "1")
+    (laterMs "16" "if -F '${current}' { set-environment -gh DND_SE 2 ; set-environment -gh DND_X ${towards "8"} ; ${redraw} }")
+    (laterMs "32" "if -F '${current}' { set-environment -gh DND_SE 3 ; set-environment -gh DND_X ${towards "15"} ; ${redraw} }")
+    fourth (set "X" (towards "1"))
+  ];
+  # ui.motion full only (board 22: reduced and off instant, the text in every mode)
+  orSettle = ''if -F "#{&&:${full},${not stays}}" { ${settleNow} } { ${drop} }'';
+  giveUp = ''${cancelled} ; if -F "${full}" { ${snapNow} }'';
   select = do "select-window -t '${source}'";
   splits = [ { z = "left"; f = "-h -b"; } { z = "right"; f = "-h"; } { z = "above"; f = "-v -b"; } { z = "below"; f = "-v"; } ];
   # a swap shows the one that was dragged in the place of the other
@@ -234,8 +283,8 @@ let
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
   release = lib.concatStringsSep " ; " [
-    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${drop} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${cancelled} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
-    reset
+    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${orSettle} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${giveUp} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
+    ends
   ];
   places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];
   presses = [ "MouseDown1Status" "SecondClick1Status" "TripleClick1Status" ]; # a second press within 300 ms is another key
@@ -243,21 +292,24 @@ let
 in
 {
   inherit on tabs hint says cancelledHere;
-  line = "#{E:@daneel_drag_ghost}";
+  # no hint after the release; a settling move has no ghost (it landed), a cancel's goes back
+  hinting = "#{&&:${on},${not (var "SE")}}";
+  line = "#{?${settling},#[align=left] ${bar.hosts},#{E:@daneel_drag_ghost}}";
   dropped = same "#{window_id}" (var "E");
   blendAt = n: same (var "F") (toString n);
   # `other`: what a press does that is not on a tab
   lines = other:
     lib.mapAttrsToList (n: v: ''set -g @daneel_drag_${n} "${v}"'') options
+    ++ [ "set -g @daneel_drag_finish { ${finish} }" ]
     ++ map (k: "bind -n ${k} { ${other "${press}"} }") presses
     ++ [ "unbind -q -n MouseDrag1Status" ]
     ++ map (k: bind k (other press)) presses
-    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${var "L"}" { ${cancelled} } ; ${reset}'')
+    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${var "L"}" { ${giveUp} } ; ${ends}'')
          (bind "MouseDown1Pane" "${reset} ; select-pane -t = ; send-keys -M") ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
-  undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF") ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
+  undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" ]) ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

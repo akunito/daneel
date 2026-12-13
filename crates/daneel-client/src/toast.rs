@@ -601,7 +601,6 @@ mod tests {
         assert!(!t.render(6000, false).contains("33␟"));
     }
 
-    /// One shown while its slot becomes held goes back to the head with what is left, and comes again 300 ms after the hold.
     /// notify.toast.*_s: each kind its own time.
     #[test]
     fn the_times_are_the_settings() {
@@ -621,6 +620,7 @@ mod tests {
         assert!(shown(&t, 600).is_empty());
     }
 
+    /// One shown while its slot becomes held goes back to the head with what is left, and comes again 300 ms after the hold.
     #[test]
     fn a_hold_gives_the_shown_one_back() {
         let mut t = Toasts::default();

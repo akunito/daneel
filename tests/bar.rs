@@ -150,7 +150,6 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
     };
     l.set_state("host-a", "ask");
     let ms = Duration::from_millis;
-    let start = std::time::Instant::now();
     daneel_lab::until("bold", ms(3000), ms(10), || {
         let c = counts();
         if c.contains("#[bold]1#[nobold]") {
@@ -159,6 +158,8 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
             Err(c)
         }
     });
+    // from the first bold seen (audit D3a: from the state's change, the poll's wait counted too)
+    let start = std::time::Instant::now();
     daneel_lab::until("not bold", ms(3000), ms(10), || {
         let c = counts();
         if c.contains("1") && !c.contains("#[bold]1#[nobold]") {
@@ -172,13 +173,16 @@ fn a_count_that_goes_up_is_bold_for_a_moment() {
         after >= ms(500),
         "bold for less than 600 ms: gone after {after:?}"
     );
-    // a count that goes down is not: no digit in bold once the ask is gone
+    // a count that goes down is not: no digit in bold once the ask is gone (the plain line has no `!` left: audit D3a, the counts' text
+    // always has the asks' range)
     l.set_state("host-a", "wait");
     daneel_lab::until("down, and no digit bold", ms(3000), ms(10), || {
         let c = counts();
+        let plain =
+            l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_STATUS}"]);
         let bold = ('0'..='9').any(|d| c.contains(&format!("#[bold]{d}")));
-        if !c.contains("#[range=user|daneel-asks]") || bold {
-            Err(c)
+        if plain.contains('!') || bold {
+            Err(format!("{plain} {c}"))
         } else {
             Ok(())
         }
@@ -217,10 +221,12 @@ fn a_tab_that_becomes_done_is_tinted_for_a_moment() {
         let p = pulse();
         if p == "[]" { Ok(()) } else { Err(p) }
     });
-    // the window the clients look at: never
+    // the window the clients look at: never, watched for three polls (a tint lasts 300 ms: one look at the end would miss it, audit D3a)
     l.set_state("host-c", "done");
-    std::thread::sleep(ms(1500)); // sleep: three polls; what is looked for is that nothing comes in this time
-    assert_eq!(pulse(), "[]");
+    let end = std::time::Instant::now() + ms(1500);
+    while std::time::Instant::now() < end {
+        assert_eq!(pulse(), "[]", "the window the clients look at pulsed");
+    }
 }
 
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
