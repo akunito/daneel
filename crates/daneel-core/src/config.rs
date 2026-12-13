@@ -43,8 +43,29 @@ pub struct Config {
     pub next_chain: Duration,
     /// `reconnect.*`.
     pub reconnect: Reconnect,
+    pub open: OnOpen,
     /// Sorted by name.
     pub hosts: Vec<Host>,
+}
+
+/// Read when a command or a popup starts, never by the service: left out of the configuration's hash (as Keymap is), so a change needs no
+/// reload and the service does not refuse the panel meanwhile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnOpen {
+    /// `panel.preview_lines`; 0: no preview.
+    pub preview_lines: u8,
+    /// `privacy.redact_export`; `--no-redact` overrides it once.
+    pub redact_export: bool,
+    /// `export.format`: `txt` or `ansi`.
+    pub export_format: String,
+    /// `export.dir`: absolute or `~/…`; unset, `daneel` in the downloads folder.
+    pub export_dir: Option<String>,
+    /// `privacy.palette_history`.
+    pub palette_history: bool,
+}
+
+impl std::hash::Hash for OnOpen {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -226,6 +247,32 @@ fn build(tree: &Value) -> Result<Config, Error> {
             "must not be longer than reconnect.max_s",
         ));
     }
+    let pv = t.table("privacy")?;
+    pv.only(&keys::under("privacy"))?;
+    let ex = t.table("export")?;
+    ex.only(&keys::under("export"))?;
+    let export_format = match ex.str("format")? {
+        None => "txt",
+        Some(f @ ("txt" | "ansi")) => f,
+        Some(_) => return Err(invalid("export.format", "must be txt or ansi")),
+    };
+    let export_dir = ex.str("dir")?.map(str::to_owned);
+    if export_dir
+        .as_deref()
+        .is_some_and(|d| !(d.starts_with('/') || d.starts_with("~/")) || bad_word(d))
+    {
+        return Err(invalid(
+            "export.dir",
+            "must be an absolute path or one under ~/",
+        ));
+    }
+    let open = OnOpen {
+        preview_lines: t.table("panel")?.int("preview_lines", 0, 20)?.unwrap_or(6) as u8,
+        redact_export: pv.bool("redact_export")?.unwrap_or(true),
+        export_format: export_format.to_owned(),
+        export_dir,
+        palette_history: pv.bool("palette_history")?.unwrap_or(true),
+    };
 
     let mut hosts = Vec::new();
     let hs = t.table("hosts")?;
@@ -298,6 +345,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         snooze_minutes: snooze_minutes as i64,
         next_chain: Duration::from_secs(next_chain),
         reconnect,
+        open,
         hosts,
     })
 }

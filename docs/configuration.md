@@ -43,6 +43,7 @@ The same in JSON:
 | `tmux.push` | `false` | whether `client run` keeps the line of the [status bar](#in-the-tmux-status-bar) in this machine's tmux server; needs `self.name` |
 | `tmux.socket` | found | the socket of this machine's tmux server; by default `tmux-<uid>/default` in `TMUX_TMPDIR`, or when that is not set in `XDG_RUNTIME_DIR` or else `/tmp` |
 | `panel.preset` | `default` | the keys `daneel panel` starts from: `default`, or `vim`, which adds `j` `k` `h` `l` `g` `G` `C-d` `C-u` |
+| `panel.preview_lines` | `6` | lines of the selected pane under the panel's list (0 to 20; 0: none) |
 | `panel.keys.open` | `Enter` | opens a pane; one of another machine, in a tab |
 | `panel.keys.down` | `Down` | the next pane |
 | `panel.keys.up` | `Up` | the pane before |
@@ -70,6 +71,10 @@ The same in JSON:
 | `reconnect.min_s` | `0.5` | a host that does not answer is tried again after this many seconds, then twice as long each time (0.1 to 10) |
 | `reconnect.max_s` | `120` | the longest wait before it is tried again (10 to 3600) |
 | `reconnect.stable_s` | `60` | answering this long starts the waits over (10 to 3600) |
+| `privacy.redact_export` | `true` | an export hides what looks like a secret; `--no-redact` does not, once |
+| `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |
+| `export.format` | `txt` | what an export is written as, `txt` or `ansi`; `--format` once |
+| `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.

@@ -54,6 +54,7 @@ pub fn run(
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
     panel.snooze_minutes = config.snooze_minutes;
+    panel.preview_lines = usize::from(config.open.preview_lines);
     if let Some(s) = state {
         panel.only(s);
     }
@@ -197,6 +198,11 @@ pub fn run(
     }
 }
 
+/// Where the palette keeps what was used; `None` with privacy.palette_history false: nothing read, nothing written.
+fn history_file(config: &Config) -> Option<std::path::PathBuf> {
+    crate::recent::path().filter(|_| config.open.palette_history)
+}
+
 /// `daneel palette`, until somebody closes it or picks something. `Some`: the panel that is to take its place, for the caller to start once the
 /// terminal is let go of.
 pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Error> {
@@ -204,7 +210,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
     let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, mut waker) = std::io::pipe().map_err(failed)?;
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
-    let file = crate::recent::path();
+    let file = history_file(config);
     let uses = file.as_deref().map(crate::recent::load).unwrap_or_default();
     let keys = own::keys(config);
     let mut p = Palette::new(uses, keys, config.self_name.clone(), home, unix_now());
@@ -331,6 +337,18 @@ fn offset_of(z: &str) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// privacy.palette_history false: the palette has no file to read or write.
+    #[test]
+    fn no_history_when_the_setting_says_so() {
+        let c = |t: &str| {
+            daneel_core::config::from_value(daneel_json::parse(t).expect("JSON")).expect("valid")
+        };
+        let on = c(r#"{"hosts":{"host-a":{}}}"#);
+        let off = c(r#"{"hosts":{"host-a":{}},"privacy":{"palette_history":false}}"#);
+        assert_eq!(super::history_file(&on), crate::recent::path());
+        assert_eq!(super::history_file(&off), None);
+    }
+
     #[test]
     fn offsets_as_date_says_them() {
         for (z, s) in [

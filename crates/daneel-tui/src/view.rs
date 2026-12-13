@@ -1,6 +1,6 @@
 //! docs/img/panel.png is what it should look like.
 
-use crate::model::{Line, PREVIEW, Panel, STATES, queued, rank, says};
+use crate::model::{Line, Panel, STATES, queued, rank, says};
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Style, columns, rgb};
@@ -74,8 +74,10 @@ impl Panel {
         }
         let head = if h >= 10 && w >= 30 { 3 } else { 0 };
         let foot = usize::from(h >= 2);
-        let look = if h >= 22 && !self.help {
-            PREVIEW + 2
+        // 22 rows for 6 lines: the list keeps 16 whatever the preview takes.
+        let n = self.preview_lines;
+        let look = if n > 0 && h >= 16 + n && !self.help {
+            n + 2
         } else {
             0
         };
@@ -444,7 +446,7 @@ impl Panel {
     /// The last lines of the selected pane.
     fn look_at(&self, f: &mut Frame, y: usize) {
         rule(f, y);
-        for i in 1..PREVIEW + 2 {
+        for i in 1..self.preview_lines + 2 {
             f.paint(y + i, on(TEXT, theme::PREVIEW));
         }
         let w = f.width();
@@ -458,7 +460,13 @@ impl Panel {
             f.put(x, y + 1, " · so far only of this machine's panes", FAINT, w);
             return;
         };
-        f.put(x, y + 1, &format!(" · last {PREVIEW} lines"), FAINT, w);
+        f.put(
+            x,
+            y + 1,
+            &format!(" · last {} lines", self.preview_lines),
+            FAINT,
+            w,
+        );
         if let Some((s, p, lines)) = &self.preview
             && (*s, *p) == (server, pane)
         {
@@ -672,4 +680,52 @@ fn tail(s: &str, max: usize) -> &str {
         from += s[from..].chars().next().map_or(1, char::len_utf8);
     }
     &s[from..]
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{Own, Panel};
+    use daneel_client::panel::from_wire;
+    use daneel_core::keymap::Keymap;
+
+    fn text(p: &mut Panel, w: usize, h: usize) -> String {
+        let f = p.render(w, h);
+        (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+            .collect()
+    }
+
+    /// panel.preview_lines: as many lines as it says, none with 0, and the list keeps its 16 rows.
+    #[test]
+    fn the_preview_is_as_long_as_the_setting() {
+        let answer = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
+        let panel = |n: usize| {
+            let mut p = Panel::new(
+                Keymap::preset("default").expect("there is one"),
+                Own {
+                    name: Some("host-a".to_owned()),
+                    home: None,
+                },
+            );
+            p.preview_lines = n;
+            p.news(
+                from_wire(&daneel_json::parse(answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            p
+        };
+        let shown = |n: usize, h: usize| text(&mut panel(n), 80, h);
+        assert!(shown(6, 22).contains("last 6 lines"), "{}", shown(6, 22));
+        assert!(!shown(0, 24).contains("preview"), "{}", shown(0, 24));
+        assert!(shown(3, 19).contains("last 3 lines"), "{}", shown(3, 19));
+        assert!(
+            !shown(3, 18).contains("preview"),
+            "too short: the list first"
+        );
+        // A preview of 20 lines in 22 rows would leave no list: none is drawn, and nothing underflows.
+        assert!(!shown(20, 22).contains("preview"));
+        let mut p = panel(3);
+        p.look(1, 1, "a\nb\nc\nd\ne\n");
+        assert_eq!(p.preview.as_ref().map(|(_, _, l)| l.len()), Some(3));
+    }
 }

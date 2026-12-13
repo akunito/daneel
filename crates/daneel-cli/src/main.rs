@@ -521,15 +521,18 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
     server_id(server)?;
     let found = c.enabled_hosts().find(|h| h.name == name);
     let found = found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+    // export.format and privacy.redact_export; --format and --no-redact once.
     let format = a
         .format
         .as_deref()
+        .or(Some(c.open.export_format.as_str()))
         .and_then(Format::parse)
         .unwrap_or(Format::Txt);
+    let redact = c.open.redact_export && !a.no_redact;
     let e = if found.local {
-        export::local(&c, server, pane, format, !a.no_redact)?
+        export::local(&c, server, pane, format, redact)?
     } else {
-        export::remote(&c, found, server, pane, format, !a.no_redact)?
+        export::remote(&c, found, server, pane, format, redact)?
     };
     let kinds = Value::Object(
         e.redactions
@@ -587,7 +590,11 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
                 &export::stamp(),
                 format.ext(),
             );
-            export::write_new(&export::folder()?, &file, &e.bytes)?
+            export::write_new(
+                &export::folder(c.open.export_dir.as_deref())?,
+                &file,
+                &e.bytes,
+            )?
         }
     };
     data.insert(0, ("path".into(), Value::from(path.display().to_string())));

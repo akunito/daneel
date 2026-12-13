@@ -93,6 +93,8 @@ pub struct Panel {
     pub(crate) message: Option<Cow<'static, str>>,
     /// `snooze.minutes`: how long `z` takes an ask off the queue.
     pub(crate) snooze_minutes: i64,
+    /// `panel.preview_lines`: lines of the preview; 0, none.
+    pub(crate) preview_lines: usize,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
@@ -107,8 +109,6 @@ pub struct Panel {
 }
 
 const MAX_FILTER: usize = 100;
-/// Lines of the preview.
-pub(crate) const PREVIEW: usize = 6;
 
 impl Panel {
     pub fn new(keys: Keymap, own: Own) -> Self {
@@ -127,6 +127,7 @@ impl Panel {
             help: false,
             message: None,
             snooze_minutes: 15,
+            preview_lines: 6,
             utc_offset: 0,
             lines: Vec::new(),
             selected: None,
@@ -360,7 +361,7 @@ impl Panel {
         while lines.last().is_some_and(blank) {
             lines.pop();
         }
-        lines.drain(..lines.len().saturating_sub(PREVIEW));
+        lines.drain(..lines.len().saturating_sub(self.preview_lines));
         self.preview = Some((server, pane, lines));
     }
 

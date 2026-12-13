@@ -606,3 +606,76 @@ fn reconnect_takes_seconds_with_a_fraction() {
     let e = r(r#"{"min_s":10,"max_s":10,"stable_s":10}"#).map(|r| r.stable.as_secs());
     assert_eq!(e.expect("valid"), 10);
 }
+
+/// What applies when a popup opens is not in the configuration's hash, so the service does not refuse the panel after such a change; whatever
+/// the service reads is in it (D2 entry audit). For every key that has a default, another value of its type.
+#[test]
+fn the_hash_holds_what_the_service_reads_and_nothing_else() {
+    use daneel_core::config::keys::{ALL, Apply, Kind};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let hash = |c: &daneel_core::config::Config| {
+        let mut h = DefaultHasher::new();
+        c.hash(&mut h);
+        h.finish()
+    };
+    let base = cfg(r#"{"self":{"name":"host-a"},"hosts":{"host-a":{}}}"#).expect("valid");
+    let mut n = 0;
+    for k in ALL {
+        let Some(d) = k.default else { continue };
+        let other = match k.kind {
+            Kind::Bool => {
+                if d == "true" {
+                    "false".to_owned()
+                } else {
+                    "true".to_owned()
+                }
+            }
+            Kind::Int(lo, hi) => {
+                if d == lo.to_string() {
+                    hi.to_string()
+                } else {
+                    lo.to_string()
+                }
+            }
+            Kind::Milli(lo, hi) => format!(
+                "{}",
+                if d == format!("{}", lo as f64 / 1000.0) {
+                    hi
+                } else {
+                    lo
+                } as f64
+                    / 1000.0
+            ),
+            Kind::Enum(words) => match words.iter().find(|w| format!("{w:?}") != d) {
+                Some(w) => format!("{w:?}"),
+                None => continue,
+            },
+            _ => continue,
+        };
+        let (table, leaf) = k.name.rsplit_once('.').expect("dotted");
+        let path = table.replace("<name>", "host-a");
+        let mut tree = format!(r#"{{"{leaf}":{other}}}"#);
+        for part in path.rsplit('.') {
+            tree = format!(r#"{{"{part}":{tree}}}"#);
+        }
+        // the base's own keys, then the one that differs
+        let tree = format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},{}"#,
+            &tree[1..]
+        );
+        let tree = tree.replacen(r#""hosts":{"host-a":{}},"hosts":"#, r#""hosts":"#, 1);
+        let c = cfg(&tree).unwrap_or_else(|e| panic!("{}: {tree}: {e:?}", k.name));
+        assert_ne!(c, base, "{} = {other} changes nothing", k.name);
+        let same = hash(&c) == hash(&base);
+        assert_eq!(
+            same,
+            k.apply == Apply::Open,
+            "{} (apply {}): in the hash: {}",
+            k.name,
+            k.apply.name(),
+            !same
+        );
+        n += 1;
+    }
+    assert!(n >= 15, "{n}");
+}

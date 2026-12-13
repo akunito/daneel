@@ -400,24 +400,31 @@ fn utc(secs: u64) -> String {
     )
 }
 
-/// Where exports go: `daneel` in the user's downloads folder (`XDG_DOWNLOAD_DIR`, then `user-dirs.dirs`, then `~/Downloads`), made 0700 and only
-/// used when it is a directory of this user that nobody else can use.
-pub fn folder() -> Result<PathBuf, Error> {
+/// Where exports go: `export.dir` (absolute or `~/…`), else `daneel` in the user's downloads folder (`XDG_DOWNLOAD_DIR`, then `user-dirs.dirs`,
+/// then `~/Downloads`); made 0700 and only used when it is a directory of this user that nobody else can use.
+pub fn folder(own: Option<&str>) -> Result<PathBuf, Error> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or_else(|| Error::new(Code::FileWrite, "HOME is not set"))?;
-    let base = std::env::var_os("XDG_DOWNLOAD_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| user_dirs(&home))
-        .unwrap_or_else(|| home.join("Downloads"));
+    let dir = match own {
+        Some(d) => d
+            .strip_prefix("~/")
+            .map_or_else(|| PathBuf::from(d), |rest| home.join(rest)),
+        None => std::env::var_os("XDG_DOWNLOAD_DIR")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| user_dirs(&home))
+            .unwrap_or_else(|| home.join("Downloads"))
+            .join("daneel"),
+    };
     let fail = |m: String| Error::new(Code::FileWrite, m);
-    if !base.is_dir() {
-        std::fs::create_dir_all(&base)
+    if let Some(base) = dir.parent()
+        && !base.is_dir()
+    {
+        std::fs::create_dir_all(base)
             .map_err(|e| fail(format!("cannot create {}: {e}", base.display())))?;
     }
-    let dir = base.join("daneel");
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

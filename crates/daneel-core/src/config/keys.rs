@@ -186,6 +186,15 @@ pub const ALL: &[Key] = &[
         "the panel's keys: default or vim",
     ),
     key(
+        "panel.preview_lines",
+        Int(0, 20),
+        Some("6"),
+        "",
+        Machine,
+        Open,
+        "lines of the selected pane under the panel's list; 0: none",
+    ),
+    key(
         "panel.keys.open",
         Keys,
         None,
@@ -437,6 +446,42 @@ pub const ALL: &[Key] = &[
         Reload,
         "answering this long starts the waits over from reconnect.min_s",
     ),
+    key(
+        "privacy.redact_export",
+        Bool,
+        Some("true"),
+        "",
+        Shared,
+        Open,
+        "an export hides what looks like a secret; --no-redact does not, once",
+    ),
+    key(
+        "privacy.palette_history",
+        Bool,
+        Some("true"),
+        "",
+        Machine,
+        Open,
+        "the palette keeps what was used, how often and how lately; false: nothing read or written",
+    ),
+    key(
+        "export.format",
+        Enum(&["txt", "ansi"]),
+        Some("\"txt\""),
+        "",
+        Machine,
+        Open,
+        "what an export is written as; --format once",
+    ),
+    key(
+        "export.dir",
+        Path,
+        None,
+        "daneel in the downloads folder",
+        Machine,
+        Open,
+        "where exports go: an absolute path or one under ~/, made only yours",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -575,7 +620,9 @@ mod tests {
                 "counts",
                 "snooze",
                 "next",
-                "reconnect"
+                "reconnect",
+                "privacy",
+                "export"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

@@ -498,3 +498,39 @@ fn an_agent_that_fails_shows_nothing_of_the_pane() {
     assert_eq!(data(&v, "text").as_str(), Some("newest 200000\n"), "{v}");
     assert_eq!(data(&v, "cut").as_bool(), Some(true), "{v}");
 }
+
+/// export.format, export.dir and privacy.redact_export say how and where; --format and --no-redact still do, once.
+#[test]
+fn the_settings_say_how_and_where() {
+    let Some(h) = Here::new("ex9") else {
+        return;
+    };
+    std::fs::write(
+        h.lab.h.path("c/daneel/local.toml"),
+        "[export]\nformat = \"ansi\"\ndir = \"~/out/x\"\n[privacy]\nredact_export = false\n",
+    )
+    .unwrap();
+    let (rc, v) = h.export(&[]);
+    assert_eq!(rc, 0, "{v}");
+    let path = data(&v, "path").as_str().expect("path").to_owned();
+    let dir = h.lab.h.path("out/x");
+    assert!(
+        path.starts_with(dir.to_str().unwrap()) && path.ends_with(".ansi"),
+        "{path}"
+    );
+    assert_eq!(mode(&dir), 0o700);
+    assert!(
+        std::fs::read_to_string(&path)
+            .expect("read")
+            .contains("CANARY"),
+        "not redacted"
+    );
+    assert!(!h.lab.h.path("Downloads").exists());
+    // --format still decides, for one export
+    let (rc, v) = h.export(&["--format", "txt"]);
+    assert_eq!(rc, 0, "{v}");
+    assert!(
+        data(&v, "path").as_str().expect("path").ends_with(".txt"),
+        "{v}"
+    );
+}
