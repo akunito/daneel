@@ -590,6 +590,21 @@
                 laid "0 0 1 1 1 hr hr hr hr hr hr hr "
                 for _ in $(seq 50); do "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' && break; sleep 0.1; done
                 "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' || { echo "$t: no arrow on the second line" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+                # board 22 "Cancel": Esc in a lifted drag says "cancelled" on line 0's right for 1 s; with nothing lifted, nothing
+                c=$(ti list-clients -F '#{client_name}')
+                # room for it on line 0: a wider client, laid out again (line 0's #() at the redraw)
+                "$t" -S "$o" resize-window -t lab -x 140
+                for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = 140 ] && break; sleep 0.1; done
+                ti refresh-client -S -t "$c"; sleep 0.5
+                ti set-environment -gh DND_S "$(ti display -p -t main:1 '#{window_id}')"; ti set-environment -gh DND_L 1; ti set-environment -gh DND_C "$c"
+                ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape
+                shows() { "$t" -S "$o" capture-pane -p -t lab | grep -q cancelled; }
+                for _ in $(seq 30); do shows && break; sleep 0.05; done
+                shows || { echo "$t: no cancelled after esc" >&2; exit 1; }
+                sleep 1.3
+                if shows; then echo "$t: cancelled stayed past 1 s" >&2; exit 1; fi
+                ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape; sleep 0.3
+                if shows; then echo "$t: cancelled with nothing lifted" >&2; exit 1; fi
                 "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
                 echo "$t: ok"
               done

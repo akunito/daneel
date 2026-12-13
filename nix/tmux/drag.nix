@@ -86,6 +86,14 @@ let
   # ranges, so that the next press is on no tab (measured, one in three).
   reset = ''${noShadow} ; ${unset [ "S" "L" "O" "T" "Z" "A" ]} ; refresh-client -S'';
   stay = "switch-client -T ${table}";
+  # Board 22 "Cancel": a drag that ends in nothing says "cancelled" on the right of line 0 for 1 s, of that client only, in every
+  # ui.motion. A generation (G) so that the timer of an earlier cancel does not take a later one's text away.
+  cancelled = lib.concatStringsSep " ; " [
+    (set "V" "#{client_name}")
+    (set "G" (sum "0${var "G"}" "1"))
+    ''run-shell -b -C -d 1 "if -F '##{==:##{DND_G},${var "G"}}' { set-environment -gu DND_V ; refresh-client -S -t '${var "V"}' }"''
+  ];
+  cancelledHere = "#{&&:${var "V"},${same (var "V") "#{client_name}"}}";
   # a process of its own and no shell; its arguments are how it is known again
   # It names itself: by its name the save leaves it out and the drag finds it again. Ids only come in; the name of the window
   # it asks tmux for, as text.
@@ -205,7 +213,7 @@ let
   # its window may have gone meanwhile: then there is nothing to do, and no error to show
   exists = "#{S:#{W:#{?${isSource},1,}}}";
   release = lib.concatStringsSep " ; " [
-    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${drop} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
+    ''if -F "#{&&:${var "L"},${exists}}" { if -F "${overBar}" { if -F "${var "T"}" { ${menu} } { if -F "${same (var "P") (var "I")}" { ${select} } { ${drop} } } } { if -F "#{!=:#{pane_id},${var "H"}}" { ${set "Z" zone} ; ${set "U" "#{pane_id}"} } ; if -F "${var "Z"}" { ${join} } { ${cancelled} } } } { if -F "#{&&:${var "S"},${exists}}" { ${select} } }''
     reset
   ];
   places = [ "Status" "StatusDefault" "StatusLeft" "StatusRight" "Pane" "Border" "ScrollbarUp" "ScrollbarSlider" "ScrollbarDown" ];
@@ -213,7 +221,7 @@ let
   bind = k: c: "bind -T ${table} ${k} { ${c} }";
 in
 {
-  inherit on tabs hint says;
+  inherit on tabs hint says cancelledHere;
   line = "#{E:@daneel_drag_ghost}";
   dropped = same "#{window_id}" (var "E");
   # `other`: what a press does that is not on a tab
@@ -222,12 +230,12 @@ in
     ++ map (k: "bind -n ${k} { ${other "${press}"} }") presses
     ++ [ "unbind -q -n MouseDrag1Status" ]
     ++ map (k: bind k (other press)) presses
-    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" reset)
+    ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${var "L"}" { ${cancelled} } ; ${reset}'')
          (bind "MouseDown1Pane" "${reset} ; select-pane -t = ; send-keys -M") ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQ") ++ [ "set-environment -gu DANEEL_RENAMING" ];
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVG") ++ [ "set-environment -gu DANEEL_RENAMING" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }
