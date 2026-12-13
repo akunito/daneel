@@ -215,11 +215,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     let now = unix_now();
     let chain = me.as_ref().is_some_and(|m| {
         get(config, &format!("DANEEL_NEXT_{}", m.pid))
-            .and_then(|v| {
-                let (at, t) = v.split_once(' ')?;
-                Some(at == m.at && now.saturating_sub(t.parse().ok()?) < CHAIN.as_secs())
-            })
-            .unwrap_or(false)
+            .is_some_and(|v| in_chain(&v, &m.at, now, config.next_chain))
     });
     let Some(s) = h.server else {
         return Err("no tmux server answers there");
@@ -241,8 +237,16 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     shown
 }
 
-/// How long after the last `next` another one still goes on with its chain.
-const CHAIN: Duration = Duration::from_secs(600);
+/// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME`) recorded: the client is where the last one put it, less than
+/// `next.chain_s` ago.
+fn in_chain(recorded: &str, at: &str, now: u64, chain: Duration) -> bool {
+    recorded
+        .split_once(' ')
+        .and_then(|(was, t)| {
+            Some(was == at && now.saturating_sub(t.parse().ok()?) < chain.as_secs())
+        })
+        .unwrap_or(false)
+}
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -493,7 +497,26 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::bound;
+    use super::{bound, in_chain};
+    use std::time::Duration;
+
+    /// next.chain_s: how long after the last `next` another one still goes on with its chain.
+    #[test]
+    fn a_chain_lasts_next_chain_s() {
+        let rec = "main:1.0 1000";
+        assert!(in_chain(rec, "main:1.0", 1120, Duration::from_secs(600)));
+        assert!(!in_chain(rec, "main:1.0", 1120, Duration::from_secs(60)));
+        assert!(
+            !in_chain(rec, "main:2.0", 1001, Duration::from_secs(600)),
+            "moved away by hand"
+        );
+        assert!(!in_chain(
+            "nonsense",
+            "main:1.0",
+            1001,
+            Duration::from_secs(600)
+        ));
+    }
 
     #[test]
     fn keys_from_what_tmux_lists() {

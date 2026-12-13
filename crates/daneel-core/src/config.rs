@@ -39,8 +39,28 @@ pub struct Config {
     pub count_stale: bool,
     /// `snooze.minutes`: how long `daneel snooze` and the panel's `z` take an ask off the queue.
     pub snooze_minutes: i64,
+    /// `next.chain_s`: how long after the last `next` another one goes on with its chain (and `back` returns to where the first one began).
+    pub next_chain: Duration,
+    /// `reconnect.*`.
+    pub reconnect: Reconnect,
     /// Sorted by name.
     pub hosts: Vec<Host>,
+}
+
+/// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Reconnect {
+    pub min: Duration,
+    pub max: Duration,
+    pub stable: Duration,
+}
+
+impl Reconnect {
+    pub const DEFAULT: Reconnect = Reconnect {
+        min: Duration::from_millis(500),
+        max: Duration::from_secs(120),
+        stable: Duration::from_secs(60),
+    };
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -184,6 +204,28 @@ fn build(tree: &Value) -> Result<Config, Error> {
     let sn = t.table("snooze")?;
     sn.only(&keys::under("snooze"))?;
     let snooze_minutes = sn.int("minutes", 1, 240)?.unwrap_or(15);
+    let nx = t.table("next")?;
+    nx.only(&keys::under("next"))?;
+    let next_chain = nx.int("chain_s", 60, 3600)?.unwrap_or(600);
+    let rc = t.table("reconnect")?;
+    rc.only(&keys::under("reconnect"))?;
+    let reconnect = Reconnect {
+        min: rc
+            .millis("min_s", 100, 10_000)?
+            .map_or(Reconnect::DEFAULT.min, Duration::from_millis),
+        max: rc
+            .int("max_s", 10, 3600)?
+            .map_or(Reconnect::DEFAULT.max, Duration::from_secs),
+        stable: rc
+            .int("stable_s", 10, 3600)?
+            .map_or(Reconnect::DEFAULT.stable, Duration::from_secs),
+    };
+    if reconnect.min > reconnect.max {
+        return Err(invalid(
+            "reconnect.min_s",
+            "must not be longer than reconnect.max_s",
+        ));
+    }
 
     let mut hosts = Vec::new();
     let hs = t.table("hosts")?;
@@ -254,6 +296,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
         stale_after: Duration::from_secs(stale_after),
         count_stale,
         snooze_minutes: snooze_minutes as i64,
+        next_chain: Duration::from_secs(next_chain),
+        reconnect,
         hosts,
     })
 }
@@ -405,6 +449,30 @@ impl<'a> Table<'a> {
                 .as_bool()
                 .map(Some)
                 .ok_or_else(|| wrong(&self.at(key), "a boolean", v)),
+        }
+    }
+
+    /// Seconds, whole or not, as milliseconds in this range: `0.5` is 500.
+    fn millis(&self, key: &str, min: u64, max: u64) -> Result<Option<u64>, Error> {
+        let Some(v) = self.get(key) else {
+            return Ok(None);
+        };
+        let ms = match v {
+            Value::Int(n) => n.checked_mul(1000).and_then(|m| u64::try_from(m).ok()),
+            // Whole milliseconds: 0.1 is not exact in binary.
+            Value::Float(f) if f.is_finite() && *f >= 0.0 => Some((f * 1000.0).round() as u64),
+            _ => return Err(wrong(&self.at(key), "a number of seconds", v)),
+        };
+        match ms {
+            Some(n) if (min..=max).contains(&n) => Ok(Some(n)),
+            _ => Err(invalid(
+                &self.at(key),
+                &format!(
+                    "must be from {} to {} seconds",
+                    min as f64 / 1000.0,
+                    max as f64 / 1000.0
+                ),
+            )),
         }
     }
 

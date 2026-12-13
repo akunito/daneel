@@ -106,7 +106,7 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Int, Keys, Name, Path, Program};
+use Kind::{Bool, Enum, Int, Keys, Milli, Name, Path, Program};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -401,6 +401,42 @@ pub const ALL: &[Key] = &[
         Reload,
         "how long snooze takes an ask off the queue (the panel's z, the tab menu)",
     ),
+    key(
+        "next.chain_s",
+        Int(60, 3600),
+        Some("600"),
+        "",
+        Shared,
+        Reload,
+        "how long after the last next (prefix a) another one goes on with its chain, and back returns to where it began",
+    ),
+    key(
+        "reconnect.min_s",
+        Milli(100, 10_000),
+        Some("0.5"),
+        "",
+        Shared,
+        Reload,
+        "a host that does not answer is tried again after this, then twice as long each time",
+    ),
+    key(
+        "reconnect.max_s",
+        Int(10, 3600),
+        Some("120"),
+        "",
+        Shared,
+        Reload,
+        "the longest wait before a host that does not answer is tried again",
+    ),
+    key(
+        "reconnect.stable_s",
+        Int(10, 3600),
+        Some("60"),
+        "",
+        Shared,
+        Reload,
+        "answering this long starts the waits over from reconnect.min_s",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -528,7 +564,18 @@ mod tests {
         assert_eq!(
             sections(),
             [
-                "self", "hosts", "tmux", "panel", "poll", "ssh", "log", "stale", "counts", "snooze"
+                "self",
+                "hosts",
+                "tmux",
+                "panel",
+                "poll",
+                "ssh",
+                "log",
+                "stale",
+                "counts",
+                "snooze",
+                "next",
+                "reconnect"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

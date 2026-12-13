@@ -582,3 +582,27 @@ fn the_keys_of_the_panel() {
         assert!(e.message.contains(why), "{panel}: {e}");
     }
 }
+
+/// reconnect.min_s is seconds with a fraction, kept as whole milliseconds; the shortest wait cannot be longer than the longest.
+#[test]
+fn reconnect_takes_seconds_with_a_fraction() {
+    let r = |t: &str| {
+        cfg(&format!(r#"{{"hosts":{{"host-a":{{}}}},"reconnect":{t}}}"#)).map(|c| c.reconnect)
+    };
+    let ms = |t: &str| r(t).expect("valid").min.as_millis();
+    assert_eq!(ms(r#"{"min_s":0.1}"#), 100);
+    assert_eq!(ms(r#"{"min_s":2}"#), 2000);
+    assert_eq!(ms(r#"{}"#), 500);
+    for bad in [
+        r#"{"min_s":0.05}"#,
+        r#"{"min_s":11}"#,
+        r#"{"min_s":"1"}"#,
+        r#"{"min_s":5,"max_s":10,"x":1}"#,
+        r#"{"max_s":5}"#,
+    ] {
+        assert!(r(bad).is_err(), "{bad}");
+    }
+    assert!(r(r#"{"min_s":10,"max_s":10}"#).is_ok());
+    let e = r(r#"{"min_s":10,"max_s":10,"stable_s":10}"#).map(|r| r.stable.as_secs());
+    assert_eq!(e.expect("valid"), 10);
+}

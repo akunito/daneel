@@ -7,5 +7,9 @@
   "log.level": "info",
   "stale.after_s": 600,
   "counts.stale_hosts": true,
-  "snooze.minutes": 15
+  "snooze.minutes": 15,
+  "next.chain_s": 600,
+  "reconnect.min_s": 0.5,
+  "reconnect.max_s": 120,
+  "reconnect.stable_s": 60
 }

@@ -6,7 +6,7 @@ use crate::list::{Row, render};
 use crate::panel;
 use crate::status::{self, HostStatus};
 use crate::{Report, Source};
-use daneel_core::config::{Config, Host};
+use daneel_core::config::{Config, Host, Reconnect};
 use daneel_core::log::{Level, Logger};
 use daneel_core::state::{AgentState, Counts};
 use daneel_core::{Code, Error};
@@ -45,30 +45,34 @@ const PEER_TIMEOUT: Duration = Duration::from_millis(500);
 struct Backoff {
     step: u32,
     good_since: Option<Instant>,
+    /// reconnect.min_s, reconnect.max_s, reconnect.stable_s.
+    first: Duration,
+    last: Duration,
+    stable: Duration,
 }
 
 impl Backoff {
-    const FIRST: Duration = Duration::from_millis(500);
-    const LAST: Duration = Duration::from_secs(120);
-    const STABLE: Duration = Duration::from_secs(60);
-
-    fn new() -> Self {
+    fn new(r: &Reconnect) -> Self {
         Backoff {
             step: 0,
             good_since: None,
+            first: r.min,
+            last: r.max,
+            stable: r.stable,
         }
     }
 
     fn good(&mut self, now: Instant) {
         let since = *self.good_since.get_or_insert(now);
-        if now - since >= Self::STABLE {
+        if now - since >= self.stable {
             self.step = 0;
         }
     }
 
     fn bad(&mut self) -> Duration {
         self.good_since = None;
-        let wait = (Self::FIRST * (1 << self.step.min(8))).min(Self::LAST);
+        // 2^20 times the shortest wait passes any longest one there can be (0.1 s → 29 h), and stays far from overflowing.
+        let wait = (self.first * (1 << self.step.min(20))).min(self.last);
         self.step += 1;
         wait
     }
@@ -129,12 +133,19 @@ fn counted(r: &Reply, snoozed: &[Snooze], now: i64) -> Counts {
     c
 }
 
+/// How old an answer may be and still hold: one poll and its timeout; for a host that fails, plus the longest wait before it is tried again.
+#[derive(Clone, Copy)]
+struct Limit {
+    answer: Duration,
+    retry: Duration,
+}
+
 impl State {
-    fn is_current(&self, now: Duration, limit: Duration) -> bool {
+    fn is_current(&self, now: Duration, limit: Limit) -> bool {
         match (&self.error, &self.last) {
             // Retried at ever longer intervals.
-            (Some((_, at)), _) => now.saturating_sub(*at) <= limit + Backoff::LAST,
-            (None, Some((_, at))) => now.saturating_sub(*at) <= limit,
+            (Some((_, at)), _) => now.saturating_sub(*at) <= limit.answer + limit.retry,
+            (None, Some((_, at))) => now.saturating_sub(*at) <= limit.answer,
             (None, None) => false,
         }
     }
@@ -178,7 +189,18 @@ pub fn serve(
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed) = (&agents, &log, &changed);
-            s.spawn(move || watch(agents, host, state, config.poll_interval, changed, log));
+            let reconnect = config.reconnect;
+            s.spawn(move || {
+                watch(
+                    agents,
+                    host,
+                    state,
+                    config.poll_interval,
+                    reconnect,
+                    changed,
+                    log,
+                )
+            });
         }
         loop {
             match listener.accept() {
@@ -247,10 +269,11 @@ fn watch(
     host: &Host,
     state: &Mutex<State>,
     interval: Duration,
+    reconnect: Reconnect,
     changed: &Changed,
     log: &Log,
 ) {
-    let mut backoff = Backoff::new();
+    let mut backoff = Backoff::new(&reconnect);
     let mut up = None;
     // Starting the service again is how to make it forget a connection, after a change that only ssh knows about. An `ls` may be using it right now.
     agents.retire(host);
@@ -297,7 +320,7 @@ fn watch(
             // Whatever was open is dead, and why the host failed before no longer matters; the network needs a moment.
             std::thread::sleep(Duration::from_secs(2));
             agents.retire(host);
-            backoff = Backoff::new();
+            backoff = Backoff::new(&reconnect);
         }
     }
 }
@@ -322,8 +345,11 @@ fn was_suspended(running: Duration, total: Duration) -> bool {
 }
 
 /// Older than any poll could leave it: the machine was suspended.
-fn age_limit(config: &Config) -> Duration {
-    config.poll_interval + config.poll_timeout + Duration::from_secs(1)
+fn age_limit(config: &Config) -> Limit {
+    Limit {
+        answer: config.poll_interval + config.poll_timeout + Duration::from_secs(1),
+        retry: config.reconnect.max,
+    }
 }
 
 /// The plain line, and the bar.
@@ -794,7 +820,7 @@ mod tests {
 
     #[test]
     fn backoff_doubles_to_its_limit_and_starts_over_only_after_a_stable_minute() {
-        let mut b = Backoff::new();
+        let mut b = Backoff::new(&Reconnect::DEFAULT);
         let t = Instant::now();
         let ms: Vec<u128> = (0..10).map(|_| b.bad().as_millis()).collect();
         assert_eq!(
@@ -815,10 +841,41 @@ mod tests {
         assert_eq!(b.bad().as_millis(), 500);
     }
 
+    /// reconnect.*: the waits follow the configuration.
+    #[test]
+    fn the_waits_are_settings() {
+        let r = Reconnect {
+            min: Duration::from_secs(1),
+            max: Duration::from_secs(10),
+            stable: Duration::from_secs(30),
+        };
+        let mut b = Backoff::new(&r);
+        let t = Instant::now();
+        let ms: Vec<u128> = (0..6).map(|_| b.bad().as_millis()).collect();
+        assert_eq!(ms, [1000, 2000, 4000, 8000, 10_000, 10_000]);
+        b.good(t);
+        b.good(t + Duration::from_secs(30));
+        assert_eq!(b.bad().as_millis(), 1000);
+        // The shortest and the longest there can be: the longest is reached, nothing overflows.
+        let mut b = Backoff::new(&Reconnect {
+            min: Duration::from_millis(100),
+            max: Duration::from_secs(3600),
+            stable: Duration::from_secs(10),
+        });
+        let last = (0..40).map(|_| b.bad()).last();
+        assert_eq!(last, Some(Duration::from_secs(3600)));
+    }
+
     #[test]
     fn an_answer_from_before_a_suspend_is_not_current() {
         let reply = daneel_proto::parse(b"DANEEL 1 0 hello DOWN\nEND n\n", "n").expect("parses");
-        let (s, limit) = (Duration::from_secs, Duration::from_secs(8));
+        let (s, limit) = (
+            Duration::from_secs,
+            Limit {
+                answer: Duration::from_secs(8),
+                retry: Reconnect::DEFAULT.max,
+            },
+        );
         let mut state = State::default();
         assert!(!state.is_current(s(100), limit), "nothing known yet");
         state.last = Some((reply, s(100)));

@@ -66,6 +66,10 @@ The same in JSON:
 | `stale.after_s` | `600` | a host that has not answered for this long is off (`·` and its age); until then what it last said still holds (`◐`) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |
+| `next.chain_s` | `600` | how long after the last `daneel next` (`prefix a`) another one goes on with its chain, and `back` returns to where the chain began (60 to 3600) |
+| `reconnect.min_s` | `0.5` | a host that does not answer is tried again after this many seconds, then twice as long each time (0.1 to 10) |
+| `reconnect.max_s` | `120` | the longest wait before it is tried again (10 to 3600) |
+| `reconnect.stable_s` | `60` | answering this long starts the waits over (10 to 3600) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
