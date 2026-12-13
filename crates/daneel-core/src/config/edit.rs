@@ -304,20 +304,31 @@ fn lock(dir: &Path) -> Result<File, Error> {
     }
 }
 
-/// What Home Manager would need instead (board 41): `programs.daneel.settings.<path> = <value>;`, and the local way.
+/// What Home Manager would need instead (board 41): `programs.daneel.settings.<path> = <value>;`, and the command for this machine alone.
 fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
     let path = path.join(".");
     match value {
         Some(v) => {
             // Nix writes these as TOML does; a list or a table is shown as Nix would need it written by hand.
-            let v = match v {
-                Value::Str(s) => format!("{s:?}"),
-                Value::Int(n) => n.to_string(),
-                Value::Float(f) => f.to_string(),
-                Value::Bool(b) => b.to_string(),
-                _ => "…".to_owned(),
+            let (nix, plain) = match v {
+                // As a shell reads it: quoted unless it is a plain word.
+                Value::Str(s)
+                    if s.is_empty()
+                        || !s
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"._/:@+-".contains(&c)) =>
+                {
+                    (format!("{s:?}"), format!("'{}'", s.replace('\'', "'\\''")))
+                }
+                Value::Str(s) => (format!("{s:?}"), s.clone()),
+                Value::Int(n) => (n.to_string(), n.to_string()),
+                Value::Float(f) => (f.to_string(), f.to_string()),
+                Value::Bool(b) => (b.to_string(), b.to_string()),
+                _ => ("…".to_owned(), "…".to_owned()),
             };
-            format!("programs.daneel.settings.{path} = {v}; or here: --scope local")
+            format!(
+                "programs.daneel.settings.{path} = {nix}; or here: daneel config set {key} {plain} --scope local"
+            )
         }
         None => format!(
             "take programs.daneel.settings.{path} out; or set {key} here with --scope local"
@@ -330,22 +341,25 @@ fn current(dir: &Path, file: &Path, nix: &dyn Fn() -> String) -> Result<Option<S
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("local");
     let json = dir.join(format!("{stem}.json"));
     if std::fs::symlink_metadata(&json).is_ok() {
-        let fix = if stem == "local" {
-            "move what it says into local.toml".to_owned()
-        } else if std::fs::read_link(&json).is_ok_and(|t| t.starts_with("/nix/store")) {
-            nix()
+        let nixed = std::fs::read_link(&json).is_ok_and(|t| t.starts_with("/nix/store"));
+        let (says, fix) = if stem == "local" {
+            (
+                "is there".to_owned(),
+                "move what it says into local.toml".to_owned(),
+            )
+        } else if nixed {
+            // board 41: a linked file is never written
+            ("is a link: Home Manager writes it".to_owned(), nix())
         } else {
             // A config.toml beside it would make the configuration fail to load: a person decides which file stays.
-            "change it there, or use --scope local".to_owned()
+            (
+                format!("is there; a {stem}.toml beside it would make two"),
+                "change it there, or use --scope local".to_owned(),
+            )
         };
-        return Err(Error::new(
-            Code::ManagedFile,
-            format!(
-                "{} is there; a {stem}.toml beside it would make two",
-                json.display()
-            ),
-        )
-        .human(&fix));
+        return Err(
+            Error::new(Code::ManagedFile, format!("{} {says}", json.display())).human(&fix),
+        );
     }
     match std::fs::symlink_metadata(file) {
         Ok(m) if m.is_symlink() => {
@@ -435,7 +449,7 @@ mod tests {
         let p = ["machine", "host-a", "poll", "interval_ms"];
         assert_eq!(
             nix_line(&p, Some(&Value::Int(3000)), "poll.interval_ms"),
-            "programs.daneel.settings.machine.host-a.poll.interval_ms = 3000; or here: --scope local"
+            "programs.daneel.settings.machine.host-a.poll.interval_ms = 3000; or here: daneel config set poll.interval_ms 3000 --scope local"
         );
         assert_eq!(
             nix_line(
@@ -443,7 +457,15 @@ mod tests {
                 Some(&Value::Str("debug".into())),
                 "log.level"
             ),
-            "programs.daneel.settings.log.level = \"debug\"; or here: --scope local"
+            "programs.daneel.settings.log.level = \"debug\"; or here: daneel config set log.level debug --scope local"
+        );
+        assert_eq!(
+            nix_line(
+                &["ssh", "program"],
+                Some(&Value::Str("my ssh's".into())),
+                "ssh.program"
+            ),
+            "programs.daneel.settings.ssh.program = \"my ssh's\"; or here: daneel config set ssh.program 'my ssh'\\''s' --scope local"
         );
         assert_eq!(
             nix_line(&["log", "level"], None, "log.level"),

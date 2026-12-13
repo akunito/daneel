@@ -16,5 +16,5 @@ pub use model::{Own, Panel, STATE_NAMES};
 pub use palette::{Kind, Palette, Run, Then as PaletteThen};
 pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};
 pub use rename::{Done, Rename, rename};
-pub use run::{palette, run};
+pub use run::{palette, run, utc_offset};
 pub use tab::view;

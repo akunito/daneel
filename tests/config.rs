@@ -867,3 +867,35 @@ fn export_and_import_carry_the_settings() {
     assert_eq!(b.fails(&["import", &at("machine.toml")]).0, 2);
     assert_eq!((b.get("local.toml"), b.get("config.toml")), before);
 }
+
+/// What a change says (board 41): the file, by its name, and when it shows: at the next open for what a popup reads, otherwise what the service
+/// runs until it reads the files again (no service here).
+#[test]
+fn a_change_says_when_it_shows() {
+    let h = Home::new("shows");
+    h.put("config.toml", "[hosts.host-a]\n");
+    let say = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .arg("config")
+            .args(args)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn");
+        String::from_utf8(o.stdout).expect("utf-8")
+    };
+    assert_eq!(
+        say(&["set", "panel.preview_lines", "3"]),
+        "local.toml changed · it shows at the next open\n"
+    );
+    let t = say(&["set", "poll.interval_ms", "3000"]);
+    assert!(
+        t.starts_with("local.toml changed · no service runs") && t.contains("daneel client reload"),
+        "{t}"
+    );
+    assert_eq!(
+        say(&["set", "poll.interval_ms", "3000"]),
+        "local.toml says so already\n"
+    );
+}

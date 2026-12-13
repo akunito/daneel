@@ -308,7 +308,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
 }
 
 /// Seconds east of UTC, from `date +%z` (std has no time zone); 0 when it cannot be told. Once: a panel is open for minutes.
-fn utc_offset() -> i64 {
+pub fn utc_offset() -> i64 {
     let out = std::process::Command::new("date").arg("+%z").output();
     let z = out
         .ok()

@@ -785,6 +785,27 @@ fn diff_says_what_the_service_does_not_run_yet() {
         "{v}"
     );
 
+    // board 41: since when it runs, as a time of this machine
+    let o = l.daneel(&["config", "diff"]).output().expect("spawn");
+    let text = String::from_utf8(o.stdout).expect("utf-8");
+    let first = text.lines().next().unwrap_or("");
+    let at = first
+        .strip_prefix("configured, against the service that runs (since ")
+        .and_then(|r| r.strip_suffix(')'));
+    assert!(
+        at.is_some_and(|t| t.len() == 5 && t.as_bytes()[2] == b':'),
+        "{text}"
+    );
+    // A change says what the service runs until it reads the files again (board 41).
+    let o = l
+        .daneel(&["config", "set", "poll.timeout_ms", "3000"])
+        .output()
+        .expect("spawn");
+    let said = String::from_utf8(o.stdout).expect("utf-8");
+    assert_eq!(
+        said,
+        "local.toml changed · the service runs with 5000 until: daneel client reload\n"
+    );
     // One that answers nothing to it is older than config diff.
     drop(s);
     let sock = l.h.runtime().join("daneel/s/client");

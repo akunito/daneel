@@ -505,6 +505,7 @@ fn run(a: &Args) -> Result<Output, Error> {
 }
 
 /// SERVER as `ls` gives it: PID-START.
+#[cfg(feature = "client")]
 fn server_id(server: &str) -> Result<(), Error> {
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     match server.split_once('-') {
@@ -908,16 +909,13 @@ fn config_diff(a: &Args) -> Result<Output, Error> {
             .map_or_else(|| "default".to_owned(), |f| file_of(f));
         rows.push((key.to_owned(), running, configured, file, k.apply));
     }
-    let age = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-        .saturating_sub(u64::try_from(since).unwrap_or(0));
-    let ago = match age {
-        0..60 => format!("{age} s"),
-        60..3600 => format!("{} min", age / 60),
-        3600..86400 => format!("{} h", age / 3600),
-        _ => format!("{} d", age / 86400),
-    };
+    // board 41: "since 16:02", this machine's time
+    let local = since + daneel_tui::utc_offset();
+    let ago = format!(
+        "{:02}:{:02}",
+        local.rem_euclid(86_400) / 3600,
+        local.rem_euclid(3600) / 60
+    );
     let word = |v: &Option<Value>| v.as_ref().map_or_else(|| "nothing".to_owned(), shown);
     let mut text = format!("configured, against the service that runs (since {ago})\n");
     let wk = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
@@ -1109,15 +1107,13 @@ fn change(
     if write {
         c.write()?;
     }
-    let file = c.file.display();
+    let file = file_of(&c.file.to_string_lossy());
     let text = if a.dry_run {
         format!("{file} would be:\n{}", c.text)
     } else if !write {
         format!("{file} says so already\n")
-    } else if key.starts_with("panel.") {
-        format!("{file} changed\n")
     } else {
-        format!("{file} changed; a service that runs has to be started again to see it\n")
+        format!("{file} changed · {}\n", when_it_shows(key))
     };
     Ok(Output::ok(
         text,
@@ -1131,6 +1127,35 @@ fn change(
             ),
         ]),
     ))
+}
+
+/// After a change (board 41): when a popup reads it, at its next open; else what the service runs until it reads the files again.
+fn when_it_shows(key: &str) -> String {
+    let reload = "daneel client reload";
+    match meta(key).map(|k| k.apply) {
+        Some(config::keys::Apply::Open) => "it shows at the next open".to_owned(),
+        #[cfg(feature = "client")]
+        _ => {
+            let running = runtime().map(|r| daneel_client::running(&r));
+            match running {
+                Some(daneel_client::Running::Values(v)) => {
+                    let had = v.get("values").and_then(|o| o.get(key)).cloned();
+                    match effective(key, had.as_ref()) {
+                        Some(was) => {
+                            format!("the service runs with {} until: {reload}", shown(&was))
+                        }
+                        None => format!("the service runs without it until: {reload}"),
+                    }
+                }
+                Some(daneel_client::Running::Older) => {
+                    format!("the service is older and runs what it had: {reload}")
+                }
+                _ => format!("no service runs; it reads it when it starts ({reload} restarts one)"),
+            }
+        }
+        #[cfg(not(feature = "client"))]
+        _ => format!("the service reads it when it starts again: {reload}"),
+    }
 }
 
 #[cfg(feature = "client")]
