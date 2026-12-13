@@ -55,6 +55,13 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "client.reload",
+        args: &[],
+        risk: Risk::Confirm,
+        summary: "the service reads the configuration again (a restart of the user service)",
+        panel: false,
+    },
+    Action {
         id: "config.diff",
         args: &[],
         risk: Risk::None,

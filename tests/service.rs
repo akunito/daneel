@@ -803,3 +803,82 @@ fn diff_says_what_the_service_does_not_run_yet() {
     assert_eq!(rc, Some(1), "{v}");
     assert!(e.to_string().contains("older"), "{v}");
 }
+
+/// `client reload` restarts the user service with systemctl, which only reaches the bus of the runtime directory; without one (the lab, a machine
+/// without a user service manager) it says what to do and runs nothing. A systemctl of the test's own stands in for the real one.
+#[test]
+fn reload_restarts_the_user_service_and_nothing_else() {
+    let Some(l) = Lab::new("reload", r#"{"interval_ms":500}"#) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let bin = l.h.path("fakebin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let said = l.h.path("systemctl.said");
+    // What it ends with is in a file: systemctl gets no other environment than PATH, HOME and the runtime directory.
+    let rc_file = bin.join("rc");
+    let fake = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{s}'\nenv | sort >> '{s}'\nrc=$(cat '{r}')\n[ \"$rc\" = 0 ] || echo 'Unit daneel.service not found.' >&2\nexit \"$rc\"\n",
+        s = said.display(),
+        r = rc_file.display()
+    );
+    std::fs::write(bin.join("systemctl"), fake).expect("write");
+    std::fs::set_permissions(
+        bin.join("systemctl"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let reload = |rc: &str| {
+        std::fs::write(&rc_file, rc).expect("write");
+        let o = l
+            .daneel(&["--json", "client", "reload"])
+            .env("PATH", &path)
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .output()
+            .expect("spawn");
+        let text = String::from_utf8(o.stdout).expect("utf-8");
+        (
+            o.status.code(),
+            parse(text.trim_end()).unwrap_or_else(|e| panic!("{e}: {text}")),
+        )
+    };
+
+    // No bus in the runtime directory: systemctl is not even run.
+    let (rc, v) = reload("0");
+    assert_eq!(rc, Some(1), "{v}");
+    assert!(
+        v.to_string().contains("no_service") && v.to_string().contains("daneel client run"),
+        "{v}"
+    );
+    assert!(!said.exists());
+
+    std::fs::write(l.h.runtime().join("bus"), "").expect("write");
+    let (rc, v) = reload("0");
+    assert_eq!(rc, Some(0), "{v}");
+    let got = std::fs::read_to_string(&said).expect("read");
+    let mut lines = got.lines();
+    assert_eq!(lines.next(), Some("--user restart daneel.service"), "{got}");
+    let env: Vec<&str> = lines
+        .map(|l| l.split('=').next().unwrap_or(""))
+        .filter(|k| !["PWD", "SHLVL", "_", "OLDPWD"].contains(k))
+        .collect();
+    assert_eq!(env, ["HOME", "PATH", "XDG_RUNTIME_DIR"], "{got}");
+    assert!(
+        got.contains(&format!("XDG_RUNTIME_DIR={}\n", l.h.runtime().display())),
+        "{got}"
+    );
+
+    std::fs::remove_file(&said).expect("rm");
+    let (rc, v) = reload("5");
+    assert_eq!(rc, Some(1), "{v}");
+    assert!(
+        v.to_string().contains("Unit daneel.service not found."),
+        "{v}"
+    );
+}

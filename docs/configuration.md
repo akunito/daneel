@@ -82,6 +82,7 @@ daneel config list --section poll         # every key there with its value and f
 daneel config export --section panel > panel.toml        # what this configuration sets there, without this machine's own keys
 daneel config import panel.toml --scope local --dry-run  # what would change; without --dry-run, all of it in one checked change or nothing
 daneel config diff                        # what is configured against what the running service runs (keys of the panel show at its next open)
+daneel client reload                      # the service reads it again: today a restart of the user service (systemctl --user restart daneel), about a second
 daneel config set poll.interval_ms 3000   # in local.toml, which goes before every other file
 daneel config unset poll.interval_ms
 ```

@@ -38,6 +38,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           snooze @WINDOW: what that tab of this tmux shows
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
+  client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor                  check the configuration and every host
   init --detect           propose a configuration
   config validate [FILE]  check the configuration
@@ -321,6 +322,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["ls"] => list(a),
         #[cfg(feature = "client")]
         ["status"] => status(a),
+        #[cfg(feature = "client")]
+        ["client", "reload"] => client_reload(),
         #[cfg(feature = "client")]
         ["client", "run"] => {
             let runtime = runtime()
@@ -757,6 +760,70 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
         ),
     ]);
     Ok(Output::ok(text, json))
+}
+
+/// `client reload`: until hot reload exists, a restart of the user service, which reads its configuration once. systemctl gets only PATH, HOME and
+/// the runtime directory: the one bus it can reach is `$XDG_RUNTIME_DIR/bus`. Measured with systemd 260.5: without a bus there,
+/// `systemctl --user` prints "Failed to connect to user scope bus via local transport: No such file or directory" and ends with 1, touching nothing.
+#[cfg(feature = "client")]
+fn client_reload() -> Result<Output, Error> {
+    let by_hand = "stop `daneel client run` and start it again";
+    let runtime =
+        runtime().ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+    if cfg!(target_os = "macos") || !runtime.join("bus").exists() {
+        return Err(Error::new(
+            Code::NoService,
+            "no user service manager to restart the service with",
+        )
+        .human(by_hand));
+    }
+    let start = std::time::Instant::now();
+    let mut cmd = std::process::Command::new("systemctl");
+    cmd.args(["--user", "restart", "daneel.service"])
+        .env_clear()
+        .env("XDG_RUNTIME_DIR", &runtime);
+    for k in ["PATH", "HOME"] {
+        if let Some(v) = std::env::var_os(k) {
+            cmd.env(k, v);
+        }
+    }
+    let o = cmd
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| {
+            Error::new(Code::Spawn, format!("cannot run systemctl: {e}")).human(by_hand)
+        })?;
+    if !o.status.success() {
+        let why = String::from_utf8_lossy(&o.stderr);
+        let why = why.lines().next().unwrap_or("systemctl failed").to_owned();
+        return Err(Error::new(Code::NoService, why).human(format!(
+            "is daneel a user service here? otherwise {by_hand}"
+        )));
+    }
+    // Back when it answers again; it binds its socket before it asks any host.
+    let end = start + std::time::Duration::from_secs(10);
+    while !matches!(
+        daneel_client::running(&runtime),
+        daneel_client::Running::Values(_)
+    ) {
+        if std::time::Instant::now() > end {
+            return Err(Error::new(
+                Code::NoService,
+                "the service was restarted and does not answer",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ms = start.elapsed().as_millis();
+    Ok(Output::ok(
+        format!(
+            "reloaded in {ms} ms · a restart (systemctl --user restart daneel): the hosts are connected again\n"
+        ),
+        Value::object([
+            ("ms", Value::Int(i64::try_from(ms).unwrap_or(i64::MAX))),
+            ("how", Value::from("restart")),
+        ]),
+    ))
 }
 
 /// What the service runs, for `config diff`: when it started and the value of every key that a file sets.
