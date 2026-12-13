@@ -131,7 +131,7 @@ fn panel() {
         "panel",
         &[0xdaa6_6d2c_7ddf_743f],
         CASES,
-        |r| steps(r, "jkgG/?sz abweb>@#", true),
+        |r| steps(r, "jkgG/?sz abweb>@#.vrYXcm", true),
         |steps| {
             let mut p = Panel::new(
                 Keymap::preset("default").expect("there is one"),
@@ -179,8 +179,11 @@ fn panel() {
             let body = p.page;
             let more = usize::from(body >= 6 && p.selected().is_some());
             let seen = p.at >= p.top && p.at + more < p.top + body;
+            // in the row menu and its rename line Enter is theirs
             if !p.help
                 && !p.typing
+                && p.menu.is_none()
+                && p.renaming.is_none()
                 && seen
                 && p.selected().is_some()
                 && p.key(Key::Enter) == Then::Stay

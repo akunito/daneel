@@ -2,9 +2,10 @@
 
 use crate::model::{Line, Panel, STATES, queued, rank, says};
 use daneel_client::panel::{Health, HostPanes, PaneRow};
+use daneel_core::keymap::Do;
 use daneel_core::{action, theme};
-use daneel_term::{BOLD, Frame, Style, columns, rgb};
-use std::time::Duration;
+use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
+use std::time::{Duration, Instant};
 
 const fn ink(fg: u32) -> Style {
     Style {
@@ -34,6 +35,18 @@ const FAINT: Style = ink(theme::DIM);
 const OWN: Style = ink(theme::UI);
 const WARN: Style = ink(theme::WORKING);
 const CHIP: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
+
+// Board 29: the row menu in the colours of the bar's tmux menus (menu.rs argv: -S, -s, -H from the same tokens)
+const M_BORDER: Style = on(ink(theme::UI), theme::STATUS);
+const M_TITLE: Style = on(bold(ink(theme::UI)), theme::STATUS);
+const M_TEXT: Style = on(TEXT, theme::STATUS);
+const M_KEY: Style = on(bold(ink(theme::UI)), theme::STATUS);
+const M_DIM: Style = on(FAINT, theme::STATUS);
+const M_WHY: Style = Style {
+    attrs: ITALIC,
+    ..M_DIM
+};
+const M_CHOSEN: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
 
 /// The states that have a mark, by `rank`. A shape each, not only a colour; what asks for somebody is a filled plate.
 const MARKS: [(&str, Style); STATES] = [
@@ -65,7 +78,14 @@ const WIDER: usize = 100;
 impl Panel {
     /// Moves what is shown so that the selected pane is in it, and draws it.
     pub fn render(&mut self, w: usize, h: usize) -> Frame {
+        if self.until.is_some_and(|u| Instant::now() >= u) {
+            self.message = None;
+            self.until = None;
+        }
         let mut f = Frame::new(w, h);
+        self.rows.clear();
+        self.rows.resize(h, None);
+        self.menu_rows.clear();
         if w == 0 || h == 0 {
             return f;
         }
@@ -96,11 +116,141 @@ impl Panel {
         if look > 0 {
             self.look_at(&mut f, head + body);
         }
+        if self.help {
+            self.rows.fill(None);
+        } else {
+            self.row_menu(&mut f, head);
+        }
         if foot > 0 {
             f.paint(h - 1, on(TEXT, theme::STATUS));
-            self.status(&mut f, h - 1, head > 0);
+            match &self.renaming {
+                Some((_, edit)) => {
+                    let line = edit.render(w);
+                    let cells: Vec<(char, Style)> =
+                        line.row(0).iter().map(|c| (c.ch, c.style)).collect();
+                    f.put_styled(0, h - 1, &cells, w);
+                }
+                None => self.status(&mut f, h - 1, head > 0),
+            }
         }
         f
+    }
+
+    /// Board 29: the selected pane's menu, a box over the list under its row (above it where there is no room below). Where the panel is
+    /// too low for all of it, first the lines between groups go, then it shows the items around the chosen one.
+    fn row_menu(&mut self, f: &mut Frame, above: usize) {
+        use crate::rowmenu::{ITEMS, label};
+        let (Some(m), Some((h, p))) = (&self.menu, self.selected()) else {
+            return;
+        };
+        let rows = f.height().saturating_sub(1);
+        let mut shown: Vec<usize> = (0..ITEMS.len()).collect();
+        if shown.len() + 2 > rows {
+            shown.retain(|&i| ITEMS[i].is_some());
+        }
+        let room = rows.saturating_sub(2);
+        if room == 0 {
+            return;
+        }
+        if shown.len() > room {
+            let pos = shown.iter().position(|&i| i == m.at).unwrap_or(0);
+            let start = pos.saturating_sub(room / 2).min(shown.len() - room);
+            shown = shown[start..start + room].to_vec();
+        }
+        let key = |d| match self.key_of(daneel_core::keymap::name(d)).as_str() {
+            "Space" => "spc".to_owned(),
+            k => k.to_owned(),
+        };
+        let texts: Vec<Option<ItemText>> = shown
+            .iter()
+            .map(|&i| {
+                ITEMS[i].map(|d| (key(d), label(d, h, p, self.snooze_minutes), self.why_not(d)))
+            })
+            .collect();
+        let widest =
+            |f: &dyn Fn(&ItemText) -> usize| texts.iter().flatten().map(f).max().unwrap_or(0);
+        let kw = widest(&|t| columns(&t.0)).max(3);
+        let lw = widest(&|t| columns(&t.1));
+        let rw = widest(&|t| t.2.as_deref().map_or(0, columns));
+        let state = match daneel_client::menu::state_of(h, self.own.name.as_deref()) {
+            daneel_client::menu::HostState::Off => "off",
+            daneel_client::menu::HostState::Reconnecting => "reconnecting",
+            daneel_client::menu::HostState::Auth => "a person must fix it",
+            _ if p.snoozed > 0 => "snoozed",
+            _ => p.state.map_or("", |s| says(s).0),
+        };
+        let title = if state.is_empty() {
+            format!(" {} {} {} ", h.name, p.window, p.window_name)
+        } else {
+            format!(" {} {} {} · {state} ", h.name, p.window, p.window_name)
+        };
+        let w = f.width();
+        let inner =
+            (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
+        let width = (inner + 2).min(w);
+        if width < 3 {
+            return;
+        }
+        let x0 = if w >= width + 4 { 2 } else { w - width };
+        let height = shown.len() + 2;
+        let sel = above + self.at.saturating_sub(self.top);
+        let y0 = if sel + 1 + height <= rows {
+            sel + 1
+        } else if sel >= height {
+            sel - height
+        } else {
+            rows.saturating_sub(height)
+        };
+        let end = x0 + width - 1;
+        let across = |f: &mut Frame, y: usize, l: &str, r: &str| {
+            f.put(x0, y, l, M_BORDER, 1);
+            for x in x0 + 1..end {
+                f.put(x, y, "─", M_BORDER, 1);
+            }
+            f.put(end, y, r, M_BORDER, 1);
+        };
+        across(f, y0, "╭", "╮");
+        f.put(x0 + 2, y0, &title, M_TITLE, width.saturating_sub(4));
+        for (n, t) in texts.iter().enumerate() {
+            let y = y0 + 1 + n;
+            let Some((k, l, why)) = t else {
+                across(f, y, "├", "┤");
+                continue;
+            };
+            self.menu_rows.push((y, x0, end, shown[n]));
+            let chosen = shown[n] == m.at;
+            let paper = if chosen { M_CHOSEN } else { M_TEXT };
+            f.put(x0, y, "│", M_BORDER, 1);
+            f.put(
+                x0 + 1,
+                y,
+                &" ".repeat(width.saturating_sub(2)),
+                paper,
+                width.saturating_sub(2),
+            );
+            f.put(end, y, "│", M_BORDER, 1);
+            let inside = end.saturating_sub(x0 + 2);
+            let (ks, ls) = match (chosen, why.is_some()) {
+                (true, _) => (M_CHOSEN, M_CHOSEN),
+                (false, true) => (M_DIM, M_DIM),
+                (false, false) => (M_KEY, M_TEXT),
+            };
+            let x = x0 + 2;
+            f.put(x, y, k, ks, inside);
+            let lx = x + kw + 1;
+            f.put(lx, y, l, ls, end.saturating_sub(lx));
+            if let Some(why) = why {
+                let rx = lx + lw + 2;
+                f.put(
+                    rx,
+                    y,
+                    why,
+                    if chosen { M_CHOSEN } else { M_WHY },
+                    end.saturating_sub(rx),
+                );
+            }
+        }
+        across(f, y0 + height - 1, "╰", "╯");
     }
 
     fn title(&self, f: &mut Frame) {
@@ -210,9 +360,13 @@ impl Panel {
                 if let Some((h, p)) = self.selected() {
                     self.detail(f, y, h, p);
                 }
+                self.rows[y] = Some(self.at);
                 continue;
             }
             let i = v - usize::from(more == 1 && v > self.at);
+            if matches!(self.lines[i], Line::Pane { .. }) {
+                self.rows[y] = Some(i);
+            }
             match self.lines[i] {
                 Line::Waiting(_) => {
                     let x = f.put(1, y, "NEED YOU", OWN, f.width());
@@ -479,12 +633,34 @@ impl Panel {
     /// The keys, and below them what the marks mean (board Legend), where there is room for it.
     fn help_text(&self, f: &mut Frame, above: usize, body: usize) {
         let mut y = above;
-        for (name, keys) in self.keys.all().take(body) {
+        // The row menu's own items are one line, under `.`: the board's legend keeps its room (board 31, D4d, lays the help out anew).
+        let in_menu = |n: &str| {
+            crate::rowmenu::ITEMS.iter().flatten().any(|d| {
+                daneel_core::keymap::name(*d) == n && !matches!(d, Do::Open | Do::Seen | Do::Snooze)
+            })
+        };
+        let menu_keys = || {
+            let mut k = String::from("the menu of the selected pane; on the list too:");
+            for d in crate::rowmenu::ITEMS.iter().flatten() {
+                let n = daneel_core::keymap::name(*d);
+                if in_menu(n) && !self.key_of(n).is_empty() {
+                    k.push(' ');
+                    k.push_str(&self.key_of(n));
+                }
+            }
+            k
+        };
+        for (name, keys) in self.keys.all().filter(|(n, _)| !in_menu(n)).take(body) {
             let x = f.put(1, y, &keys.join(" "), HEAD, 16);
             let what = action::find(&format!("panel.{name}")).map_or("", |a| a.summary);
             // The registry's words say the default; the panel says what snooze.minutes is.
-            let own = (name == "snooze")
-                .then(|| what.replace("15 minutes", &format!("{} minutes", self.snooze_minutes)));
+            let own = match name {
+                "snooze" => {
+                    Some(what.replace("15 minutes", &format!("{} minutes", self.snooze_minutes)))
+                }
+                "menu" => Some(menu_keys()),
+                _ => None,
+            };
             f.put(
                 x.max(17) + 1,
                 y,
@@ -548,6 +724,19 @@ impl Panel {
             f.put(x, y, "any key goes back", FAINT, w);
             return;
         }
+        if self.menu.is_some() {
+            for (k, label) in [
+                ("⏎", "do it"),
+                ("↑↓", "choose"),
+                ("esc", "back to the list"),
+            ] {
+                if x + columns(k) + 1 + label.len() < w {
+                    x = hint(f, x, y, k, label);
+                }
+            }
+            f.put(x, y, "keys work on the list too", FAINT, w);
+            return;
+        }
         // In this order, as many as there is room for; never without the last.
         // Board Panel's footer, of what is built: ⏎ open · x seen · z snooze · / filter · ! state · ? keys · ←→ hosts. As many as there is
         // room for, in this order; never without the keys.
@@ -606,6 +795,13 @@ fn rule(f: &mut Frame, y: usize) {
         f.put(x, y, "─", ink(theme::LINE), 1);
     }
 }
+
+/// A row menu item as drawn: its key, its label, why it is dim.
+type ItemText<'a> = (
+    String,
+    std::borrow::Cow<'a, str>,
+    Option<std::borrow::Cow<'static, str>>,
+);
 
 #[derive(Default)]
 struct Columns {

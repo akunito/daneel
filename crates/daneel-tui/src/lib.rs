@@ -8,6 +8,7 @@ mod palette;
 mod props;
 mod recent;
 mod rename;
+mod rowmenu;
 mod run;
 mod tab;
 mod view;

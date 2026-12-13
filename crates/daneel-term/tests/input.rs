@@ -51,7 +51,7 @@ fn bytes_are_keys_however_they_are_split() {
         (b"\x1b\x1b[A", vec![k(Esc), k(Up)]),
         // Nothing that means something here.
         (
-            b"\x1b[1;5A\x1b[<0;1;1M\x1b[I\x00\xff\xc3x\x1bOZa",
+            b"\x1b[1;5A\x1b[I\x00\xff\xc3x\x1bOZa",
             vec![k(Char('x')), k(Char('a'))],
         ),
         // A sequence that something else cuts short.
@@ -124,5 +124,48 @@ fn any_bytes_are_taken() {
             i.feed(b"\x1b[20", &mut out);
         }
         out.clear();
+    }
+}
+
+/// SGR mouse reports (a tmux popup passes them once asked: measured on 3.7b), however they are split; from 0; a broken one is nothing.
+#[test]
+fn mouse_reports() {
+    use daneel_term::Mouse;
+    let right = |x, y, press| {
+        Got::Mouse(Mouse {
+            button: 2,
+            x,
+            y,
+            press,
+        })
+    };
+    assert_eq!(
+        all(&[b"\x1b[<2;20;5M\x1b[<2;20;5m"]),
+        [right(19, 4, true), right(19, 4, false)]
+    );
+    assert_eq!(
+        all(&[b"\x1b[<2;2", b"0;5", b"M", b"k"]),
+        [right(19, 4, true), Got::Key(Key::Char('k'))]
+    );
+    assert_eq!(
+        all(&[b"\x1b[<65;1;1M"]),
+        [Got::Mouse(Mouse {
+            button: 65,
+            x: 0,
+            y: 0,
+            press: true
+        })]
+    );
+    for broken in [
+        &b"\x1b[<2;0;5M"[..],
+        b"\x1b[<2;5M",
+        b"\x1b[<2;1;1;1M",
+        b"\x1b[<2;99999;1M",
+    ] {
+        assert_eq!(
+            all(&[broken, b"k"]),
+            [Got::Key(Key::Char('k'))],
+            "{broken:?}"
+        );
     }
 }

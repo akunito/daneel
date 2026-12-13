@@ -766,6 +766,124 @@ fn the_panes_of_this_machine() {
 
 /// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
 /// asks can be snoozed.
+/// Board 29: the row menu's items that act, in a real tmux. `.` then `Y` puts the target id in tmux's buffer; `X` closes the tab here that
+/// shows another machine's pane, and on this machine's it is dim and says why; `r` renames this machine's tab.
+#[test]
+fn the_row_menu_acts() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("rowm", 110, 30, CONFIG);
+    let runtime = s.root().join("r");
+    // its tmux is this lab server (tmux.socket): the panel's TMUX_TMPDIR is the runtime dir
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    // a tab of this machine's to rename, and one that shows host-b's pane 5 (as `daneel` opens one: @daneel_target)
+    s.ok(&["new-window", "-d", "-t", "lab:", "-n", "mine", "sleep 1000"]);
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-n",
+        "view-b",
+        "sleep 1000",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:view-b",
+        "@daneel_target",
+        "host-b/42-99/5",
+    ]);
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let mine = s.ok(&["display-message", "-p", "-t", "lab:mine", "#{pane_id}"]);
+    let mine = mine.trim().trim_start_matches('%');
+    let pane = |id: &str, name: &str, state: &str| {
+        format!(
+            r#"{{"session":"lab","window":1,"pane_id":{id},"window_name":"{name}","command":"claude","state":"{state}","path":"/","title":"t","activity":5}}"#
+        )
+    };
+    let answer = format!(
+        r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":{},"start_time":1}},"panes":[{}]}},{{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":{{"pid":42,"start_time":99}},"panes":[{}]}}]}}"#,
+        pid.trim(),
+        pane(mine, "mine", "idle"),
+        pane("5", "remote", "blocked")
+    );
+    let _fake = Fake::start(&runtime, &answer);
+    run(&s, s.root(), &runtime);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    wait_for(&s, |t| t.contains("mine") && t.contains("remote"));
+    // the ask (host-b's) is first: its menu, Y
+    key(".");
+    wait_for(&s, |t| {
+        t.contains("Copy target id") && t.contains("host-b 1 remote · asks")
+    });
+    key("Y");
+    wait_for(&s, |t| t.contains("copied: host-b/42-99/5"));
+    assert_eq!(s.ok(&["show-buffer"]), "host-b/42-99/5");
+    // X on the list: its view tab goes
+    key("X");
+    wait_for(&s, |t| t.contains("the view is closed"));
+    let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
+    assert!(
+        !names.contains("view-b") && names.contains("mine"),
+        "{names}"
+    );
+    key("X");
+    wait_for(&s, |t| t.contains("not open here"));
+    // this machine's: X is dim and says why; r renames its tab
+    key("Down");
+    key("X");
+    wait_for(&s, |t| {
+        t.contains("Close view: it is no view: it runs here")
+    });
+    key("r");
+    wait_for(&s, |t| t.contains("rename") && t.contains("1 mine"));
+    for k in ["d", "o", "c", "s", "Enter"] {
+        key(k);
+    }
+    wait_for(&s, |t| t.contains("renamed"));
+    let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
+    assert!(names.lines().any(|n| n == "docs"), "{names}");
+    // the mouse, as a popup passes it once asked (SGR; measured on 3.7b): a right click on host-b's row opens its menu, a left click on
+    // Copy target id copies
+    s.ok(&["set-buffer", "--", "none"]);
+    let t = wait_for(&s, |t| t.contains("remote"));
+    let y = t
+        .lines()
+        .position(|l| l.contains("remote"))
+        .expect("its row")
+        + 1;
+    let click = |b: u8, x: usize, y: usize| {
+        for e in ['M', 'm'] {
+            s.ok(&[
+                "send-keys",
+                "-t",
+                PANE,
+                "-l",
+                &format!("\x1b[<{b};{x};{y}{e}"),
+            ]);
+        }
+    };
+    click(2, 12, y);
+    let t = wait_for(&s, |t| {
+        t.contains("host-b 1 remote · asks") && t.contains("Copy target id")
+    });
+    let y = t
+        .lines()
+        .position(|l| l.contains("Copy target id"))
+        .expect("the item")
+        + 1;
+    click(0, 12, y);
+    wait_for(&s, |t| t.contains("copied: host-b/42-99/5"));
+    assert_eq!(s.ok(&["show-buffer"]), "host-b/42-99/5");
+}
+
 #[test]
 fn z_snoozes_an_ask() {
     if !tmux_present() {
@@ -828,7 +946,7 @@ fn z_snoozes_an_ask() {
     assert_eq!(fake.snoozes(), ["host-b 42-99 5 30", "host-b 42-99 5 0"]);
     key("Home");
     key("z");
-    wait_for(&s, |t| t.contains("only what asks can be snoozed"));
+    wait_for(&s, |t| t.contains("Snooze 30 m: it does not ask"));
     assert_eq!(fake.snoozes().len(), 2);
     key("q");
     wait_for(&s, |t| t.contains("rc 0"));

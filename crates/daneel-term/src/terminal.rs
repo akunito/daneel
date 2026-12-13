@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub enum Event {
     Key(Key),
     Paste(String),
+    Mouse(crate::input::Mouse),
     Resize,
     /// There is something to read on the descriptor that was also waited for.
     Ready,
@@ -19,7 +20,11 @@ pub enum Event {
 
 /// Another screen, no cursor, no new line at the edge, pastes marked as such.
 const ENTER: &str = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h";
-const LEAVE: &str = "\x1b[?2026l\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
+const LEAVE: &str =
+    "\x1b[?1006l\x1b[?1000l\x1b[?2026l\x1b[0m\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l";
+/// Presses and releases, as SGR: a tmux popup passes them to its program only after it asks (measured on 3.7b: a right click in a popup
+/// came as `ESC[<2;20;5M`, the popup's own cells from 1; without asking, nothing).
+const MOUSE: &str = "\x1b[?1000h\x1b[?1006h";
 
 /// What the terminal was like, until it is so again.
 static BEFORE: Mutex<Option<Termios>> = Mutex::new(None);
@@ -41,6 +46,8 @@ pub struct Terminal {
     last: Instant,
     shown: Option<Frame>,
     out: String,
+    /// Asked for the mouse (`mouse`): asked again after the terminal was somebody else's.
+    mouse: bool,
 }
 
 impl Terminal {
@@ -65,11 +72,20 @@ impl Terminal {
             last: Instant::now(),
             shown: None,
             out: String::new(),
+            mouse: false,
         };
         let mut out = io::stdout().lock();
         out.write_all(ENTER.as_bytes())?;
         out.flush()?;
         Ok(t)
+    }
+
+    /// Mouse buttons come as `Event::Mouse` (and no longer select text: tmux leaves them to the program).
+    pub fn mouse(&mut self) -> io::Result<()> {
+        self.mouse = true;
+        let mut out = io::stdout().lock();
+        out.write_all(MOUSE.as_bytes())?;
+        out.flush()
     }
 
     /// Columns and rows, both 0 where that is not known yet.
@@ -118,6 +134,9 @@ impl Terminal {
                             // Whoever had the terminal in between has left it another way.
                             let _ = daneel_sys::raw_mode(io::stdin().as_fd());
                             let _ = io::stdout().lock().write_all(ENTER.as_bytes());
+                            if self.mouse {
+                                let _ = io::stdout().lock().write_all(MOUSE.as_bytes());
+                            }
                         }
                         events.push(Event::Resize);
                         self.shown = None;
@@ -142,6 +161,7 @@ impl Terminal {
             events.extend(got.into_iter().map(|g| match g {
                 Got::Key(k) => Event::Key(k),
                 Got::Paste(p) => Event::Paste(p),
+                Got::Mouse(m) => Event::Mouse(m),
             }));
             if ready {
                 events.push(Event::Ready);

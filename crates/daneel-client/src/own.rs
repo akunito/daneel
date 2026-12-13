@@ -155,6 +155,36 @@ pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(),
     ok.map(drop).ok_or("the tab cannot be opened")
 }
 
+/// Board 29's "Copy target id": into a tmux buffer, and with it to the clipboard of the client (`set-buffer -w`, where its terminal takes
+/// OSC 52). With no client to tell (a panel in a pane nobody looks at) the buffer only.
+pub fn copy(config: &Config, text: &str) -> Result<(), &'static str> {
+    let client = client(config).ok();
+    let args: &[&str] = match &client {
+        Some(c) => &["set-buffer", "-w", "-t", &c.name, "--", text],
+        None => &["set-buffer", "--", text],
+    };
+    local_tmux(config, args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
+/// Board 29's "Close view": the tab here that shows that pane of another machine's (as `join` finds it).
+pub fn close_view(
+    config: &Config,
+    host: &str,
+    server: &str,
+    pane: i64,
+) -> Result<(), &'static str> {
+    let target = format!("{host}/{server}/{pane}");
+    let filter = format!("#{{==:#{{{TARGET}}},{target}}}");
+    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{window_id}"];
+    let all = local_tmux(config, &all, DEADLINE).ok_or("tmux does not answer")?;
+    let window = all.lines().next().ok_or("not open here")?;
+    local_tmux(config, &["kill-window", "-t", window], DEADLINE)
+        .map(drop)
+        .ok_or("that tab is gone")
+}
+
 /// One that is done has been seen. Only if it still is.
 pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str> {
     let id = format!("%{pane}");

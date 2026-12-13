@@ -8,7 +8,8 @@ mod terminal;
 
 pub use ansi::styled;
 pub use frame::{
-    BLANK, BOLD, Cell, DIM, Frame, REVERSE, Style, UNDERLINE, columns, draw, fits, is_rgb, rgb,
+    BLANK, BOLD, Cell, DIM, Frame, ITALIC, REVERSE, Style, UNDERLINE, columns, draw, fits, is_rgb,
+    rgb,
 };
-pub use input::{Got, Input, Key};
+pub use input::{Got, Input, Key, Mouse};
 pub use terminal::{Event, Terminal};

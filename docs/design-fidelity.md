@@ -56,6 +56,23 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | Bar menu: Daneel panel, Command palette, New session on…, Keys and help, Settings… | Panel, palette, keys and help (the panel opens on its keys) | New session…: D5; Settings…: D6 |
 | A chip of a host on a pill opens the host menu | No: a pill's right-click is its tab menu | Host ▸ in the tab menu (D4c) |
 
+## The panel's row menu (board 29)
+
+`.` on the selected row, or a right click on a row, opens its menu, drawn by the panel inside its own grid in the colours of the bar's tmux menus (display-menu does nothing over a popup). Every item is always there in the same place; one that cannot be done now is dim, with why in italics. Every item's key works on the list too; a dim one's says why in the footer for 1.5 s. ↑↓ choose (the dim ones are skipped), ⏎ does it, esc goes back to the list. The mouse: a popup passes it to the panel once the panel asks (measured on 3.7b); a left click selects a row or does an item, outside the box it closes the menu, the wheel moves along the list.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| ⏎ Open here | Yes: this machine's pane, or a view tab of another's; dim on a host that is off, reconnecting or that a person must fix | |
+| v View only · spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet" | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
+| r Rename… | This machine's tab, in the footer line (the Rename board's editor) | Another machine's tab |
+| x Mark seen · z Snooze 15 m | Yes, as on the list (Unsnooze when it is) | Mark seen of another machine's pane (R1b) |
+| e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |
+| Y Copy target id | Yes: `host/PID-START/pane` into tmux's buffer and, through `set-buffer -w`, the client's clipboard | |
+| w Wake | Dim: "online", or "no wake address" | hosts.<n>.wake |
+| X Close view | Yes: the tab here that shows that pane; dim on this machine's ("it runs here") | |
+| Why in italics, after the label | The same, in a column after the labels | The board's reasons where a state decides; "not built yet" where the item is not built whatever the state |
+| The panel's help | `.` and one line with the menu's keys | Board 31's help (D4d); at 64×24 the legend no longer fits under the keys |
+
 ## Colours and marks (`legend.png`)
 
 The marks and the colours are those of the picture, in one place for what Daneel draws itself (`crates/daneel-core/src/theme.rs`). They are written as RGB; tmux turns them into what the terminal can show. What asks for somebody is always a filled plate and every state has a shape of its own, so that nothing depends on telling two hues apart.

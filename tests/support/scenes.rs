@@ -45,6 +45,9 @@ pub const SCENES: &[Scene] = &[
     scene("help-64x24", 64, 24, &["?"]),
     // `!` (letter table): only what asks.
     scene("asks-64x24", 64, 24, &["!"]),
+    // Board 29: the selected row's menu, and in a panel too low for all of it
+    scene("menu-64x24", 64, 24, &["."]),
+    scene("menu-45x12", 45, 12, &["Down", ".", "Down"]),
     Scene {
         name: "other-45x20",
         w: 45,

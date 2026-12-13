@@ -27,6 +27,17 @@ pub enum Got {
     Key(Key),
     /// Pasted, not typed: a letter in it is no command.
     Paste(String),
+    Mouse(Mouse),
+}
+
+/// A mouse button pressed or let go, where the program asked for them (`Terminal::mouse`): SGR, `ESC [ < b ; x ; y M` (m: let go). `button` as
+/// the terminal says it: 0 left, 1 middle, 2 right, 64 and 65 the wheel up and down, plus 4 shift, 8 alt, 16 ctrl, 32 a move. From 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mouse {
+    pub button: u16,
+    pub x: u16,
+    pub y: u16,
+    pub press: bool,
 }
 
 /// How long an Escape waits for what would make it another key. tmux sends those in one piece.
@@ -52,6 +63,7 @@ pub struct Input {
 
 enum Step {
     Took(usize, Option<Key>),
+    Mouse(usize, Mouse),
     Paste,
     /// Not complete.
     More,
@@ -91,6 +103,10 @@ impl Input {
                 Step::Took(n, key) => {
                     at += n;
                     out.extend(key.map(Got::Key));
+                }
+                Step::Mouse(n, m) => {
+                    at += n;
+                    out.push(Got::Mouse(m));
                 }
                 Step::Paste => {
                     at += PASTE_END.len();
@@ -187,6 +203,23 @@ fn sequence(b: &[u8]) -> Step {
     if end < 0x40 {
         // Cut short by something else.
         return Step::Took(2 + n, None);
+    }
+    if let (Some((b'<', rest)), b'M' | b'm') = (args.split_first(), end) {
+        let mut v = rest
+            .split(|c| *c == b';')
+            .map(|d| std::str::from_utf8(d).ok()?.parse::<u16>().ok());
+        return match (v.next(), v.next(), v.next(), v.next()) {
+            (Some(Some(button)), Some(Some(x @ 1..)), Some(Some(y @ 1..)), None) => Step::Mouse(
+                3 + n,
+                Mouse {
+                    button,
+                    x: x - 1,
+                    y: y - 1,
+                    press: end == b'M',
+                },
+            ),
+            _ => Step::Took(3 + n, None),
+        };
     }
     let key = match (args, end) {
         (b"200", b'~') => return Step::Paste,

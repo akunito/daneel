@@ -1,6 +1,6 @@
 //! What a tmux pane shows, cell by cell, from `capture-pane -peN`.
 
-use daneel_term::{BLANK, BOLD, Cell, DIM, REVERSE, Style, UNDERLINE, columns, rgb};
+use daneel_term::{BLANK, BOLD, Cell, DIM, ITALIC, REVERSE, Style, UNDERLINE, columns, rgb};
 
 /// One style goes through the whole capture, from one line to the next, and lines stop short of the edge, as the capture does of its last lines:
 /// they are filled up with blanks.
@@ -35,6 +35,8 @@ pub fn parse_capture(text: &str, width: usize, height: usize) -> Vec<Vec<Cell>> 
                 match n {
                     0 => style = Style::default(),
                     1 => style.attrs |= BOLD,
+                    3 => style.attrs |= ITALIC,
+                    23 => style.attrs &= !ITALIC,
                     2 => style.attrs |= DIM,
                     4 => style.attrs |= UNDERLINE,
                     7 => style.attrs |= REVERSE,

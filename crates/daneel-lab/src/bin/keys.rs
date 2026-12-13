@@ -36,6 +36,7 @@ fn main() -> ExitCode {
                 }
                 Event::Key(k) => seen.push_str(&format!("{k:?} ")),
                 Event::Paste(p) => seen.push_str(&format!("{p:?} ")),
+                Event::Mouse(m) => seen.push_str(&format!("{m:?} ")),
                 Event::Resize | Event::Ready => {}
             }
         }

@@ -19,6 +19,19 @@ pub enum Do {
     Snooze,
     Help,
     Close,
+    /// Board 29: the selected row's menu; its items below, each a key on the list too (letter table).
+    Menu,
+    View,
+    Peek,
+    Move,
+    Fork,
+    Continue,
+    Rename,
+    Export,
+    CopyId,
+    Host,
+    Wake,
+    CloseView,
 }
 
 /// What it does, its name under `panel.keys` (and, after `panel.`, in the action registry), its keys, and the ones it has besides in `vim`.
@@ -46,9 +59,26 @@ const ALL: &[Entry] = &[
     (Do::Snooze, "snooze", &["z"], &[]),
     (Do::Help, "help", &["?"], &[]),
     (Do::Close, "close", &["q", "Esc"], &[]),
+    (Do::Menu, "menu", &["."], &[]),
+    (Do::View, "view", &["v"], &[]),
+    (Do::Peek, "peek", &["Space"], &[]),
+    (Do::Move, "move", &["m"], &[]),
+    (Do::Fork, "fork", &["f"], &[]),
+    (Do::Continue, "continue", &["c"], &[]),
+    (Do::Rename, "rename", &["r"], &[]),
+    (Do::Export, "export", &["e"], &[]),
+    (Do::CopyId, "copy_id", &["Y"], &[]),
+    (Do::Host, "host", &["@"], &[]),
+    (Do::Wake, "wake", &["w"], &[]),
+    (Do::CloseView, "close_view", &["X"], &[]),
 ];
 
 pub const PRESETS: &[&str] = &["default", "vim"];
+
+/// What the configuration calls it.
+pub fn name(d: Do) -> &'static str {
+    ALL.iter().find(|e| e.0 == d).map_or("", |e| e.1)
+}
 
 /// The names of everything that has a key.
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -152,6 +182,22 @@ mod tests {
             assert_eq!(k.find("x"), Some(Do::Seen), "{preset}");
             assert_eq!(k.find("z"), Some(Do::Snooze), "{preset}");
             assert_eq!(k.find("?"), Some(Do::Help), "{preset}");
+            for (key, d) in [
+                (".", Do::Menu),
+                ("v", Do::View),
+                ("Space", Do::Peek),
+                ("m", Do::Move),
+                ("f", Do::Fork),
+                ("c", Do::Continue),
+                ("r", Do::Rename),
+                ("e", Do::Export),
+                ("Y", Do::CopyId),
+                ("@", Do::Host),
+                ("w", Do::Wake),
+                ("X", Do::CloseView),
+            ] {
+                assert_eq!(k.find(key), Some(d), "{preset} {key}");
+            }
         }
         assert_eq!(unfit("!"), None);
     }

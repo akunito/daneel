@@ -67,6 +67,8 @@ pub fn run(
     panel.utc_offset(daneel_client::utc_offset());
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;
+    // board 29: a right click on a row opens its menu (a popup passes the mouse only once asked); without it the keys still do all
+    let _ = terminal.mouse();
     let news = Arc::new(Mutex::new(News::default()));
     let wanted = Arc::new(Wanted::default());
     // Neither is ever joined: it may be waiting for an answer when this ends. A key does not.
@@ -125,7 +127,11 @@ pub fn run(
         for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
             match e {
                 Event::Quit => return Ok(()),
-                Event::Key(k) => match panel.key(k) {
+                Event::Key(_) | Event::Mouse(_) => match match e {
+                    Event::Mouse(m) => panel.mouse(m),
+                    Event::Key(k) => panel.key(k),
+                    _ => Then::Stay,
+                } {
                     Then::Stay => {}
                     Then::Close => return Ok(()),
                     Then::Open { server, pane } => match own::open(&mine, server, pane) {
@@ -177,6 +183,30 @@ pub fn run(
                     Then::Seen { server, pane } => {
                         panel.say(match own::seen(&mine, server, pane) {
                             Ok(()) => "seen: it no longer waits",
+                            Err(why) => why,
+                        })
+                    }
+                    // `--`: a name may begin with a minus. As an argument, never parsed by tmux.
+                    Then::Rename { pane, name } => {
+                        let pane = format!("%{pane}");
+                        let name = daneel_transport::last_arg(&name);
+                        let args = ["rename-window", "-t", &pane, "--", &name];
+                        panel.say(
+                            match daneel_transport::local_tmux(&mine, &args, Duration::from_secs(1))
+                            {
+                                Some(_) => "renamed",
+                                None => "that pane is gone",
+                            },
+                        )
+                    }
+                    Then::Copy(id) => match own::copy(&mine, &id) {
+                        Ok(()) => panel.say(format!("copied: {id}")),
+                        Err(why) => panel.say(why),
+                    },
+                    Then::CloseView { host, server, pane } => {
+                        let server = format!("{}-{}", server.pid, server.start_time);
+                        panel.say(match own::close_view(&mine, &host, &server, pane) {
+                            Ok(()) => "the view is closed",
                             Err(why) => why,
                         })
                     }
@@ -273,6 +303,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                     }
                 },
                 Event::Paste(t) => p.paste(&t),
+                Event::Mouse(_) => {}
                 Event::Resize => {}
                 Event::Ready => {
                     if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {

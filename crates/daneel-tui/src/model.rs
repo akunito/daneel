@@ -1,8 +1,8 @@
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
-use daneel_core::state::AgentState;
 use daneel_term::{Key, Style, styled};
 use std::borrow::Cow;
+use std::time::Instant;
 
 /// What comes after a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +30,19 @@ pub enum Then {
         server: ServerId,
         pane: i64,
         on: bool,
+    },
+    /// The tab of this machine's pane gets that name.
+    Rename {
+        pane: i64,
+        name: String,
+    },
+    /// To the clipboard (the pane's target id).
+    Copy(String),
+    /// The tab here that shows that pane of another machine's goes.
+    CloseView {
+        host: String,
+        server: ServerId,
+        pane: i64,
     },
 }
 
@@ -91,6 +104,16 @@ pub struct Panel {
     pub(crate) typing: bool,
     pub(crate) help: bool,
     pub(crate) message: Option<Cow<'static, str>>,
+    /// The message goes then (a dim key's why: board 29).
+    pub(crate) until: Option<Instant>,
+    /// The selected pane's menu (board 29).
+    pub(crate) menu: Option<crate::rowmenu::Open>,
+    /// Its tab's new name being typed, in the footer: the pane, the line editor.
+    pub(crate) renaming: Option<(i64, crate::rename::Rename)>,
+    /// What the last drawing put on each row: the line of the list (a click selects it).
+    pub(crate) rows: Vec<Option<usize>>,
+    /// Where the menu's items were drawn: row, first and last column, the item.
+    pub(crate) menu_rows: Vec<(usize, usize, usize, usize)>,
     /// `snooze.minutes`: how long `z` takes an ask off the queue.
     pub(crate) snooze_minutes: i64,
     /// `panel.preview_lines`: lines of the preview; 0, none.
@@ -126,6 +149,11 @@ impl Panel {
             typing: false,
             help: false,
             message: None,
+            until: None,
+            menu: None,
+            renaming: None,
+            rows: Vec::new(),
+            menu_rows: Vec::new(),
             snooze_minutes: 15,
             preview_lines: 6,
             utc_offset: 0,
@@ -205,11 +233,18 @@ impl Panel {
 
     pub fn key(&mut self, k: Key) -> Then {
         self.message = None;
+        self.until = None;
         if k == Key::Ctrl('c') {
             return Then::Close;
         }
+        if self.renaming.is_some() {
+            return self.rename_key(k);
+        }
         if std::mem::take(&mut self.help) {
             return Then::Stay;
+        }
+        if self.menu.is_some() {
+            return self.menu_key(k);
         }
         if self.typing {
             let before = self.filter.clone();
@@ -243,60 +278,23 @@ impl Panel {
                 self.arrange();
             }
             Some(Do::Close) => return Then::Close,
-            // Not one that is out of sight.
-            Some(Do::Open) if self.beyond => self.beyond = false,
-            Some(Do::Open) => match (self.local(), self.selected()) {
-                (Some((server, pane)), _) => return Then::Open { server, pane },
-                (None, Some((h, p))) => match h.server {
-                    // Its own, and not to be asked just now.
-                    _ if self.own.name.as_deref() == Some(&h.name) => {
-                        self.message = Some(Cow::Borrowed("this machine does not answer"));
-                    }
-                    Some(server) => {
-                        return Then::Join {
-                            host: h.name.clone(),
-                            server,
-                            pane: p.pane_id,
-                        };
-                    }
-                    None => self.message = Some(Cow::Borrowed("no tmux server answers there")),
-                },
-                (None, None) => {}
-            },
-            Some(Do::Seen) => match (self.local(), self.selected()) {
-                _ if self.beyond => {}
-                (_, Some((_, p))) if p.state != Some(AgentState::Done) => {
-                    self.message = Some(Cow::Borrowed("only what is done can be marked as seen"));
-                }
-                (Some((server, pane)), _) => return Then::Seen { server, pane },
-                (None, Some(_)) => {
-                    self.message = Some(Cow::Borrowed("so far only on this machine"))
-                }
-                (None, None) => {}
-            },
-            Some(Do::Snooze) => match self.selected() {
-                _ if self.beyond => {}
-                Some((h, p)) => match (h.server, p.snoozed > 0, p.state) {
-                    (Some(server), true, _) => {
-                        return Then::Snooze {
-                            host: h.name.clone(),
-                            server,
-                            pane: p.pane_id,
-                            on: false,
-                        };
-                    }
-                    (Some(server), false, Some(AgentState::Blocked(_))) => {
-                        return Then::Snooze {
-                            host: h.name.clone(),
-                            server,
-                            pane: p.pane_id,
-                            on: true,
-                        };
-                    }
-                    _ => self.message = Some(Cow::Borrowed("only what asks can be snoozed")),
-                },
-                None => {}
-            },
+            Some(Do::Menu) => self.open_menu(),
+            Some(
+                d @ (Do::Open
+                | Do::Seen
+                | Do::Snooze
+                | Do::View
+                | Do::Peek
+                | Do::Move
+                | Do::Fork
+                | Do::Continue
+                | Do::Rename
+                | Do::Export
+                | Do::CopyId
+                | Do::Host
+                | Do::Wake
+                | Do::CloseView),
+            ) => return self.act(d),
             Some(Do::State) => {
                 self.only = match self.only {
                     None => Some(0),
@@ -315,6 +313,62 @@ impl Panel {
             Some(Do::Last) => self.step(isize::MAX),
             Some(Do::NextGroup) => self.group(true),
             Some(Do::PrevGroup) => self.group(false),
+        }
+        Then::Stay
+    }
+
+    /// A mouse button, where the panel was last drawn (`Terminal::mouse`). Board 29: a right click on a row opens its menu; a left one
+    /// selects it, or in the menu does the item; outside the menu it closes it. The wheel moves along the list.
+    pub fn mouse(&mut self, m: daneel_term::Mouse) -> Then {
+        if !m.press || self.renaming.is_some() || self.typing {
+            return Then::Stay;
+        }
+        self.message = None;
+        self.until = None;
+        if std::mem::take(&mut self.help) {
+            return Then::Stay;
+        }
+        let (x, y) = (usize::from(m.x), usize::from(m.y));
+        // the buttons without shift, alt or ctrl
+        match m.button {
+            64 => {
+                self.step(-1);
+                return Then::Stay;
+            }
+            65 => {
+                self.step(1);
+                return Then::Stay;
+            }
+            0 | 2 => {}
+            _ => return Then::Stay,
+        }
+        if self.menu.is_some() {
+            let item = self
+                .menu_rows
+                .iter()
+                .find(|r| r.0 == y && (r.1..=r.2).contains(&x))
+                .map(|r| r.3);
+            match (m.button, item) {
+                (0, Some(i)) => {
+                    let Some(d) = crate::rowmenu::ITEMS[i] else {
+                        return Then::Stay;
+                    };
+                    if self.why_not(d).is_none() {
+                        self.menu = None;
+                    }
+                    return self.act(d);
+                }
+                (_, Some(_)) => return Then::Stay,
+                // outside: the menu goes; a right click on a row opens that one's
+                _ => self.menu = None,
+            }
+        }
+        let Some(line) = self.rows.get(y).copied().flatten() else {
+            return Then::Stay;
+        };
+        self.select(line);
+        if m.button == 2 {
+            self.open_menu();
         }
         Then::Stay
     }
@@ -339,6 +393,7 @@ impl Panel {
 
     pub fn say(&mut self, what: impl Into<Cow<'static, str>>) {
         self.message = Some(what.into());
+        self.until = None;
     }
 
     /// Something is left out of the list.
@@ -487,6 +542,7 @@ impl Panel {
         } else {
             self.at = at;
         }
+        self.menu_still_holds();
     }
 }
 
@@ -507,7 +563,7 @@ fn id(h: &HostPanes, p: &PaneRow) -> Id {
 }
 
 /// What the configuration calls a key.
-fn with_name<T>(k: Key, f: impl FnOnce(&str) -> T) -> T {
+pub(crate) fn with_name<T>(k: Key, f: impl FnOnce(&str) -> T) -> T {
     let name = match k {
         Key::Char(' ') => "Space",
         Key::Char(c) => return f(c.encode_utf8(&mut [0; 4])),
