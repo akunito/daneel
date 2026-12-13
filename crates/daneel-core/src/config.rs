@@ -101,6 +101,8 @@ pub struct BarSettings {
     pub away_on: bool,
     /// `bar.rows_max`: lines of tabs at most; the last of them scrolls.
     pub rows_max: u8,
+    /// `bar.counts_fixed`: the counts take their 15 columns always; false, as wide as their text.
+    pub counts_fixed: bool,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -330,6 +332,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         drag_on: md.bool("enabled")?.unwrap_or(true),
         away_on: aw.bool("enabled")?.unwrap_or(true),
         rows_max: bt.int("rows_max", 1, 4)?.unwrap_or(4) as u8,
+        counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
         panel_size: match t.table("panel")?.str("size")? {
             None => (66, 68),
             Some(s) => size(s).ok_or_else(|| {

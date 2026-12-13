@@ -84,7 +84,7 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
 /// The two parts of the bar as docs/img/main.png has it, in tmux's own markup.
 #[derive(PartialEq)]
 pub(crate) struct Bar {
-    /// Always `COUNTS_WIDTH` columns, so that what comes after it never moves.
+    /// `COUNTS_WIDTH` columns, so that what comes after it never moves; with `bar.counts_fixed` false, as wide as its text.
     pub counts: String,
     pub hosts: String,
     /// The asks that are snoozed, for the tabs to show ◷: ` %5 host-b/PID-START/7 `, this machine's by pane id, another's as a tab's
@@ -116,7 +116,7 @@ fn plate(paper: u32) -> String {
     format!("{on}#[bold]{mark}#[nobold]{off}")
 }
 
-pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>) -> Bar {
+pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     let mut total = Counts::default();
     let mut chips = format!("{}hosts", ink(theme::DIM, theme::STATUS));
     for h in hosts {
@@ -132,13 +132,13 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>) -> Bar {
     }
     chips.push_str("#[default]");
     Bar {
-        counts: counts(total),
+        counts: counts(total, fixed),
         hosts: chips,
         snoozed: String::new(),
     }
 }
 
-fn counts(c: Counts) -> String {
+fn counts(c: Counts, fixed: bool) -> String {
     let n = [c.blocked, c.error, c.done, c.working];
     let mut text = n.map(|n| n.to_string());
     // All of them, always: where there are too many, how many of the least urgent matters least.
@@ -181,8 +181,8 @@ fn counts(c: Counts) -> String {
             let _ = write!(out, "{}{mark}{t}", ink(color, paper));
         }
     }
-    // What is left over goes after the pill.
-    let room = INNER - width(&text);
+    // What is left over goes after the pill, unless bar.counts_fixed is false.
+    let room = if fixed { INNER - width(&text) } else { 0 };
     let _ = write!(
         out,
         "#[range=user|daneel]{}\u{e0b4}{:room$}#[default]",
@@ -319,8 +319,8 @@ mod tests {
         };
         assert_eq!(line(&[host(300, Stale::DEFAULT)]), "host-b ◐5m\n");
         assert_eq!(line(&[host(300, soon)]), "host-b ·5m\n");
-        let none = bar(&[], None).counts;
-        let counted = |stale| bar(&[host(30, stale)], None).counts != none;
+        let none = bar(&[], None, true).counts;
+        let counted = |stale| bar(&[host(30, stale)], None, true).counts != none;
         assert!(counted(Stale::DEFAULT));
         assert!(counted(soon));
         assert!(!counted(Stale {
@@ -416,13 +416,16 @@ mod tests {
     /// bar's own (`daneel`): nothing of it is a place where a click does nothing.
     #[test]
     fn each_count_is_a_click_of_its_own() {
-        let c = counts(Counts {
-            idle: 0,
-            working: 3,
-            done: 2,
-            error: 0,
-            blocked: 1,
-        });
+        let c = counts(
+            Counts {
+                idle: 0,
+                working: 3,
+                done: 2,
+                error: 0,
+                blocked: 1,
+            },
+            true,
+        );
         let at = |r: &str| c.find(&format!("#[range=user|{r}]")).expect(r);
         let ranges = [
             "daneel-asks",
@@ -454,7 +457,7 @@ mod tests {
                 error,
                 blocked,
             };
-            let text = plain(&counts(c));
+            let text = plain(&counts(c, true));
             assert_eq!(text.chars().count(), COUNTS_WIDTH, "{c:?}: {text:?}");
             for mark in ['!', '✗', '✓', '⧗'] {
                 assert!(text.contains(mark), "{c:?}: {text:?}");
@@ -475,9 +478,27 @@ mod tests {
                 working: c.3,
             };
             assert_eq!(
-                plain(&counts(c)),
+                plain(&counts(c, true)),
                 format!("{:COUNTS_WIDTH$}", format!("\u{e0b6}{want}\u{e0b4}"))
             );
+        }
+    }
+
+    /// bar.counts_fixed false: the pill alone, no blanks after it; the same marks and numbers.
+    #[test]
+    fn the_counts_as_wide_as_their_text() {
+        for (c, want) in [
+            ((0, 0, 0, 0), "!0 ✗0 ✓0 ⧗0"),
+            ((2, 10, 10, 12), "!2 ✗10 ✓10 ⧗+"),
+        ] {
+            let c = Counts {
+                idle: 0,
+                blocked: c.0,
+                error: c.1,
+                done: c.2,
+                working: c.3,
+            };
+            assert_eq!(plain(&counts(c, false)), format!("\u{e0b6}{want}\u{e0b4}"));
         }
     }
 
@@ -518,6 +539,7 @@ mod tests {
                 },
             ],
             Some("host-a"),
+            true,
         );
         assert_eq!(
             plain(&b.hosts),

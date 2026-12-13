@@ -503,6 +503,15 @@ pub const ALL: &[Key] = &[
         "how many lines of tabs the bar may take; the last of them scrolls",
     ),
     key(
+        "bar.counts_fixed",
+        Bool,
+        Some("true"),
+        "",
+        Machine,
+        Reload,
+        "the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)",
+    ),
+    key(
         "bar.key_strip",
         Bool,
         Some("true"),

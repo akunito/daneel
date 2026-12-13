@@ -18,6 +18,7 @@
   "privacy.palette_history": true,
   "export.format": "txt",
   "bar.rows_max": 4,
+  "bar.counts_fixed": true,
   "bar.key_strip": true,
   "bar.clock": true,
   "bar.ctx.show": true,

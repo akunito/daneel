@@ -371,7 +371,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
             }
         })
         .collect();
-    let mut bar = status::bar(&rows, config.self_name.as_deref());
+    let mut bar = status::bar(&rows, config.self_name.as_deref(), config.bar.counts_fixed);
     let at = unix_now();
     bar.snoozed.push(' ');
     for (h, s) in hosts.iter().zip(&held) {
