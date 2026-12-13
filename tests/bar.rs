@@ -366,6 +366,8 @@ fn the_bar_menus_open_on_their_client() {
             Ok(())
         }
     });
+    // a bar without the palette's popup still has the other menus (audit D4a: one failed call took them all)
+    t(&["set-option", "-gu", "@daneel_palette_cmd"]);
     // the counts: an ask, then z snoozes every ask through the service
     l.set_state("host-a", "ask");
     daneel_lab::until("asks", ms(3000), ms(20), || {

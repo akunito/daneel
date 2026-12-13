@@ -36,40 +36,39 @@ pub fn open(
     program: &str,
 ) -> Result<(), String> {
     let older = || "this bar has no Daneel menus: reload the tmux configuration".to_owned();
+    // it goes between '…' in a shell's command line: a path that a shell would read as more is refused (audit D4a; a nix store path never is)
+    if !shell_safe(program) {
+        return Err(format!(
+            "daneel runs from a path a shell would misread: {program}"
+        ));
+    }
+    // One call, in the clicked client's context: its pane (an item runs there, not in the session used last: audit D4a, measured with
+    // two clients) and the two popups as the bar stores them. An option that is not set reads as empty here (show-options -gv would
+    // fail the call, and with it every menu: audit D4a).
     let got = local_tmux(
         config,
         &[
-            "show-options",
-            "-gv",
-            "@daneel_panel_cmd",
-            ";",
-            "show-options",
-            "-gv",
-            "@daneel_palette_cmd",
-            ";",
             "display-message",
             "-p",
             "-c",
             client,
-            "#{pane_id}",
+            "#{pane_id}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}",
         ],
         DEADLINE,
     )
-    .ok_or_else(older)?;
-    let mut lines = got.lines();
-    let panel = lines
-        .next()
-        .filter(|p| p.contains(" @ARGS@"))
-        .ok_or_else(older)?;
-    let palette = lines.next().unwrap_or("");
-    // the clicked client's pane: an item runs there, not in the session used last (audit D4a, measured with two clients)
-    let pane = lines
+    .ok_or_else(|| "that client is gone".to_owned())?;
+    let mut f = got.trim_end_matches('\n').splitn(3, '\t');
+    let pane = f
         .next()
         .filter(|p| p.starts_with('%'))
         .ok_or_else(|| "that client is gone".to_owned())?;
+    let panel = f
+        .next()
+        .filter(|p| p.contains(" @ARGS@"))
+        .ok_or_else(older)?;
     let r = Reach {
         panel,
-        palette,
+        palette: f.next().unwrap_or(""),
         program,
     };
     let own = config.self_name.as_deref();
@@ -138,6 +137,11 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
         Health::Failed(_) if h.age.is_some_and(|a| a < h.stale.after) => HostState::Reconnecting,
         Health::Failed(_) => HostState::Off,
     }
+}
+
+/// A path that goes between '…' in a shell's command line as it is: none of ' " $ ` \ or a newline.
+fn shell_safe(path: &str) -> bool {
+    !path.bytes().any(|b| b"'\"$`\\\n".contains(&b))
 }
 
 fn hash(s: &str) -> String {
@@ -532,6 +536,21 @@ mod tests {
             vec![pane(ask, 0)],
         );
         assert_eq!(counts(&[gone], None, &R).title, "nothing needs you");
+    }
+
+    #[test]
+    fn a_path_a_shell_would_misread_is_refused() {
+        assert!(shell_safe("/nix/store/abc-daneel-0.1/bin/daneel"));
+        for bad in [
+            "/tmp/x'; rm -rf ~; '",
+            "/a$b",
+            "/a`b`",
+            "/a\\b",
+            "/a\"b",
+            "/a\nb",
+        ] {
+            assert!(!shell_safe(bad), "{bad:?}");
+        }
     }
 
     /// What reaches tmux: the panel's arguments in its popup, a name's # doubled in labels and titles, a greyed label after `-`, an empty
