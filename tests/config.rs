@@ -1,7 +1,7 @@
 //! `daneel config …` on real files.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
-use daneel_core::config::KEYS;
+use daneel_core::config::keys::ALL as KEYS;
 use daneel_json::{Value, parse};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -154,7 +154,7 @@ fn json_and_toml_say_the_same() {
     };
     h.put("config.json", json);
     let first = values();
-    assert!(first.len() >= KEYS.iter().filter(|(k, _)| !k.contains('<')).count());
+    assert!(first.len() >= KEYS.iter().filter(|k| !k.name.contains('<')).count());
     h.put("config.toml", toml);
     assert_eq!(h.fails(&["validate"]).1, "config_invalid", "both at once");
     h.rm("config.json");
@@ -556,14 +556,14 @@ fn the_documented_keys_are_these() {
         .lines()
         .filter_map(|l| l.strip_prefix("| `")?.split_once("` | ").map(|(k, _)| k))
         .collect();
-    let mut keys: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+    let mut keys: Vec<&str> = KEYS.iter().map(|k| k.name).collect();
     documented.sort_unstable();
     keys.sort_unstable();
     assert_eq!(documented, keys);
     // And they are what the code knows: it says so when it meets another one.
     let h = Home::new("keys");
     let mut tables: Vec<Vec<&str>> = vec![Vec::new()];
-    for (k, _) in KEYS {
+    for k in KEYS.iter().map(|k| k.name) {
         let parts: Vec<&str> = k.split('.').collect();
         tables.extend((1..parts.len()).map(|n| parts[..n].to_vec()));
     }
@@ -588,7 +588,7 @@ fn the_documented_keys_are_these() {
         known.sort_unstable();
         let mut want: Vec<&str> = KEYS
             .iter()
-            .map(|(k, _)| k.split('.').collect::<Vec<_>>())
+            .map(|k| k.name.split('.').collect::<Vec<_>>())
             .filter(|p| p.starts_with(t))
             .map(|p| p[t.len()])
             .collect();
@@ -638,4 +638,89 @@ fn odd_files_and_odd_words() {
     h.put("local.toml", "[poll]\ninterval_ms = 1000\n");
     let (rc, _, at) = h.fails(&["set", "hosts.\"host.dot\".ssh", "x"]);
     assert_eq!((rc, at.as_str()), (1, ""));
+}
+
+/// `config get` and `config list` (board 41): the value, its default, where it comes from, its scope and what applies it.
+#[test]
+fn get_and_list_say_where_a_key_comes_from() {
+    let h = Home::new("get");
+    let other = h.0.join("nix.json");
+    std::fs::write(&other, r#"{"poll":{"interval_ms":3000}}"#).expect("write");
+    symlink(&other, h.dir().join("config.json")).expect("symlink");
+    h.put("local.toml", "[log]\nlevel = \"debug\"\n");
+    let g = h.ok(&["get", "poll.interval_ms"]);
+    let s = |k: &str| g.get(k).map(Value::to_string).unwrap_or_default();
+    assert_eq!(
+        [
+            s("value"),
+            s("default"),
+            s("scope"),
+            s("apply"),
+            s("managed")
+        ],
+        ["3000", "2000", "\"shared\"", "\"reload\"", "true"],
+        "{g}"
+    );
+    assert_eq!(s("from"), "[\"config.json\"]", "{g}");
+    // not set: the default is the value, from nowhere
+    let g = h.ok(&["get", "poll.timeout_ms"]);
+    assert_eq!(
+        g.get("value").map(Value::to_string).as_deref(),
+        Some("5000"),
+        "{g}"
+    );
+    assert_eq!(
+        g.get("from").map(Value::to_string).as_deref(),
+        Some("[]"),
+        "{g}"
+    );
+    // a table is not one key
+    assert_eq!(h.fails(&["get", "poll"]).0, 2);
+    assert_eq!(h.fails(&["get", "poll.nope"]).1, "config_invalid");
+
+    let keys = |args: &[&str]| -> Vec<String> {
+        let v = h.ok(&[&["list"], args].concat());
+        v.as_array()
+            .expect("a list")
+            .iter()
+            .map(|e| {
+                e.get("key")
+                    .and_then(Value::as_str)
+                    .expect("key")
+                    .to_owned()
+            })
+            .collect()
+    };
+    let all = keys(&[]);
+    for k in [
+        "poll.interval_ms",
+        "poll.timeout_ms",
+        "log.level",
+        "ssh.program",
+    ] {
+        assert!(all.iter().any(|a| a == k), "{k} not in {all:?}");
+    }
+    assert_eq!(
+        keys(&["--section", "poll"]),
+        ["poll.interval_ms", "poll.timeout_ms"]
+    );
+    // in the registry's order, not the alphabet's; keys with nothing to show only with --all
+    assert_eq!(keys(&["--changed"]), ["poll.interval_ms", "log.level"]);
+    assert!(
+        !all.iter().any(|k| k == "self.name" || k == "ssh.config"),
+        "{all:?}"
+    );
+    assert!(keys(&["--all"]).iter().any(|k| k == "self.name"));
+    let one = h.ok(&["list", "--section", "log"]);
+    let row = &one.as_array().expect("a list")[0];
+    assert_eq!(
+        row.get("from").and_then(Value::as_str),
+        Some("local.toml"),
+        "{one}"
+    );
+    assert_eq!(
+        row.get("scope").and_then(Value::as_str),
+        Some("machine"),
+        "{one}"
+    );
 }

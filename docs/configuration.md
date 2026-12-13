@@ -77,6 +77,8 @@ Host names are 1 to 32 lower-case letters, digits and dashes, not starting with 
 daneel init --detect                      # a first configuration to look through, from the names in ~/.ssh/config
 daneel config validate                    # is it right? If not: which file and, in TOML, which line
 daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything
+daneel config get poll.interval_ms        # its value, default, file, scope (which file settings write it to) and apply (what makes it show)
+daneel config list --section poll         # every key there with its value and file; --changed: only what a file sets; --all: also keys with no value
 daneel config set poll.interval_ms 3000   # in local.toml, which goes before every other file
 daneel config unset poll.interval_ms
 ```

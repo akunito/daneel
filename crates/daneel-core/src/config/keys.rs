@@ -1,0 +1,487 @@
+//! Every configuration key there is: its type, its default, the layer `daneel settings` and `config set --scope` write it to, and what has to
+//! happen before a change shows (settings catalogue; board 41). Validation, `explain`, `get` and `list` read it, so a key cannot exist in one of
+//! them and not in another.
+
+/// What a value may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Bool,
+    /// A whole number in this range.
+    Int(i64, i64),
+    /// A number in this range, in thousandths (a float of the file, kept exact).
+    Milli(i64, i64),
+    /// One of these words.
+    Enum(&'static [&'static str]),
+    /// An absolute path.
+    Path,
+    /// A program name or path, as an argument: not empty, no leading `-`.
+    Program,
+    /// A machine name (`[a-z0-9][a-z0-9-]{0,31}`).
+    Name,
+    /// A key of the panel, or a list of them.
+    Keys,
+}
+
+/// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// `config.toml` (or a `config.d/*` file): the same on every machine.
+    Shared,
+    /// The `[machine.<self.name>]` table of the same file.
+    Machine,
+    /// `local.toml`: this machine only, never shared.
+    Local,
+}
+
+/// What has to happen before a change shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Apply {
+    /// Read when a popup starts (panel, palette, rename).
+    Open,
+    /// The service reads it: `daneel client reload` (a restart of the service until hot reload exists).
+    Reload,
+    /// The service's connections depend on it: always a full restart.
+    Restart,
+}
+
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Shared => "shared",
+            Scope::Machine => "machine",
+            Scope::Local => "local",
+        }
+    }
+}
+
+impl Apply {
+    pub fn name(self) -> &'static str {
+        match self {
+            Apply::Open => "open",
+            Apply::Reload => "reload",
+            Apply::Restart => "restart",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Key {
+    /// Dotted; `<name>` stands for any host's name.
+    pub name: &'static str,
+    pub kind: Kind,
+    /// As it is written in a file (`2000`, `"ssh"`, `false`); `None`: unset, and then what `unset` says.
+    pub default: Option<&'static str>,
+    /// When there is no default: what it amounts to.
+    pub unset: &'static str,
+    pub scope: Scope,
+    pub apply: Apply,
+    /// What it is, in a line.
+    pub doc: &'static str,
+}
+
+const fn key(
+    name: &'static str,
+    kind: Kind,
+    default: Option<&'static str>,
+    unset: &'static str,
+    scope: Scope,
+    apply: Apply,
+    doc: &'static str,
+) -> Key {
+    Key {
+        name,
+        kind,
+        default,
+        unset,
+        scope,
+        apply,
+        doc,
+    }
+}
+
+use Apply::{Open, Reload, Restart};
+use Kind::{Bool, Enum, Int, Keys, Name, Path, Program};
+use Scope::{Local, Machine, Shared};
+
+const PANEL_KEY: &str = "a key of the panel, or a list of them";
+
+/// In the order of the catalogue.
+pub const ALL: &[Key] = &[
+    key(
+        "self.name",
+        Name,
+        None,
+        "",
+        Local,
+        Restart,
+        "this machine's name; its machine.<name> table goes before everything but local",
+    ),
+    key(
+        "hosts.<name>.ssh",
+        Program,
+        None,
+        "the name",
+        Shared,
+        Reload,
+        "what ssh connects to: an alias of the ssh configuration or user@host",
+    ),
+    key(
+        "hosts.<name>.agent",
+        Program,
+        Some("\"daneel-agent\""),
+        "",
+        Shared,
+        Reload,
+        "the program that answers on that host",
+    ),
+    key(
+        "hosts.<name>.deliver",
+        Enum(&["installed", "streamed"]),
+        Some("\"installed\""),
+        "",
+        Shared,
+        Reload,
+        "streamed: the agent is sent along with every call",
+    ),
+    key(
+        "hosts.<name>.enabled",
+        Bool,
+        Some("true"),
+        "",
+        Shared,
+        Reload,
+        "false: listed in the configuration, not asked",
+    ),
+    key(
+        "tmux.push",
+        Bool,
+        Some("false"),
+        "",
+        Machine,
+        Restart,
+        "the service keeps the bar's lines in the local tmux server",
+    ),
+    key(
+        "tmux.socket",
+        Path,
+        None,
+        "found as tmux would",
+        Local,
+        Restart,
+        "the local tmux server's socket",
+    ),
+    key(
+        "panel.preset",
+        Enum(crate::keymap::PRESETS),
+        Some("\"default\""),
+        "",
+        Machine,
+        Open,
+        "the panel's keys: default or vim",
+    ),
+    key(
+        "panel.keys.open",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.down",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.up",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.page_down",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.page_up",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.first",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.last",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.next_group",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.prev_group",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.filter",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.state",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.seen",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.snooze",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.help",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "panel.keys.close",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
+        "poll.interval_ms",
+        Int(500, 3_600_000),
+        Some("2000"),
+        "",
+        Shared,
+        Reload,
+        "how often the hosts are asked",
+    ),
+    key(
+        "poll.timeout_ms",
+        Int(100, 60_000),
+        Some("5000"),
+        "",
+        Shared,
+        Reload,
+        "how long an answer may take",
+    ),
+    key(
+        "ssh.program",
+        Program,
+        Some("\"ssh\""),
+        "",
+        Shared,
+        Restart,
+        "the ssh client",
+    ),
+    key(
+        "ssh.config",
+        Path,
+        None,
+        "the user's own",
+        Local,
+        Restart,
+        "ssh -F: another ssh configuration",
+    ),
+    key(
+        "ssh.identity",
+        Path,
+        None,
+        "the user's keys",
+        Local,
+        Restart,
+        "the key the service logs in with (absolute, no \" or %)",
+    ),
+    key(
+        "log.level",
+        Enum(&["debug", "info", "warn", "error"]),
+        Some("\"info\""),
+        "",
+        Machine,
+        Reload,
+        "how much the service logs",
+    ),
+];
+
+/// The key a dotted path is, with a host's name in place of `<name>`.
+pub fn find(path: &str) -> Option<&'static Key> {
+    ALL.iter().find(|k| same(k.name, path))
+}
+
+/// Whether `path` is `name`, `<name>` matching any one part.
+pub fn same(name: &str, path: &str) -> bool {
+    let (mut a, mut b) = (name.split('.'), path.split('.'));
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x == y || x.starts_with('<') => {}
+            _ => return false,
+        }
+    }
+}
+
+/// The parts of a section a key may have there (`poll` → `interval_ms`, `timeout_ms`), in the registry's order: what validation accepts.
+pub fn under(section: &str) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for k in ALL {
+        let Some(rest) = k
+            .name
+            .strip_prefix(section)
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let part = rest.split('.').next().unwrap_or(rest);
+        if !out.contains(&part) {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// The top-level tables, in the registry's order.
+pub fn sections() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for k in ALL {
+        let first = k.name.split('.').next().unwrap_or(k.name);
+        if !out.contains(&first) {
+            out.push(first);
+        }
+    }
+    out
+}
+
+/// What it amounts to when it is not set, in words.
+pub fn default_text(k: &Key) -> Option<&'static str> {
+    match k.default {
+        Some(d) => Some(d.trim_matches('"')),
+        None => Some(k.unset).filter(|u| !u.is_empty()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One row per key; each default is a value of its own type, and of the file's syntax.
+    #[test]
+    fn every_key_is_once_and_its_default_fits() {
+        for (i, k) in ALL.iter().enumerate() {
+            assert!(
+                !ALL[..i].iter().any(|o| o.name == k.name),
+                "{} twice",
+                k.name
+            );
+            assert!(!k.doc.is_empty(), "{}: no doc", k.name);
+            assert!(
+                k.default.is_some() || !k.unset.is_empty() || k.name == "self.name",
+                "{}: neither a default nor what unset means",
+                k.name
+            );
+            let Some(d) = k.default else { continue };
+            let ok = match k.kind {
+                Kind::Bool => d == "true" || d == "false",
+                Kind::Int(lo, hi) => d.parse::<i64>().is_ok_and(|n| (lo..=hi).contains(&n)),
+                Kind::Milli(lo, hi) => d
+                    .parse::<f64>()
+                    .is_ok_and(|n| ((lo as f64) / 1000.0..=(hi as f64) / 1000.0).contains(&n)),
+                Kind::Enum(words) => d
+                    .strip_prefix('"')
+                    .and_then(|d| d.strip_suffix('"'))
+                    .is_some_and(|w| words.contains(&w)),
+                Kind::Path | Kind::Program | Kind::Name | Kind::Keys => {
+                    d.starts_with('"') && d.ends_with('"') && d.len() > 2
+                }
+            };
+            assert!(ok, "{}: default {d} is not a {:?}", k.name, k.kind);
+        }
+    }
+
+    #[test]
+    fn sections_and_what_is_under_them() {
+        assert_eq!(
+            sections(),
+            ["self", "hosts", "tmux", "panel", "poll", "ssh", "log"]
+        );
+        assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);
+        assert_eq!(
+            under("hosts.<name>"),
+            ["ssh", "agent", "deliver", "enabled"]
+        );
+        assert!(
+            same("hosts.<name>.ssh", "hosts.host-a.ssh")
+                && !same("hosts.<name>.ssh", "hosts.host-a.ssh.x")
+        );
+        assert_eq!(
+            find("poll.interval_ms").map(|k| k.apply),
+            Some(Apply::Reload)
+        );
+    }
+}

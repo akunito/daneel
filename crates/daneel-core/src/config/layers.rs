@@ -1,6 +1,6 @@
 //! The files a configuration is made of, and which of them says what.
 
-use super::{Config, KEYS, build, check_name, invalid, merge, wrong};
+use super::{Config, build, check_name, invalid, keys, merge, wrong};
 use crate::error::{Code, Error};
 use daneel_json::Value;
 use daneel_toml::key_text;
@@ -285,7 +285,8 @@ impl Layers {
             ["machine", _, inner @ ..] => inner,
             p => p,
         };
-        for (k, default) in KEYS {
+        for key in keys::ALL {
+            let (k, default) = (key.name, keys::default_text(key));
             let parts: Vec<&str> = k.split('.').collect();
             let mut pairs = parts.iter().zip(inner);
             if parts.len() < inner.len() || !pairs.all(|(k, p)| k.starts_with('<') || k == p) {
@@ -306,7 +307,7 @@ impl Layers {
                 && path.first() != Some(&"machine")
                 && !out.iter().any(|e: &Explained| e.key == name)
             {
-                out.push(unset(name, *default));
+                out.push(unset(name, default));
             }
         }
         if let (true, Some(key)) = (out.is_empty(), key) {

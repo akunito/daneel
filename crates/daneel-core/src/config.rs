@@ -4,6 +4,7 @@
 //! else replaces. An unknown key is an error: a typo must not silently leave a default in place.
 
 pub mod edit;
+pub mod keys;
 mod layers;
 
 pub use layers::{Explained, Layers};
@@ -77,39 +78,6 @@ pub fn load_file(file: &Path) -> Result<Config, Error> {
     Layers::file(file)?.config()
 }
 
-/// Every key there is, and what it amounts to when it is not set.
-pub const KEYS: &[(&str, Option<&str>)] = &[
-    ("self.name", None),
-    ("hosts.<name>.ssh", Some("the name")),
-    ("hosts.<name>.agent", Some("daneel-agent")),
-    ("hosts.<name>.deliver", Some("installed")),
-    ("hosts.<name>.enabled", Some("true")),
-    ("tmux.push", Some("false")),
-    ("tmux.socket", Some("found")),
-    ("panel.preset", Some("default")),
-    ("panel.keys.open", Some("the preset's")),
-    ("panel.keys.down", Some("the preset's")),
-    ("panel.keys.up", Some("the preset's")),
-    ("panel.keys.page_down", Some("the preset's")),
-    ("panel.keys.page_up", Some("the preset's")),
-    ("panel.keys.first", Some("the preset's")),
-    ("panel.keys.last", Some("the preset's")),
-    ("panel.keys.next_group", Some("the preset's")),
-    ("panel.keys.prev_group", Some("the preset's")),
-    ("panel.keys.filter", Some("the preset's")),
-    ("panel.keys.state", Some("the preset's")),
-    ("panel.keys.seen", Some("the preset's")),
-    ("panel.keys.snooze", Some("the preset's")),
-    ("panel.keys.help", Some("the preset's")),
-    ("panel.keys.close", Some("the preset's")),
-    ("poll.interval_ms", Some("2000")),
-    ("poll.timeout_ms", Some("5000")),
-    ("ssh.program", Some("ssh")),
-    ("ssh.config", Some("the user's own")),
-    ("ssh.identity", Some("the user's keys")),
-    ("log.level", Some("info")),
-];
-
 fn merge(base: &mut Value, over: Value) {
     match (base, over) {
         (Value::Object(b), Value::Object(o)) => {
@@ -131,22 +99,22 @@ pub fn from_value(tree: Value) -> Result<Config, Error> {
 
 fn build(tree: &Value) -> Result<Config, Error> {
     let t = Table::new(tree, "")?;
-    t.only(&["self", "poll", "ssh", "log", "tmux", "panel", "hosts"])?;
+    t.only(&keys::sections())?;
 
     let s = t.table("self")?;
-    s.only(&["name"])?;
+    s.only(&keys::under("self"))?;
     let self_name = s.str("name")?.map(str::to_owned);
     if let Some(n) = &self_name {
         check_name(n, "self.name")?;
     }
 
     let p = t.table("poll")?;
-    p.only(&["interval_ms", "timeout_ms"])?;
+    p.only(&keys::under("poll"))?;
     let interval = p.int("interval_ms", 500, 3_600_000)?.unwrap_or(2000);
     let timeout = p.int("timeout_ms", 100, 60_000)?.unwrap_or(5000);
 
     let h = t.table("ssh")?;
-    h.only(&["program", "config", "identity"])?;
+    h.only(&keys::under("ssh"))?;
     let ssh_program = h.str("program")?.unwrap_or("ssh").to_owned();
     if bad_word(&ssh_program) {
         return Err(invalid("ssh.program", "must be a program name or path"));
@@ -172,7 +140,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
     }
 
     let l = t.table("log")?;
-    l.only(&["level"])?;
+    l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
         None => Level::Info,
         Some(s) => Level::parse(s)
@@ -180,7 +148,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
     };
 
     let x = t.table("tmux")?;
-    x.only(&["socket", "push"])?;
+    x.only(&keys::under("tmux"))?;
     let tmux_socket = x.str("socket")?.map(str::to_owned);
     if tmux_socket
         .as_deref()
@@ -202,7 +170,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         let path = key_text(&["hosts", name]);
         check_name(name, &path)?;
         let h = Table::new(v, &path)?;
-        h.only(&["ssh", "agent", "deliver", "enabled"])?;
+        h.only(&keys::under("hosts.<name>"))?;
         let ssh = h.str("ssh")?.unwrap_or(name);
         // It goes on ssh's command line, where a leading dash would be an option.
         if bad_word(ssh) || ssh.contains(char::is_whitespace) || ssh.contains("@-") {
@@ -267,15 +235,14 @@ fn build(tree: &Value) -> Result<Config, Error> {
 }
 
 fn keys(p: &Table) -> Result<Keymap, Error> {
-    p.only(&["preset", "keys"])?;
+    p.only(&keys::under("panel"))?;
     let preset = p.str("preset")?.unwrap_or("default");
     let mut map = Keymap::preset(preset).ok_or_else(|| {
         let m = format!("must be one of: {}", keymap::PRESETS.join(", "));
         invalid("panel.preset", &m)
     })?;
     let k = p.table("keys")?;
-    let known: Vec<&str> = keymap::names().collect();
-    k.only(&known)?;
+    k.only(&keys::under("panel.keys"))?;
     let mut own: Vec<(String, &str)> = Vec::new();
     for (name, v) in k.entries {
         let path = k.at(name);

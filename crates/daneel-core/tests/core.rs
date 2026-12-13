@@ -185,16 +185,16 @@ fn config_files_that_cannot_be_used_are_errors() {
 fn the_defaults_are_these() {
     let base = cfg(r#"{"hosts":{"host-a":{}}}"#).expect("valid");
     let mut n = 0;
-    for (key, default) in daneel_core::config::KEYS {
-        let Some(d) = default.filter(|d| !d.contains(' ') && *d != "found") else {
+    for k in daneel_core::config::keys::ALL {
+        // As written in a file; a key without one has no value that changes nothing.
+        let Some(value) = k.default else {
             continue;
         };
-        let value = daneel_toml::parse_value(d).map_or_else(|_| format!("{d:?}"), |_| d.to_owned());
-        let key = key.replace("<name>", "host-a");
+        let key = k.name.replace("<name>", "host-a");
         let text = daneel_toml::set(
             "[hosts.host-a]\n",
             &key.split('.').collect::<Vec<_>>(),
-            &daneel_toml::parse_value(&value).expect("a value"),
+            &daneel_toml::parse_value(value).expect("a value"),
         )
         .expect("set");
         let d = Dir::new(&format!("default-{n}"));

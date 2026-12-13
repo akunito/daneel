@@ -42,6 +42,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   init --detect           propose a configuration
   config validate [FILE]  check the configuration
   config explain [KEY]    say what is configured, and where
+  config get KEY          one key: its value, default, file, scope and what applies it
+  config list             every key: --section S, --changed (what a file sets), --all
   config set KEY VALUE    set a key in local.toml
   config unset KEY        take a key out of local.toml
   actions                 list the actions
@@ -82,6 +84,12 @@ struct Args {
     detect: bool,
     /// `panel --host NAME`.
     host: Option<String>,
+    /// `config list --section S`.
+    section: Option<String>,
+    /// `config list --changed`: only what a file sets.
+    changed: bool,
+    /// `config list --all`: also the keys with neither a value nor a default.
+    all: bool,
     words: Vec<String>,
 }
 
@@ -139,6 +147,9 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         dry_run: false,
         detect: false,
         host: None,
+        section: None,
+        changed: false,
+        all: false,
         words: Vec::new(),
     };
     let mut it = raw.into_iter();
@@ -180,6 +191,15 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             if a.out.replace(f).is_some() {
                 return Err(usage("--out is given twice"));
             }
+        } else if arg == "--section" {
+            let f = it.next().ok_or_else(|| usage("--section needs a name"))?;
+            if a.section.replace(word(f)?).is_some() {
+                return Err(usage("--section is given twice"));
+            }
+        } else if arg == "--changed" {
+            a.changed = true;
+        } else if arg == "--all" {
+            a.all = true;
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -255,6 +275,8 @@ fn run(a: &Args) -> Result<Output, Error> {
             }
             Ok(valid(&config::load_file(file.as_ref())?))
         }
+        ["config", "get", key] => get(a, key),
+        ["config", "list"] => config_list(a),
         ["config", "explain"] => explain(a, None),
         ["config", "explain", key] => explain(a, Some(key)),
         ["config", "set", key, value] => {
@@ -593,6 +615,173 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
                 ("value", e.value.unwrap_or(Value::Null)),
                 ("default", e.default.map_or(Value::Null, Value::from)),
                 ("from", Value::Array(from)),
+            ])
+        })
+        .collect();
+    Ok(Output::ok(text, Value::Array(json)))
+}
+
+/// The registry's row of a key as `explain` names it (a host's name in place of `<name>`).
+fn meta(key: &str) -> Option<&'static config::keys::Key> {
+    config::keys::find(key)
+}
+
+/// `path:line` of explain as board 41 shows it: the file, relative to the configuration directory.
+fn file_of(from: &str) -> String {
+    let path = from
+        .rsplit_once(':')
+        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
+        .map_or(from, |(f, _)| f);
+    let base = dir().ok();
+    let rel = base
+        .as_deref()
+        .and_then(|d| Path::new(path).strip_prefix(d).ok());
+    rel.map_or_else(|| path.to_owned(), |r| r.display().to_string())
+}
+
+/// A file somebody else writes: as for `config set`, any link is one; Home Manager's point into the store.
+fn managed(from: &str) -> Option<&'static str> {
+    let path = from
+        .rsplit_once(':')
+        .filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit()))
+        .map_or(from, |(f, _)| f);
+    let to = std::fs::read_link(path).ok()?;
+    Some(if to.starts_with("/nix/store") {
+        "nix"
+    } else {
+        "link"
+    })
+}
+
+/// A value as a person reads it: a word without quotes.
+fn shown(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), str::to_owned)
+}
+
+/// Where a key is in the registry: list keeps its order (board 41), not the alphabet.
+fn rank(key: &str) -> usize {
+    config::keys::ALL
+        .iter()
+        .position(|k| config::keys::same(k.name, key))
+        .unwrap_or(usize::MAX)
+}
+
+/// `config get KEY`: its value, its default, which files set it, its scope and what applies it (board 41).
+fn get(a: &Args, key: &str) -> Result<Output, Error> {
+    let all = layers(a)?.explain(Some(key))?;
+    let (e, k) = match all.as_slice() {
+        [e] => match meta(&e.key) {
+            Some(k) => (e, k),
+            None => {
+                return Err(usage(format!(
+                    "{key} is a table; get takes one key (config list --section {key})"
+                )));
+            }
+        },
+        _ => {
+            return Err(usage(format!(
+                "{key} is a table; get takes one key (config list --section {key})"
+            )));
+        }
+    };
+    let files: Vec<String> = e.from.iter().map(|f| file_of(f)).collect();
+    let default = k.default.map_or(Value::Null, |d| {
+        daneel_json::parse(d).unwrap_or(Value::Null)
+    });
+    let mut text = format!("{} = ", e.key);
+    match (&e.value, files.first()) {
+        (Some(v), Some(f)) => {
+            text.push_str(&format!("{}  {f}", shown(v)));
+            if let Some(d) = config::keys::default_text(k).filter(|_| k.default.is_some()) {
+                text.push_str(&format!(" (not default {d})"));
+            }
+        }
+        _ => text.push_str(&format!(
+            "{}  default",
+            config::keys::default_text(k).unwrap_or("nothing")
+        )),
+    }
+    text.push_str(&format!(
+        "\n  {} · scope {} · apply {}\n",
+        k.doc,
+        k.scope.name(),
+        k.apply.name()
+    ));
+    let json = Value::object([
+        ("key", Value::from(e.key.as_str())),
+        ("value", e.value.clone().unwrap_or_else(|| default.clone())),
+        ("default", default),
+        (
+            "from",
+            Value::Array(files.iter().map(|f| Value::from(f.as_str())).collect()),
+        ),
+        ("scope", Value::from(k.scope.name())),
+        ("apply", Value::from(k.apply.name())),
+        (
+            "managed",
+            Value::from(e.from.first().is_some_and(|f| managed(f).is_some())),
+        ),
+    ]);
+    Ok(Output::ok(text, json))
+}
+
+/// `config list [--section S] [--changed] [--all]`: each key with its value or default, where it comes from, its scope and what applies it, in
+/// the registry's order. Keys with neither a value nor a default only with `--all` ("every key there is, set or not").
+fn config_list(a: &Args) -> Result<Output, Error> {
+    let mut all = layers(a)?.explain(a.section.as_deref())?;
+    all.sort_by_key(|e| rank(&e.key));
+    let mut rows = Vec::new();
+    for e in &all {
+        let Some(k) = meta(&e.key) else { continue };
+        if (a.changed && e.value.is_none()) || (!a.all && e.value.is_none() && k.default.is_none())
+        {
+            continue;
+        }
+        let value = e.value.as_ref().map_or_else(
+            || config::keys::default_text(k).unwrap_or("-").to_owned(),
+            shown,
+        );
+        let from = match e.from.first() {
+            Some(f) => match managed(f) {
+                Some(m) => format!("{} ({m})", file_of(f)),
+                None => file_of(f),
+            },
+            None => "default".to_owned(),
+        };
+        rows.push((e, k, value, from));
+    }
+    let (mut wk, mut wv, mut wf) = (3, 5, 4);
+    for (e, _, value, from) in &rows {
+        wk = wk.max(e.key.chars().count());
+        wv = wv.max(value.chars().count());
+        wf = wf.max(from.chars().count());
+    }
+    let mut text = format!(
+        "{:wk$}  {:wv$}  {:wf$}  {:7}  apply\n",
+        "key", "value", "from", "scope"
+    );
+    for (e, k, value, from) in &rows {
+        text.push_str(&format!(
+            "{:wk$}  {value:wv$}  {from:wf$}  {:7}  {}\n",
+            e.key,
+            k.scope.name(),
+            k.apply.name()
+        ));
+    }
+    let json = rows
+        .iter()
+        .map(|(e, k, _, _)| {
+            Value::object([
+                ("key", Value::from(e.key.as_str())),
+                ("value", e.value.clone().unwrap_or(Value::Null)),
+                (
+                    "from",
+                    e.from
+                        .first()
+                        .map_or(Value::Null, |f| Value::from(file_of(f))),
+                ),
+                ("scope", Value::from(k.scope.name())),
+                ("apply", Value::from(k.apply.name())),
             ])
         })
         .collect();

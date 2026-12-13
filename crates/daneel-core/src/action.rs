@@ -62,6 +62,20 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "config.get",
+        args: &["key"],
+        risk: Risk::None,
+        summary: "one key: its value, default, file, scope and what applies it",
+        panel: false,
+    },
+    Action {
+        id: "config.list",
+        args: &[],
+        risk: Risk::None,
+        summary: "every key with its value and where it comes from",
+        panel: false,
+    },
+    Action {
         id: "config.set",
         args: &["key", "value"],
         risk: Risk::Confirm,
