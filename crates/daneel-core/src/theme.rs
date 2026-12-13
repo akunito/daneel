@@ -36,6 +36,11 @@ pub const LINE: u32 = 0x2f3644;
 pub const BLEND_MOST: u32 = 0xb49fff;
 pub const BLEND_HALF: u32 = 0xa3a3ff;
 pub const BLEND_LEAST: u32 = 0x93a6ff;
+/// Board 24: a pill whose state just became done, asks or error is tinted with its state's colour at about 25 % over PILL (the board's values;
+/// not an exact mix). A host chip that is back is tinted DONE's for 300 ms.
+pub const TINT_DONE: u32 = 0x2a4a31;
+pub const TINT_ASKS: u32 = 0x4d3421;
+pub const TINT_ERROR: u32 = 0x3d2328;
 
 #[cfg(test)]
 mod tests {
@@ -73,6 +78,18 @@ mod tests {
             [BLEND_MOST, BLEND_HALF, BLEND_LEAST],
             [mix(0.75), mix(0.5), mix(0.25)]
         );
+    }
+
+    /// A tinted pill or chip keeps its name readable (WCAG AA, 4.5).
+    #[test]
+    fn text_can_be_read_on_a_tint() {
+        for tint in [TINT_DONE, TINT_ASKS, TINT_ERROR] {
+            assert!(
+                contrast(TEXT, tint) >= 4.5,
+                "{tint:06x}: {}",
+                contrast(TEXT, tint)
+            );
+        }
     }
 
     #[test]

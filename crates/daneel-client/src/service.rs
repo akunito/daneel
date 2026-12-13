@@ -21,7 +21,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What `ls` and `status` ask. It names the configuration: the service may have been started with another one, or before the last change of this one. And
 /// the tmux server, which depends on the environment too.
@@ -54,6 +54,10 @@ impl Toasting {
 
 /// For a local peer, so that one that stops half way does not hold up the rest.
 const PEER_TIMEOUT: Duration = Duration::from_millis(500);
+/// Board 24: a host that is back has its chip tinted green this long (ui.motion full).
+const BACK_TINT: Duration = Duration::from_millis(300);
+/// Board 24's `◐ m:ss` ticks at 1 Hz; with the frame cost (≈ 6–7 ms a redraw at 30 tabs) the coordinator's fallback (c): every 5 s.
+const DOWN_TICK_S: i64 = 5;
 
 /// How long to wait before asking again a host that fails: 0.5 s, doubling up to two minutes. It starts over once the host has answered for a minute, so
 /// that one which keeps coming and going is not hammered.
@@ -106,6 +110,8 @@ struct State {
     down: Option<i64>,
     /// "lost · retrying" was said: "back online" is said only after it (not after a ⚠ a person fixed).
     lost: bool,
+    /// When it came back after that: board 24's green chip for BACK_TINT.
+    back: Option<Instant>,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -345,6 +351,25 @@ fn keep_bar(
                 wait = wait.min(u.saturating_duration_since(Instant::now()));
             }
         }
+        // the chip of a host that is down ticks (`◐ m:ss`), and the green of one that is back ends: wake for each, and at no other time
+        if config.bar.motion != daneel_core::config::Motion::Off {
+            let unix_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as i64);
+            for s in states {
+                let s = lock(s);
+                if let (Some(d), true) = (s.down, s.misses >= 2) {
+                    let step = DOWN_TICK_S * 1000;
+                    let next = d * 1000 + ((unix_ms - d * 1000).max(0) / step + 1) * step;
+                    wait = wait.min(Duration::from_millis((next - unix_ms).max(1) as u64));
+                }
+                if let Some(b) = s.back
+                    && b.elapsed() < BACK_TINT
+                {
+                    wait = wait.min(BACK_TINT.saturating_sub(b.elapsed()));
+                }
+            }
+        }
         if shown.is_some() {
             changed.wait(wait);
         } else {
@@ -405,7 +430,14 @@ fn watch(
                 backoff.good(now);
                 let mut held = lock(state);
                 // board 23: a host that was down (◐ shown) is back; every client hears it
-                if std::mem::take(&mut held.lost) {
+                let came_back = std::mem::take(&mut held.lost);
+                // kept through the polls after it: one may come within the 300 ms
+                let back = if came_back {
+                    Some(Instant::now())
+                } else {
+                    held.back
+                };
+                if came_back {
                     host_toast(
                         toasting,
                         '●',
@@ -422,6 +454,7 @@ fn watch(
                     misses: 0,
                     down: None,
                     lost: false,
+                    back,
                 };
                 drop(held);
                 interval.saturating_sub(now - start)
@@ -526,6 +559,9 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 stale: crate::Stale::of(config),
                 down: s.down,
                 utc,
+                tick: (config.bar.motion != daneel_core::config::Motion::Off).then(unix_now),
+                back: config.bar.motion == daneel_core::config::Motion::Full
+                    && s.back.is_some_and(|b| b.elapsed() < BACK_TINT),
             }
         })
         .collect();
@@ -1087,10 +1123,16 @@ mod tests {
     /// Board 24: one missed poll shows nothing on the bar; from the second, ◐ since when; what a person must fix, at once.
     #[test]
     fn a_host_is_down_from_its_second_missed_poll() {
-        let config = daneel_core::config::from_value(
-            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
-        )
-        .expect("config");
+        let with = |motion: &str| {
+            daneel_core::config::from_value(
+                daneel_json::parse(&format!(
+                    r#"{{"hosts":{{"host-a":{{}}}},"ui":{{"motion":"{motion}"}}}}"#
+                ))
+                .expect("JSON"),
+            )
+            .expect("config")
+        };
+        let (config, off) = (with("full"), with("off"));
         let host = Host {
             name: "host-a".into(),
             ssh: "host-a".into(),
@@ -1099,17 +1141,21 @@ mod tests {
             enabled: true,
             local: false,
         };
-        let chip = |misses, down, code| {
+        let chip_of = |config: &Config, misses, down, code, back: Option<Instant>| {
             let states = [Mutex::new(State {
                 last: Some((reply(42, 99, "working"), since_boot())),
                 error: Some((Error::new(code, "x"), since_boot())),
                 misses,
                 down,
+                back,
                 ..State::default()
             })];
             // what tmux draws of it: the styles out
             let mut out = String::new();
-            let hosts = status_now(&config, &[&host], &states).1.hosts;
+            let hosts = status_now(config, &[&host], &states).1.hosts;
+            if back.is_some() {
+                return hosts;
+            }
             let mut rest = hosts.as_str();
             while let Some((before, after)) = rest.split_once("#[") {
                 out.push_str(before);
@@ -1117,12 +1163,31 @@ mod tests {
             }
             out + rest
         };
+        let chip = |misses, down, code| chip_of(&config, misses, down, code, None);
         let one = chip(1, None, Code::HostTimeout);
         assert!(one.contains("host-a ●") && !one.contains('◐'), "{one}");
-        let two = chip(2, Some(unix_now()), Code::HostTimeout);
-        assert!(two.contains("host-a ◐ since "), "{two}");
+        // board 24: how long, m:ss, in steps of 5 s (full and reduced); off: since when
+        let two = chip(2, Some(unix_now() - 67), Code::HostTimeout);
+        assert!(two.contains("host-a ◐ 1:05"), "{two}");
+        let still = chip_of(&off, 2, Some(unix_now() - 67), Code::HostTimeout, None);
+        assert!(still.contains("host-a ◐ since "), "{still}");
         let auth = chip(1, None, Code::HostAuth);
         assert!(auth.contains("host-a ⚠ auth"), "{auth}");
+        // back within 300 ms: its chip on the green tint, in full only; then as before
+        let green = format!("{:06x}", daneel_core::theme::TINT_DONE);
+        let fresh = chip_of(&config, 0, None, Code::HostTimeout, Some(Instant::now()));
+        let old = chip_of(
+            &config,
+            0,
+            None,
+            Code::HostTimeout,
+            Some(Instant::now() - Duration::from_millis(400)),
+        );
+        let calm = chip_of(&off, 0, None, Code::HostTimeout, Some(Instant::now()));
+        assert!(
+            fresh.contains(&green) && !old.contains(&green) && !calm.contains(&green),
+            "{fresh}\n{old}\n{calm}"
+        );
     }
 
     /// What the socket takes for a snooze, and what it refuses.

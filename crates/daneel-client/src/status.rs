@@ -25,6 +25,11 @@ pub(crate) struct HostStatus<'a> {
     pub down: Option<i64>,
     /// Seconds east of UTC, for `since HH:MM`.
     pub utc: i64,
+    /// ui.motion full and reduced: the unix time, for board 24's `◐ m:ss` (in steps of 5 s: the 1 Hz tick fell back to 0.2 Hz with the
+    /// frame cost, coordinator (c)); off: `None`, `◐ since HH:MM`.
+    pub tick: Option<i64>,
+    /// Back from being down within the last 300 ms, in ui.motion full: the chip tinted green (board 24).
+    pub back: bool,
 }
 
 /// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
@@ -257,7 +262,11 @@ pub(crate) fn human_word(code: Code) -> &'static str {
 }
 
 fn chip(out: &mut String, h: &HostStatus, own: bool) {
-    let paper = theme::HOST_CHIP;
+    let paper = if h.back {
+        theme::TINT_DONE
+    } else {
+        theme::HOST_CHIP
+    };
     let of = |color| ink(color, paper);
     let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.host);
     match (h.error, h.counts) {
@@ -276,9 +285,21 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             let _ = match (off, &since) {
                 (true, Some(t)) => write!(out, "{}· off since {t} ", of(theme::DIM)),
                 (true, None) => write!(out, "{}· off ", of(theme::DIM)),
-                (false, Some(t)) => {
-                    write!(out, "{}◐ {}since {t}", of(theme::WORKING), of(theme::DIM))
-                }
+                (false, Some(t)) => match (h.tick, h.down) {
+                    // how long it has been down, m:ss, in steps of 5 s
+                    (Some(now), Some(d)) => {
+                        let e = (now - d).max(0) / 5 * 5;
+                        write!(
+                            out,
+                            "{}◐ {}{}:{:02}",
+                            of(theme::WORKING),
+                            of(theme::DIM),
+                            e / 60,
+                            e % 60
+                        )
+                    }
+                    _ => write!(out, "{}◐ {}since {t}", of(theme::WORKING), of(theme::DIM)),
+                },
                 (false, None) => write!(out, "{}◐", of(theme::WORKING)),
             };
             if off {
@@ -333,6 +354,8 @@ mod tests {
             stale,
             down: None,
             utc: 0,
+            tick: None,
+            back: false,
         };
         let soon = Stale {
             after: Duration::from_secs(60),
@@ -368,6 +391,8 @@ mod tests {
             stale: Stale::DEFAULT,
             down: None,
             utc: 0,
+            tick: None,
+            back: false,
         };
         let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
         let human = Error::new(Code::HostAuth, "x");
@@ -380,6 +405,8 @@ mod tests {
             stale: Stale::DEFAULT,
             down: None,
             utc: 0,
+            tick: None,
+            back: false,
         };
         for (hosts, want) in [
             (vec![], ""),
@@ -418,6 +445,8 @@ mod tests {
                     stale: Stale::DEFAULT,
                     down: None,
                     utc: 0,
+                    tick: None,
+                    back: false,
                 }],
                 "host-c …",
             ),
@@ -575,6 +604,8 @@ mod tests {
             // 16:52:30 UTC, shown an hour east
             down: error.map(|_| 1_797_180_750),
             utc: 3600,
+            tick: None,
+            back: false,
         };
         let b = bar(
             &[
