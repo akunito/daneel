@@ -438,7 +438,7 @@
               grep -q "^ExecStart=${p.full}/bin/daneel client run$" $unit
               [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
               grep -q 'unknown key' ${bad}/testBuildFailure.log
-              for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "always ${toString good.programs.daneel.bar.countsWidth} columns" ]}; do
+              for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
                 grep -qF -- "$format" ${./docs/configuration.md}
               done
             '';
