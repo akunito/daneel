@@ -1,52 +1,52 @@
- daneel  6 need you · 5 hosts · 3 online                        |
- /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
+ daneel  keys · keys check: 0 conflicts                    esc  |
+ /  find a key or what it does                                  |
 ────────────────────────────────────────────────────────────────|
- Enter            open the pane                                 |
- Down             the next pane                                 |
- Up               the pane before                               |
- PageDown         a page down                                   |
- PageUp           a page up                                     |
- Home             the first pane                                |
- End              the last pane                                 |
- Tab Right        the first pane of the next machine            |
- BackTab Left     the first pane of the machine before          |
- /                only show what contains a text                |
- !                only show what asks, failed, is done or works |
- x                a pane that is done no longer waits           |
- z                an ask off the queue for 15 minutes, or back …|
- ?                show the keys                                 |
- q Esc            close the panel                               |
- .                the menu of the selected pane; on the list to…|
+ every list and menu                                            |
+ ↑↓        move                                                 |
+ Home End  first · last                                         |
+ ←→        other host                                           |
+ ⏎         do it · open here                                    |
+ q esc     close, back · C-c                                    |
+ /         filter                                               |
+ .         menu of this row                                     |
+ :         command palette                                      |
+ 1-9       pick a host, pane, link…                             |
+ ?         this screen                                          |
                                                                 |
-                                                                |
-                                                                |
-                                                                |
- any key goes back                                              |
+ find                                                           |
+ !         asks → errors → done → working → all                 |
+ a         next that needs you (prefix a)                       |
+ b         back where it began (prefix b)                       |
+ N         notifications                                        |
+ mouse click: counts → panel by state · chip → panel by host ·… |
+ legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
+        ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
+ esc back   / find   ↑↓ scroll   one meaning per key on every s…|
 
-abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
-dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-dnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnnnnnnnnnddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnndddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dndddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaa|
+dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffd|
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+diiiiiiiiiiiiiiiiiiidddddddddddddddddddddddddddddddddddddddddddd|
+deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeeeeeeeddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeeeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddd|
+djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fgggggggggggggggggffffffffffffffffffffffffffffffffffffffffffffff|
+diiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjd|
+diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
+ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
+fkkkfggggfffkfggggfffkkfggggggfffggggggggggggggggggggggggggggggg|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -55,10 +55,7 @@ d: fg=#c9d1dc bg=#171b23
 e: fg=#c49bff bg=#171b23 bold
 f: fg=#c9d1dc bg=#1b2029
 g: fg=#949dad bg=#1b2029
-h: fg=#14181f bg=#82aaff bold
-i: fg=#14181f bg=#ff9e64 bold
-j: fg=#f27a80 bg=#171b23
-k: fg=#8fd18b bg=#171b23
-l: fg=#e6c07b bg=#171b23
-m: fg=#2f3644 bg=#171b23
-n: fg=#c9d1dc bg=#171b23 bold
+h: fg=#2f3644 bg=#171b23
+i: fg=#c9d1dc bg=#171b23 bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold
