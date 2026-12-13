@@ -379,6 +379,47 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
 
 /// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
 /// of another machine's, from `@daneel_target`.
+/// The tab menu's "Mark seen": the done mark of that window's pane goes (as a client that shows it would take it), and its name is said back,
+/// for the toast. Ids only come in; the name goes out as text.
+pub fn seen_tab(config: &Config, window: &str) -> Result<String, &'static str> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    if !window.strip_prefix('@').is_some_and(digits) {
+        return Err("WINDOW is @ and its number");
+    }
+    let at = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            window,
+            "#{pane_id}\t#{@claude}\t#{window_name}",
+        ],
+        DEADLINE,
+    )
+    .ok_or("that window is gone")?;
+    let mut f = at.trim_end_matches('\n').splitn(3, '\t');
+    let (pane, state, name) = (
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+        f.next().unwrap_or(""),
+    );
+    // Measured on 3.7b: display-message -t of a window that is gone succeeds, with an empty pane_id.
+    if pane.is_empty() {
+        return Err("that window is gone");
+    }
+    if state != "done" {
+        return Err("that tab has nothing done to mark seen");
+    }
+    local_tmux(
+        config,
+        &["set-option", "-pu", "-t", pane, "@claude"],
+        DEADLINE,
+    )
+    .ok_or("tmux does not answer")?;
+    Ok(name.to_owned())
+}
+
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     if !window.strip_prefix('@').is_some_and(digits) {

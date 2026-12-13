@@ -440,6 +440,28 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["export", name, server, pane] => export(a, name, server, pane),
         #[cfg(feature = "client")]
+        // The tab menu's "Mark seen": said as a toast to the client that chose it (board 23), or tmux's message.
+        #[cfg(feature = "client")]
+        ["seen", window] => {
+            let c = load(a)?;
+            let done = daneel_client::own::seen_tab(&c, window);
+            if let Some(client) = daneel_client::own::whose(&c) {
+                use daneel_client::toast::Kind;
+                match &done {
+                    Ok(name) => daneel_client::own::tell(
+                        &c,
+                        &client,
+                        Kind::Result,
+                        "seen",
+                        &format!("{name} · seen"),
+                    ),
+                    Err(why) => daneel_client::own::tell(&c, &client, Kind::Failure, "seen", why),
+                }
+            }
+            done.map_err(usage)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
         [verb @ ("snooze" | "unsnooze"), window] => {
             let c = load(a)?;
             let (name, server, pane) = daneel_client::own::tab_pane(&c, window).map_err(usage)?;
@@ -508,7 +530,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette" | "export" | "snooze" | "unsnooze",
+            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

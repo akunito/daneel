@@ -634,6 +634,38 @@ fn prefix_a_skips_a_snoozed_ask() {
     assert!(e.contains("that window is gone"), "{e}");
 }
 
+/// The tab menu's "Mark seen" (`daneel seen WINDOW`): the done mark goes and the client that chose it is told the tab's name; a tab with
+/// nothing done says so and keeps what it has. With no service that pushes, by tmux's own message (board 23's toast otherwise).
+#[test]
+fn mark_seen_from_a_tab() {
+    let Some(d) = Desk::new("opseen") else {
+        return;
+    };
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    d.here(&["new-window", "-d", "-n", "web #x"]);
+    let w = d
+        .here(&["display-message", "-p", "-t", ":web #x", "#{window_id}"])
+        .trim()
+        .to_owned();
+    d.here(&["set-option", "-p", "-t", &w, "@claude", "done"]);
+    let cmd = format!("DANEEL_CLIENT='#{{client_name}}' {bin} seen {w}");
+    d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
+    d.press(0, &["C-b", "Y"]);
+    d.said("web #x · seen");
+    d.wait(&["display-message", "-p", "-t", &w, "[#{@claude}]"], |v| {
+        v.trim() == "[]"
+    });
+    // busy: nothing to mark, and it stays busy
+    d.here(&["set-option", "-p", "-t", &w, "@claude", "busy"]);
+    d.press(0, &["C-b", "Y"]);
+    d.said("that tab has nothing done to mark seen");
+    assert_eq!(
+        d.here(&["display-message", "-p", "-t", &w, "#{@claude}"])
+            .trim(),
+        "busy"
+    );
+}
+
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.
 #[test]
 fn the_palette_finds_and_goes() {

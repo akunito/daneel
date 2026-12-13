@@ -282,7 +282,7 @@ let
     ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},,#{?#{DANEEL_SELF},#{DANEEL_SELF} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
     ''"Open here" "" { select-window } ""''
     ''"Rename…" r { ${rename "#{window_id}" "#{window_index}" ''-I "##{W:##{?##{==:##{window_id},#{window_id}},##{window_name},}}"''} }''
-    ''"#{?${is "done"},,-}Mark seen" x { if -F "#{==:#{@claude},done}" { set -pu @claude ; display-message -d 1500 -t "#{window_id}" "##{q/h:window_name} · seen" } }''
+    ''"#{?${is "done"},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{window_id}" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" } ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
