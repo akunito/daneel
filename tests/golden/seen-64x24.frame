@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
                                                                 |
- only what is done can be marked as seen                        |
+ Mark seen: it is not done                                      |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
@@ -46,7 +46,7 @@ tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
 tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
 tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
 tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-fvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvffffffffffffffffffffffff|
+fvvvvvvvvvvvvvvvvvvvvvvvvvffffffffffffffffffffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
