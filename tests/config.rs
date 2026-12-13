@@ -898,4 +898,13 @@ fn a_change_says_when_it_shows() {
         say(&["set", "poll.interval_ms", "3000"]),
         "local.toml says so already\n"
     );
+    // explain of one key says what it is and may be, its scope and what applies it; of a table, only the keys
+    let one = say(&["explain", "poll.interval_ms"]);
+    assert!(
+        one.ends_with(
+            "\n  how often the hosts are asked · 500 to 3600000 · scope shared · apply reload\n"
+        ),
+        "{one}"
+    );
+    assert!(!say(&["explain", "poll"]).contains("scope"));
 }

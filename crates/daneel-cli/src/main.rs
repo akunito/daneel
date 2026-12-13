@@ -650,6 +650,23 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
             _ => text.push_str(&format!("  not set: {}", e.default.unwrap_or("nothing"))),
         }
         text.push('\n');
+        // One key (board 41): what it is, what it may be, where settings put it and what applies it, and the Nix that sets it.
+        if let (Some(_), [_], Some(k)) = (key, all.as_slice(), meta(&e.key)) {
+            text.push_str(&format!(
+                "  {} · {}scope {} · apply {}\n",
+                k.doc,
+                range(k.kind),
+                k.scope.name(),
+                k.apply.name()
+            ));
+            if let Some(f) = e.from.first().filter(|f| managed(f) == Some("nix")) {
+                text.push_str(&format!(
+                    "  {} is Home Manager's: programs.daneel.settings.{}\n",
+                    file_of(f),
+                    e.key
+                ));
+            }
+        }
     }
     let json = all
         .into_iter()
@@ -669,6 +686,18 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
 /// The registry's row of a key as `explain` names it (a host's name in place of `<name>`).
 fn meta(key: &str) -> Option<&'static config::keys::Key> {
     config::keys::find(key)
+}
+
+/// What a key may be, for explain: `1 to 4 · `; nothing where the doc says it.
+fn range(kind: config::keys::Kind) -> String {
+    use config::keys::Kind;
+    match kind {
+        Kind::Int(lo, hi) => format!("{lo} to {hi} · "),
+        Kind::Milli(lo, hi) => format!("{} to {} · ", lo as f64 / 1000.0, hi as f64 / 1000.0),
+        Kind::Enum(words) => format!("{} · ", words.join(", ")),
+        Kind::Bool => "true or false · ".to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// `path:line` of explain as board 41 shows it: the file, relative to the configuration directory.
