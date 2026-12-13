@@ -2260,4 +2260,44 @@ mod tests {
             );
         }
     }
+
+    /// What the night mutation run (scripts/check-mutants) found untested in the closing-audit fix: a gutter-only line continues a block with a
+    /// frame of any width after a line number (¦ is 2 bytes, │ 3, 🭰 4), not a lone frame without one; a grep prefix of letters matches line by
+    /// line, and `-` stands for `:` only where the prefix has a `:`.
+    #[test]
+    fn gutters_and_prefixes_line_by_line() {
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        // A body that no other rule would take for a secret: only the block can hide it.
+        let body = "abcdefghijklmnop";
+        // After a cut there is no BEGIN line, so its prefix cannot match: the gutter alone says it is a key's blank line.
+        for frame in ["¦", "│", "🭰"] {
+            let t = format!("  2 {frame} \n  3 {frame} {body}\n  4 {frame} {END}\nafter\n");
+            let (got, _) = after_a_cut(&t);
+            assert!(
+                !got.contains(body) && !got.contains("-----END") && got.ends_with("after\n"),
+                "{frame}:\n{got}"
+            );
+        }
+        // a frame alone, no number: not a gutter (a prompt, a bullet); the block ends there and the line is shown
+        let (got, _) = after_a_cut(&format!("{body}\n│\nnext line here\n"));
+        assert!(got.contains("│\nnext line here"), "{got}");
+        // grep over a directory: every line has the file name; letters must match exactly
+        let got = text(&format!(
+            "a.pem:{begin}\na.pem:{body}\na.pem:{END}\nafter\n"
+        ));
+        assert!(
+            !got.contains(body) && !got.contains("-----END") && got.ends_with("after\n"),
+            "{got}"
+        );
+        let got = text(&format!("ab:{begin}\nab:{body}\n-b:word\nafter\n"));
+        assert!(got.contains("-b:word"), "{got}");
+        // a label, then numbers aligned to the right whose width changes (9, 10): the blanks are part of the number
+        let got = text(&format!(
+            "x.pem:  9:{begin}\nx.pem: 10:{body}\nx.pem: 11:{END}\nafter\n"
+        ));
+        assert!(
+            !got.contains(body) && !got.contains("-----END") && got.ends_with("after\n"),
+            "{got}"
+        );
+    }
 }
