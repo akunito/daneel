@@ -257,7 +257,7 @@ in
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options)
-    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF") ++ [ "set-environment -gu DANEEL_RENAMING" ];
+    ++ map (v: "set-environment -gu DND_${v}") (lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF") ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

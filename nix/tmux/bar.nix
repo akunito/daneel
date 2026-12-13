@@ -199,7 +199,7 @@ let
   machines = "#{?${drag.on},${drag.line},#[align=left] ${daneel.bar.hosts}}";
   line = n:
     if n == 0 then
-      "#(${rows})#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
+      "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
       + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines
@@ -274,7 +274,7 @@ let
   # colours where that is too narrow for it. display-popup -E holds what comes after it until it closes (measured). Ids only.
   # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
   rename = id: index: old: lib.concatStringsSep " ; " [
-    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} { rename-window -t "${id}" -- "%%" } }''
+    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} { rename-window -t "${id}" -- "%%" } }''
   ];
   says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
   menu = lib.concatStringsSep " " [

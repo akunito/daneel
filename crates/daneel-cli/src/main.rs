@@ -440,8 +440,11 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["export", name, server, pane] => {
             let done = export(a, name, server, pane);
-            // board 23: the client that asked for it (a menu, a key) hears where it went, or why not
-            if let Ok(c) = load(a)
+            // board 23: the client that asked for it (a menu, a key: DANEEL_CLIENT) hears where it went, or why not; not a shell that runs it, and
+            // not with --out -, where the history goes to stdout (audit D3 L4)
+            if std::env::var_os("DANEEL_CLIENT").is_some()
+                && a.out.as_deref() != Some("-")
+                && let Ok(c) = load(a)
                 && let Some(client) = daneel_client::own::whose(&c)
             {
                 use daneel_client::toast::Kind;

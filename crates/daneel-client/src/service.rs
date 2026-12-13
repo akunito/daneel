@@ -104,6 +104,8 @@ struct State {
     /// kept through every failure after it, so `since HH:MM` does not move.
     misses: u32,
     down: Option<i64>,
+    /// "lost · retrying" was said: "back online" is said only after it (not after a ⚠ a person fixed).
+    lost: bool,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -257,11 +259,15 @@ fn keep_bar(
         let ms = toasting.ms();
         let (toasts, recheck) = {
             let mut q = lock(&toasting.queue);
-            let clients: Vec<(u32, bool)> = q.1.iter().map(|c| (c.pid, c.held)).collect();
+            let clients: Vec<(u32, bool)> =
+                q.1.iter()
+                    .filter(|c| c.shows)
+                    .map(|c| (c.pid, c.held))
+                    .collect();
             q.0.tick(ms, &clients);
             (
                 q.0.render(ms, reveal),
-                q.0.pending() && q.1.iter().any(|c| c.held),
+                q.0.pending() && q.1.iter().any(|c| c.held && c.shows),
             )
         };
         let now = status_now(config, hosts, states);
@@ -284,12 +290,17 @@ fn keep_bar(
                 lock(log).event(level, ev, &[]);
             }
         }
-        if shown.is_some()
-            && (toasts != toasted || recheck)
-            && let Some(c) = bar::toast(config, &toasts)
+        if shown.is_some() && toasts != toasted {
+            if let Some(c) = bar::toast(config, &toasts) {
+                lock(&toasting.queue).1 = c;
+                toasted = toasts;
+            }
+        } else if shown.is_some()
+            && recheck
+            && let Some(c) = bar::clients(config)
         {
+            // a held slot: only whether it opened, nothing drawn (audit D3 M3)
             lock(&toasting.queue).1 = c;
-            toasted = toasts;
         }
         let mut wait = bar::RENEW.saturating_sub(renewed.elapsed());
         let ms = toasting.ms();
@@ -359,7 +370,7 @@ fn watch(
                 backoff.good(now);
                 let mut held = lock(state);
                 // board 23: a host that was down (◐ shown) is back; every client hears it
-                if held.down.is_some() {
+                if std::mem::take(&mut held.lost) {
                     host_toast(
                         toasting,
                         '●',
@@ -375,6 +386,7 @@ fn watch(
                     snoozed,
                     misses: 0,
                     down: None,
+                    lost: false,
                 };
                 drop(held);
                 interval.saturating_sub(now - start)
@@ -399,6 +411,7 @@ fn watch(
                 if held.misses == 2 {
                     held.down = Some(unix_now());
                     if !human {
+                        held.lost = true;
                         host_toast(
                             toasting,
                             '◐',
@@ -652,12 +665,34 @@ fn toast_in(toasting: &Toasting, args: &str) -> &'static str {
         None
     } else {
         match q.1.iter().find(|c| c.name == client) {
-            Some(c) => Some(c.pid),
+            Some(c) if c.shows => Some(c.pid),
+            // no hosts line on that client: the caller says it with tmux's message
+            Some(_) => return "ERR no_slot\n",
             None => return "ERR no_client\n",
         }
     };
     q.0.push(ms, to, &toast);
     "ok\n"
+}
+
+/// A toast's subject or text as the socket takes it: no control character or ␟, at most `most` bytes, cut with `…` (audit D3 L6: cut, not
+/// refused; the bar shows 48 cells of it anyway).
+fn toast_field(s: &str, most: usize) -> String {
+    let mut out = String::new();
+    for c in s.chars().filter(|c| !c.is_control() && *c != '␟') {
+        if out.len() + c.len_utf8() > most {
+            // String::truncate panics off a char boundary: find one first
+            let mut n = most.saturating_sub('…'.len_utf8()).min(out.len());
+            while !out.is_char_boundary(n) {
+                n -= 1;
+            }
+            out.truncate(n);
+            out.push('…');
+            break;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A toast through the service (board 23), for one client or every one; `Err` when there is none, or an older one that does not know toasts:
@@ -668,11 +703,8 @@ pub fn toast(
     client: Option<&str>,
     t: &crate::toast::Toast,
 ) -> Result<(), Error> {
-    let clean = |s: &str| {
-        s.chars()
-            .filter(|c| !c.is_control() && *c != '␟')
-            .collect::<String>()
-    };
+    let subject = toast_field(&t.subject, 64);
+    let text = toast_field(&t.text, TOAST_BYTES - subject.len() - '␟'.len_utf8());
     let line = format!(
         "{} {} {} {} {}␟{}\n",
         request("toast", config).trim_end(),
@@ -684,8 +716,8 @@ pub fn toast(
             crate::toast::Kind::Hint => "hint",
         },
         t.glyph,
-        clean(&t.subject),
-        clean(&t.text),
+        subject,
+        text,
     );
     let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
         .map_err(|e| Error::new(Code::NoService, format!("no toast: {e}")))?;
@@ -935,6 +967,18 @@ mod tests {
 
     /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the
     /// counts leave its pane out once, also when a session group lists it twice.
+    /// Audit D3 L6: a long text is cut to what the socket takes, on a char boundary, never refused.
+    #[test]
+    fn a_long_toast_is_cut_not_refused() {
+        let long = "é".repeat(400);
+        let cut = super::toast_field(&long, 384);
+        assert!(cut.len() <= 384 && cut.ends_with('…'), "{}", cut.len());
+        assert_eq!(super::toast_field("a\u{7}b␟c", 384), "abc");
+        for most in 0..12 {
+            assert!(super::toast_field("ééééé€€", most).len() <= most.max(3));
+        }
+    }
+
     #[test]
     fn a_snooze_holds_only_for_its_question() {
         let z = Snooze {

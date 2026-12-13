@@ -482,7 +482,12 @@
               # what the tmux configuration of a user reads (it was written for one in another repository)
               read = [ "awayLines" "back" "bind" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
-              on = pkgs.writeText "on.conf" (lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines));
+              onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines);
+              on = pkgs.writeText "on.conf" onText;
+              # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
+              dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
+              notUndone = text: lib.subtractLists (dnd (lib.concatLines bar.undrag)) (dnd text);
+              used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
@@ -490,6 +495,8 @@
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
+            assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
+            assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''

@@ -65,6 +65,8 @@ const OLD_MS: u64 = 5000;
 const AFTER_HOLD_MS: u64 = 300;
 /// Waiting, at most; a failure or a host toast waits beyond it.
 const QUEUE: usize = 4;
+/// Waiting, of any kind, at most: failures and hosts are merged by subject, so only a peer of the socket that makes up subjects gets here.
+const MOST: usize = 16;
 /// Of the hosts line, at most.
 const CELLS: usize = 48;
 /// Board 22 "Toast in": a reveal in three frames this far apart (ui.motion full).
@@ -97,6 +99,9 @@ struct Slot {
 #[derive(Debug, Default)]
 pub struct Toasts {
     slots: Vec<Slot>,
+    /// Toasts for every client of the last `OLD_MS`, for a client that comes after them: the service learns its clients after the hosts
+    /// have said something (a ⚠ at its start), and a client may attach just after.
+    recent: VecDeque<(u64, Toast)>,
 }
 
 impl Toasts {
@@ -114,6 +119,16 @@ impl Toasts {
         {
             s.push(now, toast.clone());
         }
+        if to.is_none() {
+            self.recent.retain(|(t, r)| {
+                now.saturating_sub(*t) < OLD_MS
+                    && !(r.kind == toast.kind && r.subject == toast.subject)
+            });
+            if self.recent.len() >= QUEUE {
+                self.recent.pop_front();
+            }
+            self.recent.push_back((now, toast.clone()));
+        }
     }
 
     /// The clients there are, each with whether its slot is held (a drag, a rename, the away line); what has run out goes, what waits
@@ -122,10 +137,18 @@ impl Toasts {
         let before = self.render(now, false);
         self.slots
             .retain(|s| clients.iter().any(|(p, _)| *p == s.pid));
+        self.recent.retain(|(t, _)| now.saturating_sub(*t) < OLD_MS);
         for &(pid, held) in clients {
             match self.slots.iter_mut().find(|s| s.pid == pid) {
                 Some(s) => s.tick(now, held),
-                None => self.slots.push(Slot::new(pid)),
+                None => {
+                    let mut s = Slot::new(pid);
+                    for (t, r) in &self.recent {
+                        s.push(*t, r.clone());
+                    }
+                    s.tick(now, held);
+                    self.slots.push(s);
+                }
             }
         }
         self.render(now, false) != before
@@ -159,8 +182,8 @@ impl Toasts {
                     at(sh.since + now.saturating_sub(sh.since) / FRAME_MS * FRAME_MS + FRAME_MS);
                 }
                 if let Some(w) = s.queue.front()
-                    && sh.toast.kind != Kind::Failure
                     && w.toast.kind <= Kind::Host
+                    && sh.toast.kind > w.toast.kind
                 {
                     at(sh.since + LEAST_MS);
                 }
@@ -248,6 +271,8 @@ impl Slot {
                 None => break,
             }
         }
+        // by priority: the lowest go
+        self.queue.truncate(MOST);
     }
 
     fn tick(&mut self, now: u64, held: bool) {
@@ -275,7 +300,8 @@ impl Slot {
         if let (Some(sh), Some(w)) = (&self.shown, self.queue.front()) {
             let takes = match w.toast.kind {
                 Kind::Failure => sh.toast.kind != Kind::Failure,
-                Kind::Host => sh.toast.kind != Kind::Failure && now >= sh.since + LEAST_MS,
+                // board 23: higher first, oldest first within one; a host never takes the slot from another host
+                Kind::Host => sh.toast.kind > Kind::Host && now >= sh.since + LEAST_MS,
                 Kind::Result | Kind::Hint => false,
             };
             if takes && let Some(sh) = self.shown.take() {
@@ -508,6 +534,72 @@ mod tests {
         assert_eq!(shown(&t, 2499).len(), 1);
     }
 
+    /// Audit D3 M1: three hosts drop at once; each is shown its whole time, in order, none takes the slot from another.
+    #[test]
+    fn hosts_take_turns_and_never_the_slot_from_each_other() {
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        for h in ["a", "b", "c"] {
+            t.push(0, None, &toast(Kind::Host, h, &format!("{h} lost")));
+        }
+        let mut seen = Vec::new();
+        for now in (0..5000).step_by(50) {
+            t.tick(now, &BOTH);
+            let s = shown(&t, now);
+            if seen.last() != Some(&s) {
+                seen.push(s);
+            }
+        }
+        let a: Vec<String> = seen
+            .iter()
+            .map(|s| s.first().cloned().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            a,
+            ["11:● a lost", "11:● b lost", "11:● c lost", ""],
+            "{seen:?}"
+        );
+    }
+
+    /// Audit D3 L2: what the hosts said before the service knew its clients, or just before a client came, still reaches it.
+    #[test]
+    fn a_client_that_comes_after_hears_the_last_hosts() {
+        let mut t = Toasts::default();
+        t.push(0, None, &toast(Kind::Failure, "host-b", "host-b · auth"));
+        t.push(10, None, &toast(Kind::Host, "host-c", "host-c lost"));
+        t.push(20, None, &toast(Kind::Host, "host-c", "host-c back"));
+        t.tick(100, &BOTH);
+        assert_eq!(shown(&t, 100), ["11:✗ host-b · auth", "22:✗ host-b · auth"]);
+        t.tick(4100, &BOTH);
+        assert_eq!(
+            shown(&t, 4100),
+            ["11:● host-c back", "22:● host-c back"],
+            "merged: the newer only"
+        );
+        // after 5 s a new client hears nothing old
+        t.tick(6000, &[(A, false), (B, false), (33, false)]);
+        assert!(!t.render(6000, false).contains("33␟"));
+    }
+
+    /// One shown while its slot becomes held goes back to the head with what is left, and comes again 300 ms after the hold.
+    #[test]
+    fn a_hold_gives_the_shown_one_back() {
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(0, Some(A), &toast(Kind::Result, "seen", "seen"));
+        t.tick(0, &BOTH);
+        t.tick(200, &[(A, true), (B, false)]);
+        assert!(shown(&t, 200).is_empty());
+        t.tick(400, &BOTH);
+        assert!(shown(&t, 400).is_empty(), "the slot opens 300 ms after");
+        t.tick(700, &BOTH);
+        assert_eq!(shown(&t, 700), ["11:◆ seen"]);
+        t.tick(1999, &BOTH);
+        assert_eq!(shown(&t, 1999), ["11:◆ seen"], "1300 ms left of it");
+        t.tick(2000, &BOTH);
+        assert!(shown(&t, 2000).is_empty());
+    }
+
     #[test]
     fn four_wait_at_most_and_old_news_goes() {
         let mut t = Toasts::default();
@@ -524,16 +616,27 @@ mod tests {
             .collect();
         assert_eq!(waiting, ["r2", "r3", "r4", "r5"], "the oldest result went");
         // failures and hosts wait beyond four
-        for s in ["h1", "h2", "h3", "h4"] {
+        for s in ["h1", "h2", "h3", "h4", "h5", "h6"] {
             t.push(10, Some(A), &toast(Kind::Host, s, s));
         }
-        assert!(
+        assert_eq!(
             t.slots[0]
                 .queue
                 .iter()
                 .filter(|w| w.toast.kind == Kind::Host)
-                .count()
-                == 4
+                .count(),
+            6
+        );
+        // but never without end: a peer that makes up subjects
+        for i in 0..40 {
+            t.push(20, Some(A), &toast(Kind::Failure, &format!("x{i}"), "x"));
+        }
+        assert_eq!(t.slots[0].queue.len(), MOST);
+        assert!(
+            t.slots[0]
+                .queue
+                .iter()
+                .all(|w| w.toast.kind == Kind::Failure)
         );
         // results that waited 5 s are dropped; the hosts are not
         t.tick(5004, &BOTH);

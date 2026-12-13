@@ -377,8 +377,6 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
-/// of another machine's, from `@daneel_target`.
 /// The tab menu's "Mark seen": the done mark of that window's pane goes (as a client that shows it would take it), and its name is said back,
 /// for the toast. Ids only come in; the name goes out as text.
 pub fn seen_tab(config: &Config, window: &str) -> Result<String, &'static str> {
@@ -420,6 +418,8 @@ pub fn seen_tab(config: &Config, window: &str) -> Result<String, &'static str> {
     Ok(name.to_owned())
 }
 
+/// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
+/// of another machine's, from `@daneel_target`.
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     if !window.strip_prefix('@').is_some_and(digits) {
@@ -553,10 +553,11 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
     if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
         return;
     }
-    // `-l`: as it is, no format in it.
+    // `-l`: as it is, no format in it; `--` and last_arg: a window's name may begin with `-` or the text end in `;` (audit D3 L5).
+    let what = daneel_transport::last_arg(what);
     let _ = local_tmux(
         config,
-        &["display-message", "-c", client, "-l", what],
+        &["display-message", "-c", client, "-l", "--", &what],
         DEADLINE,
     );
 }

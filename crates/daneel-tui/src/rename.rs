@@ -263,7 +263,13 @@ pub fn rename(config: &Config, window: &str) -> Result<(), Error> {
                     // `--`: a name may begin with a minus. As an argument, never parsed by tmux.
                     let done = local_tmux(
                         config,
-                        &["rename-window", "-t", window, "--", &name],
+                        &[
+                            "rename-window",
+                            "-t",
+                            window,
+                            "--",
+                            &daneel_transport::last_arg(&name),
+                        ],
                         DEADLINE,
                     );
                     return done

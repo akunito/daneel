@@ -66,6 +66,18 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
     }
 }
 
+/// Text as tmux's last argument, after `--`: tmux ends a command at an argument's final `;` and takes a final `\;` for a plain one (measured on
+/// 3.7b and 3.8a: "a;" is "a", "a \;" is "a ;"; the engine's send-keys does the same).
+pub fn last_arg(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.ends_with(';') {
+        let mut t = s.to_owned();
+        t.insert(t.len() - 1, '\\');
+        std::borrow::Cow::Owned(t)
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 /// Runs commands on the local tmux server, never starting one; returns what they print. `None`: no server, or not done in time. A frozen server still
 /// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
 pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {
@@ -112,5 +124,15 @@ pub fn tmux_bytes(
         Err(RunError::Spawn(e) | RunError::Io(e)) => {
             Err(Error::new(Code::Spawn, format!("cannot run tmux: {e}")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_final_semicolon_is_kept() {
+        assert_eq!(super::last_arg("a;"), "a\\;");
+        assert_eq!(super::last_arg("a;b"), "a;b");
+        assert_eq!(super::last_arg("-d x"), "-d x");
     }
 }

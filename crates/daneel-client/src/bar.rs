@@ -36,22 +36,36 @@ const DEADLINE: Duration = Duration::from_secs(1);
 pub(crate) struct Client {
     pub pid: u32,
     pub name: String,
+    /// Its slot waits (board 23): it drags a tab or a drop flashes, it renames a tab, its session shows the away line.
     pub held: bool,
+    /// One of its status lines reads DANEEL_TOAST (the hosts line): a client without one is told by tmux's message instead (audit D3 M4).
+    pub shows: bool,
 }
 
-/// Board 23: a toast waits while this client drags a tab or its drop flashes, while a tab is renamed, and while its session shows the away line.
-const HELD: &str = "#{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{DANEEL_RENAMING},#{@away}}}},1,0}";
+/// `PID HELD SHOWS NAME` a client. HELD: this client's drag or any drop flash, this client's rename (DANEEL_RENAMER), its session's away line.
+/// SHOWS: a status line that is on (`status` is on, 2 to 5 or off; `e|>=|` reads on as 0) and has DANEEL_TOAST in it, as written (an option is
+/// not expanded by `#{status-format[n]}`: measured on 3.7b and 3.8a).
+const LISTING: &str = "#{client_pid} \
+#{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{==:#{DANEEL_RENAMER},#{client_name}},#{@away}}}},1,0} \
+#{?#{&&:#{!=:#{status},off},#{||:#{m:*DANEEL_TOAST*,#{status-format[0]}#{status-left}#{status-right}},#{||:#{&&:#{e|>=|:#{status},2},#{m:*DANEEL_TOAST*,#{status-format[1]}}},#{||:#{&&:#{e|>=|:#{status},3},#{m:*DANEEL_TOAST*,#{status-format[2]}}},#{||:#{&&:#{e|>=|:#{status},4},#{m:*DANEEL_TOAST*,#{status-format[3]}}},#{&&:#{e|>=|:#{status},5},#{m:*DANEEL_TOAST*,#{status-format[4]}}}}}}}},1,0} \
+#{client_name}";
 
 fn clients_of(listed: &str) -> Vec<Client> {
     listed
         .lines()
         .filter_map(|l| {
-            let mut f = l.splitn(3, ' ');
-            let (pid, held, name) = (f.next()?.parse().ok()?, f.next()? == "1", f.next()?);
+            let mut f = l.splitn(4, ' ');
+            let (pid, held, shows, name) = (
+                f.next()?.parse().ok()?,
+                f.next()? == "1",
+                f.next()? == "1",
+                f.next()?,
+            );
             Some(Client {
                 pid,
                 name: name.to_owned(),
                 held,
+                shows,
             })
         })
         .collect()
@@ -59,7 +73,6 @@ fn clients_of(listed: &str) -> Vec<Client> {
 
 /// Only the toasts, and the clients redrawn: what a toast's change needs, not all that `show` sets.
 pub(crate) fn toast(config: &Config, toasts: &str) -> Option<Vec<Client>> {
-    let listing = format!("#{{client_pid}} {HELD} #{{client_name}}");
     let args = [
         "set-environment",
         "-gh",
@@ -68,10 +81,46 @@ pub(crate) fn toast(config: &Config, toasts: &str) -> Option<Vec<Client>> {
         ";",
         "list-clients",
         "-F",
-        &listing,
+        LISTING,
     ];
     let clients = clients_of(&local_tmux(config, &args, DEADLINE)?);
-    redraw(config, &clients).then_some(clients)
+    let shown: Vec<&Client> = clients.iter().filter(|c| c.shows).collect();
+    // Line 0's #() runs the layout on every refresh-client -S (measured); a toast's frame does not need it. DANEEL_FRAME gates it, set for
+    // the redraw and unset by a timer after it: run-shell without -b holds the queue until its timer, and the redraw comes first. Measured
+    // on 3.7b and 3.8a with a client attached, 10 frames each: unset in the same list 10 runs, by `run-shell -d 0 -C` after the refreshes 0,
+    // the timer before them 10. A refresh that fails (a client that left) skips the timer: unset at once then.
+    let mut redraw = vec!["set-environment", "-gh", "DANEEL_FRAME", "1", ";"];
+    for c in &shown {
+        redraw.extend(["refresh-client", "-S", "-t", c.name.as_str(), ";"]);
+    }
+    redraw.extend([
+        "run-shell",
+        "-d",
+        "0",
+        "-C",
+        "set-environment -gu DANEEL_FRAME",
+    ]);
+    if shown.is_empty() {
+        return Some(clients);
+    }
+    if local_tmux(config, &redraw, DEADLINE).is_none() {
+        let _ = local_tmux(
+            config,
+            &["set-environment", "-gu", "DANEEL_FRAME"],
+            DEADLINE,
+        );
+        return None;
+    }
+    Some(clients)
+}
+
+/// The clients alone: whether a held slot opened (no hook says so), without drawing anything.
+pub(crate) fn clients(config: &Config) -> Option<Vec<Client>> {
+    Some(clients_of(&local_tmux(
+        config,
+        &["list-clients", "-F", LISTING],
+        DEADLINE,
+    )?))
 }
 
 fn redraw(config: &Config, clients: &[Client]) -> bool {
@@ -89,7 +138,6 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
         return None;
     };
     let until = (now + VALID).as_secs().to_string();
-    let listing = format!("#{{client_pid}} {HELD} #{{client_name}}");
     let own = config.self_name.as_deref().unwrap_or_default();
     let snooze = config.snooze_minutes.to_string();
     let (ctx_show, ctx_warn) = (
@@ -202,7 +250,9 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
             ";",
         ],
         &["set-environment", "-gh", "DANEEL_TOAST", toasts, ";"],
-        &["list-clients", "-F", &listing],
+        // a toast frame's gate, left set by a service that ended between its two calls: this frame runs the layout
+        &["set-environment", "-gu", "DANEEL_FRAME", ";"],
+        &["list-clients", "-F", LISTING],
     ]
     .concat();
     let clients = clients_of(&local_tmux(config, &clients, DEADLINE)?);

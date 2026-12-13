@@ -15,9 +15,19 @@ struct Desk {
 
 impl Desk {
     fn new(test: &str) -> Option<Self> {
+        Desk::with(test, false)
+    }
+
+    /// `push`: the service keeps the bar's variables and its client list in `here` (tmux.push), as with Daneel's bar.
+    fn with(test: &str, push: bool) -> Option<Self> {
         let lab = Lab::with(test, r#"{"interval_ms":500}"#, &["here"], |h| {
+            let push = if push {
+                r#","push":true},"self":{"name":"here""#
+            } else {
+                ""
+            };
             format!(
-                r#","tmux":{{"socket":"{}"}}"#,
+                r#","tmux":{{"socket":"{}"{push}}}"#,
                 h.path("here/tmux").display()
             )
         })?;
@@ -632,6 +642,34 @@ fn prefix_a_skips_a_snoozed_ask() {
     assert!(!o.status.success());
     let e = String::from_utf8_lossy(&o.stderr);
     assert!(e.contains("that window is gone"), "{e}");
+}
+
+/// Audit D3 M4: with a service that pushes, a client whose bar has no hosts line (here tmux's own) is told by tmux's message, not by a toast
+/// that nothing would show.
+#[test]
+fn a_client_without_the_hosts_line_still_hears_it() {
+    let Some(d) = Desk::with("opnoslot", true) else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    // the service knows the client: it has pushed the bar's variables (its client list comes with them)
+    d.wait(&["display-message", "-p", "[#{DANEEL_UNTIL}]"], |v| {
+        v.trim() != "[]"
+    });
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    // by its id: `-t ":-d x"` finds another window (measured: it gave @0)
+    let w = d
+        .here(&["new-window", "-d", "-P", "-F", "#{window_id}", "-n", "-d x"])
+        .trim()
+        .to_owned();
+    assert!(w.starts_with('@'), "{w:?}");
+    d.here(&["set-option", "-p", "-t", &w, "@claude", "done"]);
+    let cmd = format!("DANEEL_CLIENT='#{{client_name}}' {bin} seen {w}");
+    d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
+    d.press(0, &["C-b", "Y"]);
+    // `--`: a name that begins with a minus is no flag of display-message (audit D3 L5)
+    d.said("-d x · seen");
 }
 
 /// Board 23: an export run for a client (a menu, a key) tells it the file's name, or why not (with no service that pushes, by tmux's message).
