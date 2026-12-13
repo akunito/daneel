@@ -353,9 +353,6 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
 mod tests {
     use super::*;
 
-    /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.
-    /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
-    /// stale.after_s, one a person must fix: since when, and nothing wakes for them.
     /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
     #[test]
     fn each_chip_is_a_click_of_its_own() {
@@ -386,6 +383,8 @@ mod tests {
         assert_eq!(b.hosts.matches("#[norange]").count(), 2, "{}", b.hosts);
     }
 
+    /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
+    /// stale.after_s, one a person must fix: since when, and nothing wakes for them.
     #[test]
     fn only_a_host_that_answered_lately_counts() {
         let (gone, human) = (
@@ -425,6 +424,7 @@ mod tests {
         }
     }
 
+    /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.
     #[test]
     fn how_long_a_silent_host_counts_is_a_setting() {
         let gone = Error::new(Code::HostTimeout, "x");

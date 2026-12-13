@@ -606,8 +606,9 @@ fn run(a: &Args) -> Result<Output, Error> {
             let hosts = hosts_now(&c, &runtime)?;
             let on = *verb == "snooze";
             let minutes = if on { c.snooze_minutes } else { 0 };
-            let (mut n, mut failed) = (0, None);
-            for h in &hosts {
+            let (mut n, mut lost, mut failed) = (0, 0, None);
+            // the hosts the counts menu counts: its label says how many (audit D4a)
+            for h in hosts.iter().filter(|h| h.counts()) {
                 let Some(s) = h.server else { continue };
                 let server = format!("{}-{}", s.pid, s.start_time);
                 for p in &h.panes {
@@ -620,14 +621,20 @@ fn run(a: &Args) -> Result<Output, Error> {
                     }
                     match daneel_client::snooze(&c, &runtime, &h.name, &server, pane, minutes) {
                         Ok(()) => n += 1,
-                        Err(e) => failed = Some(e),
+                        Err(e) => {
+                            lost += 1;
+                            failed = Some(e);
+                        }
                     }
                 }
             }
             if let Some(client) = daneel_client::own::whose(&c) {
                 use daneel_client::toast::Kind;
                 let (kind, said) = match &failed {
-                    Some(e) => (Kind::Failure, e.message.clone()),
+                    Some(e) => (
+                        Kind::Failure,
+                        format!("{n} done, {lost} not: {}", e.message),
+                    ),
                     None if on => (
                         Kind::Result,
                         format!("{n} snoozed {minutes} m · off the queue, still shown"),
@@ -677,10 +684,20 @@ fn run(a: &Args) -> Result<Output, Error> {
                 .ok_or_else(|| usage("the bar opens a menu: DANEEL_CLIENT names its client"))?;
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            // from here every failure is said to the client, which clicked and sees nothing else
+            let tell = |e: &Error| {
+                daneel_client::own::tell(
+                    &c,
+                    &client,
+                    daneel_client::toast::Kind::Failure,
+                    "menu",
+                    &e.message,
+                )
+            };
             let named;
             let what = match what {
                 daneel_client::menu::What::Host(h) => {
-                    named = host_named(&c, h)?;
+                    named = host_named(&c, h).inspect_err(tell)?;
                     daneel_client::menu::What::Host(&named)
                 }
                 w => w,
@@ -692,13 +709,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                     .map_err(|e| Error::new(Code::Unknown, e))
             });
             if let Err(e) = &opened {
-                daneel_client::own::tell(
-                    &c,
-                    &client,
-                    daneel_client::toast::Kind::Failure,
-                    "menu",
-                    &e.message,
-                );
+                tell(e);
             }
             opened?;
             Ok(Output::ok(String::new(), Value::Null))

@@ -575,7 +575,13 @@ fn watch(
         };
         changed.notify();
         let poked = || std::mem::take(&mut lock(state).poke);
-        match sleep_unless_suspended(start, boot, now + wait, &poked) {
+        // only a host that fails has a Connect now: it looks for the poke 4 times a second, one that answers once (audit D4a)
+        let step = if code.is_some() {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_secs(1)
+        };
+        match sleep_unless_suspended(start, boot, now + wait, step, &poked) {
             Woke::Time => {}
             Woke::Poked => backoff = Backoff::new(&reconnect),
             Woke::Suspended => {
@@ -597,11 +603,12 @@ enum Woke {
 }
 
 /// Sleeps until `end`, but not through the machine's own sleep (as soon as that is over, also if it came earlier, since `start` and `boot`),
-/// and not past a poke: looked at every 250 ms, so that "Connect now" is within a quarter of a second.
+/// and not past a poke: looked at every `step` (250 ms for a host that fails, so that "Connect now" is within a quarter of a second).
 fn sleep_unless_suspended(
     start: Instant,
     boot: Duration,
     end: Instant,
+    step: Duration,
     poked: &dyn Fn() -> bool,
 ) -> Woke {
     loop {
@@ -615,7 +622,7 @@ fn sleep_unless_suspended(
         if now >= end {
             return Woke::Time;
         }
-        std::thread::sleep((end - now).min(Duration::from_millis(250)));
+        std::thread::sleep((end - now).min(step));
     }
 }
 
@@ -1076,9 +1083,10 @@ pub fn connect_now(config: &Config, runtime: &Path, host: &str) -> Result<(), Er
             Code::Usage,
             format!("the service has no host {host}"),
         )),
+        // an older service, or one that runs another configuration (the request carries its hash)
         Ok(_) => Err(Error::new(
             Code::NoService,
-            "restart the service: it does not know connect",
+            "the service does not take it: restart it (it is older, or its configuration changed)",
         )),
         Err(e) => Err(Error::new(
             Code::NoService,
@@ -1491,7 +1499,7 @@ mod tests {
         let end = t + Duration::from_millis(50);
         let never = || false;
         assert!(
-            sleep_unless_suspended(t, since_boot(), end, &never) == Woke::Time
+            sleep_unless_suspended(t, since_boot(), end, s(1.0), &never) == Woke::Time
                 && Instant::now() >= end
         );
         // Suspended for a minute before it got here: no sleep at all.
@@ -1500,6 +1508,7 @@ mod tests {
                 Instant::now(),
                 since_boot() - s(60.0),
                 end + s(60.0),
+                s(1.0),
                 &never
             ),
             Woke::Suspended
@@ -1513,7 +1522,13 @@ mod tests {
                 poke.store(true, std::sync::atomic::Ordering::SeqCst);
             });
             let poked = || poke.swap(false, std::sync::atomic::Ordering::SeqCst);
-            sleep_unless_suspended(at, since_boot(), at + s(30.0), &poked)
+            sleep_unless_suspended(
+                at,
+                since_boot(),
+                at + s(30.0),
+                Duration::from_millis(250),
+                &poked,
+            )
         });
         assert_eq!(woke, Woke::Poked);
         assert!(

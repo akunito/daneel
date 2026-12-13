@@ -320,7 +320,6 @@ let
     ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" } ""''
     ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
-  # a right click on a toast takes it away (board 23)
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x}"'';
@@ -329,6 +328,7 @@ let
     "{ if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } { ${menuOf "bar"} } } }"
   ];
+  # a right click on a toast takes it away (board 23)
   dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss"'';
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
@@ -366,7 +366,10 @@ in
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
-  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightClick} } { ${stockMenuBody} } } }";
+  # A cell of no range is MouseDown3StatusDefault to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a, list-keys;
+  # audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too.
+  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightClick} } { ${stockMenuBody} } } }\n"
+    + "bind -n MouseDown3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
@@ -383,7 +386,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

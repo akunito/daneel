@@ -575,6 +575,7 @@
                 for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}' '#{==:#{mouse_status_range},window}'; do
                   printf '%s' "$r3" | grep -qF "$want" || { echo "$t: the right-click has no '$want'" >&2; exit 1; }
                 done
+                tm list-keys -T root | grep ' MouseDown3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
                 tm list-keys -T root | grep ' MouseDown1Status ' | grep -qF 'panel --host @#{s/^h//:mouse_status_range}' || { echo "$t: a click on a chip opens no panel for it" >&2; exit 1; }
                 for o in @daneel_panel_cmd @daneel_palette_cmd; do
                   tm show -gv $o | grep -qF "display-popup" || { echo "$t: $o has no popup" >&2; exit 1; }
@@ -587,6 +588,7 @@
                 tm source-file ${off}
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 # and every global option of the bar's (audit D3a: undrag was checked for two)
+                ! tm list-keys -T root | grep -q ' MouseDown3StatusDefault ' || { echo "$t: the undo left the right-click on the bare bar" >&2; exit 1; }
                 left=$(tm show -g | grep -E '^@daneel_' || true)
                 [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }

@@ -240,12 +240,15 @@ fn the_bar_menus_open_on_their_client() {
     let _s = l.service();
     l.both_show("");
     let t = |args: &[&str]| l.h.tmux("host-c", args);
-    t(&[
-        "set-option",
-        "-g",
-        "@daneel_panel_cmd",
-        "display-message -d 3000 'opened panel @ARGS@'",
-    ]);
+    // as the bar stores it: a { } block of two sizes, with what run-shell -C is to expand escaped (##). 32 # come out as the bound key
+    // shows them (measured: 4; with 8 both end at one, which says nothing); an item that did not double them shows fewer.
+    let block = l.h.path("menu.conf");
+    std::fs::write(
+        &block,
+        "set -g @daneel_panel_cmd { if -F \"#{e|<|:#{client_width},140}\" { run-shell -C \"display-message -d 3000 'narrow ##{client_width} ################################end panel @ARGS@'\" } { run-shell -C \"display-message -d 3000 'wide panel @ARGS@'\" } }\n",
+    )
+    .expect("write");
+    t(&["source-file", &block.display().to_string()]);
     t(&[
         "set-option",
         "-g",
@@ -301,6 +304,27 @@ fn the_bar_menus_open_on_their_client() {
             }
         });
     };
+    let key = |k: &str| {
+        for w in ["main:0", "main:1"] {
+            l.h.tmux("outer", &["send-keys", "-t", w, k]);
+        }
+    };
+    // the reference: the same block bound to a key, as the bar's own bindings are; the menu's item must do what the key does
+    let bound = l.h.path("bind.conf");
+    std::fs::write(
+        &bound,
+        "bind -n F12 { if -F \"#{e|<|:#{client_width},140}\" { run-shell -C \"display-message -d 3000 'key ##{client_width} ################################end'\" } { run-shell -C \"display-message -d 3000 'key wide'\" } }\n",
+    )
+    .expect("write");
+    t(&["source-file", &bound.display().to_string()]);
+    key("F12");
+    shows("the key's", &["key "]);
+    let said = screens();
+    let by_key = said
+        .lines()
+        .find_map(|l| l.split_once("key ").map(|(_, r)| r.trim_end().to_owned()))
+        .expect("the key's message");
+    assert!(by_key.ends_with("##end"), "{by_key:?}");
     // the bar's own: its items, the greyed ones with their phase; ? opens the panel on its keys
     open(&["bar", "3"]);
     shows(
@@ -312,13 +336,8 @@ fn the_bar_menus_open_on_their_client() {
             "Settings… (D6)",
         ],
     );
-    let key = |k: &str| {
-        for w in ["main:0", "main:1"] {
-            l.h.tmux("outer", &["send-keys", "-t", w, k]);
-        }
-    };
     key("?");
-    shows("its ? item", &["opened panel --keys"]);
+    shows("its ? item", &[&format!("narrow {by_key} panel --keys")]);
     daneel_lab::until("the bar menu closed", ms(3000), ms(20), || {
         let s = screens();
         if s.contains("Command palette") {

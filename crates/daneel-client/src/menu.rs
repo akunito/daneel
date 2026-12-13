@@ -46,6 +46,12 @@ pub fn open(
             "show-options",
             "-gv",
             "@daneel_palette_cmd",
+            ";",
+            "display-message",
+            "-p",
+            "-c",
+            client,
+            "#{pane_id}",
         ],
         DEADLINE,
     )
@@ -55,9 +61,15 @@ pub fn open(
         .next()
         .filter(|p| p.contains(" @ARGS@"))
         .ok_or_else(older)?;
+    let palette = lines.next().unwrap_or("");
+    // the clicked client's pane: an item runs there, not in the session used last (audit D4a, measured with two clients)
+    let pane = lines
+        .next()
+        .filter(|p| p.starts_with('%'))
+        .ok_or_else(|| "that client is gone".to_owned())?;
     let r = Reach {
         panel,
-        palette: lines.next().unwrap_or(""),
+        palette,
         program,
     };
     let own = config.self_name.as_deref();
@@ -65,14 +77,14 @@ pub fn open(
         What::Counts => counts(hosts, own, &r),
         What::Bar => bar(hosts, own, &r),
         What::Host(n) => {
-            let h = hosts
+            let at = hosts
                 .iter()
-                .find(|h| h.name == n)
+                .position(|h| h.name == n)
                 .ok_or_else(|| "the service does not know that host".to_owned())?;
-            host(h, state_of(h, own), &r)
+            host(&hosts[at], state_of(&hosts[at], own), at + 1, &r)
         }
     };
-    let argv = m.argv(client, x);
+    let argv = m.argv(client, x, pane);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     local_tmux_opened(config, &args, Duration::from_millis(200))
         .map_err(|e| format!("tmux did not open the menu: {e}"))
@@ -126,15 +138,6 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
         Health::Failed(_) if h.age.is_some_and(|a| a < h.stale.after) => HostState::Reconnecting,
         Health::Failed(_) => HostState::Off,
     }
-}
-
-/// A host's name as it may go into a command: a config key of plain letters, digits, `.`, `_`, `-` (what ssh aliases are made of).
-fn plain(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with('-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 fn hash(s: &str) -> String {
@@ -234,8 +237,9 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     Menu { title, entries }
 }
 
-/// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden).
-pub fn host(h: &HostPanes, s: HostState, r: &Reach) -> Menu {
+/// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden). `at`: its place on the bar, 1 first:
+/// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
+pub fn host(h: &HostPanes, s: HostState, at: usize, r: &Reach) -> Menu {
     let n = hash(&h.name);
     let said = match s {
         HostState::Here => "here",
@@ -245,36 +249,30 @@ pub fn host(h: &HostPanes, s: HostState, r: &Reach) -> Menu {
         HostState::Off => "off",
     };
     let title = format!("{n} — {said}");
-    let ok = plain(&h.name);
-    let mut entries = Vec::new();
-    entries.push(if ok {
-        item(
-            format!("Panel for {n}"),
-            "",
-            r.panel(&format!(" --host {}", h.name)),
-        )
-    } else {
-        grey(format!("Panel for {n} · a name a command cannot carry"), "")
-    });
+    let mut entries = vec![item(
+        format!("Panel for {n}"),
+        "",
+        r.panel(&format!(" --host @{at}")),
+    )];
     // board 27: online and here; elsewhere greyed with why (the title)
     entries.push(grey(format!("New session on {n}… (D5)"), "n"));
     if matches!(
         s,
         HostState::Reconnecting | HostState::Auth | HostState::Off
-    ) && ok
-    {
-        entries.push(item(
-            "Connect now",
-            "C",
-            r.run(&format!("connect {}", h.name)),
-        ));
+    ) {
+        entries.push(item("Connect now", "C", r.run(&format!("connect @{at}"))));
     }
-    // the popup stays after doctor ends, until a key (no -E)
+    // as the bar's popups; without -E it stays when doctor ends, and Escape or C-c closes it (also while doctor runs)
+    let c = |v: u32| format!("#{v:06x}");
     entries.push(item(
         "Doctor",
         "D",
         format!(
-            "display-popup -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
+            "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
+            c(theme::UI),
+            c(theme::PANEL),
+            c(theme::PANEL),
+            c(theme::TEXT),
             hash(r.program)
         ),
     ));
@@ -308,7 +306,7 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
 impl Menu {
     /// display-menu's arguments, in the bar's menu style (bar.nix menuStyle, from the same tokens), under the pointer's column on the
     /// status line.
-    pub fn argv(&self, client: &str, x: &str) -> Vec<String> {
+    pub fn argv(&self, client: &str, x: &str, pane: &str) -> Vec<String> {
         let c = |v: u32| format!("#{v:06x}");
         let mut a: Vec<String> = [
             "display-menu",
@@ -323,6 +321,8 @@ impl Menu {
             &format!("bg={},fg={},bold", c(theme::ACTIVE), c(theme::GROUND)),
             "-c",
             client,
+            "-t",
+            pane,
             "-x",
             x,
             "-y",
@@ -474,7 +474,7 @@ mod tests {
     }
 
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {
-        super::host(h, s, &R)
+        super::host(h, s, 2, &R)
     }
 
     #[test]
@@ -534,27 +534,31 @@ mod tests {
         assert_eq!(counts(&[gone], None, &R).title, "nothing needs you");
     }
 
-    /// What reaches tmux: the panel's arguments in its popup, a name's # doubled everywhere, a greyed label after `-`, an empty label for
-    /// a line; a name a command cannot carry is in no command.
+    /// What reaches tmux: the panel's arguments in its popup, a name's # doubled in labels and titles, a greyed label after `-`, an empty
+    /// label for a line, the clicked client's pane; no name in a command (the host goes as `@N`, its place on the bar).
     #[test]
     fn what_tmux_gets() {
         let h = host("host-#x", Health::Ok, Some(1), vec![]);
         let m = host_menu(&h, HostState::Online);
-        let a = m.argv("client-1", "12");
+        let a = m.argv("client-1", "12", "%3");
         assert_eq!(&a[..3], ["display-menu", "-O", "-b"]);
+        assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
         assert!(
             a.iter().any(|s| s == "-New session on host-##x… (D5)"),
             "{a:?}"
         );
+        assert!(a.iter().any(|s| s == "PANEL --host @2 ##{x}"), "{a:?}");
+        let off = host_menu(&h, HostState::Off).argv("client-1", "12", "%3");
+        assert!(off.iter().any(|s| s.contains("' connect @2\"")), "{off:?}");
         assert!(
-            !a.iter().any(|s| s.contains("--host")),
-            "a name with # goes in no command: {a:?}"
+            !a.iter()
+                .chain(&off)
+                .any(|s| s.contains("host-#") && !s.contains("host-##")),
+            "a name's # doubled: {a:?}"
         );
         let ok = host("host-b", Health::Ok, Some(1), vec![]);
-        let a = host_menu(&ok, HostState::Online).argv("client-1", "12");
-        assert!(a.iter().any(|s| s == "PANEL --host host-b ##{x}"), "{a:?}");
-        let b = bar(&[ok], Some("host-a"), &R).argv("c", "1");
+        let b = bar(&[ok], Some("host-a"), &R).argv("c", "1", "%3");
         assert!(b.contains(&String::new()), "a line");
         assert!(b.iter().any(|s| s == "PANEL --keys ##{x}"), "{b:?}");
         assert!(
