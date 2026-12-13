@@ -92,6 +92,13 @@ pub struct BarSettings {
     pub drop_flash: u16,
     /// `panel.size`: the panel's popup in a wide client, percent of its width and height.
     pub panel_size: (u8, u8),
+    /// Switches of the bar's mouse and of the away line: `mouse.counts_click` (panel), `mouse.right_click_menu`, `mouse.double_click`
+    /// (rename), `mouse.drag.enabled`, `away.enabled`.
+    pub counts_click: bool,
+    pub right_menu: bool,
+    pub double_click: bool,
+    pub drag_on: bool,
+    pub away_on: bool,
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -315,6 +322,11 @@ fn build(tree: &Value) -> Result<Config, Error> {
         drag_edge: md.int("edge_pct", 10, 40)?.unwrap_or(25) as u8,
         drag_dwell: md.int("dwell_ms", 150, 1000)?.unwrap_or(350) as u16,
         drop_flash: mt.int("drop_flash_ms", 0, 1000)?.unwrap_or(200) as u16,
+        counts_click: word(&mo, "counts_click", "panel")?,
+        right_menu: mo.bool("right_click_menu")?.unwrap_or(true),
+        double_click: word(&mo, "double_click", "rename")?,
+        drag_on: md.bool("enabled")?.unwrap_or(true),
+        away_on: aw.bool("enabled")?.unwrap_or(true),
         panel_size: match t.table("panel")?.str("size")? {
             None => (66, 68),
             Some(s) => size(s).ok_or_else(|| {
@@ -460,6 +472,16 @@ fn wrong(path: &str, want: &str, got: &Value) -> Error {
         v => v.kind().to_owned(),
     };
     invalid(path, &format!("must be {want}, not {got}"))
+}
+
+/// An on/off key with a word for on: true for that word or unset, false for `off`.
+fn word(t: &Table, key: &str, on: &str) -> Result<bool, Error> {
+    match t.str(key)? {
+        None => Ok(true),
+        Some(w) if w == on => Ok(true),
+        Some("off") => Ok(false),
+        Some(_) => Err(invalid(&t.at(key), &format!("must be {on} or off"))),
+    }
 }
 
 /// `W%xH%`, each 30 to 100.

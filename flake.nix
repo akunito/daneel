@@ -469,7 +469,8 @@
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
               on = pkgs.writeText "on.conf" (lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines));
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
-              tabMenu = pkgs.writeText "tab-menu" bar.menu;
+              # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
+              tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
               noSave = pkgs.writeText "no-save.conf" (lib.concatLines (hm.programs.daneel.tmux.bar { }).drag);
             in
@@ -489,9 +490,11 @@
               [ "$(grep -o 'run-shell -b' ${noSave} | wc -l)" -gt 0 ]
               for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-next}; do
                 s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
+                # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
+                rootKey() { tm list-keys -T root | grep -E "^bind-key +-T root +$1 " || { echo "$t: no $1 binding" >&2; return 1; }; }
                 tm -f /dev/null new-session -d -s main /bin/sh
                 tm set -g default-shell /bin/sh
-                stock=$(tm list-keys -T root MouseDown3Status)
+                stock=$(rootKey MouseDown3Status)
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
@@ -517,6 +520,13 @@
                 if grep -qE 'run-shell -b -C -d 0\.(35|2) ' ${on}; then echo "$t: a fixed delay is left" >&2; exit 1; fi
                 # panel.size: the popup in a wide client is what the service pushed, else 66%x68%
                 grep -qF -- '-w #{?#{!=:#{DANEEL_PANEL_W},},#{DANEEL_PANEL_W},66}% -h #{?#{!=:#{DANEEL_PANEL_H},},#{DANEEL_PANEL_H},68}%' ${on} || { echo "$t: the panel is not panel.size" >&2; exit 1; }
+                # the mouse switches: off falls back to what tmux does (its own menu; switch-client -t = for a press), or to nothing
+                rootKey MouseDown3Status | grep -qF 'DANEEL_RIGHT_MENU' || { echo "$t: the right click does not read mouse.right_click_menu" >&2; exit 1; }
+                rootKey MouseDown3Status | grep -qF 'New At End' || { echo "$t: no tmux menu when Daneel's is off" >&2; exit 1; }
+                rootKey MouseDown1Status | grep -qF 'DANEEL_DRAG_ON' || { echo "$t: the press does not read mouse.drag.enabled" >&2; exit 1; }
+                rootKey MouseDown1Status | grep -qF 'switch-client -t =' || { echo "$t: no tmux press when the drag is off" >&2; exit 1; }
+                rootKey MouseDown1Status | grep -qF 'DANEEL_COUNTS_CLICK' || { echo "$t: the counts do not read mouse.counts_click" >&2; exit 1; }
+                rootKey DoubleClick1Status | grep -qF 'DANEEL_DOUBLE_CLICK' || { echo "$t: the double click does not read mouse.double_click" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)
@@ -529,7 +539,7 @@
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 tm source-file ${off}
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
-                [ "$(tm list-keys -T root MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
+                [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
                 # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
                 # with rc 0; an unknown command or a bind with too few arguments fails with rc 1.
                 printf 'bind -n\n' >$TMPDIR/bad.conf

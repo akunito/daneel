@@ -486,6 +486,11 @@ fn the_line_is_only_as_good_as_its_service() {
         ("DROP_FLASH", "200"),
         ("PANEL_W", "66"),
         ("PANEL_H", "68"),
+        ("COUNTS_CLICK", "1"),
+        ("RIGHT_MENU", "1"),
+        ("DOUBLE_CLICK", "1"),
+        ("DRAG_ON", "1"),
+        ("AWAY_ON", "1"),
     ] {
         let m = l.h.tmux(
             "host-c",

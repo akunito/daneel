@@ -93,6 +93,41 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         &["set-environment", "-gh", "DANEEL_DROP_FLASH", &flash, ";"],
         &["set-environment", "-gh", "DANEEL_PANEL_W", &pw, ";"],
         &["set-environment", "-gh", "DANEEL_PANEL_H", &ph, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_COUNTS_CLICK",
+            flag(config.bar.counts_click),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_RIGHT_MENU",
+            flag(config.bar.right_menu),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_DOUBLE_CLICK",
+            flag(config.bar.double_click),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_DRAG_ON",
+            flag(config.bar.drag_on),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_AWAY_ON",
+            flag(config.bar.away_on),
+            ";",
+        ],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();

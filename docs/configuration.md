@@ -81,6 +81,11 @@ The same in JSON:
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
 | `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
+| `mouse.counts_click` | `panel` | a click on a count of the bar opens the panel with only those; `off`: nothing |
+| `mouse.right_click_menu` | `true` | a right click on a tab opens Daneel's tab menu; `false`: tmux's own |
+| `mouse.double_click` | `rename` | a double click on a tab renames it; `off`: nothing |
+| `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
+| `away.enabled` | `true` | the line of what happened while you were away |
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |

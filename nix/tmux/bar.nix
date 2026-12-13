@@ -11,6 +11,8 @@ let
   # boolean is 1 or 0. Set means not empty, not true: tmux takes 0 for false. Measured on 3.7b and 3.8a with display -p (menu items are formats
   # too): unset gives the default, 0 stays 0, 85 is 85, and inside #{e|>=|:…} too; "Snooze 15 m" without the variable, "Snooze 30 m" with it.
   word = v: if builtins.isBool v then (if v then "1" else "0") else toString v;
+  # A switch the service pushes (1 or 0; an enum's other word is 0); the default's word is not 0 where it is on.
+  enabled = name: key: "#{!=:${pushed name key},0}";
   # panel.size, W%xH%: the service pushes each number (PANEL_W, PANEL_H); the default is the registry's string, taken apart here
   pushedSize = name: i: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${lib.removeSuffix "%" (lib.elemAt (lib.splitString "x" defaults."panel.size") i)}}";
   pushed = name: key: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${word defaults.${key}}}";
@@ -198,6 +200,8 @@ let
   away = pkgs.writeShellScript "daneel-away" ''
     # the session's number: its id, $N, would be a shell variable in run-shell's command
     T=${pkgs.tmux}/bin/tmux s=$(printf '$%s' "$2")
+    # away.enabled: off, nothing is noted and nothing is shown
+    [ "$($T display -p '${enabled "AWAY_ON" "away.enabled"}')" = 1 ] || exit 0
     urgent() { $T list-windows -t "$s" -F '#{window_id}:${state}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -E ':(ask|error|done)$'; }
     case $1 in
       out) $T set -q -t "$s" @away_since "$(${pkgs.coreutils}/bin/date +%H:%M)" \; set -q -t "$s" @away_before " $(urgent | ${pkgs.coreutils}/bin/tr '\n' ' ')" ;;
@@ -275,6 +279,8 @@ let
     ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" } ""''
     ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
+  # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
+  stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 in
 {
   inherit rows line;
@@ -285,19 +291,22 @@ in
   palette = "bind v { ${paletteCommand} }";
   back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back" }'';
   # a double click on a tab renames it (board Rename)
-  doubleClick = ''bind -n DoubleClick1Status { if -F "#{==:#{mouse_status_range},window}" { ${lib.replaceStrings [ "##{" ] [ "#{" ] (rename "#{window_id}" "#{window_index}" "")} } }'';
+  # mouse.double_click: rename, or off (tmux binds nothing there)
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${lib.replaceStrings [ "##{" ] [ "#{" ] (rename "#{window_id}" "#{window_index}" "")} } }'';
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
     ''set -g message-style "bg=${panel},fg=${text}"''
     ''setw -g window-status-format "${tab resting}"''
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
-  menu = "bind -n MouseDown3Status ${menu}";
+  # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
+  menu = "bind -n MouseDown3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menu} } { ${stockMenuBody} } }";
   tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
-  stockMenu = ''bind -n MouseDown3Status display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
+  stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag
-  drag = drag.lines (press: "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${panelWith clicked} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { ${press} } }");
+  # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
+  drag = drag.lines (press: "if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
