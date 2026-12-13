@@ -3,7 +3,7 @@
 │ r   Rename…         so far only on this m…│|
 │ x   Mark seen       it is not done        │|
 │ z   Snooze 15 m                           │|
-│ e   Export as ▸                           │|
+│ e   Export as ▸     host-b is reconnecting│|
 │ Y   Copy target id                        │|
 │ @   Host host-b ▸                         │|
 │ w   Wake host-b     no wake address       │|
@@ -16,8 +16,8 @@ acdcccdddddddddddddccceeeeeeeeeeeeeccccccccca|
 acdcccdddddddccccccccceeeeeeeeeeeeeeeeeeeeeea|
 acdcccdddddddddccccccceeeeeeeeeeeeeecccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|
+acdcccdddddddddddccccceeeeeeeeeeeeeeeeeeeeeea|
 afffffffffffffffffffffffffffffffffffffffffffa|
-acbccccccccccccccccccccccccccccccccccccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|
 acdcccdddddddddddccccceeeeeeeeeeeeeeeccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|
