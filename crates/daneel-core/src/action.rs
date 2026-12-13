@@ -176,7 +176,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "panel.copy_id",
         args: &[],
-        risk: Risk::None,
+        risk: Risk::Confirm,
         summary: "copy the pane's target id (host/server/pane)",
         panel: true,
     },

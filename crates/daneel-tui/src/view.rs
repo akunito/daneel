@@ -86,6 +86,7 @@ impl Panel {
         self.rows.clear();
         self.rows.resize(h, None);
         self.menu_rows.clear();
+        self.menu_box = None;
         if w == 0 || h == 0 {
             return f;
         }
@@ -136,18 +137,33 @@ impl Panel {
         f
     }
 
-    /// Board 29: the selected pane's menu, a box over the list under its row (above it where there is no room below). Where the panel is
-    /// too low for all of it, first the lines between groups go, then it shows the items around the chosen one.
+    /// Board 29: the selected pane's menu, a box over the list under its row, or above it where there is no room below. Where neither has
+    /// room, first the lines between groups go; where it still does not fit, it lies over its row and shows the items around the chosen one.
     fn row_menu(&mut self, f: &mut Frame, above: usize) {
         use crate::rowmenu::{ITEMS, label};
         let (Some(m), Some((h, p))) = (&self.menu, self.selected()) else {
             return;
         };
         let rows = f.height().saturating_sub(1);
-        let mut shown: Vec<usize> = (0..ITEMS.len()).collect();
-        if shown.len() + 2 > rows {
-            shown.retain(|&i| ITEMS[i].is_some());
-        }
+        let sel = above + self.at.saturating_sub(self.top);
+        let below = rows.saturating_sub(sel + 1);
+        let full = ITEMS.len() + 2;
+        let compact = ITEMS.iter().flatten().count() + 2;
+        // (with the lines between groups, the first row of the box); None: over its row (audit D4b: at 64×24 it covered its row)
+        let (lines, at_y) = if full <= below {
+            (true, Some(sel + 1))
+        } else if full <= sel {
+            (true, Some(sel - full))
+        } else if compact <= below {
+            (false, Some(sel + 1))
+        } else if compact <= sel {
+            (false, Some(sel - compact))
+        } else {
+            (false, None)
+        };
+        let mut shown: Vec<usize> = (0..ITEMS.len())
+            .filter(|&i| lines || ITEMS[i].is_some())
+            .collect();
         let room = rows.saturating_sub(2);
         if room == 0 {
             return;
@@ -157,9 +173,9 @@ impl Panel {
             let start = pos.saturating_sub(room / 2).min(shown.len() - room);
             shown = shown[start..start + room].to_vec();
         }
-        let key = |d| match self.key_of(daneel_core::keymap::name(d)).as_str() {
-            "Space" => "spc".to_owned(),
-            k => k.to_owned(),
+        let key = |d| {
+            let k = self.key_of(daneel_core::keymap::name(d));
+            if k == "Space" { "spc".to_owned() } else { k }
         };
         let texts: Vec<Option<ItemText>> = shown
             .iter()
@@ -193,15 +209,9 @@ impl Panel {
         }
         let x0 = if w >= width + 4 { 2 } else { w - width };
         let height = shown.len() + 2;
-        let sel = above + self.at.saturating_sub(self.top);
-        let y0 = if sel + 1 + height <= rows {
-            sel + 1
-        } else if sel >= height {
-            sel - height
-        } else {
-            rows.saturating_sub(height)
-        };
+        let y0 = at_y.unwrap_or(rows.saturating_sub(height));
         let end = x0 + width - 1;
+        self.menu_box = Some((y0, y0 + height - 1, x0, end));
         let across = |f: &mut Frame, y: usize, l: &str, r: &str| {
             f.put(x0, y, l, M_BORDER, 1);
             for x in x0 + 1..end {
@@ -221,13 +231,9 @@ impl Panel {
             let chosen = shown[n] == m.at;
             let paper = if chosen { M_CHOSEN } else { M_TEXT };
             f.put(x0, y, "│", M_BORDER, 1);
-            f.put(
-                x0 + 1,
-                y,
-                &" ".repeat(width.saturating_sub(2)),
-                paper,
-                width.saturating_sub(2),
-            );
+            for x in x0 + 1..end {
+                f.put(x, y, " ", paper, 1);
+            }
             f.put(end, y, "│", M_BORDER, 1);
             let inside = end.saturating_sub(x0 + 2);
             let (ks, ls) = match (chosen, why.is_some()) {

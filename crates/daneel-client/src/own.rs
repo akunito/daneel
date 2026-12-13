@@ -159,13 +159,47 @@ pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(),
 /// OSC 52). With no client to tell (a panel in a pane nobody looks at) the buffer only.
 pub fn copy(config: &Config, text: &str) -> Result<(), &'static str> {
     let client = client(config).ok();
+    let last = daneel_transport::last_arg(text);
     let args: &[&str] = match &client {
-        Some(c) => &["set-buffer", "-w", "-t", &c.name, "--", text],
-        None => &["set-buffer", "--", text],
+        Some(c) => &["set-buffer", "-w", "-t", &c.name, "--", &last],
+        None => &["set-buffer", "--", &last],
     };
     local_tmux(config, args, DEADLINE)
         .map(drop)
         .ok_or("tmux did not take it")
+}
+
+/// The panes of another machine's that a tab here shows, as `host/server/pane` (their `@daneel_target`): Close view is dim on the others.
+/// `None`: tmux does not answer, so it is not known.
+pub fn views(config: &Config) -> Option<Vec<String>> {
+    let all = ["list-panes", "-a", "-F", &format!("#{{{TARGET}}}")];
+    let all = local_tmux(config, &all, DEADLINE)?;
+    Some(
+        all.lines()
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Board 29's "Rename…": the tab of this machine's pane, if it is still of the server with that number (it may have started anew while
+/// the name was typed, and its pane numbers with it).
+pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(), &'static str> {
+    let id = format!("%{pane}");
+    let pid = local_tmux(
+        config,
+        &["display-message", "-p", "-t", &id, "#{pid}"],
+        DEADLINE,
+    );
+    if pid.and_then(|p| p.trim().parse().ok()) != Some(server) {
+        return Err("that pane is gone");
+    }
+    // `--`: a name may begin with a minus. As an argument, never parsed by tmux.
+    let name = daneel_transport::last_arg(name);
+    let args = ["rename-window", "-t", &id, "--", &name];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("that pane is gone")
 }
 
 /// Board 29's "Close view": the tab here that shows that pane of another machine's (as `join` finds it).

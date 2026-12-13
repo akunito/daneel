@@ -2,51 +2,51 @@
  /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-◆ ╭─ host-a 0 review the change · asks ──────────────╮run…  now |
-  │ ⏎   Open here                                    │ now      |
-  │ v   View only       not built yet                │          |
-  │ spc Peek            not built yet                │ · …  now |
-  ├──────────────────────────────────────────────────┤          |
+◆ ! host-a web:0 review th…  asks permission · may it run…  now |
+  ╭─ host-a 0 review the change · asks ──────────────╮ now      |
+  │ ⏎   Open here                                    │          |
+  │ v   View only       not built yet                │ · …  now |
+  │ spc Peek            not built yet                │          |
   │ m   Move to ▸       not built yet                │      now |
   │ f   Fork here…      not built yet                │      now |
   │ c   Continue here   not built yet                │          |
  h│ r   Rename…                                      │ ✓1 ⧗1 ·3 |
   │ x   Mark seen       it is not done               │      now |
   │ z   Snooze 15 m                                  │          |
-──├──────────────────────────────────────────────────┤──────────|
- p│ e   Export as ▸     not built yet                │es        |
-  │ Y   Copy target id                               │          |
-  ├──────────────────────────────────────────────────┤          |
+──│ e   Export as ▸     not built yet                │──────────|
+ p│ Y   Copy target id                               │es        |
   │ @   Host host-a ▸   not built yet                │          |
   │ w   Wake host-a     it is the machine you are on │          |
   │ X   Close view      it is no view: it runs here  │          |
   ╰──────────────────────────────────────────────────╯          |
+                                                                |
+                                                                |
  ⏎ do it   ↑↓ choose   esc back to the list   keys work on the …|
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 dnnnnnnnnooooooooooooooooooooooooooooooooooooddddddddddddddddddd|
-pqrrsssssssssssssssssssssssssssssssssssrrrrrrrrrrrrrrrqqqqqqtttq|
-ddrhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhroooodddddd|
-ddrfgfffgggggggggfffffffuuuuuuuuuuuuuffffffffffffffffrdddddddddd|
-ddrfgggfggggffffffffffffuuuuuuuuuuuuuffffffffffffffffrddddddoood|
-ddrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrdddddddddd|
-ddrfgfffgggggggggfffffffuuuuuuuuuuuuuffffffffffffffffrddddddoood|
-ddrfgfffggggggggggffffffuuuuuuuuuuuuuffffffffffffffffrddddddoood|
-ddrfgfffgggggggggggggfffuuuuuuuuuuuuuffffffffffffffffrdddddddddd|
-dvrfsffffffffffffffffffffffffffffffffffffffffffffffffrdkkdlldood|
-ddrfgfffgggggggggfffffffuuuuuuuuuuuuuufffffffffffffffrddddddoood|
-ddrfsffffffffffffffffffffffffffffffffffffffffffffffffrdddddddddd|
-mmrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrmmmmmmmmmm|
-wxrfgfffgggggggggggfffffuuuuuuuuuuuuuffffffffffffffffrxxwwwwwwww|
-wwrfsffffffffffffffffffffffffffffffffffffffffffffffffrwwwwwwwwww|
-wwrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrwwwwwwwwww|
-wwrfgfffgggggggggggggfffuuuuuuuuuuuuuffffffffffffffffrwwwwwwwwww|
-wwrfgfffgggggggggggfffffuuuuuuuuuuuuuuuuuuuuuuuuuuuufrwwwwwwwwww|
-wwrfgfffggggggggggffffffuuuuuuuuuuuuuuuuuuuuuuuuuuuffrwwwwwwwwww|
-wwrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrwwwwwwwwww|
-fyfgggggfffyyfggggggfffyyyfggggggggggggggggfffgggggggggggggggggg|
+pqiqrrrrrrqrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
+ddttuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuutttttttttttttttoooodddddd|
+ddthhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhtdddddddddd|
+ddtfgfffgggggggggfffffffvvvvvvvvvvvvvfffffffffffffffftddddddoood|
+ddtfgggfggggffffffffffffvvvvvvvvvvvvvfffffffffffffffftdddddddddd|
+ddtfgfffgggggggggfffffffvvvvvvvvvvvvvfffffffffffffffftddddddoood|
+ddtfgfffggggggggggffffffvvvvvvvvvvvvvfffffffffffffffftddddddoood|
+ddtfgfffgggggggggggggfffvvvvvvvvvvvvvfffffffffffffffftdddddddddd|
+dwtfufffffffffffffffffffffffffffffffffffffffffffffffftdkkdlldood|
+ddtfgfffgggggggggfffffffvvvvvvvvvvvvvvffffffffffffffftddddddoood|
+ddtfufffffffffffffffffffffffffffffffffffffffffffffffftdddddddddd|
+mmtfgfffgggggggggggfffffvvvvvvvvvvvvvfffffffffffffffftmmmmmmmmmm|
+xytfufffffffffffffffffffffffffffffffffffffffffffffffftyyxxxxxxxx|
+xxtfgfffgggggggggggggfffvvvvvvvvvvvvvfffffffffffffffftxxxxxxxxxx|
+xxtfgfffgggggggggggfffffvvvvvvvvvvvvvvvvvvvvvvvvvvvvftxxxxxxxxxx|
+xxtfgfffggggggggggffffffvvvvvvvvvvvvvvvvvvvvvvvvvvvfftxxxxxxxxxx|
+xxttttttttttttttttttttttttttttttttttttttttttttttttttttxxxxxxxxxx|
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
+fzfgggggfffzzfggggggfffzzzfggggggggggggggggfffgggggggggggggggggg|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -65,11 +65,12 @@ n: fg=#c49bff bg=#171b23
 o: fg=#949dad bg=#171b23
 p: fg=#c49bff bg=#2a3242
 q: fg=#c9d1dc bg=#2a3242
-r: fg=#c49bff bg=#1b2029
-s: fg=#c49bff bg=#1b2029 bold
-t: fg=#949dad bg=#2a3242
-u: fg=#949dad bg=#1b2029 italic
-v: fg=#c9d1dc bg=#171b23 bold
-w: fg=#c9d1dc bg=#12151c
-x: fg=#949dad bg=#12151c
-y: fg=#c9d1dc bg=#1b2029 bold
+r: fg=#c9d1dc bg=#2a3242 bold
+s: fg=#949dad bg=#2a3242
+t: fg=#c49bff bg=#1b2029
+u: fg=#c49bff bg=#1b2029 bold
+v: fg=#949dad bg=#1b2029 italic
+w: fg=#c9d1dc bg=#171b23 bold
+x: fg=#c9d1dc bg=#12151c
+y: fg=#949dad bg=#12151c
+z: fg=#c9d1dc bg=#1b2029 bold

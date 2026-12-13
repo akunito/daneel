@@ -31,8 +31,9 @@ pub enum Then {
         pane: i64,
         on: bool,
     },
-    /// The tab of this machine's pane gets that name.
+    /// The tab of this machine's pane gets that name, if that pane is still of the server with that number.
     Rename {
+        server: i64,
         pane: i64,
         name: String,
     },
@@ -108,8 +109,15 @@ pub struct Panel {
     pub(crate) until: Option<Instant>,
     /// The selected pane's menu (board 29).
     pub(crate) menu: Option<crate::rowmenu::Open>,
-    /// Its tab's new name being typed, in the footer: the pane, the line editor.
-    pub(crate) renaming: Option<(i64, crate::rename::Rename)>,
+    /// Its tab's new name being typed, in the footer: the server's number and the pane, the line editor.
+    pub(crate) renaming: Option<((i64, i64), crate::rename::Rename)>,
+    /// The tabs here that show another machine's pane (their `@daneel_target`), looked up when the menu opens: Close view is dim on a
+    /// pane that has none. `None`: not looked up.
+    pub(crate) views: Option<Vec<String>>,
+    /// Looked up for this menu already (where tmux did not answer, `views` stays `None`: not known, Close view is not dim).
+    pub(crate) looked: bool,
+    /// Where the menu box was last drawn: first and last row, first and last column. A click in it that is on no item does nothing.
+    pub(crate) menu_box: Option<(usize, usize, usize, usize)>,
     /// What the last drawing put on each row: the line of the list (a click selects it).
     pub(crate) rows: Vec<Option<usize>>,
     /// Where the menu's items were drawn: row, first and last column, the item.
@@ -152,6 +160,9 @@ impl Panel {
             until: None,
             menu: None,
             renaming: None,
+            views: None,
+            looked: false,
+            menu_box: None,
             rows: Vec::new(),
             menu_rows: Vec::new(),
             snooze_minutes: 15,
@@ -216,6 +227,14 @@ impl Panel {
     }
 
     pub fn paste(&mut self, text: &str) {
+        // the rename line's, or nothing while the menu is open (audit D4b: it went into the filter)
+        if let Some((_, edit)) = &mut self.renaming {
+            edit.paste(text);
+            return;
+        }
+        if self.menu.is_some() {
+            return;
+        }
         self.help = false;
         self.typing = true;
         for c in text.chars() {
@@ -329,18 +348,21 @@ impl Panel {
             return Then::Stay;
         }
         let (x, y) = (usize::from(m.x), usize::from(m.y));
-        // the buttons without shift, alt or ctrl
-        match m.button {
-            64 => {
-                self.step(-1);
-                return Then::Stay;
-            }
-            65 => {
-                self.step(1);
-                return Then::Stay;
-            }
-            0 | 2 => {}
+        // the buttons without shift, alt or ctrl; the wheel moves the menu's choice while it is open, else the list (audit D4b: it moved
+        // the list under the menu)
+        let by = match m.button {
+            64 => -1,
+            65 => 1,
+            0 | 2 => 0,
             _ => return Then::Stay,
+        };
+        if by != 0 {
+            if self.menu.is_some() {
+                self.menu_step(by);
+            } else {
+                self.step(by);
+            }
+            return Then::Stay;
         }
         if self.menu.is_some() {
             let item = self
@@ -348,19 +370,20 @@ impl Panel {
                 .iter()
                 .find(|r| r.0 == y && (r.1..=r.2).contains(&x))
                 .map(|r| r.3);
+            let inside = self.menu_box.is_some_and(|(top, bottom, left, right)| {
+                (top..=bottom).contains(&y) && (left..=right).contains(&x)
+            });
             match (m.button, item) {
                 (0, Some(i)) => {
-                    let Some(d) = crate::rowmenu::ITEMS[i] else {
-                        return Then::Stay;
+                    return match crate::rowmenu::ITEMS[i] {
+                        Some(d) => self.choose(d),
+                        None => Then::Stay,
                     };
-                    if self.why_not(d).is_none() {
-                        self.menu = None;
-                    }
-                    return self.act(d);
                 }
-                (_, Some(_)) => return Then::Stay,
+                // its border, title, lines or a right click on it: nothing under it is clicked (audit D4b)
+                _ if inside => return Then::Stay,
                 // outside: the menu goes; a right click on a row opens that one's
-                _ => self.menu = None,
+                _ => self.close_menu(),
             }
         }
         let Some(line) = self.rows.get(y).copied().flatten() else {

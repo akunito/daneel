@@ -764,8 +764,6 @@ fn the_panes_of_this_machine() {
     );
 }
 
-/// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
-/// asks can be snoozed.
 /// Board 29: the row menu's items that act, in a real tmux. `.` then `Y` puts the target id in tmux's buffer; `X` closes the tab here that
 /// shows another machine's pane, and on this machine's it is dim and says why; `r` renames this machine's tab.
 #[test]
@@ -836,6 +834,14 @@ fn the_row_menu_acts() {
     );
     key("X");
     wait_for(&s, |t| t.contains("not open here"));
+    // with no view of it here, its menu has Close view dim (the menu looks when it opens)
+    key(".");
+    wait_for(&s, |t| {
+        t.lines()
+            .any(|l| l.contains("Close view") && l.contains("not open here"))
+    });
+    key("Escape");
+    wait_for(&s, |t| !t.contains("Copy target id"));
     // this machine's: X is dim and says why; r renames its tab
     key("Down");
     key("X");
@@ -882,8 +888,24 @@ fn the_row_menu_acts() {
     click(0, 12, y);
     wait_for(&s, |t| t.contains("copied: host-b/42-99/5"));
     assert_eq!(s.ok(&["show-buffer"]), "host-b/42-99/5");
+    // the panel asked for the mouse (1000, SGR 1006), and gives it back when it ends (audit D4b: no test saw either)
+    let flags = || {
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            PANE,
+            "#{mouse_standard_flag}#{mouse_sgr_flag}",
+        ])
+    };
+    assert_eq!(flags().trim(), "11");
+    key("q");
+    wait_for(&s, |t| t.contains("rc 0"));
+    assert_eq!(flags().trim(), "00");
 }
 
+/// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
+/// asks can be snoozed.
 #[test]
 fn z_snoozes_an_ask() {
     if !tmux_present() {

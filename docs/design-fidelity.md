@@ -58,7 +58,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 
 ## The panel's row menu (board 29)
 
-`.` on the selected row, or a right click on a row, opens its menu, drawn by the panel inside its own grid in the colours of the bar's tmux menus (display-menu does nothing over a popup). Every item is always there in the same place; one that cannot be done now is dim, with why in italics. Every item's key works on the list too; a dim one's says why in the footer for 1.5 s. ↑↓ choose (the dim ones are skipped), ⏎ does it, esc goes back to the list. The mouse: a popup passes it to the panel once the panel asks (measured on 3.7b); a left click selects a row or does an item, outside the box it closes the menu, the wheel moves along the list.
+`.` on the selected row, or a right click on a row, opens its menu, drawn by the panel inside its own grid in the colours of the bar's tmux menus (display-menu does nothing over a popup): under its row, or above it; where neither has room, without the lines between groups, and only where that does not fit either, over its row with the items around the chosen one. Every one of the 14 items is always there in the same place; one that cannot be done now is dim, with why in italics. Every item's key works on the list too; a dim one's says why in the footer for 1.5 s. ↑↓ choose (the dim ones are skipped), ⏎ does it, esc goes back to the list. The mouse: a popup passes it to the panel once the panel asks (measured on 3.7b); a left click selects a row or does an item, a click on the box elsewhere does nothing, outside the box it closes the menu; the wheel moves along the list, or the menu's choice while it is open. While the filter is typed, the mouse does nothing.
 
 | In the picture | Today | What is missing |
 |---|---|---|
@@ -69,7 +69,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |
 | Y Copy target id | Yes: `host/PID-START/pane` into tmux's buffer and, through `set-buffer -w`, the client's clipboard | |
 | w Wake | Dim: "online", or "no wake address" | hosts.<n>.wake |
-| X Close view | Yes: the tab here that shows that pane; dim on this machine's ("it runs here") | |
+| X Close view | Yes: the tab here that shows that pane; dim on this machine's ("it runs here") and, once the menu has looked (when it opens), where no tab here shows it ("not open here") | |
 | Why in italics, after the label | The same, in a column after the labels | The board's reasons where a state decides; "not built yet" where the item is not built whatever the state |
 | The panel's help | `.` and one line with the menu's keys | Board 31's help (D4d); at 64×24 the legend no longer fits under the keys |
 

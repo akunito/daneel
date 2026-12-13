@@ -61,6 +61,20 @@ fn bytes_are_keys_however_they_are_split() {
             vec![k(Char('a')), paste("q\r\x1b[Ax"), k(Char('b'))],
         ),
         (b"\x1b[200~\x1b[201~", vec![paste("")]),
+        // a mouse report, split anywhere (audit D4b)
+        (
+            b"a\x1b[<2;20;5Mk",
+            vec![
+                k(Char('a')),
+                Got::Mouse(daneel_term::Mouse {
+                    button: 2,
+                    x: 19,
+                    y: 4,
+                    press: true,
+                }),
+                k(Char('k')),
+            ],
+        ),
     ] {
         assert_eq!(all(&[bytes]), want, "{bytes:x?}");
         for i in 0..=bytes.len() {

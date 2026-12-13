@@ -112,6 +112,11 @@ pub fn run(
         }
     });
     loop {
+        // the menu has just opened: which views are here, once (Close view is dim on a pane that has none)
+        if panel.menu.is_some() && !panel.looked {
+            panel.views = own::views(&mine);
+            panel.looked = true;
+        }
         let (w, h) = terminal.size();
         // Gone, and nobody left to tell.
         if terminal.show(panel.render(w, h)).is_err() {
@@ -186,26 +191,24 @@ pub fn run(
                             Err(why) => why,
                         })
                     }
-                    // `--`: a name may begin with a minus. As an argument, never parsed by tmux.
-                    Then::Rename { pane, name } => {
-                        let pane = format!("%{pane}");
-                        let name = daneel_transport::last_arg(&name);
-                        let args = ["rename-window", "-t", &pane, "--", &name];
-                        panel.say(
-                            match daneel_transport::local_tmux(&mine, &args, Duration::from_secs(1))
-                            {
-                                Some(_) => "renamed",
-                                None => "that pane is gone",
-                            },
-                        )
+                    Then::Rename { server, pane, name } => {
+                        panel.say(match own::rename(&mine, server, pane, &name) {
+                            Ok(()) => "renamed",
+                            Err(why) => why,
+                        })
                     }
                     Then::Copy(id) => match own::copy(&mine, &id) {
                         Ok(()) => panel.say(format!("copied: {id}")),
                         Err(why) => panel.say(why),
                     },
+                    // the host as this configuration names it, as for a view (join): nothing the service says goes into a tmux format
                     Then::CloseView { host, server, pane } => {
                         let server = format!("{}-{}", server.pid, server.start_time);
-                        panel.say(match own::close_view(&mine, &host, &server, pane) {
+                        let Some(host) = mine.enabled_hosts().find(|h| h.name == host) else {
+                            panel.say("that machine is not in this configuration");
+                            continue;
+                        };
+                        panel.say(match own::close_view(&mine, &host.name, &server, pane) {
                             Ok(()) => "the view is closed",
                             Err(why) => why,
                         })

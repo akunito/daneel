@@ -4,7 +4,7 @@
 use crate::model::{Panel, Then, with_name};
 use crate::rename::{Done, Rename};
 use daneel_client::menu::{HostState, state_of};
-use daneel_client::panel::{HostPanes, PaneRow};
+use daneel_client::panel::{HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::Do;
 use daneel_core::state::AgentState;
 use daneel_term::Key;
@@ -38,6 +38,7 @@ pub(crate) const BRIEF: Duration = Duration::from_millis(1500);
 /// The menu of one pane: it closes when that pane is no longer the selected one (gone, or the list moved under it).
 pub(crate) struct Open {
     pub(crate) host: String,
+    pub(crate) server: Option<ServerId>,
     pub(crate) pane: i64,
     /// The chosen item, in `ITEMS`.
     pub(crate) at: usize,
@@ -48,6 +49,7 @@ enum Can {
     Then(Then),
     /// The pane's tab gets a new name, typed in the footer.
     Rename {
+        server: i64,
         pane: i64,
         label: String,
         name: String,
@@ -82,13 +84,16 @@ impl Panel {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
 
-    /// What doing `d` on this pane does, or why it cannot.
-    fn can(&self, d: Do, h: &HostPanes, p: &PaneRow) -> Result<Can, Cow<'static, str>> {
+    /// Why `d` cannot be done on this pane; `None`: it can. Drawn for every item twice a second while the menu is open, so it builds
+    /// nothing but a reason that names the host.
+    fn why(&self, d: Do, h: &HostPanes, p: &PaneRow) -> Option<Cow<'static, str>> {
         let here = self.here(h);
-        let local = self.local();
-        let server = h
-            .server
-            .ok_or(Cow::Borrowed("no tmux server answers there"));
+        let local = self.local().is_some();
+        let no_server = || {
+            h.server
+                .is_none()
+                .then_some(Cow::Borrowed("no tmux server answers there"))
+        };
         // this machine's, where it does not answer now; another's: so far only here
         let only_here = || {
             Cow::Borrowed(if here {
@@ -97,50 +102,72 @@ impl Panel {
                 "so far only on this machine"
             })
         };
-        let then = |t| Ok(Can::Then(t));
         match d {
-            Do::Open => match (local, state_of(h, self.own.name.as_deref())) {
-                (Some((server, pane)), _) => then(Then::Open { server, pane }),
-                (None, HostState::Here) => Err(Cow::Borrowed("this machine does not answer")),
-                (None, HostState::Online) => then(Then::Join {
+            Do::Open if local => None,
+            Do::Open => match state_of(h, self.own.name.as_deref()) {
+                HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
+                HostState::Online => no_server(),
+                HostState::Off => Some(Cow::Owned(format!("{} is off", h.name))),
+                HostState::Reconnecting => Some(Cow::Owned(format!("{} is reconnecting", h.name))),
+                HostState::Auth => Some(Cow::Owned(format!("{}: a person must fix it", h.name))),
+            },
+            Do::Rename => (!local).then(only_here),
+            Do::Seen if p.state != Some(AgentState::Done) => Some(Cow::Borrowed("it is not done")),
+            Do::Seen => (!local).then(only_here),
+            Do::Snooze if p.snoozed == 0 && !matches!(p.state, Some(AgentState::Blocked(_))) => {
+                Some(Cow::Borrowed("it does not ask"))
+            }
+            Do::Snooze | Do::CopyId => no_server(),
+            Do::CloseView if here => Some(Cow::Borrowed("it is no view: it runs here")),
+            Do::CloseView => no_server().or_else(|| {
+                // the views open here, once the run loop has looked (when the menu opens)
+                let s = h.server?;
+                let target = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
+                let views = self.views.as_ref()?;
+                (!views.contains(&target)).then_some(Cow::Borrowed("not open here"))
+            }),
+            // no wake address in the configuration yet (hosts.<n>.wake)
+            Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
+            Do::Wake if state_of(h, None) == HostState::Online => {
+                Some(Cow::Owned(format!("{} is online", h.name)))
+            }
+            Do::Wake => Some(Cow::Borrowed("no wake address")),
+            _ => Some(Cow::Borrowed(NOT_BUILT)),
+        }
+    }
+
+    /// What doing `d` on this pane does: only for one that `why` lets through.
+    fn then(&self, d: Do, h: &HostPanes, p: &PaneRow) -> Option<Can> {
+        let then = |t| Some(Can::Then(t));
+        let server = h.server;
+        match d {
+            Do::Open => match self.local() {
+                Some((server, pane)) => then(Then::Open { server, pane }),
+                None => then(Then::Join {
                     host: h.name.clone(),
                     server: server?,
                     pane: p.pane_id,
                 }),
-                (None, HostState::Off) => Err(Cow::Owned(format!("{} is off", h.name))),
-                (None, HostState::Reconnecting) => {
-                    Err(Cow::Owned(format!("{} is reconnecting", h.name)))
-                }
-                (None, HostState::Auth) => {
-                    Err(Cow::Owned(format!("{}: a person must fix it", h.name)))
-                }
             },
-            Do::Rename => match local {
-                Some((_, pane)) => Ok(Can::Rename {
+            Do::Rename => {
+                let (server, pane) = self.local()?;
+                Some(Can::Rename {
+                    server,
                     pane,
                     label: format!("{} {}", p.window, p.window_name),
                     name: p.window_name.clone(),
-                }),
-                None => Err(only_here()),
-            },
-            Do::Seen if p.state != Some(AgentState::Done) => Err(Cow::Borrowed("it is not done")),
-            Do::Seen => match local {
-                Some((server, pane)) => then(Then::Seen { server, pane }),
-                None => Err(only_here()),
-            },
-            Do::Snooze => {
-                let on = match (p.snoozed > 0, p.state) {
-                    (true, _) => false,
-                    (false, Some(AgentState::Blocked(_))) => true,
-                    _ => return Err(Cow::Borrowed("it does not ask")),
-                };
-                then(Then::Snooze {
-                    host: h.name.clone(),
-                    server: server?,
-                    pane: p.pane_id,
-                    on,
                 })
             }
+            Do::Seen => {
+                let (server, pane) = self.local()?;
+                then(Then::Seen { server, pane })
+            }
+            Do::Snooze => then(Then::Snooze {
+                host: h.name.clone(),
+                server: server?,
+                pane: p.pane_id,
+                on: p.snoozed == 0,
+            }),
             Do::CopyId => {
                 let s = server?;
                 then(Then::Copy(format!(
@@ -148,51 +175,49 @@ impl Panel {
                     h.name, s.pid, s.start_time, p.pane_id
                 )))
             }
-            Do::CloseView if here => Err(Cow::Borrowed("it is no view: it runs here")),
             Do::CloseView => then(Then::CloseView {
                 host: h.name.clone(),
                 server: server?,
                 pane: p.pane_id,
             }),
-            // no wake address in the configuration yet (hosts.<n>.wake)
-            Do::Wake if here => Err(Cow::Borrowed("it is the machine you are on")),
-            Do::Wake if state_of(h, None) == HostState::Online => {
-                Err(Cow::Owned(format!("{} is online", h.name)))
-            }
-            Do::Wake => Err(Cow::Borrowed("no wake address")),
-            _ => Err(Cow::Borrowed(NOT_BUILT)),
+            _ => None,
         }
     }
 
     /// Why each item of the selected pane's menu cannot be done (`None`: it can), for the drawing.
     pub(crate) fn why_not(&self, d: Do) -> Option<Cow<'static, str>> {
         let (h, p) = self.selected()?;
-        self.can(d, h, p).err()
+        self.why(d, h, p)
     }
 
-    /// `d` on the selected pane, from the list or from its menu.
+    /// `d` on the selected pane, from the list or from its menu. Never silent: what does nothing says why.
     pub(crate) fn act(&mut self, d: Do) -> Then {
-        // Not one that is out of sight: the first key brings it back.
+        // Not one that is out of sight: the first key brings it back, and that is what it does.
         if self.beyond {
-            if d == Do::Open {
-                self.beyond = false;
-            }
+            self.beyond = false;
             return Then::Stay;
         }
         let Some((h, p)) = self.selected() else {
+            self.brief("nothing is selected".to_owned());
             return Then::Stay;
         };
-        match self.can(d, h, p) {
-            Ok(Can::Then(t)) => t,
-            Ok(Can::Rename { pane, label, name }) => {
-                self.renaming = Some((pane, Rename::new(&label, &name)));
+        if let Some(why) = self.why(d, h, p) {
+            let said = format!("{}: {why}", label(d, h, p, self.snooze_minutes));
+            self.brief(said);
+            return Then::Stay;
+        }
+        match self.then(d, h, p) {
+            Some(Can::Then(t)) => t,
+            Some(Can::Rename {
+                server,
+                pane,
+                label,
+                name,
+            }) => {
+                self.renaming = Some(((server, pane), Rename::new(&label, &name)));
                 Then::Stay
             }
-            Err(why) => {
-                let said = format!("{}: {why}", label(d, h, p, self.snooze_minutes));
-                self.brief(said);
-                Then::Stay
-            }
+            None => Then::Stay,
         }
     }
 
@@ -203,14 +228,20 @@ impl Panel {
     }
 
     pub(crate) fn open_menu(&mut self) {
-        let Some((h, p)) = self.selected() else {
-            return;
-        };
         if self.beyond {
+            self.beyond = false;
             return;
         }
-        let (host, pane) = (h.name.clone(), p.pane_id);
-        let mut m = Open { host, pane, at: 0 };
+        let Some((h, p)) = self.selected() else {
+            self.brief("nothing is selected".to_owned());
+            return;
+        };
+        let mut m = Open {
+            host: h.name.clone(),
+            server: h.server,
+            pane: p.pane_id,
+            at: 0,
+        };
         m.at = (0..ITEMS.len()).find(|&i| self.choosable(i)).unwrap_or(0);
         self.menu = Some(m);
     }
@@ -219,17 +250,48 @@ impl Panel {
         ITEMS[i].is_some_and(|d| self.why_not(d).is_none())
     }
 
-    /// The menu stays only on the pane it was opened on.
+    /// The menu stays only on the pane it was opened on: gone, or out of the list, it goes too.
     pub(crate) fn menu_still_holds(&mut self) {
-        let holds = match (&self.menu, self.selected()) {
-            (Some(m), Some((h, p))) => h.name == m.host && p.pane_id == m.pane,
-            (None, _) => true,
-            (Some(_), None) => false,
+        let Some(m) = &self.menu else {
+            return;
         };
-        if !holds {
-            self.menu = None;
+        let is = |h: &HostPanes, p: &PaneRow| {
+            h.name == m.host && h.server == m.server && p.pane_id == m.pane
+        };
+        if self.selected().is_some_and(|(h, p)| is(h, p)) {
+            return;
+        }
+        let there = self.hosts.iter().any(|h| h.panes.iter().any(|p| is(h, p)));
+        self.menu = None;
+        self.views = None;
+        self.looked = false;
+        if !there {
             self.brief("that pane is gone".to_owned());
         }
+    }
+
+    /// The chosen item `by` on among what can be done, round; where nothing else can be, it stays.
+    pub(crate) fn menu_step(&mut self, by: isize) {
+        let Some(at) = self.menu.as_ref().map(|m| m.at) else {
+            return;
+        };
+        let n = ITEMS.len() as isize;
+        let mut i = at as isize;
+        for _ in 0..n {
+            i = (i + by).rem_euclid(n);
+            if self.choosable(i as usize) {
+                if let Some(m) = &mut self.menu {
+                    m.at = i as usize;
+                }
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn close_menu(&mut self) {
+        self.menu = None;
+        self.views = None;
+        self.looked = false;
     }
 
     /// A key while the menu is open: ↑↓ choose, ⏎ does it, an item's key does that one, esc goes back to the list.
@@ -238,35 +300,18 @@ impl Panel {
             return Then::Stay;
         };
         let d = with_name(k, |n| self.keys.find(n));
-        let step = |me: &Self, by: isize| {
-            let n = ITEMS.len() as isize;
-            let mut i = at as isize;
-            for _ in 0..n {
-                i = (i + by).rem_euclid(n);
-                if me.choosable(i as usize) {
-                    return i as usize;
-                }
-            }
-            at
-        };
         let chosen = match (k, d) {
             (Key::Enter, _) => ITEMS[at],
             (Key::Esc, _) | (_, Some(Do::Close | Do::Menu)) => {
-                self.menu = None;
+                self.close_menu();
                 return Then::Stay;
             }
             (Key::Up, _) | (_, Some(Do::Up)) => {
-                let to = step(self, -1);
-                if let Some(m) = &mut self.menu {
-                    m.at = to;
-                }
+                self.menu_step(-1);
                 return Then::Stay;
             }
             (Key::Down, _) | (_, Some(Do::Down)) => {
-                let to = step(self, 1);
-                if let Some(m) = &mut self.menu {
-                    m.at = to;
-                }
+                self.menu_step(1);
                 return Then::Stay;
             }
             (_, Some(d)) if ITEMS.contains(&Some(d)) => Some(d),
@@ -275,19 +320,23 @@ impl Panel {
         let Some(d) = chosen else {
             return Then::Stay;
         };
-        // a dim one says why and the menu stays
+        self.choose(d)
+    }
+
+    /// An item of the menu, by key, ⏎ or a click: a dim one says why and the menu stays.
+    pub(crate) fn choose(&mut self, d: Do) -> Then {
         if self.why_not(d).is_none() {
-            self.menu = None;
+            self.close_menu();
         }
         self.act(d)
     }
 
     /// A key while the tab's new name is typed.
     pub(crate) fn rename_key(&mut self, k: Key) -> Then {
-        let Some((pane, edit)) = &mut self.renaming else {
+        let Some(((server, pane), edit)) = &mut self.renaming else {
             return Then::Stay;
         };
-        let pane = *pane;
+        let (server, pane) = (*server, *pane);
         match edit.key(k) {
             None => Then::Stay,
             Some(Done::Cancel) => {
@@ -296,7 +345,7 @@ impl Panel {
             }
             Some(Done::Save(name)) => {
                 self.renaming = None;
-                Then::Rename { pane, name }
+                Then::Rename { server, pane, name }
             }
         }
     }
@@ -406,7 +455,7 @@ mod tests {
             Some("so far only on this machine")
         );
         assert_eq!(why(&c, Do::Wake).as_deref(), Some("no wake address"));
-        // all 15 drawn, the dim ones with their why, in the board's order
+        // all 14 drawn, the dim ones with their why, in the board's order
         let mut c = c;
         c.key(Key::Char('.'));
         let t = text(&mut c, 100, 40);
@@ -558,6 +607,7 @@ mod tests {
         assert_eq!(
             p.key(Key::Enter),
             Then::Rename {
+                server: 1,
                 pane: 2,
                 name: "docs".to_owned()
             }
@@ -628,10 +678,100 @@ mod tests {
         assert_eq!((p.at, p.menu.is_none()), (before, true));
     }
 
+    /// Audit D4b: a paste while renaming is the name's, and under the menu nothing; the wheel under the menu moves its choice, not the
+    /// list; a click on the box that is on no item hits nothing under it.
+    #[test]
+    fn nothing_goes_under_the_menu() {
+        use daneel_term::Mouse;
+        let mut p = on("host-a", 2);
+        p.key(Key::Char('r'));
+        p.paste("docs");
+        assert_eq!(p.filter, "");
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Rename {
+                server: 1,
+                pane: 2,
+                name: "docs".to_owned()
+            }
+        );
+        p.key(Key::Char('.'));
+        p.paste("web");
+        assert_eq!(
+            (p.filter.as_str(), p.typing, p.menu.is_some()),
+            ("", false, true)
+        );
+        let at = p.menu.as_ref().map(|m| m.at);
+        let wheel = |b| Mouse {
+            button: b,
+            x: 0,
+            y: 0,
+            press: true,
+        };
+        p.mouse(wheel(65));
+        assert!(
+            p.selected().is_some_and(|(_, r)| r.pane_id == 2),
+            "the list stays"
+        );
+        assert_ne!(p.menu.as_ref().map(|m| m.at), at, "the choice moves");
+        p.mouse(wheel(64));
+        assert_eq!(p.menu.as_ref().map(|m| m.at), at);
+        // on its border and its lines: nothing; a long list under it
+        let t = text(&mut p, 100, 40);
+        let (top, bottom, left, right) = p.menu_box.expect("drawn");
+        let line = t
+            .lines()
+            .position(|l| l.contains('├'))
+            .expect("a line between groups");
+        for (x, y) in [
+            (left, top),
+            (right, bottom),
+            (left + 3, line),
+            (right, line),
+        ] {
+            assert_eq!(
+                p.mouse(Mouse {
+                    button: 0,
+                    x: x as u16,
+                    y: y as u16,
+                    press: true
+                }),
+                Then::Stay
+            );
+            assert!(
+                p.menu.is_some() && p.selected().is_some_and(|(_, r)| r.pane_id == 2),
+                "{x},{y}"
+            );
+        }
+    }
+
+    /// Close view is dim where the panel has looked and no tab here shows the pane; a key past the list's edge brings the selected row back,
+    /// and with nothing selected a key says so.
+    #[test]
+    fn never_silent() {
+        let mut b = on("host-b", 5);
+        b.views = Some(vec!["host-b/3-4/9".to_owned()]);
+        assert_eq!(why(&b, Do::CloseView).as_deref(), Some("not open here"));
+        b.views = Some(vec!["host-b/3-4/5".to_owned()]);
+        assert_eq!(why(&b, Do::CloseView), None);
+        let mut p = on("host-a", 1);
+        p.beyond = true;
+        assert_eq!(p.key(Key::Char('Y')), Then::Stay);
+        assert!(!p.beyond, "brought back");
+        let mut none = panel();
+        none.key(Key::Char('/'));
+        for c in "nothing like it".chars() {
+            none.key(Key::Char(c));
+        }
+        none.key(Key::Enter);
+        none.key(Key::Char('Y'));
+        assert_eq!(none.message.as_deref(), Some("nothing is selected"));
+    }
+
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.
     #[test]
     fn a_low_panel_still_has_the_chosen_item() {
-        for h in [3, 6, 12, 17, 19, 24] {
+        for h in [3, 6, 12, 17, 19, 24, 25, 40] {
             let mut p = on("host-a", 1);
             p.key(Key::Char('.'));
             // Rename, then Snooze (Mark seen is dim)
@@ -643,7 +783,9 @@ mod tests {
             if h >= 4 {
                 assert!(t.contains("Snooze"), "{h}:\n{t}");
             }
-            assert_eq!(t.contains('├'), h >= 20, "{h}:\n{t}");
+            // under its row with the lines between groups from 25 rows on: the title, search and rule, NEED YOU, the row, 19 for the box, the
+            // footer
+            assert_eq!(t.contains('├'), h >= 25, "{h}:\n{t}");
         }
     }
 }
