@@ -621,6 +621,51 @@ fn a_bar_menu_stays_after_the_release() {
         (true, false),
         "opened on the press, it was there and the release closed it (why bar.nix opens on the release)"
     );
+    // Hand check D4, round 2: a left click on an item runs it. A menu that `daneel menu` opens is not one of a mouse binding, so tmux
+    // gives it the mouse only with -M (tmux(1)); without it the click closed the menu and ran nothing, and with -O as well (menu.rs).
+    t(&[
+        "bind-key",
+        "-n",
+        "MouseUp3Status",
+        &format!("if -F '#{{m:h[0-9]*,#{{mouse_status_range}}}}' {{ {menu} }}"),
+    ]);
+    let at = |f: &str, what: &str| -> Option<(usize, usize)> {
+        f.lines()
+            .enumerate()
+            .find_map(|(y, l)| l.find(what).map(|i| (l[..i].chars().count() + 2, y + 1)))
+    };
+    let f = frame(0);
+    let (x, y) = at(f.lines().last().unwrap_or(""), " host-a ")
+        .map(|(x, _)| (x + 1, f.lines().count()))
+        .expect("its chip");
+    let sgr = |b: u8, x: usize, y: usize, e: char| {
+        l.h.tmux(
+            "outer",
+            &[
+                "send-keys",
+                "-t",
+                "main:0",
+                "-l",
+                &format!("\x1b[<{b};{x};{y}{e}"),
+            ],
+        )
+    };
+    sgr(2, x, y, 'M');
+    sgr(2, x, y, 'm');
+    let (ix, iy) = daneel_lab::until("the host menu", ms(3000), ms(20), || {
+        let f = frame(0);
+        at(&f, "Panel for host-a").ok_or(f)
+    });
+    sgr(0, ix, iy, 'M');
+    sgr(0, ix, iy, 'm');
+    daneel_lab::until("the item ran", ms(3000), ms(20), || {
+        let f = frame(0);
+        if f.contains("panel --host @1") {
+            Ok(())
+        } else {
+            Err(f)
+        }
+    });
 }
 
 /// Board 27's "Rename (alias)…" (D4e): `daneel alias` changes what the bar shows for a host in the running service, with no restart (which

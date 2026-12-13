@@ -450,7 +450,11 @@ impl Menu {
         let c = |v: u32| format!("#{v:06x}");
         let mut a: Vec<String> = [
             "display-menu",
-            "-O",
+            // tmux gives the mouse only to a menu that a mouse binding opened (tmux(1)); this one run-shell opens: without -M a left click on
+            // an item closed it and ran nothing (hand check D4, round 2). Not -O: with it the click ran nothing either (measured on 3.7b and
+            // 3.8a, a menu opened from the command line: -M runs the item, -O -M, -O and neither do not); bar.nix opens these on the release,
+            // which -O was for.
+            "-M",
             "-b",
             "rounded",
             "-S",
@@ -751,7 +755,7 @@ mod tests {
         let h = host("host-#x", Health::Ok, Some(1), vec![]);
         let m = host_menu(&h, HostState::Online);
         let a = m.argv("client-1", "12", "%3");
-        assert_eq!(&a[..3], ["display-menu", "-O", "-b"]);
+        assert_eq!(&a[..3], ["display-menu", "-M", "-b"]);
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
         assert!(
