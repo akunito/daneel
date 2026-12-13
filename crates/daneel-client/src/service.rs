@@ -211,17 +211,17 @@ pub fn serve(
             s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log, &toasting));
         }
         for (host, state) in hosts.iter().zip(&states) {
-            let (agents, log, changed) = (&agents, &log, &changed);
+            let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
             let reconnect = config.reconnect;
             s.spawn(move || {
                 watch(
                     agents,
                     host,
                     state,
-                    config.poll_interval,
-                    reconnect,
+                    (config.poll_interval, reconnect),
                     changed,
                     log,
+                    toasting,
                 )
             });
         }
@@ -327,10 +327,10 @@ fn watch(
     agents: &Agents,
     host: &Host,
     state: &Mutex<State>,
-    interval: Duration,
-    reconnect: Reconnect,
+    (interval, reconnect): (Duration, Reconnect),
     changed: &Changed,
     log: &Log,
+    toasting: &Toasting,
 ) {
     let mut backoff = Backoff::new(&reconnect);
     let mut up = None;
@@ -358,6 +358,15 @@ fn watch(
             Ok(r) => {
                 backoff.good(now);
                 let mut held = lock(state);
+                // board 23: a host that was down (◐ shown) is back; every client hears it
+                if held.down.is_some() {
+                    host_toast(
+                        toasting,
+                        '●',
+                        &host.name,
+                        &format!("{} back online", host.name),
+                    );
+                }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
                 *held = State {
@@ -372,10 +381,31 @@ fn watch(
             }
             Err(e) => {
                 let mut held = lock(state);
+                let human = e.code.exit() == daneel_core::Exit::Human;
+                let was = held.error.as_ref().map(|(e, _)| e.code);
+                if human && was != Some(e.code) {
+                    let what = status::human_word(e.code);
+                    let said = format!("{} · {what} · daneel doctor", host.name);
+                    let t = crate::toast::Toast {
+                        kind: crate::toast::Kind::Failure,
+                        glyph: '⚠',
+                        subject: host.name.clone(),
+                        text: said,
+                    };
+                    lock(&toasting.queue).0.push(toasting.ms(), None, &t);
+                }
                 held.error = Some((e, since_boot()));
                 held.misses = held.misses.saturating_add(1);
                 if held.misses == 2 {
                     held.down = Some(unix_now());
+                    if !human {
+                        host_toast(
+                            toasting,
+                            '◐',
+                            &host.name,
+                            &format!("{} lost · retrying", host.name),
+                        );
+                    }
                 }
                 drop(held);
                 // Never more often than a host that works.
@@ -565,6 +595,18 @@ fn answer(
         render(&rows, Source::Service)
     };
     peer.write_all(report.to_wire().as_bytes())
+}
+
+/// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
+/// first.
+fn host_toast(toasting: &Toasting, glyph: char, host: &str, text: &str) {
+    let t = crate::toast::Toast {
+        kind: crate::toast::Kind::Host,
+        glyph,
+        subject: host.to_owned(),
+        text: text.to_owned(),
+    };
+    lock(&toasting.queue).0.push(toasting.ms(), None, &t);
 }
 
 /// `CLIENT KIND GLYPH SUBJECT␟TEXT`: a toast for that client (`-`: every client). What to answer: `ok`, or `ERR` and why.

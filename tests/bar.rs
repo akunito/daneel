@@ -627,6 +627,17 @@ fn a_toast_is_for_its_client() {
             || a.contains("2 web · seen")
             || b.contains("2 web · seen"))
     });
+    // a host that stops answering: from its second missed poll every client hears it, and when it is back
+    let agent = l.h.path("host-b").join("bin/daneel-agent");
+    let good = std::fs::read_to_string(&agent).expect("read");
+    l.h.install_agent("host-b", "#!/bin/sh\nexit 255\n");
+    wait("lost, on both", &|a, b| {
+        a.contains("◐ host-b lost · retrying") && b.contains("◐ host-b lost · retrying")
+    });
+    l.h.install_agent("host-b", &good);
+    wait("back, on both", &|a, b| {
+        a.contains("● host-b back online") && b.contains("● host-b back online")
+    });
 }
 
 /// A server that starts again knows nothing: it may say so, but not that nothing waits.

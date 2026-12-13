@@ -237,6 +237,16 @@ fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
     }
 }
 
+/// What a person has to fix on a host, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
+pub(crate) fn human_word(code: Code) -> &'static str {
+    match code {
+        Code::HostAuth => "auth",
+        Code::HostKeyUnknown | Code::HostKeyChanged => "host key",
+        Code::TmuxDown => "no tmux",
+        c => c.name(),
+    }
+}
+
 fn chip(out: &mut String, h: &HostStatus, own: bool) {
     let paper = theme::HOST_CHIP;
     let of = |color| ink(color, paper);
@@ -245,12 +255,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.code.exit() == Exit::Human => {
             // What the person has to fix, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
-            let what = match e.code {
-                Code::HostAuth => "auth",
-                Code::HostKeyUnknown | Code::HostKeyChanged => "host key",
-                Code::TmuxDown => "no tmux",
-                c => c.name(),
-            };
+            let what = human_word(e.code);
             let _ = write!(out, "{}⚠ {what} ", of(theme::ASKS));
         }
         (Some(_), _) => {
