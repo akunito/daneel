@@ -274,7 +274,7 @@
           # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
           feature-map = mkCheck "feature-map" [ ] ''
             # the map names nix/ files too, which the source leaves out so that the packages do not depend on them
-            cp -r ${./nix} nix && chmod -R u+w nix
+            mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
             scripts/check-feature-map
             for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
@@ -515,7 +515,7 @@
           # The bar's colours are theme.rs's, and the Rust surfaces have none of their own. It can fail: a token that differs, a colour that is no
           # token, a sequence's R;G;B that is none, a colour literal in the TUI.
           theme = mkCheck "theme" [ ] ''
-            cp -r ${./nix} nix && chmod -R u+w nix
+            mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
             scripts/check-theme
             for case in 'nix/tmux/bar.nix|s/^  error = "#f27a80";/  error = "#f07178";/' 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' \
               'nix/tmux/drag.nix|s/48;2;196;155;255m/48;2;196;155;254m/' 'crates/daneel-tui/src/rename.rs|$a const X: u32 = 0x123456;'; do
