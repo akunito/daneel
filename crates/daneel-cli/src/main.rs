@@ -44,6 +44,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
   config list             every key: --section S, --changed (what a file sets), --all
+  config export           what the configuration sets, as TOML (--section S; local keys are left out)
+  config import FILE      every key of FILE into local.toml, or the file of --scope; --dry-run shows what changes
   config set KEY VALUE    set a key in local.toml; --scope shared: config.toml, machine: its [machine.SELF] table
   config unset KEY        take a key out of local.toml, or of the file of --scope
   actions                 list the actions
@@ -257,10 +259,11 @@ fn run(a: &Args) -> Result<Output, Error> {
     if (a.out.is_some() || a.no_redact) && !exporting {
         return Err(usage("--out and --no-redact go with export"));
     }
-    if a.scope.is_some() && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
-        return Err(usage("--scope goes with config set and config unset"));
+    if a.scope.is_some() && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..])
+    {
+        return Err(usage("--scope goes with config set, unset and import"));
     }
-    if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
+    if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..]) {
         return Err(usage(
             "--dry-run goes with a command that changes something",
         ));
@@ -293,6 +296,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         ["config", "get", key] => get(a, key),
         ["config", "list"] => config_list(a),
+        ["config", "export"] => config_export(a),
+        ["config", "import", file] => config_import(a, file),
         ["config", "explain"] => explain(a, None),
         ["config", "explain", key] => explain(a, Some(key)),
         ["config", "set", key, value] => {
@@ -747,6 +752,89 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
         ),
     ]);
     Ok(Output::ok(text, json))
+}
+
+/// `config export [--section S]`: what the configuration sets there, as TOML with a line that says where it comes from, or the tree with --json.
+fn config_export(a: &Args) -> Result<Output, Error> {
+    let l = layers(a)?;
+    let me = l
+        .config()?
+        .self_name
+        .unwrap_or_else(|| "this machine".to_owned());
+    let (toml, tree) = config::edit::export(&l, a.section.as_deref())?;
+    let what = a.section.as_deref().unwrap_or("configuration");
+    let text =
+        format!("# daneel {what} · exported from {me} · import with daneel config import\n{toml}");
+    Ok(Output::ok(text, tree))
+}
+
+/// `config import FILE [--scope S] [--dry-run]`: every key of the file, in one change; what changes, from what it is now to what it will be.
+fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
+    if a.config.is_some() {
+        return Err(usage(
+            "--config is one file; an import goes to a file of the configuration directory",
+        ));
+    }
+    let tree = config::read_tree(file.as_ref())?;
+    let scope = a.scope.unwrap_or(config::keys::Scope::Local);
+    let now = layers(a).ok();
+    let (c, changed) = config::edit::import(&dir()?, scope, &tree, a.dry_run)?;
+    let write = !a.dry_run && c.is_new();
+    if write {
+        c.write()?;
+    }
+    let name = file_of(&c.file.to_string_lossy());
+    let verb = if a.dry_run {
+        "would change"
+    } else if write {
+        "changed"
+    } else {
+        "says so already:"
+    };
+    let mut text = format!(
+        "{name} {verb} {} key{}\n",
+        changed.len(),
+        if changed.len() == 1 { "" } else { "s" }
+    );
+    let mut rows = Vec::new();
+    for key in &changed {
+        let was = now
+            .as_ref()
+            .and_then(|l| l.explain(Some(key)).ok())
+            .and_then(|e| e.into_iter().next());
+        let was = match was {
+            Some(e) => e
+                .value
+                .as_ref()
+                .map_or_else(|| e.default.unwrap_or("nothing").to_owned(), shown),
+            None => "nothing".to_owned(),
+        };
+        let parts: Vec<&str> = key.split('.').collect();
+        let new = parts
+            .iter()
+            .try_fold(&tree, |v, k| v.get(k))
+            .map_or_else(String::new, shown);
+        if was == new {
+            // Another file says the same: the key is now set here too, and a change there no longer shows on this machine.
+            text.push_str(&format!("● {key}  {new}, now also set in {name}\n"));
+        } else {
+            text.push_str(&format!("● {key}  {was} → {new}\n"));
+        }
+        rows.push(Value::object([
+            ("key", Value::from(key.as_str())),
+            ("from", Value::from(was)),
+            ("to", Value::from(new)),
+        ]));
+    }
+    Ok(Output::ok(
+        text,
+        Value::object([
+            ("file", Value::from(c.file.to_string_lossy().into_owned())),
+            ("scope", Value::from(scope.name())),
+            ("changed", Value::Bool(write)),
+            ("keys", Value::Array(rows)),
+        ]),
+    ))
 }
 
 /// `config list [--section S] [--changed] [--all]`: each key with its value or default, where it comes from, its scope and what applies it, in

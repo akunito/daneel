@@ -62,10 +62,24 @@ pub static ACTIONS: &[Action] = &[
         panel: false,
     },
     Action {
+        id: "config.export",
+        args: &[],
+        risk: Risk::None,
+        summary: "what the configuration sets, as TOML to carry to another machine",
+        panel: false,
+    },
+    Action {
         id: "config.get",
         args: &["key"],
         risk: Risk::None,
         summary: "one key: its value, default, file, scope and what applies it",
+        panel: false,
+    },
+    Action {
+        id: "config.import",
+        args: &["file"],
+        risk: Risk::Confirm,
+        summary: "every key of a file, in one checked change",
         panel: false,
     },
     Action {

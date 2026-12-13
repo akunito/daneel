@@ -4,6 +4,7 @@
 use super::keys::Scope;
 use super::layers::{Layer, Layers, parse_key, with_layer};
 use crate::error::{Code, Error};
+use daneel_json::Value as Json;
 use daneel_toml::{EditError, Value};
 use std::fs::{File, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -57,6 +58,140 @@ pub fn unset_in(dir: &Path, scope: Scope, key: &str, dry: bool) -> Result<Change
     change(dir, scope, key, None, dry)
 }
 
+/// A JSON value as TOML: what an imported `.json` says. `None` for `null`, which TOML has not.
+pub fn toml_value(v: &Json) -> Option<Value> {
+    Some(match v {
+        Json::Null => return None,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Int(n) => Value::Int(*n),
+        Json::Float(f) => Value::Float(*f),
+        Json::Str(s) => Value::Str(s.clone()),
+        Json::Array(a) => Value::Array(a.iter().map(toml_value).collect::<Option<_>>()?),
+        Json::Object(_) => return None,
+    })
+}
+
+/// Every leaf of a tree with its path; a list is a leaf.
+pub fn leaves(tree: &Json) -> Vec<(Vec<String>, &Json)> {
+    fn walk<'v>(v: &'v Json, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, &'v Json)>) {
+        match v {
+            Json::Object(o) => {
+                for (k, v) in o {
+                    path.push(k.clone());
+                    walk(v, path, out);
+                    path.pop();
+                }
+            }
+            v => out.push((path.clone(), v)),
+        }
+    }
+    let mut out = Vec::new();
+    walk(tree, &mut Vec::new(), &mut out);
+    out
+}
+
+/// `config import`: every key of a tree into the file of a scope, in one change that is checked as a whole: all of them or none. With the keys
+/// whose value in that file is not what it was.
+pub fn import(
+    dir: &Path,
+    scope: Scope,
+    tree: &Json,
+    dry: bool,
+) -> Result<(Change, Vec<String>), Error> {
+    let mut edits = Vec::new();
+    for (path, v) in leaves(tree) {
+        let refs: Vec<&str> = path.iter().map(String::as_str).collect();
+        let key = daneel_toml::key_text(&refs);
+        if refs.first() == Some(&"machine") {
+            return Err(Error::new(
+                Code::Usage,
+                "an import has no machine table: import it with --scope machine on that machine",
+            )
+            .at(key));
+        }
+        let v = toml_value(v)
+            .ok_or_else(|| Error::new(Code::ConfigInvalid, "must be a value, not null").at(&key))?;
+        edits.push((key, Some(v)));
+    }
+    if edits.is_empty() {
+        return Err(Error::new(Code::Usage, "the file sets no key"));
+    }
+    let c = change_many(dir, scope, &edits, dry)?;
+    let tree_of = |text: Option<&str>| {
+        text.and_then(|t| Layer::parse(&c.file, t.as_bytes(), false).ok())
+            .map_or(Json::Null, |l| l.tree)
+    };
+    let (old, new) = (tree_of(c.before.as_deref()), tree_of(Some(&c.text)));
+    let prefix: Vec<String> = match scope {
+        Scope::Machine => machine_prefix(dir)?,
+        _ => Vec::new(),
+    };
+    let at = |t: &Json, k: &str| -> Option<Json> {
+        let p = parse_key(k).ok()?;
+        prefix
+            .iter()
+            .chain(p.iter())
+            .try_fold(t, |v, k| v.get(k))
+            .cloned()
+    };
+    let changed = edits
+        .into_iter()
+        .map(|(k, _)| k)
+        .filter(|k| at(&old, k) != at(&new, k))
+        .collect();
+    Ok((c, changed))
+}
+
+/// `config export`: what the configuration sets (every layer, this machine's table merged), under a section or all of it, as a TOML text and as a
+/// tree. Keys of the local scope (self.name, paths of this machine) are this machine's only: never in an export (settings catalogue).
+pub fn export(layers: &Layers, section: Option<&str>) -> Result<(String, Json), Error> {
+    let mut text = String::new();
+    let mut tree = Json::Object(Vec::new());
+    for e in layers.explain(section)? {
+        let (Some(v), Some(k)) = (&e.value, super::keys::find(&e.key)) else {
+            continue;
+        };
+        if k.scope == Scope::Local {
+            continue;
+        }
+        let path = parse_key(&e.key)?;
+        let refs: Vec<&str> = path.iter().map(String::as_str).collect();
+        if let Some(t) = toml_value(v) {
+            text = daneel_toml::set(&text, &refs, &t)
+                .map_err(|x| Error::new(Code::ConfigInvalid, x.to_string()).at(&e.key))?;
+        }
+        let mut at = &mut tree;
+        for (i, part) in refs.iter().enumerate() {
+            let Json::Object(o) = at else { break };
+            let n = match o.iter().position(|(k, _)| k == part) {
+                Some(n) => n,
+                None => {
+                    let leaf = if i + 1 == refs.len() {
+                        v.clone()
+                    } else {
+                        Json::Object(Vec::new())
+                    };
+                    o.push(((*part).to_owned(), leaf));
+                    o.len() - 1
+                }
+            };
+            at = &mut o[n].1;
+        }
+    }
+    Ok((text, tree))
+}
+
+fn machine_prefix(dir: &Path) -> Result<Vec<String>, Error> {
+    let me = Layers::load_any(dir)?.config()?.self_name.ok_or_else(|| {
+        Error::new(
+            Code::ConfigInvalid,
+            "the machine scope is the table of self.name, which is not set",
+        )
+        .human("set self.name in local.toml, or use --scope shared or local")
+    })?;
+    Ok(vec!["machine".to_owned(), me])
+}
+
 fn change(
     dir: &Path,
     scope: Scope,
@@ -64,6 +199,16 @@ fn change(
     value: Option<&Value>,
     dry: bool,
 ) -> Result<Change, Error> {
+    change_many(dir, scope, &[(key.to_owned(), value.cloned())], dry)
+}
+
+fn change_many(
+    dir: &Path,
+    scope: Scope,
+    edits: &[(String, Option<Value>)],
+    dry: bool,
+) -> Result<Change, Error> {
+    let (key, value) = (&edits[0].0, edits[0].1.as_ref());
     let own = parse_key(key)?;
     let name = if scope == Scope::Local {
         "local"
@@ -88,31 +233,30 @@ fn change(
     };
     let before = current(dir, &file, &nix).map_err(|e| e.at(key))?;
     let mut layers = Layers::load_any(dir)?;
-    let mut path = key_path.clone();
-    let me;
-    if scope == Scope::Machine {
-        me = layers.config()?.self_name.ok_or_else(|| {
-            Error::new(
-                Code::ConfigInvalid,
-                "the machine scope is the table of self.name, which is not set",
-            )
-            .at(key)
-            .human("set self.name in local.toml, or use --scope shared or local")
+    let prefix = match scope {
+        Scope::Machine => machine_prefix(dir).map_err(|e| e.at(key))?,
+        _ => Vec::new(),
+    };
+    let mut text = before.clone().unwrap_or_default();
+    for (key, value) in edits {
+        let own = parse_key(key)?;
+        let path: Vec<&str> = prefix
+            .iter()
+            .chain(own.iter())
+            .map(String::as_str)
+            .collect();
+        text = match value {
+            Some(v) => daneel_toml::set(&text, &path, v),
+            None => daneel_toml::remove(&text, &path),
+        }
+        .map_err(|e| {
+            let m = match (value, &e) {
+                (None, EditError::Path(_)) => format!("not set in {}", file.display()),
+                _ => e.to_string(),
+            };
+            Error::new(Code::ConfigInvalid, m).at(key)
         })?;
-        path.splice(0..0, ["machine", me.as_str()]);
     }
-    let old = before.as_deref().unwrap_or_default();
-    let text = match value {
-        Some(v) => daneel_toml::set(old, &path, v),
-        None => daneel_toml::remove(old, &path),
-    }
-    .map_err(|e| {
-        let m = match (value, &e) {
-            (None, EditError::Path(_)) => format!("not set in {}", file.display()),
-            _ => e.to_string(),
-        };
-        Error::new(Code::ConfigInvalid, m).at(key)
-    })?;
     // All of it has to be right with the change, not only the change.
     let checked = Layer::parse(&file, text.as_bytes(), scope == Scope::Local).and_then(|l| {
         with_layer(&mut layers, l);
@@ -120,10 +264,11 @@ fn change(
     });
     if let Err(mut e) = checked {
         // A line of what is not written yet.
-        if e.path
-            .as_deref()
-            .is_some_and(|p| key.starts_with(p) || p.starts_with(key))
-        {
+        if e.path.as_deref().is_some_and(|p| {
+            edits
+                .iter()
+                .any(|(key, _)| key.starts_with(p) || p.starts_with(key.as_str()))
+        }) {
             e.file = None;
         }
         return Err(e);

@@ -73,6 +73,11 @@ pub fn load_dir(dir: &Path) -> Result<Config, Error> {
     Layers::load(dir)?.config()
 }
 
+/// What one file says, unchecked: the tree of a file to import.
+pub fn read_tree(file: &Path) -> Result<Value, Error> {
+    Ok(layers::Layer::read(file, false)?.tree)
+}
+
 /// Loads one file, without layers.
 pub fn load_file(file: &Path) -> Result<Config, Error> {
     Layers::file(file)?.config()

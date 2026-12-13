@@ -793,3 +793,77 @@ fn set_in_the_file_of_a_scope() {
         "[poll]\ninterval_ms = 2500\n"
     );
 }
+
+/// `config export` and `config import` (board 41): what one machine sets goes to another in one checked change, all of it or nothing.
+#[test]
+fn export_and_import_carry_the_settings() {
+    let a = Home::new("export");
+    a.put("config.toml", "[poll]\ninterval_ms = 3000\n[machine.host-a.poll]\ntimeout_ms = 4000\n[hosts.host-b]\nssh = \"b\"\n")
+        .put("local.toml", "self.name = \"host-a\"\n[ssh]\nidentity = \"/k/id\"\nprogram = \"ssh2\"\n");
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .args(["config", "export", "--section", "poll"])
+        .env_clear()
+        .env("HOME", &a.0)
+        .env("XDG_CONFIG_HOME", a.0.join("c"))
+        .output()
+        .expect("spawn");
+    let text = String::from_utf8(o.stdout).expect("utf-8");
+    assert_eq!(
+        text,
+        "# daneel poll · exported from host-a · import with daneel config import\n[poll]\ninterval_ms = 3000\ntimeout_ms = 4000\n"
+    );
+    // a machine's own keys stay there; shared and machine keys go
+    let all = a.ok(&["export"]).to_string();
+    assert!(
+        !all.contains("identity") && !all.contains("\"self\""),
+        "{all}"
+    );
+    assert!(
+        all.contains("\"program\":\"ssh2\"") && all.contains("\"ssh\":\"b\""),
+        "{all}"
+    );
+
+    let b = Home::new("import");
+    b.put("config.toml", "[poll]\ninterval_ms = 3000\n")
+        .put("p.toml", &text);
+    let file = b.dir().join("p.toml");
+    let file = file.to_str().expect("utf-8");
+    let before = b.files();
+    let d = b.ok(&["import", file, "--dry-run"]);
+    assert_eq!(b.files(), before);
+    let keys = d.get("keys").expect("keys").to_string();
+    assert_eq!(
+        keys,
+        r#"[{"key":"poll.interval_ms","from":"3000","to":"3000"},{"key":"poll.timeout_ms","from":"5000","to":"4000"}]"#,
+        "{d}"
+    );
+    b.ok(&["import", file]);
+    assert_eq!(
+        b.get("local.toml"),
+        "[poll]\ninterval_ms = 3000\ntimeout_ms = 4000\n"
+    );
+    assert_eq!(b.explain("poll.timeout_ms").0.to_string(), "4000");
+    // again: nothing changes
+    let d = b.ok(&["import", file]);
+    assert_eq!(
+        d.get("keys").map(Value::to_string).as_deref(),
+        Some("[]"),
+        "{d}"
+    );
+    b.ok(&["import", file, "--scope", "shared"]);
+    assert!(b.get("config.toml").contains("timeout_ms = 4000"));
+
+    // one wrong key: none of them; a null, a machine table: said, nothing written
+    b.put(
+        "bad.json",
+        r#"{"log":{"level":"debug"},"poll":{"interval_ms":1}}"#,
+    )
+    .put("null.json", r#"{"log":{"level":null}}"#)
+    .put("machine.toml", "[machine.host-a.log]\nlevel = \"debug\"\n");
+    let before = (b.get("local.toml"), b.get("config.toml"));
+    let at = |n: &str| b.dir().join(n).to_string_lossy().into_owned();
+    assert_eq!(b.fails(&["import", &at("bad.json")]).1, "config_invalid");
+    assert_eq!(b.fails(&["import", &at("null.json")]).1, "config_invalid");
+    assert_eq!(b.fails(&["import", &at("machine.toml")]).0, 2);
+    assert_eq!((b.get("local.toml"), b.get("config.toml")), before);
+}

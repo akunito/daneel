@@ -14,7 +14,7 @@ const MAX_SIZE: usize = 256 * 1024;
 pub struct Layer {
     pub file: PathBuf,
     pub(super) text: String,
-    pub(super) tree: Value,
+    pub(crate) tree: Value,
     toml: Option<daneel_toml::Table>,
     /// `local.*`: what this machine says goes before its `machine` table.
     local: bool,
@@ -32,7 +32,7 @@ fn read_error(path: &Path, e: &std::io::Error) -> Error {
 }
 
 impl Layer {
-    pub(super) fn read(file: &Path, local: bool) -> Result<Self, Error> {
+    pub(crate) fn read(file: &Path, local: bool) -> Result<Self, Error> {
         // No more than it takes to see that it is too large: it may be anything.
         let mut b = Vec::new();
         File::open(file)

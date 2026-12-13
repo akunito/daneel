@@ -79,6 +79,8 @@ daneel config validate                    # is it right? If not: which file and,
 daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything
 daneel config get poll.interval_ms        # its value, default, file, scope (which file settings write it to) and apply (what makes it show)
 daneel config list --section poll         # every key there with its value and file; --changed: only what a file sets; --all: also keys with no value
+daneel config export --section panel > panel.toml        # what this configuration sets there, without this machine's own keys
+daneel config import panel.toml --scope local --dry-run  # what would change; without --dry-run, all of it in one checked change or nothing
 daneel config set poll.interval_ms 3000   # in local.toml, which goes before every other file
 daneel config unset poll.interval_ms
 ```
