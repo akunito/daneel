@@ -15,7 +15,9 @@ pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS};
 pub use clock::utc_offset;
 pub use doctor::doctor;
 pub use list::{list, picker};
-pub use service::{Running, cached, panel_now, running, serve, snooze, status_line};
+pub use service::{
+    Running, cached, panel_now, running, serve, snooze, status_line, toast as send_toast,
+};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 
 use daneel_core::config::{Config, Host};

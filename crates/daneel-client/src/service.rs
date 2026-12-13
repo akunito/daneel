@@ -34,8 +34,23 @@ fn request(verb: &str, config: &Config) -> String {
     format!("{verb} {:016x}\n", h.finish())
 }
 
-/// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit).
-const MAX_REQUEST: u64 = 256;
+/// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit); a toast's text is at most
+/// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind.
+const MAX_REQUEST: u64 = 512;
+/// What a toast request may carry after its header, at most.
+const TOAST_BYTES: usize = 384;
+
+/// Board 23's toasts and the clients they are for: kept by keep_bar, added to by the socket. Time in milliseconds from `start`.
+struct Toasting {
+    start: Instant,
+    queue: Mutex<(crate::toast::Toasts, Vec<bar::Client>)>,
+}
+
+impl Toasting {
+    fn ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+}
 
 /// For a local peer, so that one that stops half way does not hold up the rest.
 const PEER_TIMEOUT: Duration = Duration::from_millis(500);
@@ -186,10 +201,14 @@ pub fn serve(
         &[("hosts", Value::Int(hosts.len() as i64))],
     );
     let changed = Changed::default();
+    let toasting = Toasting {
+        start: Instant::now(),
+        queue: Mutex::default(),
+    };
     std::thread::scope(|s| {
         if config.tmux_push {
             // Apart from everything else: a frozen tmux server holds up only this.
-            s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log));
+            s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log, &toasting));
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed) = (&agents, &log, &changed);
@@ -209,7 +228,9 @@ pub fn serve(
         loop {
             match listener.accept() {
                 // A peer that goes away in the middle is its own problem.
-                Ok((peer, _)) => drop(answer(peer, config, running, &hosts, &states, &changed)),
+                Ok((peer, _)) => drop(answer(
+                    peer, config, running, &hosts, &states, &changed, &toasting,
+                )),
                 // Out of descriptors, most likely: accept would fail again at once.
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -224,15 +245,34 @@ fn keep_bar(
     states: &[Mutex<State>],
     changed: &Changed,
     log: &Log,
+    toasting: &Toasting,
 ) -> std::convert::Infallible {
     let mut shown: Option<(String, status::Bar)> = None;
     let mut renewed = Instant::now();
     let mut up = None;
+    let reveal = config.bar.motion == daneel_core::config::Motion::Full;
+    // what the bar has of the toasts, and whether a held client waits for one (no hook says when a hold ends: look again)
+    let mut toasted = String::new();
     loop {
+        let ms = toasting.ms();
+        let (toasts, recheck) = {
+            let mut q = lock(&toasting.queue);
+            let clients: Vec<(u32, bool)> = q.1.iter().map(|c| (c.pid, c.held)).collect();
+            q.0.tick(ms, &clients);
+            (
+                q.0.render(ms, reveal),
+                q.0.pending() && q.1.iter().any(|c| c.held),
+            )
+        };
         let now = status_now(config, hosts, states);
         if shown.as_ref() != Some(&now) || renewed.elapsed() >= bar::RENEW {
             renewed = Instant::now();
-            let ok = bar::show(config, now.0.trim_end(), &now.1);
+            let clients = bar::show(config, now.0.trim_end(), &now.1, &toasts);
+            let ok = clients.is_some();
+            if let Some(c) = clients {
+                lock(&toasting.queue).1 = c;
+                toasted.clone_from(&toasts);
+            }
             shown = ok.then_some(now);
             if up != Some(ok) {
                 up = Some(ok);
@@ -244,8 +284,23 @@ fn keep_bar(
                 lock(log).event(level, ev, &[]);
             }
         }
+        if shown.is_some()
+            && (toasts != toasted || recheck)
+            && let Some(c) = bar::toast(config, &toasts)
+        {
+            lock(&toasting.queue).1 = c;
+            toasted = toasts;
+        }
+        let mut wait = bar::RENEW.saturating_sub(renewed.elapsed());
+        let ms = toasting.ms();
+        if let Some(d) = lock(&toasting.queue).0.deadline(ms, reveal) {
+            wait = wait.min(Duration::from_millis(d.saturating_sub(toasting.ms())));
+        }
+        if recheck {
+            wait = wait.min(Duration::from_millis(300));
+        }
         if shown.is_some() {
-            changed.wait(bar::RENEW.saturating_sub(renewed.elapsed()));
+            changed.wait(wait);
         } else {
             std::thread::sleep(Duration::from_secs(2));
         }
@@ -456,6 +511,7 @@ fn answer(
     hosts: &[&Host],
     states: &[Mutex<State>],
     changed: &Changed,
+    toasting: &Toasting,
 ) -> std::io::Result<()> {
     peer.set_read_timeout(Some(PEER_TIMEOUT))?;
     peer.set_write_timeout(Some(PEER_TIMEOUT))?;
@@ -481,6 +537,13 @@ fn answer(
             changed.notify();
             return peer.write_all(said.as_bytes());
         }
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("toast", config).trim_end())) =>
+        {
+            let said = toast_in(toasting, g.trim_end().splitn(3, ' ').nth(2).unwrap_or(""));
+            changed.notify();
+            return peer.write_all(said.as_bytes());
+        }
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
         }
@@ -502,6 +565,81 @@ fn answer(
         render(&rows, Source::Service)
     };
     peer.write_all(report.to_wire().as_bytes())
+}
+
+/// `CLIENT KIND GLYPH SUBJECT␟TEXT`: a toast for that client (`-`: every client). What to answer: `ok`, or `ERR` and why.
+fn toast_in(toasting: &Toasting, args: &str) -> &'static str {
+    let mut f = args.splitn(4, ' ');
+    let (Some(client), Some(kind), Some(glyph), Some(rest)) =
+        (f.next(), f.next(), f.next(), f.next())
+    else {
+        return "ERR usage\n";
+    };
+    let mut g = glyph.chars();
+    let (Some(kind), Some(glyph), None, Some((subject, text))) = (
+        crate::toast::Kind::parse(kind),
+        g.next(),
+        g.next(),
+        rest.split_once('␟'),
+    ) else {
+        return "ERR usage\n";
+    };
+    if !"✗⚠●◐◆?".contains(glyph) || rest.len() > TOAST_BYTES {
+        return "ERR usage\n";
+    }
+    let toast = crate::toast::Toast {
+        kind,
+        glyph,
+        subject: subject.to_owned(),
+        text: text.to_owned(),
+    };
+    let ms = toasting.ms();
+    let mut q = lock(&toasting.queue);
+    let to = if client == "-" {
+        None
+    } else {
+        match q.1.iter().find(|c| c.name == client) {
+            Some(c) => Some(c.pid),
+            None => return "ERR no_client\n",
+        }
+    };
+    q.0.push(ms, to, &toast);
+    "ok\n"
+}
+
+/// A toast through the service (board 23), for one client or every one; `Err` when there is none, or an older one that does not know toasts:
+/// the caller says it otherwise.
+pub fn toast(
+    config: &Config,
+    runtime: &Path,
+    client: Option<&str>,
+    t: &crate::toast::Toast,
+) -> Result<(), Error> {
+    let clean = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_control() && *c != '␟')
+            .collect::<String>()
+    };
+    let line = format!(
+        "{} {} {} {} {}␟{}\n",
+        request("toast", config).trim_end(),
+        client.unwrap_or("-"),
+        match t.kind {
+            crate::toast::Kind::Failure => "failure",
+            crate::toast::Kind::Host => "host",
+            crate::toast::Kind::Result => "result",
+            crate::toast::Kind::Hint => "hint",
+        },
+        t.glyph,
+        clean(&t.subject),
+        clean(&t.text),
+    );
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no toast: {e}")))?;
+    match String::from_utf8_lossy(&said).trim_end() {
+        "ok" => Ok(()),
+        other => Err(Error::new(Code::NoService, format!("no toast: {other:?}"))),
+    }
 }
 
 /// `HOST PID-START PANE MINUTES`; 0 minutes ends a snooze. What to answer: `ok`, or `ERR` and why.

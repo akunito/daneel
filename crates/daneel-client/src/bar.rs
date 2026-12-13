@@ -19,8 +19,9 @@ pub const FORMAT: &str =
 /// conditional there too.
 pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]\u{e0b6}#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]\u{e0b4}     #[default]}";
 
-/// A line of the bar with every host, and on the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
-pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
+/// A line of the bar with every host, then this client's toast (board 23: DANEEL_TOAST, `␞PID␟TEXT␞` an entry, picked by `#{client_pid}`), and on
+/// the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
+pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}},},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
 /// How long a line may be shown, and how often it is renewed.
 const VALID: Duration = Duration::from_secs(30);
@@ -30,11 +31,65 @@ const DEADLINE: Duration = Duration::from_secs(1);
 
 /// All that is shown, at once, always, and every bar drawn again: a server that has only just started has neither, and a bar drawn while the line was out of
 /// date says so until it is drawn again. Not with `run-shell -C '#{L:refresh-client …}'`, which needs no list: on 3.7b each one leaves 0.7 KB in the server.
-pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
+/// A client of the local server, as the service needs it for toasts: its pid, its name, and whether its slot is held now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Client {
+    pub pid: u32,
+    pub name: String,
+    pub held: bool,
+}
+
+/// Board 23: a toast waits while this client drags a tab or its drop flashes, while a tab is renamed, and while its session shows the away line.
+const HELD: &str = "#{?#{||:#{&&:#{DND_L},#{==:#{DND_C},#{client_name}}},#{||:#{DND_E},#{||:#{DANEEL_RENAMING},#{@away}}}},1,0}";
+
+fn clients_of(listed: &str) -> Vec<Client> {
+    listed
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, ' ');
+            let (pid, held, name) = (f.next()?.parse().ok()?, f.next()? == "1", f.next()?);
+            Some(Client {
+                pid,
+                name: name.to_owned(),
+                held,
+            })
+        })
+        .collect()
+}
+
+/// Only the toasts, and the clients redrawn: what a toast's change needs, not all that `show` sets.
+pub(crate) fn toast(config: &Config, toasts: &str) -> Option<Vec<Client>> {
+    let listing = format!("#{{client_pid}} {HELD} #{{client_name}}");
+    let args = [
+        "set-environment",
+        "-gh",
+        "DANEEL_TOAST",
+        toasts,
+        ";",
+        "list-clients",
+        "-F",
+        &listing,
+    ];
+    let clients = clients_of(&local_tmux(config, &args, DEADLINE)?);
+    redraw(config, &clients).then_some(clients)
+}
+
+fn redraw(config: &Config, clients: &[Client]) -> bool {
+    let mut redraw = Vec::new();
+    for c in clients {
+        redraw.extend(["refresh-client", "-S", "-t", c.name.as_str(), ";"]);
+    }
+    redraw.pop();
+    // A client that has left since is an error, and the ones after it are not drawn: the caller tries again.
+    redraw.is_empty() || local_tmux(config, &redraw, DEADLINE).is_some()
+}
+
+pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Option<Vec<Client>> {
     let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return false;
+        return None;
     };
     let until = (now + VALID).as_secs().to_string();
+    let listing = format!("#{{client_pid}} {HELD} #{{client_name}}");
     let own = config.self_name.as_deref().unwrap_or_default();
     let snooze = config.snooze_minutes.to_string();
     let (ctx_show, ctx_warn) = (
@@ -146,17 +201,10 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             "run-shell -b \"#{@daneel_rows}\"",
             ";",
         ],
-        &["list-clients", "-F", "#{client_name}"],
+        &["set-environment", "-gh", "DANEEL_TOAST", toasts, ";"],
+        &["list-clients", "-F", &listing],
     ]
     .concat();
-    let Some(clients) = local_tmux(config, &clients, DEADLINE) else {
-        return false;
-    };
-    let mut redraw = Vec::new();
-    for c in clients.lines() {
-        redraw.extend(["refresh-client", "-S", "-t", c, ";"]);
-    }
-    redraw.pop();
-    // A client that has left since is an error, and the ones after it are not drawn: the caller tries again.
-    redraw.is_empty() || local_tmux(config, &redraw, DEADLINE).is_some()
+    let clients = clients_of(&local_tmux(config, &clients, DEADLINE)?);
+    redraw(config, &clients).then_some(clients)
 }

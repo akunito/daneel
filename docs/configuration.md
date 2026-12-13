@@ -172,13 +172,13 @@ set -g status-right '#{=/#{e|/|:#{client_width},2}/…:#{?#{e|<|:%s,#{DANEEL_UNT
 
 The line looks like `!2 ✓1 ⧗2 host-b ◐5m`. First the panes over all machines that answer whose agent is blocked (`!`), failed (`✗`), done (`✓`) or working (`⧗`); then each host that does not answer, with how long ago it last did (`◐` while it is tried again, from a minute on; `·` once that is ten minutes or more: off), `⚠` when a person has to act (see `daneel doctor`), `…` when nothing is known yet, or `?3` when it answers but three panes made no sense. Blank means that nothing waits. tmux cuts the line at `status-right-length`, which is 40 unless it is set. The format gives the line at most half the width of the screen: past that, tmux would cut its start. The left side of the bar must leave it that half: see `status-left-length`.
 
-Two more formats make the bar of [the pictures](img/main.png), in its colours, on tmux's own `#1b2029`. The first is for the start of a line: the counts in a pill that is 15 columns wide, so that nothing after it ever moves (`bar.counts_fixed`; false, as wide as its text); they include those of a host that has not answered for less than ten minutes. The second is a line of its own, with every machine, and on the right this one and the time:
+Two more formats make the bar of [the pictures](img/main.png), in its colours, on tmux's own `#1b2029`. The first is for the start of a line: the counts in a pill that is 15 columns wide, so that nothing after it ever moves (`bar.counts_fixed`; false, as wide as its text); they include those of a host that has not answered for less than ten minutes. The second is a line of its own, with every machine, then this client's toast (what you just did, a host that drops or comes back, a failure: one at a time, for a second or a few; the service keeps them in `DANEEL_TOAST` and each client shows its own), and on the right this one and the time:
 
 ```tmux
 set -g status-style 'bg=#1b2029,fg=#c9d1dc'
 set -g status 2
 set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]} │ #{W:#I #W  ,#[bold]#I #W#[nobold]  }'
-set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
+set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}},},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
 ```
 
 `daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).

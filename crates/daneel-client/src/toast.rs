@@ -131,6 +131,13 @@ impl Toasts {
         self.render(now, false) != before
     }
 
+    /// Whether anything is shown or waits.
+    pub fn pending(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.shown.is_some() || !s.queue.is_empty())
+    }
+
     /// When something next changes by itself: a toast runs out, a held one may open, an old one is dropped, the next frame of a reveal.
     pub fn deadline(&self, now: u64, reveal: bool) -> Option<u64> {
         let mut next: Option<u64> = None;
@@ -138,8 +145,10 @@ impl Toasts {
         for s in &self.slots {
             if let Some(sh) = &s.shown {
                 at(sh.since + sh.length);
+                // `now` may be before `since`: the socket adds a toast between the service's reading of the time and this (it was an
+                // underflow, which killed the bar's thread, and with panic = abort would end the service)
                 if reveal && now < sh.since + 3 * FRAME_MS {
-                    at(sh.since + (now - sh.since) / FRAME_MS * FRAME_MS + FRAME_MS);
+                    at(sh.since + now.saturating_sub(sh.since) / FRAME_MS * FRAME_MS + FRAME_MS);
                 }
                 if let Some(w) = s.queue.front()
                     && sh.toast.kind != Kind::Failure
@@ -574,6 +583,18 @@ mod tests {
             "{r}"
         );
         assert!(r.contains("##{pane_id}"), "{r}");
+    }
+
+    /// The socket adds a toast between the service's reading of the time and its next deadline: a time before the toast's start.
+    #[test]
+    fn a_time_before_the_toast_is_no_failure() {
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(100, Some(A), &toast(Kind::Result, "seen", "seen"));
+        t.tick(100, &BOTH);
+        assert_eq!(t.deadline(90, true), Some(116));
+        assert!(t.render(90, true).contains('◆'));
+        t.tick(90, &BOTH);
     }
 
     #[test]

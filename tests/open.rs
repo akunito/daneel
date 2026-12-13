@@ -623,7 +623,8 @@ fn prefix_a_skips_a_snoozed_ask() {
     let menu = format!("DANEEL_CLIENT='#{{client_name}}' {bin} snooze #{{window_id}}");
     d.here(&["bind-key", "Z", "run-shell", "-b", &menu]);
     d.press(0, &["C-b", "Z"]);
-    d.said("snoozed for 15 minutes");
+    // a service that does not push to tmux has no client to toast: tmux's own message says it
+    d.said("snoozed 15 m");
     d.lab
         .wait_status("snoozed from its tab", |s| !s.contains('!'));
     // A tab closed since its menu opened (measured on 3.7b: display-message -t of a gone window succeeds, with an empty pane_id).

@@ -183,7 +183,13 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
         queue.extend(h.panes.iter().filter(|p| queued(p)).map(|p| (i, h, p)));
     }
     if queue.is_empty() {
-        tell(config, &client.name, "nothing waits for you");
+        tell(
+            config,
+            &client.name,
+            crate::toast::Kind::Result,
+            "next",
+            "nothing waits for you",
+        );
         return Ok(());
     }
     queue.sort_by_key(|q| order(q.0, q.2));
@@ -206,7 +212,13 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     let to = here.map_or(0, |i| (i + 1) % queue.len());
     if here == Some(to) {
         // An a that goes nowhere changes nothing.
-        tell(config, &client.name, "nothing else waits for you");
+        tell(
+            config,
+            &client.name,
+            crate::toast::Kind::Result,
+            "next",
+            "nothing else waits for you",
+        );
         return Ok(());
     }
     let (_, h, p) = queue[to];
@@ -480,8 +492,26 @@ fn bound(list: &str) -> Vec<(String, &'static str)> {
     out
 }
 
-/// A word to whoever looks at that client; nothing when it cannot be said.
-pub fn tell(config: &Config, client: &str, what: &str) {
+/// A word to whoever looks at that client: a toast on its hosts line (board 23) through the service, else, with no service or an older one,
+/// tmux's own message; nothing when it cannot be said. `subject`: two toasts of one kind and subject are one.
+pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &str, what: &str) {
+    use crate::toast::Kind;
+    let glyph = match kind {
+        Kind::Failure => '✗',
+        Kind::Host => '●',
+        Kind::Result => '◆',
+        Kind::Hint => '?',
+    };
+    let toast = crate::toast::Toast {
+        kind,
+        glyph,
+        subject: subject.to_owned(),
+        text: what.to_owned(),
+    };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
+        return;
+    }
     // `-l`: as it is, no format in it.
     let _ = local_tmux(
         config,

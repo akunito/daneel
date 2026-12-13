@@ -385,7 +385,13 @@ fn run(a: &Args) -> Result<Output, Error> {
                 Ok(()) => Ok(Output::ok(String::new(), Value::Null)),
                 Err(why) => {
                     if let Some(c2) = daneel_client::own::whose(&c) {
-                        daneel_client::own::tell(&c, &c2, why);
+                        daneel_client::own::tell(
+                            &c,
+                            &c2,
+                            daneel_client::toast::Kind::Failure,
+                            "next",
+                            why,
+                        );
                     }
                     Err(Error::new(Code::Unknown, why))
                 }
@@ -447,14 +453,16 @@ fn run(a: &Args) -> Result<Output, Error> {
             let done = daneel_client::snooze(&c, &runtime, &name, &server, pane, minutes);
             // From a tab's menu (run-shell has no terminal): said to the client that chose it.
             if let Some(client) = daneel_client::own::whose(&c) {
-                let said = match &done {
-                    Ok(()) if minutes > 0 => {
-                        format!("snoozed for {minutes} minutes: off the queue, still shown")
-                    }
-                    Ok(()) => "back in the queue".to_owned(),
-                    Err(e) => e.message.clone(),
+                use daneel_client::toast::Kind;
+                let (kind, said) = match &done {
+                    Ok(()) if minutes > 0 => (
+                        Kind::Result,
+                        format!("snoozed {minutes} m · off the queue, still shown"),
+                    ),
+                    Ok(()) => (Kind::Result, "back in the queue".to_owned()),
+                    Err(e) => (Kind::Failure, e.message.clone()),
                 };
-                daneel_client::own::tell(&c, &client, &said);
+                daneel_client::own::tell(&c, &client, kind, "snooze", &said);
             }
             done?;
             Ok(Output::ok(String::new(), Value::Null))

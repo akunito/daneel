@@ -531,6 +531,104 @@ fn the_line_is_only_as_good_as_its_service() {
     l.both_show("daneel ?");
 }
 
+/// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
+#[test]
+fn a_toast_is_for_its_client() {
+    let Some(l) = Lab::bar("bar6", POLL, true) else {
+        return;
+    };
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "status-right-length", "200"],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_HOSTS}]"),
+        ],
+    );
+    let _s = l.service();
+    let line = |w: usize| {
+        let t = format!("main:{w}");
+        let f = l.h.tmux("outer", &["capture-pane", "-p", "-t", &t]);
+        f.lines().last().unwrap_or("").to_owned()
+    };
+    let wait = |what: &str, pred: &dyn Fn(&str, &str) -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(10),
+            Duration::from_millis(10),
+            || {
+                let (a, b) = (line(0), line(1));
+                if pred(&a, &b) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "{a:?} {b:?} DANEEL_TOAST={:?}",
+                        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"])
+                    ))
+                }
+            },
+        )
+    };
+    wait("the hosts line", &|a, b| {
+        a.contains("hosts") && b.contains("hosts")
+    });
+    let config = daneel_core::config::load_dir(&l.h.path("c/daneel")).expect("config");
+    let runtime = l.h.runtime();
+    let clients =
+        l.h.tmux("host-c", &["list-clients", "-F", "#{client_name}"]);
+    let first = clients.lines().next().expect("a client").to_owned();
+    let send = |to: Option<&str>, kind, glyph, subject: &str, text: &str| {
+        let t = daneel_client::toast::Toast {
+            kind,
+            glyph,
+            subject: subject.to_owned(),
+            text: text.to_owned(),
+        };
+        daneel_lab::until(
+            "the service takes the toast",
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            || daneel_client::send_toast(&config, &runtime, to, &t).map_err(|e| e.message),
+        );
+    };
+    use daneel_client::toast::Kind;
+    send(Some(&first), Kind::Result, '◆', "seen", "2 web · seen");
+    wait("on one client only", &|a, b| {
+        a.contains("◆ 2 web · seen") != b.contains("◆ 2 web · seen")
+    });
+    // the chips stay on the line beside it
+    let shows = if line(0).contains('◆') {
+        line(0)
+    } else {
+        line(1)
+    };
+    assert!(
+        shows.contains("host-a") && shows.find("host-a") < shows.find('◆'),
+        "{shows}"
+    );
+    // a % of the text is not the time: tmux takes the time out of the format, not out of what a variable holds
+    send(Some(&first), Kind::Result, '◆', "seen", "100% · %H:%M");
+    wait("as it was said", &|a, b| {
+        a.contains("◆ 100% · %H:%M") || b.contains("◆ 100% · %H:%M")
+    });
+    send(None, Kind::Host, '●', "host-b", "host-b back online");
+    wait("on both", &|a, b| {
+        a.contains("● host-b back online") && b.contains("● host-b back online")
+    });
+    // a host toast lasts 1.5 s, then the result that waited has the rest of its time, then nothing
+    wait("all gone", &|a, b| {
+        !(a.contains("back online")
+            || b.contains("back online")
+            || a.contains("2 web · seen")
+            || b.contains("2 web · seen"))
+    });
+}
+
 /// A server that starts again knows nothing: it may say so, but not that nothing waits.
 #[test]
 fn a_new_tmux_server_gets_the_line() {
