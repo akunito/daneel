@@ -440,6 +440,17 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["export", name, server, pane] => export(a, name, server, pane),
         #[cfg(feature = "client")]
+        // A right click on a toast (board 23): for the client that clicked.
+        #[cfg(feature = "client")]
+        ["toast", "dismiss"] => {
+            let c = load(a)?;
+            let runtime = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+            let client = daneel_client::own::whose(&c)
+                .ok_or_else(|| usage("no client: run it from tmux"))?;
+            daneel_client::dismiss_toast(&c, &runtime, &client)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         // The tab menu's "Mark seen": said as a toast to the client that chose it (board 23), or tmux's message.
         #[cfg(feature = "client")]
         ["seen", window] => {
@@ -530,7 +541,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen",
+            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

@@ -550,6 +550,9 @@
                 # away.enabled: the away script asks it first
                 awayScript=$(grep -oE '/nix/store/[a-z0-9]+-daneel-away' ${on} | head -1)
                 grep -qF 'DANEEL_AWAY_ON' "$awayScript" || { echo "$t: the away script does not read away.enabled" >&2; exit 1; }
+                # board 23: a right click on a toast dismisses it, a click opens the panel (the toast is range=user|toast on the hosts line)
+                rootKey MouseDown3Status | grep -qF 'toast dismiss' || { echo "$t: a right click does not dismiss a toast" >&2; exit 1; }
+                rootKey MouseDown1Status | grep -qF '#{==:#{mouse_status_range},toast}' || { echo "$t: a click on a toast opens nothing" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)

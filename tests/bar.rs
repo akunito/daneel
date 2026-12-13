@@ -627,6 +627,48 @@ fn a_toast_is_for_its_client() {
             || a.contains("2 web · seen")
             || b.contains("2 web · seen"))
     });
+    // a right click on it takes it away, for that client (the bar's binding does what this one does: daneel toast dismiss)
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    let cmd = format!(
+        "XDG_CONFIG_HOME={} XDG_RUNTIME_DIR={} DANEEL_CLIENT='#{{client_name}}' {bin} toast dismiss",
+        l.h.path("c").display(),
+        runtime.display()
+    );
+    let bind =
+        format!("if -F '#{{==:#{{mouse_status_range}},toast}}' {{ run-shell -b \"{cmd}\" }}");
+    l.h.tmux("host-c", &["set-option", "-g", "mouse", "on"]);
+    l.h.tmux("host-c", &["bind-key", "-n", "MouseDown3Status", &bind]);
+    // a failure lasts 4 s: gone within 2 s is the click's doing
+    send(Some(&first), Kind::Failure, '✗', "move", "move refused");
+    wait("to right-click", &|a, b| {
+        a.contains("✗ move refused") || b.contains("✗ move refused")
+    });
+    let w = usize::from(!line(0).contains("✗ move refused"));
+    let frame =
+        l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")]);
+    let y = frame.lines().count();
+    let last = frame.lines().last().unwrap_or("");
+    let x = last[..last.find('✗').expect("✗")].chars().count() + 2;
+    for e in ['M', 'm'] {
+        let ev = format!("\x1b[<2;{x};{y}{e}");
+        l.h.tmux(
+            "outer",
+            &["send-keys", "-t", &format!("main:{w}"), "-l", &ev],
+        );
+    }
+    daneel_lab::until(
+        "dismissed",
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        || {
+            let (a, b) = (line(0), line(1));
+            if a.contains("move refused") || b.contains("move refused") {
+                Err(format!("{a:?} {b:?}"))
+            } else {
+                Ok(())
+            }
+        },
+    );
     // a host that stops answering: from its second missed poll every client hears it, and when it is back
     let agent = l.h.path("host-b").join("bin/daneel-agent");
     let good = std::fs::read_to_string(&agent).expect("read");

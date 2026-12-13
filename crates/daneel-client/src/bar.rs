@@ -21,7 +21,7 @@ pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2
 
 /// A line of the bar with every host, then this client's toast (board 23: DANEEL_TOAST, `␞PID␟TEXT␞` an entry, picked by `#{client_pid}`), and on
 /// the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
-pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}},},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
+pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
 /// How long a line may be shown, and how often it is renewed.
 const VALID: Duration = Duration::from_secs(30);

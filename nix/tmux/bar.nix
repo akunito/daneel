@@ -293,6 +293,8 @@ let
     ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" } ""''
     ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
+  # a right click on a toast takes it away (board 23)
+  dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss"'';
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 in
@@ -316,13 +318,14 @@ in
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
-  menu = "bind -n MouseDown3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menu} } { ${stockMenuBody} } }";
+  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menu} } { ${stockMenuBody} } } }";
   tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
-  drag = drag.lines (press: "if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } }");
+  # a click on a toast opens the panel (board 23: what it is about)
+  drag = drag.lines (press: "if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""

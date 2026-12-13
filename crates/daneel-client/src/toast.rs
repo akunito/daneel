@@ -131,6 +131,14 @@ impl Toasts {
         self.render(now, false) != before
     }
 
+    /// A right click on it (board 23): that client's shown toast goes, what waits stays. True when there was one.
+    pub fn dismiss(&mut self, pid: u32) -> bool {
+        self.slots
+            .iter_mut()
+            .find(|s| s.pid == pid)
+            .is_some_and(|s| s.shown.take().is_some())
+    }
+
     /// Whether anything is shown or waits.
     pub fn pending(&self) -> bool {
         self.slots
@@ -583,6 +591,18 @@ mod tests {
             "{r}"
         );
         assert!(r.contains("##{pane_id}"), "{r}");
+    }
+
+    #[test]
+    fn a_right_click_takes_the_shown_one_and_the_next_comes() {
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(0, Some(A), &toast(Kind::Result, "seen", "seen"));
+        t.push(0, Some(A), &toast(Kind::Result, "snooze", "snoozed"));
+        t.tick(0, &BOTH);
+        assert!(t.dismiss(A) && !t.dismiss(B));
+        t.tick(1, &BOTH);
+        assert_eq!(shown(&t, 1), ["11:◆ snoozed"]);
     }
 
     /// The socket adds a toast between the service's reading of the time and its next deadline: a time before the toast's start.

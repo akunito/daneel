@@ -178,7 +178,7 @@ Two more formats make the bar of [the pictures](img/main.png), in its colours, o
 set -g status-style 'bg=#1b2029,fg=#c9d1dc'
 set -g status 2
 set -g status-format[0] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]} │ #{W:#I #W  ,#[bold]#I #W#[nobold]  }'
-set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}},},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
+set -g status-format[1] '#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} '
 ```
 
 `daneel ?` means that no service keeps the line. A line whose service is gone is shown for half a minute, and then until tmux next draws the bar by itself (`status-interval`).

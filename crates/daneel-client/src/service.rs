@@ -574,6 +574,17 @@ fn answer(
             changed.notify();
             return peer.write_all(said.as_bytes());
         }
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("dismiss", config).trim_end())) =>
+        {
+            let client = g.trim_end().splitn(3, ' ').nth(2).unwrap_or("");
+            let mut q = lock(&toasting.queue);
+            let pid = q.1.iter().find(|c| c.name == client).map(|c| c.pid);
+            let gone = pid.is_some_and(|p| q.0.dismiss(p));
+            drop(q);
+            changed.notify();
+            return peer.write_all(if gone { b"ok\n" } else { b"ERR none\n" });
+        }
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
         }
@@ -676,6 +687,21 @@ pub fn toast(
         clean(&t.subject),
         clean(&t.text),
     );
+    let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
+        .map_err(|e| Error::new(Code::NoService, format!("no toast: {e}")))?;
+    match String::from_utf8_lossy(&said).trim_end() {
+        "ok" => Ok(()),
+        other => Err(Error::new(Code::NoService, format!("no toast: {other:?}"))),
+    }
+}
+
+/// A right click on a client's toast: it goes (board 23). `Err` when there was none, or no service that knows toasts.
+pub fn dismiss_toast(config: &Config, runtime: &Path, client: &str) -> Result<(), Error> {
+    let client: String = client
+        .chars()
+        .filter(|c| !c.is_control() && *c != ' ')
+        .collect();
+    let line = format!("{} {client}\n", request("dismiss", config).trim_end());
     let said = ask_line(&line, runtime, 4 * PEER_TIMEOUT)
         .map_err(|e| Error::new(Code::NoService, format!("no toast: {e}")))?;
     match String::from_utf8_lossy(&said).trim_end() {
