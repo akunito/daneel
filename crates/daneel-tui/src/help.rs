@@ -176,11 +176,19 @@ fn unescaped(k: &str) -> &str {
 
 /// What a binding of the prefix does, in a few words (board 31's "yours"): a plugin by its name, else what its command is.
 fn says(command: &str) -> String {
-    if command.contains("yank") {
-        return "tmux-yank".to_owned();
-    }
-    if command.contains("sensible") {
-        return "tmux-sensible".to_owned();
+    // the plugins' own paths (tmux-plugins/NAME, a nix store's tmuxplugin-NAME), not any command with the word in it (audit: a user's
+    // `yank-url` script is no tmux-yank)
+    for (name, said) in [("yank", "tmux-yank"), ("sensible", "tmux-sensible")] {
+        if [
+            format!("tmux-{name}"),
+            format!("tmuxplugin-{name}"),
+            format!("/plugins/{name}/"),
+        ]
+        .iter()
+        .any(|p| command.contains(p.as_str()))
+        {
+            return said.to_owned();
+        }
     }
     if let Some(i) = command.find("/plugins/") {
         let name: String = command[i + 9..]
@@ -406,7 +414,6 @@ impl Panel {
         rows
     }
 
-    /// The found rows' places, when there is a find.
     /// Where the choice starts on a find (hand check D4: `/snooze ⏎ ⏎` did the dim "u undo…, snooze, seen"): the first row of the panel's
     /// own (not dim) whose words begin with the find, else the first not dim, else the first.
     fn best_found(&self) -> usize {
@@ -425,6 +432,7 @@ impl Panel {
         lit(true).or_else(|| lit(false)).unwrap_or(0)
     }
 
+    /// The found rows' places, when there is a find.
     fn found(rows: &[Row]) -> Vec<usize> {
         rows.iter()
             .enumerate()
@@ -480,7 +488,7 @@ impl Panel {
                     let n = Self::found(&self.help_rows()).len();
                     self.help_state.at = (self.help_state.at + 1).min(n.saturating_sub(1));
                 } else {
-                    self.help_state.top += 1;
+                    self.help_state.top = self.help_state.top.saturating_add(1);
                 }
                 Then::Stay
             }
@@ -493,7 +501,10 @@ impl Panel {
                 Then::Stay
             }
             (Key::PageDown, _) | (_, Some(Do::PageDown)) => {
-                self.help_state.top += self.help_state.room.max(1);
+                self.help_state.top = self
+                    .help_state
+                    .top
+                    .saturating_add(self.help_state.room.max(1));
                 Then::Stay
             }
             // the help lists them: they move in it, as on the list (hand check D4: they closed it)
@@ -507,7 +518,7 @@ impl Panel {
                     self.help_state.at = Self::found(&self.help_rows()).len().saturating_sub(1);
                 } else {
                     // drawing keeps it within the rows
-                    self.help_state.top = usize::MAX;
+                    self.help_state.top = self.help_rows().len();
                 }
                 Then::Stay
             }
@@ -841,6 +852,16 @@ mod tests {
         assert!(
             p.help && p.help_state.top == 0,
             "Home: the first rows, still the help"
+        );
+        // End and then more: no overflow (audit of the hand check D4)
+        p.key(Key::End);
+        p.key(Key::PageDown);
+        p.key(Key::Down);
+        assert!(p.help);
+        assert_eq!(super::says("run-shell ~/bin/yank-url"), "run-shell");
+        assert_eq!(
+            super::says("run-shell /nix/store/x-tmuxplugin-yank-1/share/tmux-plugins/yank/y.sh"),
+            "tmux-yank"
         );
     }
 

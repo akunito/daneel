@@ -396,7 +396,8 @@ fn run(a: &Args) -> Result<Output, Error> {
                 daneel_client::own::back(&c)
             } else {
                 let runtime = runtime()
-                    .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+                    .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
+                    .map_err(|e| told(&c, "next", e))?;
                 match daneel_client::panel_now(&c, &runtime) {
                     daneel_client::panel::Answer::Hosts(h) => daneel_client::own::next(&c, &h),
                     daneel_client::panel::Answer::NoService => {
@@ -626,8 +627,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         [verb @ ("snooze" | "unsnooze")] if a.all => {
             let c = load(a)?;
             let runtime = runtime()
-                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-            let hosts = hosts_now(&c, &runtime)?;
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
+                .map_err(|e| told(&c, verb, e))?;
+            let hosts = hosts_now(&c, &runtime).map_err(|e| told(&c, verb, e))?;
             let on = *verb == "snooze";
             let minutes = if on { c.snooze_minutes } else { 0 };
             let (mut n, mut lost, mut failed) = (0, 0, None);
@@ -678,9 +680,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["connect", name] => {
             let c = load(a)?;
-            let name = host_named(&c, name)?;
+            let name = host_named(&c, name).map_err(|e| told(&c, "connect", e))?;
             let runtime = runtime()
-                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
+                .map_err(|e| told(&c, "connect", e))?;
             let done = daneel_client::connect_now(&c, &runtime, &name);
             if let Some(client) = daneel_client::own::whose(&c) {
                 use daneel_client::toast::Kind;
@@ -914,28 +917,57 @@ fn host_named(c: &Config, h: &str) -> Result<String, Error> {
     }
 }
 
+/// A failure of a command that a menu item ran (DANEEL_CLIENT): told to that client, since its output goes nowhere (menu.rs Reach::run;
+/// audit of the hand check D4: refusals were silent).
+#[cfg(feature = "client")]
+fn told(c: &Config, subject: &str, e: Error) -> Error {
+    if std::env::var_os("DANEEL_CLIENT").is_some()
+        && let Some(client) = daneel_client::own::whose(c)
+    {
+        daneel_client::own::tell(
+            c,
+            &client,
+            daneel_client::toast::Kind::Failure,
+            subject,
+            &e.message,
+        );
+    }
+    e
+}
+
 /// `daneel alias`: written where the catalogue says (shared), or in local.toml where Home Manager writes the shared file (board 41: a linked
 /// file is never written; then it is this machine's only, and said so); then the running service takes it at once, without a restart.
 #[cfg(feature = "client")]
 fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
+    let c = load(a)?;
+    // the prompt's variable first, whatever comes next (the client's pid names it: menu::alias_prompt); it would stay otherwise
+    let prompted = std::env::var("DANEEL_PROMPTED")
+        .ok()
+        .map(|pid| daneel_client::own::prompted(&c, &pid));
+    alias_with(a, &c, host, text, prompted).map_err(|e| told(&c, "alias", e))
+}
+
+#[cfg(feature = "client")]
+fn alias_with(
+    a: &Args,
+    c: &Config,
+    host: &str,
+    text: Option<&str>,
+    prompted: Option<Option<String>>,
+) -> Result<Output, Error> {
     use config::keys::Scope;
     use std::fmt::Write as _;
     // as every writer (change()): --config is one file, and the change goes to the configuration directory (audit D4e)
-    if a.config.is_some() && text.is_some() {
+    if a.config.is_some() && (text.is_some() || prompted.is_some()) {
         return Err(usage(
             "--config is one file; a change goes to a file of the configuration directory",
         ));
     }
-    let c = load(a)?;
-    let name = host_named(&c, host)?;
-    let typed = match text {
-        Some(t) => t.to_owned(),
-        // the client's pid: its prompt's variable (menu::alias_prompt)
-        None if std::env::var_os("DANEEL_PROMPTED").is_some() => {
-            let pid = std::env::var("DANEEL_PROMPTED").unwrap_or_default();
-            daneel_client::own::prompted(&c, &pid).ok_or_else(|| usage("nothing was typed"))?
-        }
-        None => {
+    let name = host_named(c, host)?;
+    let typed = match (text, prompted) {
+        (Some(t), _) => t.to_owned(),
+        (None, Some(p)) => p.ok_or_else(|| usage("nothing was typed"))?,
+        (None, None) => {
             let shown = c
                 .hosts
                 .iter()
@@ -980,8 +1012,8 @@ fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
         .iter()
         .find(|h| h.name == name)
         .and_then(|h| h.alias.clone());
-    let told = runtime()
-        .map(|rt| daneel_client::alias_now(&c, &rt, &name, shown.as_deref().unwrap_or("")));
+    let told =
+        runtime().map(|rt| daneel_client::alias_now(c, &rt, &name, shown.as_deref().unwrap_or("")));
     let mut said = match &shown {
         Some(s) => format!("{name} · shown as {s}"),
         None => format!("{name} · shown by its name"),
@@ -1005,14 +1037,8 @@ fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
         }
         None => said.push_str(" · the bar shows it when the service runs"),
     }
-    if let Some(client) = daneel_client::own::whose(&c) {
-        daneel_client::own::tell(
-            &c,
-            &client,
-            daneel_client::toast::Kind::Host,
-            "alias",
-            &said,
-        );
+    if let Some(client) = daneel_client::own::whose(c) {
+        daneel_client::own::tell(c, &client, daneel_client::toast::Kind::Host, "alias", &said);
     }
     Ok(Output::ok(
         format!("{said}\n"),

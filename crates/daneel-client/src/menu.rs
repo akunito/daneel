@@ -237,7 +237,8 @@ impl Reach<'_> {
 
     /// This daneel in the background, named the client (run-shell has none).
     /// Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over the active pane in view mode (hand
-    /// check D4: an export's path took over an agent's pane). Each of these commands tells the client by a toast, failures too.
+    /// check D4: an export's path took over an agent's pane). Each of these commands tells the client by a toast, failures too, once its
+    /// configuration is read (main.rs `told`); a configuration that does not load says nothing here, as no tmux can be reached without it.
     fn run(&self, args: &str) -> String {
         format!(
             "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args} >/dev/null 2>&1 || :\"",

@@ -324,9 +324,9 @@ let
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), at the current tab:
     # display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may
     # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the formats into export.dir.
-    ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W" }''
+    ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
-    ''"Copy target id" Y { set-buffer -w -- "${target}" ; display-message -d 1500 "copied: ${target}" } ""''
+    ''"#{?#{||:#{@daneel_target},#{DANEEL_SELF}},,-}Copy target id" Y { set-buffer -w -- "${target}" ; display-message -d 1500 "copied: ${target}" } ""''
     ''"-Swap with… · not built yet" s ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
@@ -337,7 +337,7 @@ let
     ''"-New session on… · not built yet" n "" ""''
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it on both tmux); none on a tab of this machine (hand check D4)
-    ''"#{?#{@daneel_target},Host #{s|/.*||:@daneel_target} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W" }''
+    ''"#{?#{@daneel_target},Host #{s|/.*||:@daneel_target} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W >/dev/null 2>&1 || :" }''
     ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
@@ -345,7 +345,8 @@ let
   # Those three open on the button's release: a menu that another process opens (run-shell, then display-menu) while the button is down
   # closes at its release, -O or not; opened from the release it stays (measured on 3.7b and 3.8a, a fresh server per case, a press of 50
   # and of 400 ms; hand check D4: they closed at once). The tab menu is display-menu from the binding itself, which the release leaves.
-  menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x}"'';
+  # what any of these run-shells prints goes over the active pane in view mode (hand check D4): the client hears it by a toast instead
+  menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
   rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
@@ -353,7 +354,7 @@ let
     "{ if -F \"#{&&:#{!=:#{mouse_status_range},window},#{!=:#{mouse_status_range},toast}}\" { ${menuOf "bar"} } } }"
   ];
   # a right click on a toast takes it away (board 23)
-  dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss"'';
+  dismiss = ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} toast dismiss >/dev/null 2>&1 || :"'';
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 in
@@ -392,8 +393,11 @@ in
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
-  menu = "bind -n MouseDown3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
-    + "bind -n MouseUp3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } }\n"
+  # A toast goes at the release too: gone at the press, its cells have no range by the release, which then opened the bar's menu (audit
+  # of the hand check D4). The press of an older Daneel on the bare bar is taken away (it opened a menu that the release closed).
+  menu = "unbind -q -n MouseDown3StatusDefault\n"
+    + "bind -n MouseDown3Status { if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
+    + "bind -n MouseUp3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back

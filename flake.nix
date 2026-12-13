@@ -575,7 +575,7 @@
                 awayScript=$(grep -oE '/nix/store/[a-z0-9]+-daneel-away' ${on} | head -1)
                 grep -qF 'DANEEL_AWAY_ON' "$awayScript" || { echo "$t: the away script does not read away.enabled" >&2; exit 1; }
                 # board 23: a right click on a toast dismisses it, a click opens the panel (the toast is range=user|toast on the hosts line)
-                rootKey MouseDown3Status | grep -qF 'toast dismiss' || { echo "$t: a right click does not dismiss a toast" >&2; exit 1; }
+                rootKey MouseUp3Status | grep -qF 'toast dismiss' || { echo "$t: a right click does not dismiss a toast" >&2; exit 1; }
                 rootKey MouseDown1Status | grep -qF '#{==:#{mouse_status_range},toast}' || { echo "$t: a click on a toast opens nothing" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
@@ -599,6 +599,12 @@
                 done
                 tm list-keys -T root | grep ' MouseUp3StatusDefault ' | grep -qF 'menu bar #{mouse_x}' || { echo "$t: a right-click on the bare bar opens no menu" >&2; exit 1; }
                 if tm list-keys -T root | grep -q ' MouseDown3StatusDefault '; then echo "$t: the bare bar's press is bound" >&2; exit 1; fi
+                # a toast goes at the release, not the press (audit of the hand check D4: the release then opened the bar's menu)
+                printf '%s' "$u3" | grep -qF 'toast dismiss' || { echo "$t: the release does not dismiss a toast" >&2; exit 1; }
+                if printf '%s' "$r3" | grep -qF 'toast dismiss'; then echo "$t: the press dismisses a toast" >&2; exit 1; fi
+                # nothing a menu's run-shell prints reaches a pane (hand check D4): every daneel run-shell of the right-click and the tab menu
+                bad=$( (printf '%s\n%s\n' "$r3" "$u3"; cat ${tabMenu}) | grep -oE 'run-shell -b "[^"]*daneel[^"]*"' | grep -v '>/dev/null 2>&1 || :' || true)
+                [ -z "$bad" ] || { echo "$t: a run-shell prints to a pane: $bad" >&2; exit 1; }
                 # board 30: the tab menu's submenus open at the tab, by window id
                 for sub in 'menu export #{window_id} W' 'menu tab-host #{window_id} W'; do
                   tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }

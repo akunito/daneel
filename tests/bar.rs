@@ -790,6 +790,33 @@ fn a_host_alias_without_a_restart() {
         "{}",
         var("DANEEL_ALIASES")
     );
+    // a refused one from the prompt is said to the client (its output goes nowhere: audit of the hand check D4, it was silent)
+    let out = l
+        .daneel(&["menu", "host", "@1", "3"])
+        .env("DANEEL_CLIENT", &client)
+        .output()
+        .expect("run");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    shows("the host menu a third time", "Rename (alias)");
+    keys(&["r"]);
+    shows("the prompt again", "alias of host-a");
+    keys(&["C-u"]);
+    keys(&["-l", "%s"]);
+    keys(&["Enter"]);
+    // these clients have no hosts line: the service tells them by tmux's message, which is in the client's log
+    daneel_lab::until("the refusal told", ms(5000), ms(20), || {
+        let said = t(&["show-messages", "-t", &client]);
+        if said.contains("without # or %") {
+            Ok(())
+        } else {
+            Err(said)
+        }
+    });
+    assert!(var("DANEEL_ALIASES").contains("␞host-a␟~a,b␞"), "unchanged");
 }
 
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
@@ -1325,7 +1352,13 @@ fn a_toast_is_for_its_client() {
     let bind =
         format!("if -F '#{{==:#{{mouse_status_range}},toast}}' {{ run-shell -b \"{cmd}\" }}");
     l.h.tmux("host-c", &["set-option", "-g", "mouse", "on"]);
-    l.h.tmux("host-c", &["bind-key", "-n", "MouseDown3Status", &bind]);
+    // as bar.nix: the toast goes at the release (gone at the press, the release opened the bar's menu), and the press does nothing there
+    // (tmux's own press opens its window menu, which takes the release)
+    l.h.tmux(
+        "host-c",
+        &["bind-key", "-n", "MouseDown3Status", "if -F 0 {}"],
+    );
+    l.h.tmux("host-c", &["bind-key", "-n", "MouseUp3Status", &bind]);
     // a failure lasts 4 s: gone within 2 s is the click's doing
     send(Some(&first), Kind::Failure, '✗', "move", "move refused");
     wait("to right-click", &|a, b| {
