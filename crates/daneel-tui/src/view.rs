@@ -196,16 +196,18 @@ impl Panel {
         };
         let rows = f.height().saturating_sub(1);
         let sel = above + self.at.saturating_sub(self.top);
-        let below = rows.saturating_sub(sel + 1);
+        // the selected row's detail line under it, when drawn, is part of the row: the box goes below it (hand check D4: it covered it)
+        let last = sel + usize::from(self.rows.get(sel + 1).is_some_and(|r| *r == Some(self.at)));
+        let below = rows.saturating_sub(last + 1);
         let full = all.len() + 2;
         let compact = all.iter().flatten().count() + 2;
         // (with the lines between groups, the first row of the box); None: over its row (audit D4b: at 64×24 it covered its row)
         let (lines, at_y) = if full <= below {
-            (true, Some(sel + 1))
+            (true, Some(last + 1))
         } else if full <= sel {
             (true, Some(sel - full))
         } else if compact <= below {
-            (false, Some(sel + 1))
+            (false, Some(last + 1))
         } else if compact <= sel {
             (false, Some(sel - compact))
         } else {

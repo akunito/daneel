@@ -932,7 +932,7 @@ fn the_help_reads_the_prefix() {
     key("?");
     let t = wait_for(&s, |t| t.contains("prefix C-a · anywhere"));
     assert!(
-        t.lines().any(|l| l.contains("split-window -h")),
+        t.lines().any(|l| l.contains(" e ") && l.contains("split")),
         "the user's key: {t}"
     );
     assert!(t.contains("next that needs you · taken"), "{t}");
@@ -946,7 +946,7 @@ fn the_help_reads_the_prefix() {
         key(k);
     }
     wait_for(&s, |t| {
-        t.contains("split-window -h") && !t.contains("command palette")
+        t.contains("split") && !t.contains("command palette")
     });
     // esc clears the find (all of it again), the second goes back to the list
     key("Escape");

@@ -1257,7 +1257,7 @@ mod tests {
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.
     #[test]
     fn a_low_panel_still_has_the_chosen_item() {
-        for h in [3, 6, 12, 17, 19, 24, 25, 40] {
+        for h in [3, 6, 12, 17, 19, 24, 25, 26, 40] {
             let mut p = on("host-a", 1);
             p.key(Key::Char('.'));
             // Rename, then Snooze (Mark seen is dim)
@@ -1269,9 +1269,15 @@ mod tests {
             if h >= 4 {
                 assert!(t.contains("Snooze"), "{h}:\n{t}");
             }
-            // under its row with the lines between groups from 25 rows on: the title, search and rule, NEED YOU, the row, 19 for the box, the
-            // footer
-            assert_eq!(t.contains('├'), h >= 25, "{h}:\n{t}");
+            // under its row and its detail line (hand check D4: the box covered it) with the lines between groups from 26 rows on: the title,
+            // search and rule, NEED YOU, the row, its detail, 19 for the box, the footer
+            assert_eq!(t.contains('├'), h >= 26, "{h}:\n{t}");
+            if h >= 25 {
+                assert!(
+                    t.contains("last output now"),
+                    "the detail line stays: {h}:\n{t}"
+                );
+            }
         }
     }
 
@@ -1294,5 +1300,29 @@ mod tests {
         );
         p.key(Key::Char('@'));
         assert_eq!(p.key(Key::Char('r')), Then::Alias("host-a".to_owned()));
+    }
+
+    /// Hand check D4: a host's line counts what is snoozed of it, ◷N.
+    #[test]
+    fn a_host_line_counts_the_snoozed() {
+        let mut p = panel();
+        for h in &mut p.hosts {
+            for r in &mut h.panes {
+                if h.name == "host-b" {
+                    r.snoozed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64)
+                        + 900;
+                }
+            }
+        }
+        p.arrange();
+        let t = text(&mut p, 100, 40);
+        let line = t
+            .lines()
+            .find(|l| l.starts_with(" host-b"))
+            .unwrap_or_default()
+            .to_owned();
+        assert!(line.contains("◷1"), "{t}");
     }
 }

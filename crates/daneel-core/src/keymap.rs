@@ -88,6 +88,14 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap(Vec<(Do, Vec<String>)>);
 
+/// panel.preset's name, for the help's title. Not in the hash either, as the keys are not: other keys are not another configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preset(pub &'static str);
+
+impl Hash for Preset {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
 /// Nothing about it: what the service knows does not depend on the keys, and what it is asked with is a hash of the configuration.
 impl Hash for Keymap {
     fn hash<H: Hasher>(&self, _: &mut H) {}

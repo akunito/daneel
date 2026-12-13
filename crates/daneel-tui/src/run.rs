@@ -54,6 +54,7 @@ pub fn run(
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
+    panel.keys_preset = config.keys_preset.0;
     panel.labels = config
         .hosts
         .iter()

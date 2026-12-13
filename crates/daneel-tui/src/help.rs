@@ -166,6 +166,60 @@ pub(crate) struct Help {
     pub(crate) room: usize,
 }
 
+/// A key as list-keys writes it, as it is typed: `\;` is `;`.
+fn unescaped(k: &str) -> &str {
+    match k.strip_prefix('\\') {
+        Some(r) if r.chars().count() == 1 => r,
+        _ => k,
+    }
+}
+
+/// What a binding of the prefix does, in a few words (board 31's "yours"): a plugin by its name, else what its command is.
+fn says(command: &str) -> String {
+    if command.contains("yank") {
+        return "tmux-yank".to_owned();
+    }
+    if command.contains("sensible") {
+        return "tmux-sensible".to_owned();
+    }
+    if let Some(i) = command.find("/plugins/") {
+        let name: String = command[i + 9..]
+            .chars()
+            .take_while(|c| *c != '/' && !c.is_whitespace())
+            .collect();
+        if !name.is_empty() {
+            return name;
+        }
+    }
+    let first = command.split_whitespace().next().unwrap_or("");
+    let said = match first {
+        "split-window" | "splitw" => "split",
+        "new-window" | "neww" => "new tab",
+        "next-window" | "next" => "next",
+        "previous-window" | "prev" => "previous",
+        "last-window" | "last" => "last tab",
+        "select-window" | "selectw" => "a tab",
+        "rename-window" | "renamew" => "rename",
+        "kill-window" | "killw" => "kill tab",
+        "kill-pane" | "killp" => "kill pane",
+        "select-pane" | "selectp" | "last-pane" | "lastp" => "panes",
+        "resize-pane" | "resizep" => "resize",
+        "swap-window" | "swapw" | "swap-pane" | "swapp" => "swap",
+        "copy-mode" => "copy",
+        "paste-buffer" | "pasteb" => "paste",
+        "display-menu" | "menu" => "your menu",
+        "list-keys" | "lsk" => "tmux list-keys",
+        "source-file" | "source" => "reload",
+        "choose-tree" | "choose-session" => "sessions",
+        "detach-client" | "detach" => "detach",
+        "command-prompt" => "prompt",
+        "break-pane" | "breakp" => "break pane",
+        "join-pane" | "joinp" => "join pane",
+        other => other,
+    };
+    said.to_owned()
+}
+
 /// A key's name as the help shows it.
 fn glyph(k: &str) -> &str {
     match k {
@@ -254,11 +308,31 @@ impl Panel {
                 .iter()
                 .map(|en| {
                     let (keys, does) = match en.keys {
+                        // board 31: "esc  close, back · q, C-c": esc first, its other keys in the words
+                        K::Do(Do::Close) if self.keys(Do::Close).iter().any(|k| k == "Esc") => {
+                            ("esc".to_owned(), Some(Do::Close))
+                        }
                         K::Do(d) => (self.keys_of(d), Some(d)),
                         K::Two(a, b) => (self.pair(a, b), None),
                         K::Text(t) => (t.to_owned(), None),
                     };
-                    let words = if en.keys.is(Do::Snooze) {
+                    let words = if en.keys.is(Do::Close)
+                        && self.keys(Do::Close).iter().any(|k| k == "Esc")
+                    {
+                        let others: Vec<&str> = self
+                            .keys(Do::Close)
+                            .iter()
+                            .filter(|k| *k != "Esc")
+                            .map(|k| glyph(k))
+                            .collect();
+                        let mut w = "close, back · ".to_owned();
+                        for o in others {
+                            w.push_str(o);
+                            w.push_str(", ");
+                        }
+                        w.push_str("C-c");
+                        w
+                    } else if en.keys.is(Do::Snooze) {
                         format!("snooze {} m · unsnooze", self.snooze_minutes)
                     } else {
                         en.words.to_owned()
@@ -295,19 +369,32 @@ impl Panel {
         daneel.push(("g?".to_owned(), "this screen".to_owned(), false, None));
         section(&title, daneel, &mut rows);
         if let Some(p) = p {
-            let yours: Vec<_> = p
-                .keys
-                .iter()
-                .filter(|(k, c)| {
-                    !DANEEL_PREFIX.iter().any(|d| d.0 == k)
-                        && !daneel_client::own::tmux_default(k, c)
-                })
-                .map(|(k, c)| {
-                    let mut w: String = c.chars().take(40).collect();
-                    if c.chars().count() > 40 {
-                        w.push('…');
-                    }
-                    (k.clone(), w, false, None)
+            // board 31: one line a meaning, its keys together (`er split`, `yY tmux-yank`); tmux's own [ ] ? as the board has them, the
+            // rest of tmux's own left out (hand check D4: raw commands, one key a line)
+            let mut groups: Vec<(Vec<&str>, String)> = Vec::new();
+            for (k, c) in &p.keys {
+                let shown = ["[", "]", "?"].contains(&k.as_str());
+                if DANEEL_PREFIX.iter().any(|d| d.0 == k)
+                    || (daneel_client::own::tmux_default(k, c) && !shown)
+                {
+                    continue;
+                }
+                let what = says(c);
+                match groups.iter_mut().find(|g| g.1 == what) {
+                    Some(g) => g.0.push(unescaped(k)),
+                    None => groups.push((vec![unescaped(k)], what)),
+                }
+            }
+            // keys of one character side by side, as the board writes them (`jkl;`); others apart
+            let yours = groups
+                .into_iter()
+                .map(|(keys, what)| {
+                    let sep = if keys.iter().all(|k| k.chars().count() == 1) {
+                        ""
+                    } else {
+                        " "
+                    };
+                    (keys.join(sep), what, false, None)
                 })
                 .collect();
             section(
@@ -618,7 +705,10 @@ impl Panel {
         };
         // tmux's prefix table unread (no answer): nothing said of it
         match self.help_state.prefix.as_ref() {
-            None => format!("keys · keys check: {conflicts} conflicts"),
+            None => format!(
+                "keys · preset {} · keys check: {conflicts} conflicts",
+                self.keys_preset
+            ),
             Some(p) => {
                 let taken = DANEEL_PREFIX
                     .iter()
@@ -628,7 +718,10 @@ impl Panel {
                             .any(|(key, c)| key == k && !c.contains("daneel"))
                     })
                     .count();
-                format!("keys · keys check: {conflicts} conflicts, {taken} taken")
+                format!(
+                    "keys · preset {} · keys check: {conflicts} conflicts, {taken} taken",
+                    self.keys_preset
+                )
             }
         }
     }
@@ -854,6 +947,18 @@ mod tests {
                 ("a", "select-pane -L"),
                 ("c", "new-window"),
                 ("e", "split-window -h"),
+                ("r", "split-window -v"),
+                ("j", "select-pane -L"),
+                ("k", "select-pane -D"),
+                ("l", "select-pane -U"),
+                ("\\;", "select-pane -R"),
+                ("y", "run-shell -b '/x/plugins/tmux-yank/scripts/copy.sh'"),
+                (
+                    "Y",
+                    "run-shell -b '/x/plugins/tmux-yank/scripts/copy.sh -p'",
+                ),
+                ("[", "copy-mode"),
+                ("?", "list-keys -N"),
             ]
             .iter()
             .map(|(k, c)| ((*k).to_owned(), (*c).to_owned()))
@@ -897,12 +1002,40 @@ mod tests {
             .iter()
             .take_while(|r| !matches!(r, Row::Blank))
             .collect();
-        assert_eq!(after.len(), 1);
-        assert!(
-            matches!(after[0], Row::Entry { keys, words, .. } if keys == "e" && words == "split-window -h")
+        // board 31's shape (hand check D4): one line a meaning with its keys together, `;` as typed, tmux's own [ and ? shown and its c not
+        let got: Vec<(String, String)> = after
+            .iter()
+            .filter_map(|r| match r {
+                Row::Entry { keys, words, .. } => Some((keys.clone(), words.clone())),
+                _ => None,
+            })
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("er", "split"),
+            ("jkl;", "panes"),
+            ("yY", "tmux-yank"),
+            ("[", "copy"),
+            ("?", "tmux list-keys"),
+        ]
+        .iter()
+        .map(|(k, w)| ((*k).to_owned(), (*w).to_owned()))
+        .collect();
+        assert_eq!(got, want);
+        assert_eq!(
+            p.help_title(),
+            "keys · preset default · keys check: 0 conflicts, 1 taken"
         );
-        assert_eq!(p.help_title(), "keys · keys check: 0 conflicts, 1 taken");
         p.help_state.prefix = None;
-        assert_eq!(p.help_title(), "keys · keys check: 0 conflicts");
+        assert_eq!(
+            p.help_title(),
+            "keys · preset default · keys check: 0 conflicts"
+        );
+        // esc first, its other keys in the words (board 31)
+        let e = entries(&p);
+        assert!(
+            e.iter()
+                .any(|(k, w, _)| k == "esc" && w == "close, back · q, C-c"),
+            "{e:?}"
+        );
     }
 }

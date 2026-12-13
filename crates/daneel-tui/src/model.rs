@@ -103,6 +103,8 @@ pub struct Panel {
     pub(crate) own: Own,
     /// hosts.<n>.alias of the configuration it opened with: what is shown for a host (board 27), `(name, alias)`.
     pub labels: Vec<(String, String)>,
+    /// panel.preset, for the help's title (board 31).
+    pub keys_preset: &'static str,
     /// Unix time of what is shown.
     pub(crate) now: i64,
     /// What the pane with this number on that server shows.
@@ -169,6 +171,7 @@ impl Panel {
             keys,
             own,
             labels: Vec::new(),
+            keys_preset: "default",
             now: 0,
             preview: None,
             only: None,
@@ -566,7 +569,7 @@ impl Panel {
     }
 
     /// Makes the lines anew, and finds the selected pane among them.
-    fn arrange(&mut self) {
+    pub(crate) fn arrange(&mut self) {
         let needle = self.filter.to_lowercase();
         let hosts = &self.hosts;
         let key = |h: usize, p: usize| order(h, &hosts[h].panes[p]);

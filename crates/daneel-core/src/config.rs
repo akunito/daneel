@@ -33,6 +33,8 @@ pub struct Config {
     /// Whether the service puts the status line into the local tmux server.
     pub tmux_push: bool,
     pub keys: Keymap,
+    /// panel.preset: what the keys start from (board 31's title says it).
+    pub keys_preset: keymap::Preset,
     /// `stale.after_s`: a host silent for this long is off; until then what it said holds.
     pub stale_after: Duration,
     /// `counts.stale_hosts`: what a host that is stale last said is in the counts.
@@ -300,7 +302,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         return Err(invalid("tmux.push", "needs self.name"));
     }
 
-    let keys = keys(&t.table("panel")?)?;
+    let (keys, keys_preset) = keys(&t.table("panel")?)?;
 
     let st = t.table("stale")?;
     st.only(&keys::under("stale"))?;
@@ -494,6 +496,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         tmux_socket,
         tmux_push,
         keys,
+        keys_preset,
         stale_after: Duration::from_secs(stale_after),
         count_stale,
         snooze_minutes: snooze_minutes as i64,
@@ -505,9 +508,14 @@ fn build(tree: &Value) -> Result<Config, Error> {
     })
 }
 
-fn keys(p: &Table) -> Result<Keymap, Error> {
+fn keys(p: &Table) -> Result<(Keymap, keymap::Preset), Error> {
     p.only(&keys::under("panel"))?;
     let preset = p.str("preset")?.unwrap_or("default");
+    let named = keymap::PRESETS
+        .iter()
+        .copied()
+        .find(|n| *n == preset)
+        .unwrap_or("default");
     let mut map = Keymap::preset(preset).ok_or_else(|| {
         let m = format!("must be one of: {}", keymap::PRESETS.join(", "));
         invalid("panel.preset", &m)
@@ -542,7 +550,7 @@ fn keys(p: &Table) -> Result<Keymap, Error> {
         }
         map.set(name, list);
     }
-    Ok(map)
+    Ok((map, keymap::Preset(named)))
 }
 
 fn invalid(path: &str, message: &str) -> Error {
