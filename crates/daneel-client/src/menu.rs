@@ -110,14 +110,8 @@ pub fn open(
                 DEADLINE,
             )
             .ok_or_else(|| "that window is gone".to_owned())?;
-            let dir =
-                crate::export::place(config.open.export_dir.as_deref()).map_err(|e| e.message)?;
-            let dir = dir.display().to_string();
-            let home = std::env::var("HOME").unwrap_or_default();
-            let dir = match dir.strip_prefix(&home) {
-                Some(rest) if home.len() > 1 && rest.starts_with('/') => format!("~{rest}"),
-                _ => dir,
-            };
+            let dir = crate::export::place_shown(config.open.export_dir.as_deref())
+                .ok_or("HOME is not set")?;
             export(&h, shown.trim_end_matches('\n'), w, &dir, &r)
         }
     };

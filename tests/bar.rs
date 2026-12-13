@@ -393,13 +393,43 @@ fn the_bar_menus_open_on_their_client() {
             Ok(())
         }
     });
+    // a tab that shows another machine's pane (as a view tab: @daneel_target): its Host ▸ is that machine's chip menu
+    t(&["new-window", "-d", "-n", "view-a", "sleep 1000"]);
+    let view = t(&["display-message", "-p", "-t", ":view-a", "#{window_id}"]);
+    let view = view.trim();
+    t(&[
+        "set-option",
+        "-w",
+        "-t",
+        view,
+        "@daneel_target",
+        "host-a/12-34/5",
+    ]);
+    open(&["tab-host", view, "W"]);
+    shows(
+        "the view tab's host menu",
+        &["host-a — online", "Panel for host-a"],
+    );
+    key("Escape");
+    daneel_lab::until("closed", ms(3000), ms(20), || {
+        let s = screens();
+        if s.contains("host-a — online") {
+            Err(s)
+        } else {
+            Ok(())
+        }
+    });
     // not a window: refused before anything opens
     let out = l
         .daneel(&["menu", "export", "%1", "W"])
         .env("DANEEL_CLIENT", &client)
         .output()
         .expect("run");
-    assert!(!out.status.success());
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("menu export @WINDOW"),
+        "{out:?}"
+    );
     // a bar without the palette's popup still has the other menus (audit D4a: one failed call took them all)
     t(&["set-option", "-gu", "@daneel_palette_cmd"]);
     // the counts: an ask, then z snoozes every ask through the service

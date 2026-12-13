@@ -66,13 +66,8 @@ pub fn run(
     panel.help = keys;
     panel.utc_offset(daneel_client::utc_offset());
     // what the export menu says: "saved to ~/…" (not made until something is saved)
-    if let Ok(dir) = daneel_client::export::place(config.open.export_dir.as_deref()) {
-        let dir = dir.display().to_string();
-        let home = std::env::var("HOME").unwrap_or_default();
-        panel.export_dir(match dir.strip_prefix(&home) {
-            Some(rest) if home.len() > 1 && rest.starts_with('/') => format!("~{rest}"),
-            _ => dir,
-        });
+    if let Some(dir) = daneel_client::export::place_shown(config.open.export_dir.as_deref()) {
+        panel.export_dir(dir);
     }
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;
@@ -223,6 +218,10 @@ pub fn run(
                         };
                         let server = format!("{}-{}", server.pid, server.start_time);
                         let format = Format::parse(format).unwrap_or(Format::Txt);
+                        // it blocks (ssh for another machine's): say so first (audit D4c)
+                        panel.say("exporting…");
+                        let (cols, rows) = terminal.size();
+                        let _ = terminal.show(panel.render(cols, rows));
                         let pane = u32::try_from(pane).unwrap_or(u32::MAX);
                         panel.say(
                             match save(&mine, h, &server, pane, format, mine.open.redact_export) {

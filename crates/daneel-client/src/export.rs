@@ -445,6 +445,16 @@ fn utc(secs: u64) -> String {
     )
 }
 
+/// `place`, as a menu shows it: under HOME as `~/…` (not made until something is saved).
+pub fn place_shown(own: Option<&str>) -> Option<String> {
+    let dir = place(own).ok()?.display().to_string();
+    let home = std::env::var("HOME").unwrap_or_default();
+    Some(match dir.strip_prefix(&home) {
+        Some(rest) if home.len() > 1 && rest.starts_with('/') => format!("~{rest}"),
+        _ => dir,
+    })
+}
+
 /// Where `folder` is, made or not: what a menu says ("saved to …"), without making it.
 pub fn place(own: Option<&str>) -> Result<PathBuf, Error> {
     let home = std::env::var_os("HOME")

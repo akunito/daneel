@@ -32,13 +32,14 @@ usage: daneel [--json] [--config FILE] COMMAND
                           --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
-                          --format txt|ansi, --out FILE (- for stdout), --no-redact
+                          --format txt|ansi, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
   seen --all              mark every done pane of this tmux as seen
   connect HOST            the service tries that host now (its waits between tries start again)
-  menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's
+  menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
+                          menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
@@ -465,8 +466,16 @@ fn run(a: &Args) -> Result<Output, Error> {
             let done = match target {
                 [name, server, pane] => export(a, name, server, pane),
                 [window] => load(a).and_then(|c| {
-                    let (host, server, pane) = daneel_client::own::tab_pane(&c, window)
-                        .map_err(|e| Error::new(Code::Usage, e))?;
+                    let (host, server, pane) =
+                        daneel_client::own::tab_pane(&c, window).map_err(|e| {
+                            // only the argument itself is a usage error; a window that is gone or says nothing is not
+                            let code = if e.starts_with("WINDOW is") {
+                                Code::Usage
+                            } else {
+                                Code::Unknown
+                            };
+                            Error::new(code, e)
+                        })?;
                     export(a, &host, &server, &pane.to_string())
                 }),
                 _ => unreachable!("one or three"),

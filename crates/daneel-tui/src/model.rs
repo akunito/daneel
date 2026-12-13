@@ -127,6 +127,9 @@ pub struct Panel {
     pub(crate) views: Option<Vec<String>>,
     /// Looked up for this menu already (where tmux did not answer, `views` stays `None`: not known, Close view is not dim).
     pub(crate) looked: bool,
+    /// Which level `menu_rows` were drawn for: the menu (`None`) or a submenu. A click is read only against the level it was drawn for
+    /// (audit D4c: esc and a click in one read took the menu's row for the submenu's).
+    pub(crate) rows_of: Option<crate::rowmenu::Sub>,
     /// Where exports go, as the export menu says it (`~/…`); empty: it is not said.
     pub(crate) export_dir: String,
     /// Where the menu box was last drawn: first and last row, first and last column. A click in it that is on no item does nothing.
@@ -176,6 +179,7 @@ impl Panel {
             views: None,
             looked: false,
             export_dir: String::new(),
+            rows_of: None,
             menu_box: None,
             rows: Vec::new(),
             menu_rows: Vec::new(),
@@ -390,6 +394,11 @@ impl Panel {
                 (top..=bottom).contains(&y) && (left..=right).contains(&x)
             });
             match (m.button, item) {
+                (0, Some(_))
+                    if self.menu.as_ref().and_then(|m| m.sub).map(|s| s.0) != self.rows_of =>
+                {
+                    return Then::Stay;
+                }
                 (0, Some(i)) => {
                     if let Some((sub, _)) = self.menu.as_ref().and_then(|m| m.sub) {
                         return self.sub_do(sub, i);
@@ -428,12 +437,12 @@ impl Panel {
         self.arrange();
     }
 
-    /// Seconds east of UTC, as `date +%z` says them.
     /// Where exports go, as the export menu shows it.
     pub fn export_dir(&mut self, shown: String) {
         self.export_dir = shown;
     }
 
+    /// Seconds east of UTC, as `date +%z` says them.
     pub fn utc_offset(&mut self, seconds: i64) {
         self.utc_offset = seconds;
     }

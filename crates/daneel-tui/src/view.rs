@@ -151,8 +151,9 @@ impl Panel {
         };
         // this level's rows (None: a line between groups) and the chosen one
         let (title, all, chosen): (String, Vec<Option<ItemText>>, usize) = match m.sub {
-            Some((sub, at)) => {
+            Some((sub, key)) => {
                 let items = self.sub_items(sub);
+                let at = Self::sub_place(&items, key);
                 let rows = items
                     .into_iter()
                     .map(|it| {
@@ -243,6 +244,7 @@ impl Panel {
         let y0 = at_y.unwrap_or(rows.saturating_sub(height));
         let end = x0 + width - 1;
         self.menu_box = Some((y0, y0 + height - 1, x0, end));
+        self.rows_of = m.sub.map(|s| s.0);
         let across = |f: &mut Frame, y: usize, l: &str, r: &str| {
             f.put(x0, y, l, M_BORDER, 1);
             for x in x0 + 1..end {
@@ -258,7 +260,10 @@ impl Panel {
                 across(f, y, "├", "┤");
                 continue;
             };
-            self.menu_rows.push((y, x0, end, i));
+            // the line that says where exports go is no item: a click on it is one on the box
+            if !k.is_empty() {
+                self.menu_rows.push((y, x0, end, i));
+            }
             let chosen = i == chosen;
             let paper = if chosen { M_CHOSEN } else { M_TEXT };
             f.put(x0, y, "│", M_BORDER, 1);
@@ -772,7 +777,10 @@ impl Panel {
                     x = hint(f, x, y, k, label);
                 }
             }
-            f.put(x, y, "keys work on the list too", FAINT, w);
+            // the submenu's keys are its own (board 30); the menu's work on the list too
+            if m.sub.is_none() {
+                f.put(x, y, "keys work on the list too", FAINT, w);
+            }
             return;
         }
         // In this order, as many as there is room for; never without the last.

@@ -580,6 +580,12 @@
                 for sub in 'menu export #{window_id} W' 'menu tab-host #{window_id} W'; do
                   tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
                 done
+                # its Host ▸ label names the host the submenu is of: @daneel_target's, by `s|…|` (`/` is in the target)
+                label=$(grep -oE '"Host [^"]*"' ${tabMenu} | tr -d '"')
+                tm set -w @daneel_target 'host-a/12-34/5'
+                # (this tmux prints ▸ as _ without a UTF-8 client: the name before it is what is checked)
+                case "$(tm display-message -p "$label")" in "Host host-a "?) ;; *) echo "$t: the Host label says: $(tm display-message -p "$label")" >&2; exit 1 ;; esac
+                tm set -wu @daneel_target
                 tm list-keys -T root | grep ' MouseDown1Status ' | grep -qF 'panel --host @#{s/^h//:mouse_status_range}' || { echo "$t: a click on a chip opens no panel for it" >&2; exit 1; }
                 for o in @daneel_panel_cmd @daneel_palette_cmd; do
                   tm show -gv $o | grep -qF "display-popup" || { echo "$t: $o has no popup" >&2; exit 1; }

@@ -313,9 +313,10 @@ let
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
     ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" }''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu at the tab, built by `daneel menu` (ids only). Export as ▸: the
-    # formats into export.dir; Host ▸: the host chip menu of the machine the tab shows (this one, or @daneel_host's).
+    # formats into export.dir; Host ▸: the host chip menu of the machine the tab shows (this one, or @daneel_target's: the label names the
+    # host the submenu is of, `s|…|` because `/` is in the target; measured on 3.7b, and checks.tmux-bar runs it on both tmux).
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W" }''
-    ''"Host #{?#{@daneel_host},#{q/h:@daneel_host},#{q/h:DANEEL_SELF}} ▸" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W" } ""''
+    ''"Host #{?#{@daneel_target},#{s|/.*||:@daneel_target},#{q/h:DANEEL_SELF}} ▸" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W" } ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the

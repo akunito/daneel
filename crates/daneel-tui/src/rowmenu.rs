@@ -42,8 +42,9 @@ pub(crate) struct Open {
     pub(crate) pane: i64,
     /// The chosen item, in `ITEMS`.
     pub(crate) at: usize,
-    /// Board 30: a ▸ item's submenu, in the box's place; esc goes back to the menu. Its chosen item.
-    pub(crate) sub: Option<(Sub, usize)>,
+    /// Board 30: a ▸ item's submenu, in the box's place; esc goes back to the menu. Its chosen item, by its key: news may change the
+    /// list under it (audit D4c: by place, Connect now coming or going moved the choice to its neighbour).
+    pub(crate) sub: Option<(Sub, &'static str)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +87,21 @@ enum Can {
 }
 
 const NOT_BUILT: &str = "not built yet";
+
+/// A submenu's item that can be done: not dim, and not the line that only says something.
+fn choosable(it: &Option<Item>) -> bool {
+    it.as_ref()
+        .is_some_and(|it| it.why.is_none() && it.does != Does::Nothing)
+}
+
+/// The first item that can be done, by its key.
+fn first_key(items: &[Option<Item>]) -> &'static str {
+    items
+        .iter()
+        .flatten()
+        .find(|it| it.why.is_none() && it.does != Does::Nothing)
+        .map_or("", |it| it.key)
+}
 
 pub(crate) fn label(d: Do, h: &HostPanes, p: &PaneRow, snooze_minutes: i64) -> Cow<'static, str> {
     Cow::Borrowed(match d {
@@ -155,7 +171,13 @@ impl Panel {
                 let views = self.views.as_ref()?;
                 (!views.contains(&target)).then_some(Cow::Borrowed("not open here"))
             }),
-            Do::Export => no_server(),
+            // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
+            Do::Export => no_server().or_else(|| match state_of(h, self.own.name.as_deref()) {
+                HostState::Off => Some(Cow::Owned(format!("{} is off", h.name))),
+                HostState::Reconnecting => Some(Cow::Owned(format!("{} is reconnecting", h.name))),
+                HostState::Auth => Some(Cow::Owned(format!("{}: a person must fix it", h.name))),
+                HostState::Here | HostState::Online => None,
+            }),
             Do::Host => None,
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
@@ -246,9 +268,7 @@ impl Panel {
             if self.menu.is_none() {
                 self.open_menu();
             }
-            let first = (0..self.sub_items(sub).len())
-                .find(|&i| self.sub_choosable(sub, i))
-                .unwrap_or(0);
+            let first = first_key(&self.sub_items(sub));
             if let Some(m) = &mut self.menu {
                 m.at = ITEMS.iter().position(|i| *i == Some(d)).unwrap_or(m.at);
                 m.sub = Some((sub, first));
@@ -349,8 +369,8 @@ impl Panel {
         let Some(at) = self.menu.as_ref().map(|m| m.at) else {
             return Then::Stay;
         };
-        if let Some((sub, i)) = self.menu.as_ref().and_then(|m| m.sub) {
-            return self.sub_key(sub, i, k);
+        if let Some((sub, key)) = self.menu.as_ref().and_then(|m| m.sub) {
+            return self.sub_key(sub, key, k);
         }
         let d = with_name(k, |n| self.keys.find(n));
         let chosen = match (k, d) {
@@ -438,9 +458,18 @@ impl Panel {
             Sub::Host => {
                 let s = state_of(h, self.own.name.as_deref());
                 let n = &h.name;
+                let later = |key, label: String| {
+                    Some(Item {
+                        key,
+                        label: Cow::Owned(label),
+                        why: Some(Cow::Borrowed(NOT_BUILT)),
+                        does: Does::Nothing,
+                    })
+                };
+                // the chip menu's labels (daneel_client::menu::host), with the host's name
                 let mut v = vec![
                     it("⏎", Cow::Owned(format!("Panel for {n}")), Does::OnlyHost),
-                    not_built("n", "New session…"),
+                    later("n", format!("New session on {n}…")),
                 ];
                 if matches!(
                     s,
@@ -453,7 +482,7 @@ impl Panel {
                 if s != HostState::Here {
                     v.push(not_built("H", "Hide from bar"));
                 }
-                v.push(not_built(",", "Settings for the host…"));
+                v.push(later(",", format!("Settings for {n}…")));
                 v
             }
         }
@@ -479,11 +508,13 @@ impl Panel {
         }
     }
 
-    fn sub_choosable(&self, sub: Sub, i: usize) -> bool {
-        self.sub_items(sub)
-            .get(i)
-            .and_then(Option::as_ref)
-            .is_some_and(|it| it.why.is_none() && it.does != Does::Nothing)
+    /// The place of the item with that key among these, or of the first that can be done where it is gone.
+    pub(crate) fn sub_place(items: &[Option<Item>], key: &str) -> usize {
+        items
+            .iter()
+            .position(|it| it.as_ref().is_some_and(|it| it.key == key))
+            .or_else(|| items.iter().position(choosable))
+            .unwrap_or(0)
     }
 
     /// A submenu's item, by its key, ⏎ or a click.
@@ -534,26 +565,13 @@ impl Panel {
     }
 
     /// A key while a submenu is open: its items' own keys, ↑↓, ⏎; esc goes back to the menu (board 29: one level), q and `.` close both.
-    fn sub_key(&mut self, sub: Sub, at: usize, k: Key) -> Then {
+    fn sub_key(&mut self, sub: Sub, key: &'static str, k: Key) -> Then {
         let d = with_name(k, |n| self.keys.find(n));
-        let n = self.sub_items(sub).len();
-        let step = |me: &Self, by: isize| {
-            let mut i = at as isize;
-            for _ in 0..n {
-                i = (i + by).rem_euclid(n as isize);
-                if me.sub_choosable(sub, i as usize) {
-                    return i as usize;
-                }
-            }
-            at
-        };
-        let set = |me: &mut Self, to: usize| {
-            if let Some(m) = &mut me.menu {
-                m.sub = Some((sub, to));
-            }
-        };
         match (k, d) {
-            (Key::Enter, _) => self.sub_do(sub, at),
+            (Key::Enter, _) => {
+                let at = Self::sub_place(&self.sub_items(sub), key);
+                self.sub_do(sub, at)
+            }
             (Key::Esc, _) => {
                 if let Some(m) = &mut self.menu {
                     m.sub = None;
@@ -565,23 +583,22 @@ impl Panel {
                 Then::Stay
             }
             (Key::Up, _) | (_, Some(Do::Up)) => {
-                let to = step(self, -1);
-                set(self, to);
+                self.sub_step(-1);
                 Then::Stay
             }
             (Key::Down, _) | (_, Some(Do::Down)) => {
-                let to = step(self, 1);
-                set(self, to);
+                self.sub_step(1);
                 Then::Stay
             }
             (Key::Char(c), _) => {
                 let mut b = [0; 4];
                 let c = &*c.encode_utf8(&mut b);
-                match self
-                    .sub_items(sub)
-                    .iter()
-                    .position(|it| it.as_ref().is_some_and(|it| it.key == c))
-                {
+                // "" is no key: the line that says where exports go
+                let found = self.sub_items(sub).iter().position(|it| {
+                    it.as_ref()
+                        .is_some_and(|it| !it.key.is_empty() && it.key == c)
+                });
+                match found {
                     Some(i) => self.sub_do(sub, i),
                     None => Then::Stay,
                 }
@@ -590,19 +607,22 @@ impl Panel {
         }
     }
 
-    /// The wheel or ↑↓ in an open submenu.
+    /// The wheel or ↑↓ in an open submenu: to the next item that can be done, round.
     pub(crate) fn sub_step(&mut self, by: isize) {
-        if let Some((sub, at)) = self.menu.as_ref().and_then(|m| m.sub) {
-            let n = self.sub_items(sub).len() as isize;
-            let mut i = at as isize;
-            for _ in 0..n {
-                i = (i + by).rem_euclid(n);
-                if self.sub_choosable(sub, i as usize) {
-                    if let Some(m) = &mut self.menu {
-                        m.sub = Some((sub, i as usize));
-                    }
-                    return;
+        let Some((sub, key)) = self.menu.as_ref().and_then(|m| m.sub) else {
+            return;
+        };
+        let items = self.sub_items(sub);
+        let n = items.len() as isize;
+        let mut i = Self::sub_place(&items, key) as isize;
+        for _ in 0..n {
+            i = (i + by).rem_euclid(n);
+            if let Some(Some(it)) = items.get(i as usize).filter(|it| choosable(it)) {
+                let to = it.key;
+                if let Some(m) = &mut self.menu {
+                    m.sub = Some((sub, to));
                 }
+                return;
             }
         }
     }
@@ -1048,7 +1068,10 @@ mod tests {
         let mut b = on("host-b", 5);
         let server = b.selected().and_then(|(h, _)| h.server).expect("a server");
         assert_eq!(b.key(Key::Char('e')), Then::Stay);
-        assert_eq!(b.menu.as_ref().and_then(|m| m.sub), Some((Sub::Export, 0)));
+        assert_eq!(
+            b.menu.as_ref().and_then(|m| m.sub),
+            Some((Sub::Export, "1"))
+        );
         let t = text(&mut b, 100, 40);
         assert!(
             t.contains("export host-b · 4:mobile as")
@@ -1137,6 +1160,78 @@ mod tests {
                 format: "txt"
             }
         );
+    }
+
+    /// Audit D4c: the submenu's choice is its item, not its place, when news changes the list; a click is read only against the level that
+    /// was drawn; the "saved to" line is no item; `.` closes both levels; Export is dim where its host does not answer; the host menu's
+    /// labels are the chip menu's.
+    #[test]
+    fn the_submenus_hold() {
+        use daneel_term::Mouse;
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('@'));
+        let t = text(&mut b, 100, 40);
+        assert!(
+            t.contains("New session on host-b…") && t.contains("Settings for host-b…"),
+            "{t}"
+        );
+        // online: ⏎ and Doctor are what can be chosen (the rest are dim)
+        b.key(Key::Down);
+        assert_eq!(
+            b.menu.as_ref().and_then(|m| m.sub),
+            Some((Sub::Host, "D")),
+            "Doctor"
+        );
+        // host-b no longer answers: Connect now comes before Doctor; ⏎ is still Doctor
+        let down = ANSWER.replace(
+            r#"{"host":"host-b","current":true,"age_ms":1,"#,
+            r#"{"host":"host-b","ok":false,"error":{"code":"host_timeout","message":"no"},"current":true,"age_ms":1,"#,
+        );
+        assert_ne!(down, ANSWER);
+        b.news(
+            from_wire(&daneel_json::parse(&down).expect("JSON")).expect("an answer"),
+            0,
+        );
+        assert!(text(&mut b, 100, 40).contains("Connect now"));
+        assert_eq!(b.key(Key::Enter), Then::Doctor);
+        // a click drawn for the submenu is not read against the menu: esc, then a click, before anything is drawn
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('e'));
+        let t = text(&mut b, 100, 40);
+        // index 0: Plain text here, Open here in the menu (which would open host-b's pane)
+        let y = t
+            .lines()
+            .position(|l| l.contains("Plain text"))
+            .expect("the item");
+        b.key(Key::Esc);
+        let click = |y: usize| Mouse {
+            button: 0,
+            x: 10,
+            y: u16::try_from(y).expect("small"),
+            press: true,
+        };
+        assert_eq!(b.mouse(click(y)), Then::Stay);
+        assert!(
+            b.menu.as_ref().is_some_and(|m| m.sub.is_none()),
+            "nothing done, the menu still open"
+        );
+        // the "saved to" line: a click on it is one on the box
+        let mut b = on("host-b", 5);
+        b.export_dir = "~/exports".to_owned();
+        b.key(Key::Char('e'));
+        let t = text(&mut b, 100, 40);
+        let y = t
+            .lines()
+            .position(|l| l.contains("saved to ~/exports"))
+            .expect("the line");
+        assert_eq!(b.mouse(click(y)), Then::Stay);
+        assert!(b.menu.as_ref().is_some_and(|m| m.sub.is_some()));
+        // `.` closes both
+        b.key(Key::Char('.'));
+        assert!(b.menu.is_none());
+        // Export dim where the host does not answer
+        let c = on("host-c", 7);
+        assert_eq!(why(&c, Do::Export).as_deref(), Some("host-c is off"));
     }
 
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.
