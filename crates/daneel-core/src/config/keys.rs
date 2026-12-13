@@ -494,6 +494,15 @@ pub const ALL: &[Key] = &[
         "where exports go: an absolute path or one under ~/, made only yours",
     ),
     key(
+        "bar.rows_max",
+        Int(1, 4),
+        Some("4"),
+        "",
+        Machine,
+        Reload,
+        "how many lines of tabs the bar may take; the last of them scrolls",
+    ),
+    key(
         "bar.key_strip",
         Bool,
         Some("true"),

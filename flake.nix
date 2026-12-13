@@ -545,6 +545,26 @@
                 printf 'bind -n\n' >$TMPDIR/bad.conf
                 if tm source-file ${on} $TMPDIR/bad.conf 2>/dev/null; then echo "$t: a broken line loaded" >&2; exit 1; fi
                 tm kill-server; rm -f "$s"
+                # bar.rows_max: the lines of tabs at most, the last one scrolling. The layout is a client's, so a client: attached in a pane of a
+                # second server, 45 columns, twelve tabs. Then the service's push of 2 and its `if -F` (bar.rs, the same text) lay it out again.
+                i=$TMPDIR/i o=$TMPDIR/o; ti() { "$t" -S "$i" "$@"; }
+                ti -f /dev/null new-session -d -s main -x 45 -y 10 /bin/sh
+                ti set -g default-shell /bin/sh
+                ti source-file ${on}
+                ti rename-window -t main:0 one
+                for w in two three four five six seven eight nine ten eleven twelve; do ti new-window -d -t main -n "$w" /bin/sh; done
+                printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/o.conf
+                "$t" -S "$o" -f $TMPDIR/o.conf new-session -d -s lab -x 45 -y 10 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
+                laid() { for _ in $(seq 100); do [ "$(ti list-windows -t main -F '#{@row}' | tr '\n' ' ')" = "$1" ] && return 0; sleep 0.1; done
+                  echo "$t: rows $(ti list-windows -t main -F '#{@row}' | tr '\n' ' '), not $1" >&2; return 1; }
+                laid "0 0 1 1 1 1 2 2 2 2 3 3 "
+                [ "$(ti show -gv @daneel_rows_at)" = 4 ] || { echo "$t: the layout did not say what it was for" >&2; exit 1; }
+                ti set-environment -gh DANEEL_ROWS_MAX 2
+                ti if-shell -F "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}" 'run-shell -b "#{@daneel_rows}"'
+                laid "0 0 1 1 1 hr hr hr hr hr hr hr "
+                for _ in $(seq 50); do "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' && break; sleep 0.1; done
+                "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' || { echo "$t: no arrow on the second line" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+                "$t" -S "$o" kill-server; ti kill-server; rm -f "$i" "$o"
                 echo "$t: ok"
               done
             '';

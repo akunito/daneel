@@ -76,6 +76,7 @@ The same in JSON:
 | `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |
 | `export.format` | `txt` | what an export is written as, `txt` or `ansi`; `--format` once |
 | `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
+| `bar.rows_max` | `4` | how many lines of tabs the bar may take; the last of them scrolls, with an arrow where tabs are hidden (1 to 4) |
 | `bar.key_strip` | `true` | while prefix is held the first line of the bar says what comes next |
 | `bar.clock` | `true` | the hosts line ends with this machine's name and the time; `false`: the name only |
 | `bar.ctx.show` | `true` | whether the current tab shows how much context its agent has used |

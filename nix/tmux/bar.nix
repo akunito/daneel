@@ -114,6 +114,11 @@ let
     # One layout for a session, and for all of a group, which have their windows in common: for the client that was used
     # last, as tmux itself does with the size of the windows. One for each client would resize every pane back and forth.
     # Not for one without a bar. By id: a session called 1 is window 1 to tmux, and a name may have blanks.
+    # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
+    max=$($T display -p '${pushed "ROWS_MAX" "bar.rows_max"}' 2>/dev/null)
+    case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
+    # what it was laid out for: the service runs this again when what it pushes differs (bar.rs), as a reload changes nothing else that would
+    $T set -gq @daneel_rows_at "$max"
     declare -A last width ids_of sess
     while read -r a w s st g; do
       [ "$st" != off ] || continue
@@ -133,7 +138,7 @@ let
         nrows=1 n=0 x=1 rows=() x0=0 ws=("$@")
         (( w >= ${toString minCols} )) && x=$((1 + ${toString countsCols}))
         local pw; for pw in "$@"; do
-          if (( n > 0 && x + pw > w + 1 && nrows < 4 )); then nrows=$((nrows + 1)) n=0 x=1; fi
+          if (( n > 0 && x + pw > w + 1 && nrows < max )); then nrows=$((nrows + 1)) n=0 x=1; fi
           x=$((x + pw)) n=$((n + 1)); rows+=("$((nrows - 1))")
           (( nrows == 1 )) && x0=$x
         done
@@ -144,15 +149,17 @@ let
         layout "''${w11[@]}"
         if (( nrows <= 2 )); then dense=1; else layout "''${w15[@]}"; fi
       fi
-      # Past four lines the last one scrolls (board Main, narrow terminal): what it has no room for is hl or hr, shown on no line, and an arrow
+      # Past bar.rows_max lines (4) the last one scrolls (board Main, narrow terminal): what it has no room for is hl or hr, shown on no line, and an arrow
       # on each side that hides some; from the first tab of that line on, so that the current one is in it.
       sl="" sr=""
-      if (( nrows == 4 )); then
-        L=(); for n in "''${!rows[@]}"; do (( rows[n] == 3 )) && L+=("$n"); done
-        tot=1; for n in "''${L[@]}"; do tot=$((tot + ws[n])); done
+      if (( nrows == max )); then
+        # the first line has the counts before its tabs
+        base=1; (( max == 1 && w >= ${toString minCols} )) && base=$((1 + ${toString countsCols}))
+        L=(); for n in "''${!rows[@]}"; do (( rows[n] == max - 1 )) && L+=("$n"); done
+        tot=$base; for n in "''${L[@]}"; do tot=$((tot + ws[n])); done
         if (( tot > w + 1 )); then
           a=0 p=0; for j in "''${!L[@]}"; do (( L[j] == on )) && p=$j; done
-          fits() { local s=1 j; (( $1 > 0 )) && s=$((s + ${toString arrowCols})); (( $2 < ''${#L[@]} - 1 )) && s=$((s + ${toString arrowCols})); for (( j = $1; j <= $2; j++ )); do s=$((s + ws[L[j]])); done; (( s <= w + 1 )); }
+          fits() { local s=$base j; (( $1 > 0 )) && s=$((s + ${toString arrowCols})); (( $2 < ''${#L[@]} - 1 )) && s=$((s + ${toString arrowCols})); for (( j = $1; j <= $2; j++ )); do s=$((s + ws[L[j]])); done; (( s <= w + 1 )); }
           while (( a < p )) && ! fits "$a" "$p"; do a=$((a + 1)); done
           e=$a; while (( e + 1 < ''${#L[@]} )) && fits "$a" $((e + 1)); do e=$((e + 1)); done
           for j in "''${!L[@]}"; do
@@ -189,10 +196,10 @@ let
   line = n:
     if n == 0 then
       "#(${rows})#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
-      + tabs "#{||:#{==:#{@row},},${onLine 0}}"
+      + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
       + "#{?${drag.on},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}"
     else if n == 4 then machines
-    else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${lib.optionalString (n == 3) (arrow "l")}${tabs (onLine n)}${lib.optionalString (n == 3) (arrow "r")},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
+    else "#{?#{W:#{?${onLine n},1,},#{?${onLine n},1,}},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
   awayPaper = "#211b30";
   # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for away.show_s (8 s, board Main). A newer line is never
@@ -229,6 +236,8 @@ let
     esac
   '';
   # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
+  # the arrows of the line that scrolls, the last of bar.rows_max (at 4, line 3 alone, as it was)
+  scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:${pushed "ROWS_MAX" "bar.rows_max"},1}},${arrow side},}";
   arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
     "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
     + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✗,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"
@@ -296,6 +305,8 @@ in
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
     ''set -g message-style "bg=${panel},fg=${text}"''
+    # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
+    "set -g @daneel_rows '${rows}'"
     ''setw -g window-status-format "${tab resting}"''
     ''setw -g window-status-current-format "${tab current}"''
   ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
@@ -315,7 +326,8 @@ in
   unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" ];
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
-  undrag = drag.undo;
+  # and the layout's two options: the dotfiles' undo runs this list
+  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" ];
   inherit (drag) shadowCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

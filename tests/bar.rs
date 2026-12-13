@@ -470,8 +470,24 @@ fn the_line_is_only_as_good_as_its_service() {
         return;
     };
     l.set_state("host-a", "ask");
+    // bar.rows_max: the layout (here a script that counts its runs) runs again when the one there was made for another value, and only then.
+    let (ran, layout) = (l.h.path("rows-ran"), l.h.path("rows.sh"));
+    std::fs::write(&layout, format!("#!/bin/sh\necho >>{}\n", ran.display())).unwrap();
+    std::fs::set_permissions(&layout, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let layout = layout.to_str().unwrap();
+    l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows", layout]);
+    l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows_at", "3"]);
+    let runs = || std::fs::read_to_string(&ran).map_or(0, |t| t.lines().count());
     let s = l.service();
     l.both_show("!1");
+    let t0 = Instant::now();
+    while runs() == 0 && t0.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(50)); // sleep: run-shell -b runs it after the push returned
+    }
+    assert!(runs() > 0, "the layout was not run again for 3 → 4");
+    l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows_at", "4"]);
+    std::thread::sleep(Duration::from_millis(300)); // sleep: a run of a push before it ends
+    let settled = runs();
     // What the tmux side reads of the settings comes with the line (snooze.minutes, bar.ctx.*; here their defaults).
     for (k, v) in [
         ("SNOOZE_M", "15"),
@@ -491,6 +507,7 @@ fn the_line_is_only_as_good_as_its_service() {
         ("DOUBLE_CLICK", "1"),
         ("DRAG_ON", "1"),
         ("AWAY_ON", "1"),
+        ("ROWS_MAX", "4"),
     ] {
         let m = l.h.tmux(
             "host-c",
@@ -502,6 +519,7 @@ fn the_line_is_only_as_good_as_its_service() {
     assert!((now() + 15..=now() + 31).contains(&first));
     std::thread::sleep(Duration::from_secs(12)); // sleep: the line's end is renewed only as time passes
     assert!(l.until() > first, "not renewed");
+    assert_eq!(runs(), settled, "the layout ran again for 4 → 4");
     drop(s);
     l.h.tmux("host-c", &["set-option", "-g", "status-interval", "1"]);
     std::thread::sleep(Duration::from_millis(1500)); // sleep: a redraw or two at the new status-interval, which must change nothing

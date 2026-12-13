@@ -55,6 +55,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
         config.bar.panel_size.1.to_string(),
     );
     let flag = |on: bool| if on { "1" } else { "0" };
+    let rows = config.bar.rows_max.to_string();
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
@@ -126,6 +127,16 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             "-gh",
             "DANEEL_AWAY_ON",
             flag(config.bar.away_on),
+            ";",
+        ],
+        &["set-environment", "-gh", "DANEEL_ROWS_MAX", &rows, ";"],
+        // bar.rows_max changes the layout, which tmux runs only on its hooks (a window, a size): again, when the one it made is for another value.
+        // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
+        &[
+            "if-shell",
+            "-F",
+            "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}",
+            "run-shell -b \"#{@daneel_rows}\"",
             ";",
         ],
         &["list-clients", "-F", "#{client_name}"],
