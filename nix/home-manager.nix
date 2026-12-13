@@ -77,7 +77,7 @@ in
         type = lib.types.str;
         readOnly = true;
         default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]}";
-        description = "For the start of a line of the tmux bar: how many agents are in which state, always `countsWidth` columns.";
+        description = "For the start of a line of the tmux bar: how many agents are in which state, `countsWidth` columns (with `bar.counts_fixed` false in Daneel's settings, as wide as their text; the layout keeps the room).";
       };
       countsWidth = lib.mkOption {
         type = lib.types.int;

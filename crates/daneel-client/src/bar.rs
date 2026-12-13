@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const FORMAT: &str =
     "#{=/#{e|/|:#{client_width},2}/…:#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_STATUS},daneel ?}}";
 
-/// The counts, for the start of a line of the bar; `status::COUNTS_WIDTH` columns, also while nothing is known. No comma within a style: tmux splits a
+/// The counts, for the start of a line of the bar; `status::COUNTS_WIDTH` columns (unless bar.counts_fixed is false), also while nothing is known. No comma within a style: tmux splits a
 /// conditional there too.
 pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]\u{e0b6}#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]\u{e0b4}     #[default]}";
 
@@ -130,7 +130,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             ";",
         ],
         &["set-environment", "-gh", "DANEEL_ROWS_MAX", &rows, ";"],
-        // bar.rows_max changes the layout, which tmux runs only on its hooks (a window, a size): again, when the one it made is for another value.
+        // bar.rows_max: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one there is for another value.
         // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
         &[
             "if-shell",

@@ -955,4 +955,10 @@ fn a_change_says_when_it_shows() {
         "{one}"
     );
     assert!(!say(&["explain", "poll"]).contains("scope"));
+    // a size says its form and range
+    let size = say(&["explain", "panel.size"]);
+    assert!(
+        size.contains(" · W%xH%, each 30 to 100 · scope machine · apply reload\n"),
+        "{size}"
+    );
 }

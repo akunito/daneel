@@ -702,6 +702,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Milli(lo, hi) => format!("{} to {} · ", lo as f64 / 1000.0, hi as f64 / 1000.0),
         Kind::Enum(words) => format!("{} · ", words.join(", ")),
         Kind::Bool => "true or false · ".to_owned(),
+        Kind::Size(lo, hi) => format!("W%xH%, each {lo} to {hi} · "),
         _ => String::new(),
     }
 }

@@ -115,10 +115,9 @@ let
     # last, as tmux itself does with the size of the windows. One for each client would resize every pane back and forth.
     # Not for one without a bar. By id: a session called 1 is window 1 to tmux, and a name may have blanks.
     # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
-    max=$($T display -p '${pushed "ROWS_MAX" "bar.rows_max"}' 2>/dev/null)
+    # and what the last layout was for (@daneel_rows_at), in the same read
+    read -r max at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
-    # what it was laid out for: the service runs this again when what it pushes differs (bar.rs), as a reload changes nothing else that would
-    $T set -gq @daneel_rows_at "$max"
     declare -A last width ids_of sess
     while read -r a w s st g; do
       [ "$st" != off ] || continue
@@ -186,6 +185,9 @@ let
         (( ''${#cmd[@]} == 0 )) || $T "''${cmd[@]}"
       done
     done
+    # What this layout was for, once it is in place (the arrows and the service's push read it), and only when it changed: setting an option
+    # redraws every client in full (bar.rs), and this runs at every status-interval from line 0's #().
+    [ "$at" = "$max" ] || $T set -gq @daneel_rows_at "$max"
   '';
 
   tabs = here:
@@ -236,8 +238,9 @@ let
     esac
   '';
   # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
-  # the arrows of the line that scrolls, the last of bar.rows_max (at 4, line 3 alone, as it was)
-  scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:${pushed "ROWS_MAX" "bar.rows_max"},1}},${arrow side},}";
+  # the arrows of the line that scrolls: the last of the layout that is there (@daneel_rows_at, which the layout checked; before its first run the
+  # default), not of what was pushed and not laid out yet. At 4, line 3 alone, as it was.
+  scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:#{?#{@daneel_rows_at},#{@daneel_rows_at},${word defaults."bar.rows_max"}},1}},${arrow side},}";
   arrow = side: let hid = c: "#{W:#{?#{&&:#{==:#{@row},h${side}},${c}},1,}}"; in
     "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
     + "#{?${hid (is "ask")},#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}],#{?${hid (is "error")},#[fg=${error}]✗,#{?${hid (is "done")},#[fg=${done}]#[bold]✓#[nobold],#{?${hid (is "busy")},#[fg=${working}]⧗, }}}}"

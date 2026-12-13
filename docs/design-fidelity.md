@@ -8,7 +8,7 @@ tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this
 
 | In the picture | Today | What is missing |
 |---|---|---|
-| The counts in a pill, first on the first line | Yes: `!` on a filled plate, `✗`, `✓`, `⧗`, in their colours; a zero is dim. Always 15 columns, so that a change of state moves nothing | |
+| The counts in a pill, first on the first line | Yes: `!` on a filled plate, `✗`, `✓`, `⧗`, in their colours; a zero is dim. 15 columns, so that a change of state moves nothing (`bar.counts_fixed`, on by default) | |
 | A click on the counts opens the panel | Yes, and each count is a click of its own (`range=user\|daneel-asks` and so on): the panel opens with only those (`daneel panel asks`) | The binding is the configuration's: [the status bar](configuration.md#in-the-tmux-status-bar) |
 | A tab: number, name, its mark at the right; the current one blue and bold, one that is done bold, an agent that asks on a plate | Yes. A tab keeps the room for its mark also while it has none | The room inside and between tabs is whole cells: pixels are the terminal's |
 | A tab of another machine, with a chip that has that machine's name | No | Phase R1b: there are no views of other machines yet |

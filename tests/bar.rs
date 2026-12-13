@@ -446,7 +446,7 @@ fn the_documented_format_is_this_one() {
     for f in [BAR_COUNTS, BAR_HOSTS] {
         assert!(doc.contains(f), "{f}");
     }
-    assert!(doc.contains(&format!("always {BAR_COUNTS_WIDTH} columns")));
+    assert!(doc.contains(&format!("a pill that is {BAR_COUNTS_WIDTH} columns wide")));
 }
 
 #[test]

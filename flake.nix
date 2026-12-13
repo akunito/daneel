@@ -527,6 +527,14 @@
                 rootKey MouseDown1Status | grep -qF 'switch-client -t =' || { echo "$t: no tmux press when the drag is off" >&2; exit 1; }
                 rootKey MouseDown1Status | grep -qF 'DANEEL_COUNTS_CLICK' || { echo "$t: the counts do not read mouse.counts_click" >&2; exit 1; }
                 rootKey DoubleClick1Status | grep -qF 'DANEEL_DOUBLE_CLICK' || { echo "$t: the double click does not read mouse.double_click" >&2; exit 1; }
+                # mouse.drag.threshold_cells and edge_pct: the drag's formats read what the service pushed
+                tm list-keys -T daneel-drag | grep -qF '#{DANEEL_DRAG_CELLS}' || { echo "$t: the drag does not read mouse.drag.threshold_cells" >&2; exit 1; }
+                tm list-keys -T daneel-drag | grep -qF '#{DANEEL_DRAG_EDGE}' || { echo "$t: the drag does not read mouse.drag.edge_pct" >&2; exit 1; }
+                # motion.drop_flash_ms 0: no flash, not one frame of it
+                tm list-keys -T daneel-drag | grep -qF 'if-shell -F "#{!=:#{?#{!=:#{DANEEL_DROP_FLASH},},#{DANEEL_DROP_FLASH},200},0}"' || { echo "$t: a drop flash of 0 still flashes" >&2; exit 1; }
+                # away.enabled: the away script asks it first
+                awayScript=$(grep -oE '/nix/store/[a-z0-9]+-daneel-away' ${on} | head -1)
+                grep -qF 'DANEEL_AWAY_ON' "$awayScript" || { echo "$t: the away script does not read away.enabled" >&2; exit 1; }
                 # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
                 grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' ${on} || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
                 awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' ${on} | head -1)
@@ -537,7 +545,10 @@
                 [ "$(tm display -p '#{w:@daneel_strip}')" = ${toString bar.keyStripCols} ] || { echo "$t: the key strip is $(tm display -p '#{w:@daneel_strip}') columns, not ${toString bar.keyStripCols}" >&2; exit 1; }
                 # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
+                [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
+                tm set -g @daneel_rows_at 2
                 tm source-file ${off}
+                [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
                 [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
                 # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads
