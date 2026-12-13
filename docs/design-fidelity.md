@@ -75,7 +75,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 
 ## Submenus (board 30)
 
-tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at the tab, built by `daneel menu export|tab-host @WINDOW W` (ids only; `W` because a key may have opened the tab menu, with no pointer). In the panel a ▸ item's submenu takes the box's place, and esc goes back to the menu (board 29); q and `.` close both. `e` and `@` on the panel's list open the menu on them.
+tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at the client's current tab, built by `daneel menu export|tab-host @WINDOW W` (ids only; `W` because a key may have opened the tab menu, with no pointer). The current tab, not the clicked one: display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on tmux 3.7b and 3.8a). In the panel a ▸ item's submenu takes the box's place, and esc goes back to the menu (board 29); q and `.` close both. `e` and `@` on the panel's list open the menu on them.
 
 | In the picture | Today | What is missing |
 |---|---|---|
@@ -83,6 +83,19 @@ tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at 
 | Host ▸: exactly the host chip menu | The same items, keys and hidden ones per host state (board 27) as the bar's chip menu: the tab menu opens that very menu; the panel draws it. Doctor from the panel closes the panel, and doctor's popup takes its place | As the chip menu (D5, D4e, D6 items greyed) |
 | Move to ▸ | Greyed (the tab menu, R1b) and dim in the panel | The Move board |
 | Split ▸ (the pane menu) | Not there | Waits with pane-drag (HOLD) |
+
+## Keys (board 31)
+
+`?` in the panel shows every surface's keys, one meaning per key, in the list's place: in columns that share the width where they all fit, else one column that scrolls; the mouse and the legend take the last lines when there is room. The panel's own keys are shown as the configuration sets them; what is not built yet is dim. `/` finds a key or what it does; ⏎ on a found key of the panel does it (on the selected row), and a dim one says that only the panel's own keys can be done from there. Esc clears the find, then goes back.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| Title: preset, keys check (conflicts, shadowed) | "keys · keys check: N conflicts, M taken": conflicts in `keys`, and Daneel's prefix keys another binding holds (when tmux answered) | The preset's name |
+| Sections: every list and menu, find, a session, a host · daneel, copy mode, a viewer | The same entries in the same order; the panel's keys live, the rest dim until built | 1-9, `:`, N, u, copy mode's g keys, the viewer |
+| prefix C-o · anywhere: g a b u v, g? | The prefix as tmux has it (`show -gv prefix`, read when the help opens); a Daneel key that another binding took says "taken", one bound to nothing "not bound" | |
+| Yours and your plugins, shown so nothing collides | The prefix table less Daneel's keys and less tmux's own defaults (the union of 3.7b's and 3.8a's, `own.rs` TMUX_PREFIX): what is left is the user's and the plugins' | |
+| Which-key on prefix y | Not bound: prefix y stays tmux-yank's (the owner's decision); checks.tmux-bar fails when a prefix key other than g a b u v runs Daneel | |
+| Opened from a menu: that menu's keys first | Not yet: `?` is only the panel's | The palette and the menus are tmux's |
 
 ## Colours and marks (`legend.png`)
 

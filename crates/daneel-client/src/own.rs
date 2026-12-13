@@ -182,6 +182,71 @@ pub fn views(config: &Config) -> Option<Vec<String>> {
     )
 }
 
+/// tmux's own prefix table, as `list-keys -T prefix` prints each key with its command's first word: the union of 3.7b's (88) and 3.8a's
+/// (93; it adds Tab, BTab, @, T and g, and the M-/C-arrows run if-shell), measured with `-f /dev/null`. The help shows the user's own
+/// keys apart from these, so that nothing collides.
+const TMUX_PREFIX: &str = concat!(
+    "\\$=command-prompt 0=select-window 1=select-window 2=select-window 3=select-window 4=select-window ",
+    "5=select-window 6=select-window 7=select-window 8=select-window 9=select-window !=break-pane BTab=new-pane ",
+    "C-b=send-prefix C=customize-mode C-Down=resize-pane ==choose-buffer C-Left=if-shell C-Left=resize-pane ",
+    "c=new-window ,=command-prompt .=command-prompt /=command-prompt :=command-prompt \\'=command-prompt ",
+    "&=confirm-before [=copy-mode C-o=rotate-window C-Right=resize-pane C-Up=if-shell C-Up=resize-pane ",
+    "C-z=suspend-client D=choose-client DC=refresh-client d=detach-client -=delete-buffer <=display-menu ",
+    ">=display-menu Down=select-pane E=select-layout f=command-prompt g=switch-client i=display-message @=if-shell ",
+    "\\;=last-pane Left=select-pane \\#=list-buffers ?=list-keys l=last-window L=switch-client M-1=select-layout ",
+    "M-2=select-layout M-3=select-layout M-4=select-layout M-5=select-layout M-6=select-layout M-7=select-layout ",
+    "M-Down=resize-pane M-Left=if-shell M-Left=resize-pane M-n=next-window M-o=rotate-window M-p=previous-window ",
+    "M-Right=resize-pane m=select-pane M=select-pane M-Up=if-shell M-Up=resize-pane *=new-pane n=next-window ",
+    "o=select-pane ]=paste-buffer PPage=copy-mode p=previous-window q=display-panes Right=select-pane ",
+    "r=refresh-client s=choose-tree S-Down=refresh-client \\~=show-messages S-Left=refresh-client Space=next-layout ",
+    "\\\"=split-window \\%=split-window S-Right=refresh-client S-Up=refresh-client \\{=swap-pane \\}=swap-pane ",
+    "(=switch-client )=switch-client Tab=new-pane t=clock-mode T=command-prompt Up=select-pane w=choose-tree ",
+    "x=confirm-before z=resize-pane ",
+);
+
+/// That key runs that command in tmux's own prefix table.
+pub fn tmux_default(key: &str, command: &str) -> bool {
+    let word = command.split_whitespace().next().unwrap_or("");
+    TMUX_PREFIX
+        .split_whitespace()
+        .filter_map(|p| p.rsplit_once('='))
+        .any(|(k, w)| k == key && w == word)
+}
+
+/// The prefix key and the prefix table as tmux has them now: each key (as list-keys prints it) and its command.
+pub struct Prefix {
+    pub key: String,
+    pub keys: Vec<(String, String)>,
+}
+
+/// Board 31's prefix lines: `show-options -gv prefix` and `list-keys -T prefix`, read once when the help opens.
+pub fn prefix(config: &Config) -> Option<Prefix> {
+    let got = local_tmux(
+        config,
+        &[
+            "show-options",
+            "-gv",
+            "prefix",
+            ";",
+            "list-keys",
+            "-T",
+            "prefix",
+        ],
+        DEADLINE,
+    )?;
+    let mut lines = got.lines();
+    let key = lines.next()?.trim().to_owned();
+    let keys = lines
+        .filter_map(|l| {
+            // bind-key [-r] [-N note] -T prefix KEY COMMAND…
+            let mut w = l.split_whitespace().skip_while(|w| *w != "-T").skip(2);
+            let k = w.next()?.to_owned();
+            Some((k, w.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    Some(Prefix { key, keys })
+}
+
 /// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its
 /// place (the panel would end by losing its terminal), and `run-shell -b -C -d 0.3 "display-popup -c CLIENT …"` from a popup's program
 /// opens it once that popup has gone. The delay lets the panel end by itself first; doctor's popup comes either way.

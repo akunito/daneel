@@ -43,6 +43,13 @@ pub const SCENES: &[Scene] = &[
     ),
     scene("nothing-45x20", 45, 20, &["/", "z", "z", "z"]),
     scene("help-64x24", 64, 24, &["?"]),
+    scene("help-150x40", 150, 40, &["?"]),
+    scene(
+        "help-find-64x24",
+        64,
+        24,
+        &["?", "/", "s", "n", "o", "o", "Enter"],
+    ),
     // `!` (letter table): only what asks.
     scene("asks-64x24", 64, 24, &["!"]),
     // Board 29: the selected row's menu, and in a panel too low for all of it

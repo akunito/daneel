@@ -2,6 +2,7 @@
 //! of them. And the line that renames a tab.
 
 mod fuzzy;
+mod help;
 mod model;
 mod palette;
 #[cfg(test)]

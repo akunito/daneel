@@ -2,8 +2,7 @@
 
 use crate::model::{Line, Panel, STATES, queued, rank, says};
 use daneel_client::panel::{Health, HostPanes, PaneRow};
-use daneel_core::keymap::Do;
-use daneel_core::{action, theme};
+use daneel_core::theme;
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
 use std::time::{Duration, Instant};
 
@@ -54,14 +53,6 @@ const MARKS: [(&str, Style); STATES] = [
     ("✗", ink(theme::ERROR)),
     ("✓", ink(theme::DONE)),
     ("⧗", ink(theme::WORKING)),
-];
-
-/// What each mark means, by `rank` (board Legend). The bar counts them on every machine; a click on one opens this panel with only those.
-const LEGEND: [(&str, &str); STATES] = [
-    ("asks", "waits for a permission or an answer"),
-    ("error", "the agent stopped on a failure"),
-    ("done", "finished, not looked at yet; x marks it seen"),
-    ("working", "a turn is running"),
 ];
 
 fn mark(p: &PaneRow) -> (&'static str, Style) {
@@ -298,6 +289,16 @@ impl Panel {
     fn title(&self, f: &mut Frame) {
         f.paint(0, on(TEXT, theme::TITLE));
         let mut x = f.put(1, 0, "daneel", bold(OWN), f.width()) + 2;
+        if self.help {
+            // board 31's title: what keys these are, and the keys check
+            let t = self.help_title();
+            if x + columns(&t) + 8 <= f.width() {
+                f.put(x, 0, &t, FAINT, f.width());
+            }
+            let ex = f.width().saturating_sub(5);
+            f.put(ex, 0, "esc ", TEXT, 4);
+            return;
+        }
         let all = || self.hosts.iter().filter(|h| h.counts());
         // Snoozed: off the queue (board Panel counts it out of "need you", and shows it).
         let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
@@ -323,6 +324,36 @@ impl Panel {
 
     fn search(&self, f: &mut Frame, y: usize) {
         let w = f.width();
+        if self.help {
+            // board 31: the same line finds a key or what it does
+            f.put(1, y, "/", bold(OWN), 1);
+            for x in 3..w - 1 {
+                f.put(x, y, " ", on(TEXT, theme::STATUS), 1);
+            }
+            let h = &self.help_state;
+            let room = w.saturating_sub(6);
+            if h.typing || !h.find.is_empty() {
+                let x = f.put(
+                    4,
+                    y,
+                    tail(&h.find, room.saturating_sub(1)),
+                    on(TEXT, theme::STATUS),
+                    room,
+                );
+                if h.typing {
+                    f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+                }
+            } else {
+                f.put(
+                    4,
+                    y,
+                    "find a key or what it does",
+                    on(FAINT, theme::STATUS),
+                    room,
+                );
+            }
+            return;
+        }
         let chips = if w >= 56 { 5 + 2 * STATES + 1 } else { 0 };
         f.put(1, y, "/", bold(OWN), 1);
         let end = w - chips - 1;
@@ -672,74 +703,6 @@ impl Panel {
         }
     }
 
-    /// The keys, and below them what the marks mean (board Legend), where there is room for it.
-    fn help_text(&self, f: &mut Frame, above: usize, body: usize) {
-        let mut y = above;
-        // The row menu's own items are one line, under `.`: the board's legend keeps its room (board 31, D4d, lays the help out anew).
-        let in_menu = |n: &str| {
-            crate::rowmenu::ITEMS.iter().flatten().any(|d| {
-                daneel_core::keymap::name(*d) == n && !matches!(d, Do::Open | Do::Seen | Do::Snooze)
-            })
-        };
-        let menu_keys = || {
-            let mut k = String::from("the menu of the selected pane; on the list too:");
-            for d in crate::rowmenu::ITEMS.iter().flatten() {
-                let n = daneel_core::keymap::name(*d);
-                if in_menu(n) && !self.key_of(n).is_empty() {
-                    k.push(' ');
-                    k.push_str(&self.key_of(n));
-                }
-            }
-            k
-        };
-        for (name, keys) in self.keys.all().filter(|(n, _)| !in_menu(n)).take(body) {
-            let x = f.put(1, y, &keys.join(" "), HEAD, 16);
-            let what = action::find(&format!("panel.{name}")).map_or("", |a| a.summary);
-            // The registry's words say the default; the panel says what snooze.minutes is.
-            let own = match name {
-                "snooze" => {
-                    Some(what.replace("15 minutes", &format!("{} minutes", self.snooze_minutes)))
-                }
-                "menu" => Some(menu_keys()),
-                _ => None,
-            };
-            f.put(
-                x.max(17) + 1,
-                y,
-                own.as_deref().unwrap_or(what),
-                TEXT,
-                f.width(),
-            );
-            y += 1;
-        }
-        // The marks, and the snoozed one: with their title where there is room for it.
-        // Where room is short, first its title goes, then the blank line before it.
-        let marks = LEGEND.len() + 1;
-        let room = (above + body).saturating_sub(y);
-        if room < marks {
-            return;
-        }
-        if room > marks {
-            y += 1;
-        }
-        if room > marks + 1 {
-            f.put(1, y, "the marks, here and in the bar", FAINT, f.width());
-            y += 1;
-        }
-        let says = format!(
-            "{} minutes off the queue; shown here only; z",
-            self.snooze_minutes
-        );
-        let snoozed = (("◷", FAINT), ("snoozed", says.as_str()));
-        let all = MARKS.iter().copied().zip(LEGEND).chain([snoozed]);
-        for ((m, st), (word, says)) in all {
-            let x = f.put(1, y, m, st, 2) + 1;
-            let x = f.put(x, y, word, HEAD, 9);
-            f.put(x.max(12) + 1, y, says, TEXT, f.width());
-            y += 1;
-        }
-    }
-
     /// `has`: there is a line for the filter elsewhere.
     fn status(&self, f: &mut Frame, y: usize, has: bool) {
         let w = f.width();
@@ -763,7 +726,26 @@ impl Panel {
             return;
         }
         if self.help {
-            f.put(x, y, "any key goes back", FAINT, w);
+            // board 31's footer
+            let h = &self.help_state;
+            if h.typing || !h.find.is_empty() {
+                for (k, label) in [
+                    ("⏎", "on a found row: do it"),
+                    ("↑↓", "the found ones"),
+                    ("esc", "clear"),
+                ] {
+                    if x + columns(k) + 1 + label.len() < w {
+                        x = hint(f, x, y, k, label);
+                    }
+                }
+                return;
+            }
+            for (k, label) in [("esc", "back"), ("/", "find"), ("↑↓", "scroll")] {
+                if x + columns(k) + 1 + label.len() < w {
+                    x = hint(f, x, y, k, label);
+                }
+            }
+            f.put(x, y, "one meaning per key on every surface", FAINT, w);
             return;
         }
         if let Some(m) = &self.menu {

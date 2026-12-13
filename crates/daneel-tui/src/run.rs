@@ -117,6 +117,11 @@ pub fn run(
     });
     loop {
         // the menu has just opened: which views are here, once (Close view is dim on a pane that has none)
+        // board 31: tmux's prefix table, read once when the help opens
+        if panel.help && !panel.help_state.looked {
+            panel.help_state.prefix = own::prefix(&mine);
+            panel.help_state.looked = true;
+        }
         if panel.menu.is_some() && !panel.looked {
             panel.views = own::views(&mine);
             panel.looked = true;

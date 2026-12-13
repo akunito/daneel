@@ -115,6 +115,8 @@ pub struct Panel {
     /// What is typed goes into the filter.
     pub(crate) typing: bool,
     pub(crate) help: bool,
+    /// Board 31: the help's find, scroll and what tmux's prefix table says.
+    pub(crate) help_state: crate::help::Help,
     pub(crate) message: Option<Cow<'static, str>>,
     /// The message goes then (a dim key's why: board 29).
     pub(crate) until: Option<Instant>,
@@ -172,6 +174,7 @@ impl Panel {
             filter: String::new(),
             typing: false,
             help: false,
+            help_state: crate::help::Help::default(),
             message: None,
             until: None,
             menu: None,
@@ -277,8 +280,8 @@ impl Panel {
         if self.renaming.is_some() {
             return self.rename_key(k);
         }
-        if std::mem::take(&mut self.help) {
-            return Then::Stay;
+        if self.help {
+            return self.help_key(k);
         }
         if self.menu.is_some() {
             return self.menu_key(k);
@@ -305,10 +308,18 @@ impl Panel {
             self.arrange();
             return Then::Stay;
         }
-        let page = self.page.saturating_sub(1).max(1) as isize;
         match with_name(k, |n| self.keys.find(n)) {
+            None => Then::Stay,
+            Some(d) => self.list_do(d, k == Key::Esc),
+        }
+    }
+
+    /// What `d` does on the list: from its key, or from the help's find (board 31: ⏎ on a found row does it). `esc`: it came as Esc.
+    pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
+        let page = self.page.saturating_sub(1).max(1) as isize;
+        match Some(d) {
             None => {}
-            Some(Do::Close) if k == Key::Esc && self.narrowed() => {
+            Some(Do::Close) if esc && self.narrowed() => {
                 self.filter.clear();
                 self.only = None;
                 self.only_host = None;
@@ -362,7 +373,8 @@ impl Panel {
         }
         self.message = None;
         self.until = None;
-        if std::mem::take(&mut self.help) {
+        if self.help {
+            self.close_help();
             return Then::Stay;
         }
         let (x, y) = (usize::from(m.x), usize::from(m.y));

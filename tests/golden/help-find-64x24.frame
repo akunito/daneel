@@ -1,0 +1,62 @@
+ daneel  keys · keys check: 0 conflicts                    esc  |
+ /  snoo                                                        |
+────────────────────────────────────────────────────────────────|
+ find                                                           |
+ u         undo the last move, snooze, seen                     |
+                                                                |
+ a session                                                      |
+ z         snooze 15 m · unsnooze                               |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ mouse click: counts → panel by state · chip → panel by host ·… |
+ legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
+        ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
+ ⏎ on a found row: do it   ↑↓ the found ones   esc clear        |
+
+abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaa|
+dedffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg|
+dhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+didddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dhhhhhhjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjd|
+dhhhhhhhedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
+ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
+fkflllllllllllllllllllllfffkkfllllllllllllllfffkkkflllllffffffff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#2f3644 bg=#171b23
+h: fg=#c9d1dc bg=#171b23 bold
+i: fg=#14181f bg=#82aaff bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold
+l: fg=#949dad bg=#1b2029

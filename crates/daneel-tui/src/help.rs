@@ -1,0 +1,752 @@
+//! Board 31, the keys: every surface's, one meaning per key, the panel's first (they are the ones that act here). Keys the panel has are
+//! shown as the configuration sets them; what is not built yet is dim. The prefix's lines are tmux's own table, read when the help opens:
+//! Daneel's keys, whether something else took one, and the user's and plugins' keys apart from tmux's own, so that nothing collides.
+//! `/` finds; ⏎ on a found key of the panel does it.
+
+use crate::model::{Panel, Then};
+use daneel_core::keymap::Do;
+use daneel_term::{BOLD, Frame, Key, Style, columns, rgb};
+
+/// The keys of an entry: the panel's, as configured, or a fixed text (another surface's, or not built).
+#[derive(Clone, Copy)]
+pub(crate) enum K {
+    Do(Do),
+    Two(Do, Do),
+    Text(&'static str),
+}
+
+pub(crate) struct Entry {
+    pub(crate) keys: K,
+    pub(crate) words: &'static str,
+    pub(crate) built: bool,
+}
+
+const fn e(keys: K, words: &'static str, built: bool) -> Entry {
+    Entry { keys, words, built }
+}
+
+use K::{Do as D, Text as T, Two};
+
+/// Board 31's sections, in its order. The prefix's two come from tmux (`Panel::prefix`).
+pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
+    (
+        "every list and menu",
+        &[
+            e(Two(Do::Up, Do::Down), "move", true),
+            e(Two(Do::First, Do::Last), "first · last", true),
+            e(Two(Do::PrevGroup, Do::NextGroup), "other host", true),
+            e(D(Do::Open), "do it · open here", true),
+            e(D(Do::Close), "close, back · C-c", true),
+            e(D(Do::Filter), "filter", true),
+            e(D(Do::Menu), "menu of this row", true),
+            e(T(":"), "command palette", false),
+            e(T("1-9"), "pick a host, pane, link…", false),
+            e(D(Do::Help), "this screen", true),
+        ],
+    ),
+    (
+        "find",
+        &[
+            e(D(Do::State), "asks → errors → done → working → all", true),
+            e(T("a"), "next that needs you (prefix a)", false),
+            e(T("b"), "back where it began (prefix b)", false),
+            e(T("N"), "notifications", false),
+            e(T("u"), "undo the last move, snooze, seen", false),
+        ],
+    ),
+    (
+        "a session",
+        &[
+            e(D(Do::View), "view only · snapshot if asleep", false),
+            e(D(Do::Peek), "peek, no tab", false),
+            e(D(Do::Move), "move to ▸", false),
+            e(D(Do::Fork), "fork here", false),
+            e(D(Do::Continue), "continue here", false),
+            e(T("T"), "take it over here", false),
+            e(D(Do::Rename), "rename", true),
+            e(D(Do::Seen), "mark seen", true),
+            e(D(Do::Snooze), "snooze · unsnooze", true),
+            e(D(Do::Export), "export as ▸", true),
+            e(T("y"), "copy", false),
+            e(D(Do::CopyId), "copy its id", true),
+            e(T("s"), "swap with…", false),
+            e(T("< >"), "swap left · right (tab menu)", true),
+            e(T("t"), "new tab (tab menu)", true),
+            e(T("| -"), "split beside · below", false),
+            e(T("M"), "clicks go to the app", false),
+            e(T("R"), "respawn (tab menu)", true),
+            e(D(Do::CloseView), "close view · kill · close pane", true),
+        ],
+    ),
+    (
+        "a host · daneel",
+        &[
+            e(D(Do::Host), "host ▸", true),
+            e(T("n"), "new session on…", false),
+            e(D(Do::Wake), "wake", false),
+            e(T("C"), "connect now", true),
+            e(T("D"), "doctor", true),
+            e(T("H"), "hide from bar · show", false),
+            e(T(","), "settings", false),
+        ],
+    ),
+    (
+        "copy mode · on a selection",
+        &[
+            e(T("gy"), "copy as Markdown", false),
+            e(T("gt gi"), "translate · improve", false),
+            e(T("gs"), "send to a session…", false),
+            e(T("go"), "preview the path", false),
+            e(T("gg"), "top · tmux's g", false),
+        ],
+    ),
+    (
+        "a viewer",
+        &[
+            e(T("o O"), "open outside · via tunnel", false),
+            e(T("E"), "edit in $EDITOR", false),
+            e(T("= L W F"), "raw · lines · wrap · follow", false),
+        ],
+    ),
+];
+
+/// Daneel's prefix keys and what the strip says of them.
+pub(crate) const DANEEL_PREFIX: [(&str, &str); 5] = [
+    ("g", "daneel panel"),
+    ("a", "next that needs you"),
+    ("b", "back"),
+    ("u", "menu of this tab"),
+    ("v", "command palette"),
+];
+
+const MOUSE: &str = "click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of \
+                     what is under it";
+
+const fn style(fg: u32, attrs: u8) -> Style {
+    Style {
+        fg: rgb(fg),
+        bg: 0,
+        attrs,
+    }
+}
+const KEY: Style = style(daneel_core::theme::UI, BOLD);
+const WORDS: Style = style(daneel_core::theme::TEXT, 0);
+const DIM: Style = style(daneel_core::theme::DIM, 0);
+const HEAD: Style = style(daneel_core::theme::TEXT, BOLD);
+const FOUND: Style = Style {
+    fg: rgb(daneel_core::theme::GROUND),
+    bg: rgb(daneel_core::theme::ACTIVE),
+    attrs: BOLD,
+};
+
+/// What the help draws, one line each: a section's title, an entry (keys, words, dim), or a blank.
+pub(crate) enum Row {
+    Title(String),
+    Entry {
+        keys: String,
+        words: String,
+        dim: bool,
+        does: Option<Do>,
+    },
+    Blank,
+}
+
+/// Find, and where the help is.
+#[derive(Default)]
+pub(crate) struct Help {
+    pub(crate) find: String,
+    pub(crate) typing: bool,
+    /// The chosen one among the found rows.
+    pub(crate) at: usize,
+    pub(crate) top: usize,
+    /// Read from tmux when the help opens (`None`: not yet, or tmux did not answer).
+    pub(crate) prefix: Option<daneel_client::own::Prefix>,
+    pub(crate) looked: bool,
+}
+
+/// A key's name as the help shows it.
+fn glyph(k: &str) -> &str {
+    match k {
+        "Up" => "↑",
+        "Down" => "↓",
+        "Left" => "←",
+        "Right" => "→",
+        "Enter" => "⏎",
+        "Esc" => "esc",
+        "Space" => "␣",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        "BackTab" => "S-Tab",
+        k => k,
+    }
+}
+
+impl Panel {
+    fn keys(&self, d: Do) -> &[String] {
+        let name = daneel_core::keymap::name(d);
+        self.keys
+            .all()
+            .find(|(n, _)| *n == name)
+            .map_or(&[][..], |k| k.1)
+    }
+
+    /// The panel's keys of one thing, as the help shows them: all of them.
+    fn keys_of(&self, d: Do) -> String {
+        self.keys(d)
+            .iter()
+            .map(|k| glyph(k))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// One key of each of a pair (board 31: ↑↓, ←→): the first that is one column wide, else the first.
+    fn pair(&self, a: Do, b: Do) -> String {
+        let one = |d| {
+            let k = self.keys(d);
+            k.iter()
+                .map(|k| glyph(k))
+                .find(|g| columns(g) == 1)
+                .or_else(|| k.first().map(|k| glyph(k)))
+                .unwrap_or("")
+        };
+        let (a, b) = (one(a), one(b));
+        if columns(a) == 1 && columns(b) == 1 {
+            format!("{a}{b}")
+        } else {
+            format!("{a} {b}")
+        }
+    }
+
+    /// All of the help, as rows; with a find, only the entries that have it (and their titles).
+    pub(crate) fn help_rows(&self) -> Vec<Row> {
+        let find = self.help_state.find.to_lowercase();
+        let mut rows = Vec::with_capacity(96);
+        let section =
+            |title: &str, entries: Vec<(String, String, bool, Option<Do>)>, rows: &mut Vec<Row>| {
+                let entries: Vec<_> = entries
+                    .into_iter()
+                    .filter(|(k, w, ..)| {
+                        find.is_empty()
+                            || k.to_lowercase().contains(&find)
+                            || w.to_lowercase().contains(&find)
+                    })
+                    .collect();
+                if entries.is_empty() {
+                    return;
+                }
+                if !rows.is_empty() {
+                    rows.push(Row::Blank);
+                }
+                rows.push(Row::Title(title.to_owned()));
+                for (keys, words, dim, does) in entries {
+                    rows.push(Row::Entry {
+                        keys,
+                        words,
+                        dim,
+                        does,
+                    });
+                }
+            };
+        for (title, entries) in SECTIONS {
+            let v = entries
+                .iter()
+                .map(|en| {
+                    let (keys, does) = match en.keys {
+                        K::Do(d) => (self.keys_of(d), Some(d)),
+                        K::Two(a, b) => (self.pair(a, b), None),
+                        K::Text(t) => (t.to_owned(), None),
+                    };
+                    let words = if en.keys.is(Do::Snooze) {
+                        format!("snooze {} m · unsnooze", self.snooze_minutes)
+                    } else {
+                        en.words.to_owned()
+                    };
+                    (keys, words, !en.built, does.filter(|_| en.built))
+                })
+                .collect();
+            section(title, v, &mut rows);
+        }
+        // the prefix: tmux's table now
+        let p = self.help_state.prefix.as_ref();
+        let title = p.map_or_else(
+            || "prefix · anywhere".to_owned(),
+            |p| format!("prefix {} · anywhere", p.key),
+        );
+        let bound = |k: &str| {
+            p.and_then(|p| p.keys.iter().find(|(key, _)| key == k))
+                .map(|(_, c)| c.as_str())
+        };
+        let mut daneel: Vec<(String, String, bool, Option<Do>)> = DANEEL_PREFIX
+            .iter()
+            .map(|(k, w)| {
+                // another binding took it, or nothing is bound there: dim, and says which
+                let (dim, why) = match (p, bound(k)) {
+                    (None, _) => (false, ""),
+                    (Some(_), None) => (true, " · not bound"),
+                    (Some(_), Some(c)) if !c.contains("daneel") => (true, " · taken"),
+                    _ => (false, ""),
+                };
+                let words = format!("{w}{why}");
+                ((*k).to_owned(), words, dim, None)
+            })
+            .collect();
+        daneel.push(("g ?".to_owned(), "this screen".to_owned(), false, None));
+        section(&title, daneel, &mut rows);
+        if let Some(p) = p {
+            let yours: Vec<_> = p
+                .keys
+                .iter()
+                .filter(|(k, c)| {
+                    !DANEEL_PREFIX.iter().any(|d| d.0 == k)
+                        && !daneel_client::own::tmux_default(k, c)
+                })
+                .map(|(k, c)| {
+                    let mut w: String = c.chars().take(40).collect();
+                    if c.chars().count() > 40 {
+                        w.push('…');
+                    }
+                    (k.clone(), w, false, None)
+                })
+                .collect();
+            section(
+                "yours and your plugins, so that nothing collides",
+                yours,
+                &mut rows,
+            );
+        }
+        rows
+    }
+
+    /// The found rows' places, when there is a find.
+    fn found(rows: &[Row]) -> Vec<usize> {
+        rows.iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Row::Entry { .. }))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// A key while the help is shown: `/` finds, ↑↓ move (among the found rows when there is a find), ⏎ on a found key of the panel does
+    /// it, esc clears the find and then goes back; q and ? go back; another key goes back too.
+    pub(crate) fn help_key(&mut self, k: Key) -> Then {
+        let h = &mut self.help_state;
+        if h.typing {
+            match k {
+                Key::Char(c) if !c.is_control() && h.find.chars().count() < 40 => h.find.push(c),
+                Key::Backspace => drop(h.find.pop()),
+                Key::Enter => h.typing = false,
+                Key::Esc => {
+                    h.typing = false;
+                    h.find.clear();
+                }
+                Key::Up | Key::Down => h.typing = false,
+                _ => {}
+            }
+            h.at = 0;
+            h.top = 0;
+            if !matches!(k, Key::Up | Key::Down) {
+                return Then::Stay;
+            }
+        }
+        let d = crate::model::with_name(k, |n| self.keys.find(n));
+        let finding = !self.help_state.find.is_empty();
+        match (k, d) {
+            (Key::Char('/'), _) => {
+                self.help_state.typing = true;
+                Then::Stay
+            }
+            (Key::Esc, _) if finding => {
+                self.help_state.find.clear();
+                self.help_state.at = 0;
+                Then::Stay
+            }
+            (Key::Up, _) | (_, Some(Do::Up)) => {
+                if finding {
+                    self.help_state.at = self.help_state.at.saturating_sub(1);
+                } else {
+                    self.help_state.top = self.help_state.top.saturating_sub(1);
+                }
+                Then::Stay
+            }
+            (Key::Down, _) | (_, Some(Do::Down)) => {
+                if finding {
+                    let n = Self::found(&self.help_rows()).len();
+                    self.help_state.at = (self.help_state.at + 1).min(n.saturating_sub(1));
+                } else {
+                    self.help_state.top += 1;
+                }
+                Then::Stay
+            }
+            (Key::PageUp, _) => {
+                self.help_state.top = self.help_state.top.saturating_sub(self.page.max(1));
+                Then::Stay
+            }
+            (Key::PageDown, _) => {
+                self.help_state.top += self.page.max(1);
+                Then::Stay
+            }
+            (Key::Enter, _) if finding => {
+                let rows = self.help_rows();
+                let does =
+                    Self::found(&rows)
+                        .get(self.help_state.at)
+                        .and_then(|&i| match &rows[i] {
+                            Row::Entry { does, .. } => *does,
+                            _ => None,
+                        });
+                match does {
+                    Some(d) => {
+                        self.close_help();
+                        self.list_do(d, false)
+                    }
+                    None => {
+                        self.brief("only the panel's own keys can be done from here".to_owned());
+                        Then::Stay
+                    }
+                }
+            }
+            _ => {
+                self.close_help();
+                Then::Stay
+            }
+        }
+    }
+
+    pub(crate) fn close_help(&mut self) {
+        self.help = false;
+        let prefix = self.help_state.prefix.take();
+        self.help_state = Help {
+            prefix,
+            looked: true,
+            ..Help::default()
+        };
+    }
+
+    /// Board 31's screen in the list's place: in columns where they fit, else one that scrolls; then the mouse and the legend.
+    pub(crate) fn help_text(&mut self, f: &mut Frame, above: usize, body: usize) {
+        let rows = self.help_rows();
+        let w = f.width();
+        let found = Self::found(&rows);
+        let finding = !self.help_state.find.is_empty();
+        let chosen = finding
+            .then(|| found.get(self.help_state.at).copied())
+            .flatten();
+        // the legend and the mouse take the last lines, where there is room for them
+        let tail = if body >= 16 { 3 } else { 0 };
+        let room = body - tail;
+        // a column is 38 wide at least; when they all fit, they share the width
+        let mut colw = 38;
+        let cols = (w.saturating_sub(1) / colw).max(1);
+        // sections never split across columns: break before a title
+        let mut cut: Vec<(usize, usize)> = Vec::new(); // (first row, end) of each column
+        let mut start = 0;
+        let mut i = 0;
+        while i < rows.len() {
+            let end = rows[i..]
+                .iter()
+                .position(|r| matches!(r, Row::Blank))
+                .map_or(rows.len(), |p| i + p);
+            if end - start > room && i > start {
+                cut.push((start, i));
+                start = if matches!(rows[i], Row::Blank) {
+                    i + 1
+                } else {
+                    i
+                };
+            }
+            i = end + 1;
+        }
+        cut.push((start, rows.len()));
+        if cut.len() <= cols {
+            colw = w.saturating_sub(1) / cut.len();
+        }
+        let line = |f: &mut Frame, x: usize, y: usize, r: &Row, maxw: usize, chosen: bool| match r {
+            Row::Title(t) => drop(f.put(x, y, t, HEAD, maxw)),
+            Row::Entry {
+                keys, words, dim, ..
+            } => {
+                let (ks, ws) = if chosen {
+                    (FOUND, FOUND)
+                } else if *dim {
+                    (DIM, DIM)
+                } else {
+                    (KEY, WORDS)
+                };
+                let kx = f.put(x, y, keys, ks, 9.min(maxw));
+                f.put(kx.max(x + 9) + 1, y, words, ws, maxw.saturating_sub(10));
+            }
+            Row::Blank => {}
+        };
+        if cut.len() <= cols {
+            for (c, (a, b)) in cut.iter().enumerate() {
+                for (n, r) in rows[*a..*b].iter().enumerate().take(room) {
+                    line(
+                        f,
+                        1 + c * colw,
+                        above + n,
+                        r,
+                        colw - 2,
+                        Some(a + n) == chosen,
+                    );
+                }
+            }
+        } else {
+            // one column, scrolled: the chosen found row in sight
+            let max_top = rows.len().saturating_sub(room);
+            if let Some(c) = chosen {
+                self.help_state.top = self.help_state.top.min(c).max((c + 1).saturating_sub(room));
+            }
+            self.help_state.top = self.help_state.top.min(max_top);
+            for (n, r) in rows.iter().skip(self.help_state.top).take(room).enumerate() {
+                line(
+                    f,
+                    1,
+                    above + n,
+                    r,
+                    w.saturating_sub(2),
+                    Some(self.help_state.top + n) == chosen,
+                );
+            }
+        }
+        if tail > 0 {
+            let y = above + body - 3;
+            let x = f.put(1, y, "mouse ", HEAD, w);
+            f.put(x, y, MOUSE, DIM, w.saturating_sub(x + 1));
+            let y = y + 1;
+            let mut x = f.put(1, y, "legend ", HEAD, w);
+            for (m, word) in [
+                ("!", "asks"),
+                ("✗", "error"),
+                ("✓", "done"),
+                ("⧗", "working"),
+                ("◷", "snoozed"),
+            ] {
+                x = f.put(x, y, m, KEY, w) + 1;
+                x = f.put(x, y, word, WORDS, w) + 2;
+            }
+            let y = y + 1;
+            let mut x = 1 + columns("legend ");
+            for (m, word) in [
+                ("●", "online"),
+                ("◐", "reconnecting"),
+                ("·", "off"),
+                ("⚠", "a person must fix it"),
+            ] {
+                x = f.put(x, y, m, KEY, w) + 1;
+                x = f.put(x, y, word, WORDS, w) + 2;
+            }
+        }
+    }
+
+    /// The help's title line (board 31): the keys check. Conflicts: one key bound to two things in `keys`; taken: Daneel's prefix keys
+    /// that another binding holds now.
+    pub(crate) fn help_title(&self) -> String {
+        let conflicts = {
+            let all: Vec<&String> = self.keys.all().flat_map(|(_, k)| k.iter()).collect();
+            all.iter()
+                .enumerate()
+                .filter(|(i, k)| all[..*i].contains(k))
+                .count()
+        };
+        // tmux's prefix table unread (no answer): nothing said of it
+        match self.help_state.prefix.as_ref() {
+            None => format!("keys · keys check: {conflicts} conflicts"),
+            Some(p) => {
+                let taken = DANEEL_PREFIX
+                    .iter()
+                    .filter(|(k, _)| {
+                        p.keys
+                            .iter()
+                            .any(|(key, c)| key == k && !c.contains("daneel"))
+                    })
+                    .count();
+                format!("keys · keys check: {conflicts} conflicts, {taken} taken")
+            }
+        }
+    }
+}
+
+impl K {
+    fn is(self, d: Do) -> bool {
+        matches!(self, K::Do(x) if x == d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Own;
+    use daneel_client::own::Prefix;
+    use daneel_client::panel::from_wire;
+    use daneel_core::keymap::Keymap;
+
+    const ANSWER: &str = r#"{"hosts":[
+        {"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[
+            {"session":"s","window":1,"pane_id":1,"window_name":"api","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
+
+    fn panel() -> Panel {
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            from_wire(&daneel_json::parse(ANSWER).expect("JSON")).expect("an answer"),
+            0,
+        );
+        p
+    }
+
+    fn typed(p: &mut Panel, s: &str) {
+        for c in s.chars() {
+            p.key(Key::Char(c));
+        }
+    }
+
+    fn entries(p: &Panel) -> Vec<(String, String, bool)> {
+        p.help_rows()
+            .into_iter()
+            .filter_map(|r| match r {
+                Row::Entry {
+                    keys, words, dim, ..
+                } => Some((keys, words, dim)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn find_and_do() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        assert!(p.help);
+        typed(&mut p, "/unsnooze");
+        assert!(p.help_state.typing);
+        let found = entries(&p);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "z");
+        // ⏎ ends the typing, the second does it: the selected pane goes off the queue, and the help closes
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert!(p.help);
+        assert!(
+            matches!(
+                p.key(Key::Enter),
+                Then::Snooze {
+                    pane: 1,
+                    on: true,
+                    ..
+                }
+            ),
+            "snoozed"
+        );
+        assert!(!p.help);
+        assert!(p.help_state.find.is_empty());
+    }
+
+    #[test]
+    fn a_dim_one_is_not_done() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/notif");
+        p.key(Key::Enter);
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert!(p.help, "still the help");
+        assert!(
+            p.message
+                .as_deref()
+                .is_some_and(|m| m.contains("only the panel's own keys"))
+        );
+    }
+
+    #[test]
+    fn esc_clears_then_goes_back() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/rename");
+        p.key(Key::Enter);
+        assert_eq!(entries(&p).len(), 1);
+        p.key(Key::Esc);
+        assert!(p.help && p.help_state.find.is_empty());
+        assert!(entries(&p).len() > 30, "all of it again");
+        p.key(Key::Esc);
+        assert!(!p.help);
+        // another key goes back too, and does nothing else
+        p.key(Key::Char('?'));
+        assert!(matches!(p.key(Key::Char('x')), Then::Stay));
+        assert!(!p.help);
+    }
+
+    #[test]
+    fn the_prefix_lines() {
+        assert!(daneel_client::own::tmux_default("c", "new-window"));
+        assert!(daneel_client::own::tmux_default("=", "choose-buffer -Z"));
+        assert!(
+            !daneel_client::own::tmux_default("c", "split-window -h"),
+            "the key is tmux's, the command is not"
+        );
+        assert!(!daneel_client::own::tmux_default("e", "split-window"));
+        let mut p = panel();
+        p.help_state.prefix = Some(Prefix {
+            key: "C-o".to_owned(),
+            keys: [
+                ("g", "run-shell -b \"daneel panel\""),
+                ("b", "run-shell -b \"daneel back\""),
+                ("u", "run-shell -b \"daneel menu\""),
+                ("v", "run-shell -b \"daneel palette\""),
+                ("a", "select-pane -L"),
+                ("c", "new-window"),
+                ("e", "split-window -h"),
+            ]
+            .iter()
+            .map(|(k, c)| ((*k).to_owned(), (*c).to_owned()))
+            .collect(),
+        });
+        let rows = p.help_rows();
+        let titles: Vec<String> = rows
+            .iter()
+            .filter_map(|r| {
+                if let Row::Title(t) = r {
+                    Some(t.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            titles.contains(&"prefix C-o · anywhere".to_owned()),
+            "{titles:?}"
+        );
+        let e = entries(&p);
+        let a = e
+            .iter()
+            .find(|(k, w, _)| k == "a" && w.ends_with("· taken"))
+            .expect("prefix a");
+        assert!(
+            a.2 && a.1.contains("taken"),
+            "another binding took a: {a:?}"
+        );
+        let g = e
+            .iter()
+            .find(|(k, w, _)| k == "g" && w == "daneel panel")
+            .expect("prefix g");
+        assert!(!g.2);
+        // yours: e only (c is tmux's own, a and the others are Daneel's keys)
+        let yours = rows
+            .iter()
+            .position(|r| matches!(r, Row::Title(t) if t.starts_with("yours")))
+            .expect("yours");
+        let after: Vec<&Row> = rows[yours + 1..]
+            .iter()
+            .take_while(|r| !matches!(r, Row::Blank))
+            .collect();
+        assert_eq!(after.len(), 1);
+        assert!(
+            matches!(after[0], Row::Entry { keys, words, .. } if keys == "e" && words == "split-window -h")
+        );
+        assert_eq!(p.help_title(), "keys · keys check: 0 conflicts, 1 taken");
+        p.help_state.prefix = None;
+        assert_eq!(p.help_title(), "keys · keys check: 0 conflicts");
+    }
+}

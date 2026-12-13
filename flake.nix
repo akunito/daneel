@@ -520,6 +520,13 @@
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
+                # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
+                # no other key of the prefix runs Daneel. Its negative: a stray bind y that runs it.
+                ownKeys() { tm list-keys -T prefix | grep -i 'daneel' | sed -E 's/^bind-key +(-r +)?-T prefix +([^ ]+) .*/\2/' | grep -vxE '[gabuv]' && return 1 || return 0; }
+                ownKeys || { echo "$t: a prefix key that is not the strip's runs Daneel" >&2; exit 1; }
+                tm bind y run-shell -b "daneel panel"
+                if ownKeys >/dev/null; then echo "$t: prefix y runs Daneel and the check passed" >&2; exit 1; fi
+                tm unbind y
                 # bar.ctx: yellow (working) from bar.ctx.warn_pct, 85 by default (board Legend; it was 80); what the service pushed wins, and
                 # bar.ctx.show 0 hides it. The current tab's format, expanded for an agent's pane.
                 tm set -p -t main @claude ask

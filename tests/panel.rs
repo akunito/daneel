@@ -268,10 +268,10 @@ fn every_way_to_close_it() {
         }
         wait_for(&s, |t| t.contains("rc 0"));
     }
-    // In the help a key only goes back.
+    // In the help another key only goes back.
     open();
     s.ok(&["send-keys", "-t", PANE, "?"]);
-    wait_for(&s, |t| t.contains("any key goes back"));
+    wait_for(&s, |t| t.contains("find a key or what it does"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
     wait_for(&s, |t| t.contains("? keys"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
@@ -362,7 +362,7 @@ fn a_frozen_host_delays_no_key() {
     let mut times = Vec::new();
     for i in 0..60 {
         let (key, want) = if i % 2 == 0 {
-            ("?", "any key")
+            ("?", "find a key or what it does")
         } else {
             ("x", "? keys")
         };
@@ -617,7 +617,7 @@ fn the_panes_of_this_machine() {
     key("x");
     // The panel has done it by the time that it shows what the next key did.
     key("?");
-    wait_for(&s, |t| t.contains("any key"));
+    wait_for(&s, |t| t.contains("find a key or what it does"));
     assert_eq!(state(), "busy");
     key("?");
     set("done");
@@ -908,6 +908,54 @@ fn the_row_menu_acts() {
 
 /// `z`: an ask off the queue for 15 minutes, and back with `z` again; still shown, with ◷ and when it comes back, after what is done. Only what
 /// asks can be snoozed.
+/// Board 31: `?` reads this tmux's prefix table when it opens: the prefix key, a Daneel key another binding took, and the user's keys
+/// apart from tmux's own.
+#[test]
+fn the_help_reads_the_prefix() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("helpk", 150, 40, CONFIG);
+    let runtime = s.root().join("r");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    s.ok(&["set-option", "-g", "prefix", "C-a"]);
+    s.ok(&["bind-key", "e", "split-window", "-h"]);
+    s.ok(&["bind-key", "a", "select-pane", "-L"]);
+    s.ok(&["bind-key", "g", "run-shell", "-b", "daneel panel"]);
+    let answer = r#"{"hosts":[{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{"pid":1,"start_time":1},"panes":[]}]}"#;
+    let _fake = Fake::start(&runtime, answer);
+    run(&s, s.root(), &runtime);
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    wait_for(&s, |t| t.contains("daneel"));
+    key("?");
+    let t = wait_for(&s, |t| t.contains("prefix C-a · anywhere"));
+    assert!(
+        t.lines().any(|l| l.contains("split-window -h")),
+        "the user's key: {t}"
+    );
+    assert!(t.contains("next that needs you · taken"), "{t}");
+    assert!(t.contains("1 taken"), "{t}");
+    // b, u and v are bound to nothing here: not taken, but said
+    assert!(t.contains("back · not bound"), "{t}");
+    // tmux's own keys are not the user's: c (new-window) is in no line of its own
+    assert!(!t.contains("new-window"), "{t}");
+    // find, and esc twice: the list again
+    for k in ["/", "s", "p", "l", "i", "t"] {
+        key(k);
+    }
+    wait_for(&s, |t| {
+        t.contains("split-window -h") && !t.contains("command palette")
+    });
+    key("Escape");
+    key("Escape");
+    key("Escape");
+    wait_for(&s, |t| !t.contains("prefix C-a"));
+}
+
 #[test]
 fn z_snoozes_an_ask() {
     if !tmux_present() {

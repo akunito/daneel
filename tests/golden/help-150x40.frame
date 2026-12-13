@@ -1,0 +1,93 @@
+ daneel  keys · keys check: 0 conflicts                                                                                                          esc  |
+ /  find a key or what it does                                                                                                                        |
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
+ every list and menu                              a session                                        copy mode · on a selection                         |
+ ↑↓        move                                   v         view only · snapshot if asleep         gy        copy as Markdown                         |
+ Home End  first · last                           ␣         peek, no tab                           gt gi     translate · improve                      |
+ ←→        other host                             m         move to ▸                              gs        send to a session…                       |
+ ⏎         do it · open here                      f         fork here                              go        preview the path                         |
+ q esc     close, back · C-c                      c         continue here                          gg        top · tmux's g                           |
+ /         filter                                 T         take it over here                                                                         |
+ .         menu of this row                       r         rename                                 a viewer                                           |
+ :         command palette                        x         mark seen                              o O       open outside · via tunnel                |
+ 1-9       pick a host, pane, link…               z         snooze 15 m · unsnooze                 E         edit in $EDITOR                          |
+ ?         this screen                            e         export as ▸                            = L W F   raw · lines · wrap · follow              |
+                                                  y         copy                                                                                      |
+ find                                             Y         copy its id                            prefix · anywhere                                  |
+ !         asks → errors → done → working → all   s         swap with…                             g         daneel panel                             |
+ a         next that needs you (prefix a)         < >       swap left · right (tab menu)           a         next that needs you                      |
+ b         back where it began (prefix b)         t         new tab (tab menu)                     b         back                                     |
+ N         notifications                          | -       split beside · below                   u         menu of this tab                         |
+ u         undo the last move, snooze, seen       M         clicks go to the app                   v         command palette                          |
+                                                  R         respawn (tab menu)                     g ?       this screen                              |
+                                                  X         close view · kill · close pane                                                            |
+                                                                                                                                                      |
+                                                  a host · daneel                                                                                     |
+                                                  @         host ▸                                                                                    |
+                                                  n         new session on…                                                                           |
+                                                  w         wake                                                                                      |
+                                                  C         connect now                                                                               |
+                                                  D         doctor                                                                                    |
+                                                  H         hide from bar · show                                                                      |
+                                                  ,         settings                                                                                  |
+                                                                                                                                                      |
+                                                                                                                                                      |
+                                                                                                                                                      |
+                                                                                                                                                      |
+ mouse click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it            |
+ legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed                                                                                                 |
+        ● online  ◐ reconnecting  · off  ⚠ a person must fix it                                                                                       |
+ esc back   / find   ↑↓ scroll   one meaning per key on every surface                                                                                 |
+
+abbbbbbaaccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddiiiiiiiiiddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+deeeeeeeedddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjdddddddddddddddddddddddddddjjjjjdddddjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+deeeeeddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddd|
+djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjdddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjjjjjjdddjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+diiiidddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiidddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjdddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeeeddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddeeedddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddd|
+diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fkkkfggggfffkfggggfffkkfggggggfffggggggggggggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#2f3644 bg=#171b23
+i: fg=#c9d1dc bg=#171b23 bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold
