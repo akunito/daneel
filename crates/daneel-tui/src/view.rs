@@ -474,7 +474,16 @@ impl Panel {
         for (name, keys) in self.keys.all().take(body) {
             let x = f.put(1, y, &keys.join(" "), HEAD, 16);
             let what = action::find(&format!("panel.{name}")).map_or("", |a| a.summary);
-            f.put(x.max(17) + 1, y, what, TEXT, f.width());
+            // The registry's words say the default; the panel says what snooze.minutes is.
+            let own = (name == "snooze")
+                .then(|| what.replace("15 minutes", &format!("{} minutes", self.snooze_minutes)));
+            f.put(
+                x.max(17) + 1,
+                y,
+                own.as_deref().unwrap_or(what),
+                TEXT,
+                f.width(),
+            );
             y += 1;
         }
         // The marks, and the snoozed one: with their title where there is room for it.
@@ -491,10 +500,11 @@ impl Panel {
             f.put(1, y, "the marks, here and in the bar", FAINT, f.width());
             y += 1;
         }
-        let snoozed = (
-            ("◷", FAINT),
-            ("snoozed", "15 minutes off the queue; shown here only; z"),
+        let says = format!(
+            "{} minutes off the queue; shown here only; z",
+            self.snooze_minutes
         );
+        let snoozed = (("◷", FAINT), ("snoozed", says.as_str()));
         let all = MARKS.iter().copied().zip(LEGEND).chain([snoozed]);
         for ((m, st), (word, says)) in all {
             let x = f.put(1, y, m, st, 2) + 1;
@@ -520,6 +530,7 @@ impl Panel {
         // Where the list would be it says so too, when there is none.
         let what = self
             .message
+            .as_deref()
             .or(self.trouble.filter(|_| !self.lines.is_empty()));
         if let Some(t) = what {
             f.put(x, y, t, WARN, w);

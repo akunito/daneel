@@ -2,6 +2,7 @@ use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
 use daneel_core::state::AgentState;
 use daneel_term::{Key, Style, styled};
+use std::borrow::Cow;
 
 /// What comes after a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +90,9 @@ pub struct Panel {
     /// What is typed goes into the filter.
     pub(crate) typing: bool,
     pub(crate) help: bool,
-    pub(crate) message: Option<&'static str>,
+    pub(crate) message: Option<Cow<'static, str>>,
+    /// `snooze.minutes`: how long `z` takes an ask off the queue.
+    pub(crate) snooze_minutes: i64,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
@@ -123,6 +126,7 @@ impl Panel {
             typing: false,
             help: false,
             message: None,
+            snooze_minutes: 15,
             utc_offset: 0,
             lines: Vec::new(),
             selected: None,
@@ -245,7 +249,7 @@ impl Panel {
                 (None, Some((h, p))) => match h.server {
                     // Its own, and not to be asked just now.
                     _ if self.own.name.as_deref() == Some(&h.name) => {
-                        self.message = Some("this machine does not answer");
+                        self.message = Some(Cow::Borrowed("this machine does not answer"));
                     }
                     Some(server) => {
                         return Then::Join {
@@ -254,17 +258,19 @@ impl Panel {
                             pane: p.pane_id,
                         };
                     }
-                    None => self.message = Some("no tmux server answers there"),
+                    None => self.message = Some(Cow::Borrowed("no tmux server answers there")),
                 },
                 (None, None) => {}
             },
             Some(Do::Seen) => match (self.local(), self.selected()) {
                 _ if self.beyond => {}
                 (_, Some((_, p))) if p.state != Some(AgentState::Done) => {
-                    self.message = Some("only what is done can be marked as seen");
+                    self.message = Some(Cow::Borrowed("only what is done can be marked as seen"));
                 }
                 (Some((server, pane)), _) => return Then::Seen { server, pane },
-                (None, Some(_)) => self.message = Some("so far only on this machine"),
+                (None, Some(_)) => {
+                    self.message = Some(Cow::Borrowed("so far only on this machine"))
+                }
                 (None, None) => {}
             },
             Some(Do::Snooze) => match self.selected() {
@@ -286,7 +292,7 @@ impl Panel {
                             on: true,
                         };
                     }
-                    _ => self.message = Some("only what asks can be snoozed"),
+                    _ => self.message = Some(Cow::Borrowed("only what asks can be snoozed")),
                 },
                 None => {}
             },
@@ -330,8 +336,8 @@ impl Panel {
         self.utc_offset = seconds;
     }
 
-    pub fn say(&mut self, what: &'static str) {
-        self.message = Some(what);
+    pub fn say(&mut self, what: impl Into<Cow<'static, str>>) {
+        self.message = Some(what.into());
     }
 
     /// Something is left out of the list.

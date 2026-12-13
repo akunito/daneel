@@ -75,6 +75,8 @@
           ./tests
           ./docs/configuration.md
           ./docs/features.md
+          # The registry's defaults for the tmux side (crates/daneel-core/src/config/keys.rs keeps it in step).
+          ./nix/settings-defaults.json
           ./agent
           ./lab
           ./scripts
@@ -479,6 +481,8 @@
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
               [ "$keys" = "Enter r x z < > t R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+              # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
+              grep -qF 'Snooze #{?#{DANEEL_SNOOZE_M},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}

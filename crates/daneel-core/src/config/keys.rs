@@ -392,6 +392,15 @@ pub const ALL: &[Key] = &[
         Reload,
         "what a stale host last said is in the counts",
     ),
+    key(
+        "snooze.minutes",
+        Int(1, 240),
+        Some("15"),
+        "",
+        Shared,
+        Reload,
+        "how long snooze takes an ask off the queue (the panel's z, the tab menu)",
+    ),
 ];
 
 /// The key a dotted path is, with a host's name in place of `<name>`.
@@ -454,6 +463,32 @@ pub fn default_text(k: &Key) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    /// nix/settings-defaults.json: the defaults the tmux side falls back to while no service has pushed what it runs, read by Nix with
+    /// builtins.fromJSON (no build at evaluation). Written from the registry: DANEEL_UPDATE_GOLDEN=1 rewrites it.
+    #[test]
+    fn the_defaults_of_the_tmux_side_are_the_registrys() {
+        let mut want = String::from("{\n");
+        let rows: Vec<String> = ALL
+            .iter()
+            .filter(|k| !k.name.contains('<'))
+            .filter_map(|k| Some(format!("  \"{}\": {}", k.name, k.default?)))
+            .collect();
+        want.push_str(&rows.join(",\n"));
+        want.push_str("\n}\n");
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../nix/settings-defaults.json"
+        );
+        if std::env::var_os("DANEEL_UPDATE_GOLDEN").is_some() {
+            std::fs::write(file, &want).expect("write");
+        }
+        let have = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            have == want,
+            "nix/settings-defaults.json is not the registry's: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-core\n{want}"
+        );
+    }
+
     /// One row per key; each default is a value of its own type, and of the file's syntax.
     #[test]
     fn every_key_is_once_and_its_default_fits() {
@@ -493,7 +528,7 @@ mod tests {
         assert_eq!(
             sections(),
             [
-                "self", "hosts", "tmux", "panel", "poll", "ssh", "log", "stale", "counts"
+                "self", "hosts", "tmux", "panel", "poll", "ssh", "log", "stale", "counts", "snooze"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);

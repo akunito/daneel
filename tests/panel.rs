@@ -771,7 +771,13 @@ fn z_snoozes_an_ask() {
     if !tmux_present() {
         return;
     }
-    let s = server("snz", 110, 30, CONFIG);
+    // snooze.minutes is not the default: what z asks for and says comes from it.
+    let s = server(
+        "snz",
+        110,
+        30,
+        r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{}},"snooze":{"minutes":30}}"#,
+    );
     let runtime = s.root().join("r");
     // 1_000_000_000 is 01:46:40 UTC; the panel's clock is the machine's, so the minutes left are not known here: only the time.
     let pane = |id: u32, state: &str, snoozed: &str| {
@@ -799,8 +805,8 @@ fn z_snoozes_an_ask() {
     assert!(t.contains("z snooze") && t.contains("2 need you"), "{t}");
     // The ask is the first row: z snoozes it.
     key("z");
-    wait_for(&s, |t| t.contains("snoozed for 15 minutes"));
-    assert_eq!(fake.snoozes(), ["host-b 42-99 5 15"]);
+    wait_for(&s, |t| t.contains("snoozed for 30 minutes"));
+    assert_eq!(fake.snoozes(), ["host-b 42-99 5 30"]);
     // The service says so: ◷, and when it is back; after the one that is done.
     fake.says(&answer(r#","snoozed_until":1000000000"#));
     let t = wait_for(&s, |t| t.contains("back at 01:46"));
@@ -819,7 +825,7 @@ fn z_snoozes_an_ask() {
     key("End");
     key("z");
     wait_for(&s, |t| t.contains("back in the queue"));
-    assert_eq!(fake.snoozes(), ["host-b 42-99 5 15", "host-b 42-99 5 0"]);
+    assert_eq!(fake.snoozes(), ["host-b 42-99 5 30", "host-b 42-99 5 0"]);
     key("Home");
     key("z");
     wait_for(&s, |t| t.contains("only what asks can be snoozed"));

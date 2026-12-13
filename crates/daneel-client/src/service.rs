@@ -98,9 +98,6 @@ struct Snooze {
     until: i64,
 }
 
-/// How long `daneel snooze` takes an ask off the queue, in minutes (the boards: 15 m).
-pub const SNOOZE_MINUTES: i64 = 15;
-
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

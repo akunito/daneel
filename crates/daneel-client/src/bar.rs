@@ -36,6 +36,7 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
     };
     let until = (now + VALID).as_secs().to_string();
     let own = config.self_name.as_deref().unwrap_or_default();
+    let snooze = config.snooze_minutes.to_string();
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
@@ -49,6 +50,8 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar) -> bool {
             ";",
         ],
         &["set-environment", "-gh", "DANEEL_UNTIL", &until, ";"],
+        // What the tab menu says (snooze.minutes); the bar falls back to nix/settings-defaults.json until it is there.
+        &["set-environment", "-gh", "DANEEL_SNOOZE_M", &snooze, ";"],
         &["list-clients", "-F", "#{client_name}"],
     ]
     .concat();

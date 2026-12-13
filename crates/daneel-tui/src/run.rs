@@ -4,6 +4,7 @@ use daneel_client::{own, panel_now};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
 use daneel_term::{Event, Terminal};
+use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
 use std::path::Path;
@@ -52,6 +53,7 @@ pub fn run(
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
+    panel.snooze_minutes = config.snooze_minutes;
     if let Some(s) = state {
         panel.only(s);
     }
@@ -141,27 +143,30 @@ pub fn run(
                         pane,
                         on,
                     } => {
-                        let minutes = if on { daneel_client::SNOOZE_MINUTES } else { 0 };
+                        let minutes = if on { mine.snooze_minutes } else { 0 };
                         let id = format!("{}-{}", server.pid, server.start_time);
                         let pane = u32::try_from(pane).unwrap_or(u32::MAX);
                         panel.say(
                             match daneel_client::snooze(&mine, &service, &host, &id, pane, minutes)
                             {
-                                Ok(()) if on => {
-                                    "snoozed for 15 minutes: off the queue, still shown"
-                                }
-                                Ok(()) => "back in the queue",
+                                Ok(()) if on => format!(
+                                    "snoozed for {minutes} minutes: off the queue, still shown"
+                                )
+                                .into(),
+                                Ok(()) => Cow::Borrowed("back in the queue"),
                                 Err(e) if e.message.contains("not snoozed") => {
-                                    "it is not snoozed any more"
+                                    Cow::Borrowed("it is not snoozed any more")
                                 }
-                                Err(e) if e.message.contains("does not ask") => "it no longer asks",
+                                Err(e) if e.message.contains("does not ask") => {
+                                    Cow::Borrowed("it no longer asks")
+                                }
                                 Err(e) if e.message.starts_with("restart") => {
-                                    "restart the service: it does not know snooze"
+                                    Cow::Borrowed("restart the service: it does not know snooze")
                                 }
                                 Err(e) if e.code == Code::NoService => {
-                                    "no service is running: daneel client run"
+                                    Cow::Borrowed("no service is running: daneel client run")
                                 }
-                                Err(_) => "the service did not take it",
+                                Err(_) => Cow::Borrowed("the service did not take it"),
                             },
                         )
                     }

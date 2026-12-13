@@ -1,0 +1,11 @@
+{
+  "tmux.push": false,
+  "panel.preset": "default",
+  "poll.interval_ms": 2000,
+  "poll.timeout_ms": 5000,
+  "ssh.program": "ssh",
+  "log.level": "info",
+  "stale.after_s": 600,
+  "counts.stale_hosts": true,
+  "snooze.minutes": 15
+}

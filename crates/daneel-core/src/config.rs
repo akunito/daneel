@@ -37,6 +37,8 @@ pub struct Config {
     pub stale_after: Duration,
     /// `counts.stale_hosts`: what a host that is stale last said is in the counts.
     pub count_stale: bool,
+    /// `snooze.minutes`: how long `daneel snooze` and the panel's `z` take an ask off the queue.
+    pub snooze_minutes: i64,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -179,6 +181,9 @@ fn build(tree: &Value) -> Result<Config, Error> {
     let co = t.table("counts")?;
     co.only(&keys::under("counts"))?;
     let count_stale = co.bool("stale_hosts")?.unwrap_or(true);
+    let sn = t.table("snooze")?;
+    sn.only(&keys::under("snooze"))?;
+    let snooze_minutes = sn.int("minutes", 1, 240)?.unwrap_or(15);
 
     let mut hosts = Vec::new();
     let hs = t.table("hosts")?;
@@ -248,6 +253,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         keys,
         stale_after: Duration::from_secs(stale_after),
         count_stale,
+        snooze_minutes: snooze_minutes as i64,
         hosts,
     })
 }

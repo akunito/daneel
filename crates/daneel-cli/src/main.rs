@@ -33,7 +33,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact
-  snooze HOST SERVER PANE take an ask off the queue for 15 minutes: still shown, not counted, not next;
+  snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
                           snooze @WINDOW: what that tab of this tmux shows
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
@@ -434,7 +434,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let minutes = if *verb == "snooze" {
-                daneel_client::SNOOZE_MINUTES
+                c.snooze_minutes
             } else {
                 0
             };
@@ -443,7 +443,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             if let Some(client) = daneel_client::own::whose(&c) {
                 let said = match &done {
                     Ok(()) if minutes > 0 => {
-                        "snoozed for 15 minutes: off the queue, still shown".to_owned()
+                        format!("snoozed for {minutes} minutes: off the queue, still shown")
                     }
                     Ok(()) => "back in the queue".to_owned(),
                     Err(e) => e.message.clone(),
@@ -465,7 +465,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let minutes = if *verb == "snooze" {
-                daneel_client::SNOOZE_MINUTES
+                c.snooze_minutes
             } else {
                 0
             };

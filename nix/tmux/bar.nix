@@ -4,6 +4,11 @@
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
 { lib, pkgs, daneel, save ? null }:
 let
+  # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
+  defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
+  # A value the service pushes (DANEEL_<NAME>, in hidden global environment variables as the counts), or the default until it is there.
+  # Measured on 3.7b and 3.8a with display -p (menu items are formats too): "Snooze 15 m" without the variable, "Snooze 30 m" with it, nested too.
+  pushed = name: key: "#{?#{DANEEL_${name}},#{DANEEL_${name}},${toString defaults.${key}}}";
   ground = "#14181f";
   status = "#1b2029";
   text = "#c9d1dc";
@@ -251,8 +256,8 @@ let
     ''"Open here" "" { select-window } ""''
     ''"Rename…" r { ${rename "#{window_id}" "#{window_index}" ''-I "##{W:##{?##{==:##{window_id},#{window_id}},##{window_name},}}"''} }''
     ''"#{?${is "done"},,-}Mark seen" x { if -F "#{==:#{@claude},done}" { set -pu @claude ; display-message -d 1500 -t "#{window_id}" "##{q/h:window_name} · seen" } }''
-    # board Menu: off the queue for 15 minutes (Daneel's client service keeps it; it says to this client what came of it). Ids only.
-    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze 15 m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" } ""''
+    # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
+    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id}" } ""''
     ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the

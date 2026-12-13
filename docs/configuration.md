@@ -55,7 +55,7 @@ The same in JSON:
 | `panel.keys.filter` | `/` | only show what contains a text |
 | `panel.keys.state` | `!` | only show what asks, then what failed, what is done, what works, and everything again |
 | `panel.keys.seen` | `x` | a pane of this machine that is done no longer waits for somebody |
-| `panel.keys.snooze` | `z` | an ask off the queue for 15 minutes (still shown, not counted, not next), or back on it; until its pane no longer asks, or the client service restarts (kept in memory only) |
+| `panel.keys.snooze` | `z` | an ask off the queue for `snooze.minutes` (still shown, not counted, not next), or back on it; until its pane no longer asks, or the client service restarts (kept in memory only) |
 | `panel.keys.help` | `?` | the keys |
 | `panel.keys.close` | `q`, `Esc` | closes the panel; `C-c` always does |
 | `poll.interval_ms` | `2000` | how often `client run` asks each host (500 to 3600000) |
@@ -65,6 +65,7 @@ The same in JSON:
 | `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd |
 | `stale.after_s` | `600` | a host that has not answered for this long is off (`·` and its age); until then what it last said still holds (`◐`) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
+| `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
