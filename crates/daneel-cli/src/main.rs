@@ -44,8 +44,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
   config list             every key: --section S, --changed (what a file sets), --all
-  config set KEY VALUE    set a key in local.toml
-  config unset KEY        take a key out of local.toml
+  config set KEY VALUE    set a key in local.toml; --scope shared: config.toml, machine: its [machine.SELF] table
+  config unset KEY        take a key out of local.toml, or of the file of --scope
   actions                 list the actions
   errors                  list the error codes
   version, help
@@ -90,6 +90,8 @@ struct Args {
     changed: bool,
     /// `config list --all`: also the keys with neither a value nor a default.
     all: bool,
+    /// `config set|unset --scope`: which file; local.toml when not given.
+    scope: Option<config::keys::Scope>,
     words: Vec<String>,
 }
 
@@ -150,6 +152,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         section: None,
         changed: false,
         all: false,
+        scope: None,
         words: Vec::new(),
     };
     let mut it = raw.into_iter();
@@ -195,6 +198,16 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             let f = it.next().ok_or_else(|| usage("--section needs a name"))?;
             if a.section.replace(word(f)?).is_some() {
                 return Err(usage("--section is given twice"));
+            }
+        } else if arg == "--scope" {
+            let f = word(
+                it.next()
+                    .ok_or_else(|| usage("--scope needs shared, machine or local"))?,
+            )?;
+            let s = config::keys::Scope::parse(&f)
+                .ok_or_else(|| usage("--scope is shared, machine or local"))?;
+            if a.scope.replace(s).is_some() {
+                return Err(usage("--scope is given twice"));
             }
         } else if arg == "--changed" {
             a.changed = true;
@@ -244,6 +257,9 @@ fn run(a: &Args) -> Result<Output, Error> {
     if (a.out.is_some() || a.no_redact) && !exporting {
         return Err(usage("--out and --no-redact go with export"));
     }
+    if a.scope.is_some() && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
+        return Err(usage("--scope goes with config set and config unset"));
+    }
     if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset", ..]) {
         return Err(usage(
             "--dry-run goes with a command that changes something",
@@ -280,9 +296,17 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["config", "explain"] => explain(a, None),
         ["config", "explain", key] => explain(a, Some(key)),
         ["config", "set", key, value] => {
-            change(a, key, |dir| config::edit::set(dir, key, value, a.dry_run))
+            let scope = a.scope.unwrap_or(config::keys::Scope::Local);
+            change(a, key, |dir| {
+                config::edit::set_in(dir, scope, key, value, a.dry_run)
+            })
         }
-        ["config", "unset", key] => change(a, key, |dir| config::edit::unset(dir, key, a.dry_run)),
+        ["config", "unset", key] => {
+            let scope = a.scope.unwrap_or(config::keys::Scope::Local);
+            change(a, key, |dir| {
+                config::edit::unset_in(dir, scope, key, a.dry_run)
+            })
+        }
         #[cfg(feature = "client")]
         ["doctor"] => Ok(daneel_client::doctor(&load(a)?, runtime().as_deref())?.into()),
         #[cfg(feature = "client")]
@@ -794,7 +818,9 @@ fn change(
     make: impl Fn(&Path) -> Result<Change, Error>,
 ) -> Result<Output, Error> {
     if a.config.is_some() {
-        return Err(usage("--config is one file; a change goes to local.toml"));
+        return Err(usage(
+            "--config is one file; a change goes to a file of the configuration directory",
+        ));
     }
     let c = make(&dir()?)?;
     let write = !a.dry_run && c.is_new();
@@ -817,6 +843,10 @@ fn change(
             ("file", Value::from(c.file.to_string_lossy().into_owned())),
             ("text", Value::from(c.text)),
             ("changed", Value::Bool(write)),
+            (
+                "scope",
+                Value::from(a.scope.unwrap_or(config::keys::Scope::Local).name()),
+            ),
         ]),
     ))
 }

@@ -85,7 +85,7 @@ daneel config unset poll.interval_ms
 
 To start with: `mkdir -p ~/.config/daneel`, `daneel init --detect > ~/.config/daneel/config.toml`, look through it and switch on the hosts you want, then `daneel doctor` and `daneel client run`.
 
-`set` and `unset` leave the rest of `local.toml` as it is, comments too, and change nothing unless the whole configuration is right afterwards; with `--dry-run` they only show the result. `unset hosts.host-b` takes all of a host out of `local.toml`. A `local.toml` that is a link belongs to whatever made the link and is not touched, and neither is anything where there is a `local.json` (exit status 3). A service that runs has to be started again to see a change.
+`set` and `unset` leave the rest of `local.toml` as it is, comments too, and change nothing unless the whole configuration is right afterwards; with `--dry-run` they only show the result. `--scope shared` writes `config.toml` instead, `--scope machine` its `[machine.<self.name>]` table (`config get` says which scope a key belongs in); a file that is a link (Home Manager's) is never written, and neither is a `config.toml` beside a `config.json`: both end with exit 3 and say what to change instead. `unset hosts.host-b` takes all of a host out of `local.toml`. A `local.toml` that is a link belongs to whatever made the link and is not touched, and neither is anything where there is a `local.json` (exit status 3). A service that runs has to be started again to see a change.
 
 ## With Nix
 

@@ -724,3 +724,72 @@ fn get_and_list_say_where_a_key_comes_from() {
         "{one}"
     );
 }
+
+/// `config set --scope` (board 41): shared is config.toml, machine its `[machine.<self.name>]` table, local local.toml; a file somebody else
+/// writes is never written, and neither is a config.toml beside a config.json (the configuration would no longer load).
+#[test]
+fn set_in_the_file_of_a_scope() {
+    let h = Home::new("scope");
+    h.put("local.toml", "self.name = \"host-a\"\n");
+    h.ok(&["set", "poll.interval_ms", "3000", "--scope", "shared"]);
+    assert_eq!(h.get("config.toml"), "[poll]\ninterval_ms = 3000\n");
+    h.ok(&["set", "poll.timeout_ms", "4000", "--scope", "machine"]);
+    assert!(
+        h.get("config.toml")
+            .contains("[machine.host-a.poll]\ntimeout_ms = 4000\n"),
+        "{}",
+        h.get("config.toml")
+    );
+    assert_eq!(h.explain("poll.timeout_ms").0.to_string(), "4000");
+    h.ok(&["set", "log.level", "debug", "--scope", "local"]);
+    assert!(h.get("local.toml").contains("[log]\nlevel = \"debug\""));
+    // what the default is also when no scope is given: local.toml, as before
+    h.ok(&["set", "log.level", "warn"]);
+    assert!(h.get("local.toml").contains("level = \"warn\""));
+    h.ok(&["unset", "poll.interval_ms", "--scope", "shared"]);
+    assert!(!h.get("config.toml").contains("interval_ms"));
+    assert_eq!(
+        h.run(&["set", "poll.interval_ms", "1", "--scope", "everywhere"])
+            .0,
+        2
+    );
+    assert_eq!(
+        h.run(&["get", "poll.interval_ms", "--scope", "shared"]).0,
+        2
+    );
+
+    // machine without self.name: said, nothing written
+    let n = Home::new("scope-none");
+    n.put("config.toml", "[poll]\n");
+    let before = n.files();
+    assert_eq!(
+        n.fails(&["set", "poll.timeout_ms", "4000", "--scope", "machine"])
+            .1,
+        "config_invalid"
+    );
+    assert_eq!(n.get("config.toml"), "[poll]\n");
+    assert_eq!(n.files(), before);
+
+    // config.json there: a config.toml beside it would make two; a person decides
+    let j = Home::new("scope-json");
+    j.put("config.json", "{}");
+    let before = j.files();
+    let (rc, code, _) = j.fails(&["set", "poll.interval_ms", "3000", "--scope", "shared"]);
+    assert_eq!((rc, code.as_str()), (3, "managed_file"));
+    assert_eq!(j.files(), before);
+    j.ok(&["set", "poll.interval_ms", "3000", "--scope", "local"]);
+
+    // a linked config.toml is somebody else's
+    let l = Home::new("scope-link");
+    let other = l.0.join("theirs.toml");
+    std::fs::write(&other, "[poll]\ninterval_ms = 2500\n").expect("write");
+    symlink(&other, l.dir().join("config.toml")).expect("symlink");
+    for scope in ["shared", "machine"] {
+        let (rc, code, _) = l.fails(&["set", "poll.interval_ms", "3000", "--scope", scope]);
+        assert_eq!((rc, code.as_str()), (3, "managed_file"), "{scope}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&other).expect("read"),
+        "[poll]\ninterval_ms = 2500\n"
+    );
+}

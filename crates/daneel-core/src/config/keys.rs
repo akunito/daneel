@@ -45,6 +45,12 @@ pub enum Apply {
 }
 
 impl Scope {
+    pub fn parse(s: &str) -> Option<Scope> {
+        [Scope::Shared, Scope::Machine, Scope::Local]
+            .into_iter()
+            .find(|x| x.name() == s)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Scope::Shared => "shared",

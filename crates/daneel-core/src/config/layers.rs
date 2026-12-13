@@ -410,8 +410,14 @@ fn either(dir: &Path, name: &str) -> Result<Option<Layer>, Error> {
     }
 }
 
-/// With a new text for `local.toml` in place of the one there is.
-pub(super) fn with_local(layers: &mut Layers, layer: Layer) {
-    layers.0.retain(|l| !l.local);
-    layers.0.push(layer);
+/// With a new text for a file in place of the one there is: `local.toml` last, `config.toml` first.
+pub(super) fn with_layer(layers: &mut Layers, layer: Layer) {
+    if layer.local {
+        layers.0.retain(|l| !l.local);
+        layers.0.push(layer);
+    } else if let Some(at) = layers.0.iter().position(|l| l.file == layer.file) {
+        layers.0[at] = layer;
+    } else {
+        layers.0.insert(0, layer);
+    }
 }
