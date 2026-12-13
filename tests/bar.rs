@@ -137,6 +137,54 @@ fn the_bar_counts_every_machine() {
     l.wait_bar(0, "one client", |b| b == Some("!1 ✓1"));
 }
 
+/// Board 24, "count goes up": the digit that rose is bold for 600 ms (ui.motion full, the default), then drawn again without.
+#[test]
+fn a_count_that_goes_up_is_bold_for_a_moment() {
+    let Some(l) = Lab::bar("barbold", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let counts = || {
+        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_COUNTS}"])
+    };
+    l.set_state("host-a", "ask");
+    let ms = Duration::from_millis;
+    let start = std::time::Instant::now();
+    daneel_lab::until("bold", ms(3000), ms(10), || {
+        let c = counts();
+        if c.contains("#[bold]1#[nobold]") {
+            Ok(())
+        } else {
+            Err(c)
+        }
+    });
+    daneel_lab::until("not bold", ms(3000), ms(10), || {
+        let c = counts();
+        if c.contains("1") && !c.contains("#[bold]1#[nobold]") {
+            Ok(())
+        } else {
+            Err(c)
+        }
+    });
+    let after = start.elapsed();
+    assert!(
+        after >= ms(500),
+        "bold for less than 600 ms: gone after {after:?}"
+    );
+    // a count that goes down is not: no digit in bold once the ask is gone
+    l.set_state("host-a", "wait");
+    daneel_lab::until("down, and no digit bold", ms(3000), ms(10), || {
+        let c = counts();
+        let bold = ('0'..='9').any(|d| c.contains(&format!("#[bold]{d}")));
+        if !c.contains("#[range=user|daneel-asks]") || bold {
+            Err(c)
+        } else {
+            Ok(())
+        }
+    });
+}
+
 /// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
 #[test]
 fn the_bar_of_the_pictures() {

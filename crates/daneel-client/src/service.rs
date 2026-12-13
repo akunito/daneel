@@ -258,6 +258,10 @@ fn keep_bar(
     let reveal = config.bar.motion == daneel_core::config::Motion::Full;
     // what the bar has of the toasts, and whether a held client waits for one (no hook says when a hold ends: look again)
     let mut toasted = String::new();
+    // board 24, "count goes up": that digit bold for 600 ms (ui.motion full and reduced; nothing in off); what the counts were
+    let bold_for = Duration::from_millis(600);
+    let mut counted: Option<[usize; 4]> = None;
+    let mut bold_until: [Option<Instant>; 4] = [None; 4];
     loop {
         let ms = toasting.ms();
         let (toasts, recheck) = {
@@ -273,7 +277,30 @@ fn keep_bar(
                 q.0.pending() && q.1.iter().any(|c| c.held && c.shows),
             )
         };
-        let now = status_now(config, hosts, states);
+        let mut now = status_now(config, hosts, states);
+        let at = Instant::now();
+        if let Some(was) = counted
+            && config.bar.motion != daneel_core::config::Motion::Off
+        {
+            for i in 0..4 {
+                if now.1.total[i] > was[i] {
+                    bold_until[i] = Some(at + bold_for);
+                }
+            }
+        }
+        counted = Some(now.1.total);
+        let bold = bold_until.map(|u| u.is_some_and(|u| at < u));
+        if bold.contains(&true) {
+            let t = now.1.total;
+            let c = daneel_core::state::Counts {
+                blocked: t[0],
+                error: t[1],
+                done: t[2],
+                working: t[3],
+                ..Default::default()
+            };
+            now.1.counts = status::counts(c, config.bar.counts_fixed, bold);
+        }
         if shown.as_ref() != Some(&now) || renewed.elapsed() >= bar::RENEW {
             renewed = Instant::now();
             let clients = bar::show(config, now.0.trim_end(), &now.1, &toasts);
@@ -312,6 +339,11 @@ fn keep_bar(
         }
         if recheck {
             wait = wait.min(Duration::from_millis(300));
+        }
+        for u in bold_until.iter().flatten() {
+            if *u > at {
+                wait = wait.min(u.saturating_duration_since(Instant::now()));
+            }
         }
         if shown.is_some() {
             changed.wait(wait);

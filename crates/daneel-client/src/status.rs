@@ -94,6 +94,8 @@ pub(crate) struct Bar {
     /// The asks that are snoozed, for the tabs to show ◷: ` %5 host-b/PID-START/7 `, this machine's by pane id, another's as a tab's
     /// `@daneel_target` names it; blanks around each, for `#{m:* KEY *,…}`.
     pub snoozed: String,
+    /// What the counts are: asks, errors, done, working (the order they are drawn in), for what has gone up (board 24).
+    pub total: [usize; 4],
 }
 
 /// Columns of the counts: the two ends of the pill, and `INNER` between them.
@@ -136,13 +138,15 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     }
     chips.push_str("#[default]");
     Bar {
-        counts: counts(total, fixed),
+        counts: counts(total, fixed, [false; 4]),
         hosts: chips,
         snoozed: String::new(),
+        total: [total.blocked, total.error, total.done, total.working],
     }
 }
 
-fn counts(c: Counts, fixed: bool) -> String {
+/// `bold`: board 24's "count goes up": that digit in bold for 600 ms (the service draws it again when that is over).
+pub(crate) fn counts(c: Counts, fixed: bool, bold: [bool; 4]) -> String {
     let n = [c.blocked, c.error, c.done, c.working];
     let mut text = n.map(|n| n.to_string());
     // All of them, always: where there are too many, how many of the least urgent matters least.
@@ -175,14 +179,19 @@ fn counts(c: Counts, fixed: bool) -> String {
         if i > 0 {
             out.push(' ');
         }
+        let (on, off) = if bold[i] && n[i] > 0 {
+            ("#[bold]", "#[nobold]")
+        } else {
+            ("", "")
+        };
         if n[i] == 0 {
             let mark = if i == 0 { ASKS.0 } else { REST[i - 1].0 };
             let _ = write!(out, "{}{mark}{t}", ink(theme::DIM, paper));
         } else if i == 0 {
-            let _ = write!(out, "{}{t}", plate(paper));
+            let _ = write!(out, "{}{on}{t}{off}", plate(paper));
         } else {
             let (mark, color) = REST[i - 1];
-            let _ = write!(out, "{}{mark}{t}", ink(color, paper));
+            let _ = write!(out, "{}{mark}{on}{t}{off}", ink(color, paper));
         }
     }
     // What is left over goes after the pill, unless bar.counts_fixed is false.
@@ -432,6 +441,27 @@ mod tests {
 
     /// Each count a range of its own, from the blank before it (tmux 3.7b draws a border between ranges one cell late), and the end of the pill the
     /// bar's own (`daneel`): nothing of it is a place where a click does nothing.
+    /// Board 24, "count goes up": the digit that rose in bold, the others as they were, the width the same; a 0 never.
+    #[test]
+    fn a_count_that_rose_is_bold() {
+        let c = Counts {
+            idle: 0,
+            working: 3,
+            done: 0,
+            error: 2,
+            blocked: 1,
+        };
+        let plainly = counts(c, true, [false; 4]);
+        let bolder = counts(c, true, [false, true, true, false]);
+        assert!(bolder.contains("#[bold]2#[nobold]"), "{bolder}");
+        assert_eq!(
+            bolder.matches("#[bold]").count(),
+            plainly.matches("#[bold]").count() + 1,
+            "the 0 of done is not bold"
+        );
+        assert_eq!(plain(&bolder), plain(&plainly));
+    }
+
     #[test]
     fn each_count_is_a_click_of_its_own() {
         let c = counts(
@@ -443,6 +473,7 @@ mod tests {
                 blocked: 1,
             },
             true,
+            [false; 4],
         );
         let at = |r: &str| c.find(&format!("#[range=user|{r}]")).expect(r);
         let ranges = [
@@ -475,7 +506,7 @@ mod tests {
                 error,
                 blocked,
             };
-            let text = plain(&counts(c, true));
+            let text = plain(&counts(c, true, [false; 4]));
             assert_eq!(text.chars().count(), COUNTS_WIDTH, "{c:?}: {text:?}");
             for mark in ['!', '✗', '✓', '⧗'] {
                 assert!(text.contains(mark), "{c:?}: {text:?}");
@@ -496,7 +527,7 @@ mod tests {
                 working: c.3,
             };
             assert_eq!(
-                plain(&counts(c, true)),
+                plain(&counts(c, true, [false; 4])),
                 format!("{:COUNTS_WIDTH$}", format!("\u{e0b6}{want}\u{e0b4}"))
             );
         }
@@ -516,7 +547,10 @@ mod tests {
                 done: c.2,
                 working: c.3,
             };
-            assert_eq!(plain(&counts(c, false)), format!("\u{e0b6}{want}\u{e0b4}"));
+            assert_eq!(
+                plain(&counts(c, false, [false; 4])),
+                format!("\u{e0b6}{want}\u{e0b4}")
+            );
         }
     }
 
