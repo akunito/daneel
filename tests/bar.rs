@@ -493,7 +493,6 @@ fn the_bar_menus_open_on_their_client() {
     );
 }
 
-/// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
 /// Hand check D4: the menus that `daneel menu` builds closed at the right button's release. tmux closes a menu that another process
 /// (run-shell, then display-menu) opened while the button was down; opened from the release, it stays (bar.nix: MouseUp3Status). Real
 /// clicks on a host chip, with a running service and the real `daneel menu`: on the release it stays; on the press it is gone, as it was.
@@ -741,8 +740,59 @@ fn a_host_alias_without_a_restart() {
     );
     bar_has("the name again", " host-a ");
     assert_eq!(var("DANEEL_ALIASES").trim_end(), "DANEEL_ALIASES=␞");
+    // audits D4e: % goes through strftime and is refused; --config is one file, not where a change goes
+    let (ok, _, err) = alias(&["host-a", "%s"]);
+    assert!(!ok && err.contains("without # or %"), "{err}");
+    let other = l.h.path("other.json");
+    std::fs::write(&other, r#"{"hosts":{"host-a":{}}}"#).expect("write");
+    let out = l
+        .daneel(&[
+            "--config",
+            &other.display().to_string(),
+            "alias",
+            "host-a",
+            "x",
+        ])
+        .output()
+        .expect("run");
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("--config is one file")
+    );
+    // a ~ first and a comma come back whole in the prompt: ⏎ on it keeps them (the prompt did not open for `~…`; -I was cut at the comma)
+    let (ok, _, err) = alias(&["host-a", "~a,b"]);
+    assert!(ok, "{err}");
+    bar_has("~ and a comma", " ~a,b ");
+    let out = l
+        .daneel(&["menu", "host", "@1", "3"])
+        .env("DANEEL_CLIENT", &client)
+        .output()
+        .expect("run");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    shows("the host menu again", "Rename (alias)");
+    keys(&["r"]);
+    shows("the prompt with ~a,b", "~a,b");
+    keys(&["Enter"]);
+    daneel_lab::until("the prompt's variable gone again", ms(3000), ms(20), || {
+        let all = t(&["show-environment", "-gh"]);
+        if all.contains("DANEEL_ALIAS_IN") {
+            Err(all)
+        } else {
+            Ok(())
+        }
+    });
+    assert!(
+        var("DANEEL_ALIASES").contains("␞host-a␟~a,b␞"),
+        "{}",
+        var("DANEEL_ALIASES")
+    );
 }
 
+/// docs/img/main.png: the counts are always as wide, whatever they say, and every host has its chip.
 #[test]
 fn the_bar_of_the_pictures() {
     let Some(l) = Lab::bar("pics", POLL, true) else {

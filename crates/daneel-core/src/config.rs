@@ -457,7 +457,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         if alias.is_some_and(|a| !valid_label(a)) {
             return Err(invalid(
                 &format!("{path}.alias"),
-                "must be 1 to 12 columns of printable characters, without #",
+                "must be 1 to 12 columns of printable characters, without # or %",
             ));
         }
         hosts.push(Host {
@@ -588,13 +588,14 @@ fn size(s: &str) -> Option<(u8, u8)> {
 }
 
 /// A label (hosts.<n>.alias): 1 to 12 columns, counted from above (anything from U+1100 on as two, which tmux may draw as one), so that it
-/// never takes more; printable, no space at either end; no `#` (tmux would read a format or a style in it) and not ␞ or ␟ (what separates
+/// never takes more; printable, no space at either end; no `#` (tmux would read a format or a style in it), no `%` (the status line and
+/// the prompt's text go through strftime: audits D4e, `%s` drew the time) and not ␞ or ␟ (what separates
 /// the records of DANEEL_ALIASES and DANEEL_HIDDEN); none of the characters that join with the one before or take no column.
 pub fn valid_label(s: &str) -> bool {
     let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{20d0}'..='\u{20ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
     let mut cols = 0;
     for c in s.chars() {
-        if c.is_control() || joins(c) || matches!(c, '#' | '␞' | '␟') {
+        if c.is_control() || joins(c) || matches!(c, '#' | '%' | '␞' | '␟') {
             return false;
         }
         cols += if c < '\u{1100}' { 1 } else { 2 };

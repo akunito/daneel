@@ -193,11 +193,13 @@ fn hash(s: &str) -> String {
 
 /// Text between "…" in a tmux command: \\, " and $ are what such a string reads in it.
 fn tmux_quoted(s: &str) -> String {
+    // ~ first in "…" is a home directory to tmux (cmd-parse.y, 3.7b; audit D4e: `~dev` failed to parse, `~` became $HOME); \~ is ~
     format!(
         "\"{}\"",
         s.replace('\\', "\\\\")
             .replace('"', "\\\"")
             .replace('$', "\\$")
+            .replace('~', "\\~")
     )
 }
 
@@ -207,18 +209,20 @@ fn tmux_quoted(s: &str) -> String {
 pub(crate) fn alias_prompt(
     program: &str,
     who: &str,
+    pid: &str,
     label: &str,
     name: &str,
     host: &str,
 ) -> String {
     // the template as one "…" string, not a { } block: tmux keeps a block as its commands printed again, which lost the quotes around
     // %%% (measured on 3.7b: `a"b $(id) c` came to set-environment as three words, and daneel never saw it)
+    // one variable a client (audit D4e: two prompts at once took each other's text); -l: -I is not cut at a comma (audit D4e)
     let template = format!(
-        "set-environment -gh DANEEL_ALIAS_IN \"%%%\" ; run-shell -b \"DANEEL_CLIENT={who} DANEEL_PROMPTED=1 '{}' alias {host}\"",
+        "set-environment -gh DANEEL_ALIAS_IN_{pid} \"%%%\" ; run-shell -b \"DANEEL_CLIENT={who} DANEEL_PROMPTED={pid} '{}' alias {host} >/dev/null 2>&1 || :\"",
         hash(program)
     );
     format!(
-        "command-prompt -I {} -p {} {}",
+        "command-prompt -l -I {} -p {} {}",
         tmux_quoted(&hash(label)),
         tmux_quoted(&hash(&format!("alias of {name} (empty: the name):"))),
         tmux_quoted(&template)
@@ -396,6 +400,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, r: &Reach) -> M
         alias_prompt(
             r.program,
             "'#{client_name}'",
+            "#{client_pid}",
             label,
             &h.name,
             &format!("@{at}"),
@@ -597,6 +602,27 @@ mod tests {
             expect.push((",", true));
             assert_eq!(got, expect, "{name}");
         }
+    }
+
+    /// Audit D4e: a ~ first in "…" is a home directory to tmux; the prompt's -I is not cut at a comma (-l); one variable a client.
+    #[test]
+    fn the_alias_prompt() {
+        assert_eq!(super::tmux_quoted("~dev"), r#""\~dev""#);
+        assert_eq!(super::tmux_quoted(r#"a"b $x\"#), r#""a\"b \$x\\""#);
+        let p = super::alias_prompt(
+            "/bin/daneel",
+            "'#{client_name}'",
+            "#{client_pid}",
+            "~a,b",
+            "host-a",
+            "@1",
+        );
+        assert!(p.starts_with(r#"command-prompt -l -I "\~a,b" "#), "{p}");
+        assert!(
+            p.contains("DANEEL_ALIAS_IN_#{client_pid} ")
+                && p.contains("DANEEL_PROMPTED=#{client_pid} "),
+            "{p}"
+        );
     }
 
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {

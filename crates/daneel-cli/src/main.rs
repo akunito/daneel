@@ -919,12 +919,21 @@ fn host_named(c: &Config, h: &str) -> Result<String, Error> {
 #[cfg(feature = "client")]
 fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
     use config::keys::Scope;
+    use std::fmt::Write as _;
+    // as every writer (change()): --config is one file, and the change goes to the configuration directory (audit D4e)
+    if a.config.is_some() && text.is_some() {
+        return Err(usage(
+            "--config is one file; a change goes to a file of the configuration directory",
+        ));
+    }
     let c = load(a)?;
     let name = host_named(&c, host)?;
     let typed = match text {
         Some(t) => t.to_owned(),
+        // the client's pid: its prompt's variable (menu::alias_prompt)
         None if std::env::var_os("DANEEL_PROMPTED").is_some() => {
-            daneel_client::own::prompted(&c).ok_or_else(|| usage("nothing was typed"))?
+            let pid = std::env::var("DANEEL_PROMPTED").unwrap_or_default();
+            daneel_client::own::prompted(&c, &pid).ok_or_else(|| usage("nothing was typed"))?
         }
         None => {
             let shown = c
@@ -945,7 +954,7 @@ fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
     let back = text.is_empty() || text == name;
     if !back && !config::valid_label(text) {
         return Err(usage(
-            "an alias is 1 to 12 columns of printable characters, without #",
+            "an alias is 1 to 12 columns of printable characters, without # or %",
         ));
     }
     let key = format!("hosts.{name}.alias");
@@ -980,8 +989,21 @@ fn alias(a: &Args, host: &str, text: Option<&str>) -> Result<Output, Error> {
     if here_only {
         said.push_str(" · on this machine only (local.toml: the shared file is not written here)");
     }
-    if !matches!(told, Some(Ok(()))) {
-        said.push_str(" · the bar shows it when the service runs");
+    // what was asked is not what the files say now: another file sets it (audit D4e)
+    let asked = (!back).then_some(text);
+    if shown.as_deref() != asked {
+        let _ = write!(
+            said,
+            " · another file still sets it: daneel config explain {key}"
+        );
+    }
+    match told {
+        Some(Ok(())) => {}
+        // the service's own words (audit D4e: they were dropped)
+        Some(Err(e)) => {
+            let _ = write!(said, " · not on the bar yet: {}", e.message);
+        }
+        None => said.push_str(" · the bar shows it when the service runs"),
     }
     if let Some(client) = daneel_client::own::whose(&c) {
         daneel_client::own::tell(

@@ -787,6 +787,8 @@ fn a_host_alias() {
         "thirteen-char",
         "仕事机仕事机仕",
         "a#b",
+        "%s",
+        "100%",
         "a␞b",
         "a␟b",
         "tab\there",

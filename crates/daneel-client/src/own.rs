@@ -268,23 +268,27 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
         .ok_or("tmux did not take it")
 }
 
-/// What tmux's prompt for an alias left in DANEEL_ALIAS_IN (`menu::alias_prompt`), taken out: one prompt, one alias.
-pub fn prompted(config: &Config) -> Option<String> {
+/// What tmux's prompt for an alias left in DANEEL_ALIAS_IN_<the client's pid> (`menu::alias_prompt`), taken out: one prompt, one alias.
+pub fn prompted(config: &Config, pid: &str) -> Option<String> {
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let var = format!("DANEEL_ALIAS_IN_{pid}");
     let got = local_tmux(
         config,
         &[
             "show-environment",
             "-gh",
-            "DANEEL_ALIAS_IN",
+            &var,
             ";",
             "set-environment",
             "-gu",
-            "DANEEL_ALIAS_IN",
+            &var,
         ],
         DEADLINE,
     )?;
     got.trim_end_matches('\n')
-        .strip_prefix("DANEEL_ALIAS_IN=")
+        .strip_prefix(&format!("{var}="))
         .map(str::to_owned)
 }
 
@@ -297,13 +301,26 @@ pub fn alias_later(config: &Config, host: &str, label: &str) -> Result<(), &'sta
     if !crate::menu::shell_safe(program) || client.name.contains(['\'', '#', '"', '\\', '$']) {
         return Err("daneel or its client has a name a command would misread");
     }
-    let prompt =
-        crate::menu::alias_prompt(program, &format!("'{}'", client.name), label, host, host)
-            .replacen(
-                "command-prompt ",
-                &format!("command-prompt -t '{}' ", client.name),
-                1,
-            );
+    let pid = local_tmux(
+        config,
+        &["display-message", "-p", "-c", &client.name, "#{client_pid}"],
+        DEADLINE,
+    )
+    .ok_or("that tmux client is gone")?;
+    let pid = pid.trim();
+    let prompt = crate::menu::alias_prompt(
+        program,
+        &format!("'{}'", client.name),
+        pid,
+        label,
+        host,
+        host,
+    )
+    .replacen(
+        "command-prompt ",
+        &format!("command-prompt -t '{}' ", client.name),
+        1,
+    );
     let args = ["run-shell", "-b", "-C", "-d", "0.3", &prompt];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
