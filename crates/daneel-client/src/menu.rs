@@ -455,9 +455,11 @@ impl Menu {
         let mut a: Vec<String> = [
             "display-menu",
             // tmux gives the mouse only to a menu that a mouse binding opened (tmux(1)); this one run-shell opens: without -M a left click on
-            // an item closed it and ran nothing (hand check D4, round 2). Not -O: with it the click ran nothing either (measured on 3.7b and
-            // 3.8a, a menu opened from the command line: -M runs the item, -O -M, -O and neither do not); bar.nix opens these on the release,
-            // which -O was for.
+            // an item closed it and ran nothing (hand check D4, round 2). And -O: a mouse menu asks for every motion, and in 3.7b's menu.c a
+            // motion with no button down is a release, which closes a menu without -O at the pointer's first move (hand check D4, round 3,
+            // with a real pointer; the lab moves to the item before it clicks: -M alone fails there on 3.7b). A click with no motion before
+            // it ran nothing with -O -M (measured, round 2): a pointer always moves first.
+            "-O",
             "-M",
             "-b",
             "rounded",
@@ -759,7 +761,7 @@ mod tests {
         let h = host("host-#x", Health::Ok, Some(1), vec![]);
         let m = host_menu(&h, HostState::Online);
         let a = m.argv("client-1", "12", "%3");
-        assert_eq!(&a[..3], ["display-menu", "-M", "-b"]);
+        assert_eq!(&a[..4], ["display-menu", "-O", "-M", "-b"]);
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
         assert!(

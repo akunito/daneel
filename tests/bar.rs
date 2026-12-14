@@ -618,8 +618,8 @@ fn a_bar_menu_stays_after_the_release() {
     );
     assert_eq!(
         click("MouseDown3Status"),
-        (true, false),
-        "opened on the press, it was there and the release closed it (why bar.nix opens on the release)"
+        (true, true),
+        "opened on the press it stays too with -O (without it the release closed it: why bar.nix opens on the release, which it still does)"
     );
     // Hand check D4, round 2: a left click on an item runs it. A menu that `daneel menu` opens is not one of a mouse binding, so tmux
     // gives it the mouse only with -M (tmux(1)); without it the click closed the menu and ran nothing, and with -O as well (menu.rs).
@@ -656,14 +656,22 @@ fn a_bar_menu_stays_after_the_release() {
         let f = frame(0);
         at(&f, "Panel for host-a").ok_or(f)
     });
+    // a hand's pointer moves to the item first: a mouse menu asks for every motion, and in tmux 3.7b's menu.c a motion with no button
+    // down is a release, which closes a menu without -O (hand check D4, round 3: with -M alone the menu went at the first move). Motion
+    // reports are SGR button 35 (3 + 32).
+    sgr(35, ix + 3, iy + 1, 'M');
+    std::thread::sleep(ms(50)); // sleep: a pointer's moves come apart in time
+    sgr(35, ix + 1, iy, 'M');
+    std::thread::sleep(ms(50)); // sleep: a pointer's moves come apart in time
     sgr(0, ix, iy, 'M');
     sgr(0, ix, iy, 'm');
+    // with -O the item runs at the press; its message may be gone from the screen by the time it is read: tmux's log has it
     daneel_lab::until("the item ran", ms(3000), ms(20), || {
-        let f = frame(0);
-        if f.contains("panel --host @1") {
+        let said = t(&["show-messages"]);
+        if said.contains("message: panel --host @1") {
             Ok(())
         } else {
-            Err(f)
+            Err(said)
         }
     });
 }
