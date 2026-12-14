@@ -44,6 +44,9 @@ const TOAST_BYTES: usize = 384;
 struct Toasting {
     start: Instant,
     queue: Mutex<(crate::toast::Toasts, Vec<bar::Client>)>,
+    /// What the hosts' threads found newly asking or erred, for the bar's thread to tell: it asks tmux who looks at what, and a frozen
+    /// tmux server holds up only that thread (a host's polls waited for it: the frozen-server test found it).
+    news: Mutex<Vec<News>>,
 }
 
 impl Toasting {
@@ -253,6 +256,7 @@ pub fn serve(
             crate::toast::Toasts::with(config.bar.toast_ms.map(u64::from)),
             Vec::new(),
         )),
+        news: Mutex::new(Vec::new()),
     };
     std::thread::scope(|s| {
         if config.tmux_push {
@@ -265,23 +269,7 @@ pub fn serve(
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
-            let reconnect = config.reconnect;
-            s.spawn(move || {
-                watch(
-                    agents,
-                    host,
-                    state,
-                    (
-                        config.poll_interval,
-                        reconnect,
-                        SshFiles::of(config),
-                        config.notify,
-                    ),
-                    changed,
-                    log,
-                    toasting,
-                )
-            });
+            s.spawn(move || watch(config, agents, host, state, changed, log, toasting));
         }
         loop {
             match listener.accept() {
@@ -320,6 +308,10 @@ fn keep_bar(
     let mut pulses = crate::pulse::Pulses::default();
     let mut pulsed: Option<String> = None;
     loop {
+        let news = std::mem::take(&mut *lock(&toasting.news));
+        if !news.is_empty() {
+            tell_news(config, toasting, &news);
+        }
         let ms = toasting.ms();
         let (toasts, recheck) = {
             let mut q = lock(&toasting.queue);
@@ -669,20 +661,18 @@ impl Changed {
 }
 
 fn watch(
+    config: &Config,
     agents: &Agents,
     host: &Host,
     state: &Mutex<State>,
-    (interval, reconnect, files, notify): (
-        Duration,
-        Reconnect,
-        SshFiles,
-        daneel_core::config::NotifySettings,
-    ),
     changed: &Changed,
     log: &Log,
     toasting: &Toasting,
 ) {
+    let (interval, reconnect, notify) = (config.poll_interval, config.reconnect, config.notify);
+    let files = SshFiles::of(config);
     let mut backoff = Backoff::new(&reconnect);
+    let mut resumed = false;
     let mut up = None;
     let mut person: Option<(Code, Instant)> = None;
     let mut poked_try = false;
@@ -729,13 +719,16 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
-                // ANSWER d5e (2): an ask or error that is new since the last answer is a toast; not on the first answer nor on one after
-                // the host was down (no replay: "back online" says it)
-                if notify.tmux && !came_back {
+                // ANSWER d5e (2): an ask or error that is new since the answer before is a toast; only when that answer is the one just
+                // before (audit: after an error, a park, a suspend it can be hours old, and every ask since would be replayed)
+                let news = if notify.tmux && fresh_before(&held, came_back, resumed) {
                     let label = held.alias.as_deref().unwrap_or(&host.name);
                     let before = held.last.as_ref().map(|(b, _)| b);
-                    agent_toasts(toasting, notify, label, host.local, before, &r, &snoozed);
-                }
+                    agent_news(notify, label, host, before, &r, &snoozed)
+                } else {
+                    Vec::new()
+                };
+                resumed = false;
                 let alias = held.alias.take();
                 *held = State {
                     error: None,
@@ -752,6 +745,10 @@ fn watch(
                 };
                 person = None;
                 drop(held);
+                if !news.is_empty() {
+                    lock(&toasting.news).extend(news);
+                    changed.notify();
+                }
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
@@ -855,6 +852,8 @@ fn watch(
                 backoff = Backoff::new(&reconnect);
                 // another network: its trouble gets its own 30 s (an Instant does not count the suspend)
                 person = None;
+                // the answer before the suspend is old: nothing is news against it (audit D5e)
+                resumed = true;
             }
         }
     }
@@ -1212,8 +1211,6 @@ fn answer(
     peer.write_all(report.to_wire().as_bytes())
 }
 
-/// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
-/// first.
 /// The panes of an answer that ask or erred and did not in the answer before (by pane, on the same tmux server): none on a first
 /// answer, or after the server changed (a restart is not news of each pane).
 fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_proto::Pane> {
@@ -1247,30 +1244,42 @@ fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_p
     out
 }
 
-/// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" to each client of this machine that is not held
-/// (do-not-disturb, a rename, away), as a host toast (its time and queue: 1.5 s); not for a snoozed pane, nor for this machine's pane
-/// whose window is the one an attached session shows (by session: which client shows it is not known here), nor a kind notify.on leaves out.
-fn agent_toasts(
-    toasting: &Toasting,
+/// Whether the answer before is the one just before: not after the host was lost, failed, was parked, or this machine slept (audit D5e:
+/// it can be hours old then, and every ask since would be a toast).
+fn fresh_before(held: &State, came_back: bool, resumed: bool) -> bool {
+    !came_back && !resumed && held.error.is_none() && !held.parked
+}
+
+/// A toast that a pane newly asks or erred, and where that pane is: its window on this machine, its view tabs' @daneel_target.
+struct News {
+    toast: crate::toast::Toast,
+    /// This machine's pane: its window is a window of the clients' own tmux.
+    local: bool,
+    window: u32,
+    target: String,
+}
+
+/// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" for what newly asks or erred; not for a snoozed
+/// pane, nor a kind notify.on leaves out. One subject a host: a burst of them is one toast, the latest (audit: they piled up).
+fn agent_news(
     notify: daneel_core::config::NotifySettings,
     label: &str,
-    local: bool,
+    host: &Host,
     before: Option<&Reply>,
     now: &Reply,
     snoozed: &[Snooze],
-) {
+) -> Vec<News> {
     use daneel_core::state::AgentState;
     let fresh = newly_waiting(before, now);
     if fresh.is_empty() {
-        return;
+        return Vec::new();
     }
     let unix = unix_now();
-    let mut q = lock(&toasting.queue);
-    let to: Vec<u32> =
-        q.1.iter()
-            .filter(|c| c.shows && !c.held)
-            .map(|c| c.pid)
-            .collect();
+    let server = now
+        .server
+        .as_ref()
+        .map_or((0, 0), |v| (v.pid, v.start_time));
+    let mut out = Vec::new();
     for p in fresh {
         let state = AgentState::from_wire(&p.state);
         let (glyph, words, bit) = match state {
@@ -1290,29 +1299,51 @@ fn agent_toasts(
         {
             continue;
         }
-        if local
-            && now
-                .panes
-                .iter()
-                .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0)
-        {
-            continue;
-        }
-        let t = crate::toast::Toast {
-            kind: crate::toast::Kind::Host,
-            glyph,
-            subject: format!("{label} %{}", p.pane_id),
-            text: format!(
-                "{label} {} {} {words} · prefix a goes there",
-                p.window_index, p.window_name
-            ),
-        };
+        out.push(News {
+            toast: crate::toast::Toast {
+                kind: crate::toast::Kind::Host,
+                glyph,
+                subject: format!("{label} ·"),
+                text: format!(
+                    "{label} {} {} {words} · prefix a goes there",
+                    p.window_index, p.window_name
+                ),
+            },
+            local: host.local,
+            window: p.window_id,
+            target: format!("{}/{}-{}/{}", host.name, server.0, server.1, p.pane_id),
+        });
+    }
+    out
+}
+
+/// To each client whose bar has the hosts line, that is not held (do-not-disturb, a rename, the away line), and that does not look at the
+/// pane: its window (this machine's pane) or a view tab of it (another machine's). Measured on 3.7b: list-clients gives each client's own
+/// current window and that window's @daneel_target. Without an answer from tmux, nothing (a toast to somebody who looks at it is worse).
+fn tell_news(config: &Config, toasting: &Toasting, news: &[News]) {
+    let Some(looking) = crate::bar::looking(config) else {
+        return;
+    };
+    let mut q = lock(&toasting.queue);
+    let to: Vec<u32> =
+        q.1.iter()
+            .filter(|c| c.shows && !c.held)
+            .map(|c| c.pid)
+            .collect();
+    for n in news {
         for pid in &to {
-            q.0.push(toasting.ms(), Some(*pid), &t);
+            let sees = looking.iter().any(|(p, window, target)| {
+                p == pid && (*target == n.target || (n.local && *window == n.window))
+            });
+            if !sees {
+                q.0.push(toasting.ms(), Some(*pid), &n.toast);
+            }
         }
     }
 }
 
+/// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
+/// first.
 fn host_toast(toasting: &Toasting, glyph: char, host: &str, text: &str) {
     let t = crate::toast::Toast {
         kind: crate::toast::Kind::Host,
@@ -1813,6 +1844,28 @@ mod tests {
             line("twin")
         );
         daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+    }
+
+    /// Audit D5e: news only against the answer just before.
+    #[test]
+    fn news_only_against_the_answer_just_before() {
+        let ok = State::default();
+        assert!(super::fresh_before(&ok, false, false));
+        assert!(!super::fresh_before(&ok, true, false), "came back");
+        assert!(!super::fresh_before(&ok, false, true), "after a suspend");
+        let failed = State {
+            error: Some((Error::new(Code::HostTimeout, "x"), Duration::ZERO)),
+            ..State::default()
+        };
+        assert!(
+            !super::fresh_before(&failed, false, false),
+            "after a failure"
+        );
+        let parked = State {
+            parked: true,
+            ..State::default()
+        };
+        assert!(!super::fresh_before(&parked, false, false), "parked");
     }
 
     /// ANSWER d5e (2): only what is new since the answer before, each pane once; none on a first answer or a new tmux server; asks then

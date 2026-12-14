@@ -1382,9 +1382,9 @@ fn the_line_is_only_as_good_as_its_service() {
     l.both_show("daneel ?");
 }
 
-/// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
-/// ANSWER d5e (2), board 47: an ask that is new is a toast on the hosts line, "· prefix a goes there"; not for this machine's window that the
-/// clients show (the person looks at it); yes for one of its windows that nobody shows.
+/// ANSWER d5e (2), board 47: an ask or error that is new is a toast on the hosts line, "· prefix a goes there", for each client that
+/// does not look at that pane: not the client whose window is this machine's pane, nor the one whose window is a view tab of another
+/// machine's pane (@daneel_target); notify.on leaves a kind out (and only that kind).
 #[test]
 fn a_new_ask_is_a_toast() {
     let Some(l) = Lab::bar("agtoast", POLL, true) else {
@@ -1404,64 +1404,106 @@ fn a_new_ask_is_a_toast() {
             &format!("[{BAR_HOSTS}]"),
         ],
     );
-    let _s = l.service();
+    // client b looks at another session; client a at main:0, marked as a view tab of host-a's pane
+    let clients = l.h.tmux(
+        "host-c",
+        &["list-clients", "-F", "#{client_pid} #{client_name}"],
+    );
+    let mut c = clients
+        .lines()
+        .map(|x| x.split_once(' ').expect("pid name"));
+    let ((a, _), (b, b_name)) = (c.next().expect("a"), c.next().expect("b"));
+    l.h.tmux("host-c", &["new-session", "-d", "-s", "side"]);
+    l.h.tmux("host-c", &["switch-client", "-c", b_name, "-t", "side"]);
+    let server =
+        l.h.tmux("host-a", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    let target = format!(
+        "host-a/{}/{}",
+        server.trim(),
+        pane.trim().trim_start_matches('%')
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:0",
+            "@daneel_target",
+            &target,
+        ],
+    );
+    let mut service = l.service();
     l.wait("both hosts", served);
-    let toast = || {
-        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"])
+    // what each client's slot shows: ␞PID␟TEXT␞…
+    let of = |pid: &str| {
+        let t =
+            l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"]);
+        t.split('␞')
+            .find_map(|e| e.strip_prefix(pid)?.strip_prefix('␟').map(str::to_owned))
+            .unwrap_or_default()
     };
-    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| {
+    let wait = |what: &str, pid: &str, want: &str| {
         daneel_lab::until(
             what,
             Duration::from_secs(10),
             Duration::from_millis(10),
             || {
-                let t = toast();
-                if pred(&t) { Ok(()) } else { Err(t) }
+                let t = of(pid);
+                if t.contains(want) { Ok(()) } else { Err(t) }
             },
         )
     };
+    let never = |pid: &str, not: &str| {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            let t = of(pid);
+            assert!(!t.contains(not), "{pid}: {t}");
+            std::thread::sleep(Duration::from_millis(20)); // sleep: a negative check, sampled through three polls
+        }
+    };
+    // host-a's ask: b is told; a looks at it in its view tab
     l.set_state("host-a", "ask");
-    wait("host-a's ask", &|t| {
-        t.contains("host-a 0 ") && t.contains("asks · prefix a goes there")
-    });
-    // the window both clients show: no toast while it asks
+    // the whole text: a toast comes in three frames (board 22's reveal)
+    wait("b told host-a's ask", b, "asks · prefix a goes there");
+    assert!(of(b).contains("host-a 0 "), "{}", of(b));
+    never(a, "host-a");
+    // this machine's ask in main:0, a's window: b is told, a is not
     l.set_state("host-c", "ask");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        let t = toast();
-        assert!(!t.contains("host-c"), "{t}");
-        std::thread::sleep(Duration::from_millis(20)); // sleep: a negative check, sampled through three polls
-    }
-    // one of its windows that nobody shows: a toast
-    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:7"]);
-    l.h.tmux(
-        "host-c",
-        &["set-option", "-p", "-t", "main:7", "@claude", "error"],
+    wait(
+        "b told host-c's ask",
+        b,
+        "host-c 0 sh asks · prefix a goes there",
     );
-    wait("host-c's error in window 7", &|t| {
-        t.contains("host-c 7 ") && t.contains("error · prefix a goes there")
-    });
-    // notify.providers without tmux: no toast (a restart reads it)
-    drop(_s);
+    never(a, "host-c");
+    // notify.on without asks: an ask is no toast, an error is
+    drop(service);
     let file = l.h.path("c/daneel/config.json");
     let text = std::fs::read_to_string(&file).expect("read");
     let text = format!(
-        "{},\"notify\":{{\"providers\":[\"desktop\"]}}}}",
+        "{},\"notify\":{{\"on\":[\"error\"]}}}}",
         text.trim_end().strip_suffix('}').expect("an object")
     );
     std::fs::write(&file, text).expect("write");
     l.set_state("host-a", "busy");
-    let _s = l.service();
+    service = l.service();
     l.wait("both hosts again", served);
     l.set_state("host-a", "ask");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
-        let t = toast();
-        assert!(!t.contains("asks · prefix a"), "{t}");
-        std::thread::sleep(Duration::from_millis(20)); // sleep: a negative check, sampled through three polls
-    }
+    never(b, "asks · prefix a");
+    l.set_state("host-a", "error");
+    wait(
+        "the error told",
+        b,
+        "host-a 0 sh error · prefix a goes there",
+    );
+    drop(service);
 }
 
+/// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
 #[test]
 fn a_toast_is_for_its_client() {
     let Some(l) = Lab::bar("bar6", POLL, true) else {

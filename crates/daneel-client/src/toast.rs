@@ -45,6 +45,12 @@ impl Kind {
     }
 }
 
+/// Whether it is dropped after waiting OLD_MS: results and hints, and an agent's toast (a host toast with a state's mark, ANSWER d5e (2)):
+/// what asked five seconds ago is in the counts, not news (audit: a burst queued them, a hold kept them for hours).
+fn drops(t: &Toast) -> bool {
+    t.kind.drops() || (t.kind == Kind::Host && matches!(t.glyph, '!' | '✗'))
+}
+
 /// The glyph of a toast led by its verb (board 43: `next nothing needs you`): its subject, a short lower-case word, is drawn in the glyph's place.
 pub const LEAD: char = '›';
 
@@ -212,7 +218,7 @@ impl Toasts {
                 at(s.opens);
             }
             for w in &s.queue {
-                if w.toast.kind.drops() {
+                if drops(&w.toast) {
                     at(w.queued + OLD_MS);
                 }
             }
@@ -283,7 +289,7 @@ impl Slot {
         );
         while self.queue.len() > QUEUE {
             let oldest = (0..self.queue.len())
-                .filter(|&i| self.queue[i].toast.kind.drops())
+                .filter(|&i| drops(&self.queue[i].toast))
                 .min_by_key(|&i| self.queue[i].queued);
             match oldest {
                 Some(i) => {
@@ -298,7 +304,7 @@ impl Slot {
 
     fn tick(&mut self, now: u64, held: bool) {
         self.queue
-            .retain(|w| !w.toast.kind.drops() || now.saturating_sub(w.queued) < OLD_MS);
+            .retain(|w| !drops(&w.toast) || now.saturating_sub(w.queued) < OLD_MS);
         if held {
             if let Some(sh) = self.shown.take() {
                 self.back(sh, now);
@@ -461,6 +467,29 @@ fn led(lead: &str, clean: &str, frame: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// An agent's toast that waited OLD_MS goes; a host's waits on.
+    #[test]
+    fn an_agent_toast_is_not_kept() {
+        // a failure of 6 s in front: both wait longer than OLD_MS
+        let mut q = Toasts::with([6000, 1500, 1500, 3000]);
+        let t = |kind, glyph: char, subject: &str| Toast {
+            kind,
+            glyph,
+            subject: subject.into(),
+            text: subject.into(),
+        };
+        q.tick(0, &[(1, false)]);
+        q.push(0, Some(1), &t(Kind::Failure, '✗', "failed"));
+        q.push(0, Some(1), &t(Kind::Host, '!', "asks"));
+        q.push(0, Some(1), &t(Kind::Host, '●', "back"));
+        for now in (0..=6100).step_by(100) {
+            q.tick(now, &[(1, false)]);
+        }
+        let r = q.render(6100, false);
+        assert!(r.contains("back") && !r.contains("asks"), "{r}");
+    }
 
     /// An agent's toast has its state's colour; a host's keeps the host colour.
     #[test]
@@ -475,7 +504,6 @@ mod tests {
         assert!(drawn(&t('✗'), 3).starts_with(&format!("#[fg=#{:06x},", theme::ERROR)));
         assert!(drawn(&t('●'), 3).starts_with(&format!("#[fg=#{:06x},", theme::HOST)));
     }
-    use super::*;
 
     fn toast(kind: Kind, subject: &str, text: &str) -> Toast {
         let glyph = match kind {

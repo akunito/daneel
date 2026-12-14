@@ -62,6 +62,33 @@ pub fn presence(config: &Config) -> Option<Vec<(bool, i64)>> {
     Some(presence_of(&listed))
 }
 
+/// What each client looks at: its pid, its current window (the number of @N) and that window's @daneel_target (a view tab's; empty on
+/// others). Measured on 3.7b: list-clients gives each client's own current window, and that window's options.
+pub fn looking(config: &Config) -> Option<Vec<(u32, u32, String)>> {
+    let listed = local_tmux(
+        config,
+        &[
+            "list-clients",
+            "-F",
+            "#{client_pid} #{window_id} #{@daneel_target}",
+        ],
+        DEADLINE,
+    )?;
+    Some(looking_of(&listed))
+}
+
+fn looking_of(listed: &str) -> Vec<(u32, u32, String)> {
+    listed
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(3, ' ');
+            let pid = f.next()?.parse().ok()?;
+            let window = f.next()?.strip_prefix('@')?.parse().ok()?;
+            Some((pid, window, f.next().unwrap_or("").to_owned()))
+        })
+        .collect()
+}
+
 fn presence_of(listed: &str) -> Vec<(bool, i64)> {
     listed
         .lines()
@@ -305,6 +332,15 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the toasts of asks read (ANSWER d5e (2)): a client's window and a view tab's target.
+    #[test]
+    fn what_each_client_looks_at() {
+        assert_eq!(
+            looking_of("12 @2 \n13 @1 host-b/1-2/7\nbad\n14 2 x\n"),
+            [(12, 2, String::new()), (13, 1, "host-b/1-2/7".to_owned())]
+        );
+    }
 
     /// Board 47's away rule reads these (focus measured on 3.7b: see presence).
     #[test]
