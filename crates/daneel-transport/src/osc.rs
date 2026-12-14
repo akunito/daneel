@@ -245,8 +245,10 @@ impl Strip {
         match self.state {
             State::Esc => out.push(ESC),
             State::Osc if !(self.digits && self.number == 52) => self.release(out),
+            State::Osc => self.dropping(out),
             _ => {}
         }
+        self.open = false;
         self.held.clear();
         self.state = State::Text;
     }
@@ -376,6 +378,8 @@ mod tests {
             b"\x1b]53;x\x07",
             b"\x1b];52;x\x07",
             b"\x1b]5a2;x\x07",
+            // 52 and then neither ; nor the end: tmux ignores it (input.c of 3.7b and 3.8: `if (*p != ';' && *p != '\\0') return;`)
+            b"\x1b]52a;c;WA==\x07",
             b"\x1b]10;?\x1b\\",
             b"\x1b[31mred\x1b[0m\x1b[?2026h",
             b"\x1b(B\x1b=\x1b7\x1b8",
@@ -392,6 +396,8 @@ mod tests {
     fn what_ended_an_osc_let_through_still_ends_it() {
         both(b"\x1b]\x1bP\x1852", b"\x1b]\x1852");
         both(b"\x1b]2;t\x1b]52;c;WA==\x07x", b"\x1b]2;t\x18x");
+        // at the end of the stream too (audit round 2)
+        both(b"\x1b]2;A\x1b]52", b"\x1b]2;A\x18");
         // and nothing is added where none was open
         both(b"x\x1bPq\x1b\\y", b"xy");
         both(b"\x1b]2;t\x07\x1bPq\x1b\\y", b"\x1b]2;t\x07y");
