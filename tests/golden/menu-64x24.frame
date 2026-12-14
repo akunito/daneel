@@ -13,11 +13,11 @@
  h│ c   Continue here   not built yet                │ ✓1 ⧗1 ·1 |
   │ r   Rename…                                      │      now |
   │ x   Mark seen       it is not done               │          |
-──│ z   Snooze 15 m                                  │──────────|
- p│ e   Export as ▸                                  │es        |
-  │ Y   Copy target id                               │          |
-  │ @   Host host-a ▸                                │          |
-  │ w   Wake host-a     it is the machine you are on │          |
+ h│ z   Snooze 15 m                                  │ within 5…|
+  │ e   Export as ▸                                  │      now |
+ h│ Y   Copy target id                               │          |
+ h│ @   Host host-a ▸                                │          |
+ h│ w   Wake host-a     it is the machine you are on │    ✗1 ✓1 |
   │ X   Close view      it is no view: it runs here  │          |
   ╰──────────────────────────────────────────────────╯          |
                                                                 |
@@ -38,15 +38,15 @@ ddtfgfffggggggggggffffffvvvvvvvvvvvvvfffffffffffffffftdddddddddd|
 dwtfgfffgggggggggggggfffvvvvvvvvvvvvvfffffffffffffffftdkkdlldood|
 ddtfufffffffffffffffffffffffffffffffffffffffffffffffftddddddoood|
 ddtfgfffgggggggggfffffffvvvvvvvvvvvvvvffffffffffffffftdddddddddd|
-mmtfufffffffffffffffffffffffffffffffffffffffffffffffftmmmmmmmmmm|
-xytfufffffffffffffffffffffffffffffffffffffffffffffffftyyxxxxxxxx|
-xxtfufffffffffffffffffffffffffffffffffffffffffffffffftxxxxxxxxxx|
-xxtfufffffffffffffffffffffffffffffffffffffffffffffffftxxxxxxxxxx|
-xxtfgfffgggggggggggfffffvvvvvvvvvvvvvvvvvvvvvvvvvvvvftxxxxxxxxxx|
-xxtfgfffggggggggggffffffvvvvvvvvvvvvvvvvvvvvvvvvvvvfftxxxxxxxxxx|
-xxttttttttttttttttttttttttttttttttttttttttttttttttttttxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-fzfgggggfffzzfggggggfffzzzfggggggggggggggggfffgggggggggggggggggg|
+dwtfufffffffffffffffffffffffffffffffffffffffffffffffftoooooooooo|
+ddtfufffffffffffffffffffffffffffffffffffffffffffffffftddddddoood|
+dwtfufffffffffffffffffffffffffffffffffffffffffffffffftdddddddddd|
+dwtfufffffffffffffffffffffffffffffffffffffffffffffffftdddddddddd|
+dwtfgfffgggggggggggfffffvvvvvvvvvvvvvvvvvvvvvvvvvvvvftddddjjdkkd|
+ddtfgfffggggggggggffffffvvvvvvvvvvvvvvvvvvvvvvvvvvvfftdddddddddd|
+ddttttttttttttttttttttttttttttttttttttttttttttttttttttdddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fxfgggggfffxxfggggggfffxxxfggggggggggggggggfffgggggggggggggggggg|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -71,6 +71,4 @@ t: fg=#c49bff bg=#1b2029
 u: fg=#c49bff bg=#1b2029 bold
 v: fg=#949dad bg=#1b2029 italic
 w: fg=#c9d1dc bg=#171b23 bold
-x: fg=#c9d1dc bg=#12151c
-y: fg=#949dad bg=#12151c
-z: fg=#c9d1dc bg=#1b2029 bold
+x: fg=#c9d1dc bg=#1b2029 bold

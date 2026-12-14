@@ -13,11 +13,11 @@
  host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·1 |
   ⧗ main:1 editor     vim · an editor                       now |
     a session with …  agent                                     |
-────────────────────────────────────────────────────────────────|
- preview · host-a web:0 review the change · last 6 lines        |
-                                                                |
-                                                                |
-                                                                |
+ host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
+  ⧗ 1 vim             vim                                   now |
+ host-c … not known yet                                         |
+ host-d ● no tmux server                                        |
+ host-e ● ?3                                              ✗1 ✓1 |
                                                                 |
                                                                 |
                                                                 |
@@ -38,15 +38,15 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dttttttdkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
 ddldddddddddddddddddddddddddddddddddddddddddddddddddddddddddoood|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-uvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
-fwfggggfffwfggggfffwfggggggfffwfggggggfffwfgggggfffwfggggfffffff|
+dttttttdldlllllllllllllllllloooooooooooooooooooooooooooooooooooo|
+ddldooooodddddddddddddooodddddddddddddddddddddddddddddddddddoood|
+dttttttdoooooooooooooooddddddddddddddddddddddddddddddddddddddddd|
+dttttttdkdoooooooooooooodddddddddddddddddddddddddddddddddddddddd|
+dttttttdkdooddddddddddddddddddddddddddddddddddddddddddddddjjdkkd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fufggggfffufggggfffufggggggfffufggggggfffufgggggfffufggggfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -68,6 +68,4 @@ q: fg=#c9d1dc bg=#2a3242
 r: fg=#c9d1dc bg=#2a3242 bold
 s: fg=#949dad bg=#2a3242
 t: fg=#c9d1dc bg=#171b23 bold
-u: fg=#c9d1dc bg=#12151c
-v: fg=#949dad bg=#12151c
-w: fg=#c9d1dc bg=#1b2029 bold
+u: fg=#c9d1dc bg=#1b2029 bold

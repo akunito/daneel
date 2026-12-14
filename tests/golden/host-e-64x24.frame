@@ -13,8 +13,8 @@
                                                                 |
                                                                 |
                                                                 |
-────────────────────────────────────────────────────────────────|
- preview · host-e 0 agent · so far only of this machine's panes |
+                                                                |
+                                                                |
                                                                 |
                                                                 |
                                                                 |
@@ -38,15 +38,15 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-wxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxw|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww|
-fyfiiiifffyfiiiifffyfiiiiiifffyfiiiiiifffyfiiiiifffyfiiiifffffff|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fwfiiiifffwfiiiifffwfiiiiiifffwfiiiiiifffwfiiiiifffwfiiiifffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -70,6 +70,4 @@ s: fg=#c9d1dc bg=#2a3242
 t: fg=#f27a80 bg=#2a3242
 u: fg=#c9d1dc bg=#2a3242 bold
 v: fg=#c9d1dc bg=#171b23 bold
-w: fg=#c9d1dc bg=#12151c
-x: fg=#949dad bg=#12151c
-y: fg=#c9d1dc bg=#1b2029 bold
+w: fg=#c9d1dc bg=#1b2029 bold

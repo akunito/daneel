@@ -13,8 +13,8 @@
                                                                 |
                                                                 |
                                                                 |
-────────────────────────────────────────────────────────────────|
- preview                                                        |
+                                                                |
+                                                                |
                                                                 |
                                                                 |
                                                                 |
@@ -38,15 +38,15 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-opppppppoooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
-fqfggggfffqfggggfffqfggggggfffqfggggggfffqfgggggfffqfggggfffffff|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fofggggfffofggggfffofggggggfffofggggggfffofgggggfffofggggfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -62,6 +62,4 @@ k: fg=#8fd18b bg=#171b23
 l: fg=#e6c07b bg=#171b23
 m: fg=#2f3644 bg=#171b23
 n: fg=#949dad bg=#171b23
-o: fg=#c9d1dc bg=#12151c
-p: fg=#949dad bg=#12151c
-q: fg=#c9d1dc bg=#1b2029 bold
+o: fg=#c9d1dc bg=#1b2029 bold

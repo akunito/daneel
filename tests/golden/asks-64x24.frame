@@ -13,8 +13,8 @@
                                                                 |
                                                                 |
                                                                 |
-────────────────────────────────────────────────────────────────|
- preview · host-a web:0 review the change · last 6 lines        |
+                                                                |
+                                                                |
                                                                 |
                                                                 |
                                                                 |
@@ -38,15 +38,15 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-tuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuutttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-fvfggggfffvfggggfffvfggggggfffvfggggggfffvfgggggfffvfggggfffffff|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+ftfggggffftfggggffftfggggggffftfggggggffftfgggggffftfggggfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -67,6 +67,4 @@ p: fg=#c9d1dc bg=#2a3242
 q: fg=#14181f bg=#ff9e64 bold
 r: fg=#c9d1dc bg=#2a3242 bold
 s: fg=#949dad bg=#2a3242
-t: fg=#c9d1dc bg=#12151c
-u: fg=#949dad bg=#12151c
-v: fg=#c9d1dc bg=#1b2029 bold
+t: fg=#c9d1dc bg=#1b2029 bold

@@ -13,11 +13,11 @@
  h│ y   Copy as Markdown              not built yet │1 ✓1 ⧗1 ·1 |
   ├─────────────────────────────────────────────────┤       now |
   │     saved to ~/exports                          │           |
-──╰─────────────────────────────────────────────────╯───────────|
- preview · host-a web:0 review the change · last 6 lines        |
-                                                                |
-                                                                |
-                                                                |
+ h╰─────────────────────────────────────────────────╯r within 5…|
+  ⧗ 1 vim             vim                                   now |
+ host-c … not known yet                                         |
+ host-d ● no tmux server                                        |
+ host-e ● ?3                                              ✗1 ✓1 |
                                                                 |
                                                                 |
                                                                 |
@@ -38,15 +38,15 @@ ddtfgfffggggggggggggggggffffffffffffffvvvvvvvvvvvvvftddddddddddd|
 dwtfgfffggggggggggggggggffffffffffffffvvvvvvvvvvvvvftjdkkdlldood|
 ddtttttttttttttttttttttttttttttttttttttttttttttttttttdddddddoood|
 ddtfffffggggggggggggggggggfffffffffffffffffffffffffftddddddddddd|
-mmtttttttttttttttttttttttttttttttttttttttttttttttttttmmmmmmmmmmm|
-xyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|
-fzfgggggfffzzfggggggfffzzzfggggggggggggggggfffffffffffffffffffff|
+dwtttttttttttttttttttttttttttttttttttttttttttttttttttooooooooooo|
+ddldooooodddddddddddddooodddddddddddddddddddddddddddddddddddoood|
+dwwwwwwdoooooooooooooooddddddddddddddddddddddddddddddddddddddddd|
+dwwwwwwdkdoooooooooooooodddddddddddddddddddddddddddddddddddddddd|
+dwwwwwwdkdooddddddddddddddddddddddddddddddddddddddddddddddjjdkkd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+fxfgggggfffxxfggggggfffxxxfggggggggggggggggfffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -71,6 +71,4 @@ t: fg=#c49bff bg=#1b2029
 u: fg=#c49bff bg=#1b2029 bold
 v: fg=#949dad bg=#1b2029 italic
 w: fg=#c9d1dc bg=#171b23 bold
-x: fg=#c9d1dc bg=#12151c
-y: fg=#949dad bg=#12151c
-z: fg=#c9d1dc bg=#1b2029 bold
+x: fg=#c9d1dc bg=#1b2029 bold

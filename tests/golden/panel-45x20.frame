@@ -1,43 +1,43 @@
- daneel  6 need you · 5 hosts · 3 online     |
+ daneel  6 need you                       esc|
  /  filter by host, project or state         |
 ─────────────────────────────────────────────|
  NEED YOU · oldest first                     |
 ◆ ! host-a web:0 review the change       now |
+    asks permission · may it run the tests?  |
        host-a · /srv/example/web · agent · l…|
   ! host-b 0 agent                           |
+    asks · agent                             |
   ✗ host-a �[2J:4 ��31mevil              now |
+    error · �[1;1Hᄀ�� host-b · done         |
   ✗ host-e 0 agent                           |
+    error · agent                            |
   ✓ host-a web:12 build                  now |
+    done · agent                             |
   ✓ host-e 0 agent                       now |
+    done · agent                             |
                                              |
  host-a ● here                !1 ✗1 ✓1 ⧗1 ·1 |
-  ⧗ main:1 editor                        now |
-    a session with quite a long name:3…      |
- host-b ◐ stale, seen 5m ago · the host did …|
-  ⧗ 1 vim                                now |
- host-c … not known yet                      |
- host-d ● no tmux server                     |
  ⏎ open   x seen   z snooze   ? keys         |
 
-abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaa|
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
 dedfggggggggggggggggggggggggggggggggffffffffd|
 hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 diiiiiiiijjjjjjjjjjjjjjjddddddddddddddddddddd|
 klmlnnnnnnlnnnnnnnnnnnnnnnnnnnnnnnllllllloool|
+lllloooooooooooooooooooooooooooooooooooooooll|
 dddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj|
 ddmdjjjjjjdjjjjjjjddddddddddddddddddddddddddd|
+ddddjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 ddpdqqqqqqdqqqqqqqqqqqqqqqqddddddddddddddjjjd|
+ddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddd|
 ddpdqqqqqqdqqqqqqqddddddddddddddddddddddddddd|
+ddddjjjjjjjjjjjjjdddddddddddddddddddddddddddd|
 ddrdqqqqqqdqqqqqqqqqqqqddddddddddddddddddjjjd|
+ddddjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 ddrdqqqqqqdqqqqqqqdddddddddddddddddddddddjjjd|
+ddddjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 dqqqqqqdrdjjjjddddddddddddddddmddppdrrdssdjjd|
-ddsddddddddddddddddddddddddddddddddddddddjjjd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-dqqqqqqdsdssssssssssssssssssjjjjjjjjjjjjjjjjj|
-ddsdjjjjjddddddddddddddddddddddddddddddddjjjd|
-dqqqqqqdjjjjjjjjjjjjjjjdddddddddddddddddddddd|
-dqqqqqqdrdjjjjjjjjjjjjjjddddddddddddddddddddd|
 ftfggggffftfggggffftfggggggffftfggggfffffffff|
 
 a: fg=#c9d1dc bg=#211b30
