@@ -44,7 +44,7 @@ let
     ''"Close pane" x { kill-pane -t "${id}" }''
   ];
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
-  # what the tmux of this build binds, read from it
+  # 3.7b's (pane-stock.conf, below)
   mouse = {
     MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M }'';
     MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { paste-buffer -p }'';
@@ -75,6 +75,8 @@ in
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
     ''run-shell -C "#{S:#{W:set -uw -t #{window_id} pane-border-status ; }}"''
+    # and the menu's switch, which is the pane's (audit: it stayed)
+    ''run-shell -C "#{S:#{W:#{P:set -pu -t #{pane_id} @daneel_noclicks ; }}}"''
     "set -gu pane-border-format"
     "unbind -q -n MouseDown1Control3"
     "unbind -q -n MouseDown3Control3"

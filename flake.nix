@@ -681,7 +681,9 @@
                 # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
                 grep -qF 'respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
                 tm split-window -d -t main:0 /bin/sh
+                tm set -p -t main:0.1 @daneel_noclicks 1
                 tm source-file ${off}
+                [ -z "$(tm show -pqv -t main:0.1 @daneel_noclicks)" ] || { echo "$t: the undo left a pane's clicks switch" >&2; exit 1; }
                 # the undo: no window keeps the option, no hook, and tmux's own pane keys (3.7b's: the hosts') are back
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
