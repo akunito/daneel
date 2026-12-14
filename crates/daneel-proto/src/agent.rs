@@ -18,7 +18,17 @@ pub fn agent_constants() -> String {
         s,
         "HISTORY_ROW=$(printf '#{{?{PANE_FILTER},1,0}}\\t#{{window_index}}\\t#{{=512;s/[\\001-\\037\\177]/_/:window_name}}')"
     );
+    // and the pane's width, on a row of its own that a client of before skips (fewer than three fields): a row a program wrapped itself has no
+    // wrap mark for `-J` (see `width_row`)
+    s.push_str("WIDTH_ROW=$(printf 'w\\t#{pane_width}')\n");
     s
+}
+
+/// For `daneel export` and the agent's `history`, after the windows' rows: `w`, a tab and the pane's width. A row as wide as the pane may go on
+/// in the next one: zsh's line editor writes the last column and then a newline of its own, so tmux marks no wrap and `capture-pane -J` joins
+/// nothing (hand check, 2026-12-14: `export API_KE` / `Y=zzzz9999notreal` was exported in clear).
+pub fn width_row() -> &'static str {
+    "w\t#{pane_width}"
 }
 
 /// For `daneel export` and the agent's `history`: for each window that has the pane, 1 where it is the user's own (0 in a view), its index and

@@ -21,6 +21,7 @@ PROTO=1
 PANE_FILTER='#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{@daneel_host}}}'
 PANE_FORMAT=$(printf '\037#{=512;s/[\001-\037\177]/_/:session_name}\037#{=512;s/[\001-\037\177]/_/:window_index}\037#{=512;s/[\001-\037\177]/_/:window_id}\037#{=512;s/[\001-\037\177]/_/:pane_id}\037#{=512;s/[\001-\037\177]/_/:window_name}\037#{=512;s/[\001-\037\177]/_/:pane_current_command}\037#{=512;s/[\001-\037\177]/_/:@claude}\037#{=512;s/[\001-\037\177]/_/:@claude_session}\037#{=512;s/[\001-\037\177]/_/:@opencode_session}\037#{=512;s/[\001-\037\177]/_/:window_active}\037#{=512;s/[\001-\037\177]/_/:pane_active}\037#{=512;s/[\001-\037\177]/_/:session_attached}\037#{=512;s/[\001-\037\177]/_/:window_activity}\037#{=512;s/[\001-\037\177]/_/:pane_current_path}\037#{=512;s/[\001-\037\177]/_/:pane_title}')
 HISTORY_ROW=$(printf '#{?#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{@daneel_host}}},1,0}\t#{window_index}\t#{=512;s/[\001-\037\177]/_/:window_name}')
+WIDTH_ROW=$(printf 'w\t#{pane_width}')
 # END GENERATED
 
 fail() {
@@ -157,11 +158,11 @@ history_on() {
 	if [ "$5" = 1 ]; then
 		# shellcheck disable=SC2086 # $limit is a command and its arguments
 		err=$($limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; list-panes -a -f "#{==:#{pane_id},%$4}" -F "$HISTORY_ROW" \; \
-			display-message -p "daneel-history-$7" \; capture-pane -p -J -S "$6" -e -t "%$4" \; display-message -p "daneel-end-$7" 2>&1 >&3)
+			display-message -p -t "%$4" "$WIDTH_ROW" \; display-message -p "daneel-history-$7" \; capture-pane -p -J -S "$6" -e -t "%$4" \; display-message -p "daneel-end-$7" 2>&1 >&3)
 	else
 		# shellcheck disable=SC2086
 		err=$($limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; list-panes -a -f "#{==:#{pane_id},%$4}" -F "$HISTORY_ROW" \; \
-			display-message -p "daneel-history-$7" \; capture-pane -p -J -S "$6" -t "%$4" \; display-message -p "daneel-end-$7" 2>&1 >&3)
+			display-message -p -t "%$4" "$WIDTH_ROW" \; display-message -p "daneel-history-$7" \; capture-pane -p -J -S "$6" -t "%$4" \; display-message -p "daneel-end-$7" 2>&1 >&3)
 	fi
 	rc=$?
 	[ "$rc" -ne 0 ] || exit 0

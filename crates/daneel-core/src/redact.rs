@@ -2,7 +2,8 @@
 //! would act on. Bytes, not text: the history of another machine is not trusted to be UTF-8, and nothing here can panic on it. Every pattern is ASCII,
 //! so every cut falls between two characters. Every scan of a line is linear: one line can be a whole history (`capture-pane -J` joins wrapped rows),
 //! and the step audit measured 49 s for 1 MiB of `A_TOKEN=` before the scans were memoised.
-//! What it cannot see: a secret that a program broke over two lines itself (agent TUIs wrap their own text; `-J` joins only tmux's wraps).
+//! What it cannot see: a secret that a program broke over two lines itself somewhere but at the pane's edge (agent TUIs wrap their own text at
+//! a word, with a margin; `-J` joins only tmux's wraps). At the edge, export joins the rows first (export.rs goes_on: zsh's line editor).
 
 /// What was taken out, by kind, in the order first seen.
 #[derive(Default, Debug, PartialEq, Eq)]

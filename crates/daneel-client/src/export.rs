@@ -131,6 +131,12 @@ pub fn local(
             ";",
             "display-message",
             "-p",
+            "-t",
+            &id,
+            daneel_proto::width_row(),
+            ";",
+            "display-message",
+            "-p",
             &fence,
             ";",
             "capture-pane",
@@ -258,15 +264,20 @@ fn parse(
     }
     let mut seen = false;
     let mut place = None;
+    let mut width = 0;
     for l in lines {
+        // after the windows' rows; an agent of before sends none, and then no row is joined
+        if let Some(w) = l.strip_prefix("w\t") {
+            width = w.parse().unwrap_or(0);
+            continue;
+        }
         let mut f = l.splitn(3, '\t');
         let (Some(listed), Some(index), Some(name)) = (f.next(), f.next(), f.next()) else {
             continue;
         };
         seen = true;
-        if listed == "1" {
+        if listed == "1" && place.is_none() {
             place = Some((index.to_owned(), name.to_owned()));
-            break;
         }
     }
     let Some((window_index, window_name)) = place else {
@@ -279,7 +290,7 @@ fn parse(
             format!("{id} shows a pane of another machine: export that one where it runs"),
         ));
     };
-    let (bytes, lines, redactions, cut) = render(body, format, redact, MAX, fewer);
+    let (bytes, lines, redactions, cut) = render(body, format, redact, MAX, fewer, width);
     Ok(Exported {
         bytes,
         lines,
@@ -311,6 +322,7 @@ fn render(
     redact: bool,
     max: usize,
     partial: bool,
+    width: usize,
 ) -> (Vec<u8>, usize, Redactions, bool) {
     let mut r = Redactor::new(
         if format == Format::Ansi {
@@ -324,10 +336,28 @@ fn render(
         r.maybe_in_key();
     }
     let mut bytes = Vec::with_capacity(body.len() + 64);
+    let mut joined = Vec::new();
     let mut rest = body;
     while !rest.is_empty() {
-        let n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-        let mut line = &rest[..n];
+        let mut n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        // A row as wide as the pane that goes on in the next one is one line, as -J would have made it (proto width_row): only between two
+        // printable ASCII bytes, which is what a secret is made of; a rule of box characters stays a row of its own.
+        let mut line =
+            if width > 0 && goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
+                joined.clear();
+                joined.extend_from_slice(&rest[..n]);
+                loop {
+                    rest = &rest[n + 1..];
+                    n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+                    joined.extend_from_slice(&rest[..n]);
+                    if !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
+                        break;
+                    }
+                }
+                &joined[..]
+            } else {
+                &rest[..n]
+            };
         rest = rest.get(n + 1..).unwrap_or_default();
         // -J keeps the blanks a line was drawn with.
         if format == Format::Txt {
@@ -354,6 +384,83 @@ fn render(
     }
     let lines = bytes.iter().filter(|&&c| c == b'\n').count();
     (bytes, lines, r.found, cut)
+}
+
+/// Whether `row` fills a pane `width` cells wide (or a whole number of times, after -J) and ends in a printable ASCII byte, and `next` begins with
+/// one. Escapes take no cell; a character of the wide ranges takes two (a guess past them errs on not joining).
+fn goes_on(row: &[u8], next: &[u8], width: usize) -> bool {
+    let (cells, last) = cells(row);
+    cells > 0 && cells % width == 0 && last.is_ascii_graphic() && first(next).is_ascii_graphic()
+}
+
+/// The cells of a row and its last byte of text.
+fn cells(row: &[u8]) -> (usize, u8) {
+    let (mut n, mut last, mut i) = (0, 0, 0);
+    while i < row.len() {
+        let b = row[i];
+        if b == 0x1b {
+            i = skip_escape(row, i);
+            continue;
+        }
+        let (len, wide) = match b {
+            0..=0x7f => (1, false),
+            0xc0..=0xdf => (2, false),
+            0xe0..=0xef => {
+                let c = (u32::from(b & 0x0f) << 12)
+                    | (u32::from(row.get(i + 1).copied().unwrap_or(0) & 0x3f) << 6)
+                    | u32::from(row.get(i + 2).copied().unwrap_or(0) & 0x3f);
+                (
+                    3,
+                    matches!(c, 0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe30..=0xfe4f | 0xff00..=0xff60 | 0xffe0..=0xffe6),
+                )
+            }
+            0xf0..=0xf7 => (4, true),
+            // a continuation byte out of place: one cell, as tmux draws an invalid byte
+            _ => (1, false),
+        };
+        n += if wide { 2 } else { 1 };
+        last = b;
+        i += len;
+    }
+    (n, last)
+}
+
+/// The first byte of text of a row.
+fn first(row: &[u8]) -> u8 {
+    let mut i = 0;
+    while i < row.len() {
+        if row[i] == 0x1b {
+            i = skip_escape(row, i);
+        } else {
+            return row[i];
+        }
+    }
+    0
+}
+
+/// Past an escape at `i`: CSI to its final byte, OSC to BEL or ST, any other to its next byte.
+fn skip_escape(row: &[u8], i: usize) -> usize {
+    match row.get(i + 1) {
+        Some(b'[') => row[i + 2..]
+            .iter()
+            .position(|c| (0x40..=0x7e).contains(c))
+            .map_or(row.len(), |p| i + 3 + p),
+        Some(b']') => {
+            let mut j = i + 2;
+            while j < row.len() {
+                if row[j] == 0x07 {
+                    return j + 1;
+                }
+                if row[j] == 0x1b && row.get(j + 1) == Some(&b'\\') {
+                    return j + 2;
+                }
+                j += 1;
+            }
+            row.len()
+        }
+        Some(_) => i + 2,
+        None => row.len(),
+    }
 }
 
 /// The newest `MAX` bytes, from the start of a line.
@@ -674,7 +781,7 @@ mod tests {
         let body = "MIIEowIBAAKCAQEA0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL\n".repeat(30);
         let text = format!("before\n{begin}\n{body}{end}\nafter\n");
         for max in [20, 100, 700, 5000] {
-            let (bytes, _, found, cut) = render(text.as_bytes(), Format::Txt, true, max, false);
+            let (bytes, _, found, cut) = render(text.as_bytes(), Format::Txt, true, max, false, 0);
             let got = String::from_utf8(bytes).expect("UTF-8");
             assert!(
                 !got.contains("MIIE") && !got.contains("-----END"),
@@ -700,12 +807,63 @@ mod tests {
     fn a_capture_that_begins_inside_a_key() {
         let end = concat!("-----END RSA PRIVATE", " KEY-----");
         let text = format!("MIIEowIBAAKCAQEA0123456789abcdef\nabcdefghijklmn\n{end}\nafter it\n");
-        let (bytes, _, found, _) = render(text.as_bytes(), Format::Txt, true, MAX, true);
+        let (bytes, _, found, _) = render(text.as_bytes(), Format::Txt, true, MAX, true, 0);
         let got = String::from_utf8(bytes).expect("UTF-8");
         assert_eq!(got, "«redacted:private_key»\nafter it\n");
         assert_eq!(found.total(), 1);
         // Not when the capture is whole: there, a line like that is just a line.
-        let (bytes, _, _, _) = render(b"abcdefghijklmn\nafter it\n", Format::Txt, true, MAX, false);
+        let (bytes, _, _, _) = render(
+            b"abcdefghijklmn\nafter it\n",
+            Format::Txt,
+            true,
+            MAX,
+            false,
+            0,
+        );
         assert_eq!(bytes, b"abcdefghijklmn\nafter it\n");
+    }
+
+    /// Hand check, 2026-12-14: zsh's line editor broke `API_KEY=…` over two rows of a pane 13 cells wide itself, and the second half went out.
+    #[test]
+    fn a_row_as_wide_as_the_pane_goes_on() {
+        let txt = |s: &str, w| {
+            String::from_utf8(render(s.as_bytes(), Format::Txt, true, MAX, false, w).0)
+                .expect("UTF-8")
+        };
+        let body = "$ echo export API_KE\nY=zzzz9999notreal; echo x\nplain\n";
+        // as it was: no width, no join
+        assert_eq!(txt(body, 0), body);
+        assert_eq!(
+            txt(body, 20),
+            "$ echo export API_KEY=«redacted:api_key»; echo x\nplain\n"
+        );
+        // over three rows, and twice the width after -J
+        assert_eq!(
+            txt("export API_K\nEY=zzzz99999\nnotreal\nok\n", 12),
+            "export API_KEY=«redacted:api_key»\nok\n"
+        );
+        assert_eq!(
+            txt("1234567890a export API_K\nEY=zzzz9999notreal\n", 12),
+            "1234567890a export API_KEY=«redacted:api_key»\n"
+        );
+        // shorter than the pane, a blank at either side, a rule of box characters, a wide character: rows of their own
+        for (body, w) in [
+            ("export API_K\nEY=zzzz9999notreal\n", 13),
+            ("export API_ \nKEY=zzzz9999notreal\n", 12),
+            ("export API_K\n KEY=zzzz9999notreal\n", 12),
+            ("────────────\nKEY\n", 12),
+            ("界export API_\nKEY\n", 12),
+        ] {
+            // (a text export drops the blanks at a row's end, as before)
+            assert_eq!(txt(body, w), body.replace(" \n", "\n"), "{body}");
+        }
+        // escapes take no cell, at the end of one row and the start of the next
+        let ansi = "\x1b[1mexport API_K\x1b[0m\n\x1b[32mEY=zzzz9999notreal\n";
+        let got = String::from_utf8(render(ansi.as_bytes(), Format::Ansi, true, MAX, false, 12).0)
+            .expect("UTF-8");
+        assert!(
+            got.contains("«redacted:api_key»") && !got.contains("zzzz9999"),
+            "{got:?}"
+        );
     }
 }

@@ -424,6 +424,46 @@ fn a_pane_of_another_machine() {
     assert_eq!((rc, code(&v)), (2, "usage"), "{v}");
 }
 
+/// A secret a program broke over two rows itself (hand check, 2026-12-14: zsh's line editor writes a row's last column and then a newline of its
+/// own, so tmux marks no wrap and `-J` joins nothing): here and on another machine, through its agent.
+#[test]
+fn a_secret_a_program_broke_over_two_rows() {
+    let Some(h) = Here::new("ex9") else {
+        return;
+    };
+    for host in ["here", "host-b"] {
+        let t = |args: &[&str]| h.lab.h.tmux(host, args);
+        let pane = t(&["new-window", "-d", "-P", "-F", "#{pane_id}", "exec cat"]);
+        let width: usize = t(&["display-message", "-p", "-t", &pane, "#{pane_width}"])
+            .parse()
+            .expect("width");
+        // the row ends at the pane's last column in the middle of the name: no wrap mark, a newline of its own
+        let row = format!("{} API_KE", "x".repeat(width - 7));
+        let printed = format!("printf '%s\\nY=CANARYwrap123notreal\\nafter\\n' '{row}'; exec cat");
+        t(&["respawn-pane", "-k", "-t", &pane, &printed]);
+        daneel_lab::until(
+            "the pane to print",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let c = t(&["capture-pane", "-p", "-J", "-t", &pane]);
+                if c.contains("after") { Ok(()) } else { Err(c) }
+            },
+        );
+        assert!(
+            t(&["capture-pane", "-p", "-J", "-t", &pane]).contains(&format!("{row}\nY=CANARY"))
+        );
+        let server = t(&["display-message", "-p", "#{pid}-#{start_time}"]);
+        let (rc, v) = h.export_as(host, &server, pane.trim_start_matches('%'), &["--out", "-"]);
+        assert_eq!(rc, 0, "{v}");
+        let text = data(&v, "text").as_str().unwrap();
+        assert!(
+            !text.contains("CANARY") && text.contains(&format!("{row}Y=«redacted:api_key»\nafter")),
+            "{host}: {text:?}"
+        );
+    }
+}
+
 /// The agent's answer ends with a line of the nonce; an answer without it was cut, and nothing is written. The same answer with the line is taken
 /// (the check can pass).
 #[test]
