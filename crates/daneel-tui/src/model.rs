@@ -157,6 +157,9 @@ pub struct Panel {
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
+    /// Board 43 A: no agent on any host, nothing narrowed: the list says so, and each host what it has open. Its shells are still listed
+    /// (the board draws none: DECISION panel-shells).
+    pub(crate) calm: bool,
     selected: Option<Id>,
     /// The line of the selected pane, and of where it was once it is gone.
     pub(crate) at: usize,
@@ -203,6 +206,7 @@ impl Panel {
             preview_lines: 6,
             utc_offset: 0,
             lines: Vec::new(),
+            calm: false,
             selected: None,
             at: 0,
             top: 0,
@@ -615,6 +619,12 @@ impl Panel {
         }
         let mut others = others.iter().peekable();
         let all = self.filter.is_empty() && self.only.is_none();
+        self.calm = all
+            && self.only_host.is_none()
+            && !hosts.is_empty()
+            && hosts
+                .iter()
+                .all(|h| h.panes.iter().all(|p| p.state.is_none()));
         for (h, host) in hosts.iter().enumerate() {
             let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
             if host_ok && (all || others.peek().is_some_and(|o| o.0 == h)) {

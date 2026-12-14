@@ -1011,7 +1011,7 @@ fn z_snoozes_an_ask() {
     );
     // Off the queue: not one that needs you, and ◷ in its host's counts, not !.
     assert!(
-        t.contains("1 need you") && t.contains("✓1 ◷1") && !t.contains("!1"),
+        t.contains("1 needs you") && t.contains("✓1 ◷1") && !t.contains("!1"),
         "{t}"
     );
     // z on it again: back in the queue. On one that is done: refused, nothing asked.
