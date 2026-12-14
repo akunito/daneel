@@ -162,6 +162,12 @@ pub struct Panel {
     /// Board 43 A: no agent on any host, nothing narrowed: the list says so, and each host what it has open (its shells are rows only with
     /// panel.show_shells).
     pub(crate) calm: bool,
+    /// Worked out in `arrange`, not at each frame: the panes listed and all there are ("N of M", board 43 C); each host's tabs while calm.
+    pub(crate) counted: (usize, usize),
+    pub(crate) tabs: Vec<usize>,
+    /// Board 43 C: no other host answers; and what this machine's line says then.
+    pub(crate) silent: bool,
+    pub(crate) own_line: String,
     selected: Option<Id>,
     /// The line of the selected pane, and of where it was once it is gone.
     pub(crate) at: usize,
@@ -210,6 +216,10 @@ impl Panel {
             utc_offset: 0,
             lines: Vec::new(),
             calm: false,
+            counted: (0, 0),
+            tabs: Vec::new(),
+            silent: false,
+            own_line: String::new(),
             selected: None,
             at: 0,
             top: 0,
@@ -629,12 +639,42 @@ impl Panel {
         }
         let mut others = others.iter().peekable();
         let all = self.filter.is_empty() && self.only.is_none();
+        // "no agent is running" only where every host has said so (audit of 5d5013c: a host not known yet, or failed, may have some)
         self.calm = all
             && self.only_host.is_none()
             && !hosts.is_empty()
             && hosts
                 .iter()
-                .all(|h| h.panes.iter().all(|p| p.state.is_none()));
+                .all(|h| h.health == Health::Ok && h.panes.iter().all(|p| p.state.is_none()));
+        self.tabs.clear();
+        if self.calm {
+            for h in hosts {
+                let mut tabs: Vec<(&str, i64)> = h
+                    .panes
+                    .iter()
+                    .map(|p| (p.session.as_str(), p.window))
+                    .collect();
+                tabs.sort_unstable();
+                tabs.dedup();
+                self.tabs.push(tabs.len());
+            }
+        }
+        let own = self.own.name.as_deref();
+        let remote = || hosts.iter().filter(|h| Some(h.name.as_str()) != own);
+        self.silent = remote().next().is_some()
+            && remote().all(|h| matches!(h.health, Health::Failed(_) | Health::Stuck(_)));
+        self.own_line.clear();
+        if self.silent
+            && let Some(o) =
+                own.filter(|o| hosts.iter().any(|h| h.name == *o && h.health == Health::Ok))
+        {
+            let label = self
+                .labels
+                .iter()
+                .find(|l| l.0 == o)
+                .map_or(o, |l| l.1.as_str());
+            self.own_line = format!("{label} is here: its own agents still count.");
+        }
         for (h, host) in hosts.iter().enumerate() {
             let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
             if host_ok && (all || others.peek().is_some_and(|o| o.0 == h)) {
@@ -659,6 +699,11 @@ impl Panel {
             after.or_else(|| (0..at).rev().find(|&i| is_pane(&lines[i])))
         };
         let at = found.or_else(near).unwrap_or(0);
+        let listed = lines
+            .iter()
+            .filter(|l| matches!(l, Line::Pane { .. }))
+            .count();
+        self.counted = (listed, hosts.iter().map(|h| h.panes.len()).sum());
         self.lines = lines;
         // With nothing to select, as under a filter that nothing matches, it is for later.
         if is_pane_at(&self.lines, at) {

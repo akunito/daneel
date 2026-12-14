@@ -195,7 +195,12 @@ impl Panel {
             }
         };
         let rows = f.height().saturating_sub(1);
-        let sel = above + self.at.saturating_sub(self.top);
+        // where the list drew the selected row (a banner moves the list down: audits of 5d5013c)
+        let sel = self
+            .rows
+            .iter()
+            .position(|r| *r == Some(self.at))
+            .unwrap_or(above + self.at.saturating_sub(self.top));
         // the selected row's detail line under it, when drawn, is part of the row: the box goes below it (hand check D4: it covered it)
         let last = sel + usize::from(self.rows.get(sel + 1).is_some_and(|r| *r == Some(self.at)));
         let below = rows.saturating_sub(last + 1);
@@ -325,13 +330,15 @@ impl Panel {
         let hosts = self.hosts.len();
         let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
-        let full = format!(" · {hosts} host{s} · {online} online");
-        let short = format!(" · {hosts} host{s}");
-        let rest = [full, short]
-            .into_iter()
-            .find(|r| x + columns(r) < f.width())
-            .unwrap_or_default();
-        x = f.put(x, 0, &rest, FAINT, f.width());
+        let mut rest = format!(" · {hosts} host{s} · {online} online");
+        if x + columns(&rest) >= f.width()
+            && let Some(cut) = rest.rfind(" · ")
+        {
+            rest.truncate(cut);
+        }
+        if x + columns(&rest) < f.width() {
+            x = f.put(x, 0, &rest, FAINT, f.width());
+        }
         let name = self.own.name.as_deref().unwrap_or_default();
         let here = [("you are on ", FAINT), (name, HEAD), (" ◆", OWN)];
         let here = if name.is_empty() { &here[..0] } else { &here };
@@ -398,6 +405,23 @@ impl Panel {
             x += 1;
             room = room.saturating_sub(x - 4);
         }
+        // board 43 C: how many of all are shown, at the end of the field; the filter keeps the rest of it
+        let mut count = [0u8; 48];
+        let count = if self.narrowed() {
+            use std::io::Write as _;
+            let mut c = &mut count[..];
+            let _ = write!(c, "{} of {}", self.counted.0, self.counted.1);
+            let n = 48 - c.len();
+            std::str::from_utf8(&count[..n]).unwrap_or_default()
+        } else {
+            ""
+        };
+        let at = end.saturating_sub(count.len() + 1);
+        let room = if count.is_empty() || at <= x + 2 {
+            room
+        } else {
+            room.min(at - x - 1)
+        };
         if self.typing || !self.filter.is_empty() {
             let x = f.put(x, y, tail(&self.filter, room.saturating_sub(1)), TEXT, room);
             if self.typing {
@@ -406,19 +430,8 @@ impl Panel {
         } else if self.only_host.is_none() {
             f.put(x, y, "filter by host, project or state", FAINT, room);
         }
-        // board 43 C: how many of all are shown
-        if self.narrowed() {
-            let shown = self
-                .lines
-                .iter()
-                .filter(|l| matches!(l, Line::Pane { .. }))
-                .count();
-            let all: usize = self.hosts.iter().map(|h| h.panes.len()).sum();
-            let count = format!("{shown} of {all}");
-            let at = end.saturating_sub(columns(&count) + 1);
-            if at > x + 1 {
-                f.put(at, y, &count, on(FAINT, theme::STATUS), columns(&count));
-            }
+        if !count.is_empty() && at > x + 2 {
+            f.put(at, y, count, on(FAINT, theme::STATUS), count.len());
         }
         if chips > 0 {
             let x = end + 1;
@@ -442,7 +455,7 @@ impl Panel {
                 Some(t) => {
                     f.put(1, above, t, FAINT, f.width());
                 }
-                None if self.narrowed() => self.no_match(f, above),
+                None if self.narrowed() => self.no_match(f, above, body),
                 None => {
                     f.put(1, above, "no machines", FAINT, f.width());
                 }
@@ -452,12 +465,17 @@ impl Panel {
         // board 43: what the list is when there is no agent anywhere, or when no other host answers; then a blank line
         let banner = self.banner();
         let room = f.width().saturating_sub(2);
-        let tall: usize = banner.iter().map(|(t, _)| lines_of(t, room).count()).sum();
-        // only where it leaves the list three lines; "no agent" only over a list that fits whole (a long one starts with its first host)
-        let fits = !self.calm || self.lines.len() + tall < body;
-        let (above, body) = if !banner.is_empty() && body >= tall + 4 && fits {
+        let tall: usize = banner
+            .iter()
+            .flatten()
+            .map(|(t, _)| lines_of(t, room).count())
+            .sum();
+        // only over a list that fits whole under it, its detail line too (a long one starts with its first host, whose line says ◐ or ⚠)
+        let detail = usize::from(self.selected().is_some());
+        let fits = self.lines.len() + detail + tall < body;
+        let (above, body) = if tall > 0 && body >= tall + 4 && fits {
             let mut y = above;
-            for (t, s) in &banner {
+            for (t, s) in banner.iter().flatten() {
                 y += wrapped(f, 1, y, t, *s, above + body - y);
             }
             let used = y - above + 1;
@@ -526,55 +544,53 @@ impl Panel {
 
     /// Board 43: the lines over the list. No agent anywhere: says so. No other host answers: the rows are last snapshots, and this machine's
     /// agents still count.
-    fn banner(&self) -> Vec<(String, Style)> {
+    fn banner(&self) -> [Option<(&str, Style)>; 2] {
+        // no host answering comes first: calm needs every host to have answered, so the two never meet
+        if self.silent && !self.narrowed() {
+            let own = (!self.own_line.is_empty()).then_some((self.own_line.as_str(), FAINT));
+            return [
+                Some((
+                    "No host answers right now. The rows below are last snapshots.",
+                    WARN,
+                )),
+                own,
+            ];
+        }
         if self.calm {
-            return vec![(
-                "Nothing needs you, and no agent is running.".to_owned(),
-                TEXT,
-            )];
+            return [
+                Some(("Nothing needs you, and no agent is running.", TEXT)),
+                None,
+            ];
         }
-        let own = self.own.name.as_deref();
-        let others = || self.hosts.iter().filter(|h| Some(h.name.as_str()) != own);
-        let silent = others().next().is_some()
-            && others().all(|h| matches!(h.health, Health::Failed(_) | Health::Stuck(_)));
-        if !silent || self.narrowed() {
-            return Vec::new();
-        }
-        let mut b = vec![(
-            "No host answers right now. The rows below are last snapshots.".to_owned(),
-            WARN,
-        )];
-        if let Some(o) = own.filter(|o| {
-            self.hosts
-                .iter()
-                .any(|h| h.name == *o && h.health == Health::Ok)
-        }) {
-            b.push((
-                format!("{} is here: its own agents still count.", self.label(o)),
-                FAINT,
-            ));
-        }
-        b
+        [None, None]
     }
 
     /// Board 43 C: nothing matches. What was searched, where only a last snapshot was, and how to get out.
-    fn no_match(&self, f: &mut Frame, above: usize) {
-        let all: usize = self.hosts.iter().map(|h| h.panes.len()).sum();
-        let room = f.height().saturating_sub(above + 1);
+    fn no_match(&self, f: &mut Frame, above: usize, body: usize) {
+        let all = self.counted.1;
+        let room = body;
         let mut y = above;
+        // where it was looked: the host it is narrowed to, or each host that has said what it has
+        let searched = || {
+            self.hosts.iter().filter(|h| {
+                self.only_host.as_ref().is_none_or(|o| *o == h.name)
+                    && (h.health != Health::Unknown || !h.panes.is_empty())
+            })
+        };
         if !self.filter.is_empty() {
-            let said = format!("No session matches \"{}\".", self.filter);
+            let said = format!("No session matches \"{}\".", tail(&self.filter, 40));
             y += wrapped(f, 1, y, &said, TEXT, room);
-            let n = self.hosts.len();
+            let n = searched().count();
             let s = if n == 1 { "" } else { "s" };
             let said =
                 format!("Searched host, tab, folder, program, state and title on {n} host{s}.");
             y += wrapped(f, 1, y, &said, FAINT, (above + room).saturating_sub(y));
-            for h in self.hosts.iter().filter(|h| !h.panes.is_empty()) {
+            for h in searched().filter(|h| !h.panes.is_empty()) {
                 let why = match h.health {
                     Health::Failed(_) => "is reconnecting",
                     Health::Stuck(_) => "needs a person",
-                    _ => continue,
+                    Health::Unknown => "is not known yet",
+                    Health::Ok => continue,
                 };
                 let said = format!(
                     "{} {why}: its last snapshot was searched.",
@@ -582,7 +598,15 @@ impl Panel {
                 );
                 y += wrapped(f, 1, y, &said, FAINT, (above + room).saturating_sub(y));
             }
-            let said = "esc clears the filter · ⌫ edits it";
+            // after Enter the list has the keys: the filter's own key opens it again (⌫ does nothing there)
+            let edit = if self.typing {
+                "⌫".to_owned()
+            } else {
+                self.key_of("filter")
+            };
+            // esc and not panel.keys.close: q closes the panel, esc on a filter clears it
+            let said = format!("esc clears the filter · {edit} edits it");
+            let said = said.as_str();
             wrapped(
                 f,
                 1,
@@ -594,8 +618,17 @@ impl Panel {
         } else if let Some(i) = self.only {
             let (mark, style) = MARKS[i];
             let x = f.put(1, y, mark, style, f.width());
-            let word = daneel_client::panel::STATE_NAMES[i];
-            let said = format!("only · 0 of {all} · no {word} anywhere · all shows every state");
+            let none = [
+                "nothing asks",
+                "no error",
+                "nothing done",
+                "nothing working",
+            ][i];
+            let place = match &self.only_host {
+                Some(h) => format!("on {}", self.label(h)),
+                None => "anywhere".to_owned(),
+            };
+            let said = format!("only · 0 of {all} · {none} {place} · all shows every state");
             wrapped(f, x + 1, y, &said, FAINT, room);
         } else {
             f.put(1, y, "nothing matches", FAINT, f.width());
@@ -788,19 +821,17 @@ impl Panel {
         }
         // board 43 A: what it has open, in place of the counts
         if self.calm {
-            let mut tabs: Vec<(&str, i64)> = h
-                .panes
-                .iter()
-                .map(|p| (p.session.as_str(), p.window))
-                .collect();
-            tabs.sort_unstable();
-            tabs.dedup();
-            let said = match tabs.len() {
-                0 => "nothing open".to_owned(),
-                1 => "1 tab · no agent in it".to_owned(),
-                n => format!("{n} tabs · no agent in them"),
+            let at = self.hosts.iter().position(|o| o.name == h.name);
+            let said: std::borrow::Cow<str> = match at.and_then(|i| self.tabs.get(i)).copied() {
+                Some(0) | None => "nothing open".into(),
+                Some(1) => "1 tab · no agent in it".into(),
+                Some(n) => format!("{n} tabs · no agent in them").into(),
             };
-            f.put(x + 1, y, &said, FAINT, w);
+            // on the right, as the counts; not where it does not fit
+            let n = columns(&said);
+            if x + 1 + n < w {
+                f.put(w - n - 1, y, &said, FAINT, n);
+            }
             return;
         }
         // How many there are of each, on the right.
@@ -966,7 +997,11 @@ impl Panel {
         }
         let hosts = self.key_of("next_group");
         // board 43 B: one host, nowhere to go
-        if self.hosts.len() > 1 && !hosts.is_empty() && x + width(&hosts, "hosts") < w {
+        if self.hosts.len() > 1
+            && self.only_host.is_none()
+            && !hosts.is_empty()
+            && x + width(&hosts, "hosts") < w
+        {
             hint(f, x, y, &hosts, "hosts");
         }
     }
@@ -1302,11 +1337,69 @@ mod tests {
             "No session matches \"zzz\".",
             "Searched host, tab, folder, program, state and title on 2 hosts.",
             "host-b is reconnecting: its last snapshot was searched.",
-            "esc clears the filter · ⌫ edits it",
+            "esc clears the filter · / edits it",
             "0 of 2",
         ] {
             assert!(t.contains(want), "{want}:\n{t}");
         }
+    }
+
+    /// Audits of 5d5013c: under a banner the row menu still goes below its row, never over it; the count leaves the filter its own room;
+    /// "no agent is running" only when every host has answered, and no host answering is said first.
+    #[test]
+    fn what_the_audits_of_the_empty_states_found() {
+        let answer = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", true, &[pane(1, 1, "null"), pane(2, 2, "null")]),
+            host("host-b", true, &[pane(1, 1, "null")]),
+        );
+        let mut p = with(&answer);
+        p.show_shells(true);
+        let t = text(&mut p, 80, 24);
+        assert!(t.contains("no agent is running"), "{t}");
+        p.key(daneel_term::Key::Char('.'));
+        let f = p.render(80, 24);
+        let at = p
+            .rows
+            .iter()
+            .position(|r| *r == Some(p.at))
+            .expect("the selected row is drawn");
+        let (top, bottom, _, _) = p.menu_box.expect("the menu is drawn");
+        assert!(
+            at < top || at > bottom,
+            "row {at} under the box {top}..{bottom}"
+        );
+        drop(f);
+        // a long filter and its count
+        let mut p = with(&answer);
+        p.key(daneel_term::Key::Char('/'));
+        for c in "abcdefghijklmnopqrstuvwxyz0123456789XY".chars() {
+            p.key(daneel_term::Key::Char(c));
+        }
+        let t = text(&mut p, 64, 20);
+        let search = t.lines().nth(1).expect("the search line");
+        assert!(
+            search.contains("XY") && search.contains("0 of 3"),
+            "{search}"
+        );
+        // a host that failed may have agents: not calm, and the banner says the hosts do not answer
+        let answer = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", true, &[pane(1, 1, "null")]),
+            host("host-b", false, &[]),
+        );
+        let t = text(&mut with(&answer), 80, 24);
+        assert!(
+            !t.contains("no agent is running") && t.contains("No host answers"),
+            "{t}"
+        );
+        // nor a host not heard from yet
+        let answer = format!(
+            r#"{{"hosts":[{},{{"host":"host-b","ok":true,"current":false}}]}}"#,
+            host("host-a", true, &[pane(1, 1, "null")]),
+        );
+        let t = text(&mut with(&answer), 80, 24);
+        assert!(!t.contains("no agent is running"), "{t}");
     }
 
     /// Board 43 C: no other host answers: the rows are last snapshots, and this machine's agents still count.
