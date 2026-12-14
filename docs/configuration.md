@@ -167,6 +167,10 @@ A key that can do nothing but read the list of panes, for the polling service, i
 restrict,command="daneel-agent forced" ssh-ed25519 AAAA… daneel
 ```
 
+The verbs that read a pane's text or make a session (`history`, `view`, `new`, `dirs`) run over your own login only, never under that key. That holds for hosts with the agent installed: a streamed host's key has no forced command (see above), so there it is only as narrow as that key is.
+
+New session (`daneel new`, the dialog) starts a window only in a folder of your home on that host, or under `hosts.<name>.new_roots`; the program is the first `claude`, `opencode` or `codex` in an absolute folder of the login's PATH, run by that path (a `.` or an empty entry in PATH is skipped). A folder name with `'` or `\` is refused before anything is sent: a login shell outside the sh family (nushell, xonsh, elvish) would read their quoting its own way. On a host whose folders hang (a dead network mount), `dirs` and `new` wait for it: their checks have no time limit of their own.
+
 The state of an agent is the tmux option `@claude` of its pane, which a hook of the agent has to set (`tmux set-option -p -t "$TMUX_PANE" @claude busy`); Daneel does not come with such hooks yet. Its values: `idle` or `wait`, `working` or `busy`, `done`, `error`, and `blocked` or `ask` (also `blocked:question`, `blocked:permission`, `blocked:auth`). A pane without it is listed without a state. The bar also shows `@claude_ctx` of the current tab's pane, the share of its context window the agent has used, as a whole number from 0 to 999 (yellow from `bar.ctx.warn_pct`, 85; `bar.ctx.show` false hides it); an agent's status-line command has to set it, and anything else in it is not shown.
 
 ## In the tmux status bar

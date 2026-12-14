@@ -580,7 +580,10 @@ pub fn popup(
                     .then(|| "more folders there than are listed".to_owned());
                 d.pick = 0;
             }
-            Err(e) if e.code == Code::FolderMissing => d.error = Some((Field::Folder, e.message)),
+            // what new would refuse too: on the folder, where it is to be changed
+            Err(e) if matches!(e.code, Code::FolderMissing | Code::OutsideHome) => {
+                d.error = Some((Field::Folder, e.message))
+            }
             // the list only feeds suggestions: what kept it says so, and nothing waits for it
             Err(e) => d.note = Some(format!("no folders listed: {}", e.message)),
         }

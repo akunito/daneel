@@ -483,7 +483,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
                         .ok_or_else(|| wrong(&path_roots, "a list of absolute folders", v))?;
                     // as the agent's folder check: absolute, no . or .. part, no control character (they go on ssh's command line)
                     let parts_ok = !r.split('/').any(|p| p == "." || p == "..");
+                    // / would hold everything (coordinator's audit); the agent refuses a root that is / once its links are followed
+                    let everything = r.trim_end_matches('/').is_empty();
                     if !r.starts_with('/')
+                        || everything
                         || !parts_ok
                         || r.chars().any(char::is_control)
                         || r.len() > 1024

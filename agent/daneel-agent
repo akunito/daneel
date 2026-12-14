@@ -268,7 +268,8 @@ new_on() {
 $found
 EOF_FOUND
 	[ -n "$session" ] || fail no_session 2
-	literal "$folder"
+	# the real path that was checked, not the folder as typed: a link re-pointed between the check and tmux's chdir would lead elsewhere
+	literal "$real"
 	at_folder=$r
 	literal "$name"
 	# shellcheck disable=SC2086
@@ -306,13 +307,18 @@ dirs_recent() {
 dirs_verb() {
 	case $2 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
 	folder_of "$1"
+	nonce=$2
+	shift 2
 	[ -d "$folder" ] || fail no_folder 2
 	# one it cannot read would look empty (audit)
 	[ -r "$folder" ] && [ -x "$folder" ] || fail no_access 2
-	printf 'DIRS %s\n' "$2"
+	# what new would refuse is not listed either: the dialog never offers it (coordinator's audit)
+	contained "$folder" "$@"
+	printf 'DIRS %s\n' "$nonce"
 	programs=shell
+	# the programs new would start: found where it finds them
 	for p in claude opencode codex; do
-		if command -v "$p" >/dev/null 2>&1; then programs=$programs,$p; fi
+		if program_at "$p"; then programs=$programs,$p; fi
 	done
 	printf 'P %s\n' "$programs"
 	limit=
@@ -334,19 +340,80 @@ dirs_verb() {
 	}
 	if command -v tmux >/dev/null 2>&1; then
 		RECENT=$(printf '#{window_activity} R #{=512;s/[\001-\037\177]/_/:pane_current_path}')
-		(on_server dirs_recent) || :
+		# only those new would take, as the folders above (each one is cd'd to: at most 20)
+		recent=$( (on_server dirs_recent) || :)
+		while IFS= read -r l; do
+			case $l in
+			'R '*) if allowed "${l#R }" "$@"; then printf '%s\n' "$l"; fi ;;
+			'MORE R') printf '%s\n' "$l" ;;
+			esac
+		done <<EOF_RECENT
+$recent
+EOF_RECENT
 	fi
-	printf 'END %s\n' "$2"
+	printf 'END %s\n' "$nonce"
 	exit 0
 }
 
 # Whether $real (a real path) is in folder $1, as cd -P finds it.
 under() {
 	base=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+	# / is never a home or a root: everything would be in it (coordinator's audit)
+	[ "$base" != / ] || return 1
 	# through a variable: bash 5.3 does not match "${base%/}"/* for a base of / (measured; "$p"* matches in sh, bash, dash and zsh)
 	p=${base%/}/
 	case $real/ in "$p"*) return 0 ;; esac
 	return 1
+}
+# Whether folder $1 is in the login's home or under one of the roots after it, as real paths ($real: the folder's).
+allowed() {
+	real=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+	shift
+	case ${HOME-} in /*) if under "$HOME"; then return 0; fi ;; esac
+	for root in "$@"; do
+		if under "$root"; then return 0; fi
+	done
+	return 1
+}
+# As allowed, or the reason it is not. The roots: absolute, no control character, never / (as the configuration refuses them).
+contained() {
+	f=$1
+	shift
+	for root in "$@"; do
+		case $root in /*) ;; *) fail bad_root 2 ;; esac
+		case $root in *[[:cntrl:]]*) fail bad_root 2 ;; esac
+		[ "$(cd -P -- "$root" 2>/dev/null && pwd -P)" != / ] || fail bad_root 2
+	done
+	(cd -P -- "$f") >/dev/null 2>&1 || fail no_access 2
+	if allowed "$f" "$@"; then return 0; fi
+	# no home to be in (none, not a folder, or /), and nothing else allowed: that is what is wrong
+	if [ $# -eq 0 ]; then
+		h=
+		case ${HOME-} in /*) h=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) ;; esac
+		case $h in '' | /) fail no_home 2 ;; esac
+	fi
+	fail outside_home 2
+}
+# The first file named $1 in an absolute folder of PATH ($at), of plain characters only. Not command -v: a PATH with . or an empty entry
+# would find the folder's own file where the window starts (coordinator's audit), and bash as sh says that one as $PWD/./claude, an
+# absolute path (measured on bash 5.3; dash and zsh say ./claude). The path goes to tmux as a word of default-shell -c.
+program_at() {
+	at=
+	was=$IFS
+	IFS=:
+	set -f
+	for d in $PATH; do
+		case $d in /*) ;; *) continue ;; esac
+		if [ -f "$d/$1" ] && [ -x "$d/$1" ]; then
+			at=$d/$1
+			break
+		fi
+	done
+	set +f
+	IFS=$was
+	[ -n "$at" ] || return 1
+	case $at in *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/+-]*) return 2 ;; esac
+	return 0
 }
 new_verb() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
@@ -369,31 +436,16 @@ new_verb() {
 	[ -d "$folder" ] || fail no_folder 2
 	# Only in this login's home or under a root the client sends (hosts.<name>.new_roots; the condition the verb was approved with):
 	# real paths, links followed, so that ~/link to /etc is /etc. A guard against a slip, not a boundary: this login can run anything here.
-	real=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || fail no_access 2
 	server=$1
 	shift 5
-	for root in "$@"; do
-		case $root in /*) ;; *) fail bad_root 2 ;; esac
-		case $root in *[[:cntrl:]]*) fail bad_root 2 ;; esac
-	done
-	ok=
-	case ${HOME-} in /*) if under "$HOME"; then ok=1; fi ;; esac
-	for root in "$@"; do
-		if under "$root"; then ok=1; fi
-	done
-	if [ -z "$ok" ]; then
-		# no home to be in, and nothing else allowed: that is what is wrong
-		if [ $# -eq 0 ]; then
-			case ${HOME-} in /*) [ -d "$HOME" ] || fail no_home 2 ;; *) fail no_home 2 ;; esac
-		fi
-		fail outside_home 2
-	fi
+	contained "$folder" "$@"
 	# A new pane gets the PATH of the tmux client that asks for it, this agent's, not the server's global environment (measured on 3.7b and
 	# 3.8a); so the program is looked for here, on the PATH of this login (on a Mac, without Homebrew's folder unless ~/.zshenv adds it).
 	# Before tmux is asked (audit: a missing program on a host with no server said "no tmux"). A default-shell whose startup files change
 	# PATH (fish's config.fish runs for -c too) may still lose it, and then the window ends at once.
 	if [ "$program" != shell ]; then
-		command -v "$program" >/dev/null 2>&1 || fail not_on_path 2
+		program_at "$program"
+		case $? in 0) command=$at ;; 2) fail bad_program_path 2 ;; *) fail not_on_path 2 ;; esac
 	fi
 	limits
 	NL='
@@ -418,7 +470,9 @@ main() {
 		new_verb "$@"
 	fi
 	if [ "$verb" = dirs ]; then
-		dirs_verb "${2-}" "${3-}"
+		shift
+		if [ $# -lt 2 ]; then dirs_verb "${1-}" "${2-}"; fi
+		dirs_verb "$@"
 	fi
 	exec 3>&1
 	nonce=${2-0}

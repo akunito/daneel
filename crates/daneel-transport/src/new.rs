@@ -33,10 +33,14 @@ pub fn check(folder: &str, program: &str, name: &str) -> Result<(), Error> {
         return bad("PROGRAM is claude, opencode, codex or shell");
     }
     if !(folder.starts_with('/') || folder == "~" || folder.starts_with("~/"))
-        || folder.chars().any(|c| c.is_control() || c == '!')
+        || folder
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '!' | '\'' | '\\'))
     {
+        // ' and \: a login shell outside the sh family (nushell, xonsh, elvish) would read the quoting of ssh's command line its own way;
+        // refused rather than quoted for each (coordinator's audit)
         return bad(
-            "FOLDER is a path from / or ~ on that host, with no control character or ! (quote a ~, or your shell makes it this machine's home)",
+            "FOLDER is a path from / or ~ on that host, with no control character, !, ' or \\ (quote a ~, or your shell makes it this machine's home)",
         );
     }
     // as the agent: no . or .. part (audit: it went to the host to be refused there)
@@ -219,16 +223,13 @@ pub(crate) fn made(
         (Some(2), Some("no_folder")) => {
             e(Code::FolderMissing, format!("folder {folder} does not exist on {host} · daneel never creates folders"))
         }
-        (Some(2), Some("outside_home")) => {
-            e(
-                Code::OutsideHome,
-                format!("folder {folder} is not in your home on {host} · other folders go in hosts.{host}.new_roots"),
-            )
+        (Some(2), Some(c @ ("outside_home" | "no_access" | "no_home" | "bad_root"))) => {
+            let (code, said) = home_rule(c, folder, host);
+            e(code, said)
         }
-        (Some(2), Some("no_access")) => e(Code::FolderMissing, format!("folder {folder} cannot be entered on {host}")),
-        (Some(2), Some("no_home")) => e(
-            Code::OutsideHome,
-            format!("the login on {host} has no home, so no folder is allowed · hosts.{host}.new_roots names others"),
+        (Some(2), Some("bad_program_path")) => e(
+            Code::ProgramMissing,
+            format!("{program} on {host} is at a path with characters daneel does not pass to tmux"),
         ),
         (Some(2), Some("name_taken")) => e(Code::NameTaken, format!("that name is taken on {host}")),
         (Some(2), Some("no_session")) => e(Code::AgentError, format!("{host}'s tmux has no session to add a window to")),
@@ -269,7 +270,10 @@ pub fn dirs(
 ) -> Result<Listed, Error> {
     check(folder, "shell", "n")?;
     let nonce = nonce();
-    let (mut c, input) = own_login(config, host, &["dirs", folder, nonce.as_str()])?;
+    // the roots, as new sends them: what new would refuse is not listed (coordinator's audit)
+    let mut args = vec!["dirs", folder, nonce.as_str()];
+    args.extend(host.new_roots.iter().map(String::as_str));
+    let (mut c, input) = own_login(config, host, &args)?;
     let f = match run_with(&mut c, input, deadline, 1 << 20) {
         Ok(f) => f,
         Err(RunError::Timeout) => {
@@ -289,6 +293,32 @@ pub fn dirs(
         }
     };
     listed(&f, &nonce, &host.name, folder, host.local)
+}
+
+/// The home rule's answers, the same for new and dirs.
+fn home_rule(c: &str, folder: &str, host: &str) -> (Code, String) {
+    match c {
+        "no_access" => (
+            Code::FolderMissing,
+            format!("folder {folder} cannot be entered on {host}"),
+        ),
+        "no_home" => (
+            Code::OutsideHome,
+            format!(
+                "the login on {host} has no home (or it is /), so no folder is allowed · hosts.{host}.new_roots names others"
+            ),
+        ),
+        "bad_root" => (
+            Code::ConfigInvalid,
+            format!("hosts.{host}.new_roots: {host} refused a root (not absolute, or /)"),
+        ),
+        _ => (
+            Code::OutsideHome,
+            format!(
+                "folder {folder} is not in your home on {host} · other folders go in hosts.{host}.new_roots"
+            ),
+        ),
+    }
 }
 
 /// Only what is between `DIRS <nonce>` and `END <nonce>` (a login's rc files may print before), only P, D, R and MORE lines, each name
@@ -314,11 +344,9 @@ pub(crate) fn listed(
                 format!("folder {folder} does not exist on {host} · daneel never creates folders"),
             ));
         }
-        (Some(2), Some("no_access")) => {
-            return Err(Error::new(
-                Code::FolderMissing,
-                format!("folder {folder} cannot be read on {host}"),
-            ));
+        (Some(2), Some(c @ ("outside_home" | "no_access" | "no_home" | "bad_root"))) => {
+            let (code, said) = home_rule(c, folder, host);
+            return Err(Error::new(code, said));
         }
         (Some(2), Some("unknown_verb") | None) | (Some(126 | 127), _) => {
             return Err(Error::new(
@@ -414,6 +442,8 @@ mod tests {
             (2, "ERR no_access\n", Code::FolderMissing),
             (2, "ERR outside_home\n", Code::OutsideHome),
             (2, "ERR no_home\n", Code::OutsideHome),
+            (2, "ERR bad_root\n", Code::ConfigInvalid),
+            (2, "ERR bad_program_path\n", Code::ProgramMissing),
             (2, "ERR unknown_verb\n", Code::AgentMissing),
             (2, "", Code::AgentMissing),
             (22, "", Code::TmuxDown),
@@ -469,6 +499,7 @@ mod tests {
             (0, "DIRS n1\nD a\n", Code::AgentProtocol),
             (2, "ERR no_folder\n", Code::FolderMissing),
             (2, "ERR no_access\n", Code::FolderMissing),
+            (2, "ERR outside_home\n", Code::OutsideHome),
             (2, "ERR unknown_verb\n", Code::AgentMissing),
         ] {
             assert_eq!(
@@ -497,6 +528,8 @@ mod tests {
             ("~/./x", "shell", "n"),
             ("/a!b", "shell", "n"),
             ("/a", "shell", "a!b"),
+            ("/a'b", "shell", "n"),
+            ("/a\\b", "shell", "n"),
         ] {
             assert!(check(f, p, n).is_err(), "{f:?} {p} {n:?}");
         }

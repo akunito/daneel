@@ -26,6 +26,11 @@ fn shells() -> Vec<&'static str> {
         .collect()
 }
 
+/// A home that holds the lab's folders: the first folder of its socket's path (/ is no home: the agent refuses it).
+fn home_of(sock: &str) -> std::path::PathBuf {
+    std::path::Path::new(sock).components().take(2).collect()
+}
+
 fn run(shell: &str, sock: &str, verb: &[&str], locale: &str) -> Output {
     Command::new(shell)
         .arg(AGENT)
@@ -35,8 +40,8 @@ fn run(shell: &str, sock: &str, verb: &[&str], locale: &str) -> Output {
         .env("PATH", std::env::var_os("PATH").expect("PATH"))
         .env("LC_ALL", locale)
         .env("DANEEL_TMUX_SOCKET", sock)
-        // every folder is in a home of / (new's home rule has cases of its own in new_takes_only_its_shapes)
-        .env("HOME", "/")
+        // the lab's folders are in it (new's home rule has cases of its own in new_is_only_in_home_or_a_root)
+        .env("HOME", home_of(sock))
         .output()
         .expect("spawn agent")
 }
@@ -559,7 +564,7 @@ fn the_forced_key_never_exports() {
         let o = Command::new("sh")
             .arg(agent)
             .arg("forced")
-            .env("HOME", "/")
+            .env("HOME", &dir)
             .env("SSH_ORIGINAL_COMMAND", asked)
             .env("DANEEL_TMUX_SOCKET", dir.join("none"))
             .output()
@@ -879,7 +884,7 @@ fn new_makes_a_window_as_asked() {
             .arg(AGENT)
             .args(["new", id, folder, program, name, NONCE])
             .env_clear()
-            .env("HOME", "/")
+            .env("HOME", home_of(s.sock()))
             .env("PATH", path)
             .env("LC_ALL", "C.UTF-8")
             .env("DANEEL_TMUX_SOCKET", s.sock())
@@ -995,7 +1000,7 @@ fn the_forced_key_never_makes_a_window() {
         text.replace(list, "case $verb in hello | snapshot | new) ;;")
             .replace(
                 last,
-                "new) new_verb 1-1 / shell n \"$nonce\" ;;\nhello) ask ;;",
+                "new) new_verb 1-1 \"$HOME\" shell n \"$nonce\" ;;\nhello) ask ;;",
             ),
     )
     .expect("write");
@@ -1003,7 +1008,7 @@ fn the_forced_key_never_makes_a_window() {
         let o = Command::new(shell)
             .arg(agent)
             .arg("forced")
-            .env("HOME", "/")
+            .env("HOME", &dir)
             .env("SSH_ORIGINAL_COMMAND", asked)
             .env("DANEEL_TMUX_SOCKET", dir.join("none"))
             .output()
@@ -1185,6 +1190,7 @@ fn dirs_says_what_it_left_out() {
         .arg(AGENT)
         .args(["dirs", many.to_str().expect("UTF-8"), NONCE])
         .env_clear()
+        .env("HOME", home_of(s.sock()))
         .env("PATH", &path)
         .env("LC_ALL", "C.UTF-8")
         .env("DANEEL_TMUX_SOCKET", s.sock())
@@ -1260,6 +1266,7 @@ fn new_is_only_in_home_or_a_root() {
     std::os::unix::fs::symlink("/tmp", lab.join("home/out")).expect("symlink");
     std::os::unix::fs::symlink(lab.join("home"), lab.join("home-link")).expect("symlink");
     std::os::unix::fs::symlink(lab.join("srv"), lab.join("home/srv")).expect("symlink");
+    std::os::unix::fs::symlink("/", lab.join("home-root")).expect("symlink");
     let at = |p: &str| format!("{}/{p}", lab.to_str().expect("UTF-8"));
     let path: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .filter(|d| {
@@ -1361,6 +1368,25 @@ fn new_is_only_in_home_or_a_root() {
             none.clone(),
             "no_home",
         ),
+        // / is no home and no root (coordinator's audit)
+        (
+            at("srv/work/app"),
+            Some("/".to_owned()),
+            none.clone(),
+            "no_home",
+        ),
+        (
+            sub.clone(),
+            Some(home.clone()),
+            vec!["/".to_owned()],
+            "bad_root",
+        ),
+        (
+            sub.clone(),
+            Some(home.clone()),
+            vec![at("home-root")],
+            "bad_root",
+        ),
         // a folder that is there but cannot be entered (no x): [ -d ] passes, cd does not
         (
             at("shut"),
@@ -1402,4 +1428,185 @@ fn new_is_only_in_home_or_a_root() {
     for (what, got, want) in seen {
         assert_eq!(got, want, "{what}");
     }
+}
+
+/// The coordinator's audit of D5c: tmux is given the real path that was checked, not the folder as typed (a link re-pointed in between
+/// would lead elsewhere); the program is run by the absolute path found, never one relative to the folder (a PATH with . or an empty
+/// entry) nor one tmux's default-shell would split; dirs lists only what new would take.
+#[test]
+fn new_starts_what_it_checked() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("new-checked");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let root = s.root();
+    std::fs::create_dir_all(root.join("real")).expect("mkdir");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("symlink");
+    // a tmux that writes down what it is asked, then is the real one
+    let shim = root.join("shim");
+    std::fs::create_dir_all(&shim).expect("mkdir");
+    let real_tmux = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v tmux"])
+            .output()
+            .expect("sh")
+            .stdout,
+    )
+    .expect("utf-8");
+    std::fs::write(
+        shim.join("tmux"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{}'\nexec '{}' \"$@\"\n",
+            root.join("argv").display(),
+            real_tmux.trim()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(
+        shim.join("tmux"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .filter(|d| {
+            !["claude", "opencode", "codex"]
+                .iter()
+                .any(|p| d.join(p).exists())
+        })
+        .collect();
+    let agent = |shell: &str,
+                 path: &std::ffi::OsStr,
+                 cwd: &std::path::Path,
+                 folder: &str,
+                 program: &str| {
+        Command::new(shell)
+            .arg(AGENT)
+            .args(["new", id, folder, program, "n", NONCE])
+            .current_dir(cwd)
+            .env_clear()
+            .env("HOME", home_of(s.sock()))
+            .env("PATH", path)
+            .env("LC_ALL", "C.UTF-8")
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .output()
+            .expect("spawn agent")
+    };
+    let with_shim = std::env::join_paths(std::iter::once(shim.clone()).chain(bare.iter().cloned()))
+        .expect("PATH");
+    let link = root.join("link");
+    let o = agent(
+        "sh",
+        &with_shim,
+        root,
+        link.to_str().expect("UTF-8"),
+        "shell",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let argv = std::fs::read_to_string(root.join("argv")).expect("argv");
+    let asked: Vec<&str> = argv.lines().collect();
+    let at = asked.iter().position(|a| *a == "-c").expect("-c");
+    let real = std::fs::canonicalize(root.join("real")).expect("real");
+    assert_eq!(asked[at + 1], real.to_str().expect("UTF-8"), "{argv}");
+    // a claude in the folder, and a PATH that would find it there: . first, or an empty entry
+    std::fs::write(root.join("real/claude"), "#!/bin/sh\ntouch planted\n").expect("write");
+    std::fs::set_permissions(
+        root.join("real/claude"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let dot = std::env::join_paths(
+        std::iter::once(std::path::PathBuf::from(".")).chain(bare.iter().cloned()),
+    )
+    .expect("PATH");
+    let mut empty = std::env::join_paths(bare.iter().cloned()).expect("PATH");
+    empty.push(":");
+    // every shell: bash as sh says a file found through . as an absolute path (measured)
+    for shell in shells() {
+        for path in [&dot, &empty] {
+            let o = agent(
+                shell,
+                path,
+                &root.join("real"),
+                root.join("real").to_str().expect("UTF-8"),
+                "claude",
+            );
+            assert_eq!(
+                (
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stdout).into_owned()
+                ),
+                (Some(2), "ERR not_on_path\n".to_owned()),
+                "{shell} {path:?}"
+            );
+        }
+    }
+    // one found at a path with a blank: default-shell -c would split it
+    let blank = root.join("b in");
+    std::fs::create_dir_all(&blank).expect("mkdir");
+    std::fs::write(blank.join("claude"), "#!/bin/sh\n").expect("write");
+    std::fs::set_permissions(
+        blank.join("claude"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let spaced =
+        std::env::join_paths(std::iter::once(blank).chain(bare.iter().cloned())).expect("PATH");
+    let o = agent(
+        "sh",
+        &spaced,
+        root,
+        root.join("real").to_str().expect("UTF-8"),
+        "claude",
+    );
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "ERR bad_program_path\n");
+    assert!(
+        !root.join("real/planted").exists(),
+        "the folder's own claude ran"
+    );
+    // dirs: only what new would take, the recent folders too
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        "/",
+        "exec sleep 1000",
+    ]);
+    let dirs = |folder: &str, roots: &[&str]| {
+        let o = Command::new("sh")
+            .arg(AGENT)
+            .args(["dirs", folder, NONCE])
+            .args(roots)
+            .env_clear()
+            .env("HOME", root)
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .env("LC_ALL", "C.UTF-8")
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .output()
+            .expect("spawn agent");
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    assert_eq!(dirs("/", &[]), (Some(2), "ERR outside_home\n".to_owned()));
+    let (rc, out) = dirs(root.to_str().expect("UTF-8"), &[]);
+    assert_eq!(rc, Some(0), "{out}");
+    assert!(out.lines().any(|l| l == "D real"), "{out}");
+    assert!(
+        !out.lines().any(|l| l == "R /"),
+        "a recent folder new would refuse: {out}"
+    );
+    let (rc, out) = dirs("/", &["/usr"]);
+    assert_eq!((rc, out.as_str()), (Some(2), "ERR outside_home\n"));
+    let usr = dirs("/usr", &["/usr"]);
+    assert_eq!(usr.0, Some(0), "{}", usr.1);
 }

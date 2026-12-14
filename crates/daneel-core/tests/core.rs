@@ -899,6 +899,8 @@ fn new_roots_are_absolute_folders() {
         r#""/srv""#,
         "[1]",
         r#"["~/x"]"#,
+        r#"["/"]"#,
+        r#"["//"]"#,
     ] {
         let e = cfg(&format!(
             r#"{{"hosts":{{"host-a":{{"new_roots":{bad}}}}}}}"#
