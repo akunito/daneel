@@ -40,8 +40,10 @@
 
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
-        # What the hosts run, and the release after it.
+        # What the hosts' servers run, what NixOS 26.11 gives them (2026-12-14: a host's client is 3.8 at once while its server, started
+        # before, is still 3.7b; other hosts stay on 3.7b for a while), and the release after it.
         tmux = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
+        tmux-38 = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
         tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
         inherit (pkgs)
           bash
@@ -180,6 +182,7 @@
               removeAttrs tools (
                 [
                   "tmux-next"
+                  "tmux-38"
                   "nss_wrapper"
                   "toml-test"
                 ]
@@ -253,6 +256,13 @@
           '';
 
           test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
+            ${sandboxSshd}
+            ${require}
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+          '';
+
+          # 3.8, NixOS 26.11's: the hosts' clients now, and their servers once restarted
+          test-tmux-38 = mkCheck "test-tmux-38" (rust ++ testTools ++ [ tools.tmux-38 ]) ''
             ${sandboxSshd}
             ${require}
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
@@ -402,13 +412,14 @@
               same() { diff -u "$1" ${found}; }
               same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
               # It can fail, and these cannot drop off the list.
-              for t in nixpkgs home-manager tmux tmux-next openssh rustc; do
+              for t in nixpkgs home-manager tmux tmux-38 tmux-next openssh rustc; do
                 sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
                 if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
               done
               # A fetched source has the version its name says.
               [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
               [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
+              [ "$(${lib.getExe tools.tmux-38} -V)" = "tmux ${tools.tmux-38.version}" ]
             '';
 
           home-manager =
@@ -490,6 +501,7 @@
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
               paneStock = ./nix/tmux/pane-stock.conf;
+              paneStock38 = ./nix/tmux/pane-stock-3.8.conf;
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
@@ -500,7 +512,7 @@
             assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
-            mkCheck "tmux-bar" [ tools.tmux tools.tmux-next ] ''
+            mkCheck "tmux-bar" [ tools.tmux tools.tmux-38 tools.tmux-next ] ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
@@ -511,7 +523,7 @@
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
               [ "$(grep -o 'run-shell -b' ${noSave} | wc -l)" -gt 0 ]
-              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-next}; do
+              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-38} ${lib.getExe tools.tmux-next}; do
                 s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
                 # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
                 rootKey() { tm list-keys -T root | grep -E "^bind-key +-T root +$1 " || { echo "$t: no $1 binding" >&2; return 1; }; }
@@ -703,18 +715,20 @@
                 tm show-hooks -g | grep -q 'client-detached\[12\]' && [ -n "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: a pane drag hook or variable left behind passed the check" >&2; exit 1; }
                 tm set-hook -gu 'client-detached[12]'; tm set-environment -gu DPD_S
                 panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
-                if [ "$("$t" -V)" = "tmux 3.7b" ]; then
+                # each version its own (the server's, #{version}: 3.7b's file for 3.7, 3.8's for the rest; 3.8 and 3.8a are the same, measured)
+                case $("$t" -V) in "tmux 3.7"*) own=${paneStock} ;; *) own=${paneStock38} ;; esac
+                if true; then
                   panes >$TMPDIR/panes
-                  cmp -s $TMPDIR/panes ${paneStock} || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff $TMPDIR/panes ${paneStock} >&2; exit 1; }
+                  cmp -s $TMPDIR/panes $own || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff $TMPDIR/panes $own >&2; exit 1; }
                   # and the file is tmux's own: a server that never had Daneel
                   "$t" -S $TMPDIR/p -f /dev/null new-session -d /bin/sh
                   "$t" -S $TMPDIR/p list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/own
                   "$t" -S $TMPDIR/p kill-server
-                  cmp -s $TMPDIR/own ${paneStock} || { echo "$t: pane-stock.conf is not tmux's own pane keys" >&2; diff $TMPDIR/own ${paneStock} >&2; exit 1; }
+                  cmp -s $TMPDIR/own $own || { echo "$t: $own is not tmux's own pane keys" >&2; diff $TMPDIR/own $own >&2; exit 1; }
                   # negative: a pane key that is not tmux's own is seen
                   tm bind -n MouseDown1Pane select-pane -t =; panes >$TMPDIR/panes
-                  if cmp -s $TMPDIR/panes ${paneStock}; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
-                  tm source-file ${paneStock}
+                  if cmp -s $TMPDIR/panes $own; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
+                  tm source-file $own
                 fi
                 # negatives: what each check above is to see, it sees (a hook left behind; a window of one pane with a row; a window's option)
                 tm set-hook -g 'window-layout-changed[12]' 'display-message x'

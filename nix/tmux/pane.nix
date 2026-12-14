@@ -91,10 +91,13 @@ let
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
   pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
   release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A'';
-  # tmux's own bindings of those keys, as list-keys prints them on 3.7b (the hosts' tmux): nothing in tmux puts a key back. On 3.8a only
-  # MouseDown3Pane differs, and a host there with Daneel turned off gets 3.7b's pane menu (without Line Numbers, Refresh, Move, Tile,
-  # Float). checks.tmux-bar compares the file with a fresh 3.7b.
-  stock = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./pane-stock.conf));
+  # tmux's own bindings of those keys, as list-keys prints them: nothing in tmux puts a key back. The SERVER's version decides, at the undo
+  # (#{version}): a client of 3.8 runs against a server of 3.7b that was started before NixOS 26.11 (measured on a host, 2026-12-14),
+  # and hosts are mixed for a while. 3.7b's for 3.7, 3.8's for any other (3.8 and 3.8a are the same, measured: MouseDown3Pane
+  # has Line Numbers, Refresh, Move, Tile, Float). checks.tmux-bar compares each file with a fresh server of its version.
+  # Sourced, not written into the block: tmux parses a { } block when it reads the file, even where it does not run, and 3.7b refuses 3.8's
+  # `move-pane -P` (measured: off.conf failed to load). A file's store path is its name and content: a copy of it elsewhere is the same path.
+  stock = [ ''if -F "#{m:3.7*,#{version}}" { source-file ${./pane-stock.conf} } { source-file ${./pane-stock-3.8.conf} }'' ];
 in
 {
   lines = [
