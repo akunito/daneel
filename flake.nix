@@ -243,6 +243,9 @@
               ${script}
               touch $out
             '';
+          # A check that measures time is built on this machine only: no remote builder is given "benchmark" (the shared VPS failed the bar's
+          # frame cost, 2026-12-14: a redraw 12800 µs on 3.7b, and 3.8a's slowed frame did not stand out from the noise).
+          benchmarked = drv: drv.overrideAttrs (_: { requiredSystemFeatures = [ "benchmark" ]; });
           shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
         in
         {
@@ -528,7 +531,7 @@
             assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
-            mkCheck "tmux-bar" [ tools.tmux tools.tmux-38 tools.tmux-next ] ''
+            benchmarked (mkCheck "tmux-bar" [ tools.tmux tools.tmux-38 tools.tmux-next ] ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
@@ -1226,7 +1229,7 @@
                 echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow)"
                 echo "$t: ok"
               done
-            '';
+            '');
 
           # The bar's colours are theme.rs's, and the Rust surfaces have none of their own. It can fail: a token that differs, a colour that is no
           # token, a sequence's R;G;B that is none, a colour literal in the TUI.
