@@ -81,6 +81,9 @@ impl Panel {
         if w == 0 || h == 0 {
             return f;
         }
+        if too_small(w, h) {
+            return small(w, h);
+        }
         for y in 0..h {
             f.paint(y, on(TEXT, theme::PANEL));
         }
@@ -1025,6 +1028,31 @@ impl Panel {
     }
 }
 
+/// Board 44: under 24×6 a popup draws only why (panel, palette, what to do; the rename editor is one line by design).
+pub(crate) const MIN: (usize, usize) = (24, 6);
+
+pub(crate) fn too_small(w: usize, h: usize) -> bool {
+    w < MIN.0 || h < MIN.1
+}
+
+/// "too small: 20×5 · daneel needs 24×6 · esc closes", wrapped into what there is.
+pub(crate) fn small(w: usize, h: usize) -> Frame {
+    let mut f = Frame::new(w, h);
+    for y in 0..h {
+        f.paint(y, on(TEXT, theme::PANEL));
+    }
+    let said = format!(
+        "too small: {w}×{h} · daneel needs {}×{} · esc closes",
+        MIN.0, MIN.1
+    );
+    // from column 0 here: every cell counts
+    let room = w.max(1);
+    for (y, line) in lines_of(&said, room).take(h).enumerate() {
+        f.put(0, y, line, WARN, room);
+    }
+    f
+}
+
 /// Board 44: a message wraps onto the lines below, never cut; at a blank, or in a word longer than the line.
 fn lines_of(text: &str, room: usize) -> impl Iterator<Item = &str> {
     let room = room.max(1);
@@ -1203,6 +1231,32 @@ mod tests {
         let mut p = panel(3);
         p.look(1, 1, "a\nb\nc\nd\ne\n");
         assert_eq!(p.preview.as_ref().map(|(_, _, l)| l.len()), Some(3));
+    }
+
+    /// Board 44: under 24×6 a popup says only that, in what room there is; at 24×6 it draws.
+    #[test]
+    fn too_small_says_so() {
+        let mut p = with(&format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""working""#)])
+        ));
+        let t = text(&mut p, 23, 6);
+        let words = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            words.contains("too small: 23×6 · daneel needs 24×6 · esc closes"),
+            "{t}"
+        );
+        assert!(p.rows.iter().all(Option::is_none), "nothing to click");
+        let t = text(&mut p, 12, 3);
+        assert!(t.starts_with("too small: "), "{t}");
+        assert!(!text(&mut p, 24, 6).contains("too small"));
+        let mut pal =
+            crate::palette::Palette::new(crate::recent::Uses::default(), Vec::new(), None, None, 0);
+        let f = pal.render(30, 5);
+        let t: String = (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+            .collect();
+        assert!(t.contains("too small: 30×5"), "{t}");
     }
 
     /// Board 44: wrapped at a blank, never cut; a word longer than the line is split; a wide character that does not fit still moves on.

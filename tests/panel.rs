@@ -125,7 +125,11 @@ fn tmux_shows_the_golden_frames() {
         // Before the first answer keys would go to an empty list.
         wait_for(&s, |t| {
             !t.contains("asking")
-                && (t.contains("host-") || t.contains("ho…") || t.contains("restart"))
+                && (t.contains("host-")
+                    || t.contains("ho…")
+                    || t.contains("restart")
+                    // board 44: a popup under 24×6 says only that
+                    || t.contains("too small"))
         });
         for k in scene.keys {
             s.ok(&["send-keys", "-t", PANE, k]);

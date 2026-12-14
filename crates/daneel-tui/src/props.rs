@@ -151,7 +151,8 @@ fn panel() {
                 }
                 let f = p.render(w, h);
                 rows_fit(&f, w, h)?;
-                if p.help || p.lines.is_empty() {
+                // too small to draw a list (board 44): only why
+                if p.help || p.lines.is_empty() || crate::view::too_small(w, h) {
                     continue;
                 }
                 if p.at >= p.lines.len() {
@@ -181,6 +182,7 @@ fn panel() {
             let seen = p.at >= p.top && p.at + more < p.top + body;
             // in the row menu and its rename line Enter is theirs
             if !p.help
+                && !crate::view::too_small(w, h)
                 && !p.typing
                 && p.menu.is_none()
                 && p.renaming.is_none()

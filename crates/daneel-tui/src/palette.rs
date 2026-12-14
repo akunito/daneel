@@ -449,10 +449,10 @@ impl Palette {
     }
 
     pub fn render(&mut self, w: usize, h: usize) -> Frame {
-        let mut f = Frame::new(w, h);
-        if w < 20 || h < 3 {
-            return f;
+        if crate::view::too_small(w, h) {
+            return crate::view::small(w, h);
         }
+        let mut f = Frame::new(w, h);
         for y in 0..h {
             f.paint(
                 y,
@@ -927,12 +927,13 @@ mod tests {
             .collect()
     }
 
-    /// Audit of 583b583: what Enter says reaches a small popup too (it overflowed below 48 columns).
+    /// Audit of 583b583: what Enter says reaches a small popup too (it overflowed below 48 columns); under 24 columns there is only
+    /// board 44's "too small".
     #[test]
     fn small_and_still_says_why() {
         let mut p = palette("", r#""ask""#);
         p.say("that pane is gone");
-        for w in [20, 30, 40, 47, 60] {
+        for w in [24, 30, 40, 47, 60] {
             let f = p.render(w, 8);
             assert!(
                 text(&f)
