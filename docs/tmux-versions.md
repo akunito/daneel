@@ -90,7 +90,7 @@ What the code relies on that was measured on the tmux versions the project tests
 
 Measured in an integration run of a tmux configuration that uses this module, not in this repository's own tests; kept here because the code depends on them.
 
-68. tmux 3.8 binds `prefix g` to `switch-client -T move` (its pane-move key table); 3.7b has no `prefix g`. Daneel's panel key takes it while Daneel is on (`bind g`, `nix/tmux/bar.nix:409`), so whatever turns Daneel off must give tmux's own `prefix g` back, chosen by the server's `#{version}` (a 3.8 client can talk to a 3.7b server), as the stock pane keys are (item 44). It was the whole difference between a configuration with Daneel turned off and one without it. Measured 2026-12-14.
+68. tmux 3.8 binds `prefix g` to `switch-client -T move` (its pane-move key table); 3.7b has no `prefix g`. Daneel's panel key takes it while Daneel is on (`bind g`, `nix/tmux/bar.nix:409`). This module's own undo (`undrag`, `unaway`, `stockMenu`, `unpane`) does not give tmux's `prefix g` back yet: a configuration that turns Daneel off restores it itself, chosen by the server's `#{version}` as for the stock pane keys (item 44). Measured 2026-12-14, in the integration test of a tmux configuration that uses this module (a separate repository): with Daneel turned off it was the whole difference from a configuration without Daneel.
 
 ## Hand checks: dangerous keys
 
