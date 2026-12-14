@@ -308,6 +308,31 @@ fn a_host_that_was_added_can_go() {
     assert!(v.to_string().contains("edit it"), "{v}");
 }
 
+/// The coordinator's condition for the unset that takes emptied tables (hand check D4, round 3): a host the shared file declares stays when
+/// the local table that only held its alias goes.
+#[test]
+fn a_shared_host_stays_when_its_local_alias_goes() {
+    let h = Home::new("shared");
+    h.put(
+        "config.toml",
+        "[hosts.host-a]\nssh = 'x'\n[hosts.host-b]\nssh = 'y'\n",
+    );
+    let hosts = || {
+        h.ok(&["validate"])
+            .get("enabled_hosts")
+            .and_then(Value::as_i64)
+    };
+    assert_eq!(hosts(), Some(2));
+    h.ok(&["set", "hosts.host-b.alias", "lap", "--scope", "local"]);
+    h.ok(&["unset", "hosts.host-b.alias"]);
+    assert!(
+        !h.get("local.toml").contains("host-b"),
+        "{}",
+        h.get("local.toml")
+    );
+    assert_eq!(hosts(), Some(2), "the shared file's host-b stays");
+}
+
 /// What one machine's own file puts right is right there, whatever tables there are for others.
 #[test]
 fn local_can_mend_a_shared_file() {
