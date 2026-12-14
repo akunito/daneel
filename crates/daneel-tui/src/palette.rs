@@ -101,6 +101,8 @@ pub struct Palette {
     now: i64,
     /// Why there are no hosts to look at, until there are.
     no_hosts: Option<&'static str>,
+    /// Board 43 D: nothing matches, and this item is at most 2 typos away: offered, never run (↓ selects it).
+    closest: Option<usize>,
     styled: Vec<(char, Style)>,
     right: String,
 }
@@ -152,6 +154,7 @@ impl Palette {
             sel: 0,
             top: 0,
             said: None,
+            closest: None,
             uses,
             keys,
             own,
@@ -336,6 +339,21 @@ impl Palette {
         });
         self.sel = 0;
         self.top = 0;
+        self.closest = None;
+        if self.shown.is_empty() {
+            let mut best: Option<(usize, usize)> = None;
+            for (i, it) in self.items.iter().enumerate() {
+                if kind.is_some_and(|k| k != it.kind) {
+                    continue;
+                }
+                if let Some(d) = crate::fuzzy::typos(needle, &it.label, 2)
+                    && best.is_none_or(|(b, _)| d < b)
+                {
+                    best = Some((d, i));
+                }
+            }
+            self.closest = best.map(|b| b.1);
+        }
     }
 
     fn selected(&self) -> Option<usize> {
@@ -373,9 +391,14 @@ impl Palette {
                 self.refilter();
             }
             Key::Up | Key::Ctrl('p') => self.sel = self.sel.saturating_sub(1),
-            Key::Down | Key::Ctrl('n') => {
-                self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1))
-            }
+            Key::Down | Key::Ctrl('n') => match self.closest.take() {
+                // board 43 D: the closest is offered; ↓ takes it into the list, where ⏎ runs it
+                Some(c) if self.shown.is_empty() => {
+                    self.shown.push((0, c, 0));
+                    self.sel = 0;
+                }
+                _ => self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1)),
+            },
             Key::Tab => {
                 if let Some(i) = self.selected() {
                     let sigil = self
@@ -399,6 +422,9 @@ impl Palette {
                 }
             }
             Key::Enter => {
+                if self.selected().is_none() {
+                    self.said = Some("nothing to run".to_owned());
+                }
                 if let Some(i) = self.selected() {
                     let it = &self.items[i];
                     match it.why_not {
@@ -481,7 +507,27 @@ impl Palette {
             self.top = self.sel + 1 - rows;
         }
         if self.shown.is_empty() {
-            f.put(1, y, "nothing matches", DIM, w);
+            self.nothing(&mut f, y, big);
+        }
+        // board 43 D: @ with only this machine behind it
+        let hosts_only = self.needle.starts_with('@') && self.needle[1..].trim().is_empty();
+        if hosts_only
+            && !self
+                .items
+                .iter()
+                .any(|i| i.kind == Kind::Host && Some(&i.label) != self.own.as_ref())
+        {
+            let at = y + self.shown.len().min(rows) + 1;
+            if at + foot < h {
+                let x = f.put(1, at, "@ ", bold(TEXT), w);
+                f.put(
+                    x,
+                    at,
+                    "no other host is configured · daneel init --detect",
+                    DIM,
+                    w,
+                );
+            }
         }
         for r in 0..rows {
             let Some(&(_, i, mask)) = self.shown.get(self.top + r) else {
@@ -525,6 +571,37 @@ impl Palette {
             f.put(w - 1 - columns(why), h - 1, why, DIM, w);
         }
         f
+    }
+
+    /// Board 43 D: what was typed matches nothing; the closest, if one is at most 2 typos away.
+    fn nothing(&self, f: &mut Frame, y: usize, big: bool) {
+        let w = f.width();
+        let typed = self.needle.trim_start_matches(['>', '#', '@']).trim_start();
+        if typed.is_empty() {
+            f.put(1, y, "nothing matches", DIM, w);
+            return;
+        }
+        let x = f.put(1, y, "Nothing matches \"", TEXT, w);
+        let x = f.put(x, y, typed, bold(TEXT), w);
+        f.put(x, y, "\".", TEXT, w);
+        let Some(c) = self.closest.and_then(|c| self.items.get(c)) else {
+            return;
+        };
+        if !big {
+            return;
+        }
+        let x = f.put(1, y + 2, "closest ", DIM, w);
+        let x = f.put(x, y + 2, &format!("{} ", c.kind.sigil()), bold(UI), w);
+        let x = f.put(x, y + 2, &c.label, bold(TEXT), w);
+        let word = match c.why_not {
+            Some(why) => format!("  {} · {why}", c.kind.word()),
+            None => format!("  {}", c.kind.word()),
+        };
+        f.put(x, y + 2, &word, DIM, w);
+        let x = f.put(1, y + 4, "↓", bold(TEXT), w);
+        let x = f.put(x + 1, y + 4, "selects the closest · ", DIM, w);
+        let x = f.put(x, y + 4, "esc", bold(TEXT), w);
+        f.put(x + 1, y + 4, "closes", DIM, w);
     }
 
     fn row(&mut self, f: &mut Frame, y: usize, i: usize, mask: u128, selected: bool) {
@@ -696,6 +773,57 @@ mod tests {
             .iter()
             .map(|s| p.items[s.1].label.as_str())
             .collect()
+    }
+
+    /// Board 43 D: nothing matches. It says so and offers the closest (at most 2 typos away), never runs it: ↓ selects it, then ⏎. ⏎ on
+    /// nothing says "nothing to run".
+    #[test]
+    fn nothing_matches_offers_the_closest() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, ">bakc to");
+        assert!(p.shown.is_empty());
+        let t = text(&p.render(80, 20));
+        for want in [
+            "Nothing matches \"bakc to\".",
+            "closest",
+            "Back to the previous place",
+            "↓ selects the closest",
+        ] {
+            assert!(t.contains(want), "{want}:\n{t}");
+        }
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert_eq!(p.said.as_deref(), Some("nothing to run"));
+        p.key(Key::Down);
+        assert_eq!(labels(&p), ["Back to the previous place"]);
+        assert!(matches!(p.key(Key::Enter), Then::Run(..)));
+        // three typos: nothing is offered
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, ">xyzzy");
+        assert!(!text(&p.render(80, 20)).contains("closest"));
+        p.key(Key::Down);
+        assert!(p.shown.is_empty());
+    }
+
+    /// Board 43 D: a sigil with nothing behind it says why, and what to do.
+    #[test]
+    fn no_other_host_says_how_to_add_one() {
+        let mut p = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        p.news(&hosts(r#""ask""#)[..1]);
+        typed(&mut p, "@");
+        let t = text(&p.render(80, 20));
+        assert!(
+            t.contains("no other host is configured · daneel init --detect"),
+            "{t}"
+        );
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "@");
+        assert!(!text(&p.render(80, 20)).contains("no other host"));
     }
 
     #[test]

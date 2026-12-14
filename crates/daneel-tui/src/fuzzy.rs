@@ -27,6 +27,54 @@ pub fn score(needle: &str, label: &str) -> Option<(i32, u128)> {
     best
 }
 
+/// Longest needle `typos` measures: the palette's input is at most 64 bytes.
+const MOST: usize = 64;
+
+/// Board 43 D's "closest": how many typos (a character missing, extra, wrong, or two swapped) the needle is from the start of the label,
+/// case aside, if at most `max`. The start of a length near the needle's: "wake tablte" is 1 from "Wake tablet action". No allocation.
+pub fn typos(needle: &str, label: &str, max: usize) -> Option<usize> {
+    let mut n = [' '; MOST];
+    let mut nl = 0;
+    for c in needle.chars().map(low) {
+        if nl == MOST {
+            return None;
+        }
+        n[nl] = c;
+        nl += 1;
+    }
+    if nl == 0 {
+        return None;
+    }
+    let mut l = [' '; MOST + 2];
+    let mut ll = 0;
+    for c in label.chars().map(low).take((nl + max).min(MOST + 2)) {
+        l[ll] = c;
+        ll += 1;
+    }
+    // optimal string alignment, rows over the label: d[i][j] = needle[..i] against label[..j]
+    let mut rows = [[0usize; MOST + 3]; 3];
+    for (j, v) in rows[0].iter_mut().enumerate().take(ll + 1) {
+        *v = j;
+    }
+    for i in 1..=nl {
+        let (cur, prev, prev2) = (i % 3, (i + 2) % 3, (i + 1) % 3);
+        rows[cur][0] = i;
+        for j in 1..=ll {
+            let cost = usize::from(n[i - 1] != l[j - 1]);
+            let mut d = (rows[prev][j] + 1)
+                .min(rows[cur][j - 1] + 1)
+                .min(rows[prev][j - 1] + cost);
+            if i > 1 && j > 1 && n[i - 1] == l[j - 2] && n[i - 2] == l[j - 1] {
+                d = d.min(rows[prev2][j - 2] + 1);
+            }
+            rows[cur][j] = d;
+        }
+    }
+    let last = &rows[nl % 3];
+    let lo = nl.saturating_sub(max);
+    (lo..=ll).map(|j| last[j]).min().filter(|&d| d <= max)
+}
+
 fn low(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
@@ -119,5 +167,27 @@ mod tests {
         let (_, m) = score("ñu", "Ñu — asks").expect("match");
         assert_eq!(m, 0b11);
         assert!(score("é", "Café").is_some());
+    }
+
+    /// Board 43 D: "at most 2 typos away", from the start of the label.
+    #[test]
+    fn typos_from_the_start_of_a_label() {
+        assert_eq!(typos("wake tablte", "Wake tablet", 2), Some(1));
+        assert_eq!(typos("bakc to", "Back to the previous place", 2), Some(1));
+        assert_eq!(typos("nxet", "Next that needs you", 2), Some(1));
+        assert_eq!(
+            typos("pnel", "Daneel panel", 2),
+            None,
+            "from the start only"
+        );
+        assert_eq!(typos("xyzzy", "Back to the previous place", 2), None);
+        assert_eq!(typos("", "Back", 2), None);
+        assert_eq!(typos("back", "ba", 2), Some(2));
+        let long = "a".repeat(65);
+        assert_eq!(
+            typos(&long, &long, 2),
+            None,
+            "longer than the palette's input"
+        );
     }
 }
