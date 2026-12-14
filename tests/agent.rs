@@ -1267,6 +1267,8 @@ fn new_is_only_in_home_or_a_root() {
     std::os::unix::fs::symlink(lab.join("home"), lab.join("home-link")).expect("symlink");
     std::os::unix::fs::symlink(lab.join("srv"), lab.join("home/srv")).expect("symlink");
     std::os::unix::fs::symlink("/", lab.join("home-root")).expect("symlink");
+    std::os::unix::fs::symlink("//", lab.join("home-slashes")).expect("symlink");
+    std::os::unix::fs::symlink("//etc", lab.join("to-etc")).expect("symlink");
     let at = |p: &str| format!("{}/{p}", lab.to_str().expect("UTF-8"));
     let path: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .filter(|d| {
@@ -1387,6 +1389,27 @@ fn new_is_only_in_home_or_a_root() {
             vec![at("home-root")],
             "bad_root",
         ),
+        // bash as sh keeps a leading // through cd -P (re-audit): a home or a root of // is / too
+        (
+            at("srv/work/app"),
+            Some("//".to_owned()),
+            none.clone(),
+            "no_home",
+        ),
+        (
+            sub.clone(),
+            Some(home.clone()),
+            vec![at("home-slashes")],
+            "bad_root",
+        ),
+        (
+            "//etc".to_owned(),
+            Some(home.clone()),
+            none.clone(),
+            "bad_folder",
+        ),
+        // a link that bash as sh resolves to //etc, with a home of //: not in it
+        (at("to-etc"), Some("//".to_owned()), none.clone(), "no_home"),
         // a folder that is there but cannot be entered (no x): [ -d ] passes, cd does not
         (
             at("shut"),
@@ -1547,6 +1570,52 @@ fn new_starts_what_it_checked() {
             );
         }
     }
+    // . first and a claude in both places: tmux is given the absolute one (re-audit: with the bare word the tests above still passed)
+    let good = root.join("good");
+    std::fs::create_dir_all(&good).expect("mkdir");
+    std::fs::write(good.join("claude"), "#!/bin/sh\nexec sleep 1000\n").expect("write");
+    std::fs::set_permissions(
+        good.join("claude"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let both = std::env::join_paths(
+        [shim.clone(), std::path::PathBuf::from("."), good.clone()]
+            .into_iter()
+            .chain(bare.iter().cloned()),
+    )
+    .expect("PATH");
+    let o = Command::new("sh")
+        .arg(AGENT)
+        .args([
+            "new",
+            id,
+            root.join("real").to_str().expect("UTF-8"),
+            "claude",
+            "n2",
+            NONCE,
+        ])
+        .current_dir(root.join("real"))
+        .env_clear()
+        .env("HOME", home_of(s.sock()))
+        .env("PATH", &both)
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", s.sock())
+        .output()
+        .expect("spawn agent");
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let argv = std::fs::read_to_string(root.join("argv")).expect("argv");
+    // new-window is the agent's last tmux call, and the command its last word
+    assert_eq!(
+        argv.lines().next_back(),
+        Some(good.join("claude").to_str().expect("UTF-8")),
+        "{argv}"
+    );
     // one found at a path with a blank: default-shell -c would split it
     let blank = root.join("b in");
     std::fs::create_dir_all(&blank).expect("mkdir");

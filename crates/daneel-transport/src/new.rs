@@ -43,17 +43,18 @@ pub fn check(folder: &str, program: &str, name: &str) -> Result<(), Error> {
             "FOLDER is a path from / or ~ on that host, with no control character, !, ' or \\ (quote a ~, or your shell makes it this machine's home)",
         );
     }
-    // as the agent: no . or .. part (audit: it went to the host to be refused there)
-    if folder.split('/').any(|p| p == "." || p == "..") {
-        return bad("FOLDER has no . or .. part");
+    // as the agent: no . or .. part (audit: it went to the host to be refused there); no leading //, which bash as sh keeps through cd -P
+    if folder.split('/').any(|p| p == "." || p == "..") || folder.starts_with("//") {
+        return bad("FOLDER has no . or .. part, and does not start with //");
     }
     if name.is_empty()
         || name.len() > 64
         || name
             .chars()
-            .any(|c| c.is_control() || c == '\\' || c == '!')
+            .any(|c| c.is_control() || matches!(c, '\\' | '!' | '\''))
     {
-        return bad("NAME is 1 to 64 bytes, with no control character, backslash or !");
+        // ' as for FOLDER (re-audit): a login shell outside the sh family would read its quoting its own way
+        return bad("NAME is 1 to 64 bytes, with no control character, backslash, ! or '");
     }
     Ok(())
 }
@@ -300,7 +301,7 @@ fn home_rule(c: &str, folder: &str, host: &str) -> (Code, String) {
     match c {
         "no_access" => (
             Code::FolderMissing,
-            format!("folder {folder} cannot be entered on {host}"),
+            format!("folder {folder} cannot be read or entered on {host}"),
         ),
         "no_home" => (
             Code::OutsideHome,
@@ -530,6 +531,8 @@ mod tests {
             ("/a", "shell", "a!b"),
             ("/a'b", "shell", "n"),
             ("/a\\b", "shell", "n"),
+            ("//etc", "shell", "n"),
+            ("/a", "shell", "a'b"),
         ] {
             assert!(check(f, p, n).is_err(), "{f:?} {p} {n:?}");
         }

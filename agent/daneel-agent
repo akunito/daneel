@@ -19,7 +19,9 @@
 #                                     now, 22 no server answers, 1 tmux failed or did not answer in time (the window may be there: never ask again,
 #                                     look). FOLDER must be in the login's home or under a ROOT (hosts.<name>.new_roots), both as their real
 #                                     paths. Over the user's own login only: never on the forced key's list
-#   daneel-agent dirs FOLDER NONCE    board 46's folders and programs, read only (see dirs_verb). Over the user's own login only
+#   daneel-agent dirs FOLDER NONCE [ROOT...]
+#                                     board 46's folders and programs, read only (see dirs_verb), under the same rule as new: FOLDER in
+#                                     the login's home or under a ROOT. Over the user's own login only
 #   daneel-agent forced               for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else
 # DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, default 4.
 DANEEL_AGENT_VERSION=0.0.0
@@ -283,12 +285,16 @@ folder_of() {
 	case $1 in
 	'~' | '~/'*)
 		case ${HOME-} in /*) ;; *) fail no_home 2 ;; esac
-		folder=$HOME${1#\~}
+		# without HOME's last /: a HOME of / (or ending in /) would make //x, which is refused below
+		folder=${HOME%/}${1#\~}
+		[ -n "$folder" ] || folder=/
 		;;
 	/*) folder=$1 ;;
 	*) fail bad_folder 2 ;;
 	esac
 	case /$folder/ in */../* | */./*) fail bad_folder 2 ;; esac
+	# a leading // is kept by bash as sh through cd -P: never one (as the client)
+	case $folder in //*) fail bad_folder 2 ;; esac
 	case $folder in *[[:cntrl:]]*) fail bad_folder 2 ;; esac
 }
 
@@ -301,7 +307,8 @@ dirs_recent() {
 	exit 0
 }
 
-# dirs FOLDER NONCE: for board 46's dialog, read only. `DIRS NONCE`, `P` and the programs of new on this login's PATH (shell always), `D` and
+# dirs FOLDER NONCE [ROOT...]: for board 46's dialog, read only, only where new would take a folder (contained), the recent ones too.
+# `DIRS NONCE`, `P` and the programs of new on this login's PATH (shell always), `D` and
 # each folder in FOLDER (one level, at most 500; names with a control character left out), `R` and the folders of this user's panes (at most
 # 20, the most used first as tmux lists them), `END NONCE`. Over the user's own login only, as new.
 dirs_verb() {
@@ -358,8 +365,9 @@ EOF_RECENT
 # Whether $real (a real path) is in folder $1, as cd -P finds it.
 under() {
 	base=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
-	# / is never a home or a root: everything would be in it (coordinator's audit)
-	[ "$base" != / ] || return 1
+	# / is never a home or a root: everything would be in it (coordinator's audit). Nor //: bash as sh keeps a leading // through cd -P
+	# (//., //tmp/.. and a link to // say //; measured on bash 5.3 in the re-audit; zsh says /)
+	case $base in *[!/]*) ;; *) return 1 ;; esac
 	# through a variable: bash 5.3 does not match "${base%/}"/* for a base of / (measured; "$p"* matches in sh, bash, dash and zsh)
 	p=${base%/}/
 	case $real/ in "$p"*) return 0 ;; esac
@@ -382,7 +390,7 @@ contained() {
 	for root in "$@"; do
 		case $root in /*) ;; *) fail bad_root 2 ;; esac
 		case $root in *[[:cntrl:]]*) fail bad_root 2 ;; esac
-		[ "$(cd -P -- "$root" 2>/dev/null && pwd -P)" != / ] || fail bad_root 2
+		case $(cd -P -- "$root" 2>/dev/null && pwd -P) in '' | *[!/]*) ;; *) fail bad_root 2 ;; esac
 	done
 	(cd -P -- "$f") >/dev/null 2>&1 || fail no_access 2
 	if allowed "$f" "$@"; then return 0; fi
@@ -390,7 +398,7 @@ contained() {
 	if [ $# -eq 0 ]; then
 		h=
 		case ${HOME-} in /*) h=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) ;; esac
-		case $h in '' | /) fail no_home 2 ;; esac
+		case $h in *[!/]*) ;; *) fail no_home 2 ;; esac
 	fi
 	fail outside_home 2
 }

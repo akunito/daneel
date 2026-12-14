@@ -485,7 +485,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
                     let parts_ok = !r.split('/').any(|p| p == "." || p == "..");
                     // / would hold everything (coordinator's audit); the agent refuses a root that is / once its links are followed
                     let everything = r.trim_end_matches('/').is_empty();
+                    // ' and \ as in a folder (a login shell outside the sh family); a leading //, which bash as sh keeps through cd -P
                     if !r.starts_with('/')
+                        || r.starts_with("//")
+                        || r.contains(['\'', '\\'])
                         || everything
                         || !parts_ok
                         || r.chars().any(char::is_control)
