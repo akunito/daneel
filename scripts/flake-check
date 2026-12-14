@@ -2,7 +2,7 @@
 # `nix flake check` on the commit as it is, and when it is green, its tree written down for pre-push (scripts/check-flake-green).
 # The flake reads the working tree, so it must be the commit: nothing changed, nothing untracked, and the same before and after.
 #   flake-check [NIX FLAGS...]   e.g. -L; scripts/land wraps it for memory (systemd-run --user --scope -p MemoryMax=12G)
-# The whole output goes to $(git rev-parse --git-common-dir)/daneel-flake-logs/<tree>-<unix time>.log (the last 20 are kept); the path is printed at
+# The whole output goes to $(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs/<tree>-<unix time>.log (the last 20 are kept); the path is printed at
 # the start and at the end, followed by the exit code, the first 10 `error:` lines and the first 10 `panicked at` / `FAILED` lines. The exit code is nix's.
 # Never pipe it (`| tail` loses the exit code and the failing line): read the log file it names.
 set -eu
@@ -12,7 +12,7 @@ if [ -n "$(git status --porcelain)" ]; then
 	exit 1
 fi
 tree=$(git rev-parse 'HEAD^{tree}')
-logdir="$(git rev-parse --git-common-dir)/daneel-flake-logs"
+logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
@@ -32,7 +32,7 @@ if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse 'HEAD^{tree}')" != "
 	echo "flake-check: the tree changed while it ran: nothing written down" >&2
 	exit 1
 fi
-green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+green="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green"
 # the last 200 are enough to push from
 { [ -f "$green" ] && tail -n 199 "$green"; echo "$tree"; } >"$green.new"
 mv "$green.new" "$green"

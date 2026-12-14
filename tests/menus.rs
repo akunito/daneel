@@ -97,6 +97,14 @@ fn words(s: &str) -> Vec<String> {
     out
 }
 
+/// The arguments' text must hold no backslash and no double quote: `words` cannot read them, and a cut at the wrong quote would pass a shortened command.
+fn plain(args: &str, whole: &str) {
+    assert!(
+        !args.contains(['\\', '"']),
+        "an escaped or double quote in the arguments {args:?} of {whole:?}: the extraction cannot read it"
+    );
+}
+
 /// What tmux would have made of the arguments: `##` is `#`, and the formats the menus use.
 fn expanded(args: &str) -> String {
     let s = args
@@ -123,6 +131,7 @@ fn invocations(run: &str) -> Vec<Vec<String>> {
         };
         let end = close.iter().filter_map(|c| tail.find(c)).min();
         let end = end.unwrap_or_else(|| panic!("no end of the arguments in {run:?}"));
+        plain(&tail[..end], run);
         found.push(words(&expanded(&tail[..end])));
     }
     found
@@ -183,27 +192,38 @@ impl Lab {
         let mut err = String::new();
         std::io::Read::read_to_string(&mut child.stderr.take().expect("stderr"), &mut err)
             .expect("read");
-        let said = [
-            "unknown option",
-            "unknown command",
-            "wrong arguments",
-            " goes with ",
-        ];
-        // exit 2 is usage. The one usage error a run has besides a refusal: the prompt's text lives in a tmux server's variable (the lab
-        // has none), so `alias` run as the prompt runs it says nothing was typed
-        // and the ones of a lab with no tmux server: a window that is not there, no client to act on
-        let runtime = ["nothing was typed", "that window is gone", "no client"]
-            .iter()
-            .any(|r| err.contains(r));
-        if (status.code() == Some(2) && !runtime) || said.iter().any(|s| err.contains(s)) {
-            return Some(format!(
-                "{args:?}: exit {:?}: {}",
-                status.code(),
-                err.trim()
-            ));
-        }
-        None
+        judge(args, status, &err)
     }
+}
+
+/// Exit 2 is usage; the runtime failures that also exit 2 in a lab with no tmux server and no service. Each is matched as a whole stderr line.
+const RUNTIME: [&str; 3] = [
+    "nothing was typed",
+    "no client: run it from tmux",
+    "that window is gone",
+];
+
+/// Why a run counts as the parser refusing the command, if it does. Accepted: exit 0, 1, 3 or 4 (a run that went and failed on its own), and exit 2 only
+/// with a known runtime message. Anything else is refused: a panic (101), a signal (no code), an unknown exit code.
+fn judge(args: &[String], status: std::process::ExitStatus, err: &str) -> Option<String> {
+    let said = [
+        "unknown option",
+        "unknown command",
+        "wrong arguments",
+        " goes with ",
+    ];
+    let known = match status.code() {
+        Some(0 | 1 | 3 | 4) => true,
+        Some(2) => err.lines().any(|l| {
+            l.strip_prefix("daneel: ")
+                .is_some_and(|m| RUNTIME.contains(&m))
+        }),
+        _ => false,
+    };
+    if !known || said.iter().any(|s| err.contains(s)) {
+        return Some(format!("{args:?}: {status}: {}", err.trim()));
+    }
+    None
 }
 
 /// What a builder's menus ran: its items, the items that run something, the invocations, and the refusals.
@@ -397,11 +417,35 @@ fn the_checker_catches_a_refused_command() {
 /// Where the Nix side's configuration is (the flake's `packages.tmux-conf`); the gate always sets DANEEL_REQUIRE_TMUX_CONF.
 const CONF_VAR: &str = "DANEEL_TMUX_CONF";
 
-/// The daneel path as the configuration writes it: the first `/nix/store/…/bin/daneel` that a space follows (`/bin/daneel-save-probe` and `daneel-away` are other programs).
-fn conf_program(text: &str) -> Option<&str> {
-    let end = text.find("/bin/daneel ")? + "/bin/daneel".len();
-    let start = text[..end].rfind("/nix/store/")?;
-    Some(&text[start..end])
+/// Every daneel path as the configuration writes it: `/nix/store/…/bin/daneel` followed by a space or a quote (`/bin/daneel-save-probe` and `daneel-away` are other programs).
+fn conf_programs(text: &str) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("/bin/daneel") {
+        let end = from + at + "/bin/daneel".len();
+        from = end;
+        if !text[end..].starts_with([' ', '\'']) {
+            continue;
+        }
+        if let Some(start) = text[..end].rfind("/nix/store/")
+            && !text[start..end].contains(char::is_whitespace)
+            && !text[start..end].contains('\'')
+        {
+            out.insert(&text[start..end]);
+        }
+    }
+    out
+}
+
+/// The one daneel path of a configuration; more than one would mean the invocations of the others go unchecked.
+fn conf_program(text: &str) -> &str {
+    let all = conf_programs(text);
+    assert!(
+        all.len() == 1,
+        "{} daneel paths in the configuration, not one: {all:?}",
+        all.len()
+    );
+    all.into_iter().next().expect("one")
 }
 
 /// Splits at the commas outside `#{…}`.
@@ -501,6 +545,7 @@ fn conf_invocations(text: &str, program: &str) -> BTreeSet<Vec<String>> {
             .filter_map(|c| args.find(c))
             .min()
             .unwrap_or_else(|| panic!("no end of the arguments in {:?}", &text[start..]));
+        plain(&args[..end], &text[start..]);
         for v in format_variants(&args[..end].replace("##", "#").replace("@ARGS@", "asks")) {
             let argv = words(&v);
             assert!(!argv.is_empty(), "a bare program in {:?}", &text[start..]);
@@ -521,7 +566,7 @@ fn the_nix_menus_run_through_the_parser() {
         return;
     };
     let text = std::fs::read_to_string(&path).expect("read the configuration");
-    let program = conf_program(&text).expect("no daneel program in the configuration");
+    let program = conf_program(&text);
     let found = conf_invocations(&text, program);
     eprintln!("{} distinct invocations of {program}", found.len());
     assert!(found.len() >= 20, "only {} invocations found", found.len());
@@ -558,7 +603,7 @@ fn the_nix_check_catches_a_refused_command() {
     let text = format!(
         "bind x {{ run-shell -b \"DANEEL_CLIENT='#{{client_name}}' {program} frobnicate #{{pane_id}} >/dev/null 2>&1 || :\" }}\nset -g y '{program}-away out'\n"
     );
-    assert_eq!(conf_program(&text), Some(program));
+    assert_eq!(conf_program(&text), program);
     let found = conf_invocations(&text, program);
     assert_eq!(
         found.into_iter().collect::<Vec<_>>(),
@@ -573,4 +618,70 @@ fn the_nix_check_catches_a_refused_command() {
         format!("x \"{program} #{{?#{{==:a,b}},unsnooze,snooze}} #{{DANEEL_TAB}} >/dev/null\"");
     let got: Vec<_> = conf_invocations(&two, program).into_iter().collect();
     assert_eq!(got, vec![vec!["snooze", "@7"], vec!["unsnooze", "@7"]]);
+}
+
+/// What counts as a refusal, on synthetic results: a crash (panic exit 101, a signal) is one, an unknown exit code is one, a runtime exit 2 is not, and the message is a whole line.
+#[test]
+fn the_judge_refuses_what_is_not_a_known_outcome() {
+    use std::os::unix::process::ExitStatusExt;
+    let a = ["x".to_owned()];
+    let exit = |c: i32| std::process::ExitStatus::from_raw(c << 8);
+    for c in [0, 1, 3, 4] {
+        assert_eq!(judge(&a, exit(c), ""), None, "exit {c}");
+    }
+    for c in [5, 101, 127] {
+        assert!(judge(&a, exit(c), "").is_some(), "exit {c} accepted");
+    }
+    let killed = std::process::ExitStatus::from_raw(9);
+    assert!(judge(&a, killed, "").is_some(), "a signal accepted");
+    assert!(judge(&a, exit(2), "daneel: usage").is_some());
+    for m in RUNTIME {
+        assert_eq!(judge(&a, exit(2), &format!("daneel: {m}\n")), None, "{m}");
+        assert!(
+            judge(&a, exit(2), &format!("daneel: x {m}\n")).is_some(),
+            "a substring of a line: {m}"
+        );
+        assert!(
+            judge(&a, exit(2), &format!("daneel: {m} later\n")).is_some(),
+            "a prefix of a line: {m}"
+        );
+        assert!(judge(&a, exit(1), &format!("daneel: unknown option {m}\n")).is_some());
+    }
+}
+
+/// The real binary: a refused word is refused, and the runtime exception of a lab with no tmux server passes.
+#[test]
+fn the_runtime_exception_is_the_exact_message() {
+    let lab = Lab::new("menus-runtime");
+    let run = |a: &[&str]| lab.refusal(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert!(run(&["panel", "bogus"]).is_some(), "panel bogus passed");
+    assert_eq!(run(&["seen", "@7"]), None);
+}
+
+#[test]
+#[should_panic(expected = "the extraction cannot read it")]
+fn an_escaped_quote_in_an_invocation_is_refused_loudly() {
+    let _ = invocations("run-shell \"'/bin/DANEEL' fix 'a\\'b' @1 >/dev/null\"");
+}
+
+#[test]
+#[should_panic(expected = "the extraction cannot read it")]
+fn a_double_quote_in_a_configuration_invocation_is_refused_loudly() {
+    let p = "/nix/store/aaaa-daneel/bin/daneel";
+    let _ = conf_invocations(&format!("x '{p} fix \"a b\"'"), p);
+}
+
+#[test]
+#[should_panic(expected = "not one")]
+fn two_daneel_paths_in_a_configuration_are_refused() {
+    let _ = conf_program("a /nix/store/aaaa-d/bin/daneel x\nb /nix/store/bbbb-d/bin/daneel y");
+}
+
+#[test]
+fn every_daneel_path_is_found() {
+    let t = "a '/nix/store/aaaa-d/bin/daneel' x /nix/store/aaaa-d/bin/daneel y /nix/store/aaaa-d/bin/daneel-away /bin/daneel-save-probe";
+    assert_eq!(
+        conf_programs(t).into_iter().collect::<Vec<_>>(),
+        vec!["/nix/store/aaaa-d/bin/daneel"]
+    );
 }

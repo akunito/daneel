@@ -121,8 +121,9 @@
         };
 
       # What a tmux configuration of the bar is made of (checks.tmux-bar, tests/menus.rs through packages.tmux-conf).
+      # `package` is what the configuration's store paths name: the checks that only read the text pass a stub, so the release build is not on their path.
       barConfOf =
-        pkgs:
+        pkgs: package:
         let
           hm =
             (home-manager.lib.homeManagerConfiguration {
@@ -136,6 +137,7 @@
                     stateVersion = "26.05";
                   };
                   programs.daneel.enable = true;
+                  programs.daneel.package = package;
                 }
               ];
             }).config;
@@ -144,6 +146,8 @@
           on = pkgs.writeText "on.conf" onText;
         in
         { inherit hm bar onText on; };
+
+      stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" "exit 0";
 
       daneelPackages =
         pkgs:
@@ -197,7 +201,7 @@
         };
     in
     {
-      packages = forAll (pkgs: daneelPackages pkgs // { tmux-conf = (barConfOf pkgs).on; });
+      packages = forAll (pkgs: daneelPackages pkgs // { tmux-conf = (barConfOf pkgs (daneelPackages pkgs).full).on; tmux-conf-test = (barConfOf pkgs (stubDaneel pkgs)).on; });
 
       homeModules.default = import ./nix/home-manager.nix self;
 
@@ -273,7 +277,9 @@
           # A check that measures time is built on this machine only: no remote builder is given "benchmark" (the shared VPS failed the bar's
           # frame cost, 2026-12-14: a redraw 12800 µs on 3.7b, and 3.8a's slowed frame did not stand out from the noise).
           benchmarked = drv: drv.overrideAttrs (_: { requiredSystemFeatures = [ "benchmark" ]; });
-          barConf = barConfOf pkgs;
+          barConf = barConfOf pkgs p.full;
+          # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
+          barConfTest = barConfOf pkgs (stubDaneel pkgs);
           shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
         in
         {
@@ -287,7 +293,7 @@
           test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
             ${sandboxSshd}
             ${require}
-            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
             DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
@@ -295,7 +301,7 @@
           test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
-            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
@@ -303,7 +309,7 @@
           test-tmux-38 = mkCheck "test-tmux-38" (rust ++ testTools ++ [ tools.tmux-38 ]) ''
             ${sandboxSshd}
             ${require}
-            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
@@ -399,6 +405,12 @@
               grep -q "$2" "$TMPDIR/err" || { echo "wrong failure for $3 in $1" >&2; cat "$TMPDIR/err" >&2; exit 1; }
               cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $3 in $1"
             done
+          '';
+
+          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock (not in `tools`: versions.txt tracks those).
+          land = mkCheck "land" [ tools.gitMinimal pkgs.util-linux ] ''
+            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+            scripts/check-land
           '';
 
           # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
