@@ -881,4 +881,20 @@ fn new_makes_a_session_on_a_host() {
         !h.tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"])
             .contains("homedir")
     );
+    // the menus' popups get past their words (both said "unknown option" before: the menu tests only compared the command's text); with
+    // no terminal here each ends at no_terminal, before anything is asked
+    let before = windows();
+    for args in [
+        &["fix", "--popup", "@1"][..],
+        &["new", "--popup", "--on", "host-a"],
+        &["new", "--popup"],
+    ] {
+        let o = daneel(&h, args);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            o.status.code() == Some(1) && err.contains("terminal"),
+            "{args:?}: {err}"
+        );
+    }
+    assert_eq!(windows(), before, "a popup made something");
 }

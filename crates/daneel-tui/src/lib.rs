@@ -5,6 +5,7 @@ mod fix;
 mod fuzzy;
 mod help;
 mod model;
+mod newsession;
 mod palette;
 #[cfg(test)]
 mod props;
@@ -18,6 +19,7 @@ mod view;
 pub use daneel_client::utc_offset;
 pub use fix::popup as fix_popup;
 pub use model::{Own, Panel, STATE_NAMES};
+pub use newsession::popup as new_popup;
 pub use palette::{Kind, Palette, Run, Then as PaletteThen};
 pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};
 pub use rename::{Done, Rename, rename};

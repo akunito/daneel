@@ -70,55 +70,7 @@ pub fn new_window(
     check(folder, program, name)?;
     let nonce = nonce();
     let args = ["new", server, folder, program, name, nonce.as_str()];
-    let (mut c, input) = if host.local {
-        let mut c = Command::new("/bin/sh");
-        c.args(["-c", AGENT, "daneel-agent"]).args(args).env(
-            "DANEEL_TMUX_SOCKET",
-            crate::local::socket(config).unwrap_or_else(|| "/dev/null".into()),
-        );
-        c.env_remove("TMUX");
-        (c, Stdio::null())
-    } else {
-        let mut c = Command::new(&config.ssh_program);
-        c.env("SSH_ASKPASS_REQUIRE", "never");
-        if let Some(f) = &config.ssh_config {
-            c.arg("-F").arg(f);
-        }
-        // as history: the user's own login, a connection of its own, nothing forwarded
-        c.args(["-T", "-a", "-x", "-e", "none", "-S", "none"]);
-        for o in [
-            "BatchMode=yes",
-            "ControlMaster=no",
-            "StrictHostKeyChecking=yes",
-            "ClearAllForwardings=yes",
-            "RemoteCommand=none",
-            "PermitLocalCommand=no",
-            "SessionType=default",
-            "ForkAfterAuthentication=no",
-            "UpdateHostKeys=no",
-            "LogLevel=ERROR",
-            "ConnectTimeout=10",
-            "ServerAliveInterval=5",
-            "ServerAliveCountMax=2",
-        ] {
-            c.arg("-o").arg(o);
-        }
-        let input = if host.streamed {
-            c.args(["-o", "StdinNull=no"]);
-            let script = memory_file(AGENT.as_bytes())
-                .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
-            c.arg("--")
-                .arg(&host.ssh)
-                .arg(quote::join(["sh", "-s", "--"].into_iter().chain(args)));
-            script.into()
-        } else {
-            c.arg("--")
-                .arg(&host.ssh)
-                .arg(quote::join([host.agent.as_str()].into_iter().chain(args)));
-            Stdio::null()
-        };
-        (c, input)
-    };
+    let (mut c, input) = own_login(config, host, &args)?;
     let f = match run_with(&mut c, input, deadline, 1 << 16) {
         Ok(f) => f,
         Err(RunError::Timeout) => {
@@ -156,6 +108,62 @@ pub fn new_window(
         (folder, program),
         host.local,
     )
+}
+
+/// The agent with these arguments over the user's own login (as history: a connection of its own, nothing forwarded, never the service's
+/// key), the script on stdin for a host where it is sent along; this machine's own agent here.
+fn own_login(config: &Config, host: &Host, args: &[&str]) -> Result<(Command, Stdio), Error> {
+    Ok(if host.local {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", AGENT, "daneel-agent"]).args(args).env(
+            "DANEEL_TMUX_SOCKET",
+            crate::local::socket(config).unwrap_or_else(|| "/dev/null".into()),
+        );
+        c.env_remove("TMUX");
+        (c, Stdio::null())
+    } else {
+        let mut c = Command::new(&config.ssh_program);
+        c.env("SSH_ASKPASS_REQUIRE", "never");
+        if let Some(f) = &config.ssh_config {
+            c.arg("-F").arg(f);
+        }
+        // as history: the user's own login, a connection of its own, nothing forwarded
+        c.args(["-T", "-a", "-x", "-e", "none", "-S", "none"]);
+        for o in [
+            "BatchMode=yes",
+            "ControlMaster=no",
+            "StrictHostKeyChecking=yes",
+            "ClearAllForwardings=yes",
+            "RemoteCommand=none",
+            "PermitLocalCommand=no",
+            "SessionType=default",
+            "ForkAfterAuthentication=no",
+            "UpdateHostKeys=no",
+            "LogLevel=ERROR",
+            "ConnectTimeout=10",
+            "ServerAliveInterval=5",
+            "ServerAliveCountMax=2",
+        ] {
+            c.arg("-o").arg(o);
+        }
+        let input = if host.streamed {
+            c.args(["-o", "StdinNull=no"]);
+            let script = memory_file(AGENT.as_bytes())
+                .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
+            c.arg("--").arg(&host.ssh).arg(quote::join(
+                ["sh", "-s", "--"].into_iter().chain(args.iter().copied()),
+            ));
+            script.into()
+        } else {
+            c.arg("--").arg(&host.ssh).arg(quote::join(
+                [host.agent.as_str()]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            ));
+            Stdio::null()
+        };
+        (c, input)
+    })
 }
 
 /// The agent's answer: only its `NEW <nonce> …` line (a user's hook may print), on the server that was asked for.
@@ -227,6 +235,123 @@ pub(crate) fn made(
         (Some(n), _) => e(Code::AgentError, format!("its agent ended with status {n}{MAYBE}")),
         (None, _) => e(Code::AgentError, format!("its agent was stopped by a signal{MAYBE}")),
     }
+}
+
+/// What a host's agent said to dirs, for board 46's dialog: the programs new can start there, the folders in a folder, its recent ones.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub programs: Vec<String>,
+    pub dirs: Vec<String>,
+    pub recent: Vec<String>,
+    /// More folders or recent ones than were listed.
+    pub more: bool,
+}
+
+/// Lists FOLDER on the host, read only, over the user's own login as new.
+pub fn dirs(
+    config: &Config,
+    host: &Host,
+    folder: &str,
+    deadline: Duration,
+) -> Result<Listed, Error> {
+    check(folder, "shell", "n")?;
+    let nonce = nonce();
+    let (mut c, input) = own_login(config, host, &["dirs", folder, nonce.as_str()])?;
+    let f = match run_with(&mut c, input, deadline, 1 << 20) {
+        Ok(f) => f,
+        Err(RunError::Timeout) => {
+            return Err(Error::new(
+                Code::HostTimeout,
+                format!("no answer within {} s", deadline.as_secs()),
+            ));
+        }
+        Err(RunError::TooLarge) => {
+            return Err(Error::new(Code::TooLarge, "more folders than can be shown"));
+        }
+        Err(RunError::Io(e) | RunError::Spawn(e)) => {
+            return Err(Error::new(
+                Code::Spawn,
+                format!("cannot ask {}: {e}", host.name),
+            ));
+        }
+    };
+    listed(&f, &nonce, &host.name, folder, host.local)
+}
+
+/// Only what is between `DIRS <nonce>` and `END <nonce>` (a login's rc files may print before), only P, D, R and MORE lines, each name
+/// cleaned of control characters before anything draws it (C1 ones pass the agent's filter: audit).
+pub(crate) fn listed(
+    f: &Finished,
+    nonce: &str,
+    host: &str,
+    folder: &str,
+    local: bool,
+) -> Result<Listed, Error> {
+    let out = String::from_utf8_lossy(&f.stdout);
+    let last = out.lines().next_back().unwrap_or_default();
+    let code = last
+        .strip_prefix("ERR ")
+        .filter(|c| daneel_proto::is_token(c, 64));
+    match (f.status.code(), code) {
+        (Some(0), _) => {}
+        (Some(255), _) if !local => return Err(failure(&String::from_utf8_lossy(&f.stderr))),
+        (Some(2), Some("no_folder")) => {
+            return Err(Error::new(
+                Code::FolderMissing,
+                format!("folder {folder} does not exist on {host} · daneel never creates folders"),
+            ));
+        }
+        (Some(2), Some("no_access")) => {
+            return Err(Error::new(
+                Code::FolderMissing,
+                format!("folder {folder} cannot be read on {host}"),
+            ));
+        }
+        (Some(2), Some("unknown_verb") | None) | (Some(126 | 127), _) => {
+            return Err(Error::new(
+                Code::AgentMissing,
+                format!("{host}'s daneel-agent cannot list folders (too old, or not there)"),
+            ));
+        }
+        (_, Some(c)) => {
+            return Err(Error::new(
+                Code::AgentError,
+                format!("{host}'s agent refused it: {c}"),
+            ));
+        }
+        (s, None) => {
+            return Err(Error::new(
+                Code::AgentError,
+                format!("its agent ended with status {s:?}"),
+            ));
+        }
+    }
+    let (start, end) = (format!("DIRS {nonce}"), format!("END {nonce}"));
+    let mut lines = out.lines().skip_while(|l| *l != start);
+    if lines.next().is_none() || out.lines().next_back() != Some(end.as_str()) {
+        return Err(Error::new(
+            Code::AgentProtocol,
+            format!("{host}'s answer to dirs is not understood"),
+        ));
+    }
+    let mut got = Listed::default();
+    for l in lines.take_while(|l| *l != end) {
+        if let Some(p) = l.strip_prefix("P ") {
+            got.programs = p
+                .split(',')
+                .filter(|p| PROGRAMS.contains(p))
+                .map(str::to_owned)
+                .collect();
+        } else if let Some(d) = l.strip_prefix("D ") {
+            got.dirs.push(daneel_proto::clean(d));
+        } else if let Some(r) = l.strip_prefix("R ") {
+            got.recent.push(daneel_proto::clean(r));
+        } else if l.starts_with("MORE ") {
+            got.more = true;
+        }
+    }
+    got.dirs.sort_unstable();
+    Ok(got)
 }
 
 #[cfg(test)]
@@ -310,6 +435,32 @@ mod tests {
             said(2, "ERR no_folder\n").message,
             "folder ~/src/mobilee does not exist on h · daneel never creates folders"
         );
+    }
+
+    /// dirs as the client takes it: only between DIRS and END of its nonce, only P D R MORE, programs from the list, names cleaned, sorted.
+    #[test]
+    fn what_dirs_answered() {
+        let out = "motd line\nDIRS n1\nP shell,claude,rm\nD web\nD api\nD x\u{9b}y\nR /src/web\nNOISE\nMORE D\nEND n1\n";
+        let got = listed(&done(0, out), "n1", "h", "/src", false).expect("listed");
+        assert_eq!(got.programs, ["shell", "claude"]);
+        assert_eq!(got.dirs, ["api", "web", "x\u{fffd}y"]);
+        assert_eq!(
+            (got.recent.as_slice(), got.more),
+            (["/src/web".to_owned()].as_slice(), true)
+        );
+        for (c, out, want) in [
+            (0, "DIRS n0\nEND n0\n", Code::AgentProtocol),
+            (0, "DIRS n1\nD a\n", Code::AgentProtocol),
+            (2, "ERR no_folder\n", Code::FolderMissing),
+            (2, "ERR no_access\n", Code::FolderMissing),
+            (2, "ERR unknown_verb\n", Code::AgentMissing),
+        ] {
+            assert_eq!(
+                listed(&done(c, out), "n1", "h", "/src", false).map_err(|e| e.code),
+                Err(want),
+                "{c} {out}"
+            );
+        }
     }
 
     #[test]

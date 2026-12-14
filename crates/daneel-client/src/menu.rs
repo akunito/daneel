@@ -350,6 +350,20 @@ pub(crate) fn fix_popup(program: &str, at: usize) -> String {
     )
 }
 
+/// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast. As fix_popup.
+pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
+    let c = |v: u32| format!("#{v:06x}");
+    let on = at.map_or(String::new(), |at| format!(" --on @{at}"));
+    format!(
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' new session ' -e DANEEL_CLIENT=#{{client_name}} '{} new --popup{on}'\"",
+        c(theme::UI),
+        c(theme::PANEL),
+        c(theme::PANEL),
+        c(theme::TEXT),
+        hash(program)
+    )
+}
+
 pub(crate) fn doctor_popup(program: &str) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
@@ -411,7 +425,15 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         entries.push(item("What to do…", "", fix_popup(r.program, at)));
     }
     // board 27: online and here; elsewhere greyed with why (the title)
-    entries.push(grey(format!("New session on {n}… · not built yet"), "n"));
+    if matches!(s, HostState::Here | HostState::Online) {
+        entries.push(item(
+            format!("New session on {n}…"),
+            "n",
+            new_popup(r.program, Some(at)),
+        ));
+    } else {
+        entries.push(grey(format!("New session on {n}…"), "n"));
+    }
     // board 27's two lines: after what opens, and after what mends
     entries.push(Entry::Line);
     if matches!(
@@ -458,7 +480,7 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     let entries = vec![
         item("Daneel panel", "", r.panel("")),
         item("Command palette", ":", hash(r.palette)),
-        grey("New session on… · not built yet", "n"),
+        item("New session on…", "n", new_popup(r.program, None)),
         Entry::Line,
         item("Keys and help", "?", r.panel(" --keys")),
         grey("Settings… · not built yet", ","),
@@ -649,7 +671,7 @@ mod tests {
                     "{run}"
                 );
             }
-            expect.push(("n", true));
+            expect.push(("n", !matches!(s, HostState::Here | HostState::Online)));
             if connect {
                 expect.push(("C", false));
             }
@@ -803,11 +825,7 @@ mod tests {
         assert_eq!(&a[..4], ["display-menu", "-O", "-M", "-b"]);
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
         assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
-        assert!(
-            a.iter()
-                .any(|s| s == "-New session on host-##x… · not built yet"),
-            "{a:?}"
-        );
+        assert!(a.iter().any(|s| s == "New session on host-##x…"), "{a:?}");
         assert!(a.iter().any(|s| s == "PANEL --host @2 ##{x}"), "{a:?}");
         let off = host_menu(&h, HostState::Off).argv("client-1", "12", "%3");
         assert!(

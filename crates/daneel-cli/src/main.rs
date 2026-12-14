@@ -97,6 +97,8 @@ struct Args {
     detect: bool,
     /// `new --on HOST` and `new --name NAME` (board 46).
     on: Option<String>,
+    /// `fix --popup` and `new --popup`: the menus' popups (boards 44, 46).
+    popup: bool,
     name: Option<String>,
     /// `panel --host NAME`.
     host: Option<String>,
@@ -168,6 +170,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         detect: false,
         on: None,
         name: None,
+        popup: false,
         host: None,
         section: None,
         changed: false,
@@ -215,6 +218,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             if a.out.replace(f).is_some() {
                 return Err(usage("--out is given twice"));
             }
+        } else if arg == "--popup" {
+            a.popup = true;
         } else if arg == "--on" || arg == "--name" {
             let what = if arg == "--on" {
                 "--on needs a host"
@@ -323,6 +328,9 @@ fn run(a: &Args) -> Result<Output, Error> {
     }
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
+    }
+    if a.popup && !matches!(words.as_slice(), ["fix" | "new", ..]) {
+        return Err(usage("--popup goes with fix or new"));
     }
     if (a.on.is_some() || a.name.is_some()) && words.first() != Some(&"new") {
         return Err(usage("--on and --name go with new"));
@@ -758,10 +766,25 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         // Board 46: a session on a host, as the dialog makes it; it starts a program on another machine, so --dry-run says what it would do
         #[cfg(feature = "client")]
-        ["new", folder, program] => new_session(a, folder, program),
+        ["new", folder @ ..] if a.popup && !a.json && folder.len() <= 1 => {
+            let c = load(a)?;
+            let host = match &a.on {
+                Some(h) => Some(host_named(&c, h)?),
+                None => None,
+            };
+            daneel_tui::new_popup(
+                &c,
+                host.as_deref(),
+                folder.first().copied().unwrap_or("~/"),
+                runtime().as_deref(),
+            )?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        ["new", folder, program] if !a.popup => new_session(a, folder, program),
         // Board 44's "What to do…" as the host chip menu opens it: the same, in a popup, with C and y.
         #[cfg(feature = "client")]
-        ["fix", "--popup", name] if !a.json => {
+        ["fix", name] if a.popup && !a.json => {
             let c = load(a)?;
             let name = host_named(&c, name)?;
             let host = c
