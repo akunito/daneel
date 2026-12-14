@@ -643,12 +643,15 @@ fn run(a: &Args) -> Result<Output, Error> {
             let c = load(a)?;
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
-                .map_err(|e| told(&c, verb, e))?;
-            let hosts = hosts_now(&c, &runtime).map_err(|e| told(&c, verb, e))?;
+                .map_err(|e| if a.dry_run { e } else { told(&c, verb, e) })?;
+            let hosts = hosts_now(&c, &runtime)
+                .map_err(|e| if a.dry_run { e } else { told(&c, verb, e) })?;
             let on = *verb == "snooze";
             let minutes = if on { c.snooze_minutes } else { 0 };
             let (mut n, mut lost, mut failed) = (0, 0, None);
             let mut would = Vec::new();
+            // a pane of a session group is listed in each of its sessions: once here (audit: unsnooze --all said "1 done, 1 not")
+            let mut seen: Vec<(&str, u32)> = Vec::new();
             // the hosts the counts menu counts: its label says how many (audit D4a)
             for h in hosts.iter().filter(|h| h.counts()) {
                 let Some(s) = h.server else { continue };
@@ -658,9 +661,10 @@ fn run(a: &Args) -> Result<Output, Error> {
                     let Ok(pane) = u32::try_from(p.pane_id) else {
                         continue;
                     };
-                    if !asks || (p.snoozed > 0) == on {
+                    if !asks || (p.snoozed > 0) == on || seen.contains(&(&h.name[..], pane)) {
                         continue;
                     }
+                    seen.push((&h.name, pane));
                     if a.dry_run {
                         would.push((h.name.clone(), server.clone(), pane));
                         continue;
@@ -1550,7 +1554,7 @@ fn config_export(a: &Args) -> Result<Output, Error> {
 }
 
 /// What the service would refuse, from what it said last (the snapshot): its words, as daneel_client::snooze gives them. The service checks
-/// again when it is done for real.
+/// again when it is done for real; for up to a poll they may differ (audits: an unsnooze of a snooze that just ran out is ok there, refused here).
 #[cfg(feature = "client")]
 fn would_check(
     c: &Config,

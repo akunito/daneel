@@ -341,23 +341,29 @@ fn render(
     while !rest.is_empty() {
         let mut n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
         // A row as wide as the pane that goes on in the next one is one line, as -J would have made it (proto width_row): only between two
-        // printable ASCII bytes, which is what a secret is made of; a rule of box characters stays a row of its own.
-        let mut line =
-            if width > 0 && goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
-                joined.clear();
+        // printable ASCII bytes, which is what a secret is made of; a rule of box characters stays a row of its own. Only to redact (an export
+        // without it is the rows as they are), and to JOIN_MAX bytes: a secret is shorter, and a history of full rows (base64 -w at the
+        // pane's width) would else be one line that `newest` cannot cut.
+        let mut line = if redact
+            && width > 0
+            && goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width)
+        {
+            joined.clear();
+            joined.extend_from_slice(&rest[..n]);
+            loop {
+                rest = &rest[n + 1..];
+                n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
                 joined.extend_from_slice(&rest[..n]);
-                loop {
-                    rest = &rest[n + 1..];
-                    n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-                    joined.extend_from_slice(&rest[..n]);
-                    if !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width) {
-                        break;
-                    }
+                if joined.len() > JOIN_MAX
+                    || !goes_on(&rest[..n], rest.get(n + 1..).unwrap_or_default(), width)
+                {
+                    break;
                 }
-                &joined[..]
-            } else {
-                &rest[..n]
-            };
+            }
+            &joined[..]
+        } else {
+            &rest[..n]
+        };
         rest = rest.get(n + 1..).unwrap_or_default();
         // -J keeps the blanks a line was drawn with.
         if format == Format::Txt {
@@ -386,56 +392,123 @@ fn render(
     (bytes, lines, r.found, cut)
 }
 
+/// The longest line rows are joined into.
+const JOIN_MAX: usize = 8192;
+
 /// Whether `row` fills a pane `width` cells wide (or a whole number of times, after -J) and ends in a printable ASCII byte, and `next` begins with
-/// one. Escapes take no cell; a character of the wide ranges takes two (a guess past them errs on not joining).
+/// one. Never at a run of five dashes on either side (Opus audit: an RSA key's BEGIN line is 31 cells, and joined to its first line
+/// of base64 no key block opened, so the key went out whole), nor where a cell cannot be counted (a tab, a control byte).
 fn goes_on(row: &[u8], next: &[u8], width: usize) -> bool {
-    let (cells, last) = cells(row);
-    cells > 0 && cells % width == 0 && last.is_ascii_graphic() && first(next).is_ascii_graphic()
+    let Some((cells, tail)) = cells(row) else {
+        return false;
+    };
+    let head = first(next);
+    cells > 0
+        && cells % width == 0
+        && tail[4].is_ascii_graphic()
+        && head[0].is_ascii_graphic()
+        && &tail != b"-----"
+        && &head != b"-----"
 }
 
-/// The cells of a row and its last byte of text.
-fn cells(row: &[u8]) -> (usize, u8) {
-    let (mut n, mut last, mut i) = (0, 0, 0);
+/// The cells of a row and its last five bytes of text; None where a cell cannot be told. tmux's widths, as far as a short table goes: the
+/// combining marks and the joiners take none, East Asian wide characters and emoji two. Past it a row is not joined, or joined wrongly: best effort.
+fn cells(row: &[u8]) -> Option<(usize, [u8; 5])> {
+    let (mut n, mut tail, mut i) = (0, [0u8; 5], 0);
     while i < row.len() {
         let b = row[i];
         if b == 0x1b {
             i = skip_escape(row, i);
             continue;
         }
-        let (len, wide) = match b {
-            0..=0x7f => (1, false),
-            0xc0..=0xdf => (2, false),
-            0xe0..=0xef => {
-                let c = (u32::from(b & 0x0f) << 12)
-                    | (u32::from(row.get(i + 1).copied().unwrap_or(0) & 0x3f) << 6)
-                    | u32::from(row.get(i + 2).copied().unwrap_or(0) & 0x3f);
-                (
-                    3,
-                    matches!(c, 0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe30..=0xfe4f | 0xff00..=0xff60 | 0xffe0..=0xffe6),
-                )
+        let byte = |k: usize| u32::from(row.get(i + k).copied().unwrap_or(0) & 0x3f);
+        let (len, w) = match b {
+            0x20..=0x7e => (1, 1),
+            // a tab's cells are not known here, nor a control byte's
+            0..=0x1f | 0x7f => return None,
+            0xc0..=0xdf => {
+                let c = (u32::from(b & 0x1f) << 6) | byte(1);
+                (2, usize::from(!matches!(c, 0x300..=0x36f)))
             }
-            0xf0..=0xf7 => (4, true),
+            0xe0..=0xef => {
+                let c = (u32::from(b & 0x0f) << 12) | (byte(1) << 6) | byte(2);
+                let w = match c {
+                    0x200b..=0x200f
+                    | 0x2028..=0x202e
+                    | 0x2060..=0x2064
+                    | 0x20d0..=0x20ff
+                    | 0xfe00..=0xfe0f => 0,
+                    0x1100..=0x115f
+                    | 0x231a..=0x231b
+                    | 0x23e9..=0x23ec
+                    | 0x23f0
+                    | 0x23f3
+                    | 0x25fd..=0x25fe
+                    | 0x2614..=0x2615
+                    | 0x2648..=0x2653
+                    | 0x267f
+                    | 0x2693
+                    | 0x26a1
+                    | 0x26aa..=0x26ab
+                    | 0x26bd..=0x26be
+                    | 0x26c4..=0x26c5
+                    | 0x26ce
+                    | 0x26d4
+                    | 0x26ea
+                    | 0x26f2..=0x26f3
+                    | 0x26f5
+                    | 0x26fa
+                    | 0x26fd
+                    | 0x2705
+                    | 0x270a..=0x270b
+                    | 0x2728
+                    | 0x274c
+                    | 0x274e
+                    | 0x2753..=0x2755
+                    | 0x2757
+                    | 0x2795..=0x2797
+                    | 0x27b0
+                    | 0x27bf
+                    | 0x2b1b..=0x2b1c
+                    | 0x2b50
+                    | 0x2b55
+                    | 0x2e80..=0xa4cf
+                    | 0xac00..=0xd7a3
+                    | 0xf900..=0xfaff
+                    | 0xfe30..=0xfe4f
+                    | 0xff00..=0xff60
+                    | 0xffe0..=0xffe6 => 2,
+                    _ => 1,
+                };
+                (3, w)
+            }
+            // tags and variation selectors take none; the rest of the planes past the first, emoji and CJK, two
+            0xf0..=0xf7 => (4, if b == 0xf3 && byte(1) == 0x20 { 0 } else { 2 }),
             // a continuation byte out of place: one cell, as tmux draws an invalid byte
-            _ => (1, false),
+            _ => (1, 1),
         };
-        n += if wide { 2 } else { 1 };
-        last = b;
-        i += len;
+        n += w;
+        tail.rotate_left(1);
+        // a character past ASCII is no byte of a secret: 0x80 stands for it
+        tail[4] = if len == 1 { b } else { 0x80 };
+        i = (i + len).min(row.len());
     }
-    (n, last)
+    Some((n, tail))
 }
 
-/// The first byte of text of a row.
-fn first(row: &[u8]) -> u8 {
-    let mut i = 0;
-    while i < row.len() {
+/// The first five bytes of text of a row (0 past its end).
+fn first(row: &[u8]) -> [u8; 5] {
+    let (mut out, mut k, mut i) = ([0u8; 5], 0, 0);
+    while i < row.len() && k < 5 {
         if row[i] == 0x1b {
             i = skip_escape(row, i);
         } else {
-            return row[i];
+            out[k] = row[i];
+            k += 1;
+            i += 1;
         }
     }
-    0
+    out
 }
 
 /// Past an escape at `i`: CSI to its final byte, OSC to BEL or ST, any other to its next byte.
@@ -857,6 +930,48 @@ mod tests {
             // (a text export drops the blanks at a row's end, as before)
             assert_eq!(txt(body, w), body.replace(" \n", "\n"), "{body}");
         }
+        // never at a key's markers (Opus audit: BEGIN and its first line of base64 joined, no key block opened), at any width that fits them
+        let begin = concat!("-----BEGIN RSA PRIVATE", " KEY-----");
+        let end = concat!("-----END RSA PRIVATE", " KEY-----");
+        let key = format!(
+            "{begin}\nMIIEowIBAAKCAQEA0123456789abcdef01\nabcdefghijklmnopqrstuvwxyz0123456\n{end}\nafter\n"
+        );
+        assert!(
+            !txt(&key, 31).contains("MIIEow") && txt(&key, 31) == txt(&key, 0),
+            "{}",
+            txt(&key, 31)
+        );
+        let grep =
+            format!("keys/x:{begin}\nkeys/x-MIIEowIBAAKCAQEA0123456789abcdef01\nkeys/x-{end}\n");
+        assert!(!txt(&grep, 38).contains("MIIEow"), "{}", txt(&grep, 38));
+        // not without redaction; cells it cannot count (a tab); zero-width and wide characters as tmux counts them
+        let raw = |s: &str, w| {
+            String::from_utf8(render(s.as_bytes(), Format::Txt, false, MAX, false, w).0)
+                .expect("UTF-8")
+        };
+        assert_eq!(
+            raw("export API_K\nEY=zzzz9999notreal\n", 12),
+            "export API_K\nEY=zzzz9999notreal\n"
+        );
+        assert_eq!(
+            txt("expor\tAPI_K\nEY=zzzz9999notreal\n", 12),
+            "expor\tAPI_K\nEY=zzzz9999notreal\n"
+        );
+        assert_eq!(
+            txt("cafe\u{301} API_KE\nY=zzzz9999notreal\n", 11),
+            "cafe\u{301} API_KEY=«redacted:api_key»\n"
+        );
+        assert_eq!(
+            txt("\u{26a1} export API_K\nEY=zzzz9999notreal\n", 15),
+            "\u{26a1} export API_KEY=«redacted:api_key»\n"
+        );
+        // full rows without end are cut into lines of JOIN_MAX or so: `newest` keeps whole lines
+        let full = "A".repeat(12) + "\n";
+        assert!(
+            txt(&full.repeat(4000), 12)
+                .lines()
+                .all(|l| l.len() <= JOIN_MAX + 12)
+        );
         // escapes take no cell, at the end of one row and the start of the next
         let ansi = "\x1b[1mexport API_K\x1b[0m\n\x1b[32mEY=zzzz9999notreal\n";
         let got = String::from_utf8(render(ansi.as_bytes(), Format::Ansi, true, MAX, false, 12).0)

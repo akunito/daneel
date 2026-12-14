@@ -3,7 +3,10 @@
 //! so every cut falls between two characters. Every scan of a line is linear: one line can be a whole history (`capture-pane -J` joins wrapped rows),
 //! and the step audit measured 49 s for 1 MiB of `A_TOKEN=` before the scans were memoised.
 //! What it cannot see: a secret that a program broke over two lines itself somewhere but at the pane's edge (agent TUIs wrap their own text at
-//! a word, with a margin; `-J` joins only tmux's wraps). At the edge, export joins the rows first (export.rs goes_on: zsh's line editor).
+//! a word, with a margin; `-J` joins only tmux's wraps). At the edge, export joins the rows first (export.rs goes_on: zsh's line editor), but only
+//! between two characters that are not blank (a cut at the blank before a value leaves the value alone on its row), by the pane's width now (rows
+//! drawn before a resize or a zoom are not joined, or wrongly), and with tmux's widths only as far as a short table knows them. The price: a line
+//! that only happened to fill the pane is joined to the next one too (redacted exports only; audits Opus and DeepSeek).
 
 /// What was taken out, by kind, in the order first seen.
 #[derive(Default, Debug, PartialEq, Eq)]

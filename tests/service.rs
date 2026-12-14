@@ -713,9 +713,14 @@ fn a_snoozed_ask_leaves_the_counts() {
         .and_then(Value::as_array)
         .map(|w| w.len());
     assert!(rc == Some(0) && would == Some(1), "{v}");
-    // a snooze sent would show on the bar within one poll (500 ms): two of them pass, and it still asks
-    std::thread::sleep(std::time::Duration::from_millis(1200)); // sleep: what must not happen has no event to wait for
-    l.wait_status("not snoozed by a dry run", |s| s == "!1 ✓1\n");
+    // the service takes a snooze at once: nothing taken now is nothing taken (audit: no sleep)
+    let (_, v) = run(&["ls"]);
+    let blocked = v
+        .get("data")
+        .and_then(|d| d.get("counts"))
+        .and_then(|c| c.get("blocked"))
+        .and_then(Value::as_i64);
+    assert_eq!(blocked, Some(1), "{v}");
     // Snoozed: not counted. Unsnoozed: counted again.
     let (rc, v) = run(&["snooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0), "{v}");

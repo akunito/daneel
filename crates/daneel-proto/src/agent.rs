@@ -20,7 +20,11 @@ pub fn agent_constants() -> String {
     );
     // and the pane's width, on a row of its own that a client of before skips (fewer than three fields): a row a program wrapped itself has no
     // wrap mark for `-J` (see `width_row`)
-    s.push_str("WIDTH_ROW=$(printf 'w\\t#{pane_width}')\n");
+    let _ = writeln!(
+        s,
+        "WIDTH_ROW=$(printf '{}')",
+        width_row().replace('\t', "\\t")
+    );
     s
 }
 
