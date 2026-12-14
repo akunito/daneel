@@ -5,9 +5,9 @@
 mod scenes;
 mod support;
 
-use daneel_client::{BAR_COUNTS, BAR_COUNTS_WIDTH, BAR_FORMAT, BAR_HOSTS};
+use daneel_client::{BAR_COUNTS, BAR_COUNTS_WIDTH, BAR_FORMAT, BAR_HOSTS, VIEW_HEADER};
 use daneel_json::Value;
-use daneel_lab::{Hosts, Server, check_golden, frame_text, parse_capture, tmux_present};
+use daneel_lab::{Hosts, Server, check_golden, frame_text, parse_capture, tmux_present, until};
 use std::os::unix::fs::MetadataExt;
 use std::time::{Duration, Instant};
 use support::*;
@@ -2145,4 +2145,115 @@ fn a_host_hidden_from_one_bar() {
         t(&["show-environment", "-gh", "DANEEL_HIDDEN"]).trim_end(),
         "DANEEL_HIDDEN=␞"
     );
+}
+
+/// Measured on the lab's tmux: display-message -p keeps `##` as `##` (the style parser turns it into one `#`), so the text is read as tmux draws it: the `#[...]` blocks out, then `##` as `#`.
+fn drawn(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('#') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if let Some(r) = rest.strip_prefix("##") {
+            out.push('#');
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("#[") {
+            rest = r.split_once(']').map_or("", |(_, t)| t);
+        } else {
+            out.push('#');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn the_view_header_says_where_and_what() {
+    let (true, Some(sshd)) = (tmux_present(), daneel_lab::sshd()) else {
+        return;
+    };
+    let h = Hosts::start("vhead", &sshd, &["host-a"]);
+    let t = |args: &[&str]| h.tmux("host-a", args);
+    t(&["set-option", "-w", "-t", "main:0", "@daneel_host", "host-b"]);
+    t(&["set-environment", "-g", "DANEEL_SELF", "host-a"]);
+    let pane = t(&["display-message", "-p", "-t", "main:0", "#{pane_id}"]);
+    // Measured on the lab's tmux: select-pane -T expands formats in the title (`#{pid}` became a number), which a real title never does; the title comes by OSC 2, as an agent's does.
+    let raw = |title: &str| {
+        t(&[
+            "respawn-pane",
+            "-k",
+            "-t",
+            &pane,
+            "-e",
+            &format!("T={title}"),
+            "printf '\\033]2;%s\\033\\\\' \"$T\"; exec sleep 600",
+        ]);
+        until(
+            "the title is set",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let got = t(&["display-message", "-p", "-t", &pane, "#{pane_title}"]);
+                (got == title).then_some(()).ok_or(got)
+            },
+        );
+        t(&["display-message", "-p", "-t", &pane, VIEW_HEADER])
+    };
+    let said = |title: &str| drawn(&raw(title));
+    let live = |name: &str, tail: &str| {
+        format!(
+            "host-b \u{203a} {name} \u{b7} viewed from host-a \u{b7} input goes to host-b{tail}"
+        )
+    };
+    let cases = [
+        (
+            "blocked:permission|mobile",
+            live("mobile", " \u{b7} ! host-b: asks permission"),
+        ),
+        (
+            "blocked:question|mobile",
+            live("mobile", " \u{b7} ! host-b: asks question"),
+        ),
+        (
+            "blocked:auth|mobile",
+            live("mobile", " \u{b7} ! host-b: asks auth"),
+        ),
+        ("ask|mobile", live("mobile", " \u{b7} ! host-b: asks")),
+        ("blocked|mobile", live("mobile", " \u{b7} ! host-b: asks")),
+        ("error|api", live("api", " \u{b7} \u{2717} host-b: error")),
+        ("done|web", live("web", " \u{b7} \u{2713} host-b: done")),
+        ("busy|x", live("x", " \u{b7} \u{29d7} host-b: working")),
+        ("working|x", live("x", " \u{b7} \u{29d7} host-b: working")),
+        ("idle|x", live("x", "")),
+        ("wait|x", live("x", "")),
+        ("|x", live("x", "")),
+        (
+            "off|host-b",
+            "host-b \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes"
+                .to_owned(),
+        ),
+        ("done|a|b", live("a|b", " \u{b7} \u{2713} host-b: done")),
+    ];
+    for (title, want) in &cases {
+        assert_eq!(&said(title), want, "{title}");
+    }
+
+    // A name that is a format or a style shows as typed, and adds no style of its own.
+    let hostile = "error|#[fg=red]#{pid}#";
+    let (plain, bad) = (raw("error|api"), raw(hostile));
+    assert_eq!(
+        drawn(&bad),
+        live("#[fg=red]#{pid}#", " \u{b7} \u{2717} host-b: error")
+    );
+    assert!(bad.contains("##[fg=red]##{pid}##"), "{bad}");
+    // the one `#[` more is the name's own, as `##[`: text to the style parser
+    assert_eq!(plain.matches("#[").count() + 1, bad.matches("#[").count());
+
+    t(&["set-environment", "-gu", "DANEEL_SELF"]);
+    assert_eq!(
+        said("done|web"),
+        "host-b \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
+    );
+    t(&["kill-server"]);
 }

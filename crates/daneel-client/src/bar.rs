@@ -23,6 +23,25 @@ pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2
 /// the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
 pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
+/// The header of a view tab (its pane-border-format): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME` while the view is live and
+/// `off|HOST` after it ended. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
+pub const VIEW_HEADER: &str = concat!(
+    "#{?#{m:off|*,#{pane_title}},",
+    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} ◐ connection lost · r tries again · Enter closes",
+    ",",
+    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} #[fg=#c9d1dc]#{s/^[^|]*[|]//:#{q/h:pane_title}}",
+    "#{?#{DANEEL_SELF},#[fg=#949dad] · #[fg=#c9d1dc]viewed from #{DANEEL_SELF},}",
+    "#[fg=#949dad] · #[fg=#c9d1dc]input goes to #{@daneel_host}",
+    "#{?#{m:blocked:permission|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks permission,",
+    "#{?#{m:blocked:question|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks question,",
+    "#{?#{m:blocked:auth|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks auth,",
+    "#{?#{||:#{m:ask|*,#{pane_title}},#{m:blocked|*,#{pane_title}}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks,",
+    "#{?#{m:error|*,#{pane_title}},#[fg=#949dad] · #[fg=#f27a80]\u{2717} #{@daneel_host}: error,",
+    "#{?#{m:done|*,#{pane_title}},#[fg=#949dad] · #[fg=#8fd18b]\u{2713} #{@daneel_host}: done,",
+    "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] · #[fg=#e6c07b]\u{29d7} #{@daneel_host}: working,}}}}}}}",
+    "}#[default]"
+);
+
 /// How long a line may be shown, and how often it is renewed.
 const VALID: Duration = Duration::from_secs(30);
 pub(crate) const RENEW: Duration = Duration::from_secs(10);
@@ -351,5 +370,32 @@ mod tests {
             ),
             [(true, 1797274264), (false, 1797274265)]
         );
+    }
+
+    /// nix/view-header.txt is VIEW_HEADER, for pane.nix to read; DANEEL_UPDATE_GOLDEN=1 rewrites it.
+    #[test]
+    fn the_view_header_file_is_the_format() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nix/view-header.txt");
+        if std::env::var_os("DANEEL_UPDATE_GOLDEN").is_some() {
+            std::fs::write(file, VIEW_HEADER).expect("write");
+        }
+        let have = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            have == VIEW_HEADER,
+            "nix/view-header.txt is not VIEW_HEADER: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client\n{VIEW_HEADER}"
+        );
+    }
+
+    /// The header's colours are the theme's.
+    #[test]
+    fn the_view_header_uses_the_theme() {
+        use daneel_core::theme::{ASKS, DIM, DONE, ERROR, TEXT, WORKING};
+        for c in [ASKS, DIM, DONE, ERROR, TEXT, WORKING] {
+            assert!(VIEW_HEADER.contains(&format!("fg=#{c:06x}]")), "{c:06x}");
+        }
+        let mut colours: Vec<&str> = VIEW_HEADER.split("fg=#").skip(1).map(|r| &r[..6]).collect();
+        colours.sort_unstable();
+        colours.dedup();
+        assert_eq!(colours.len(), 6, "{colours:?}");
     }
 }
