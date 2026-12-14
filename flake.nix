@@ -528,6 +528,17 @@
                 tm bind y run-shell -b "daneel panel"
                 if ownKeys >/dev/null; then echo "$t: prefix y runs Daneel and the check passed" >&2; exit 1; fi
                 tm unbind y
+                # an agent's state as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy, in the tab and in the
+                # pane's title (hand check D4, round 3: the bar knew only ask)
+                for w in ask:ask blocked:ask blocked:permission:ask blocked:auth:ask working:busy busy:busy done:done error:error; do
+                  tm set -p -t main @claude "''${w%:*}"
+                  got=$(tm display -p -t main '#{E:@daneel_tab_state}')
+                  [ "$got" = "''${w##*:}" ] || { echo "$t: @claude ''${w%:*} is $got in the tab, not ''${w##*:}" >&2; exit 1; }
+                done
+                for w in blocked:question working; do
+                  tm set -p -t main @claude "$w"
+                  tm display -p -t main '#{E:pane-border-format}' | grep -qE '! asks|working' || { echo "$t: @claude $w is not in the pane's title: $(tm display -p -t main '#{E:pane-border-format}')" >&2; exit 1; }
+                done
                 # bar.ctx: yellow (working) from bar.ctx.warn_pct, 85 by default (board Legend; it was 80); what the service pushed wins, and
                 # bar.ctx.show 0 hides it. The current tab's format, expanded for an agent's pane.
                 tm set -p -t main @claude ask
@@ -551,6 +562,15 @@
                 tag | grep -qF 'host-a' || { echo "$t: another machine's alias took this tab's" >&2; exit 1; }
                 tm set-environment -gh DANEEL_ALIASES '␞host-b␟other␞host-a␟lap top␞'
                 { tag | grep -qF 'lap top' && ! tag | grep -qF 'host-a'; } || { echo "$t: the alias is not the tab's host tag: $(tag)" >&2; exit 1; }
+                # the tab menu's title says the alias too, of this machine and of a view's (hand check D4, round 3: it said the name); names only:
+                # tmux writes · and — as _ in this sandbox's locale
+                title=$(grep -oE -- '-T "[^"]*"' ${tabMenu} | head -1 | sed -E 's/^-T "//; s/"$//')
+                tm set-environment -gh DANEEL_SELF host-c
+                tm set-environment -gh DANEEL_ALIASES '␞host-a␟lap top␞host-c␟desk␞'
+                tm display -p -t main "$title" | grep -qF 'lap top ' || { echo "$t: a view's tab menu does not say its alias: $(tm display -p -t main "$title")" >&2; exit 1; }
+                tm set -wu -t main @daneel_host
+                { tm display -p -t main "$title" | grep -qF 'desk ' && ! tm display -p -t main "$title" | grep -qF 'host-c'; } || { echo "$t: the tab menu does not say this machine's alias: $(tm display -p -t main "$title")" >&2; exit 1; }
+                tm set-environment -gu DANEEL_SELF
                 tm set-environment -gu DANEEL_ALIASES; tm set -wu -t main @daneel_host
                 # bar.key_strip: the strip shows under prefix only while it is not 0 (what the service pushed, else true)
                 grep -qF '#{&&:#{client_prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' ${on} || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }

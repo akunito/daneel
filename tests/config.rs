@@ -298,9 +298,11 @@ fn a_host_that_was_added_can_go() {
             .get("enabled_hosts")
             .and_then(Value::as_i64)
     };
-    assert_eq!(hosts(), Some(2), "still a host, by its own name");
-    h.ok(&["unset", "hosts.host-b"]);
-    assert_eq!(hosts(), Some(1));
+    // the table the unset emptied goes with it, and the host it declared (hand check D4, round 3: an empty `[hosts.X]` left behind kept a
+    // host on the bar, or a second copy of one another file declares)
+    assert_eq!(hosts(), Some(1), "the emptied table took the host with it");
+    let (_, v) = h.run(&["unset", "hosts.host-b"]);
+    assert!(v.to_string().contains("not set"), "{v}");
     h.put("local.toml", "hosts = { host-b = {} }\n");
     let (_, v) = h.run(&["unset", "hosts.host-b"]);
     assert!(v.to_string().contains("edit it"), "{v}");

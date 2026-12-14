@@ -34,6 +34,8 @@ let
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
+  # this machine's, the same way (hand check D4, round 3: the tab menu's title said the name, not the alias)
+  selfLabel = "#{?#{m/r:␞#{DANEEL_SELF}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{DANEEL_SELF}␟//:DANEEL_ALIASES}},#{DANEEL_SELF}}";
   pill = "#262c37";
   panel = "#171b23";
   slot = "#2b2342";
@@ -58,7 +60,11 @@ let
   # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
   # that machine's to choose: the state is only compared, and q/h keeps the name from being a style.
   shows = "#{m:*|*,#{pane_title}}";
-  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},#{@claude},#{?${quiet},,busy}}}";
+  # @claude as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy (hand check D4, round 3: the bar knew
+  # only ask). Globs, not s/…/: a regex is compiled at each evaluation (≈ 13 µs in a #{W:} loop, bar.nix's measure above). A view's title
+  # carries the bar's words already.
+  claudeState = "#{?#{m:blocked*,#{@claude}},ask,#{?#{==:#{@claude},working},busy,#{@claude}}}";
+  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},${claudeState},#{?${quiet},,busy}}}";
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
   # @daneel_tab_state, not @daneel_state: that name is for an option of a mirror's window (docs/concepts.md), which tmux would find first
@@ -330,7 +336,7 @@ let
   says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
-    ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},,#{?#{DANEEL_SELF},#{DANEEL_SELF} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
+    ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
     ''"Open here" "" { select-window }''

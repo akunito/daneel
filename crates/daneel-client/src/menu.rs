@@ -184,7 +184,9 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
         Health::Ok => HostState::Online,
         Health::Stuck(_) => HostState::Auth,
         Health::Unknown => HostState::Reconnecting,
-        Health::Failed(_) if h.age.is_some_and(|a| a < h.stale.after) => HostState::Reconnecting,
+        // as its chip says it (status.rs): off once what it said is older than stale.after; one that never answered is ◐ "no answer", not
+        // off (hand check D4, round 3: the title said off under a ◐ chip)
+        Health::Failed(_) if h.age.is_none_or(|a| a < h.stale.after) => HostState::Reconnecting,
         Health::Failed(_) => HostState::Off,
     }
 }
@@ -593,12 +595,13 @@ mod tests {
                 None,
                 HostState::Off,
             ),
+            // never answered: its chip is ◐ "no answer", so not off (hand check D4, round 3)
             (
                 "host-f",
                 Health::Failed("x".into()),
                 None,
                 None,
-                HostState::Off,
+                HostState::Reconnecting,
             ),
         ];
         for (name, health, age, own, want) in cases {

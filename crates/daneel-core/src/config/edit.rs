@@ -61,6 +61,29 @@ pub fn set_text_in(
     change(dir, scope, key, Some(&Value::Str(text.to_owned())), dry)
 }
 
+/// After an unset: the tables it left empty go too, from the key's own up (hand check D4, round 3: `[hosts.host-b]` left alone still
+/// declares the host). An empty table that was there before stays: it says something (`[hosts.host-a]` is a host by its own name).
+fn emptied(mut text: String, path: &[&str]) -> Result<String, EditError> {
+    let mut at = path.len() - 1;
+    while at > 0 {
+        let table = &path[..at];
+        let root = daneel_toml::parse(&text).map_err(EditError::Syntax)?;
+        let mut t = &root;
+        for k in table {
+            match t.get(k) {
+                Some(Value::Table(n)) => t = n,
+                _ => return Ok(text),
+            }
+        }
+        if !t.entries.is_empty() {
+            break;
+        }
+        text = daneel_toml::remove(&text, table)?;
+        at -= 1;
+    }
+    Ok(text)
+}
+
 pub fn unset(dir: &Path, key: &str, dry: bool) -> Result<Change, Error> {
     unset_in(dir, Scope::Local, key, dry)
 }
@@ -276,7 +299,7 @@ fn change_many(
             // A table that is there already stays as it is: an empty one adds nothing to it.
             Some(_) if empty && path_in(&text, &path) => Ok(text),
             Some(v) => daneel_toml::set(&text, &path, v),
-            None => daneel_toml::remove(&text, &path),
+            None => daneel_toml::remove(&text, &path).and_then(|t| emptied(t, &path)),
         }
         .map_err(|e| {
             let m = match (value, &e) {
@@ -504,6 +527,36 @@ mod tests {
         assert_eq!(
             nix_line(&["log", "level"], None, "log.level"),
             "take programs.daneel.settings.log.level out; or set log.level here with --scope local"
+        );
+    }
+
+    /// Hand check D4, round 3: an unset takes the tables it emptied with it, from the key's up; an empty table that was there stays.
+    #[test]
+    fn an_unset_takes_its_empty_tables() {
+        let text = "[hosts.host-a]\n\n[hosts.host-b]\nalias = \"x\"\n\n[hosts.host-c]\nalias = \"y\"\nssh = \"z\"\n";
+        let t = daneel_toml::remove(text, &["hosts", "host-b", "alias"]).expect("remove");
+        let t = emptied(t, &["hosts", "host-b", "alias"]).expect("emptied");
+        assert!(
+            !t.contains("host-b") && t.contains("[hosts.host-a]") && t.contains("[hosts.host-c]"),
+            "{t}"
+        );
+        let t = daneel_toml::remove(&t, &["hosts", "host-c", "alias"]).expect("remove");
+        let t = emptied(t, &["hosts", "host-c", "alias"]).expect("emptied");
+        assert!(
+            t.contains("[hosts.host-c]") && t.contains("ssh"),
+            "a table with more in it stays: {t}"
+        );
+        // the last host's last key: its table, and then hosts with it
+        let t = daneel_toml::remove(
+            "[hosts.host-b]\nalias = \"x\"\n",
+            &["hosts", "host-b", "alias"],
+        )
+        .expect("remove");
+        let t = emptied(t, &["hosts", "host-b", "alias"]).expect("emptied");
+        assert_eq!(
+            daneel_toml::parse(&t).expect("parse").entries.len(),
+            0,
+            "{t}"
         );
     }
 

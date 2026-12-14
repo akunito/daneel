@@ -17,7 +17,8 @@ let
   inherit (bar) ui ground text active dim working asks done error menuStyle pill bright;
   folder = "#{s|^.*/||:#{q/h:pane_current_path}}";
   program = "#{q/h:pane_current_command}";
-  is = s: "#{==:#{@claude},${s}}";
+  # the core's words for the same states (state.rs from_wire; hand check D4, round 3): blocked and blocked:* are ask, working is busy
+  is = s: if s == "ask" then "#{||:#{==:#{@claude},ask},#{m:blocked*,#{@claude}}}" else if s == "busy" then "#{||:#{==:#{@claude},busy},#{==:#{@claude},working}}" else "#{==:#{@claude},${s}}";
   # what its agent said, as the tabs show it; nothing for a pane without one
   state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error,}}}},}";
   # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
