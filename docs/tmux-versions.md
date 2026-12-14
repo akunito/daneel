@@ -86,6 +86,12 @@ What the code relies on that was measured on the tmux versions the project tests
 66. The view's own `client-detached` hook made a global `[99]` after the user's `[0]` and `[9]` only for the view's client; from the second round a client whose session read as the lab's ran it too. The test of "closing a view runs no hook of the user" is green on 3.7b, 3.8 and 3.8a. Measured 2026-12-14. `7540dc2`.
 67. The tmux keys the help lists are as 3.7b lists them with the bar's tmux.conf. Measured 2026-12-12 on 3.7b. `crates/daneel-client/src/own.rs:1097`.
 
+## Measured outside this repository
+
+Measured in an integration run of a tmux configuration that uses this module, not in this repository's own tests; kept here because the code depends on them.
+
+68. tmux 3.8 binds `prefix g` to `switch-client -T move` (its pane-move key table); 3.7b has no `prefix g`. Daneel's panel key takes it while Daneel is on (`bind g`, `nix/tmux/bar.nix:409`), so whatever turns Daneel off must give tmux's own `prefix g` back, chosen by the server's `#{version}` (a 3.8 client can talk to a 3.7b server), as the stock pane keys are (item 44). It was the whole difference between a configuration with Daneel turned off and one without it. Measured 2026-12-14.
+
 ## Hand checks: dangerous keys
 
 A maintainer's own tmux configuration may bind keys destructively: for example a config may bind `z` to `kill-window`, so a key sent by hand or by a script to "the" tmux can close real work. Hand checks and scripted key sends therefore use a lab server (`lab/tmux-lab.sh`, `dtl_start`) started with `-f /dev/null` or a known config, on its own `-S` socket, never the person's own server or configuration. Run `lab/check-live-tmux-dir` afterwards.
