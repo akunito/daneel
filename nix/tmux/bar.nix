@@ -112,6 +112,11 @@ let
   ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
 
+  pane = import ./pane.nix {
+    inherit lib;
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright; };
+  };
+
   drag = import ./drag.nix {
     inherit lib pkgs rows save;
     bar = { inherit ui ground status text active slot dim left right machine tab resting current menuStyle pushed; name = named; inherit (daneel.bar) hosts; };
@@ -352,7 +357,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it on both tmux); none on a tab of this machine (hand check D4)
     ''"#{?#{@daneel_target},Host #{s|/.*||:@daneel_target} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W >/dev/null 2>&1 || :" }''
-    ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
+    ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
   ];
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
@@ -374,6 +379,9 @@ let
 in
 {
   inherit rows line;
+  # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
+  paneLines = pane.lines;
+  unpane = pane.undo;
   bind = "bind g { ${panelCommand} }";
   # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
   next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next" }'';

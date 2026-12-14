@@ -480,15 +480,16 @@
                 }).config;
               bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
               # what the tmux configuration of a user reads (it was written for one in another repository)
-              read = [ "awayLines" "back" "bind" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" ];
+              read = [ "awayLines" "back" "bind" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
-              onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines);
+              onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines ++ bar.paneLines);
               on = pkgs.writeText "on.conf" onText;
               # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
               dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
               notUndone = text: lib.subtractLists (dnd (lib.concatLines bar.undrag)) (dnd text);
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
-              off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ]));
+              off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
+              paneStock = ./nix/tmux/pane-stock.conf;
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
@@ -635,7 +636,59 @@
                 tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
                 [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
                 tm set -g @daneel_rows_at 2
+                # board 21: a title row only in a window of two panes or more, not while one is zoomed (the owner's answer, 2026-12-13); the
+                # window-layout-changed hook keeps it so, and the load sets the windows there already. Each check is a function, so that its
+                # negative below can show it fails.
+                bs() { tm show -wv -t "$1" pane-border-status 2>/dev/null; }
+                hooks() { tm show-hooks -gw | grep -c 'window-layout-changed\[12\]'; }
+                [ "$(hooks)" = 1 ] || { echo "$t: no title hook" >&2; exit 1; }
+                [ "$(bs main:0)" = off ] || { echo "$t: a window of one pane has a title row: $(bs main:0)" >&2; exit 1; }
+                tm split-window -d -t main:0 /bin/sh
+                [ "$(bs main:0)" = top ] || { echo "$t: a window of two panes has no title row" >&2; exit 1; }
+                tm resize-pane -Z -t main:0.0; z=$(bs main:0); tm resize-pane -Z -t main:0.0
+                [ "$z" = off ] && [ "$(bs main:0)" = top ] || { echo "$t: a zoomed pane keeps its title row ($z)" >&2; exit 1; }
+                # the load, on a window that is not the current one too (#{W:} has a format of its own for the current window)
+                tm new-window -d -t main:9 /bin/sh; tm split-window -d -t main:9 /bin/sh
+                tm set -uw -t main:0 pane-border-status; tm set -uw -t main:9 pane-border-status; tm source-file ${on}
+                [ "$(bs main:0)" = top ] && [ "$(bs main:9)" = top ] || { echo "$t: the load did not set the windows that were there" >&2; exit 1; }
+                tm kill-window -t main:9
+                tm kill-pane -t main:0.1
+                [ "$(bs main:0)" = off ] || { echo "$t: one pane again, the title row stays" >&2; exit 1; }
+                # a floating pane is no second pane: the tab drag's shadow is one (audit: every drag over one pane gave it a title row)
+                tm new-pane -d -t main:0 -x 10 -y 3 -X 1 -Y 1 /bin/sh
+                [ "$(bs main:0)" = off ] || { echo "$t: a floating pane gave a window of one pane a title row" >&2; exit 1; }
+                tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
+                # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
+                grep -qF 'respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+                tm split-window -d -t main:0 /bin/sh
                 tm source-file ${off}
+                # the undo: no window keeps the option, no hook, and tmux's own pane keys (3.7b's: the hosts') are back
+                [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
+                # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
+                [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
+                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
+                panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
+                if [ "$("$t" -V)" = "tmux 3.7b" ]; then
+                  panes >$TMPDIR/panes
+                  cmp -s $TMPDIR/panes ${paneStock} || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff $TMPDIR/panes ${paneStock} >&2; exit 1; }
+                  # and the file is tmux's own: a server that never had Daneel
+                  "$t" -S $TMPDIR/p -f /dev/null new-session -d /bin/sh
+                  "$t" -S $TMPDIR/p list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/own
+                  "$t" -S $TMPDIR/p kill-server
+                  cmp -s $TMPDIR/own ${paneStock} || { echo "$t: pane-stock.conf is not tmux's own pane keys" >&2; diff $TMPDIR/own ${paneStock} >&2; exit 1; }
+                  # negative: a pane key that is not tmux's own is seen
+                  tm bind -n MouseDown1Pane select-pane -t =; panes >$TMPDIR/panes
+                  if cmp -s $TMPDIR/panes ${paneStock}; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
+                  tm source-file ${paneStock}
+                fi
+                # negatives: what each check above is to see, it sees (a hook left behind; a window of one pane with a row; a window's option)
+                tm set-hook -g 'window-layout-changed[12]' 'display-message x'
+                [ "$(hooks)" = 1 ] || { echo "$t: a title hook left behind passed the check" >&2; exit 1; }
+                tm set-hook -gu 'window-layout-changed[12]'
+                tm kill-pane -t main:0.1; tm set -w -t main:0 pane-border-status top
+                [ "$(bs main:0)" != off ] || { echo "$t: a title row on one pane passed the check" >&2; exit 1; }
+                [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
+                tm set -uw -t main:0 pane-border-status
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 # and every global option of the bar's (audit D3a: undrag was checked for two)
                 ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }

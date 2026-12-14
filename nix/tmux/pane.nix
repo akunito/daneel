@@ -1,0 +1,82 @@
+# A title row on each pane (board 21 · Pane drag): grip, index, program · the folder it is in, its agent's state and context. A click on it
+# selects the pane; a right-click opens the pane's menu. Drawn as control range 3, the title gets keys of its own (MouseDown1Control3,
+# MouseDown3Control3; measured on 3.7b and 3.8a), while a click on any other part of a border is still MouseDown1Border: resizing stays as
+# it is. Ranges 7 (3.8a), 8 and 9 are tmux's own border buttons (zoom, kill), which this format replaces.
+# Names chosen by programs go through q/h: a folder named `q#[norange]#[range=control|9]K` made a click on K kill the pane (measured on
+# 3.8a, entry audit 2026-12-13); #{b:} does not take a nested format, hence s|^.*/||. Menu commands carry ids only (see bar.nix).
+# A title is redrawn with the bar (refresh-client -S) and every status-interval, not when its folder or program changes (measured on
+# 3.7b and 3.8a): it lags as the bar does.
+# Only in a window of two panes or more, and not while one is zoomed (the owner's answer, 2026-12-13): with pane-border-status top a
+# window of one pane and a zoomed pane lose a row to the title too (measured, 3.7b and 3.8a), so the option is the window's, set by a
+# window-layout-changed hook (which fires once on a split, a zoom, its end and a kill, measured; setting it fires nothing more) and,
+# for the windows there already, by one pass over all of them (run-shell -C with #{S:#{W:…}}: tmux commands only, measured). respawn-window
+# -k fires no hook (measured; there is no after-respawn-window): the tab menu's Respawn turns the row off itself (bar.nix). The undo resets
+# pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status.
+{ lib, bar }:
+let
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright;
+  folder = "#{s|^.*/||:#{q/h:pane_current_path}}";
+  program = "#{q/h:pane_current_command}";
+  is = s: "#{==:#{@claude},${s}}";
+  # what its agent said, as the tabs show it; nothing for a pane without one
+  state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error,}}}},}";
+  # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
+  ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[fg=${working}]ctx #{@claude_ctx}%%,}";
+  # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
+  # (@daneel_noclicks); then they are tmux's selection and Daneel's menu, as in a shell. The wheel is not a click: the user's tmux configuration has it.
+  app = "#{&&:#{mouse_any_flag},#{!:#{@daneel_noclicks}}}";
+  chip = "#{?${app}, #[bg=#1f3d44]#[fg=#9fe3e8] ↖ clicks to app #[bg=default],}";
+  index = "#{?pane_active,#[bg=${active}]#[fg=${ground}],#[bg=${pill}]#[fg=${bright}]}#[bold] #{pane_index} #[nobold]#[bg=default]";
+  title = "#[range=control|3]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx}${chip} #[norange]#[default]";
+  id = "#{pane_id}";
+  # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
+  # pane gave it a title row; measured on 3.7b and 3.8a)
+  titled = "#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}";
+  menu = lib.concatStringsSep " " [
+    "display-menu -O ${menuStyle}"
+    ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
+    ''"Send clicks to the app#{?@daneel_noclicks,, ✓}" c { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S } ""''
+    ''"Swap with…" s { display-panes -d 0 "swap-pane -s ${id} -t '%%'" }''
+    ''"Split…" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    # a pane of another machine's (board Peek, not built yet)
+    ''"-Peek" p {} ""''
+    ''"Close pane" x { kill-pane -t "${id}" }''
+  ];
+  # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
+  # what the tmux of this build binds, read from it
+  mouse = {
+    MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M }'';
+    MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { paste-buffer -p }'';
+    MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
+    DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
+    TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
+    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M } { ${menu} }'';
+  };
+  # tmux binds none of these, and an event no binding takes goes to a pane that wants the mouse (measured: the release of a click that the
+  # switch kept from the program reached it); a pane in copy mode gets them as before
+  passed = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" "SecondClick${n}Pane" ]) [ "1" "2" "3" ]
+    ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
+  pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M }'';
+  # tmux's own bindings of those keys, as list-keys prints them on 3.7b (the hosts' tmux): nothing in tmux puts a key back. On 3.8a only
+  # MouseDown3Pane differs, and a host there with Daneel turned off gets 3.7b's pane menu (without Line Numbers, Refresh, Move, Tile,
+  # Float). checks.tmux-bar compares the file with a fresh 3.7b.
+  stock = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./pane-stock.conf));
+in
+{
+  lines = [
+    ''set-hook -g 'window-layout-changed[12]' 'set -wF pane-border-status "${titled}"' ''
+    ''run-shell -C "#{S:#{W:set -w -t #{window_id} pane-border-status ${titled} ; }}"''
+    ''set -g pane-border-format "${title}"''
+    "bind -n MouseDown1Control3 { select-pane -t = }"
+    "bind -n MouseDown3Control3 { ${menu} }"
+  ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed;
+  # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
+  undo = [
+    "set-hook -gu 'window-layout-changed[12]'"
+    ''run-shell -C "#{S:#{W:set -uw -t #{window_id} pane-border-status ; }}"''
+    "set -gu pane-border-format"
+    "unbind -q -n MouseDown1Control3"
+    "unbind -q -n MouseDown3Control3"
+  ] ++ stock ++ map (k: "unbind -q -n ${k}") passed;
+  inherit title;
+}
