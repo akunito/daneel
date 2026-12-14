@@ -82,6 +82,8 @@
           ./docs/features.md
           # The registry's defaults for the tmux side (crates/daneel-core/src/config/keys.rs keeps it in step).
           ./nix/settings-defaults.json
+          # The view tab's header for pane.nix (crates/daneel-client/src/bar.rs's VIEW_HEADER keeps it in step).
+          ./nix/view-header.txt
           ./agent
           ./lab
           ./scripts
