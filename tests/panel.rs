@@ -1080,12 +1080,15 @@ fn the_rename_line_takes_a_name_as_it_is() {
     wait_for(&s, |t| t.contains("old"));
     let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
     key("C-u");
-    for k in ["a", "#", "{", "x", "}", "b", r"\;", "Enter"] {
+    // and a style is text too: tmux keeps a run of # before [ as it is, so it is not doubled (dotfiles rename test: `docs##[bg=red]`)
+    for k in [
+        "a", "#", "{", "x", "}", "b", "#", "[", "y", "]", r"\;", "Enter",
+    ] {
         key(k);
     }
     wait_for(&s, |t| t.contains("rc 0"));
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
-    assert!(names.lines().any(|n| n == "a#{x}b;"), "{names}");
+    assert!(names.lines().any(|n| n == "a#{x}b#[y];"), "{names}");
 }
 
 /// Board 44: the panel learns from the configuration which hosts are streamed, and Enter on such a host's row says why it does not open

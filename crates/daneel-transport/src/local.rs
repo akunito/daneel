@@ -85,12 +85,26 @@ pub fn last_arg(s: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// A name for new-window -n, new-window -c or rename-window, taken as it is: those expand formats in it (measured on 3.7b and 3.8a:
-/// "#{pane_id}r" became "%0r", "#(…)" became nothing), so every # is doubled; then as last_arg.
+/// "#{pane_id}r" became "%0r", "#(…)" became nothing), so a # is doubled; then as last_arg. Not a run of # before `[`: tmux keeps that as it is
+/// (measured on 3.7b and 3.8a: `a#[bg=red]` and `a##[x` are stored as given, `a##[x` from a doubled `a#[x`; the dotfiles' rename test saw
+/// `docs#[bg=red]` saved as `docs##[bg=red]`).
 pub fn literal(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains('#') {
         return last_arg(s);
     }
-    let mut t = s.replace('#', "##");
+    let b = s.as_bytes();
+    let mut t = String::with_capacity(s.len() + 8);
+    let mut i = 0;
+    while let Some(k) = s[i..].find('#') {
+        let start = i + k;
+        let end = start + b[start..].iter().take_while(|&&c| c == b'#').count();
+        t.push_str(&s[i..end]);
+        if b.get(end) != Some(&b'[') {
+            t.push_str(&s[start..end]);
+        }
+        i = end;
+    }
+    t.push_str(&s[i..]);
     if t.ends_with(';') {
         t.insert(t.len() - 1, '\\');
     }
@@ -190,5 +204,9 @@ mod tests {
         assert_eq!(super::literal("##;"), "####\\;");
         assert_eq!(super::literal("a;"), "a\\;");
         assert_eq!(super::literal("plain"), "plain");
+        // a run of # before [ as it is, every other doubled (measured)
+        assert_eq!(super::literal("docs#[bg=red]"), "docs#[bg=red]");
+        assert_eq!(super::literal("a##[x#{y}#"), "a##[x##{y}##");
+        assert_eq!(super::literal("#,#[#"), "##,#[##");
     }
 }
