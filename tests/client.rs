@@ -391,7 +391,7 @@ fn ls_lists_the_panes_of_every_host() {
         .to_string();
     assert_eq!(
         total,
-        r#"{"blocked":1,"error":0,"done":1,"working":0,"idle":0}"#
+        r#"{"blocked":1,"snoozed":0,"error":0,"done":1,"working":0,"idle":0}"#
     );
     // A host without tmux has no panes; that is not an error.
     h.stop_tmux("host-a");
@@ -455,7 +455,7 @@ fn hostile_names_stay_inert() {
     assert_eq!(a.get("rejected").and_then(Value::as_i64), Some(0));
     assert_eq!(
         a.get("counts").map(Value::to_string).as_deref(),
-        Some(r#"{"blocked":0,"error":0,"done":0,"working":0,"idle":0}"#)
+        Some(r#"{"blocked":0,"snoozed":0,"error":0,"done":0,"working":0,"idle":0}"#)
     );
     let o = daneel(&h, &["ls"]);
     let text = String::from_utf8(o.stdout).expect("utf-8");

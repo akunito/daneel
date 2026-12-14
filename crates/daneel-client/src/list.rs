@@ -15,6 +15,8 @@ pub(crate) struct Row<'a> {
     pub reply: Option<&'a Reply>,
     /// How old the answer is.
     pub age: Option<Duration>,
+    /// Asks that a snooze of the service holds off: still listed, not counted (as on the bar), and said apart. None without the service.
+    pub snoozed: usize,
 }
 
 /// Every pane of every enabled host. A host without a tmux server is not a failure here: it has no panes.
@@ -27,6 +29,7 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             error: a.as_ref().err(),
             reply: a.as_ref().ok(),
             age: a.as_ref().ok().map(|_| Duration::ZERO),
+            snoozed: 0,
         })
         .collect();
     Ok(render(&rows, Source::Hosts))
@@ -36,6 +39,7 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
     let mut text = String::new();
     let mut hosts = Vec::with_capacity(rows.len());
     let mut total = Counts::default();
+    let mut snoozed = 0;
     for row in rows {
         if let Some(e) = row.error {
             let _ = writeln!(text, "{}  -  {e}", row.host);
@@ -43,7 +47,9 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
         // An older answer is shown, but what its agents wait for is no longer known to be true.
         if let Some(r) = row.reply {
             if row.error.is_none() {
-                total.add(Counts::of(&r.panes));
+                let (c, z) = counts_of(row, r);
+                total.add(c);
+                snoozed += z;
             }
             describe(&mut text, row.host, r);
         }
@@ -51,7 +57,7 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
     }
     let data = Value::object([
         ("source", Value::from(source.name())),
-        ("counts", counts_json(total)),
+        ("counts", counts_json(total, snoozed)),
         ("hosts", Value::Array(hosts)),
     ]);
     Report::new(
@@ -87,7 +93,8 @@ pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
             ),
         ]);
         if counts {
-            o.push(("counts".to_owned(), counts_json(Counts::of(&r.panes))));
+            let (c, z) = counts_of(row, r);
+            o.push(("counts".to_owned(), counts_json(c, z)));
         }
     }
     o
@@ -114,10 +121,19 @@ fn describe(text: &mut String, host: &str, r: &Reply) {
     }
 }
 
-fn counts_json(c: Counts) -> Value {
+/// A host's counts as the bar has them (L5 run, 2026-12-14: `ls --json` counted a snoozed ask the bar did not), and its snoozed asks.
+fn counts_of(row: &Row, r: &Reply) -> (Counts, usize) {
+    let mut c = Counts::of(&r.panes);
+    let z = row.snoozed.min(c.blocked);
+    c.blocked -= z;
+    (c, z)
+}
+
+fn counts_json(c: Counts, snoozed: usize) -> Value {
     let n = |n: usize| Value::Int(n as i64);
     Value::object([
         ("blocked", n(c.blocked)),
+        ("snoozed", n(snoozed)),
         ("error", n(c.error)),
         ("done", n(c.done)),
         ("working", n(c.working)),
@@ -220,4 +236,81 @@ pub fn picker(list: &Value) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L5 run (2026-12-14): the counts of `ls --json` are the bar's, a snoozed ask said apart.
+    #[test]
+    fn a_snoozed_ask_is_counted_apart() {
+        let line = |id: u32, state: &str| {
+            let f = [
+                "s",
+                "1",
+                "@7",
+                &format!("%{id}"),
+                "w n",
+                "claude",
+                state,
+                "",
+                "",
+                "1",
+                "1",
+                "0",
+                "17",
+                "/tmp/x",
+                "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.7b\n{}\n{}\n{}\nEND n\n",
+            line(5, "blocked:question"),
+            line(6, "ask"),
+            line(7, "done")
+        );
+        let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        let row = |snoozed| Row {
+            host: "host-a",
+            error: None,
+            reply: Some(&reply),
+            age: Some(Duration::ZERO),
+            snoozed,
+        };
+        let counts = |rows: &[Row]| {
+            let v = render(rows, Source::Service).json;
+            let data = v.get("data").expect("data").clone();
+            let get = |c: &Value, k: &str| c.get(k).and_then(Value::as_i64);
+            let total = data.get("counts").expect("counts").clone();
+            let host = data
+                .get("hosts")
+                .and_then(|h| h.as_array())
+                .and_then(|h| h.first())
+                .and_then(|h| h.get("counts"))
+                .expect("host")
+                .clone();
+            [
+                get(&total, "blocked"),
+                get(&total, "snoozed"),
+                get(&host, "blocked"),
+                get(&host, "snoozed"),
+                get(&total, "done"),
+            ]
+        };
+        assert_eq!(
+            counts(&[row(0)]),
+            [Some(2), Some(0), Some(2), Some(0), Some(1)]
+        );
+        assert_eq!(
+            counts(&[row(1)]),
+            [Some(1), Some(1), Some(1), Some(1), Some(1)]
+        );
+        // more snoozes than asks (an ask that ended within the poll): never below none
+        assert_eq!(
+            counts(&[row(5)]),
+            [Some(0), Some(2), Some(0), Some(2), Some(1)]
+        );
+    }
 }

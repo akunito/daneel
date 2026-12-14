@@ -683,9 +683,19 @@ fn a_snoozed_ask_leaves_the_counts() {
     let (rc, v) = run(&["snooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0), "{v}");
     l.wait_status("snoozed", |s| s == "✓1\n");
+    // `ls --json` counts as the bar does, the snoozed ask said apart (L5 run, 2026-12-14: it was still in blocked)
+    let asks = |v: &Value| {
+        let c = v.get("data").and_then(|d| d.get("counts"));
+        let n = |k| c.and_then(|c| c.get(k)).and_then(Value::as_i64);
+        (n("blocked"), n("snoozed"))
+    };
+    let (_, v) = run(&["ls"]);
+    assert_eq!(asks(&v), (Some(0), Some(1)), "{v}");
     let (rc, v) = run(&["unsnooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0), "{v}");
     l.wait_status("back", |s| s == "!1 ✓1\n");
+    let (_, v) = run(&["ls"]);
+    assert_eq!(asks(&v), (Some(1), Some(0)), "{v}");
     // Answered, and asking again: that is a new question.
     let (rc, _) = run(&["snooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0));

@@ -160,12 +160,17 @@ fn holding(snoozed: &mut Vec<Snooze>, r: &Reply, now: i64) {
 /// The counts of an answer, with the asks that are snoozed left out (each pane once: a session group lists it in each session).
 fn counted(r: &Reply, snoozed: &[Snooze], now: i64) -> Counts {
     let mut c = Counts::of(&r.panes);
-    for (i, z) in snoozed.iter().enumerate() {
-        if holds(z, r, now) && !snoozed[..i].iter().any(|y| y.pane == z.pane) {
-            c.blocked = c.blocked.saturating_sub(1);
-        }
-    }
+    c.blocked = c.blocked.saturating_sub(held_off(r, snoozed, now));
     c
+}
+
+/// How many asks of an answer its snoozes hold off, each pane once.
+fn held_off(r: &Reply, snoozed: &[Snooze], now: i64) -> usize {
+    snoozed
+        .iter()
+        .enumerate()
+        .filter(|&(i, z)| holds(z, r, now) && !snoozed[..i].iter().any(|y| y.pane == z.pane))
+        .count()
 }
 
 /// How old an answer may be and still hold: one poll and its timeout; for a host that fails, plus the longest wait before it is tried again.
@@ -1206,6 +1211,10 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
         error: state.error.as_ref().map(|(e, _)| e),
         reply: state.last.as_ref().map(|(r, _)| r),
         age: state.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
+        snoozed: state
+            .last
+            .as_ref()
+            .map_or(0, |(r, _)| held_off(r, &state.snoozed, unix_now())),
     }
 }
 
