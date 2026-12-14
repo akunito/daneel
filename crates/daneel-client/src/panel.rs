@@ -33,6 +33,8 @@ pub struct HostPanes {
     pub rejected: usize,
     /// As the service judges it.
     pub stale: Stale,
+    /// Since when it is down (unix seconds), as the bar's ◐ m:ss counts it: board 44's panel row "reconnecting 0:42".
+    pub down: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,10 +92,10 @@ impl HostPanes {
 /// The third: the panes of it that are snoozed, and until when (Unix time).
 /// With `stale_ms` and `stale_counts`, so that the panel judges a silent host as the service does.
 pub(crate) fn to_wire<'a>(
-    rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>)>,
+    rows: impl Iterator<Item = (Row<'a>, bool, Vec<(u32, i64)>, Option<i64>)>,
     stale: Stale,
 ) -> Value {
-    let hosts = rows.map(|(row, current, snoozed)| {
+    let hosts = rows.map(|(row, current, snoozed, down)| {
         let mut o = host_json(&row, false);
         if !snoozed.is_empty()
             && let Some((_, Value::Array(panes))) = o.iter_mut().find(|(k, _)| k == "panes")
@@ -112,6 +114,9 @@ pub(crate) fn to_wire<'a>(
             }
         }
         o.push(("current".to_owned(), Value::Bool(current)));
+        if let Some(d) = down.filter(|_| row.error.is_some()) {
+            o.push(("down_at".to_owned(), Value::Int(d)));
+        }
         Value::Object(o)
     });
     let ms = i64::try_from(stale.after.as_millis()).unwrap_or(i64::MAX);
@@ -260,6 +265,7 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         panes,
         rejected: int(v, "rejected").map_or(0, |n| n as usize),
         stale,
+        down: int(v, "down_at"),
     })
 }
 
@@ -330,10 +336,16 @@ mod tests {
         };
         // The first host's pane 5 is snoozed until then; in its session group it is the same pane twice.
         let rows = [
-            (row(None, Some(&reply)), true, vec![(5, 1_000_000)]),
-            (row(Some(&e), Some(&reply)), true, vec![]),
-            (row(Some(&e), None), false, vec![]),
-            (row(None, None), false, vec![]),
+            // a down_at of a host that answers is not sent
+            (row(None, Some(&reply)), true, vec![(5, 1_000_000)], Some(5)),
+            (
+                row(Some(&e), Some(&reply)),
+                true,
+                vec![],
+                Some(1_797_180_750),
+            ),
+            (row(Some(&e), None), false, vec![], None),
+            (row(None, None), false, vec![], None),
         ];
         let wire = to_wire(rows.into_iter(), Stale::DEFAULT).to_string();
         let v = daneel_json::parse(&wire).expect("JSON");
@@ -341,6 +353,10 @@ mod tests {
             panic!("{wire}");
         };
         let health: Vec<&Health> = hosts.iter().map(|h| &h.health).collect();
+        assert_eq!(
+            hosts.iter().map(|h| h.down).collect::<Vec<_>>(),
+            [None, Some(1_797_180_750), None, None]
+        );
         let failed = Health::Failed("no answer".to_owned());
         assert_eq!(
             health,
@@ -349,7 +365,7 @@ mod tests {
         // A person must fix it (board Legend ⚠): the panel tells it from a host that is tried again.
         let auth = Error::new(Code::HostAuth, "refused").at("x");
         let wire = to_wire(
-            [(row(Some(&auth), None), true, vec![])].into_iter(),
+            [(row(Some(&auth), None), true, vec![], None)].into_iter(),
             Stale::DEFAULT,
         )
         .to_string();
@@ -365,7 +381,7 @@ mod tests {
         for (e, stuck) in &gaps {
             let stuck = *stuck;
             let wire = to_wire(
-                [(row(Some(e), None), true, vec![])].into_iter(),
+                [(row(Some(e), None), true, vec![], None)].into_iter(),
                 Stale::DEFAULT,
             )
             .to_string();
@@ -417,7 +433,7 @@ mod tests {
             counts: true,
         };
         let wire = to_wire(
-            [(row(Some(&e), Some(&reply)), true, vec![])].into_iter(),
+            [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             short,
         )
         .to_string();
@@ -431,7 +447,7 @@ mod tests {
             ..Stale::DEFAULT
         };
         let wire = to_wire(
-            [(row(Some(&e), Some(&reply)), true, vec![])].into_iter(),
+            [(row(Some(&e), Some(&reply)), true, vec![], None)].into_iter(),
             off,
         )
         .to_string();

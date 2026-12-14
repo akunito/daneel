@@ -801,7 +801,18 @@ impl Panel {
                     Some(a) => format!("off, seen {} ago", ago(a)),
                     None => String::new(),
                 };
-                if !seen.is_empty() {
+                // board 44: "reconnecting 0:42" (as the bar's ◐ m:ss, since it went down) and then the message
+                if let (false, Some(d)) = (off, h.down) {
+                    let e = (self.now - d).max(0);
+                    x = f.put(
+                        x,
+                        y,
+                        &format!("reconnecting {}:{:02}", e / 60, e % 60),
+                        WARN,
+                        w,
+                    );
+                    x = f.put(x, y, " · ", FAINT, w);
+                } else if !seen.is_empty() {
                     x = f.put(x, y, &seen, WARN, w);
                     x = f.put(x, y, " · ", FAINT, w);
                 }
@@ -1509,5 +1520,28 @@ mod tests {
             host("host-b", true, &[pane(1, 1, r#""done""#)]),
         );
         assert!(!text(&mut with(&answer), 80, 24).contains("No host answers"));
+    }
+
+    /// Board 44: a host that is tried again says "reconnecting 0:42" (since it went down, as the bar's ◐ m:ss) and then the message.
+    #[test]
+    fn a_reconnecting_host_says_for_how_long() {
+        let answer = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""working""#)]),
+            host("host-b", false, &[pane(1, 1, r#""done""#)])
+                .replace(r#""current":true"#, r#""current":true,"down_at":-42"#),
+        );
+        let t = text(&mut with(&answer), 80, 24);
+        assert!(t.contains("host-b ◐ reconnecting 0:42 · no answer"), "{t}");
+        // not known since when: as before
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-b", false, &[pane(1, 1, r#""done""#)])
+        );
+        let t = text(&mut with(&answer), 80, 24);
+        assert!(
+            t.contains("host-b ◐ stale, seen 0s ago · no answer") && !t.contains("reconnecting"),
+            "{t}"
+        );
     }
 }

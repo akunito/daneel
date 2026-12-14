@@ -295,6 +295,9 @@ pub(crate) fn human_word(code: Code) -> &'static str {
         Code::TmuxDown => "no tmux",
         Code::AgentMissing => "no agent",
         Code::AgentProtocol => "version",
+        // board 44's hosts line, "server ◐ 0:42 no route to host": a fixed word for the failure, never what ssh said (above)
+        Code::HostUnreachable => "unreachable",
+        Code::HostTimeout => "timed out",
         c => c.name(),
     }
 }
@@ -321,7 +324,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             let what = human_word(e.code);
             let _ = write!(out, "{}⚠ {what} ", of(theme::ASKS));
         }
-        (Some(_), _) => {
+        (Some(e), _) => {
             let stale = is_stale(h);
             // Board 24: ◐ while it is tried again and what it said is recent, its counts dim; after stale.after_s it is off, `·` and no counts.
             // How long (`ticks`), or since when.
@@ -350,13 +353,14 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             if off {
                 return;
             }
+            let _ = write!(out, " {}{}", of(theme::DIM), human_word(e.code));
             if let (true, Some(c)) = (stale, h.counts) {
                 marks(out, c, paper, false, true);
             }
             // board 24: "· stale, seen 14 s ago"; by the minute here, as the bar is drawn again only when the line changes (the seconds wait for the
             // 1 Hz frames of the frame-cost decision)
             let _ = match h.age.map(|a| a.as_secs()) {
-                None => write!(out, " {}no answer ", of(theme::DIM)),
+                None => write!(out, " "),
                 Some(0..60) => write!(out, " {}· stale ", of(theme::DIM)),
                 Some(s) => write!(out, " {}· stale, seen {}m ago ", of(theme::DIM), s / 60),
             };
@@ -826,6 +830,10 @@ mod tests {
     fn a_chip_for_every_host() {
         let human = Error::new(Code::HostAuth, "#[fg=red]#(id) %H");
         let gone = Error::new(Code::HostTimeout, "#[fg=red]#(id) %H");
+        let far = Error::new(
+            Code::HostUnreachable,
+            "ssh: connect to host x port 22: #(id) %H",
+        );
         let key = Error::new(Code::HostKeyChanged, "x");
         let host = |host, error, age| HostStatus {
             host,
@@ -857,6 +865,12 @@ mod tests {
                 },
                 host("host-c", Some(&gone), 59),
                 host("host-d", Some(&gone), 754),
+                // never answered: the word alone
+                HostStatus {
+                    counts: None,
+                    age: None,
+                    ..host("host-h", Some(&far), 0)
+                },
                 host("host-e", Some(&human), 7200),
                 host("host-g", Some(&key), 7200),
                 HostStatus {
@@ -869,7 +883,7 @@ mod tests {
         );
         assert_eq!(
             plain(&shown(&b.hosts)),
-            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 !1 ✓1 ⧗2 · stale   host-d · off since 17:52   host-e ⚠ auth   host-g ⚠ host key   host-f … "
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 timed out !1 ✓1 ⧗2 · stale   host-d · off since 17:52   host-h ◐ since 17:52 unreachable   host-e ⚠ auth   host-g ⚠ host key   host-f … "
         );
         // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
         // asks' colour, never `!`, which is an agent that asks.
@@ -888,7 +902,11 @@ mod tests {
             );
         }
         assert!(stale.contains(&dim));
-        let off = part("host-d", "host-e");
+        let off = part("host-d", "host-h");
+        assert!(
+            !shown_hosts.contains("ssh") && !shown_hosts.contains("#(id)"),
+            "{shown_hosts}"
+        );
         assert!(
             !off.contains('◐') && off.contains(&format!("{dim},bg=#{:06x}]·", theme::HOST_CHIP)),
             "{off}"

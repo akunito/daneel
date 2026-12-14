@@ -566,6 +566,7 @@ mod tests {
             panes,
             rejected: 0,
             stale: Stale::DEFAULT,
+            down: None,
         }
     }
 

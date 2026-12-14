@@ -1234,7 +1234,7 @@ fn panel_text(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> Stri
             .filter(|z| Some(z.server) == server && z.until > at)
             .map(|z| (z.pane, z.until))
             .collect();
-        (row(h, s, now), s.is_current(now, limit), snoozed)
+        (row(h, s, now), s.is_current(now, limit), snoozed, s.down)
     });
     panel::to_wire(rows, crate::Stale::of(config)).to_string()
 }
