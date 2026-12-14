@@ -535,6 +535,24 @@ fn a_first_configuration() {
     for comment in ["may name more: 1", "\"host_b\"", "ü"] {
         assert!(text.contains(comment), "{comment}: {text}");
     }
+    // board 42's --write: the same text, written where nothing is (an empty config.d holds nothing), said with what comes next; never
+    // over what is there
+    let (rc, said) = run(&["init", "--detect", "--write"]);
+    assert_eq!(rc, Some(0), "{said}");
+    assert!(
+        said.starts_with("wrote ~/c/daneel/config.toml · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true"),
+        "{said}"
+    );
+    assert_eq!(h.get("config.toml"), text);
+    let (rc, _) = run(&["init", "--detect", "--write"]);
+    assert_eq!(rc, Some(3));
+    for bad in [
+        &["init", "--write"][..],
+        &["ls", "--write"],
+        &["init", "--detect", "--write", "--config", "/x.json"],
+    ] {
+        assert_eq!(run(bad).0, Some(2), "{bad:?}");
+    }
     // As it is, it is a configuration, with every host off.
     h.put("config.toml", &text);
     h.ok(&["validate"]);

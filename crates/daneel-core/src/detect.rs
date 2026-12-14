@@ -138,3 +138,152 @@ fn words(line: &str) -> Vec<String> {
     words.retain(|w| !w.is_empty());
     words
 }
+
+/// `init --detect --write` (board 42): the proposal as `config.toml` in DIR, where there is no configuration yet. A file that is there is
+/// never overwritten (file_exists); a config.json that Home Manager links is not ours to write, so what to add there is said instead
+/// (managed_file). Returns the file written.
+pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf, crate::Error> {
+    use crate::{Code, Error};
+    let json = dir.join("config.json");
+    if let Ok(target) = std::fs::read_link(&json)
+        && target.starts_with("/nix/store")
+    {
+        return Err(Error::new(
+            Code::ManagedFile,
+            format!("{} is a link: Home Manager writes it", json.display()),
+        )
+        .human(found.nix_lines()));
+    }
+    // config.d counts with a file in it that the configuration reads (an empty one holds none)
+    let part = std::fs::read_dir(dir.join("config.d")).ok().and_then(|d| {
+        d.flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "json" || x == "toml"))
+    });
+    for f in [dir.join("config.toml"), dir.join("config.json")]
+        .into_iter()
+        .chain(part)
+    {
+        if std::fs::symlink_metadata(&f).is_ok() {
+            return Err(Error::new(
+                Code::FileExists,
+                format!("{} is already there", f.display()),
+            )
+            .human(
+                "daneel config set changes it; init --detect alone prints what it would propose",
+            ));
+        }
+    }
+    let file = dir.join("config.toml");
+    let failed = |e: std::io::Error| {
+        Error::new(
+            Code::ConfigWrite,
+            format!("cannot write {}: {e}", file.display()),
+        )
+    };
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    // create_new: one that appeared since the look above is not overwritten either
+    let mut f = std::fs::File::create_new(&file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Error::new(
+            Code::FileExists,
+            format!("{} is already there", file.display()),
+        ),
+        _ => failed(e),
+    })?;
+    std::io::Write::write_all(&mut f, found.to_toml().as_bytes())
+        .and_then(|()| f.sync_all())
+        .map_err(failed)?;
+    Ok(file)
+}
+
+impl Found {
+    /// For a configuration Home Manager writes: the same, as its lines.
+    pub fn nix_lines(&self) -> String {
+        let mut t = String::from("add to programs.daneel.settings:");
+        if let Some(n) = &self.self_name {
+            let _ = write!(t, " self.name = \"{n}\";");
+        }
+        for (name, alias) in &self.hosts {
+            if name != alias {
+                let _ = write!(
+                    t,
+                    " hosts.{name}.ssh = \"{}\";",
+                    alias.replace(['"', '\\', '$'], "")
+                );
+            }
+            let _ = write!(t, " hosts.{name}.enabled = false;");
+        }
+        t
+    }
+
+    /// What `--write` says it did: board 42's "2 hosts, both off".
+    pub fn written(&self) -> String {
+        match self.hosts.len() {
+            0 => "no hosts found".to_owned(),
+            1 => "1 host, off".to_owned(),
+            2 => "2 hosts, both off".to_owned(),
+            n => format!("{n} hosts, all off"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found() -> Found {
+        detect("desk.example.org", b"Host laptop\nHost server.lan\n")
+    }
+
+    /// Board 42: written where nothing is; never over a file that is there; a Home Manager link says the nix lines instead.
+    #[test]
+    fn write_only_where_nothing_is() {
+        let dir = std::env::temp_dir().join(format!("daneel-init-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let f = found();
+        let file = write(&dir.join("daneel"), &f).expect("written");
+        let text = std::fs::read_to_string(&file).expect("read");
+        assert!(
+            text.contains("[hosts.laptop]")
+                && text.contains("enabled = false")
+                && text.contains("name = \"desk\""),
+            "{text}"
+        );
+        assert_eq!(f.written(), "2 hosts, both off");
+        let again = write(&dir.join("daneel"), &f).expect_err("there");
+        assert_eq!(again.code, crate::Code::FileExists);
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            text,
+            "overwritten"
+        );
+        let nixed = dir.join("nixed");
+        std::fs::create_dir_all(&nixed).expect("mkdir");
+        std::os::unix::fs::symlink("/nix/store/x-daneel-config.json", nixed.join("config.json"))
+            .expect("symlink");
+        let e = write(&nixed, &f).expect_err("managed");
+        assert_eq!(e.code, crate::Code::ManagedFile);
+        let fix = e.human.unwrap_or_default();
+        assert!(
+            fix.contains("hosts.laptop.enabled = false;")
+                && fix.contains("hosts.server-lan.ssh = \"server.lan\";"),
+            "{fix}"
+        );
+        assert!(!nixed.join("config.toml").exists());
+        let parts = dir.join("parts");
+        std::fs::create_dir_all(parts.join("config.d")).expect("mkdir");
+        std::fs::write(parts.join("config.d/notes.txt"), "").expect("write");
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(empty.join("config.d")).expect("mkdir");
+        assert!(
+            write(&empty, &f).is_ok(),
+            "an empty config.d holds no configuration"
+        );
+        std::fs::write(parts.join("config.d/hosts.toml"), "").expect("write");
+        assert_eq!(
+            write(&parts, &f).map_err(|e| e.code),
+            Err(crate::Code::FileExists)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -50,6 +50,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor                  check the configuration and every host
   init --detect           propose a configuration
+  init --detect --write   write it, every host off; never over a configuration that is there
   config validate [FILE]  check the configuration
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
@@ -95,6 +96,8 @@ struct Args {
     no_redact: bool,
     dry_run: bool,
     detect: bool,
+    /// `init --detect --write` (board 42).
+    write: bool,
     /// `new --on HOST` and `new --name NAME` (board 46).
     on: Option<String>,
     /// `fix --popup` and `new --popup`: the menus' popups (boards 44, 46).
@@ -168,6 +171,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         no_redact: false,
         dry_run: false,
         detect: false,
+        write: false,
         on: None,
         name: None,
         popup: false,
@@ -190,6 +194,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.dry_run = true;
         } else if arg == "--detect" {
             a.detect = true;
+        } else if arg == "--write" {
+            a.write = true;
         } else if arg == "--json" {
             a.json = true;
         } else if arg == "--config" {
@@ -348,7 +354,13 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.detect != (words == ["init"]) {
         return Err(usage("it is `daneel init --detect`"));
     }
+    if a.write && (!a.detect || a.config.is_some()) {
+        return Err(usage(
+            "--write goes with init --detect, and writes where the configuration is looked for",
+        ));
+    }
     match words.as_slice() {
+        ["init"] if a.write => init_write(),
         ["init"] => Ok(detect()),
         ["version" | "--version"] => {
             let v = daneel_proto::VERSION;
@@ -2049,6 +2061,37 @@ fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
             .read_to_end(&mut b)?;
     }
     Ok(b)
+}
+
+/// Board 42's `init --detect --write`: the proposal written, every host off, and what to do next.
+fn init_write() -> Result<Output, Error> {
+    let ssh = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".ssh/config"))
+        .and_then(|f| ssh_names(&f).ok())
+        .unwrap_or_default();
+    let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
+    let file = daneel_core::detect::write(&dir()?, &found)?;
+    let shown = match std::env::var_os("HOME").map(PathBuf::from) {
+        Some(h) if h.is_absolute() && file.starts_with(&h) => {
+            format!("~/{}", file.strip_prefix(&h).unwrap_or(&file).display())
+        }
+        _ => file.display().to_string(),
+    };
+    let next = match found.hosts.first() {
+        Some((n, _)) => {
+            format!("next: daneel config set hosts.{n}.enabled true · then daneel doctor")
+        }
+        None => "next: add a host with daneel config set hosts.NAME.ssh ALIAS · then daneel doctor"
+            .to_owned(),
+    };
+    let json = Value::object([
+        ("file", Value::from(file.display().to_string())),
+        ("hosts", Value::Int(found.hosts.len() as i64)),
+    ]);
+    Ok(Output::ok(
+        format!("wrote {shown} · {}\n{next}\n", found.written()),
+        json,
+    ))
 }
 
 /// What cannot be read is as good as not there.
