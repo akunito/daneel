@@ -5,7 +5,7 @@
  host-b ◐ stale, seen 5m ago · the host did …|
 ◆ ⧗ 1 vim                                now |
        host-b · /srv/example · vim · last ou…|
- ⏎ open   x seen   z snooze   ? keys         |
+ ⏎ open   x seen   ? keys   preview hidden   |
 
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 abbbbbbacaddddaaaaaaaaaaaaaaaaeaaffaccaggadda|
@@ -14,7 +14,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 abbbbbbagaggggggggggggggggggddddddddddddddddd|
 hijikkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiikkki|
 aaaaaaadddddddddddddddddddddddddddddddddddddd|
-lmlnnnnlllmlnnnnlllmlnnnnnnlllmlnnnnlllllllll|
+lmlnnnnlllmlnnnnlllmlnnnnlllnnnnnnnnnnnnnnlll|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c9d1dc bg=#171b23 bold

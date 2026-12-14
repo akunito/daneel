@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
                                                                 |
- ⏎ open   x seen   z snooze   / filter   ! state   ? keys       |
+ ⏎ open   x seen   z snooze   ! state   ? keys   preview hidden |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
@@ -46,7 +46,7 @@ dttttttdkdooddddddddddddddddddddddddddddddddddddddddddddddjjdkkd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fufggggfffufggggfffufggggggfffufggggggfffufgggggfffufggggfffffff|
+fufggggfffufggggfffufggggggfffufgggggfffufggggfffggggggggggggggf|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

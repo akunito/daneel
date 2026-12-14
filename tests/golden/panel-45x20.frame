@@ -17,7 +17,7 @@
     done · agent                             |
                                              |
  host-a ● here                !1 ✗1 ✓1 ⧗1 ·1 |
- ⏎ open   x seen   z snooze   ? keys         |
+ ⏎ open   x seen   ? keys   preview hidden   |
 
 abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
 dedfggggggggggggggggggggggggggggggggffffffffd|
@@ -38,7 +38,7 @@ ddrdqqqqqqdqqqqqqqdddddddddddddddddddddddjjjd|
 ddddjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 dqqqqqqdrdjjjjddddddddddddddddmddppdrrdssdjjd|
-ftfggggffftfggggffftfggggggffftfggggfffffffff|
+ftfggggffftfggggffftfggggfffggggggggggggggfff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
