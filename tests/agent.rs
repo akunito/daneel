@@ -1071,6 +1071,11 @@ fn dirs_lists_folders_and_programs() {
             "{out}"
         );
         assert!(lines[1].starts_with("P shell"), "{out}");
+        // the recent folders: each once, the last used first
+        let recent: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("R ")).collect();
+        let mut once = recent.clone();
+        once.dedup();
+        assert_eq!(recent.len(), once.len(), "{out}");
         let mut dirs: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("D ")).collect();
         dirs.sort_unstable();
         assert_eq!(dirs, [".git", "api", "web"], "{shell}: {out}");
@@ -1101,4 +1106,124 @@ fn dirs_lists_folders_and_programs() {
             "{args:?}"
         );
     }
+}
+
+/// dirs' edges (audit): more than 500 folders say MORE D; the recent folders come the last used first, each once; a folder it cannot read
+/// is no_access, not an empty one; P names a program that is on the PATH.
+#[test]
+fn dirs_says_what_it_left_out() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("dirs-edges");
+    let many = s.root().join("many");
+    for i in 0..501 {
+        std::fs::create_dir_all(many.join(format!("d{i}"))).expect("mkdir");
+    }
+    let (older, newer) = (s.root().join("older"), s.root().join("newer"));
+    for d in [&older, &newer] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        older.to_str().expect("UTF-8"),
+        "exec sleep 1000",
+    ]);
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: window_activity counts whole seconds, the order is by it
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        newer.to_str().expect("UTF-8"),
+        "exec sleep 1000",
+    ]);
+    s.ok(&[
+        "split-window",
+        "-d",
+        "-t",
+        "lab:2",
+        "-c",
+        newer.to_str().expect("UTF-8"),
+        "exec sleep 1000",
+    ]);
+    let bin = s.root().join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    std::fs::write(bin.join("opencode"), "#!/bin/sh\n").expect("write");
+    std::fs::set_permissions(
+        bin.join("opencode"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .filter(|d| {
+            !["claude", "opencode", "codex"]
+                .iter()
+                .any(|p| d.join(p).exists())
+        })
+        .collect();
+    let path = std::env::join_paths(std::iter::once(bin).chain(bare)).expect("PATH");
+    let o = Command::new("sh")
+        .arg(AGENT)
+        .args(["dirs", many.to_str().expect("UTF-8"), NONCE])
+        .env_clear()
+        .env("PATH", &path)
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", s.sock())
+        .output()
+        .expect("spawn agent");
+    let out = String::from_utf8(o.stdout).expect("utf-8");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[1], "P shell,opencode", "{out}");
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("D ")).count(),
+        500,
+        "{out}"
+    );
+    assert!(lines.contains(&"MORE D"), "{out}");
+    let recent: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("R ")).collect();
+    let (o_at, n_at) = (
+        recent
+            .iter()
+            .position(|r| *r == older.to_str().expect("UTF-8")),
+        recent
+            .iter()
+            .position(|r| *r == newer.to_str().expect("UTF-8")),
+    );
+    assert!(
+        n_at.is_some() && n_at < o_at,
+        "the last used first: {recent:?}"
+    );
+    assert_eq!(
+        recent
+            .iter()
+            .filter(|r| **r == newer.to_str().expect("UTF-8"))
+            .count(),
+        1,
+        "{recent:?}"
+    );
+    let shut = s.root().join("shut");
+    std::fs::create_dir_all(&shut).expect("mkdir");
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o000))
+        .expect("chmod");
+    let o = run(
+        "sh",
+        s.sock(),
+        &["dirs", shut.to_str().expect("UTF-8")],
+        "C.UTF-8",
+    );
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    assert_eq!(
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        ),
+        (Some(2), "ERR no_access\n".to_owned())
+    );
 }

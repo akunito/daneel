@@ -324,7 +324,15 @@ fn tools(path: &std::ffi::OsStr) -> std::ffi::OsString {
             .iter()
             .any(|p| d.join(p).exists())
     };
-    std::env::join_paths(std::env::split_paths(path).filter(|d| !own(d))).expect("PATH")
+    let kept: Vec<_> = std::env::split_paths(path).filter(|d| !own(d)).collect();
+    // a folder left out may also hold what the lab needs (audit): say so here, not as a test that fails for no reason it gives
+    for tool in ["tmux", "ssh", "sh"] {
+        assert!(
+            kept.iter().any(|d| d.join(tool).exists()),
+            "the lab's PATH lost {tool}: it was in a folder with daneel, daneel-agent, claude, opencode or codex"
+        );
+    }
+    std::env::join_paths(kept).expect("PATH")
 }
 
 fn write(path: &Path, text: &str) {
