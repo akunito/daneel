@@ -69,7 +69,9 @@ pub fn new_window(
 ) -> Result<Made, Error> {
     check(folder, program, name)?;
     let nonce = nonce();
-    let args = ["new", server, folder, program, name, nonce.as_str()];
+    // the roots after the nonce (hosts.<name>.new_roots): where else the agent may start one
+    let mut args = vec!["new", server, folder, program, name, nonce.as_str()];
+    args.extend(host.new_roots.iter().map(String::as_str));
     let (mut c, input) = own_login(config, host, &args)?;
     let f = match run_with(&mut c, input, deadline, 1 << 16) {
         Ok(f) => f,
@@ -218,8 +220,16 @@ pub(crate) fn made(
             e(Code::FolderMissing, format!("folder {folder} does not exist on {host} · daneel never creates folders"))
         }
         (Some(2), Some("outside_home")) => {
-            e(Code::OutsideHome, format!("folder {folder} is not in your home on {host} · daneel starts sessions there only"))
+            e(
+                Code::OutsideHome,
+                format!("folder {folder} is not in your home on {host} · other folders go in hosts.{host}.new_roots"),
+            )
         }
+        (Some(2), Some("no_access")) => e(Code::FolderMissing, format!("folder {folder} cannot be entered on {host}")),
+        (Some(2), Some("no_home")) => e(
+            Code::OutsideHome,
+            format!("the login on {host} has no home, so no folder is allowed · hosts.{host}.new_roots names others"),
+        ),
         (Some(2), Some("name_taken")) => e(Code::NameTaken, format!("that name is taken on {host}")),
         (Some(2), Some("no_session")) => e(Code::AgentError, format!("{host}'s tmux has no session to add a window to")),
         (Some(2), Some("bad_program")) => e(Code::AgentError, format!("{host}'s agent cannot start {program} (too old)")),
@@ -401,6 +411,9 @@ mod tests {
         for (c, out, want) in [
             (2, "ERR name_taken\n", Code::NameTaken),
             (2, "ERR no_folder\n", Code::FolderMissing),
+            (2, "ERR no_access\n", Code::FolderMissing),
+            (2, "ERR outside_home\n", Code::OutsideHome),
+            (2, "ERR no_home\n", Code::OutsideHome),
             (2, "ERR unknown_verb\n", Code::AgentMissing),
             (2, "", Code::AgentMissing),
             (22, "", Code::TmuxDown),

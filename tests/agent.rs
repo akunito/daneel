@@ -665,20 +665,6 @@ fn history_tells_a_gone_pane_from_a_tmux_error() {
 /// Board 46's `new`: what it is given is checked before anything runs, each of its own shape; it never creates a folder. Only `shell` so far.
 #[test]
 fn new_takes_only_its_shapes() {
-    // a home of its own, with a link that leads out of it
-    let lab = std::env::temp_dir().join(format!("daneel-new-home-{}", std::process::id()));
-    std::fs::create_dir_all(lab.join("home")).expect("mkdir");
-    let _ = std::fs::remove_file(lab.join("home/out"));
-    std::os::unix::fs::symlink("/tmp", lab.join("home/out")).expect("symlink");
-    let lab_home = lab.join("home").to_str().expect("UTF-8").to_owned();
-    let out_link = format!("{lab_home}/out");
-    struct Gone(std::path::PathBuf);
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let _gone = Gone(lab);
     let long = "x".repeat(65);
     let wide = "é".repeat(33); // 66 bytes, 33 characters
     let (ascii64, wide64) = ("x".repeat(64), "é".repeat(32));
@@ -734,19 +720,9 @@ fn new_takes_only_its_shapes() {
             Some("/nonexistent-daneel"),
             "no_folder",
         ),
-        // the condition new was approved with: only in the login's home, its real path (a link out of it is where it leads)
+        // the condition new was approved with: only in the login's home (more in new_is_only_in_home_or_a_root)
         (["1-1", "/", "shell", "n"], Some("/tmp"), "outside_home"),
-        (["1-1", "/tmp", "shell", "n"], None, "outside_home"),
-        (
-            ["1-1", "/tmp/.", "shell", "n"],
-            Some("/nonexistent-daneel"),
-            "bad_folder",
-        ),
-        (
-            ["1-1", out_link.as_str(), "shell", "n"],
-            Some(lab_home.as_str()),
-            "outside_home",
-        ),
+        (["1-1", "/tmp", "shell", "n"], None, "no_home"),
     ] {
         for shell in shells() {
             let mut c = Command::new(shell);
@@ -832,9 +808,14 @@ fn new_makes_a_window_as_asked() {
             "-p",
             "-t",
             w[4],
-            "#{session_name}\t#{window_name}\t#{pane_current_path}",
+            // not a tab: 3.8a's display -p prints one as _ (measured in the flake's sandbox)
+            "#{session_name} | #{window_name} | #{pane_current_path}",
         ]);
-        assert_eq!(made.trim_end(), format!("lab\t{name}\t{folder}"), "{shell}");
+        assert_eq!(
+            made.trim_end(),
+            format!("lab | {name} | {folder}"),
+            "{shell}"
+        );
         let again = run(
             shell,
             s.sock(),
@@ -1258,4 +1239,167 @@ fn dirs_says_what_it_left_out() {
         ),
         (Some(2), "ERR no_access\n".to_owned())
     );
+}
+
+/// The condition new was approved with: a folder in the login's home or under a root the client sends (hosts.<name>.new_roots), as real
+/// paths. A case that passes the check reaches the PATH's (claude is on none here): not_on_path says the folder was taken.
+#[test]
+fn new_is_only_in_home_or_a_root() {
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let lab = std::env::temp_dir().join(format!("daneel-new-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lab);
+    let _gone = Gone(lab.clone());
+    for d in ["home/sub", "homex", "srv/work/app", "shut/in"] {
+        std::fs::create_dir_all(lab.join(d)).expect("mkdir");
+    }
+    std::os::unix::fs::symlink("/tmp", lab.join("home/out")).expect("symlink");
+    std::os::unix::fs::symlink(lab.join("home"), lab.join("home-link")).expect("symlink");
+    std::os::unix::fs::symlink(lab.join("srv"), lab.join("home/srv")).expect("symlink");
+    let at = |p: &str| format!("{}/{p}", lab.to_str().expect("UTF-8"));
+    let path: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .filter(|d| {
+            !["claude", "opencode", "codex"]
+                .iter()
+                .any(|p| d.join(p).exists())
+        })
+        .collect();
+    let path = std::env::join_paths(path).expect("PATH");
+    let (home, sub) = (at("home"), at("home/sub"));
+    let none: Vec<String> = Vec::new();
+    let cases: Vec<(String, Option<String>, Vec<String>, &str)> = vec![
+        (sub.clone(), Some(home.clone()), none.clone(), "not_on_path"),
+        (
+            home.clone(),
+            Some(home.clone()),
+            none.clone(),
+            "not_on_path",
+        ),
+        (
+            sub.clone(),
+            Some(format!("{home}/")),
+            none.clone(),
+            "not_on_path",
+        ),
+        (
+            sub.clone(),
+            Some(at("home-link")),
+            none.clone(),
+            "not_on_path",
+        ),
+        // a sibling that has the home as its prefix is not in it
+        (
+            at("homex"),
+            Some(home.clone()),
+            none.clone(),
+            "outside_home",
+        ),
+        // a link out of the home is where it leads
+        (
+            at("home/out"),
+            Some(home.clone()),
+            none.clone(),
+            "outside_home",
+        ),
+        (
+            at("home/srv/work/app"),
+            Some(home.clone()),
+            none.clone(),
+            "outside_home",
+        ),
+        // a root: under it, by its real path too; not beside it
+        (
+            at("srv/work/app"),
+            Some(home.clone()),
+            vec![at("srv/work")],
+            "not_on_path",
+        ),
+        (
+            at("home/srv/work/app"),
+            Some(home.clone()),
+            vec![at("srv/work")],
+            "not_on_path",
+        ),
+        (
+            at("srv/work/app"),
+            None,
+            vec![at("srv/work")],
+            "not_on_path",
+        ),
+        (
+            at("srv/work/app"),
+            Some(home.clone()),
+            vec![at("srv/wor")],
+            "outside_home",
+        ),
+        (
+            at("srv/work/app"),
+            Some(home.clone()),
+            vec!["srv".to_owned()],
+            "bad_root",
+        ),
+        (
+            at("srv/work/app"),
+            Some(home.clone()),
+            vec!["/a\nb".to_owned()],
+            "bad_root",
+        ),
+        (at("srv/work/app"), None, none.clone(), "no_home"),
+        (
+            at("srv/work/app"),
+            Some("relative".to_owned()),
+            none.clone(),
+            "no_home",
+        ),
+        (
+            at("srv/work/app"),
+            Some(at("nonexistent")),
+            none.clone(),
+            "no_home",
+        ),
+        // a folder that is there but cannot be entered (no x): [ -d ] passes, cd does not
+        (
+            at("shut"),
+            Some(lab.to_str().expect("UTF-8").to_owned()),
+            none.clone(),
+            "no_access",
+        ),
+    ];
+    let shut = lab.join("shut");
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .expect("chmod");
+    let mut seen = Vec::new();
+    for (folder, home, roots, err) in &cases {
+        for shell in shells() {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .args(["new", "1-1", folder, "claude", "n", NONCE])
+                .args(roots)
+                .env_clear()
+                .env("PATH", &path)
+                .env("LC_ALL", "C.UTF-8")
+                .env("DANEEL_TMUX_SOCKET", "/nonexistent/none");
+            if let Some(h) = home {
+                c.env("HOME", h);
+            }
+            let o = c.output().expect("spawn agent");
+            seen.push((
+                format!("{shell} {folder} {home:?} {roots:?}"),
+                (
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stdout).into_owned(),
+                ),
+                (Some(2), format!("ERR {err}\n")),
+            ));
+        }
+    }
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    for (what, got, want) in seen {
+        assert_eq!(got, want, "{what}");
+    }
 }

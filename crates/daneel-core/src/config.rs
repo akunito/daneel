@@ -164,6 +164,8 @@ pub struct Host {
     pub local: bool,
     /// What is shown for it (hosts.<n>.alias, board 27); `None`: the name.
     pub alias: Option<String>,
+    /// Folders besides the login's home where `new` may start a session (hosts.<n>.new_roots; absolute, as the host has them).
+    pub new_roots: Vec<String>,
 }
 
 /// Without the alias: a request carries the configuration's hash, and `daneel alias` changes it in a running service, whose requests must
@@ -178,6 +180,7 @@ impl std::hash::Hash for Host {
             enabled,
             local,
             alias: _,
+            new_roots: _,
         } = self;
         (name, ssh, agent, streamed, enabled, local).hash(state);
     }
@@ -469,6 +472,36 @@ fn build(tree: &Value) -> Result<Config, Error> {
                 "must be 1 to 12 columns of printable characters, without # or %",
             ));
         }
+        let path_roots = format!("{path}.new_roots");
+        let new_roots = match h.get("new_roots") {
+            None => Vec::new(),
+            Some(Value::Array(a)) => {
+                let mut roots = Vec::with_capacity(a.len());
+                for v in a {
+                    let r = v
+                        .as_str()
+                        .ok_or_else(|| wrong(&path_roots, "a list of absolute folders", v))?;
+                    // as the agent's folder check: absolute, no . or .. part, no control character (they go on ssh's command line)
+                    let parts_ok = !r.split('/').any(|p| p == "." || p == "..");
+                    if !r.starts_with('/')
+                        || !parts_ok
+                        || r.chars().any(char::is_control)
+                        || r.len() > 1024
+                    {
+                        return Err(invalid(
+                            &path_roots,
+                            &format!("{r:?}: must be an absolute folder"),
+                        ));
+                    }
+                    roots.push(r.to_owned());
+                }
+                if roots.len() > 16 {
+                    return Err(invalid(&path_roots, "at most 16 folders"));
+                }
+                roots
+            }
+            Some(v) => return Err(wrong(&path_roots, "a list of absolute folders", v)),
+        };
         hosts.push(Host {
             name: name.clone(),
             ssh: ssh.to_owned(),
@@ -477,6 +510,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             enabled: h.bool("enabled")?.unwrap_or(true),
             local: self_name.as_deref() == Some(name),
             alias: alias.filter(|a| a != name).map(str::to_owned),
+            new_roots,
         });
     }
     if let Some(n) = &self_name
@@ -490,6 +524,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
             enabled: true,
             local: true,
             alias: None,
+            new_roots: Vec::new(),
         });
     }
     hosts.sort_by(|a, b| a.name.cmp(&b.name));

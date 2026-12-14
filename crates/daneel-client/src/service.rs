@@ -1570,6 +1570,7 @@ mod tests {
             enabled: true,
             local,
             alias: None,
+            new_roots: Vec::new(),
         };
         let (here, there) = (host(true), host(false));
         assert!(local_windows(&[&here], &[Mutex::new(State::default())], &config).is_none());
@@ -1691,6 +1692,7 @@ mod tests {
             enabled: true,
             local: false,
             alias: None,
+            new_roots: Vec::new(),
         };
         let chip_of = |config: &Config, misses, down, code, back: Option<Instant>| {
             let states = [Mutex::new(State {
@@ -1752,6 +1754,7 @@ mod tests {
             enabled: true,
             local: false,
             alias: None,
+            new_roots: Vec::new(),
         };
         let hosts = [&host];
         let states = [Mutex::new(State {

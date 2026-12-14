@@ -24,6 +24,8 @@ pub enum Kind {
     Keys,
     /// `W%xH%`, each a percentage in this range.
     Size(i64, i64),
+    /// A list of absolute folders.
+    Paths,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -110,7 +112,7 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Int, Keys, Label, Milli, Name, Path, Program, Size};
+use Kind::{Bool, Enum, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -170,6 +172,15 @@ pub const ALL: &[Key] = &[
         Shared,
         Reload,
         "what the bar, the panel and the menus show for it; the name stays what commands use",
+    ),
+    key(
+        "hosts.<name>.new_roots",
+        Paths,
+        None,
+        "the login's home only",
+        Shared,
+        Open,
+        "folders besides the login's home where New session may start one (their real paths, links followed)",
     ),
     key(
         "tmux.push",
@@ -832,6 +843,7 @@ mod tests {
                             .is_some_and(|n| (lo..=hi).contains(&n))
                     })
                 }),
+                Kind::Paths => d.starts_with('['),
                 Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }
@@ -870,7 +882,7 @@ mod tests {
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);
         assert_eq!(
             under("hosts.<name>"),
-            ["ssh", "agent", "deliver", "enabled", "alias"]
+            ["ssh", "agent", "deliver", "enabled", "alias", "new_roots"]
         );
         assert!(
             same("hosts.<name>.ssh", "hosts.host-a.ssh")

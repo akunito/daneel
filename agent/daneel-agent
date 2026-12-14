@@ -10,14 +10,15 @@
 #                                     server's id, the pane's windows (1 where it is the user's own, 0 in a view), `daneel-history-NONCE`, the text and
 #                                     `daneel-end-NONCE` from one tmux call. Exit status: 0, 21 no such pane, 22 no server answers. Over the user's own
 #                                     login only: never on the forced key's list
-#   daneel-agent new SERVER FOLDER PROGRAM NAME NONCE
+#   daneel-agent new SERVER FOLDER PROGRAM NAME NONCE [ROOT...]
 #                                     board 46: a window named NAME in FOLDER, running PROGRAM (claude, opencode or codex, on this login's PATH,
 #                                     which the window gets; `shell`: the server's default command or shell), in
 #                                     the session of that server that was attached last; never starts a server, never creates a folder. Prints
 #                                     `NEW NONCE SERVER @window index %pane` (SERVER: the one it was made on, for the client to check: the server may
 #                                     have started anew between the agent's two calls). Exit status: 0, 2 refused (ERR <why>), 20 another server by
 #                                     now, 22 no server answers, 1 tmux failed or did not answer in time (the window may be there: never ask again,
-#                                     look). Over the user's own login only: never on the forced key's list
+#                                     look). FOLDER must be in the login's home or under a ROOT (hosts.<name>.new_roots), both as their real
+#                                     paths. Over the user's own login only: never on the forced key's list
 #   daneel-agent dirs FOLDER NONCE    board 46's folders and programs, read only (see dirs_verb). Over the user's own login only
 #   daneel-agent forced               for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else
 # DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, default 4.
@@ -339,13 +340,11 @@ dirs_verb() {
 	exit 0
 }
 
-# Whether folder $1 is in HOME, both as cd -P finds them.
-inside() {
-	case ${HOME-} in /*) ;; *) return 1 ;; esac
-	home=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) || return 1
-	real=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
-	# through a variable: bash 5.3 does not match "${home%/}"/* for a home of / (measured; "$p"* matches in sh, bash, dash and zsh)
-	p=${home%/}/
+# Whether $real (a real path) is in folder $1, as cd -P finds it.
+under() {
+	base=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+	# through a variable: bash 5.3 does not match "${base%/}"/* for a base of / (measured; "$p"* matches in sh, bash, dash and zsh)
+	p=${base%/}/
 	case $real/ in "$p"*) return 0 ;; esac
 	return 1
 }
@@ -368,9 +367,27 @@ new_verb() {
 	case $folder$name in *[[:cntrl:]]*) fail bad_name 2 ;; esac
 	case $name in *\\*) fail bad_name 2 ;; esac
 	[ -d "$folder" ] || fail no_folder 2
-	# Only in this login's home (the condition the verb was approved with): its real path, links followed, so that ~/link to /etc is
-	# /etc. A guard against a slip, not a boundary: this login can run anything here anyway.
-	inside "$folder" || fail outside_home 2
+	# Only in this login's home or under a root the client sends (hosts.<name>.new_roots; the condition the verb was approved with):
+	# real paths, links followed, so that ~/link to /etc is /etc. A guard against a slip, not a boundary: this login can run anything here.
+	real=$(cd -P -- "$folder" 2>/dev/null && pwd -P) || fail no_access 2
+	server=$1
+	shift 5
+	for root in "$@"; do
+		case $root in /*) ;; *) fail bad_root 2 ;; esac
+		case $root in *[[:cntrl:]]*) fail bad_root 2 ;; esac
+	done
+	ok=
+	case ${HOME-} in /*) if under "$HOME"; then ok=1; fi ;; esac
+	for root in "$@"; do
+		if under "$root"; then ok=1; fi
+	done
+	if [ -z "$ok" ]; then
+		# no home to be in, and nothing else allowed: that is what is wrong
+		if [ $# -eq 0 ]; then
+			case ${HOME-} in /*) [ -d "$HOME" ] || fail no_home 2 ;; *) fail no_home 2 ;; esac
+		fi
+		fail outside_home 2
+	fi
 	# A new pane gets the PATH of the tmux client that asks for it, this agent's, not the server's global environment (measured on 3.7b and
 	# 3.8a); so the program is looked for here, on the PATH of this login (on a Mac, without Homebrew's folder unless ~/.zshenv adds it).
 	# Before tmux is asked (audit: a missing program on a host with no server said "no tmux"). A default-shell whose startup files change
@@ -381,7 +398,7 @@ new_verb() {
 	limits
 	NL='
 '
-	on_server new_on "$1"
+	on_server new_on "$server"
 	exit 22
 }
 
@@ -396,7 +413,9 @@ main() {
 		history_verb "${2-}" "${3-}" "${4-}" "${5-}" "${6-}"
 	fi
 	if [ "$verb" = new ]; then
-		new_verb "${2-}" "${3-}" "${4-}" "${5-}" "${6-}"
+		shift
+		if [ $# -lt 5 ]; then new_verb "${1-}" "${2-}" "${3-}" "${4-}" "${5-}"; fi
+		new_verb "$@"
 	fi
 	if [ "$verb" = dirs ]; then
 		dirs_verb "${2-}" "${3-}"

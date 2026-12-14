@@ -876,3 +876,39 @@ fn what_a_person_must_fix() {
     // the exit stays what the code says: a CLI that scripts on it sees no change
     assert_eq!(Code::AgentMissing.exit(), Exit::Error);
 }
+
+/// hosts.<name>.new_roots: absolute folders, as the agent checks them; anything else is refused where it is written.
+#[test]
+fn new_roots_are_absolute_folders() {
+    let c = cfg(r#"{"hosts":{"host-a":{"new_roots":["/srv/work","/data"]},"host-b":{}}}"#)
+        .expect("valid");
+    let roots = |n: &str| {
+        c.hosts
+            .iter()
+            .find(|h| h.name == n)
+            .map(|h| h.new_roots.clone())
+            .expect("host")
+    };
+    assert_eq!(roots("host-a"), ["/srv/work", "/data"]);
+    assert!(roots("host-b").is_empty());
+    for bad in [
+        r#"["srv"]"#,
+        r#"["/a/../b"]"#,
+        r#"["/a/./b"]"#,
+        r#"["/a\nb"]"#,
+        r#""/srv""#,
+        "[1]",
+        r#"["~/x"]"#,
+    ] {
+        let e = cfg(&format!(
+            r#"{{"hosts":{{"host-a":{{"new_roots":{bad}}}}}}}"#
+        ))
+        .expect_err(bad);
+        assert_eq!(
+            e.path.as_deref(),
+            Some("hosts.host-a.new_roots"),
+            "{bad}: {}",
+            e.message
+        );
+    }
+}

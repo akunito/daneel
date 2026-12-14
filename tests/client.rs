@@ -898,4 +898,23 @@ fn new_makes_a_session_on_a_host() {
         );
     }
     assert_eq!(windows(), before, "a popup made something");
+    // only in the login's home (host-a/homedir), or under hosts.<name>.new_roots, which the client sends
+    let work = h.path("host-a/work");
+    std::fs::create_dir_all(&work).expect("mkdir");
+    let work = work.to_str().expect("UTF-8");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", work, "shell"]);
+    assert_eq!((rc, code(&v)), (3, Some("outside_home")), "{v}");
+    let ssh = h.ssh_config();
+    let text = format!(
+        r#"{{"hosts":{{"host-a":{{"new_roots":["{work}"]}},"host-b":{{}}}},"ssh":{{"config":"{}"}}}}"#,
+        ssh.display()
+    );
+    std::fs::write(h.path("config.json"), text).expect("write config");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", work, "shell"]);
+    assert_eq!(rc, 0, "{v}");
+    assert!(
+        windows().lines().any(|l| l.starts_with("work")),
+        "{}",
+        windows()
+    );
 }
