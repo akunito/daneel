@@ -890,8 +890,16 @@
                   # checks did: ":/1 :/3" on cc6d026; the snap's frame 1 too, below, with two checks built at once). At least one must be seen
                   # (without the settle there is none: its negative), then the flash; each frame's drawing is checked held by hand below.
                   got=$(printf '%s' "$got" | sed -E 's#( :/[123])+# :/S#')
+                  # the flash's frames are 17 ms each, and the same goes for them (a full flake check at load 7 missed one, twice): those seen
+                  # come in order, at least one (none without the flash: reduced's want)
+                  f=$(printf '%s' "$got" | grep -oE 'E:[123]/' | tr -dc 123 || true)
+                  [ "$f" = "$(printf '%s' "$f" | fold -w1 | sort -u | tr -d '\n')" ] || { echo "$t: drop flash, $mode: its frames out of order: $got" >&2; exit 1; }
+                  got=$(printf '%s' "$got" | sed -E 's#( E:[123]/)+# E:F/#')
+                  # the finish clears SE before its moves, whose run-shell -C lets another client's command in before the flash sets E (drag.nix,
+                  # "Not at once"): a sample can land between (seen once, 2026-12-14)
+                  got=$(printf '%s' "$got" | sed 's#^ :/S :/ E:# :/S E:#')
                   case $mode in
-                    full) want=" :/S E:/ E:1/ E:2/ E:3/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
+                    full) want=" :/S E:/ E:F/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
                   esac
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
                   clean "a drop, $mode"
@@ -1121,13 +1129,15 @@
                 ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
                 tq kill-server; rm -f "$pa"
                 # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
-                # attached; the fastest of three batches of 100 (CPU time, not the clock: little moved by a busy machine). Measured on a
-                # laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after; board 22's 1.4 and the 5 asked for are not reachable
-                # with formats (plan d3-motion, "Frame cost (b)"). Above 9 ms fails. /proc's ticks are of 10 ms (USER_HZ is 100 on Linux).
+                # attached; the fastest of three batches of 100. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
+                # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). /proc's ticks are of
+                # 10 ms (USER_HZ is 100 on Linux). Bounded by tmux's own bar in the same place, not in µs: CPU time moves with the machine
+                # (2026-12-14, the laptop at load 1: 3.7b 9400 µs, over the 9000 that was the bound; 16 busy cores: 18300) and a full flake
+                # check failed on it at load 10.6. Daneel over tmux's own: 3.9, 4.2, 3.4 on 3.7b, 3.8, 3.8a at load 1; 3.8 and 3.8 at load 12.
                 perf() {
                   i=$TMPDIR/pi o=$TMPDIR/po; tp() { "$t" -S "$i" "$@"; }
                   tp -f /dev/null new-session -d -s main -x 160 -y 12 /bin/sh
-                  tp set -g default-shell /bin/sh; tp source-file ${on}; tp set -g status-interval 0
+                  tp set -g default-shell /bin/sh; [ "$1" = stock ] || tp source-file ${on}; tp set -g status-interval 0
                   if [ "$1" = slow ]; then
                     for f in window-status-format window-status-current-format; do v=$(tp show -gv $f); tp setw -ga $f "$v"; tp setw -ga $f "$v"; done
                   fi
@@ -1138,7 +1148,7 @@
                   # utime + stime: fields 14 and 15 of /proc/PID/stat, counted after the comm, which is "(tmux: server)" with a blank in it (audit
                   # D3a: awk's $14+$15 were cmajflt + utime)
                   cpu() { sed 's/^.*) //' /proc/$pid/stat | awk '{print $12+$13}'; }
-                  tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1
+                  [ "$1" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
                   pid=$(tp display -p '#{pid}') best=999999
                   for _ in 1 2 3; do
                     a=$(cpu)
@@ -1152,11 +1162,12 @@
                   echo "$best"
                 }
                 us=$(perf "") || exit 1
-                [ "$us" -le 9000 ] || { echo "$t: a redraw of the bar costs $us µs, over 9000" >&2; exit 1; }
-                # and it measures the work: each tab's format three times over costs more than 1.8 times as much, on both releases
+                own=$(perf stock) || exit 1
+                [ "$own" -gt 0 ] && [ $(( us * 10 )) -le $(( own * 60 )) ] || { echo "$t: a redraw of the bar costs $us µs, over 6 times tmux's own ($own)" >&2; exit 1; }
+                # and it measures the work: each tab's format three times over costs more than 1.8 times as much, and over the bound
                 slow=$(perf slow) || exit 1
-                [ $(( slow * 10 )) -gt $(( us * 18 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab three times ($us once)" >&2; exit 1; }
-                echo "$t: a redraw $us µs (the slowed one $slow)"
+                [ $(( slow * 10 )) -gt $(( us * 18 )) ] && [ $(( slow * 10 )) -gt $(( own * 60 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab three times ($us once, tmux's own $own)" >&2; exit 1; }
+                echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow)"
                 echo "$t: ok"
               done
             '';
