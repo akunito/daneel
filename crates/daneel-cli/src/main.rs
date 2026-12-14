@@ -38,6 +38,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
   seen --all              mark every done pane of this tmux as seen
   connect HOST            the service tries that host now (its waits between tries start again)
+  new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
+                          a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
   fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
   alias HOST [TEXT]       what the bar, the panel and the menus show for a host (empty: its name); no TEXT: what they show
   hide HOST, show HOST    take a host's chip and views off this client's bar, or put them back (not saved)
@@ -93,6 +95,9 @@ struct Args {
     no_redact: bool,
     dry_run: bool,
     detect: bool,
+    /// `new --on HOST` and `new --name NAME` (board 46).
+    on: Option<String>,
+    name: Option<String>,
     /// `panel --host NAME`.
     host: Option<String>,
     /// `config list --section S`.
@@ -161,6 +166,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         no_redact: false,
         dry_run: false,
         detect: false,
+        on: None,
+        name: None,
         host: None,
         section: None,
         changed: false,
@@ -207,6 +214,21 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             }
             if a.out.replace(f).is_some() {
                 return Err(usage("--out is given twice"));
+            }
+        } else if arg == "--on" || arg == "--name" {
+            let what = if arg == "--on" {
+                "--on needs a host"
+            } else {
+                "--name needs a name"
+            };
+            let v = word(it.next().ok_or_else(|| usage(what))?)?;
+            let slot = if arg == "--on" {
+                &mut a.on
+            } else {
+                &mut a.name
+            };
+            if slot.replace(v).is_some() {
+                return Err(usage("--on or --name is given twice"));
             }
         } else if arg == "--section" {
             let f = it.next().ok_or_else(|| usage("--section needs a name"))?;
@@ -296,10 +318,13 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
     }
+    if (a.on.is_some() || a.name.is_some()) && words.first() != Some(&"new") {
+        return Err(usage("--on and --name go with new"));
+    }
     if a.dry_run
         && !matches!(
             words.as_slice(),
-            ["config", "set" | "unset" | "import", ..] | ["snooze" | "unsnooze", ..]
+            ["config", "set" | "unset" | "import", ..] | ["snooze" | "unsnooze", ..] | ["new", ..]
         )
     {
         return Err(usage(
@@ -725,6 +750,9 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             Ok(Output::ok(format!("{name} · {said}\n"), Value::Null))
         }
+        // Board 46: a session on a host, as the dialog makes it; it starts a program on another machine, so --dry-run says what it would do
+        #[cfg(feature = "client")]
+        ["new", folder, program] => new_session(a, folder, program),
         // Board 44's "What to do…" as the host chip menu opens it: the same, in a popup, with C and y.
         #[cfg(feature = "client")]
         ["fix", "--popup", name] if !a.json => {
@@ -867,7 +895,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
             | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect" | "alias" | "hide" | "show" | "fix",
+            | "connect" | "alias" | "hide" | "show" | "fix" | "new",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -875,6 +903,60 @@ fn run(a: &Args) -> Result<Output, Error> {
             format!("unknown command {w:?}; try `daneel help`"),
         )),
     }
+}
+
+/// `daneel new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]`: a window on that host's tmux, in FOLDER, running PROGRAM. NAME: the
+/// folder's name, made unique there with -2, -3 (a taken name is refused before anything is made, so asking again is safe).
+#[cfg(feature = "client")]
+fn new_session(a: &Args, folder: &str, program: &str) -> Result<Output, Error> {
+    use daneel_client::new as made;
+    let c = load(a)?;
+    let on =
+        a.on.as_deref()
+            .ok_or_else(|| usage("new needs --on HOST"))?;
+    let name = host_named(&c, on)?;
+    let host = c
+        .enabled_hosts()
+        .find(|h| h.name == name)
+        .ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+    let plan = |n: &str| {
+        Value::object([
+            ("host", Value::from(host.name.as_str())),
+            ("folder", Value::from(folder)),
+            ("program", Value::from(program)),
+            ("name", Value::from(n)),
+        ])
+    };
+    if a.dry_run {
+        let n = a.name.clone().unwrap_or_else(|| made::default_name(folder));
+        made::check(folder, program, &n)?;
+        let text = format!(
+            "would start {program} in {folder} on {} as {n} (not done: --dry-run)\n",
+            host.name
+        );
+        return Ok(Output::ok(text, plan(&n)));
+    }
+    let (n, m) = made::create(
+        &c,
+        host,
+        folder,
+        program,
+        a.name.as_deref(),
+        runtime().as_deref(),
+    )?;
+    let mut data = plan(&n);
+    if let Value::Object(f) = &mut data {
+        f.extend([
+            ("server".to_owned(), Value::from(m.server.as_str())),
+            ("window".to_owned(), Value::from(m.window.as_str())),
+            ("index".to_owned(), Value::Int(i64::from(m.index))),
+            ("pane".to_owned(), Value::Int(m.pane)),
+        ]);
+    }
+    Ok(Output::ok(
+        format!("{n} · created on {}\n", host.name),
+        data,
+    ))
 }
 
 /// SERVER as `ls` gives it: PID-START.

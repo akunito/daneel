@@ -2,6 +2,7 @@
 //! failures mapped to error codes.
 
 mod local;
+pub mod new;
 mod run;
 mod ssh;
 

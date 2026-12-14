@@ -474,7 +474,7 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
     }
 }
 
-fn failure(stderr: &str) -> Error {
+pub(crate) fn failure(stderr: &str) -> Error {
     let has = |s: &str| stderr.contains(s);
     if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
         return Error::new(

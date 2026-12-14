@@ -7,6 +7,7 @@ pub mod export;
 pub mod fix;
 mod list;
 pub mod menu;
+pub mod new;
 pub mod own;
 pub mod panel;
 mod pulse;

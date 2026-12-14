@@ -800,3 +800,68 @@ fn the_poller_logs_in_with_its_own_key() {
     let (rc, v) = with(&h.path("client_key"));
     assert_eq!(rc, 0, "{v}");
 }
+
+/// Board 46's `daneel new` over ssh: --dry-run makes nothing; the window is made on that host's tmux in the folder, named after it and made
+/// unique there; a name asked for that is taken is refused; a program the agent cannot start yet says so.
+#[test]
+fn new_makes_a_session_on_a_host() {
+    let Some(h) = hosts("d5c-new") else { return };
+    configure(&h, "");
+    let folder = h.path("host-a/homedir");
+    let folder = folder.to_str().expect("UTF-8");
+    let windows = || {
+        h.tmux(
+            "host-a",
+            &[
+                "list-windows",
+                "-a",
+                "-F",
+                "#{window_name}\t#{pane_current_path}",
+            ],
+        )
+    };
+    let before = windows();
+    let (rc, v) = json(&h, &["--dry-run", "new", "--on", "host-a", folder, "shell"]);
+    assert_eq!(rc, 0, "{v}");
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("name"))
+            .and_then(Value::as_str),
+        Some("homedir"),
+        "{v}"
+    );
+    assert_eq!(windows(), before, "--dry-run made something");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "shell"]);
+    assert_eq!(rc, 0, "{v}");
+    let (rc, v2) = json(&h, &["new", "--on", "host-a", folder, "shell"]);
+    assert_eq!(rc, 0, "{v2}");
+    assert_eq!(
+        v2.get("data")
+            .and_then(|d| d.get("name"))
+            .and_then(Value::as_str),
+        Some("homedir-2"),
+        "{v2}"
+    );
+    let after = windows();
+    for n in ["homedir", "homedir-2"] {
+        assert!(
+            after.lines().any(|l| l == format!("{n}\t{folder}")),
+            "{n}: {after}"
+        );
+    }
+    let (rc, v) = json(
+        &h,
+        &[
+            "new", "--on", "host-a", "--name", "homedir", folder, "shell",
+        ],
+    );
+    assert_eq!((rc, code(&v)), (3, Some("file_exists")), "{v}");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "claude"]);
+    assert_eq!((rc, code(&v)), (1, Some("agent_error")), "{v}");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", "relative", "shell"]);
+    assert_eq!((rc, code(&v)), (2, Some("usage")), "{v}");
+    assert!(
+        !h.tmux("host-b", &["list-windows", "-a", "-F", "#{window_name}"])
+            .contains("homedir")
+    );
+}
