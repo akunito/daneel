@@ -1,6 +1,7 @@
 //! What is drawn in a terminal. The panel: the panes of every machine, to look through (`Panel` is all of it but the terminal). And the tab that shows one
 //! of them. And the line that renames a tab.
 
+mod fix;
 mod fuzzy;
 mod help;
 mod model;
@@ -15,6 +16,7 @@ mod tab;
 mod view;
 
 pub use daneel_client::utc_offset;
+pub use fix::popup as fix_popup;
 pub use model::{Own, Panel, STATE_NAMES};
 pub use palette::{Kind, Palette, Run, Then as PaletteThen};
 pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};

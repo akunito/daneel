@@ -336,6 +336,20 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
 
 /// Doctor in a popup, as the bar's popups; without -E it stays when doctor ends, and Escape or C-c closes it (also while doctor runs). A
 /// tmux command that tmux expands first: `#` doubled.
+/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`). As the bar's panel popup (bar.nix popup): through
+/// run-shell -C, as display-popup does not expand #{client_name} (measured there); -E -E: it stays open when the program fails, to say why.
+pub(crate) fn fix_popup(program: &str, at: usize) -> String {
+    let c = |v: u32| format!("#{v:06x}");
+    format!(
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 60% -T ' what to do ' -e DANEEL_CLIENT=#{{client_name}} '{} fix --popup @{at}'\"",
+        c(theme::UI),
+        c(theme::PANEL),
+        c(theme::PANEL),
+        c(theme::TEXT),
+        hash(program)
+    )
+}
+
 pub(crate) fn doctor_popup(program: &str) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
@@ -392,6 +406,10 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         "",
         r.panel(&format!(" --host @{at}")),
     )];
+    // board 44: only where a person must act; board 27 gives it no key
+    if s == HostState::Auth {
+        entries.push(item("What to do…", "", fix_popup(r.program, at)));
+    }
     // board 27: online and here; elsewhere greyed with why (the title)
     entries.push(grey(format!("New session on {n}… · not built yet"), "n"));
     // board 27's two lines: after what opens, and after what mends
@@ -613,7 +631,24 @@ mod tests {
                 s,
                 HostState::Reconnecting | HostState::Auth | HostState::Off
             );
-            let mut expect = vec![("", false), ("n", true)];
+            let mut expect = vec![("", false)];
+            // board 44's What to do…, no key, only where a person must act
+            if s == HostState::Auth {
+                expect.push(("", false));
+                let m = host_menu(&h, s);
+                let run = m.entries.iter().find_map(|e| match e {
+                    Entry::Item { label, run, .. } if label == "What to do…" => Some(run.clone()),
+                    _ => None,
+                });
+                let run = run.expect("What to do…");
+                assert!(
+                    run.starts_with("run-shell -C \"display-popup -E -E ")
+                        && run
+                            .contains("-e DANEEL_CLIENT=#{client_name} '/bin/daneel fix --popup @"),
+                    "{run}"
+                );
+            }
+            expect.push(("n", true));
             if connect {
                 expect.push(("C", false));
             }

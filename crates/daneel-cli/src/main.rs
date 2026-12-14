@@ -699,6 +699,18 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             Ok(Output::ok(format!("{name} · {said}\n"), Value::Null))
         }
+        // Board 44's "What to do…" as the host chip menu opens it: the same, in a popup, with C and y.
+        #[cfg(feature = "client")]
+        ["fix", "--popup", name] if !a.json => {
+            let c = load(a)?;
+            let name = host_named(&c, name)?;
+            let host = c
+                .enabled_hosts()
+                .find(|h| h.name == name)
+                .ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+            daneel_tui::fix_popup(&c, host, runtime().as_deref())?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         // Board 44's "What to do…": asks the host once and says what to do; changes nothing.
         #[cfg(feature = "client")]
         ["fix", name] => {

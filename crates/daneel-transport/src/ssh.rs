@@ -589,7 +589,8 @@ pub fn jumps(dash_g: &str) -> bool {
 
 /// One connection that cannot log in (no known host key, no way to authenticate, no shared connection), only to hear which host key the
 /// host offers; asked for by a person, never by the poller. ssh's own options as the user's configuration gives them, but ours first
-/// (`-o` is first-wins; `-v` wins over a LogLevel in either order, measured on 10.5p1).
+/// (`-o` is first-wins, also over a `Match all` block of the user's (measured with ssh -G); `-v` wins over a LogLevel in either order;
+/// both on 10.5p1).
 pub fn offered_key(config: &Config, host: &Host) -> Offered {
     let base = || {
         let mut c = Command::new(&config.ssh_program);
@@ -619,6 +620,8 @@ pub fn offered_key(config: &Config, host: &Host) -> Offered {
         "KnownHostsCommand=none",
         "PreferredAuthentications=none",
         "PubkeyAuthentication=no",
+        "IdentitiesOnly=yes",
+        "IdentityAgent=none",
         "FingerprintHash=sha256",
         "ControlMaster=no",
         "ClearAllForwardings=yes",

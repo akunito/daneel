@@ -30,6 +30,8 @@ pub(crate) const WORDS: Style = TEXT;
 pub(crate) const DIM: Style = FAINT;
 pub(crate) const TROUBLE: Style = ink(theme::ERROR);
 pub(crate) const HEAD: Style = bold(TEXT);
+pub(crate) const CODE: Style = on(bold(ink(theme::UI)), theme::STATUS);
+pub(crate) const ALARM: Style = bold(ink(theme::ERROR));
 const FAINT: Style = ink(theme::DIM);
 const OWN: Style = ink(theme::UI);
 const WARN: Style = ink(theme::WORKING);
@@ -1054,7 +1056,7 @@ pub(crate) fn small(w: usize, h: usize) -> Frame {
 }
 
 /// Board 44: a message wraps onto the lines below, never cut; at a blank, or in a word longer than the line.
-fn lines_of(text: &str, room: usize) -> impl Iterator<Item = &str> {
+pub(crate) fn lines_of(text: &str, room: usize) -> impl Iterator<Item = &str> {
     let room = room.max(1);
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -1082,7 +1084,14 @@ fn lines_of(text: &str, room: usize) -> impl Iterator<Item = &str> {
 }
 
 /// `text` wrapped from column `x`, at most `rows` lines; how many it took.
-fn wrapped(f: &mut Frame, x: usize, y: usize, text: &str, style: Style, rows: usize) -> usize {
+pub(crate) fn wrapped(
+    f: &mut Frame,
+    x: usize,
+    y: usize,
+    text: &str,
+    style: Style,
+    rows: usize,
+) -> usize {
     let room = f.width().saturating_sub(x + 1);
     let mut used = 0;
     for line in lines_of(text, room).take(rows) {

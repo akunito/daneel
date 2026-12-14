@@ -472,14 +472,15 @@ fn the_bar_menus_open_on_their_client() {
         env!("CARGO_BIN_EXE_daneel")
     );
     t(&["run-shell", "-b", "-C", &panel]);
-    shows("the panel", &["need you"]);
+    shows("the panel", &["online"]);
     key("@");
     shows("its host menu", &["Doctor", "Panel for "]);
     key("D");
     shows("doctor's popup", &[" doctor "]);
     daneel_lab::until("the panel gone", ms(3000), ms(20), || {
         let s = screens();
-        if s.contains("need you") {
+        // the panel's title ("nothing needs you · 3 hosts · 3 online"), which doctor never says
+        if s.contains(" online") {
             Err(s)
         } else {
             Ok(())
