@@ -72,6 +72,11 @@ path = "../../tests/export.rs"
 required-features = ["client"]
 
 [[test]]
+name = "menus"
+path = "../../tests/menus.rs"
+required-features = ["client"]
+
+[[test]]
 name = "hostile"
 path = "../../tests/hostile.rs"
 required-features = ["client"]
