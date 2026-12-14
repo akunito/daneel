@@ -19,6 +19,5 @@ crates/daneel-core/src/redact.rs: replace > with >= in Ends::run
 crates/daneel-core/src/redact.rs: replace > with >= in Redactor::line
 crates/daneel-core/src/redact.rs: replace > with >= in Redactor::line
 crates/daneel-core/src/redact.rs: replace > with >= in key_body
-crates/daneel-core/src/redact.rs: replace > with >= in prefixed_body
 crates/daneel-core/src/redact.rs: replace > with >= in spans
 crates/daneel-core/src/redact.rs: replace > with >= in spans
