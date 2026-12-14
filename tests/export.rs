@@ -428,7 +428,7 @@ fn a_pane_of_another_machine() {
 /// own, so tmux marks no wrap and `-J` joins nothing): here and on another machine, through its agent.
 #[test]
 fn a_secret_a_program_broke_over_two_rows() {
-    let Some(h) = Here::new("ex9") else {
+    let Some(h) = Here::new("ex10") else {
         return;
     };
     for host in ["here", "host-b"] {
