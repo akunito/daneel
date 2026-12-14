@@ -801,16 +801,20 @@ impl Panel {
                     Some(a) => format!("off, seen {} ago", ago(a)),
                     None => String::new(),
                 };
-                // board 44: "reconnecting 0:42" (as the bar's ◐ m:ss, since it went down) and then the message
+                // board 44: "reconnecting 0:42" and then the message, as the bar's chip: m:ss since it went down in steps of 5 s, and for
+                // one that never answered (it is never off) since when (status.rs ticks)
                 if let (false, Some(d)) = (off, h.down) {
-                    let e = (self.now - d).max(0);
-                    x = f.put(
-                        x,
-                        y,
-                        &format!("reconnecting {}:{:02}", e / 60, e % 60),
-                        WARN,
-                        w,
-                    );
+                    let said = if h.age.is_some() {
+                        let e = (self.now - d).max(0) / 5 * 5;
+                        format!("reconnecting {}:{:02}", e / 60, e % 60)
+                    } else {
+                        let at = daneel_client::clock::hm(
+                            u64::try_from(d).unwrap_or(0),
+                            self.utc_offset,
+                        );
+                        format!("reconnecting since {at}")
+                    };
+                    x = f.put(x, y, &said, WARN, w);
                     x = f.put(x, y, " · ", FAINT, w);
                 } else if !seen.is_empty() {
                     x = f.put(x, y, &seen, WARN, w);
@@ -1532,7 +1536,19 @@ mod tests {
                 .replace(r#""current":true"#, r#""current":true,"down_at":-42"#),
         );
         let t = text(&mut with(&answer), 80, 24);
-        assert!(t.contains("host-b ◐ reconnecting 0:42 · no answer"), "{t}");
+        assert!(t.contains("host-b ◐ reconnecting 0:40 · no answer"), "{t}");
+        // audit: one that never answered counts no clock for ever, but says since when (as the bar)
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-b", false, &[])
+                .replace(r#""current":true"#, r#""current":true,"down_at":3600"#)
+                .replace(r#""age_ms":1,"#, "")
+        );
+        let t = text(&mut with(&answer), 80, 24);
+        assert!(
+            t.contains("host-b ◐ reconnecting since 01:00 · no answer"),
+            "{t}"
+        );
         // not known since when: as before
         let answer = format!(
             r#"{{"hosts":[{}]}}"#,

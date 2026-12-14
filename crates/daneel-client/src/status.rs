@@ -295,10 +295,15 @@ pub(crate) fn human_word(code: Code) -> &'static str {
         Code::TmuxDown => "no tmux",
         Code::AgentMissing => "no agent",
         Code::AgentProtocol => "version",
-        // board 44's hosts line, "server ◐ 0:42 no route to host": a fixed word for the failure, never what ssh said (above)
+        c => c.name(),
+    }
+}
+
+fn fail_word(code: Code) -> &'static str {
+    match code {
         Code::HostUnreachable => "unreachable",
         Code::HostTimeout => "timed out",
-        c => c.name(),
+        _ => "no answer",
     }
 }
 
@@ -353,14 +358,15 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             if off {
                 return;
             }
-            let _ = write!(out, " {}{}", of(theme::DIM), human_word(e.code));
             if let (true, Some(c)) = (stale, h.counts) {
                 marks(out, c, paper, false, true);
             }
             // board 24: "· stale, seen 14 s ago"; by the minute here, as the bar is drawn again only when the line changes (the seconds wait for the
             // 1 Hz frames of the frame-cost decision)
             let _ = match h.age.map(|a| a.as_secs()) {
-                None => write!(out, " "),
+                // board 44's "server ◐ 0:42 no route to host": a fixed word for the failure, never what ssh said (above). Only here, in
+                // place of "no answer": one word more for each host down would push the toast off this line when the network goes (audit)
+                None => write!(out, " {}{} ", of(theme::DIM), fail_word(e.code)),
                 Some(0..60) => write!(out, " {}· stale ", of(theme::DIM)),
                 Some(s) => write!(out, " {}· stale, seen {}m ago ", of(theme::DIM), s / 60),
             };
@@ -883,7 +889,7 @@ mod tests {
         );
         assert_eq!(
             plain(&shown(&b.hosts)),
-            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 timed out !1 ✓1 ⧗2 · stale   host-d · off since 17:52   host-h ◐ since 17:52 unreachable   host-e ⚠ auth   host-g ⚠ host key   host-f … "
+            "hosts  host-a here  ! 1 asks · ✓1 unseen · ⧗2 working   host-b ● ?2   host-c ◐ since 17:52 !1 ✓1 ⧗2 · stale   host-d · off since 17:52   host-h ◐ since 17:52 unreachable   host-e ⚠ auth   host-g ⚠ host key   host-f … "
         );
         // Board Legend: ◐ only while it retries; stale counts dim, no colour of a state (they may be wrong); ⚠ (a person must fix it) in the
         // asks' colour, never `!`, which is an agent that asks.

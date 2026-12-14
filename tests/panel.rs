@@ -1087,3 +1087,29 @@ fn the_rename_line_takes_a_name_as_it_is() {
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
     assert!(names.lines().any(|n| n == "a#{x}b;"), "{names}");
 }
+
+/// Board 44: the panel learns from the configuration which hosts are streamed, and Enter on such a host's row says why it does not open
+/// (audit: the feed in run.rs was untested).
+#[test]
+fn a_streamed_host_does_not_open_here() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("strm", 110, 30, CONFIG);
+    let runtime = s.root().join("r");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{"deliver":"streamed"}}}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    let answer = r#"{"hosts":[{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{"pid":1,"start_time":1},"panes":[]},{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":{"pid":42,"start_time":99},"panes":[{"session":"lab","window":1,"pane_id":5,"window_name":"remote","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
+    let _fake = Fake::start(&runtime, answer);
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| t.contains("remote"));
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    wait_for(&s, |t| {
+        t.contains("its agent is sent along with every call")
+    });
+    let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
+    assert!(!names.contains("host-b"), "no view tab: {names}");
+}
