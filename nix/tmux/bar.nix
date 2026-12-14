@@ -31,6 +31,8 @@ let
   host = "#7fd4d9";
   bright = "#eef2f7";
   hostTag = "#1f3d44";
+  # the ctx chip on a pane's title row (board 21)
+  ctxChip = "#3a3320";
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
@@ -120,7 +122,7 @@ let
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip; };
   };
 
   drag = import ./drag.nix {

@@ -916,6 +916,10 @@
                 # first) and the other pane's number typed, swaps the two, and the item's release does not reach the program; nor does the
                 # release of a tab drag cancelled with Esc over it.
                 ti select-window -t main:0; ti set-environment -gh DANEEL_MOTION reduced
+                # room for the whole pane menu under a title: in 10 rows 3.8a cut it at the client's edge (Close pane not drawn; 3.7b moved it up)
+                "$t" -S "$o" resize-window -t lab -y 24
+                for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 24 ] && break; sleep 0.1; done
+                ti refresh-client -S -t "$c"; sleep 0.3
                 app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
                 left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
                 for _ in $(seq 50); do [ "$(ti display -p -t "$app" '#{mouse_any_flag}')" = 1 ] && break; sleep 0.1; done
@@ -926,6 +930,11 @@
                 yt=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n '≡' | head -1 | cut -d: -f1)
                 [ -n "$yt" ] || { echo "$t: no title row on a split window" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
                 xa=$(at "$yt" '≡' 2)
+                # board 21 (hand check item 4): a band of the bar's colour, a dim idle for the shell, the clicks chip at the right end
+                tl=$("$t" -S "$o" capture-pane -p -e -t lab | sed -n "''${yt}p")
+                printf '%s' "$tl" | grep -q '48;2;27;32;41' || { echo "$t: the title row has no band: $tl" | cat -v >&2; exit 1; }
+                printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | sed -n "''${yt}p" | grep -q 'sh · .* idle' || { echo "$t: no idle on the shell's title" >&2; exit 1; }
+                xc=$(at "$yt" 'clicks to app' 1); [ "$xc" -gt $((xa + 40)) ] || { echo "$t: the clicks chip is not at the right end: $xc (title at $xa)" >&2; exit 1; }
                 mm() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; sleep 0.1; }
                 ups() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*m' "$TMPDIR/app.log" | wc -l; }
                 downs() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*M' "$TMPDIR/app.log" | wc -l; }
@@ -934,6 +943,10 @@
                 mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; sleep 0.3
                 ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
                 [ -n "$ys" ] || { echo "$t: no pane menu on a right click of a title" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+                mcap=$("$t" -S "$o" capture-pane -p -t lab)
+                for item in 'Clicks go to the app  ✓ *(M)' 'Peek · not built yet' 'Break out to a tab *(t)' 'Close pane *(X)'; do
+                  printf '%s' "$mcap" | grep -q "$item" || { echo "$t: the pane menu has no [$item]" >&2; printf '%s\n' "$mcap" >&2; exit 1; }
+                done
                 # the item's right end, over the program's pane: the release of the click lands there
                 xs=$(at "$ys" '(s)' 1)
                 mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m; sleep 0.6
@@ -946,6 +959,9 @@
                 ti send-keys -K -c "$c" Escape; mm 0 4 $((yt + 2)) m; sleep 0.3
                 [ "$(ups)" = 1 ] || { echo "$t: the release of a cancelled tab drag reached the program ($(ups) releases)" >&2; exit 1; }
                 ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full; sleep 1.2; clean "the pane checks"
+                "$t" -S "$o" resize-window -t lab -y 10
+                for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] && break; sleep 0.1; done
+                ti refresh-client -S -t "$c"; sleep 0.3
                 # audit D3d: a client that goes during the frames takes its timers with it; client-detached finishes them. A settle held
                 # by hand (no timer), two bound for the end; the lab's client detaches: two is last, and no drag nor flash is left
                 ti set-environment -gh DANEEL_MOTION full

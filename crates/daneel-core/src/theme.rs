@@ -22,8 +22,8 @@ pub const COUNTS: u32 = 0x2b2342;
 pub const HOST_CHIP: u32 = 0x20262f;
 /// Behind a host's name on a tab of another machine (board Legend).
 pub const HOST_TAG: u32 = 0x1f3d44;
-/// The "clicks to app" chip's text on a pane's title row, on HOST_TAG (board 21).
-pub const APP_CLICKS: u32 = 0x9fe3e8;
+/// The ctx chip's paper on a pane's title row, under WORKING (board 21).
+pub const CTX_CHIP: u32 = 0x3a3320;
 pub const TITLE: u32 = 0x211b30;
 /// A failure toast's paper (board 23); the others are on TITLE.
 pub const TOAST_FAILURE: u32 = 0x33202a;

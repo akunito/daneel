@@ -82,7 +82,15 @@ tmux has no submenus: a ▸ item of the tab menu opens a second display-menu at 
 | Export as ▸: 1 Plain text, 2 Markdown transcript, 3 Rebuilt screen, v View it in a tab, y Copy as Markdown, "saved to …" | 1 (txt) and 3 (ansi: the capture with its colours) save into export.dir and say where (a toast from the tab menu, the footer in the panel); "saved to" names the folder without making it | 2, v and y: greyed, "not built yet" (the Export board's transcript and viewer) |
 | Host ▸: exactly the host chip menu | The same items, keys and hidden ones per host state (board 27) as the bar's chip menu: the tab menu opens that very menu; the panel draws it. Doctor from the panel closes the panel, and doctor's popup takes its place | As the chip menu (D5, D4e, D6 items greyed) |
 | Move to ▸ | Greyed (the tab menu, R1b) and dim in the panel | The Move board |
-| Split ▸ (the pane menu) | Not there | Waits with pane-drag (HOLD) |
+| Split ▸ (the pane menu) | A second menu at the pane: Right, Below, Left, Above | |
+
+## Pane titles and the pane menu (board 21)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| A band across the pane: ≡, its number, program · folder, the agent's state (or a dim idle), a ctx chip, "↖ clicks to app" at the right end | The same, in the border row of a window of two panes or more (none for one pane or a zoomed one) | tmux draws two cells of its own border before the band and a corner after it; the line under the active pane's band has no row of its own (measured on 3.7b) |
+| Menu: Clicks go to the app ✓ M · Peek ␣ │ Swap with… s · Split ▸ \| · Break out to a tab t │ Close pane X | The same; ✓ only while the program asks for the mouse and its clicks go to it; s \| t greyed in a window of one pane, all but M and ␣ in a view | Peek (greyed, "not built yet") |
+| Dragging the title moves the pane, zones decided at the release with a flash | Not yet: the title selects and opens the menu | Pane drag, steps 4 to 7 |
 
 ## Keys (board 31)
 

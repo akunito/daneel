@@ -14,15 +14,19 @@
 # pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright;
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip;
+  # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
+  # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
+  # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
+  band = status;
   folder = "#{s|^.*/||:#{q/h:pane_current_path}}";
   program = "#{q/h:pane_current_command}";
   # the core's words for the same states (state.rs from_wire; hand check D4, round 3): blocked and blocked:* are ask, working is busy
   is = s: if s == "ask" then "#{||:#{==:#{@claude},ask},#{m:blocked*,#{@claude}}}" else if s == "busy" then "#{||:#{==:#{@claude},busy},#{==:#{@claude},working}}" else "#{==:#{@claude},${s}}";
-  # what its agent said, as the tabs show it; nothing for a pane without one
-  state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error,}}}},}";
+  # what its agent said, as the tabs show it; a dim idle for a pane without one, or one that waits (board 21)
+  state = "#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error, #[fg=${dim}]idle}}}}";
   # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
-  ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[fg=${working}]ctx #{@claude_ctx}%%,}";
+  ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[bg=${ctxChip}]#[fg=${working}]#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${band}],}";
   # A release reaches a pane only after its press did (or the start of its drag): the press of a menu item is the menu's and that of a
   # tab drag the status line's, and their releases reached a program that wants the mouse (hand check, 2026-12-14: cat got ^[[<0;95;3m).
   # The pane is in a hidden variable of the server, set where a press is handed on and taken by any release.
@@ -30,9 +34,14 @@ let
   # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
   # (@daneel_noclicks); then they are tmux's selection and Daneel's menu, as in a shell. The wheel is not a click: the user's tmux configuration has it.
   app = "#{&&:#{mouse_any_flag},#{!:#{@daneel_noclicks}}}";
-  chip = "#{?${app}, #[bg=#1f3d44]#[fg=#9fe3e8] ↖ clicks to app #[bg=default],}";
-  index = "#{?pane_active,#[bg=${active}]#[fg=${ground}],#[bg=${pill}]#[fg=${bright}]}#[bold] #{pane_index} #[nobold]#[bg=default]";
-  title = "#[range=control|3]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx}${chip} #[norange]#[default]";
+  chip = "#{?${app},#[bg=${hostTag}]#[fg=${host}] ↖ clicks to app #[bg=${band}] ,}";
+  index = "#{?pane_active,#[bg=${active}]#[fg=${ground}],#[bg=${pill}]#[fg=${bright}]}#[bold] #{pane_index} #[nobold]#[bg=${band}]";
+  # the right end a range of its own: one range across two alignments is cut by tmux at the first
+  title = "#[range=control|3]#[fill=${band}]#[bg=${band}]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx} #[norange]#[align=right]#[range=control|3]${chip}#[norange]#[default]";
+  # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ in a view (a pane
+  # of another machine's tab).
+  alone = "#{||:#{==:#{window_panes},1},#{@daneel_host}}";
+  grey = c: "#{?${c},-,}";
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
   # pane gave it a title row; measured on 3.7b and 3.8a)
@@ -40,15 +49,18 @@ let
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
-    ''"Send clicks to the app#{?@daneel_noclicks,, ✓}" c { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S } ""''
+    # ✓ while its clicks go to it: only a program that asks for the mouse gets them
+    ''"Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
+    # a pane of another machine's (board Peek, not built yet)
+    ''"-Peek · not built yet" Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
-    ''"Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"Split…" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
-    # a pane of another machine's (board Peek, not built yet)
-    ''"-Peek" p {} ""''
-    ''"Close pane" x { kill-pane -t "${id}" }''
+    ''"${grey alone}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
+    ''"${grey alone}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"${grey alone}Break out to a tab" t { break-pane -s "${id}" }''
+    ""
+    ''"${grey "#{@daneel_host}"}Close pane" X { kill-pane -t "${id}" }''
   ];
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
   # 3.7b's (pane-stock.conf, below)
