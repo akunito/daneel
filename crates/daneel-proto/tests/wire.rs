@@ -259,3 +259,23 @@ fn the_number_of_panes_is_bounded() {
     let r = read(many.as_bytes()).expect("parses");
     assert_eq!((r.panes.len(), r.rejected), (MAX_PANES, 7));
 }
+
+/// One more capability never breaks a client: `new` (board 46) and one that no client knows yet are read and ignored by what does not ask
+/// for them (D5c entry audit: a field in the header would have made every older client read NotAgent).
+#[test]
+fn more_capabilities_are_read_and_ignored() {
+    let head = HEAD.replacen(
+        "hello,snapshot",
+        "hello,snapshot,view,history,new,later-1.x",
+        1,
+    );
+    assert_ne!(head, HEAD, "{HEAD}");
+    let r = read(format!("{head}{}END {N}\n", line(&GOOD)).as_bytes()).expect("parses");
+    assert!(r.agent.can("new") && r.agent.can("later-1.x") && r.agent.can("snapshot"));
+    assert_eq!(r.panes.len(), 1);
+    assert!(
+        daneel_proto::CAPABILITIES
+            .split(',')
+            .all(|c| daneel_proto::is_token(c, 32))
+    );
+}

@@ -657,3 +657,192 @@ fn history_tells_a_gone_pane_from_a_tmux_error() {
         );
     }
 }
+
+/// Board 46's `new`: what it is given is checked before anything runs, each of its own shape; it never creates a folder. Only `shell` so far.
+#[test]
+fn new_takes_only_its_shapes() {
+    let long = "x".repeat(65);
+    let wide = "é".repeat(33); // 66 bytes, 33 characters
+    for (args, home, err) in [
+        (["1-1;id", "/", "shell", "n"], Some("/"), "bad_server"),
+        (["1-1", "/", "claude", "n"], Some("/"), "bad_program"),
+        (["1-1", "/", "sh;id", "n"], Some("/"), "bad_program"),
+        (["1-1", "rel", "shell", "n"], Some("/"), "bad_folder"),
+        (["1-1", "~root", "shell", "n"], Some("/"), "bad_folder"),
+        (
+            ["1-1", "/tmp/../etc", "shell", "n"],
+            Some("/"),
+            "bad_folder",
+        ),
+        (["1-1", "/tmp/./x", "shell", "n"], Some("/"), "bad_folder"),
+        (["1-1", "~/x", "shell", "n"], None, "no_home"),
+        (["1-1", "~/x", "shell", "n"], Some("rel"), "no_home"),
+        (["1-1", "/", "shell", ""], Some("/"), "bad_name"),
+        (["1-1", "/", "shell", &long], Some("/"), "bad_name"),
+        (["1-1", "/", "shell", &wide], Some("/"), "bad_name"),
+        (["1-1", "/", "shell", "a\nb"], Some("/"), "bad_name"),
+        (
+            ["1-1", "/", "shell", "a\x1b]0;x\x07"],
+            Some("/"),
+            "bad_name",
+        ),
+        (
+            ["1-1", "/nonexistent-daneel", "shell", "n"],
+            Some("/"),
+            "no_folder",
+        ),
+    ] {
+        for shell in shells() {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .arg("new")
+                .args(args)
+                .arg(NONCE)
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("LC_ALL", "C.UTF-8")
+                .env("DANEEL_TMUX_SOCKET", "/nonexistent/none");
+            if let Some(h) = home {
+                c.env("HOME", h);
+            }
+            let o = c.output().expect("spawn agent");
+            assert_eq!(
+                (
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stdout).into_owned()
+                ),
+                (Some(2), format!("ERR {err}\n")),
+                "{shell} {args:?}"
+            );
+        }
+    }
+}
+
+/// Board 46's `new` on a real server: a window in the folder, named as given (tmux would expand `#{…}` in -n and -c, and end the command at
+/// a final `;`), in the user's last session and never a view's; a name taken, another server and no server each say so.
+#[test]
+fn new_makes_a_window_as_asked() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("new");
+    s.ok(&["new-session", "-d", "-s", "_dnl_9", "exec sleep 1000"]);
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let folder = s.root().join("f#{pane_id};");
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    let folder = folder.to_str().expect("UTF-8");
+    let name = "#{pane_id}x;";
+    for shell in shells() {
+        let o = run(
+            shell,
+            s.sock(),
+            &["new", id, folder, "shell", name],
+            "C.UTF-8",
+        );
+        let out = String::from_utf8(o.stdout).expect("utf-8");
+        assert_eq!(o.status.code(), Some(0), "{shell}: {out}");
+        let w: Vec<&str> = out.trim_end().split(' ').collect();
+        assert!(
+            w.len() == 5
+                && w[0] == "NEW"
+                && w[1] == NONCE
+                && w[2].starts_with('@')
+                && w[4].starts_with('%'),
+            "{shell}: {out}"
+        );
+        let made = s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            w[4],
+            "#{session_name}\t#{window_name}\t#{pane_current_path}",
+        ]);
+        assert_eq!(made.trim_end(), format!("lab\t{name}\t{folder}"), "{shell}");
+        let again = run(
+            shell,
+            s.sock(),
+            &["new", id, folder, "shell", name],
+            "C.UTF-8",
+        );
+        assert_eq!(
+            (
+                again.status.code(),
+                String::from_utf8_lossy(&again.stdout).into_owned()
+            ),
+            (Some(2), "ERR name_taken\n".to_owned()),
+            "{shell}"
+        );
+        s.ok(&["kill-window", "-t", w[2]]);
+        let other = run(
+            shell,
+            s.sock(),
+            &["new", "1-1", folder, "shell", "z"],
+            "C.UTF-8",
+        );
+        assert_eq!(other.status.code(), Some(20), "{shell}: another server");
+        let none = s.root().join("none");
+        let gone = run(
+            shell,
+            none.to_str().expect("UTF-8"),
+            &["new", id, folder, "shell", "z"],
+            "C.UTF-8",
+        );
+        assert_eq!(gone.status.code(), Some(22), "{shell}: no server");
+    }
+    let names = s.ok(&["list-windows", "-a", "-F", "#{window_name}"]);
+    assert!(!names.contains('z'), "{names}");
+}
+
+/// `new` changes a host: never under the poller's forced key, whatever it is sent. A copy of the agent that lets it through does not answer
+/// unknown_verb, so the check can fail.
+#[test]
+fn the_forced_key_never_makes_a_window() {
+    let dir = std::env::temp_dir().join(format!("dt-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let copy = dir.join("agent");
+    let text = std::fs::read_to_string(AGENT).expect("read");
+    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    assert_eq!(
+        (text.matches(list).count(), text.matches(last).count()),
+        (1, 1)
+    );
+    std::fs::write(
+        &copy,
+        text.replace(list, "case $verb in hello | snapshot | new) ;;")
+            .replace(
+                last,
+                "new) new_verb 1-1 / shell n \"$nonce\" ;;\nhello) ask ;;",
+            ),
+    )
+    .expect("write");
+    let run = |agent: &str, shell: &str, asked: &str| {
+        let o = Command::new(shell)
+            .arg(agent)
+            .arg("forced")
+            .env("SSH_ORIGINAL_COMMAND", asked)
+            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .output()
+            .expect("spawn agent");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    let asked = [
+        "daneel-agent new abc",
+        "daneel-agent new 1-1 / shell n abc",
+        "x new abc",
+        "new",
+        "daneel-agent forced new 1-1 / shell n abc",
+    ];
+    let mut real = Vec::new();
+    for shell in shells() {
+        for a in asked {
+            real.push((shell, a, run(AGENT, shell, a)));
+        }
+    }
+    let mutated = run(copy.to_str().unwrap(), "sh", asked[0]);
+    std::fs::remove_dir_all(dir).expect("rm");
+    for (shell, a, r) in real {
+        assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()), "{shell} {a}");
+    }
+    assert_ne!(mutated.1, "ERR unknown_verb\n", "{mutated:?}");
+}
