@@ -142,19 +142,32 @@ has 'conflicts in: f' "$t/conf.out"
 [ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ] || fail "rebase left running"
 echo "check-land: rebase conflict aborts cleanly ok"
 
-# the lock covers the whole land: two lands on one lock file never run their checks at the same time
+# the lock covers the whole land, fetch and rebase included: two lands that start together from the same old main both end up on origin, the later one rebased on the first one's push
+# (a lock round the check alone leaves the second to push a base that is no longer main: non-fast-forward)
+old=$(git --git-dir="$t/origin.git" rev-parse main)
 for w in w2 w3; do
 	git clone -q "$t/origin.git" "$t/$w" 2>/dev/null
 	git -C "$t/$w" config core.hooksPath /dev/null
+	echo "$w" >"$t/$w/$w.txt"
+	git -C "$t/$w" add -A
+	git -C "$t/$w" commit -qm "commit of $w"
 done
 : >"$t/times"
-(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land --dry-run >"$t/l2.out" 2>&1) &
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l2.out" 2>&1) &
 p2=$!
-(cd "$t/w3" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land --dry-run >"$t/l3.out" 2>&1) &
+(cd "$t/w3" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l3.out" 2>&1) &
 p3=$!
 wait "$p2" || { cat "$t/l2.out"; fail "first locked land"; }
 wait "$p3" || { cat "$t/l3.out"; fail "second locked land"; }
 [ "$(tr '\n' ' ' <"$t/times")" = "start end start end " ] || fail "the checks overlapped: $(tr '\n' ' ' <"$t/times")"
-echo "check-land: the lock serialises two lands ok"
+og="git --git-dir=$t/origin.git"
+top=$($og log -n 1 --format=%s main)
+below=$($og log -n 1 --skip=1 --format=%s main)
+case "$top|$below" in
+'commit of w2|commit of w3' | 'commit of w3|commit of w2') ;;
+*) fail "origin main holds [$top] over [$below], not both commits" ;;
+esac
+[ "$($og rev-parse main~2)" = "$old" ] || fail "the two commits do not sit on the main of before"
+echo "check-land: the lock serialises two lands, fetch and rebase inside it ok"
 
 echo "check-land: ok"

@@ -105,6 +105,25 @@ fn plain(args: &str, whole: &str) {
     );
 }
 
+/// What may follow the cut: the redirect, or the closing quote of the run-shell string (then a space and `}`, `;` or the end of the line), or the
+/// closing `'` of a quoted program. A cut at an escaped quote inside the arguments (`alias \"x y\"`) is none of these, and would pass a shortened command.
+fn terminated(rest: &str, whole: &str) {
+    let ok = rest.starts_with(" >/dev/null")
+        || rest
+            .strip_prefix("\\\"")
+            .or_else(|| rest.strip_prefix('"'))
+            .is_some_and(|a| {
+                a.is_empty() || a.starts_with([';', '\n', '\r']) || a.starts_with(" }")
+            })
+        || rest
+            .strip_prefix('\'')
+            .is_some_and(|a| a.is_empty() || a.starts_with([' ', ';', '\n', '\r', '"', '\\']));
+    assert!(
+        ok,
+        "the arguments of {whole:?} end at {rest:?}: the extraction cannot read it"
+    );
+}
+
 /// What tmux would have made of the arguments: `##` is `#`, and the formats the menus use.
 fn expanded(args: &str) -> String {
     let s = args
@@ -132,6 +151,7 @@ fn invocations(run: &str) -> Vec<Vec<String>> {
         let end = close.iter().filter_map(|c| tail.find(c)).min();
         let end = end.unwrap_or_else(|| panic!("no end of the arguments in {run:?}"));
         plain(&tail[..end], run);
+        terminated(&tail[end..], run);
         found.push(words(&expanded(&tail[..end])));
     }
     found
@@ -546,6 +566,7 @@ fn conf_invocations(text: &str, program: &str) -> BTreeSet<Vec<String>> {
             .min()
             .unwrap_or_else(|| panic!("no end of the arguments in {:?}", &text[start..]));
         plain(&args[..end], &text[start..]);
+        terminated(&args[end..], &text[start..]);
         for v in format_variants(&args[..end].replace("##", "#").replace("@ARGS@", "asks")) {
             let argv = words(&v);
             assert!(!argv.is_empty(), "a bare program in {:?}", &text[start..]);
@@ -684,4 +705,17 @@ fn every_daneel_path_is_found() {
         conf_programs(t).into_iter().collect::<Vec<_>>(),
         vec!["/nix/store/aaaa-d/bin/daneel"]
     );
+}
+
+#[test]
+#[should_panic(expected = "the extraction cannot read it")]
+fn a_cut_at_an_escaped_quote_is_refused_loudly() {
+    let _ = invocations("run-shell \"'/bin/DANEEL' alias \\\"x y\\\" >/dev/null\"");
+}
+
+#[test]
+#[should_panic(expected = "the extraction cannot read it")]
+fn a_cut_at_an_escaped_quote_in_a_configuration_is_refused_loudly() {
+    let p = "/nix/store/aaaa-daneel/bin/daneel";
+    let _ = conf_invocations(&format!("x \"{p} alias \\\"x y\\\" >/dev/null\""), p);
 }
