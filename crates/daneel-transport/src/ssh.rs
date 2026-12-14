@@ -1,4 +1,4 @@
-use crate::AGENT;
+use crate::agent;
 use crate::run::{Finished, RunError, run, run_with};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error, quote};
@@ -127,7 +127,7 @@ impl<'a> Ssh<'a> {
             // Plain words, whatever the login shell there is: csh would run a quoted script line by line. `sh` gets the script as its input. A key that
             // is limited to the agent has the host's own one answer, by the last two words.
             c.args(["-o", "StdinNull=no"]);
-            let script = memory_file(AGENT.as_bytes())
+            let script = memory_file(agent().as_bytes())
                 .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
             (quote::join(["sh", "-s", "--", verb, &nonce]), script.into())
         } else {
@@ -459,7 +459,7 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
             let fix = if p < daneel_proto::PROTO {
                 format!(
                     "update daneel-agent on {host} to {}, the version of daneel here",
-                    env!("CARGO_PKG_VERSION")
+                    daneel_proto::VERSION
                 )
             } else {
                 format!("update daneel here to the version of {host}'s daneel-agent: it speaks protocol {p}")

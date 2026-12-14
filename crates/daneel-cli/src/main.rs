@@ -351,7 +351,7 @@ fn run(a: &Args) -> Result<Output, Error> {
     match words.as_slice() {
         ["init"] => Ok(detect()),
         ["version" | "--version"] => {
-            let v = env!("CARGO_PKG_VERSION");
+            let v = daneel_proto::VERSION;
             Ok(Output::ok(
                 format!("daneel {v}{BUILD}\n"),
                 Value::object([("version", Value::from(v))]),

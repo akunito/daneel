@@ -1,6 +1,6 @@
 //! This machine: its own agent, which is built in, and its tmux server.
 
-use crate::AGENT;
+use crate::agent;
 use crate::run::{RunError, run};
 use crate::ssh::{MAX_ANSWER, answer};
 use daneel_core::config::Config;
@@ -41,7 +41,7 @@ pub fn socket(config: &Config) -> Option<PathBuf> {
 pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
     let nonce = nonce();
     let mut c = Command::new("/bin/sh");
-    c.args(["-c", AGENT, "daneel-agent", verb, &nonce])
+    c.args(["-c", agent(), "daneel-agent", verb, &nonce])
         // Always set: without it the agent would look for a server by itself.
         .env(
             "DANEEL_TMUX_SOCKET",

@@ -13,6 +13,14 @@
 //! Everything that comes from a host is hostile until `parse` has validated it: a pane can put any byte in its title, path or options. The nonce is new in
 //! every call, so a value that gets a line of its own past the agent still cannot pass for a record or for the end.
 
+/// What this build is: the workspace's version, and from the Nix build the source's revision after a `-` (`0.0.0-1a2b3c4`, `-dirty` from a
+/// changed tree), so a hand check can tell which agent a host runs. `-`, not semver's `+`: a version on the wire is a token (`._-`), and an
+/// agent with a `+` would be refused by every client, those already deployed too.
+pub const VERSION: &str = match option_env!("DANEEL_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 mod agent;
 mod wire;
 

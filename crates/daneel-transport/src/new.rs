@@ -1,7 +1,7 @@
 //! Board 46's New session on a host: the agent's `new` verb, over the user's own login (never the service's key, which is limited to hello
 //! and snapshot), or this machine's agent here.
 
-use crate::AGENT;
+use crate::agent;
 use crate::run::{Finished, RunError, run_with};
 use crate::ssh::failure;
 use daneel_core::config::{Config, Host};
@@ -122,7 +122,7 @@ pub fn new_window(
 fn own_login(config: &Config, host: &Host, args: &[&str]) -> Result<(Command, Stdio), Error> {
     Ok(if host.local {
         let mut c = Command::new("/bin/sh");
-        c.args(["-c", AGENT, "daneel-agent"]).args(args).env(
+        c.args(["-c", agent(), "daneel-agent"]).args(args).env(
             "DANEEL_TMUX_SOCKET",
             crate::local::socket(config).unwrap_or_else(|| "/dev/null".into()),
         );
@@ -155,7 +155,7 @@ fn own_login(config: &Config, host: &Host, args: &[&str]) -> Result<(Command, St
         }
         let input = if host.streamed {
             c.args(["-o", "StdinNull=no"]);
-            let script = memory_file(AGENT.as_bytes())
+            let script = memory_file(agent().as_bytes())
                 .map_err(|e| Error::new(Code::Spawn, format!("cannot prepare the agent: {e}")))?;
             c.arg("--").arg(&host.ssh).arg(quote::join(
                 ["sh", "-s", "--"].into_iter().chain(args.iter().copied()),

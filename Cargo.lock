@@ -12,6 +12,7 @@ dependencies = [
  "daneel-json",
  "daneel-lab",
  "daneel-plugins",
+ "daneel-proto",
  "daneel-router",
  "daneel-sync",
  "daneel-sys",

@@ -22,7 +22,24 @@ use daneel_proto::Reply;
 use std::path::Path;
 
 /// The agent, for this machine and for the hosts that have none installed.
-const AGENT: &str = include_str!("../../../agent/daneel-agent");
+const AGENT_SOURCE: &str = include_str!("../../../agent/daneel-agent");
+const AGENT_VERSION_LINE: &str =
+    concat!("\nDANEEL_AGENT_VERSION=", env!("CARGO_PKG_VERSION"), "\n");
+
+/// The agent with this build's version in it, as flake.nix puts it into the installed one; made once.
+fn agent() -> &'static str {
+    static A: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if daneel_proto::VERSION == env!("CARGO_PKG_VERSION") {
+        return AGENT_SOURCE;
+    }
+    A.get_or_init(|| {
+        AGENT_SOURCE.replacen(
+            AGENT_VERSION_LINE,
+            &format!("\nDANEEL_AGENT_VERSION={}\n", daneel_proto::VERSION),
+            1,
+        )
+    })
+}
 
 /// The agents of the configured hosts, as one role asks them.
 pub struct Agents<'a> {
@@ -52,5 +69,23 @@ impl<'a> Agents<'a> {
         if !host.local {
             self.ssh.retire(host);
         }
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    /// The line the version goes into is there, once: else the agent would say 0.0.0 whatever the build.
+    #[test]
+    fn the_agent_has_its_version_line_once() {
+        assert_eq!(
+            super::AGENT_SOURCE
+                .matches(super::AGENT_VERSION_LINE)
+                .count(),
+            1
+        );
+        assert!(super::agent().contains(&format!(
+            "\nDANEEL_AGENT_VERSION={}\n",
+            daneel_proto::VERSION
+        )));
     }
 }

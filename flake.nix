@@ -25,6 +25,9 @@
       # Not x86_64-darwin: nixpkgs 26.11 dropped it (measured, an evaluation error); scripts/check-darwin compiles for it instead.
       darwin = [ "aarch64-darwin" ];
       version = (lib.importTOML ./Cargo.toml).workspace.package.version;
+      # What the binaries and the installed agent say they are (daneel_proto::VERSION): the version and the source's revision, so a hand check can
+      # tell which agent a host runs. `-`, not `+`: on the wire a version is a token of `._-`.
+      fullVersion = "${version}-${self.shortRev or self.dirtyShortRev or "unknown"}";
 
       tmuxAt =
         pkgs: version: hash:
@@ -98,6 +101,7 @@
         }:
         pkgs.rustPlatform.buildRustPackage {
           inherit pname version src;
+          env.DANEEL_VERSION = fullVersion;
           cargoLock.lockFile = ./Cargo.lock;
           cargoBuildFlags = [
             "-p"
@@ -143,6 +147,7 @@
           };
           agent = pkgs.runCommand "daneel-agent-${version}" { } ''
             install -Dm755 ${./agent/daneel-agent} $out/bin/daneel-agent
+            substituteInPlace $out/bin/daneel-agent --replace-fail 'DANEEL_AGENT_VERSION=${version}' 'DANEEL_AGENT_VERSION=${fullVersion}'
             patchShebangs $out/bin
           '';
           # Not a check: it needs KVM and a couple of minutes.
@@ -375,6 +380,17 @@
             git commit -q --amend -m "b, said otherwise" --allow-empty; git reset -q --hard HEAD~1
             ${./scripts/check-flake-green}
             echo "check-flake-green: only a tree written down"
+          '';
+
+          # The installed daneel and agent say the same version, with the revision (the hand check could not tell which agent a host ran)
+          version-rev = mkCheck "version-rev" [ tools.tmux ] ''
+            for b in ${p.full} ${p.thin}; do
+              got=$($b/bin/daneel --version 2>&1) || true
+              [ "$got" = "daneel ${fullVersion}" ] || { echo "$b says [$got], not daneel ${fullVersion}" >&2; exit 1; }
+            done
+            got=$(DANEEL_TMUX_SOCKET=/nonexistent ${p.agent}/bin/daneel-agent hello | cut -d' ' -f3 | head -n1)
+            [ "$got" = "${fullVersion}" ] || { echo "the installed agent says $got, not ${fullVersion}" >&2; exit 1; }
+            case "${fullVersion}" in *+*) echo "a version with + is no token on the wire" >&2; exit 1 ;; esac
           '';
 
           release-guard = mkCheck "release-guard" [ ] ''

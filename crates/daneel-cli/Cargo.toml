@@ -22,6 +22,7 @@ required-features = ["host"]
 
 [dependencies]
 daneel-core = { path = "../daneel-core" }
+daneel-proto = { path = "../daneel-proto" }
 daneel-sys = { path = "../daneel-sys" }
 daneel-json = { path = "../daneel-json" }
 daneel-client = { path = "../daneel-client", optional = true }
