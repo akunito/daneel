@@ -24,13 +24,17 @@ let
   # the core's words for the same states (state.rs from_wire; hand check D4, round 3): blocked and blocked:* are ask, working is busy
   is = s: if s == "ask" then "#{||:#{==:#{@claude},ask},#{m:blocked*,#{@claude}}}" else if s == "busy" then "#{||:#{==:#{@claude},busy},#{==:#{@claude},working}}" else "#{==:#{@claude},${s}}";
   # what its agent said, as the tabs show it; a dim idle for a pane without one, or one that waits (board 21)
-  state = "#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error, #[fg=${dim}]idle}}}}";
+  # (the chain only where there is a state: a border of every pane is drawn with each redraw)
+  state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error, #[fg=${dim}]idle}}}}, #[fg=${dim}]idle}";
   # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
   ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[bg=${ctxChip}]#[fg=${working}]#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${band}],}";
   # A release reaches a pane only after its press did (or the start of its drag): the press of a menu item is the menu's and that of a
   # tab drag the status line's, and their releases reached a program that wants the mouse (hand check, 2026-12-14: cat got ^[[<0;95;3m).
   # The pane is in a hidden variable of the server, set where a press is handed on and taken by any release.
   pressed = ''set-environment -ghF DANEEL_PRESSED "#{pane_id}"'';
+  # A press not handed on takes it (audit: copy mode's own MouseDragEnd1Pane binding runs instead of the root one, so a selection left it set
+  # for the next stray release): a title's click, the menu's press.
+  unpressed = "set-environment -gu DANEEL_PRESSED";
   # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
   # (@daneel_noclicks); then they are tmux's selection and Daneel's menu, as in a shell. The wheel is not a click: the user's tmux configuration has it.
   app = "#{&&:#{mouse_any_flag},#{!:#{@daneel_noclicks}}}";
@@ -40,7 +44,8 @@ let
   title = "#[range=control|3]#[fill=${band}]#[bg=${band}]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx} #[norange]#[align=right]#[range=control|3]${chip}#[norange]#[default]";
   # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ in a view (a pane
   # of another machine's tab).
-  alone = "#{||:#{==:#{window_panes},1},#{@daneel_host}}";
+  # tiled panes, as `titled` counts them: window_panes counts the floating ones too
+  alone = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},#{@daneel_host}}";
   grey = c: "#{?${c},-,}";
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
@@ -50,7 +55,8 @@ let
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
     # ✓ while its clicks go to it: only a program that asks for the mouse gets them
-    ''"Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
+    # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
+    ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},,-}Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
     # a pane of another machine's (board Peek, not built yet)
     ''"-Peek · not built yet" Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
@@ -68,10 +74,12 @@ let
     MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
     MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { paste-buffer -p }'';
     # copy mode's drag too, whose end must reach it
-    MouseDrag1Pane = ''${pressed} ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
-    DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
-    TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
-    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${menu} }'';
+    # the drag's press set it already (MouseDown1Pane), and a motion is not one
+    MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
+    # a double or triple click's press is one too (3.4 and later: the third press is TripleClick1Pane, not MouseDown1Pane; audit)
+    DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
+    TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
+    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${unpressed} ; ${menu} }'';
   };
   # tmux binds none of these, and an event no binding takes goes to a pane that wants the mouse (measured: the release of a click that the
   # switch kept from the program reached it); a pane in copy mode gets them as before
@@ -90,8 +98,8 @@ in
     ''set-hook -g 'window-layout-changed[12]' 'set -wF pane-border-status "${titled}"' ''
     ''run-shell -C "#{S:#{W:set -w -t #{window_id} pane-border-status ${titled} ; }}"''
     ''set -g pane-border-format "${title}"''
-    "bind -n MouseDown1Control3 { select-pane -t = }"
-    "bind -n MouseDown3Control3 { ${menu} }"
+    "bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = }"
+    "bind -n MouseDown3Control3 { ${unpressed} ; ${menu} }"
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
     ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges

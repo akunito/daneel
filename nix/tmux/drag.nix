@@ -93,11 +93,16 @@ let
   # There may be none any more: it goes by itself, so that a release that never comes leaves nothing.
   shadowIs = "#{S:#{W:#{P:#{?${same "#{pane_id}" (var "H")},1,}}}}";
   noShadow = ''if -F "${var "H"}" { if -F "${shadowIs}" { ${do "kill-pane -t '${var "H"}'"} } ; ${unset [ "H" ]} }'';
-  # Every DND_ letter. A drag that is over leaves none (hand check of the pane titles, 2026-12-14: 20 stayed after a drop) but those whose
-  # timers still read them and take them away themselves: E and F (the flash), V and G (the "cancelled" text). Values a timer needs are
-  # in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
+  # Every DND_ letter. A drag that is over leaves none (hand check of the pane titles, 2026-12-14: 20 stayed after a drop) but:
+  # - E and F (the flash) and V (the "cancelled" text), whose timers still read them and take them away themselves;
+  # - the generations N (a tab's dwell), SG (the settle's frames) and G (the "cancelled" text), which must never repeat: started at 1 again,
+  #   an earlier drag's timer took a later drag's (audit: drag 1's 350 ms dwell armed drag 2's tab after 10 ms of rest);
+  # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
+  #   takes them itself.
+  # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
   all = lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "FK" "FS" "FB" "FM" "FT" "FC" ];
-  over = lib.subtractLists [ "E" "F" "V" "G" ] all;
+  copies = [ "FK" "FS" "FB" "FM" "FT" "FC" ];
+  over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
   # ranges, so that the next press is on no tab (measured, one in three).
   reset = ''${noShadow} ; ${unset over} ; refresh-client -S'';
@@ -110,7 +115,7 @@ let
   cancelled = lib.concatStringsSep " ; " [
     (set "V" "#{client_name}")
     (set "G" (sum "0${var "G"}" "1"))
-    ''run-shell -b -C -d 1 "if -F '##{==:##{DND_G},${var "G"}}' { set-environment -gu DND_V ; set-environment -gu DND_G ; refresh-client -S -t '${var "V"}' }"''
+    ''run-shell -b -C -d 1 "if -F '##{==:##{DND_G},${var "G"}}' { set-environment -gu DND_V ; refresh-client -S -t '${var "V"}' }"''
   ];
   cancelledHere = "#{&&:${var "V"},${same (var "V") "#{client_name}"}}";
   # a process of its own and no shell; its arguments are how it is known again
@@ -138,6 +143,8 @@ let
   press = lib.concatStringsSep " ; " [
     finishNow
     reset
+    # a press of the status line is no pane's: its release reaches none (pane.nix)
+    "set-environment -gu DANEEL_PRESSED"
     ''if -F "${same "#{mouse_status_range}" "window"}" { ${lib.concatStringsSep " ; " [
       (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "R" "#{@row}") (set "M" "#{@daneel_host}")
       (set "W" (sum "#{?window_active,#{w:#{T:window-status-current-format}},#{w:#{T:window-status-format}}}" "0")) (set "Q" "#{e|>|:#{window_panes},1}") (set "X" "#{mouse_x}") (set "D" "#{mouse_x}") (set "Y" "#{mouse_status_line}")
@@ -245,11 +252,12 @@ let
     (do "refresh-client -S -t '${var "FC"}'")
     # and the rest, unless a press meanwhile began another drag (S): that one's are its own
     ''if -F "${not (var "S")}" { ${unset over} }''
+    (unset copies)
   ]} }'';
   finishNow = ''if -F "${var "SE"}" { ${bump} ; run-shell -C '#{@daneel_drag_finish}' }'';
   # The timers run on their client's queue and end with it (audit D3d, measured on 3.7b and 3.8a: a detach within the 48 ms left the drag
   # drawn, and the flash's E). When the drag's client goes, its frames finish and its flash and "cancelled" go.
-  detached = ''set-hook -g 'client-detached[11]' { if -F "#{==:#{hook_client},${var "C"}}" { ${finishNow} ; ${unset [ "E" "F" ]} } ; if -F "#{==:#{hook_client},${var "V"}}" { ${unset [ "V" "G" ]} } }'';
+  detached = ''set-hook -g 'client-detached[11]' { if -F "#{==:#{hook_client},${var "C"}}" { ${finishNow} ; ${unset [ "E" "F" ]} } ; if -F "#{==:#{hook_client},${var "V"}}" { ${unset [ "V" ]} } }'';
   last = "#{W:#{?window_end_flag,#{window_index},}}";
   settleNow = lib.concatStringsSep " ; " [
     bump (set "SM" "#{?${less last (var "P")},-a,-b}") (set "ST" "#{?${less last (var "P")},${diff (var "P") "1"},${var "P"}}")
@@ -325,7 +333,7 @@ in
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
-    ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
+    ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
   inherit shadowCommand;
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

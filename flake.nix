@@ -794,7 +794,8 @@
                 shows() { "$t" -S "$o" capture-pane -p -t lab | grep -q cancelled; }
                 # hand check of the pane titles (2026-12-14): 20 DND_ variables stayed after a drop. When a drag is over and its timers have
                 # run, none is left: $1 says which end.
-                clean() { left=$(ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | tr '\n' ' '); [ -z "$left" ] || { echo "$t: after $1: $left" >&2; exit 1; }; }
+                # The generations N, SG and G stay: an earlier drag's timer must never match a later drag (audit), so they never start again.
+                clean() { left=$(ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | { grep -vxE 'DND_(N|SG|G)' || true; } | tr '\n' ' '); [ -z "$left" ] || { echo "$t: after $1: $left" >&2; exit 1; }; }
                 for _ in $(seq 30); do shows && break; sleep 0.05; done
                 shows || { echo "$t: no cancelled after esc" >&2; exit 1; }
                 sleep 1.3
@@ -908,6 +909,9 @@
                       [ "$v" = "$e" ] || { echo "$t: cancel, full: frame $k at $v, not $e: $seen (D=$d X=$x0)" >&2; exit 1; }
                     done
                     seen=$(printf '%s' "$seen" | sed -E 's#( [123]/[0-9]+/1)+##')
+                    # between the finish's first unset (SE, L) and the end's (X) a run-shell -C lets a sample in: X as the last frame left it
+                    # (3.8a, once), which the record above already proves
+                    seen=$(printf '%s' "$seen" | sed -E "s# /$e3/##")
                   fi
                   [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done
@@ -919,6 +923,7 @@
                 # room for the whole pane menu under a title: in 10 rows 3.8a cut it at the client's edge (Close pane not drawn; 3.7b moved it up)
                 "$t" -S "$o" resize-window -t lab -y 24
                 for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 24 ] && break; sleep 0.1; done
+                [ "$(ti display -p -c "$c" '#{client_height}')" = 24 ] || { echo "$t: the client never got 24 rows" >&2; exit 1; }
                 ti refresh-client -S -t "$c"; sleep 0.3
                 app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
                 left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
@@ -938,8 +943,20 @@
                 mm() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; sleep 0.1; }
                 ups() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*m' "$TMPDIR/app.log" | wc -l; }
                 downs() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*M' "$TMPDIR/app.log" | wc -l; }
-                mm 0 $((xa + 4)) $((yt + 2)) M; mm 0 $((xa + 4)) $((yt + 2)) m; sleep 0.2
-                [ "$(downs)" = 1 ] && [ "$(ups)" = 1 ] || { echo "$t: a plain click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+                got() { for _ in $(seq 40); do [ "$(downs) $(ups)" = "$1" ] && return 0; sleep 0.05; done; return 1; }
+                mm 0 $((xa + 4)) $((yt + 2)) M; mm 0 $((xa + 4)) $((yt + 2)) m
+                got "1 1" || { echo "$t: a plain click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+                # a triple click: three presses and three releases (audit: the third press is TripleClick1Pane, whose release was dropped)
+                for _ in 1 2 3; do mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m; done
+                got "4 4" || { echo "$t: a triple click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+                # a selection in its pane while its clicks are off (copy mode's own drag end runs, not the root release): it must leave nothing that
+                # lets the menu item's release below through (audit)
+                ti set -p -t "$app" @daneel_noclicks 1; ti refresh-client -S -t "$c"; sleep 0.2
+                mm 0 $((xa + 4)) $((yt + 3)) M; mm 32 $((xa + 12)) $((yt + 3)) M; mm 0 $((xa + 12)) $((yt + 3)) m; sleep 0.2
+                ti send-keys -t "$app" -X cancel 2>/dev/null || true; ti set -pu -t "$app" @daneel_noclicks; ti refresh-client -S -t "$c"; sleep 0.2
+                # a release that no press of its own came before (a menu item's in a real client; here sent bare): the program never sees it
+                u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m; sleep 0.3
+                [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a selection ($(ups) releases, $u0 before)" >&2; exit 1; }
                 mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; sleep 0.3
                 ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
                 [ -n "$ys" ] || { echo "$t: no pane menu on a right click of a title" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
@@ -949,18 +966,22 @@
                 done
                 # the item's right end, over the program's pane: the release of the click lands there
                 xs=$(at "$ys" '(s)' 1)
-                mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m; sleep 0.6
+                # sleep: the item opens display-panes 0.3 s after its press; no format says it is open
+                mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m; sleep 1
                 n=$(ti display -p -t "$left" '#{pane_index}'); "$t" -S "$o" send-keys -t lab "$n"; sleep 0.3
                 [ "$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)" = "$app" ] || { echo "$t: Swap with… swapped nothing: $(ti list-panes -t main:0 -F '#{pane_id}' | tr '\n' ' ')" >&2; exit 1; }
-                [ "$(ups)" = 1 ] || { echo "$t: the release of a menu item reached the program ($(ups) releases)" >&2; exit 1; }
+                [ "$(ups)" = "$u0" ] || { echo "$t: the release of a menu item reached the program ($(ups) releases, $u0 before)" >&2; exit 1; }
                 # the app is the left pane now: a tab dragged over it, cancelled, released there
                 cap=$("$t" -S "$o" capture-pane -p -t lab); y2=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); x2=$(at "$y2" ' two' 1)
                 mm 0 $((x2 + 2)) "$y2" M; mm 32 $((x2 + 5)) "$y2" M; mm 32 4 $((yt + 2)) M
                 ti send-keys -K -c "$c" Escape; mm 0 4 $((yt + 2)) m; sleep 0.3
-                [ "$(ups)" = 1 ] || { echo "$t: the release of a cancelled tab drag reached the program ($(ups) releases)" >&2; exit 1; }
-                ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full; sleep 1.2; clean "the pane checks"
+                [ "$(ups)" = "$u0" ] || { echo "$t: the release of a cancelled tab drag reached the program ($(ups) releases, $u0 before)" >&2; exit 1; }
+                ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full
+                # past the 1 s of "cancelled", by its own end
+                for _ in $(seq 40); do [ -z "$(ti show-environment -gh DND_V 2>/dev/null)" ] && break; sleep 0.1; done; clean "the pane checks"
                 "$t" -S "$o" resize-window -t lab -y 10
                 for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] && break; sleep 0.1; done
+                [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] || { echo "$t: the client never got its 10 rows back" >&2; exit 1; }
                 ti refresh-client -S -t "$c"; sleep 0.3
                 # audit D3d: a client that goes during the frames takes its timers with it; client-detached finishes them. A settle held
                 # by hand (no timer), two bound for the end; the lab's client detaches: two is last, and no drag nor flash is left
