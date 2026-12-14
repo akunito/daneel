@@ -259,26 +259,43 @@ fn closing_it_runs_no_hook_of_the_user() {
     if tmux_present() {
         // Those that nothing here does: tmux itself tells everybody of a client that is detached by somebody, and only that.
         let all = hooks("vhook", AGENT);
-        let left: Vec<_> = all
-            .lines()
-            .filter(|l| {
-                !l.ends_with(": client-detached") || l.starts_with("HUP") || l.starts_with("KILL")
-            })
-            .collect();
-        assert!(left.is_empty(), "{all}");
+        assert!(foreign(&all).is_empty(), "{all}");
     }
 }
 
-/// The test before this one can fail.
+/// The user's hooks that ran, beyond the one tmux itself runs for a client detached by somebody.
+fn foreign(all: &str) -> Vec<&str> {
+    all.lines()
+        .filter(|l| {
+            !l.ends_with(": client-detached") || l.starts_with("HUP") || l.starts_with("KILL")
+        })
+        .collect()
+}
+
+/// The test before this one can fail: the view's hook made a global one (after the user's [0] and [9]) lets theirs run.
+/// Not with destroy-unattached on, as it was: that also lets them run, but tmux's server can crash then (2026-12-14, 3.7b, once in a pre-push
+/// run: SIGSEGV in server_client_get_pane from cmd_find_from_client, a hook's client still holding the session destroy-unattached had
+/// destroyed, curw NULL; 3.8's cmd_find_from_client reads c->session->curw->window the same way).
 #[test]
-fn with_destroy_unattached_it_would() {
+fn without_its_own_hook_it_would() {
     if !tmux_present() {
         return;
     }
-    let other = AGENT.replace("destroy-unattached off", "destroy-unattached on");
-    assert_ne!(other, AGENT);
+    let own = "set-hook -t \"=$view:\" client-detached \"kill-session -t '=$view:'\"";
+    assert_eq!(AGENT.matches(own).count(), 1);
+    // Only for the view's client: from the second round on it also ran for a client whose session read as lab, before the view's attach,
+    // which then found no view (measured, 3.7b).
+    let other = AGENT.replace(
+        own,
+        "set-hook -g 'client-detached[99]' \"if -F '#{==:#{session_name},$view}' { kill-session -t '=$view:' }\"",
+    );
     let ran = hooks("vhookn", &other);
-    assert!(ran.contains("client-detached"), "{ran:?}");
+    assert!(
+        foreign(&ran)
+            .iter()
+            .any(|l| l.ends_with(": client-detached")),
+        "{ran}"
+    );
 }
 
 #[test]

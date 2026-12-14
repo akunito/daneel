@@ -112,7 +112,8 @@ VIEW_SEEN='#{m/r:^(done|wait)$,#{@claude}}'
 # where the one that is shown goes away, the client is in another one, and so is what is being typed (measured on 3.7b).
 # What each part is for, as measured on 3.7b and 3.8a:
 # - client-detached, with destroy-unattached off: a session's own hook stands in for the global one, and what a hook does runs no hooks. So closing a view
-#   (its terminal goes, or ssh) runs none of the user's. With destroy-unattached the session is gone before its hook.
+#   (its terminal goes, or ssh) runs none of the user's. With destroy-unattached the session is gone before its hook, and the server can crash
+#   (3.7b, measured once: a hook's client still holding the destroyed session; tests/view.rs).
 # - sleep: the window the session begins with. Given more than one word tmux starts no shell. Should the rest fail, it ends by itself.
 # - ignore-size: whoever is at that machine keeps their size.
 # - client-session-changed: another client that ends up here has no prefix key to leave with.
