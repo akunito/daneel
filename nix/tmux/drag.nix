@@ -312,7 +312,8 @@ in
   line = "#{?${settling},#[align=left] ${bar.hosts},#{E:@daneel_drag_ghost}}";
   dropped = same "#{window_id}" (var "E");
   blendAt = n: same (var "F") (toString n);
-  # `other`: what a press does that is not on a tab
+  # `other`: what a press does that is not on a tab. A press on a pane is handed on, and noted as pane.nix does (its release then
+  # reaches the pane)
   lines = other:
     lib.mapAttrsToList (n: v: ''set -g @daneel_drag_${n} "${v}"'') options
     ++ [ "set -g @daneel_drag_finish { ${finish} }" ]
@@ -320,7 +321,7 @@ in
     ++ [ "unbind -q -n MouseDrag1Status" ]
     ++ map (k: bind k (other press)) presses
     ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${finishNow} ; ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${on}" { ${giveUp} } ; ${ends}'')
-         (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; select-pane -t = ; send-keys -M") detached ]
+         (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])

@@ -911,6 +911,41 @@
                   fi
                   [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done
+                # hand check of the pane titles (2026-12-14), with a real pointer. A program that asks for the mouse (SGR) and logs what it reads,
+                # in a second pane of window one: a plain click reaches it, press and release; its title's menu, "Swap with…" clicked (motion
+                # first) and the other pane's number typed, swaps the two, and the item's release does not reach the program; nor does the
+                # release of a tab drag cancelled with Esc over it.
+                ti select-window -t main:0; ti set-environment -gh DANEEL_MOTION reduced
+                app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
+                left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
+                for _ in $(seq 50); do [ "$(ti display -p -t "$app" '#{mouse_any_flag}')" = 1 ] && break; sleep 0.1; done
+                ti refresh-client -S -t "$c"; sleep 0.3
+                # columns, not bytes, of the n-th $2 on line $1 of the client
+                at() { cap=$("$t" -S "$o" capture-pane -p -t lab); l=$(printf '%s\n' "$cap" | sed -n "$1p"); p=$l; for _ in $(seq "$3"); do q=''${p#*"$2"}; p=$q; done
+                  echo $(( $(printf '%s' "''${l%"$2$p"}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
+                yt=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n '≡' | head -1 | cut -d: -f1)
+                [ -n "$yt" ] || { echo "$t: no title row on a split window" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+                xa=$(at "$yt" '≡' 2)
+                mm() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; sleep 0.1; }
+                ups() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*m' "$TMPDIR/app.log" | wc -l; }
+                downs() { grep -ao $'\033''\[<[0-9]*;[0-9]*;[0-9]*M' "$TMPDIR/app.log" | wc -l; }
+                mm 0 $((xa + 4)) $((yt + 2)) M; mm 0 $((xa + 4)) $((yt + 2)) m; sleep 0.2
+                [ "$(downs)" = 1 ] && [ "$(ups)" = 1 ] || { echo "$t: a plain click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+                mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; sleep 0.3
+                ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
+                [ -n "$ys" ] || { echo "$t: no pane menu on a right click of a title" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+                # the item's right end, over the program's pane: the release of the click lands there
+                xs=$(at "$ys" '(s)' 1)
+                mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m; sleep 0.6
+                n=$(ti display -p -t "$left" '#{pane_index}'); "$t" -S "$o" send-keys -t lab "$n"; sleep 0.3
+                [ "$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)" = "$app" ] || { echo "$t: Swap with… swapped nothing: $(ti list-panes -t main:0 -F '#{pane_id}' | tr '\n' ' ')" >&2; exit 1; }
+                [ "$(ups)" = 1 ] || { echo "$t: the release of a menu item reached the program ($(ups) releases)" >&2; exit 1; }
+                # the app is the left pane now: a tab dragged over it, cancelled, released there
+                cap=$("$t" -S "$o" capture-pane -p -t lab); y2=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); x2=$(at "$y2" ' two' 1)
+                mm 0 $((x2 + 2)) "$y2" M; mm 32 $((x2 + 5)) "$y2" M; mm 32 4 $((yt + 2)) M
+                ti send-keys -K -c "$c" Escape; mm 0 4 $((yt + 2)) m; sleep 0.3
+                [ "$(ups)" = 1 ] || { echo "$t: the release of a cancelled tab drag reached the program ($(ups) releases)" >&2; exit 1; }
+                ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full; sleep 1.2; clean "the pane checks"
                 # audit D3d: a client that goes during the frames takes its timers with it; client-detached finishes them. A settle held
                 # by hand (no timer), two bound for the end; the lab's client detaches: two is last, and no drag nor flash is left
                 ti set-environment -gh DANEEL_MOTION full

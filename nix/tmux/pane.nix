@@ -23,6 +23,10 @@ let
   state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error,}}}},}";
   # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
   ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[fg=${working}]ctx #{@claude_ctx}%%,}";
+  # A release reaches a pane only after its press did (or the start of its drag): the press of a menu item is the menu's and that of a
+  # tab drag the status line's, and their releases reached a program that wants the mouse (hand check, 2026-12-14: cat got ^[[<0;95;3m).
+  # The pane is in a hidden variable of the server, set where a press is handed on and taken by any release.
+  pressed = ''set-environment -ghF DANEEL_PRESSED "#{pane_id}"'';
   # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
   # (@daneel_noclicks); then they are tmux's selection and Daneel's menu, as in a shell. The wheel is not a click: the user's tmux configuration has it.
   app = "#{&&:#{mouse_any_flag},#{!:#{@daneel_noclicks}}}";
@@ -37,7 +41,10 @@ let
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
     ''"Send clicks to the app#{?@daneel_noclicks,, ✓}" c { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S } ""''
-    ''"Swap with…" s { display-panes -d 0 "swap-pane -s ${id} -t '%%'" }''
+    # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
+    # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
+    # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
+    ''"Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
     ''"Split…" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
     # a pane of another machine's (board Peek, not built yet)
     ''"-Peek" p {} ""''
@@ -46,18 +53,21 @@ let
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
   # 3.7b's (pane-stock.conf, below)
   mouse = {
-    MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M }'';
-    MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { paste-buffer -p }'';
-    MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
+    MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
+    MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { paste-buffer -p }'';
+    # copy mode's drag too, whose end must reach it
+    MouseDrag1Pane = ''${pressed} ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
     DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
     TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
-    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M } { ${menu} }'';
+    MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${menu} }'';
   };
   # tmux binds none of these, and an event no binding takes goes to a pane that wants the mouse (measured: the release of a click that the
   # switch kept from the program reached it); a pane in copy mode gets them as before
-  passed = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" "SecondClick${n}Pane" ]) [ "1" "2" "3" ]
+  releases = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" ]) [ "1" "2" "3" ];
+  passed = map (n: "SecondClick${n}Pane") [ "1" "2" "3" ]
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
-  pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M }'';
+  pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
+  release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED'';
   # tmux's own bindings of those keys, as list-keys prints them on 3.7b (the hosts' tmux): nothing in tmux puts a key back. On 3.8a only
   # MouseDown3Pane differs, and a host there with Daneel turned off gets 3.7b's pane menu (without Line Numbers, Refresh, Move, Tile,
   # Float). checks.tmux-bar compares the file with a fresh 3.7b.
@@ -70,7 +80,8 @@ in
     ''set -g pane-border-format "${title}"''
     "bind -n MouseDown1Control3 { select-pane -t = }"
     "bind -n MouseDown3Control3 { ${menu} }"
-  ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed;
+  ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
+    ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
@@ -80,6 +91,8 @@ in
     "set -gu pane-border-format"
     "unbind -q -n MouseDown1Control3"
     "unbind -q -n MouseDown3Control3"
-  ] ++ stock ++ map (k: "unbind -q -n ${k}") passed;
-  inherit title;
+    "set-environment -gu DANEEL_PRESSED"
+    "set-environment -gu DANEEL_SWAP"
+  ] ++ stock ++ map (k: "unbind -q -n ${k}") (passed ++ releases);
+  inherit title pressed;
 }
