@@ -226,6 +226,23 @@ fn doctor_reports_every_fault_as_itself() {
         h.install_agent("host-a", &format!("#!/bin/sh\n{script}\n"));
         expect(script, 4, error);
         fixable(script, script.starts_with("echo 'DANEEL 2 "));
+        // board 44: doctor names the side to update, and to what
+        if script.starts_with("echo 'DANEEL 2 ") {
+            let (_, v) = json(&h, &["doctor"]);
+            let human = host(&v, "host-a")
+                .get("error")
+                .and_then(|e| e.get("human"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            assert_eq!(
+                human,
+                format!(
+                    "update daneel here to the version of host-a's daneel-agent: it speaks protocol 2"
+                ),
+                "{v}"
+            );
+        }
     }
     h.install_agent("host-a", &agent_good);
 

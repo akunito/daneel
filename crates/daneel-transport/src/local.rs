@@ -55,7 +55,7 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
         .env_remove("TMUX");
     match run(&mut c, config.poll_timeout, MAX_ANSWER) {
         // this machine has no deliver to set: the agent belongs beside daneel
-        Ok(f) => answer(&f, &nonce).map_err(|mut e| {
+        Ok(f) => answer(&f, &nonce, "this machine").map_err(|mut e| {
             if e.code == Code::AgentMissing && e.human.is_some() {
                 e.human = Some("install daneel-agent beside daneel, of the same version".into());
             }

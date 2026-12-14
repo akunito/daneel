@@ -141,7 +141,7 @@ impl<'a> Ssh<'a> {
                 if f.status.code() == Some(255) && !self.connected(host) {
                     return Err(failure(&String::from_utf8_lossy(&f.stderr)));
                 }
-                answer(&f, &nonce).map_err(|e| match e.human {
+                answer(&f, &nonce, &host.name).map_err(|e| match e.human {
                     Some(_) => e.at(format!("hosts.{}", host.name)),
                     None => e,
                 })
@@ -439,7 +439,8 @@ pub fn private_dir(runtime: &Path, name: &str) -> Result<PathBuf, Error> {
     Ok(dir)
 }
 
-pub(crate) fn answer(f: &Finished, nonce: &str) -> Result<Reply, Error> {
+/// `host`: its name, for what a person has to do.
+pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Error> {
     match parse(&f.stdout, nonce) {
         Ok(r) if f.status.success() => Ok(r),
         Err(WireError::Agent(code)) => Err(Error::new(
@@ -453,8 +454,18 @@ pub(crate) fn answer(f: &Finished, nonce: &str) -> Result<Reply, Error> {
         )
         .human("install daneel-agent there, the same version as here, or set its deliver = \"streamed\"")),
         // Board 44's setup gap, ⚠: only this one of the wire's faults says what to do; an answer cut short may mend itself.
-        Err(e @ WireError::Protocol(_)) => Err(Error::new(Code::AgentProtocol, e.to_string())
-            .human("update the older side: daneel and daneel-agent of the same version")),
+        // board 44: doctor names the side to update, and to what
+        Err(e @ WireError::Protocol(p)) => {
+            let fix = if p < daneel_proto::PROTO {
+                format!(
+                    "update daneel-agent on {host} to {}, the version of daneel here",
+                    env!("CARGO_PKG_VERSION")
+                )
+            } else {
+                format!("update daneel here to the version of {host}'s daneel-agent: it speaks protocol {p}")
+            };
+            Err(Error::new(Code::AgentProtocol, e.to_string()).human(fix))
+        }
         Err(e) => Err(Error::new(Code::AgentProtocol, e.to_string())),
         Ok(_) => Err(Error::new(
             Code::AgentError,
