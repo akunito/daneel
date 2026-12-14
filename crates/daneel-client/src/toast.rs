@@ -400,6 +400,9 @@ fn drawn(t: &Toast, frame: u64) -> String {
     };
     let ink = match t.kind {
         Kind::Failure => theme::ERROR,
+        // an agent's toast (ANSWER d5e (2)) is a host toast with the mark of its state, in that state's colour
+        Kind::Host if t.glyph == '!' => theme::ASKS,
+        Kind::Host if t.glyph == '✗' => theme::ERROR,
         Kind::Host => theme::HOST,
         Kind::Result => theme::UI,
         Kind::Hint => theme::DIM,
@@ -458,6 +461,20 @@ fn led(lead: &str, clean: &str, frame: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// An agent's toast has its state's colour; a host's keeps the host colour.
+    #[test]
+    fn an_agent_toast_has_its_state_colour() {
+        let t = |glyph| Toast {
+            kind: Kind::Host,
+            glyph,
+            subject: "s".into(),
+            text: "t".into(),
+        };
+        assert!(drawn(&t('!'), 3).starts_with(&format!("#[fg=#{:06x},", theme::ASKS)));
+        assert!(drawn(&t('✗'), 3).starts_with(&format!("#[fg=#{:06x},", theme::ERROR)));
+        assert!(drawn(&t('●'), 3).starts_with(&format!("#[fg=#{:06x},", theme::HOST)));
+    }
     use super::*;
 
     fn toast(kind: Kind, subject: &str, text: &str) -> Toast {

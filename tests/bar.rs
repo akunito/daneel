@@ -1383,6 +1383,85 @@ fn the_line_is_only_as_good_as_its_service() {
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
+/// ANSWER d5e (2), board 47: an ask that is new is a toast on the hosts line, "· prefix a goes there"; not for this machine's window that the
+/// clients show (the person looks at it); yes for one of its windows that nobody shows.
+#[test]
+fn a_new_ask_is_a_toast() {
+    let Some(l) = Lab::bar("agtoast", POLL, true) else {
+        return;
+    };
+    // toasts go to the clients whose bar has the hosts line
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "status-right-length", "200"],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_HOSTS}]"),
+        ],
+    );
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let toast = || {
+        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"])
+    };
+    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(10),
+            Duration::from_millis(10),
+            || {
+                let t = toast();
+                if pred(&t) { Ok(()) } else { Err(t) }
+            },
+        )
+    };
+    l.set_state("host-a", "ask");
+    wait("host-a's ask", &|t| {
+        t.contains("host-a 0 ") && t.contains("asks · prefix a goes there")
+    });
+    // the window both clients show: no toast while it asks
+    l.set_state("host-c", "ask");
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        let t = toast();
+        assert!(!t.contains("host-c"), "{t}");
+        std::thread::sleep(Duration::from_millis(20)); // sleep: a negative check, sampled through three polls
+    }
+    // one of its windows that nobody shows: a toast
+    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:7"]);
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", "main:7", "@claude", "error"],
+    );
+    wait("host-c's error in window 7", &|t| {
+        t.contains("host-c 7 ") && t.contains("error · prefix a goes there")
+    });
+    // notify.providers without tmux: no toast (a restart reads it)
+    drop(_s);
+    let file = l.h.path("c/daneel/config.json");
+    let text = std::fs::read_to_string(&file).expect("read");
+    let text = format!(
+        "{},\"notify\":{{\"providers\":[\"desktop\"]}}}}",
+        text.trim_end().strip_suffix('}').expect("an object")
+    );
+    std::fs::write(&file, text).expect("write");
+    l.set_state("host-a", "busy");
+    let _s = l.service();
+    l.wait("both hosts again", served);
+    l.set_state("host-a", "ask");
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        let t = toast();
+        assert!(!t.contains("asks · prefix a"), "{t}");
+        std::thread::sleep(Duration::from_millis(20)); // sleep: a negative check, sampled through three polls
+    }
+}
+
 #[test]
 fn a_toast_is_for_its_client() {
     let Some(l) = Lab::bar("bar6", POLL, true) else {

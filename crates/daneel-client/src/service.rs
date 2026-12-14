@@ -271,7 +271,12 @@ pub fn serve(
                     agents,
                     host,
                     state,
-                    (config.poll_interval, reconnect, SshFiles::of(config)),
+                    (
+                        config.poll_interval,
+                        reconnect,
+                        SshFiles::of(config),
+                        config.notify,
+                    ),
                     changed,
                     log,
                     toasting,
@@ -667,7 +672,12 @@ fn watch(
     agents: &Agents,
     host: &Host,
     state: &Mutex<State>,
-    (interval, reconnect, files): (Duration, Reconnect, SshFiles),
+    (interval, reconnect, files, notify): (
+        Duration,
+        Reconnect,
+        SshFiles,
+        daneel_core::config::NotifySettings,
+    ),
     changed: &Changed,
     log: &Log,
     toasting: &Toasting,
@@ -719,6 +729,13 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
+                // ANSWER d5e (2): an ask or error that is new since the last answer is a toast; not on the first answer nor on one after
+                // the host was down (no replay: "back online" says it)
+                if notify.tmux && !came_back {
+                    let label = held.alias.as_deref().unwrap_or(&host.name);
+                    let before = held.last.as_ref().map(|(b, _)| b);
+                    agent_toasts(toasting, notify, label, host.local, before, &r, &snoozed);
+                }
                 let alias = held.alias.take();
                 *held = State {
                     error: None,
@@ -1197,6 +1214,105 @@ fn answer(
 
 /// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
 /// first.
+/// The panes of an answer that ask or erred and did not in the answer before (by pane, on the same tmux server): none on a first
+/// answer, or after the server changed (a restart is not news of each pane).
+fn newly_waiting<'a>(before: Option<&Reply>, now: &'a Reply) -> Vec<&'a daneel_proto::Pane> {
+    use daneel_core::state::AgentState;
+    let (Some(before), Some(server)) = (before, now.server.as_ref()) else {
+        return Vec::new();
+    };
+    if before.server.as_ref() != Some(server) {
+        return Vec::new();
+    }
+    let waits = |s: &str| match AgentState::from_wire(s) {
+        Some(AgentState::Blocked(_)) => Some(0),
+        Some(AgentState::Error) => Some(1),
+        _ => None,
+    };
+    let mut out: Vec<&daneel_proto::Pane> = Vec::new();
+    for p in &now.panes {
+        let Some(k) = waits(&p.state) else { continue };
+        // each pane once: a session group lists it in each session
+        if out.iter().any(|q| q.pane_id == p.pane_id) {
+            continue;
+        }
+        if !before
+            .panes
+            .iter()
+            .any(|b| b.pane_id == p.pane_id && waits(&b.state) == Some(k))
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" to each client of this machine that is not held
+/// (do-not-disturb, a rename, away), as a host toast (its time and queue: 1.5 s); not for a snoozed pane, nor for this machine's pane
+/// whose window is the one an attached session shows (by session: which client shows it is not known here), nor a kind notify.on leaves out.
+fn agent_toasts(
+    toasting: &Toasting,
+    notify: daneel_core::config::NotifySettings,
+    label: &str,
+    local: bool,
+    before: Option<&Reply>,
+    now: &Reply,
+    snoozed: &[Snooze],
+) {
+    use daneel_core::state::AgentState;
+    let fresh = newly_waiting(before, now);
+    if fresh.is_empty() {
+        return;
+    }
+    let unix = unix_now();
+    let mut q = lock(&toasting.queue);
+    let to: Vec<u32> =
+        q.1.iter()
+            .filter(|c| c.shows && !c.held)
+            .map(|c| c.pid)
+            .collect();
+    for p in fresh {
+        let state = AgentState::from_wire(&p.state);
+        let (glyph, words, bit) = match state {
+            Some(AgentState::Error) => ('✗', "error".to_owned(), 2),
+            _ => (
+                '!',
+                state
+                    .and_then(AgentState::block)
+                    .map_or_else(|| "asks".to_owned(), |b| format!("asks {b}")),
+                1,
+            ),
+        };
+        if notify.on & bit == 0
+            || snoozed
+                .iter()
+                .any(|z| z.pane == p.pane_id && holds(z, now, unix))
+        {
+            continue;
+        }
+        if local
+            && now
+                .panes
+                .iter()
+                .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0)
+        {
+            continue;
+        }
+        let t = crate::toast::Toast {
+            kind: crate::toast::Kind::Host,
+            glyph,
+            subject: format!("{label} %{}", p.pane_id),
+            text: format!(
+                "{label} {} {} {words} · prefix a goes there",
+                p.window_index, p.window_name
+            ),
+        };
+        for pid in &to {
+            q.0.push(toasting.ms(), Some(*pid), &t);
+        }
+    }
+}
+
 fn host_toast(toasting: &Toasting, glyph: char, host: &str, text: &str) {
     let t = crate::toast::Toast {
         kind: crate::toast::Kind::Host,
@@ -1697,6 +1813,35 @@ mod tests {
             line("twin")
         );
         daneel_proto::parse(text.as_bytes(), "n").expect("parses")
+    }
+
+    /// ANSWER d5e (2): only what is new since the answer before, each pane once; none on a first answer or a new tmux server; asks then
+    /// error is news again, asks then asks of another kind is not.
+    #[test]
+    fn what_is_newly_waiting() {
+        let ids = |v: Vec<&daneel_proto::Pane>| v.iter().map(|p| p.pane_id).collect::<Vec<_>>();
+        let (busy, ask, error) = (
+            reply(1, 2, "busy"),
+            reply(1, 2, "ask"),
+            reply(1, 2, "error"),
+        );
+        assert_eq!(
+            ids(super::newly_waiting(Some(&busy), &ask)),
+            [5],
+            "once, not per session"
+        );
+        assert!(
+            super::newly_waiting(None, &ask).is_empty(),
+            "the first answer"
+        );
+        assert!(
+            super::newly_waiting(Some(&reply(9, 2, "busy")), &ask).is_empty(),
+            "another server"
+        );
+        assert!(super::newly_waiting(Some(&ask), &ask).is_empty());
+        assert!(super::newly_waiting(Some(&ask), &reply(1, 2, "blocked:permission")).is_empty());
+        assert_eq!(ids(super::newly_waiting(Some(&ask), &error)), [5]);
+        assert!(super::newly_waiting(Some(&ask), &busy).is_empty());
     }
 
     /// Audit D3 L6: a long text is cut to what the socket takes, on a char boundary, never refused.
