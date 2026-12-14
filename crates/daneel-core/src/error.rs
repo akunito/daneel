@@ -78,6 +78,7 @@ codes! {
     FolderNotPrivate "folder_not_private" Human "the folder is not one that only you can use"
     NameTaken "name_taken" Human "a window of that name is already there"
     FolderMissing "folder_missing" Human "the folder does not exist there, and daneel never creates one"
+    ProgramMissing "program_missing" Human "the program is not on that host's PATH"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

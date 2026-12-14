@@ -317,8 +317,10 @@ impl Hosts {
 
 /// PATH without the directories where this machine has Daneel installed: a lab host has the agent that its test gives it, or none.
 fn tools(path: &std::ffi::OsStr) -> std::ffi::OsString {
+    // and never a real agent program: `daneel new` starts claude, opencode or codex from this PATH (the flake's sandbox has none of
+    // these folders, so nothing the lab needs is in them)
     let own = |d: &Path| {
-        ["daneel", "daneel-agent"]
+        ["daneel", "daneel-agent", "claude", "opencode", "codex"]
             .iter()
             .any(|p| d.join(p).exists())
     };

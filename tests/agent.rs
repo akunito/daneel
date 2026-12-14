@@ -667,7 +667,7 @@ fn new_takes_only_its_shapes() {
     let (ascii64, wide64) = ("x".repeat(64), "é".repeat(32));
     for (args, home, err) in [
         (["1-1;id", "/", "shell", "n"], Some("/"), "bad_server"),
-        (["1-1", "/", "claude", "n"], Some("/"), "bad_program"),
+        (["1-1", "/", "vim", "n"], Some("/"), "bad_program"),
         (["1-1", "/", "sh;id", "n"], Some("/"), "bad_program"),
         (["1-1", "rel", "shell", "n"], Some("/"), "bad_folder"),
         (["1-1", "~root", "shell", "n"], Some("/"), "bad_folder"),
@@ -838,6 +838,83 @@ fn new_makes_a_window_as_asked() {
     }
     let names = s.ok(&["list-windows", "-a", "-F", "#{window_name}"]);
     assert!(!names.contains('z'), "{names}");
+    // a program on the PATH of the agent's login, which the window gets (a new pane has the asking client's PATH, not the server's global
+    // environment: measured on 3.7b and 3.8a); this machine may have the programs, so the agent's PATH has none of them but `bin`
+    let bin = s.root().join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let ran = s.root().join("claude-ran");
+    std::fs::write(
+        bin.join("claude"),
+        format!("#!/bin/sh\ntouch '{}'\nexec sleep 1000\n", ran.display()),
+    )
+    .expect("write");
+    std::fs::set_permissions(
+        bin.join("claude"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .filter(|d| {
+            !["claude", "opencode", "codex"]
+                .iter()
+                .any(|p| d.join(p).exists())
+        })
+        .collect();
+    let with_bin = std::env::join_paths(std::iter::once(bin.clone()).chain(bare.iter().cloned()))
+        .expect("PATH");
+    let bare = std::env::join_paths(bare).expect("PATH");
+    let agent = |path: &std::ffi::OsStr, program: &str, name: &str| {
+        Command::new("sh")
+            .arg(AGENT)
+            .args(["new", id, folder, program, name, NONCE])
+            .env_clear()
+            .env("PATH", path)
+            .env("LC_ALL", "C.UTF-8")
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .output()
+            .expect("spawn agent")
+    };
+    // the server's global PATH has it, the agent's not: not there, as the window would not find it either
+    s.ok(&[
+        "set-environment",
+        "-g",
+        "PATH",
+        with_bin.to_str().expect("UTF-8"),
+    ]);
+    let o = agent(&bare, "claude", "c0");
+    assert_eq!(
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        ),
+        (Some(2), "ERR not_on_path\n".to_owned())
+    );
+    s.ok(&[
+        "set-environment",
+        "-g",
+        "PATH",
+        bare.to_str().expect("UTF-8"),
+    ]);
+    let o = agent(&with_bin, "claude", "c1");
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert_eq!(o.status.code(), Some(0), "{out}");
+    // it ran: with default-command set (start), pane_start_command reads empty on 3.7b, so the program says so itself
+    let ms = std::time::Duration::from_millis;
+    daneel_lab::until("claude ran", ms(5000), ms(20), || {
+        if ran.exists() {
+            Ok(())
+        } else {
+            Err(out.clone())
+        }
+    });
+    let o = agent(&with_bin, "codex", "c2");
+    assert_eq!(
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        ),
+        (Some(2), "ERR not_on_path\n".to_owned())
+    );
     // a view's or a mirror's window is not the user's: its name is free (audit), as the snapshot leaves those out
     s.ok(&[
         "new-window",

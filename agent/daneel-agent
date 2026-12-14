@@ -11,7 +11,8 @@
 #                                     `daneel-end-NONCE` from one tmux call. Exit status: 0, 21 no such pane, 22 no server answers. Over the user's own
 #                                     login only: never on the forced key's list
 #   daneel-agent new SERVER FOLDER PROGRAM NAME NONCE
-#                                     board 46: a window named NAME in FOLDER, running PROGRAM (`shell`: the server's default command or shell), in
+#                                     board 46: a window named NAME in FOLDER, running PROGRAM (claude, opencode or codex, on this login's PATH,
+#                                     which the window gets; `shell`: the server's default command or shell), in
 #                                     the session of that server that was attached last; never starts a server, never creates a folder. Prints
 #                                     `NEW NONCE SERVER @window index %pane` (SERVER: the one it was made on, for the client to check: the server may
 #                                     have started anew between the agent's two calls). Exit status: 0, 2 refused (ERR <why>), 20 another server by
@@ -265,11 +266,16 @@ new_on() {
 $found
 EOF_FOUND
 	[ -n "$session" ] || fail no_session 2
+	# A new pane gets the PATH of the tmux client that asks for it, this agent's, not the server's global environment (measured on 3.7b and
+	# 3.8a); so the program is looked for here, on the PATH of this login (on a Mac, without Homebrew's folder unless ~/.zshenv adds it)
+	if [ "$program" != shell ]; then
+		command -v "$program" >/dev/null 2>&1 || fail not_on_path 2
+	fi
 	literal "$folder"
 	at_folder=$r
 	literal "$name"
 	# shellcheck disable=SC2086
-	$limit tmux -N -u "$1" "$2" new-window -d -P -F "NEW $nonce #{pid}-#{start_time} #{window_id} #{window_index} #{pane_id}" -c "$at_folder" -n "$r" -t "$session:" || fail tmux_error
+	$limit tmux -N -u "$1" "$2" new-window -d -P -F "NEW $nonce #{pid}-#{start_time} #{window_id} #{window_index} #{pane_id}" -c "$at_folder" -n "$r" -t "$session:" $command || fail tmux_error
 	exit 0
 }
 
@@ -277,7 +283,10 @@ new_verb() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $5 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
 	nonce=$5
-	case $3 in shell) ;; *) fail bad_program 2 ;; esac
+	# one word of a fixed list, run by the server's default-shell -c in its own environment; shell: none, the server's default-command or
+	# default-shell
+	case $3 in claude | opencode | codex) command=$3 ;; shell) command= ;; *) fail bad_program 2 ;; esac
+	program=$3
 	# shellcheck disable=SC2088 # a ~ that the client sent, expanded here with HOME
 	case $2 in
 	'~' | '~/'*)

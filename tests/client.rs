@@ -872,8 +872,9 @@ fn new_makes_a_session_on_a_host() {
         ],
     );
     assert_eq!((rc, code(&v)), (2, Some("usage")), "{v}");
+    // the lab's login PATH has no agent program (daneel_lab hosts tools): never one that is installed here
     let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "claude"]);
-    assert_eq!((rc, code(&v)), (1, Some("agent_error")), "{v}");
+    assert_eq!((rc, code(&v)), (3, Some("program_missing")), "{v}");
     let (rc, v) = json(&h, &["new", "--on", "host-a", "relative", "shell"]);
     assert_eq!((rc, code(&v)), (2, Some("usage")), "{v}");
     assert!(

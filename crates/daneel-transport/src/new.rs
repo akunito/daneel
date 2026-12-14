@@ -148,7 +148,14 @@ pub fn new_window(
             return Err(Error::new(Code::Spawn, format!("cannot run {what}: {e}")));
         }
     };
-    made(&f, &nonce, server, &host.name, folder, host.local)
+    made(
+        &f,
+        &nonce,
+        server,
+        &host.name,
+        (folder, program),
+        host.local,
+    )
 }
 
 /// The agent's answer: only its `NEW <nonce> …` line (a user's hook may print), on the server that was asked for.
@@ -157,7 +164,7 @@ pub(crate) fn made(
     nonce: &str,
     server: &str,
     host: &str,
-    folder: &str,
+    (folder, program): (&str, &str),
     local: bool,
 ) -> Result<Made, Error> {
     let out = String::from_utf8_lossy(&f.stdout);
@@ -204,7 +211,9 @@ pub(crate) fn made(
         }
         (Some(2), Some("name_taken")) => e(Code::NameTaken, format!("that name is taken on {host}")),
         (Some(2), Some("no_session")) => e(Code::AgentError, format!("{host}'s tmux has no session to add a window to")),
-        (Some(2), Some("bad_program")) => e(Code::AgentError, format!("{host}'s agent cannot start that program yet")),
+        (Some(2), Some("bad_program")) => e(Code::AgentError, format!("{host}'s agent cannot start {program} (too old)")),
+        // board 46: "not on laptop's PATH", the PATH that the windows of its tmux get
+        (Some(2), Some("not_on_path")) => e(Code::ProgramMissing, format!("{program} is not on {host}'s PATH")),
         (Some(2), Some(c)) => e(Code::AgentError, format!("{host}'s agent refused it: {c}")),
         (Some(20), _) => e(Code::AgentError, format!("{host}'s tmux started anew: look again")),
         (Some(22), _) => {
@@ -239,7 +248,7 @@ mod tests {
     fn what_new_answered() {
         let ok = done(0, "a hook said this\nNEW n1 5-6 @3 2 %7\n");
         assert_eq!(
-            made(&ok, "n1", "5-6", "host-b", "/f", false),
+            made(&ok, "n1", "5-6", "host-b", ("/f", "shell"), false),
             Ok(Made {
                 server: "5-6".into(),
                 window: "@3".into(),
@@ -247,15 +256,16 @@ mod tests {
                 pane: 7
             })
         );
-        let code =
-            |c, out| made(&done(c, out), "n1", "5-6", "host-b", "/f", false).map_err(|e| e.code);
+        let code = |c, out| {
+            made(&done(c, out), "n1", "5-6", "host-b", ("/f", "shell"), false).map_err(|e| e.code)
+        };
         assert_eq!(
             code(0, "NEW n0 5-6 @3 2 %7\n"),
             Err(Code::AgentProtocol),
             "another nonce"
         );
         assert!(
-            made(&ok, "n1", "9-9", "h", "/f", false)
+            made(&ok, "n1", "9-9", "h", ("/f", "shell"), false)
                 .unwrap_err()
                 .message
                 .contains("started anew")
@@ -270,13 +280,23 @@ mod tests {
             (1, "ERR tmux_error\n", Code::AgentError),
             (1, "ERR tmux_timeout\n", Code::HostTimeout),
             (1, "ERR no_tmux\n", Code::TmuxDown),
+            (2, "ERR not_on_path\n", Code::ProgramMissing),
             (0, "NEW n1 5-6 @3 2 %-7\n", Code::AgentProtocol),
             (127, "", Code::AgentMissing),
         ] {
             assert_eq!(code(c, out), Err(want), "{c} {out}");
         }
-        let said =
-            |c, out| made(&done(c, out), "n1", "5-6", "h", "~/src/mobilee", false).unwrap_err();
+        let said = |c, out| {
+            made(
+                &done(c, out),
+                "n1",
+                "5-6",
+                "h",
+                ("~/src/mobilee", "claude"),
+                false,
+            )
+            .unwrap_err()
+        };
         for (c, out) in [
             (1, "ERR tmux_error\n"),
             (1, "ERR tmux_timeout\n"),
