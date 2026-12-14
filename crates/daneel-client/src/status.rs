@@ -166,6 +166,16 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
             );
         }
     }
+    // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
+    // words (42's "no other host watched yet" says the same)
+    if hosts.iter().all(|h| own == Some(h.host)) {
+        let _ = write!(
+            chips,
+            "{} · the only machine · {}#[range=user|setup]+ add a host#[norange]",
+            ink(theme::DIM, theme::STATUS),
+            ink(theme::TEXT, theme::STATUS)
+        );
+    }
     chips.push_str("#[default]");
     Bar {
         counts: counts(total, fixed, [false; 4]),
@@ -419,6 +429,14 @@ mod tests {
             "{hosts}"
         );
         assert_eq!(hosts.matches("#[norange]").count(), 2, "{hosts}");
+        assert!(!hosts.contains("add a host"), "{hosts}");
+        // this machine alone: said, and the setup offered as a range of its own
+        let alone = shown(&bar(&[ok("host-a")], Some("host-a"), true).hosts);
+        assert!(
+            alone.contains(" · the only machine · ")
+                && alone.contains("#[range=user|setup]+ add a host#[norange]"),
+            "{alone}"
+        );
     }
 
     /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since

@@ -433,7 +433,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             // the panel)
             let c = match load(a) {
                 Ok(c) => c,
-                Err(e) if first_run(a, &e) => return setup(),
+                Err(e) if first_run(a, &e) => return setup(1),
                 Err(e) => return Err(e),
             };
             // `--host @N`: the N-th host of the bar (its chips' ranges are h1, h2…, in this order)
@@ -454,7 +454,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["panel", ..] if a.json => Err(usage("panel is for people: it has no --json")),
         #[cfg(feature = "client")]
-        ["setup"] if !a.json && a.config.is_none() => setup(),
+        ["setup"] if !a.json && a.config.is_none() => setup(1),
+        // board 43 B's "+ add a host": at the hosts
+        #[cfg(feature = "client")]
+        ["setup", "hosts"] if !a.json && a.config.is_none() => setup(2),
         #[cfg(feature = "client")]
         ["setup"] => Err(usage(
             "setup is for people, and writes where the configuration is looked for: no --json, no --config",
@@ -2083,13 +2086,13 @@ fn first_run(a: &Args, e: &Error) -> bool {
 
 /// Board 42's setup popup, in this terminal (the panel's popup, or a shell's).
 #[cfg(feature = "client")]
-fn setup() -> Result<Output, Error> {
+fn setup(step: usize) -> Result<Output, Error> {
     let ssh = std::env::var_os("HOME")
         .map(|h| PathBuf::from(h).join(".ssh/config"))
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
     let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
-    daneel_tui::setup_popup(&dir()?, found, runtime().as_deref())?;
+    daneel_tui::setup_popup(&dir()?, found, runtime().as_deref(), step)?;
     Ok(Output::ok(String::new(), Value::Null))
 }
 

@@ -599,6 +599,7 @@ pub fn popup(
     dir: &std::path::Path,
     found: daneel_core::detect::Found,
     runtime: Option<&std::path::Path>,
+    step: usize,
 ) -> Result<(), daneel_core::Error> {
     use daneel_core::config::keys::Scope;
     use daneel_core::config::{Layers, edit};
@@ -642,6 +643,10 @@ pub fn popup(
     s.unfit = found.unfit;
     s.not_read = found.not_read;
     s.every_s = base.poll_interval.as_secs().max(1);
+    // at the hosts (board 43 B's "+ add a host") only with a name for this machine
+    if step == 2 && daneel_core::config::valid_name(&s.name) {
+        s.step = 2;
+    }
     s.preset = s
         .presets
         .iter()

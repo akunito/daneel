@@ -1193,6 +1193,18 @@ fn first_run_opens_the_setup() {
         local.contains("[self]") && local.contains("preset = \"default\""),
         "{local}"
     );
+    // board 43 B's "+ add a host" (the bar's user|setup range): the setup at its hosts, now that this machine has a name
+    let cmd = format!(
+        "cd /; HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} {2} setup hosts; echo rc $?; exec sleep 1000",
+        root.display(),
+        runtime.display(),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    s.ok(&["respawn-pane", "-k", "-t", PANE, &cmd]);
+    let t = wait_for(&s, |t| t.contains("step 2 of 5"));
+    assert!(t.contains("[x] laptop"), "{t}");
+    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    wait_for(&s, |t| t.contains("rc 0"));
     // configured now: the panel is the panel
     run(&s, &root, &runtime);
     let t = wait_for(&s, |t| !t.trim().is_empty());
