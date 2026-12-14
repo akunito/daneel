@@ -104,6 +104,15 @@ impl Found {
     }
 }
 
+/// A host's name in a Nix attribute path: quoted where it starts with a digit (a name may, a Nix identifier may not).
+fn nix_name(name: &str) -> String {
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        crate::config::edit::nix_str(name)
+    } else {
+        name.to_owned()
+    }
+}
+
 /// The nearest name that Daneel takes.
 fn name(s: &str) -> Option<String> {
     let n = s.to_ascii_lowercase().replace(['.', '_'], "-");
@@ -210,9 +219,13 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
             ),
             _ => failed(e),
         })?;
+        // made but not written: taken back, as a file that is there would make the next try say file_exists (re-audit)
         std::io::Write::write_all(&mut f, text.as_bytes())
             .and_then(|()| f.sync_all())
-            .map_err(failed)
+            .map_err(|e| {
+                let _ = std::fs::remove_file(file);
+                failed(e)
+            })
     };
     let file = dir.join("config.toml");
     make(&file, &found.shared_toml())?;
@@ -234,9 +247,9 @@ impl Found {
         let mut t = String::from("add to programs.daneel.settings:");
         for (name, alias) in &self.hosts {
             if name != alias {
-                let _ = write!(t, " hosts.{name}.ssh = {};", nix_str(alias));
+                let _ = write!(t, " hosts.{}.ssh = {};", nix_name(name), nix_str(alias));
             }
-            let _ = write!(t, " hosts.{name}.enabled = false;");
+            let _ = write!(t, " hosts.{}.enabled = false;", nix_name(name));
         }
         // this machine's name is not Home Manager's to share: local.toml (ANSWER d5d-self-name)
         if let Some(n) = &self.self_name {
@@ -261,7 +274,10 @@ mod tests {
     use super::*;
 
     fn found() -> Found {
-        detect("desk.example.org", b"Host laptop\nHost server.lan\n")
+        detect(
+            "desk.example.org",
+            b"Host laptop\nHost server.lan\nHost 1box\n",
+        )
     }
 
     /// Board 42: written where nothing is; never over a file that is there; a Home Manager link says the nix lines instead.
@@ -281,7 +297,13 @@ mod tests {
         // this machine's name in local.toml, never in the shared file (ANSWER d5d-self-name)
         let local = std::fs::read_to_string(dir.join("daneel/local.toml")).expect("local.toml");
         assert_eq!(local, "[self]\nname = \"desk\"\n\n");
-        assert_eq!(f.written(), "2 hosts, both off");
+        assert_eq!(f.written(), "3 hosts, all off");
+        // a name that starts with a digit is no Nix identifier: quoted in the lines for Home Manager
+        assert!(
+            f.nix_lines().contains(r#" hosts."1box".enabled = false;"#),
+            "{}",
+            f.nix_lines()
+        );
         let again = write(&dir.join("daneel"), &f).expect_err("there");
         assert_eq!(again.code, crate::Code::FileExists);
         assert_eq!(

@@ -51,7 +51,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   doctor                  check the configuration and every host
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
-  setup                   board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first
+  setup [hosts]           board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first;
+                          hosts: at the hosts (the bar's + add a host)
   config validate [FILE]  check the configuration
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
@@ -459,7 +460,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["setup", "hosts"] if !a.json && a.config.is_none() => setup(2),
         #[cfg(feature = "client")]
-        ["setup"] => Err(usage(
+        ["setup", ..] => Err(usage(
             "setup is for people, and writes where the configuration is looked for: no --json, no --config",
         )),
         // `prefix a`: from a key binding, so what goes wrong is said to the client too, where somebody sees it.

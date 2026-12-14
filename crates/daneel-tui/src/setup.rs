@@ -54,7 +54,9 @@ pub struct Setup {
     pub name_from: &'static str,
     /// `r` pressed: the name is being typed; what it was, for esc.
     pub naming: bool,
-    name_was: String,
+    name_was: (String, &'static str),
+    /// Offered hosts named as this machine is: off the list while it has that name, back when it has another (re-audit).
+    aside: Vec<Offered>,
     pub hosts: Vec<Offered>,
     /// Names from ~/.ssh/config that are no host's here, and how many included files were not read.
     pub unfit: Vec<String>,
@@ -93,7 +95,8 @@ impl Setup {
             name,
             name_from,
             naming: false,
-            name_was: String::new(),
+            name_was: (String::new(), ""),
+            aside: Vec::new(),
             hosts,
             unfit: Vec::new(),
             not_read: 0,
@@ -106,6 +109,17 @@ impl Setup {
             error: None,
             every_s: 2,
         }
+    }
+
+    /// This machine is not one of the hosts it watches (audit: a host of that name became this machine): a host named as it is goes
+    /// aside, and one set aside for an earlier name comes back.
+    pub fn set_aside(&mut self) {
+        let me = self.name.clone();
+        let back: Vec<Offered> = self.aside.extract_if(.., |h| h.name != me).collect();
+        self.hosts.extend(back);
+        self.aside
+            .extend(self.hosts.extract_if(.., |h| h.name == me));
+        self.at = self.at.min(self.hosts.len().saturating_sub(1));
     }
 
     fn ticked(&self) -> Vec<Offered> {
@@ -127,10 +141,7 @@ impl Setup {
                 None
             }
             1 => {
-                // this machine is not one of the hosts it watches (audit: a host of that name became this machine)
-                let me = self.name.clone();
-                self.hosts.retain(|h| h.name != me);
-                self.at = self.at.min(self.hosts.len().saturating_sub(1));
+                self.set_aside();
                 self.step = 2;
                 None
             }
@@ -161,10 +172,11 @@ impl Setup {
     pub fn key(&mut self, k: Key) -> Option<Ask> {
         if self.naming {
             match k {
-                Key::Ctrl('c' | 'g') => return Some(Ask::Leave),
-                Key::Esc => {
+                Key::Ctrl('c') => return Some(Ask::Leave),
+                // as tmux's prompts: esc and ctrl-g give the name back
+                Key::Esc | Key::Ctrl('g') => {
                     self.naming = false;
-                    self.name = std::mem::take(&mut self.name_was);
+                    (self.name, self.name_from) = std::mem::take(&mut self.name_was);
                 }
                 Key::Enter => {
                     self.naming = false;
@@ -206,7 +218,7 @@ impl Setup {
             }
             Key::Char('r') if self.step == 1 => {
                 self.naming = true;
-                self.name_was = std::mem::take(&mut self.name);
+                self.name_was = (std::mem::take(&mut self.name), self.name_from);
             }
             Key::Up if self.step == 2 && self.at > 0 => self.at -= 1,
             Key::Down if self.step == 2 && self.at + 1 < self.hosts.len() => self.at += 1,
@@ -473,17 +485,27 @@ fn trees(
     use daneel_core::config::keys::Scope;
     use daneel_json::Value;
     let mut out = Vec::new();
-    let mut own = vec![(
-        "self".to_owned(),
-        Value::object([("name", Value::from(s.name.as_str()))]),
-    )];
-    if let Some(p) = s.presets.get(s.preset) {
+    // only what differs from what is in effect: a preset the machine table sets is not pinned in local.toml (re-audit)
+    let mut own = Vec::new();
+    if base.self_name.as_deref() != Some(s.name.as_str()) {
+        own.push((
+            "self".to_owned(),
+            Value::object([("name", Value::from(s.name.as_str()))]),
+        ));
+    }
+    if let Some(p) = s
+        .presets
+        .get(s.preset)
+        .filter(|p| **p != base.keys_preset.0)
+    {
         own.push((
             "panel".to_owned(),
             Value::object([("preset", Value::from(*p))]),
         ));
     }
-    out.push((Scope::Local, Value::Object(own)));
+    if !own.is_empty() {
+        out.push((Scope::Local, Value::Object(own)));
+    }
     let mut hosts = Vec::new();
     for o in &s.hosts {
         let known = base.hosts.iter().find(|h| h.name == o.name && !h.local);
@@ -530,11 +552,20 @@ fn nix_lines(tree: &daneel_json::Value) -> Vec<String> {
                     daneel_json::Value::Str(t) => daneel_core::config::edit::nix_str(t),
                     v => v.to_string(),
                 };
-                out.push(format!("  hosts.{name}.{k} = {v};"));
+                out.push(format!("  hosts.{}.{k} = {v};", nix_name(name)));
             }
         }
     }
     out
+}
+
+/// A host's name in a Nix attribute path: quoted where it starts with a digit (a name may, a Nix identifier may not: re-audit).
+fn nix_name(name: &str) -> String {
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        daneel_core::config::edit::nix_str(name)
+    } else {
+        name.to_owned()
+    }
 }
 
 /// `~/…` where the file is in HOME.
@@ -645,6 +676,7 @@ pub fn popup(
     s.every_s = base.poll_interval.as_secs().max(1);
     // at the hosts (board 43 B's "+ add a host") only with a name for this machine
     if step == 2 && daneel_core::config::valid_name(&s.name) {
+        s.set_aside();
         s.step = 2;
     }
     s.preset = s
@@ -1018,6 +1050,45 @@ mod tests {
             "{shared}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Re-audit: a host set aside for this machine's name comes back with another name; esc gives back where the name came from; only
+    /// what differs from what is in effect is written (a preset the configuration has is not pinned).
+    #[test]
+    fn set_aside_and_only_what_differs() {
+        let mut s = setup();
+        s.key(Key::Char('r'));
+        for c in "laptop".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        assert_eq!(s.hosts.len(), 1);
+        s.key(Key::Left);
+        s.key(Key::Char('r'));
+        s.key(Key::Esc);
+        assert_eq!((s.name.as_str(), s.name_from), ("laptop", "typed"));
+        s.key(Key::Char('r'));
+        for c in "desk2".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        assert_eq!(s.hosts.len(), 2, "laptop is back");
+        let base = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"self":{"name":"desk2"},"hosts":{"laptop":{"enabled":true}}}"#)
+                .expect("JSON"),
+        )
+        .expect("valid");
+        s.hosts.iter_mut().for_each(|h| h.on = h.name == "laptop");
+        assert!(
+            trees(&base, &s).is_empty(),
+            "nothing differs: nothing to write"
+        );
+        s.preset = 1;
+        let t = trees(&base, &s);
+        assert_eq!(t.len(), 1);
+        assert!(t[0].1.get("self").is_none() && t[0].1.get("panel").is_some());
     }
 
     #[test]

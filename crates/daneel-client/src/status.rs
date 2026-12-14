@@ -168,12 +168,18 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     }
     // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
     // words (42's "no other host watched yet" says the same)
-    if hosts.iter().all(|h| own == Some(h.host)) {
-        let _ = write!(
-            chips,
+    // Only where there is room for it (34 columns, on a client of 100 and more: re-audit, it pushed this machine's name and the clock
+    // out), as a branch per client: a , in its styles is written #, there
+    if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.host)) {
+        let offer = format!(
             "{} · the only machine · {}#[range=user|setup]+ add a host#[norange]",
             ink(theme::DIM, theme::STATUS),
             ink(theme::TEXT, theme::STATUS)
+        );
+        let _ = write!(
+            chips,
+            "#{{?#{{e|>=|:#{{client_width}},100}},{},}}",
+            offer.replace(',', "#,")
         );
     }
     chips.push_str("#[default]");
@@ -437,6 +443,17 @@ mod tests {
                 && alone.contains("#[range=user|setup]+ add a host#[norange]"),
             "{alone}"
         );
+        // only where there is room (re-audit), and a , of its styles written #, inside the branch
+        let at = alone
+            .find("#{?#{e|>=|:#{client_width},100},")
+            .expect("gate");
+        let offer = &alone[at + 33..];
+        assert!(
+            offer.matches(",bg=").count() == offer.matches("#,bg=").count()
+                && offer.contains("#,bg="),
+            "{offer}"
+        );
+        assert!(!shown(&bar(&[], Some("host-a"), true).hosts).contains("add a host"));
     }
 
     /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since

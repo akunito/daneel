@@ -1189,8 +1189,9 @@ fn first_run_opens_the_setup() {
             && !shared.contains("server"),
         "{shared}"
     );
+    // the name, and not the preset: the default is what is in effect, so nothing pins it (re-audit)
     assert!(
-        local.contains("[self]") && local.contains("preset = \"default\""),
+        local.contains("[self]") && !local.contains("preset"),
         "{local}"
     );
     // board 43 B's "+ add a host" (the bar's user|setup range): the setup at its hosts, now that this machine has a name

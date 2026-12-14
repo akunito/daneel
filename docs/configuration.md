@@ -114,7 +114,7 @@ Host names are 1 to 32 lower-case letters, digits and dashes, not starting with 
 ```sh
 daneel init --detect                      # a first configuration to look through, from the names in ~/.ssh/config
 daneel init --detect --write              # the same, written: hosts to config.toml (every one off), this machine's name to local.toml
-daneel setup                              # board 42's first run, step by step: the change is shown before anything is written
+daneel setup [hosts]                      # board 42's first run, step by step: the change is shown before anything is written; hosts: at its hosts
 daneel config validate                    # is it right? If not: which file and, in TOML, which line
 daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything
 daneel config get poll.interval_ms        # its value, default, file, scope (which file settings write it to) and apply (what makes it show)
