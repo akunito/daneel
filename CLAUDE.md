@@ -29,6 +29,15 @@ The repository is public. Nothing private goes into code, comments, configs, tes
 - Comments only for what a future session needs: a decision and its reason, a measured gotcha (kept verbatim), a constraint the code does not show.
 - Never hard-wrap prose in Markdown, messages or docs: one paragraph, one line.
 
+- Run `cargo fmt --all` before editing a Rust file, or read it again after the formatter ran: rustfmt reflows lines, and an exact-text edit against the old layout misses (about twenty such misses in one day of work).
+- A gate's output goes to a file, never through `| tail` or `| head`: the exit code and the failing line get lost. `scripts/flake-check` writes its log and prints the path and a summary.
+
+## Delegating to an external model (DeepSeek)
+- Bulk work goes to a DeepSeek worker: a change over more than 3 files, or a mechanical key-by-key change. It runs sandboxed, with `--write` only in a git worktree of its own, one writing worker a tree.
+- The brief: the task in the project's words, the files to read, what not to touch, the tests to add; for a review, the diff in the prompt. Its commands use no pipes. Read its `.result` even when `is_error` is true (a refused read-only command sets it), then the list of changed paths it prints and the diff, before building anything; check that no key or token was written.
+- It cannot build here: build, test and audit what it wrote, and commit it yourself.
+- What stays with the main model, never delegated: `agent/daneel-agent` (the forced command), `crates/daneel-transport` and key setup (`fix`), the OSC 52 and passthrough filter, anything that runs a command on another host, and redaction. A DeepSeek diff that touches these gets an audit before it is merged.
+
 ## Commands
 ```sh
 nix develop                      # cargo, rustc, clippy, rustfmt, tmux, openssh, shellcheck, cargo-mutants, jq
