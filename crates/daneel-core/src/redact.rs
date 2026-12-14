@@ -14,9 +14,14 @@ pub struct Redactions(pub Vec<(&'static str, usize)>);
 
 impl Redactions {
     fn add(&mut self, kind: &'static str) {
+        self.add_n(kind, 1);
+    }
+
+    /// Kinds keep the order they were first seen in; only ever appended, so an index into `.0` stays that kind's.
+    pub fn add_n(&mut self, kind: &'static str, n: usize) {
         match self.0.iter_mut().find(|k| k.0 == kind) {
-            Some(k) => k.1 += 1,
-            None => self.0.push((kind, 1)),
+            Some(k) => k.1 += n,
+            None => self.0.push((kind, n)),
         }
     }
 
@@ -38,8 +43,8 @@ pub enum Keep {
 pub struct Redactor {
     keep: Keep,
     redact: bool,
-    /// Lines inside an open key block, if one is open, and whether it was counted (not when it was only assumed, at a cut).
-    in_key: Option<(u32, bool)>,
+    /// Lines inside an open key block, if one is open. Each mark is counted, BEGIN's and END's: what the summary says is what is shown.
+    in_key: Option<u32>,
     /// What came before BEGIN on its line (`-` in a diff, `keys/id_rsa:` from grep, a gutter): each line of the block has it too.
     key_prefix: Vec<u8>,
     plain: Vec<u8>,
@@ -938,7 +943,7 @@ impl Redactor {
 
     /// The text starts at a cut, maybe inside a key block whose BEGIN was before it: its lines are taken as such until one is not.
     pub fn maybe_in_key(&mut self) {
-        self.in_key = Some((0, false));
+        self.in_key = Some(0);
         self.key_prefix.clear();
     }
 
@@ -976,7 +981,7 @@ impl Redactor {
         self.spans.clear();
         if self.redact {
             let mut from = 0;
-            if let Some((lines, counted)) = self.in_key {
+            if let Some(lines) = self.in_key {
                 let mut end = None;
                 key_markers(p, 0, |_, e, begin| {
                     if begin {
@@ -989,15 +994,13 @@ impl Redactor {
                     Some(e) => {
                         self.in_key = None;
                         self.spans.push((0, e as u32, "private_key"));
-                        if !counted {
-                            self.found.add("private_key");
-                        }
+                        self.found.add("private_key");
                         from = e;
                     }
                     None if lines < KEY_LINES
                         && (key_body(p) || prefixed_body(&self.key_prefix, p)) =>
                     {
-                        self.in_key = Some((lines + 1, counted));
+                        self.in_key = Some(lines + 1);
                         return false;
                     }
                     // Not a key's inside: it ended without its END (cut off, or never one).
@@ -1026,7 +1029,7 @@ impl Redactor {
                 // not a word, not a pipe into a program, not a table's next cell.
                 if frame_after(&p[e..]) {
                     self.spans.push((b as u32, p.len() as u32, "private_key"));
-                    self.in_key = Some((0, true));
+                    self.in_key = Some(0);
                     self.key_prefix.clear();
                     self.key_prefix.extend_from_slice(&p[..b]);
                     blocks += 1;
@@ -1123,10 +1126,18 @@ mod tests {
         let mut r = Redactor::new(keep, true);
         let mut out = Vec::new();
         r.all(text.as_bytes(), &mut out);
-        (
-            String::from_utf8(out).expect("UTF-8 in, UTF-8 out"),
-            r.found,
-        )
+        let out = String::from_utf8(out).expect("UTF-8 in, UTF-8 out");
+        shown_is_counted(&out, &r.found);
+        (out, r.found)
+    }
+
+    /// What the summary counts is what a reader sees: one per mark.
+    fn shown_is_counted(out: &str, found: &Redactions) {
+        assert_eq!(
+            out.matches("«redacted:").count(),
+            found.total(),
+            "{out:?} {found:?}"
+        );
     }
 
     fn text(t: &str) -> String {
@@ -1512,7 +1523,7 @@ mod tests {
             got,
             "before\n«redacted:private_key»\n«redacted:private_key»\nafter\n"
         );
-        assert_eq!(found.0, vec![("private_key", 1)]);
+        assert_eq!(found.0, vec![("private_key", 2)]);
         for header in [
             concat!("-----BEGIN PGP PRIVATE", " KEY BLOCK-----"),
             concat!("-----BEGIN RSA PRIVATE", " KEY-----"),
@@ -1813,7 +1824,7 @@ mod tests {
                 !got.contains("-----END") && got.ends_with("cargo build: done\n"),
                 "{name}: {got}"
             );
-            assert_eq!(found.0, vec![("private_key", 1)], "{name}");
+            assert_eq!(found.0, vec![("private_key", 2)], "{name}");
         }
     }
 
@@ -1958,10 +1969,9 @@ mod tests {
         r.maybe_in_key();
         let mut out = Vec::new();
         r.all(t.as_bytes(), &mut out);
-        (
-            String::from_utf8(out).expect("UTF-8 in, UTF-8 out"),
-            r.found,
-        )
+        let out = String::from_utf8(out).expect("UTF-8 in, UTF-8 out");
+        shown_is_counted(&out, &r.found);
+        (out, r.found)
     }
 
     /// History cut inside a key block: no BEGIN, so no prefix; each line is taken by its own shape alone (an editor's gutter, `cat -n`'s tab,
@@ -2027,7 +2037,7 @@ mod tests {
             &format!("# {BEGIN}\n# MIIEowIBAAKCAQEAq9xGd0b1\n#\n# {END}\nafter\n"),
         );
         assert!(!got.contains("MIIE") && got.ends_with("after\n"), "{got}");
-        assert_eq!(found.0, vec![("private_key", 1)]);
+        assert_eq!(found.0, vec![("private_key", 2)]);
     }
 
     /// A block longer than KEY_LINES was not a key: its 1001st line is text again.
@@ -2065,7 +2075,7 @@ mod tests {
             got,
             "«redacted:private_key»\n«redacted:private_key»\nafter\n"
         );
-        assert_eq!(found.0, vec![("private_key", 1)]);
+        assert_eq!(found.0, vec![("private_key", 2)]);
         let (got, found) = run(
             Keep::Text,
             concat!("API_KEY=\"my sk-ant-", "api03-abcdefghijklmnop key\""),

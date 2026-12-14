@@ -337,6 +337,10 @@ fn render(
     }
     let mut bytes = Vec::with_capacity(body.len() + 64);
     let mut joined = Vec::new();
+    // Where each mark's line begins in `bytes`, which kind (an index into r.found) and how many: what is counted is what the cut keeps.
+    let mut marks: Vec<(usize, usize, usize)> = Vec::new();
+    let mut had: Vec<usize> = Vec::new();
+    let mut total = 0;
     let mut rest = body;
     while !rest.is_empty() {
         let mut n = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
@@ -371,8 +375,20 @@ fn render(
                 line = l;
             }
         }
+        let start = bytes.len();
         if r.line(line, &mut bytes) {
             bytes.push(b'\n');
+        }
+        if r.found.total() != total {
+            total = r.found.total();
+            for (i, k) in r.found.0.iter().enumerate() {
+                let h = had.get(i).copied().unwrap_or(0);
+                if k.1 > h {
+                    marks.push((start, i, k.1 - h));
+                }
+            }
+            had.clear();
+            had.extend(r.found.0.iter().map(|k| k.1));
         }
     }
     // The empty screen below the last line.
@@ -382,6 +398,12 @@ fn render(
     let (kept, cut) = newest(&bytes, max);
     let from = bytes.len() - kept.len();
     bytes.drain(..from);
+    let mut found = Redactions::default();
+    for &(at, i, n) in &marks {
+        if at >= from {
+            found.add_n(r.found.0[i].0, n);
+        }
+    }
     if format == Format::Ansi {
         bytes.extend_from_slice(b"\x1b[0m");
     }
@@ -389,7 +411,7 @@ fn render(
         bytes.push(b'\n');
     }
     let lines = bytes.iter().filter(|&&c| c == b'\n').count();
-    (bytes, lines, r.found, cut)
+    (bytes, lines, found, cut)
 }
 
 /// The longest line rows are joined into.
@@ -864,8 +886,38 @@ mod tests {
                 got.ends_with("after\n") && cut == (max < 50),
                 "{max}: {got}"
             );
-            assert_eq!(found.total(), 1);
+            // what is counted is what is shown: BEGIN's mark and END's, or END's alone after a cut (hand check, 2026-12-14)
+            assert_eq!(
+                found.total(),
+                got.matches("«redacted:").count(),
+                "{max}: {got}"
+            );
+            assert_eq!(found.total() == 0, max < 50, "{max}: {got}");
         }
+    }
+
+    /// A secret in the lines the cut leaves out is not in the summary either.
+    #[test]
+    fn what_the_cut_leaves_out_is_not_counted() {
+        let secret = concat!("export API_KEY=sk-ant-", "api03-abcdefghijklmnopqrstuvwx");
+        let text = format!(
+            "{secret}
+{}last
+",
+            "a plain line of text\n".repeat(40)
+        );
+        let (bytes, _, found, cut) = render(text.as_bytes(), Format::Txt, true, 200, false, 0);
+        let got = String::from_utf8(bytes).expect("UTF-8");
+        assert!(
+            cut && !got.contains("redacted") && got.ends_with("last\n"),
+            "{got}"
+        );
+        assert_eq!(found.total(), 0, "{got}");
+        // and whole, it is
+        let (bytes, _, found, cut) = render(text.as_bytes(), Format::Txt, true, MAX, false, 0);
+        let got = String::from_utf8(bytes).expect("UTF-8");
+        assert!(!cut && got.matches("«redacted:").count() == 1, "{got}");
+        assert_eq!(found.0, vec![("api_key", 1)]);
     }
 
     #[test]
