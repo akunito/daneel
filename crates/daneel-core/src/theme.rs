@@ -31,6 +31,8 @@ pub const PANEL: u32 = 0x171b23;
 pub const SELECTED: u32 = 0x2a3242;
 /// Selected text in a line editor (board Rename).
 pub const SELECTION: u32 = 0x3a2f55;
+/// Board 21: the ground of a pane being dragged.
+pub const LIFTED: u32 = 0x12151b;
 pub const PREVIEW: u32 = 0x12151c;
 pub const LINE: u32 = 0x2f3644;
 /// Board 22 "Drop flash", ui.motion full: after the hold a dropped tab goes from UI to ACTIVE in three frames, 75, 50 and 25 % of UI (MOST,

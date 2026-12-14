@@ -29,7 +29,7 @@ $f: a colour literal; use a constant of $theme"
 done
 # the bar's names → theme.rs's
 for pair in ground:GROUND status:STATUS text:TEXT bright:BRIGHT dim:DIM active:ACTIVE ui:UI asks:ASKS done:DONE error:ERROR working:WORKING \
-	host:HOST hostTag:HOST_TAG ctxChip:CTX_CHIP pill:PILL panel:PANEL slot:COUNTS tintDone:TINT_DONE tintAsks:TINT_ASKS tintError:TINT_ERROR; do
+	host:HOST hostTag:HOST_TAG ctxChip:CTX_CHIP selection:SELECTION lifted:LIFTED pill:PILL panel:PANEL slot:COUNTS tintDone:TINT_DONE tintAsks:TINT_ASKS tintError:TINT_ERROR; do
 	nix=$(sed -nE "s/^  ${pair%%:*} = \"(#[0-9a-f]{6})\";/\\1/p" nix/tmux/bar.nix)
 	rs=$(value "${pair##*:}")
 	[ -n "$nix" ] && [ "$nix" = "$rs" ] || bad="$bad

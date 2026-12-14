@@ -41,6 +41,9 @@ let
   pill = "#262c37";
   panel = "#171b23";
   slot = "#2b2342";
+  # board 21: the index of a pane being dragged, and its ground
+  selection = "#3a2f55";
+  lifted = "#12151b";
   # board 24's pulse: a tab that just became done, asks or error, for a moment (pulse.rs)
   tintDone = "#2a4a31";
   tintAsks = "#4d3421";
@@ -122,12 +125,12 @@ let
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection; };
   };
 
   drag = import ./drag.nix {
     inherit lib pkgs rows save;
-    bar = { inherit ui ground status text active slot dim left right machine tab resting current menuStyle pushed; name = named; inherit (daneel.bar) hosts; };
+    bar = { inherit ui ground status text active slot dim lifted left right machine tab resting current menuStyle pushed; name = named; inherit (daneel.bar) hosts; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -388,8 +391,8 @@ in
 {
   inherit rows line;
   # board 21: a title row on each pane of a window of two or more, its click and its menu; and what takes them back out
-  paneLines = pane.lines;
-  unpane = pane.undo;
+  paneLines = pane.lines ++ drag.paneLines;
+  unpane = pane.undo ++ drag.paneUndo;
   bind = "bind g { ${panelCommand} }";
   # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
   next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next" }'';

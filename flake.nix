@@ -520,6 +520,7 @@
                 stock=$(rootKey MouseDown3Status)
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
+                [ "$(tm list-keys -T daneel-pane-drag | wc -l)" -gt 10 ] || { echo "$t: no pane drag table" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
                 # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
                 # no other key of the prefix runs Daneel. Its negative: a stray bind y that runs it.
@@ -682,13 +683,20 @@
                 grep -qF 'respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
                 tm split-window -d -t main:0 /bin/sh
                 tm set -p -t main:0.1 @daneel_noclicks 1
+                # a pane drag in the middle of it: the undo ends it, its pane's style too
+                tm set-environment -gh DPD_S "$(tm display -p -t main:0.0 '#{pane_id}')"; tm set -p -t main:0.0 window-style 'fg=red'
                 tm source-file ${off}
+                [ -z "$(tm show -pqv -t main:0.0 window-style)" ] || { echo "$t: the undo left a lifted pane's style" >&2; exit 1; }
                 [ -z "$(tm show -pqv -t main:0.1 @daneel_noclicks)" ] || { echo "$t: the undo left a pane's clicks switch" >&2; exit 1; }
                 # the undo: no window keeps the option, no hook, and tmux's own pane keys (3.7b's: the hosts') are back
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
                 [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
-                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
+                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up|Drag)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
+                # the pane drag's (board 21): its table, its detach hook, its variables
+                [ "$(tm list-keys -T daneel-pane-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the pane drag table" >&2; exit 1; }
+                ! tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: the undo left the pane drag's detach hook" >&2; exit 1; }
+                [ -z "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: the undo left a pane drag variable" >&2; exit 1; }
                 panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
                 if [ "$("$t" -V)" = "tmux 3.7b" ]; then
                   panes >$TMPDIR/panes
@@ -979,6 +987,71 @@
                 ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full
                 # past the 1 s of "cancelled", by its own end
                 for _ in $(seq 40); do [ -z "$(ti show-environment -gh DND_V 2>/dev/null)" ] && break; sleep 0.1; done; clean "the pane checks"
+                # board 21, the pane drag (the owner's option (a)): a title dragged says moving… and the bar what ends it; the release chooses.
+                # Three panes: p1 the left column, p2 over p3 on the right. 200 columns: the bar's hint is drawn only where the tabs leave room.
+                w0=$(ti display -p -c "$c" '#{client_width}'); "$t" -S "$o" resize-window -t lab -x 200
+                for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = 200 ] && break; sleep 0.1; done
+                [ "$(ti display -p -c "$c" '#{client_width}')" = 200 ] || { echo "$t: the client never got 200 columns" >&2; exit 1; }
+                p1=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
+                p2=$(ti split-window -h -d -P -F '#{pane_id}' -t "$p1" /bin/sh); p3=$(ti split-window -v -d -P -F '#{pane_id}' -t "$p2" /bin/sh)
+                ti refresh-client -S -t "$c"; sleep 0.3
+                geo() { ti display -p -t "$1" "#{pane_left} #{pane_top} #{pane_width} #{pane_height}"; }
+                # the client's row of window row 0: the first title row is the row above the panes' top
+                soff=$(( $(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n '≡' | head -1 | cut -d: -f1) - $(geo "$p1" | cut -d' ' -f2) ))
+                # SGR cells: of a pane's title (its 5th column), of a cell of its body at the given fractions of its width and height (in 8ths)
+                tcell() { set -- $(geo "$1"); echo "$(( $1 + 5 )) $(( $2 + soff ))"; }
+                bcell() { g=$(geo "$1"); set -- $g "$2" "$3"; echo "$(( $1 + 1 + $3 * $5 / 8 )) $(( $2 + soff + 1 + $4 * $6 / 8 ))"; }
+                lift() { set -- $(tcell "$1"); mm 0 "$1" "$2" M; mm 32 $(( $1 + 2 )) "$2" M; }
+                drop() { set -- $1; mm 32 "$1" "$2" M; mm 0 "$1" "$2" m; }
+                dpd() { ti display -p '#{DPD_S}'; }
+                ti set-environment -gh DANEEL_MOTION off
+                lift "$p3"; sleep 0.2
+                [ "$(dpd)" = "$p3" ] || { echo "$t: a title dragged lifted nothing: [$(dpd)]" >&2; exit 1; }
+                cap=$("$t" -S "$o" capture-pane -p -t lab)
+                printf '%s' "$cap" | grep -q 'moving…' || { echo "$t: the lifted title does not say moving…" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                [ -n "$(ti show -pv -t "$p3" window-style)" ] || { echo "$t: the lifted pane is not dimmed" >&2; exit 1; }
+                ti send-keys -K -c "$c" Escape; sleep 0.2; mm 0 4 4 m; sleep 0.2
+                [ -z "$(dpd)" ] && [ -z "$(ti show -pv -t "$p3" window-style)" ] && [ "$(ti display -p '#{DND_V}')" = "$c" ] || {
+                  echo "$t: Esc left the pane drag: [$(dpd)] style [$(ti show -pv -t "$p3" window-style)] cancelled [$(ti display -p '#{DND_V}')]" >&2; exit 1; }
+                # its own pane, the status line: nothing moves, and it says cancelled
+                before=$(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')
+                lift "$p3"; drop "$(bcell "$p3" 4 4)"; sleep 0.2
+                lift "$p3"; drop "1 $(ti display -p -c "$c" '#{client_height}')"; sleep 0.2
+                [ "$(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')" = "$before" ] && [ -z "$(dpd)" ] || {
+                  echo "$t: a pane drag released on itself or the status line moved something: $before / $(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')" >&2; exit 1; }
+                # the lower quarter of p1: p3 goes under it, in its column (ui.motion off: at once)
+                lift "$p3"; drop "$(bcell "$p1" 4 7)"; sleep 0.3
+                set -- $(geo "$p1"); l1=$1 t1=$2; set -- $(geo "$p3")
+                [ "$1" = "$l1" ] && [ "$2" -gt "$t1" ] && [ "$(ti display -p -t main:0 '#{pane_id}')" = "$p3" ] || {
+                  echo "$t: dropped on p1's lower quarter, p3 is at $1 $2 (p1 $l1 $t1), active $(ti display -p -t main:0 '#{pane_id}')" >&2; exit 1; }
+                # the middle of p2: p1 and p2 trade places
+                set -- $(geo "$p1"); g1="$1 $2"; set -- $(geo "$p2"); g2="$1 $2"
+                lift "$p1"; drop "$(bcell "$p2" 4 4)"; sleep 0.3
+                set -- $(geo "$p1"); [ "$1 $2" = "$g2" ] && set -- $(geo "$p2") && [ "$1 $2" = "$g1" ] || {
+                  echo "$t: dropped on p2's middle, no swap: p1 $(geo "$p1") p2 $(geo "$p2") (were $g1 / $g2)" >&2; exit 1; }
+                # another title: a swap too
+                lift "$p1"; drop "$(tcell "$p2")"; sleep 0.3
+                set -- $(geo "$p1"); [ "$1 $2" = "$g1" ] || { echo "$t: dropped on p2's title, no swap: p1 $(geo "$p1")" >&2; exit 1; }
+                # ui.motion reduced: the chosen part flashes, then the pane goes (polled: the flash lives 0.4 s from the release)
+                ti set-environment -gh DANEEL_MOTION reduced
+                lift "$p3"; drop "$(bcell "$p2" 7 4)"; seen=
+                for _ in $(seq 50); do ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash && { seen=1; break; }; sleep 0.02; done
+                for _ in $(seq 50); do ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash || break; sleep 0.05; done
+                set -- $(geo "$p2"); l2=$1; set -- $(geo "$p3")
+                [ -n "$seen" ] && [ "$1" -gt "$l2" ] && ! ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash || {
+                  echo "$t: a drop on p2's right edge with ui.motion reduced: flash seen [$seen], p3 at $(geo "$p3"), p2 at $(geo "$p2")" >&2; exit 1; }
+                # mouse.drag.enabled off: no lift
+                ti set-environment -gh DANEEL_DRAG_ON 0; lift "$p3"; sleep 0.2; [ -z "$(dpd)" ] || { echo "$t: a pane was lifted with mouse.drag.enabled off" >&2; exit 1; }
+                mm 0 4 4 m; ti set-environment -gu DANEEL_DRAG_ON
+                left=$(ti show-environment -gh | { grep -o '^DPD_[A-Z]*' || true; } | tr '\n' ' ')
+                [ -z "$left" ] || { echo "$t: after the pane drags: $left" >&2; exit 1; }
+                for p in "$p1" "$p2" "$p3"; do [ -z "$(ti show -pv -t "$p" window-style)" ] || { echo "$t: $p kept the lifted style" >&2; exit 1; }; done
+                ti kill-pane -t "$p2"; ti kill-pane -t "$p3"; ti set-environment -gh DANEEL_MOTION full
+                "$t" -S "$o" resize-window -t lab -x "$w0"
+                for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = "$w0" ] && break; sleep 0.1; done
+                [ "$(ti display -p -c "$c" '#{client_width}')" = "$w0" ] || { echo "$t: the client never got its $w0 columns back" >&2; exit 1; }
+                for _ in $(seq 40); do [ -z "$(ti show-environment -gh DND_V 2>/dev/null)" ] && break; sleep 0.1; done; clean "the pane drags"
                 "$t" -S "$o" resize-window -t lab -y 10
                 for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] && break; sleep 0.1; done
                 [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] || { echo "$t: the client never got its 10 rows back" >&2; exit 1; }

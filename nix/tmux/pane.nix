@@ -14,7 +14,7 @@
 # pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip;
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -41,7 +41,10 @@ let
   chip = "#{?${app},#[bg=${hostTag}]#[fg=${host}] ↖ clicks to app #[bg=${band}] ,}";
   index = "#{?pane_active,#[bg=${active}]#[fg=${ground}],#[bg=${pill}]#[fg=${bright}]}#[bold] #{pane_index} #[nobold]#[bg=${band}]";
   # the right end a range of its own: one range across two alignments is cut by tmux at the first
-  title = "#[range=control|3]#[fill=${band}]#[bg=${band}]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx} #[norange]#[align=right]#[range=control|3]${chip}#[norange]#[default]";
+  resting = "#[range=control|3]#[fill=${band}]#[bg=${band}]#[fg=${dim}] ≡ ${index}#[fg=${text}] ${program} · ${folder}${state}${ctx} #[norange]#[align=right]#[range=control|3]${chip}#[norange]#[default]";
+  # Board 21: the pane being dragged (drag.nix keeps it in DPD_S): the drag's colour, its name dim, moving…
+  moving = "#[range=control|3]#[fill=${slot}]#[bg=${slot}]#[fg=${dim}] ≡ #[bg=${selection}]#[bold] #{pane_index} #[nobold]#[bg=${slot}] ${program} · ${folder} #[fg=${ui}]moving… #[norange]#[default]";
+  title = "#{?#{==:#{pane_id},#{DPD_S}},${moving},${resting}}";
   # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ in a view (a pane
   # of another machine's tab).
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too
