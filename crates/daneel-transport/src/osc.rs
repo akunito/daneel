@@ -1,32 +1,42 @@
-//! What a view of another machine's pane may not bring here: a clipboard write (OSC 52) and a passthrough (`DCS tmux;`), which this machine's
+//! What a view of another machine's pane may not bring here: a clipboard write (OSC 52) and a passthrough (DCS `tmux;`), which this machine's
 //! tmux would hand to the terminal it runs in. Measured 2026-12-14 on 3.7b and 3.8: an app's OSC 52 there reaches this server's buffers both
 //! plainly and by passthrough (that tmux unwraps it and writes it raw to its clients), whatever TERM the view's client has: its terminal is a
 //! tmux here, which answers the feature queries itself, so the client always has `clipboard`. So the bytes are filtered on their way here.
-//! Parsed as tmux parses them: BEL or ST (`ESC \`) ends an OSC, another ESC begins a new sequence, CAN and SUB cancel; in a passthrough an
-//! ESC is doubled and a lone `ESC \` ends it.
+//!
+//! What comes out holds, read by tmux from its ground state, no DCS and no OSC whose number is 52; the recognizers are at least as wide as
+//! tmux's parser (input.c of 3.7b and 3.8, read 2026-12-14), because a passthrough there lets an app put any bytes here:
+//! - an OSC is `ESC ]` up to BEL, CAN, SUB or the next ESC; tmux skips 0x00-0x06, 0x08-0x17, 0x19 and 0x1c-0x1f inside it and reads its number
+//!   as a u_int, digit by digit (`052`, and `4294967348` wrapped, are 52), ended by `;` or the OSC's end;
+//! - a DCS is a passthrough when its data starts with `tmux;`, whatever parameters, intermediates or C0 bytes came before its final byte, and
+//!   an ESC inside it keeps only the byte after it (`ESC P t ESC m u x ;` is one): every DCS goes, sixel images in a view with them;
+//! - C1 bytes are not controls to tmux (0x80-0xff are UTF-8 in ground and data in a string), and `ESC` + an intermediate never starts either.
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
-const OSC52: &[u8] = b"52;";
-const TMUX: &[u8] = b"tmux;";
+/// An OSC's prefix held while its number is read; one longer is dropped (no number that long is meant).
+const HELD_MAX: usize = 256;
+
+/// The bytes tmux skips inside an OSC (its osc_string table).
+const fn skipped(b: u8) -> bool {
+    matches!(b, 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Text,
     /// An ESC, and what follows decides.
     Esc,
-    /// `ESC ]` and `held` bytes of `52;` so far.
+    /// `ESC ]` and `held` since: its number so far.
     Osc,
-    /// `ESC P` and `held` bytes of `tmux;` so far.
-    Dcs,
-    /// Inside an OSC 52, dropped; `esc`: the last byte was an ESC.
-    DropOsc {
-        esc: bool,
-    },
-    /// Inside a passthrough, dropped.
+    /// Inside an OSC 52, dropped.
+    DropOsc,
+    /// The ESC that ended a dropped OSC: with `\\` it was its ST and goes with it, else it begins what follows.
+    EndOsc,
+    /// Inside a DCS, dropped; `data`: past its final byte; `esc`: the last byte was an ESC.
     DropDcs {
+        data: bool,
         esc: bool,
     },
 }
@@ -34,7 +44,13 @@ enum State {
 /// One per stream: a sequence may be split anywhere between two reads.
 pub struct Strip {
     state: State,
-    held: usize,
+    held: Vec<u8>,
+    number: u32,
+    digits: bool,
+    /// An OSC let through has not ended yet in what went out. A sequence dropped from inside one took the ESC that ended it there: CAN takes
+    /// its place (it ends any string in tmux and does nothing in ground), else what follows would be read as that OSC's own (a random test
+    /// found `ESC ] ESC P CAN 52 ...` coming out as `ESC ] 52`).
+    open: bool,
 }
 
 impl Default for Strip {
@@ -47,8 +63,36 @@ impl Strip {
     pub const fn new() -> Self {
         Strip {
             state: State::Text,
-            held: 0,
+            held: Vec::new(),
+            number: 0,
+            digits: false,
+            open: false,
         }
+    }
+
+    /// A sequence is dropped from its ESC on.
+    fn dropping(&mut self, out: &mut Vec<u8>) {
+        if self.open {
+            out.push(CAN);
+            self.open = false;
+        }
+    }
+
+    /// Text goes out: it may end an OSC let through.
+    fn text(&mut self, t: &[u8], out: &mut Vec<u8>) {
+        if self.open && t.iter().any(|&b| matches!(b, BEL | CAN | SUB)) {
+            self.open = false;
+        }
+        out.extend_from_slice(t);
+    }
+
+    /// The OSC is not 52: it goes out as it came, and the byte that told is looked at again as text.
+    fn release(&mut self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&[ESC, b']']);
+        out.extend_from_slice(&self.held);
+        self.held.clear();
+        self.state = State::Text;
+        self.open = true;
     }
 
     /// Appends `input` to `out` without what may not pass.
@@ -61,11 +105,11 @@ impl Strip {
                     let rest = &input[i..];
                     match rest.iter().position(|&b| b == ESC) {
                         None => {
-                            out.extend_from_slice(rest);
+                            self.text(rest, out);
                             return;
                         }
                         Some(n) => {
-                            out.extend_from_slice(&rest[..n]);
+                            self.text(&rest[..n], out);
                             i += n + 1;
                             self.state = State::Esc;
                         }
@@ -77,95 +121,140 @@ impl Strip {
                     match b {
                         b']' => {
                             self.state = State::Osc;
-                            self.held = 0;
+                            self.held.clear();
+                            self.number = 0;
+                            self.digits = false;
                         }
                         b'P' => {
-                            self.state = State::Dcs;
-                            self.held = 0;
+                            self.dropping(out);
+                            self.state = State::DropDcs {
+                                data: false,
+                                esc: false,
+                            }
                         }
-                        ESC => out.push(ESC),
+                        // tmux begins again at an ESC: the first one is nothing
+                        ESC => {}
                         _ => {
                             out.extend_from_slice(&[ESC, b]);
+                            self.open = false;
                             self.state = State::Text;
                         }
                     }
                 }
-                State::Osc | State::Dcs => {
-                    let (want, lead) = if self.state == State::Osc {
-                        (OSC52, b']')
-                    } else {
-                        (TMUX, b'P')
-                    };
+                State::Osc => {
                     let b = input[i];
-                    if b == want[self.held] {
-                        i += 1;
-                        self.held += 1;
-                        if self.held == want.len() {
-                            self.state = if lead == b']' {
-                                State::DropOsc { esc: false }
-                            } else {
-                                State::DropDcs { esc: false }
-                            };
+                    let is52 = self.digits && self.number == 52;
+                    match b {
+                        b'0'..=b'9' => {
+                            self.number = self
+                                .number
+                                .wrapping_mul(10)
+                                .wrapping_add(u32::from(b - b'0'));
+                            self.digits = true;
                         }
-                    } else {
-                        // another OSC or DCS: what was held goes out, and this byte is looked at as text
-                        out.extend_from_slice(&[ESC, lead]);
-                        out.extend_from_slice(&want[..self.held]);
-                        self.state = State::Text;
+                        _ if skipped(b) => {}
+                        b';' | BEL | CAN | SUB | ESC if is52 => {
+                            self.held.clear();
+                            self.dropping(out);
+                            // the OSC goes on to its end, or it has ended; an ESC begins what follows
+                            self.state = match b {
+                                b';' => State::DropOsc,
+                                ESC => State::EndOsc,
+                                _ => State::Text,
+                            };
+                            i += 1;
+                            continue;
+                        }
+                        _ => {
+                            self.release(out);
+                            continue;
+                        }
+                    }
+                    self.held.push(b);
+                    i += 1;
+                    if self.held.len() > HELD_MAX {
+                        self.held.clear();
+                        self.dropping(out);
+                        self.state = State::DropOsc;
                     }
                 }
-                State::DropOsc { esc } => {
+                State::DropOsc => {
+                    // to its end as tmux sees it: BEL, CAN, SUB, or an ESC that begins what follows
+                    let rest = &input[i..];
+                    match rest
+                        .iter()
+                        .position(|&b| matches!(b, BEL | CAN | SUB | ESC))
+                    {
+                        None => return,
+                        Some(n) => {
+                            i += n + 1;
+                            self.state = if rest[n] == ESC {
+                                State::EndOsc
+                            } else {
+                                State::Text
+                            };
+                        }
+                    }
+                }
+                State::EndOsc => {
+                    if input[i] == b'\\' {
+                        i += 1;
+                        self.state = State::Text;
+                    } else {
+                        self.state = State::Esc;
+                    }
+                }
+                State::DropDcs { data: false, .. } => {
                     let b = input[i];
                     i += 1;
-                    self.state = match (esc, b) {
-                        (true, b'\\') => State::Text,
-                        // a new sequence begins: the OSC is over, and that ESC is the start of what follows
-                        (true, _) => {
-                            i -= 1;
-                            State::Esc
-                        }
-                        (false, ESC) => State::DropOsc { esc: true },
-                        (false, BEL | CAN | SUB) => State::Text,
-                        (false, _) => State::DropOsc { esc: false },
+                    // before its final byte: parameters, intermediates and C0 stay inside; CAN, SUB and ESC end it as anywhere in tmux
+                    self.state = match b {
+                        CAN | SUB => State::Text,
+                        ESC => State::Esc,
+                        0x40..=0x7e => State::DropDcs {
+                            data: true,
+                            esc: false,
+                        },
+                        _ => State::DropDcs {
+                            data: false,
+                            esc: false,
+                        },
                     };
                 }
-                State::DropDcs { esc } => {
+                State::DropDcs { data: true, esc } => {
                     let b = input[i];
                     i += 1;
                     self.state = match (esc, b) {
                         (true, b'\\') => State::Text,
-                        // a doubled ESC, or one tmux keeps inside: still the passthrough
-                        (true, _) => State::DropDcs { esc: false },
-                        (false, ESC) => State::DropDcs { esc: true },
-                        (false, CAN | SUB) => State::Text,
-                        (false, _) => State::DropDcs { esc: false },
+                        (false, ESC) => State::DropDcs {
+                            data: true,
+                            esc: true,
+                        },
+                        _ => State::DropDcs {
+                            data: true,
+                            esc: false,
+                        },
                     };
                 }
             }
         }
     }
 
-    /// At the end of the stream: an ESC or the start of a sequence that was held goes out as it was.
+    /// At the end of the stream: an ESC or an OSC's start that was held goes out as it was.
     pub fn finish(&mut self, out: &mut Vec<u8>) {
         match self.state {
             State::Esc => out.push(ESC),
-            State::Osc => {
-                out.extend_from_slice(&[ESC, b']']);
-                out.extend_from_slice(&OSC52[..self.held]);
-            }
-            State::Dcs => {
-                out.extend_from_slice(&[ESC, b'P']);
-                out.extend_from_slice(&TMUX[..self.held]);
-            }
+            State::Osc if !(self.digits && self.number == 52) => self.release(out),
             _ => {}
         }
+        self.held.clear();
         self.state = State::Text;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Strip;
+    use super::{BEL, CAN, ESC, SUB, Strip, skipped};
 
     fn all(input: &[u8]) -> Vec<u8> {
         let mut s = Strip::new();
@@ -196,6 +285,44 @@ mod tests {
         );
     }
 
+    /// What tmux would take from `out`, read from its ground state: a DCS, or an OSC whose number is 52. Written apart from Strip, plainly,
+    /// after input.c: an ESC begins anew; `ESC P` a DCS; `ESC ]` an OSC to BEL, CAN, SUB or the next ESC, without the bytes it skips.
+    fn forbidden(out: &[u8]) -> Option<&'static str> {
+        let mut i = 0;
+        while i < out.len() {
+            if out[i] != ESC {
+                i += 1;
+                continue;
+            }
+            i += 1;
+            while i < out.len() && out[i] == ESC {
+                i += 1;
+            }
+            match out.get(i) {
+                Some(b'P') => return Some("a DCS"),
+                Some(b']') => {
+                    i += 1;
+                    let mut kept = Vec::new();
+                    while i < out.len() && !matches!(out[i], BEL | CAN | SUB | ESC) {
+                        if !skipped(out[i]) {
+                            kept.push(out[i]);
+                        }
+                        i += 1;
+                    }
+                    let n = kept.iter().take_while(|b| b.is_ascii_digit()).count();
+                    let number = kept[..n].iter().fold(0u32, |v, d| {
+                        v.wrapping_mul(10).wrapping_add(u32::from(d - b'0'))
+                    });
+                    if n > 0 && number == 52 && matches!(kept.get(n), None | Some(b';')) {
+                        return Some("an OSC 52");
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     #[test]
     fn a_clipboard_write_goes() {
         both(b"a\x1b]52;c;UExBSU41Mg==\x07b", b"ab");
@@ -204,13 +331,39 @@ mod tests {
         both(b"\x1b]52;;UExBSU41Mg==\x07\x1b]52;c;?\x07x", b"x");
     }
 
+    /// Spellings tmux reads as OSC 52 (measured end to end in tests/open.rs: they reached this server before).
     #[test]
-    fn a_passthrough_goes_with_its_doubled_escapes() {
-        both(b"a\x1bPtmux;\x1b\x1b]52;c;UEFTUzUy\x07\x1b\\b", b"ab");
-        both(
-            b"a\x1bPtmux;\x1b\x1b]1337;File=:AAAA\x1b\x1b\\\x1b\\b",
-            b"ab",
-        );
+    fn so_do_its_other_spellings() {
+        for s in [
+            &b"\x1b]052;c;WA==\x07"[..],
+            b"\x1b]00000052;c;WA==\x07",
+            b"\x1b]5\x012;c;WA==\x07",
+            b"\x1b]\x1f52\x06;c;WA==\x07",
+            b"\x1b]4294967348;c;WA==\x07",
+            b"\x1b]52\x07",
+            b"\x1b]52\x1b\\",
+            b"\x1b\x1b]52;c;WA==\x07",
+        ] {
+            both(&[b"<", s, b">"].concat(), b"<>");
+        }
+    }
+
+    #[test]
+    fn every_dcs_goes_passthrough_or_not() {
+        for s in [
+            &b"\x1bPtmux;\x1b\x1b]52;c;UEFTUzUy\x07\x1b\\"[..],
+            b"\x1bPtmux;\x1b\x1b]1337;File=:AAAA\x1b\x1b\\\x1b\\",
+            b"\x1bP0tmux;x\x1b\\",
+            b"\x1bP1;2!tmux;x\x1b\\",
+            b"\x1bP\x01tmux;x\x1b\\",
+            b"\x1bPt\x1bmux;x\x1b\\",
+            b"\x1bP+q544e\x1b\\",
+            b"\x1bP0;1q#0;2;0;0;0#0!10~\x1b\\",
+        ] {
+            both(&[b"<", s, b">"].concat(), b"<>");
+        }
+        // before its final byte CAN ends it, and what follows is looked at again
+        both(b"\x1bP1\x18x\x1b]52;c;WA==\x07y", b"xy");
     }
 
     #[test]
@@ -220,26 +373,80 @@ mod tests {
             b"\x1b]8;;https://example.org\x07link\x1b]8;;\x07",
             b"\x1b]5;x\x07",
             b"\x1b]525;x\x07",
-            b"\x1bP+q544e\x1b\\",
-            b"\x1bPtmuz;x\x1b\\",
+            b"\x1b]53;x\x07",
+            b"\x1b];52;x\x07",
+            b"\x1b]5a2;x\x07",
+            b"\x1b]10;?\x1b\\",
             b"\x1b[31mred\x1b[0m\x1b[?2026h",
-            b"\x1b\x1b[A",
-            "plain ✓ text\n".as_bytes(),
+            b"\x1b(B\x1b=\x1b7\x1b8",
+            "plain ✓ text \u{9c}\u{9d}\n".as_bytes(),
         ] {
             both(s, s);
         }
+        // a doubled ESC is one to tmux
+        both(b"\x1b\x1b[A", b"\x1b[A");
+    }
+
+    /// An OSC let through, ended by a sequence that goes: it is ended here too, by a CAN.
+    #[test]
+    fn what_ended_an_osc_let_through_still_ends_it() {
+        both(b"\x1b]\x1bP\x1852", b"\x1b]\x1852");
+        both(b"\x1b]2;t\x1b]52;c;WA==\x07x", b"\x1b]2;t\x18x");
+        // and nothing is added where none was open
+        both(b"x\x1bPq\x1b\\y", b"xy");
+        both(b"\x1b]2;t\x07\x1bPq\x1b\\y", b"\x1b]2;t\x07y");
     }
 
     #[test]
     fn a_new_sequence_ends_one_without_its_end() {
         both(b"\x1b]52;c;AAAA\x1b[31mred", b"\x1b[31mred");
         both(b"\x1b]52;c;AAAA\x18after", b"after");
+        both(b"\x1b]52;c;AAAA\x1b]52;c;BBBB\x07after", b"after");
     }
 
-    /// Where the reads split the stream changes nothing: random text of the bytes that matter, fed whole and in random pieces.
     #[test]
-    fn the_pieces_do_not_matter() {
-        const ABC: &[u8] = b"\x1b]P52;tmux\\\x07\x18a";
+    fn what_was_held_at_the_end_goes_out() {
+        both(b"x\x1b", b"x\x1b");
+        both(b"x\x1b]5", b"x\x1b]5");
+        both(b"x\x1b]52", b"x");
+        both(b"x\x1bPtm", b"x");
+    }
+
+    #[test]
+    fn a_long_number_is_dropped() {
+        let long = [&b"<\x1b]"[..], &[b'1'; 300], b";x\x07>"].concat();
+        both(&long, b"<>");
+    }
+
+    /// Whatever comes in, what goes out has nothing tmux would take as a DCS or an OSC 52, and where the reads split it changes nothing: random
+    /// text of the pieces that matter, fed whole and in random reads, read by `forbidden`.
+    #[test]
+    fn nothing_gets_through_and_the_pieces_do_not_matter() {
+        // pieces, not bytes: a spelling like ESC ] 5 \x01 2 ; is six bytes, which random bytes all but never make
+        const PIECES: &[&[u8]] = &[
+            b"\x1b",
+            b"\x1b]",
+            b"\x1bP",
+            b"]",
+            b"P",
+            b"52",
+            b"5",
+            b"2",
+            b"0",
+            b";",
+            b"tmux;",
+            b"t",
+            b"mux;",
+            b"\x01",
+            b"\x1f",
+            b"\x07",
+            b"\x18",
+            b"\x1a",
+            b"\\",
+            b"a",
+            b"4294967348",
+            b"!",
+        ];
         let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
         let mut next = move || {
             seed ^= seed << 13;
@@ -247,12 +454,27 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        for _ in 0..20_000 {
-            let len = (next() % 24) as usize;
+        // and the oracle can fail
+        assert_eq!(forbidden(b"x\x1b]0\x0152;c;x\x07"), Some("an OSC 52"));
+        assert_eq!(forbidden(b"\x1b\x1bP"), Some("a DCS"));
+        assert_eq!(forbidden(b"\x1b]525;x\x07\x1b]53\x07"), None);
+        for _ in 0..50_000 {
+            let len = (next() % 12) as usize;
             let text: Vec<u8> = (0..len)
-                .map(|_| ABC[(next() % ABC.len() as u64) as usize])
+                .flat_map(|_| {
+                    PIECES[(next() % PIECES.len() as u64) as usize]
+                        .iter()
+                        .copied()
+                })
                 .collect();
             let whole = all(&text);
+            assert_eq!(
+                forbidden(&whole),
+                None,
+                "{:?} gave {:?}",
+                String::from_utf8_lossy(&text),
+                String::from_utf8_lossy(&whole)
+            );
             let mut s = Strip::new();
             let mut out = Vec::new();
             let mut at = 0;
@@ -265,12 +487,5 @@ mod tests {
             s.finish(&mut out);
             assert_eq!(out, whole, "{:?}", String::from_utf8_lossy(&text));
         }
-    }
-
-    #[test]
-    fn what_was_held_at_the_end_goes_out() {
-        both(b"x\x1b", b"x\x1b");
-        both(b"x\x1b]5", b"x\x1b]5");
-        both(b"x\x1bPtm", b"x\x1bPtm");
     }
 }

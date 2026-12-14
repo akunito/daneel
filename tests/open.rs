@@ -221,6 +221,9 @@ fn a_view_brings_no_clipboard_write() {
     let writes = concat!(
         "printf '\\033]52;c;%s\\007' $(printf PLAINX52 | base64); ",
         "printf '\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\' $(printf PASSX52 | base64); ",
+        // spellings tmux reads as OSC 52 too (input.c of 3.7b and 3.8): leading zeros, and a C0 byte it skips inside the number
+        "printf '\\033Ptmux;\\033\\033]052;c;%s\\007\\033\\\\' $(printf ZEROX52 | base64); ",
+        "printf '\\033Ptmux;\\033\\033]5\\0012;c;%s\\007\\033\\\\' $(printf CTRLX52 | base64); ",
         "printf 'AFTER IT'; exec cat"
     );
     d.lab
