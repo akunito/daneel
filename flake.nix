@@ -1166,7 +1166,7 @@
                   cpu() { sed 's/^.*) //' /proc/$pid/stat | awk '{print $12+$13}'; }
                   [ "$1" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
                   pid=$(tp display -p '#{pid}') best=999999
-                  for _ in 1 2 3; do
+                  for _ in $(seq "$2"); do
                     a=$(cpu)
                     # 20 ms apart, as on the laptop. In this sandbox 3.8a measures ≈ 2.8 ms with the layout of 3.7b's 6.3; on the laptop both ≈ 7:
                     # not explained (it is so with and without the pause), hence the negative below is relative.
@@ -1177,11 +1177,16 @@
                   "$t" -S "$o" kill-server; tp kill-server; rm -f "$i" "$o"
                   echo "$best"
                 }
-                us=$(perf "") || exit 1
-                own=$(perf stock) || exit 1
+                # The three in turn, three rounds of one batch each, the fastest of each: measured one after the other, a load that came and went
+                # between them moved one and not the others (a full flake check: the slowed one 1.77 times the bar, 2.3 alone).
+                us=999999 own=999999 slow=999999
+                for _ in 1 2 3; do
+                  v=$(perf "" 1) || exit 1; [ "$v" -lt "$us" ] && us=$v
+                  v=$(perf stock 1) || exit 1; [ "$v" -lt "$own" ] && own=$v
+                  v=$(perf slow 1) || exit 1; [ "$v" -lt "$slow" ] && slow=$v
+                done
                 [ "$own" -gt 0 ] && [ $(( us * 10 )) -le $(( own * 60 )) ] || { echo "$t: a redraw of the bar costs $us µs, over 6 times tmux's own ($own)" >&2; exit 1; }
                 # and it measures the work: each tab's format three times over costs more than 1.8 times as much, and over the bound
-                slow=$(perf slow) || exit 1
                 [ $(( slow * 10 )) -gt $(( us * 18 )) ] && [ $(( slow * 10 )) -gt $(( own * 60 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab three times ($us once, tmux's own $own)" >&2; exit 1; }
                 echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow)"
                 echo "$t: ok"
