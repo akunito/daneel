@@ -169,7 +169,14 @@ fn the_selection_stays_on_its_pane() {
     };
     let fake = Fake::start(
         &runtime,
-        &answer(1, &[pane(1, "null"), pane(2, "null"), pane(3, "null")]),
+        &answer(
+            1,
+            &[
+                pane(1, "\"idle\""),
+                pane(2, "\"idle\""),
+                pane(3, "\"idle\""),
+            ],
+        ),
     );
     run(&s, s.root(), &runtime);
     let selected = |id: usize| {
@@ -194,16 +201,16 @@ fn the_selection_stays_on_its_pane() {
     wait_for(&s, |t| t.contains("NEED YOU"));
     selected(2);
     // It is gone: the one in its place.
-    fake.says(&answer(1, &[pane(1, "null"), pane(3, "null")]));
+    fake.says(&answer(1, &[pane(1, "\"idle\""), pane(3, "\"idle\"")]));
     wait_for(&s, |t| !t.contains("w2"));
     selected(3);
     // It comes back, and takes nothing away from whoever looks at another by now; not even when that one moves.
     fake.says(&answer(
         1,
         &[
-            pane(1, "null"),
-            pane(2, "null"),
-            pane(3, "null"),
+            pane(1, "\"idle\""),
+            pane(2, "\"idle\""),
+            pane(3, "\"idle\""),
             pane(4, "\"blocked\""),
         ],
     ));
@@ -215,7 +222,11 @@ fn the_selection_stays_on_its_pane() {
     s.ok(&["send-keys", "-t", PANE, "Escape"]);
     fake.says(&answer(
         1,
-        &[pane(1, "null"), pane(2, "null"), pane(3, "null")],
+        &[
+            pane(1, "\"idle\""),
+            pane(2, "\"idle\""),
+            pane(3, "\"idle\""),
+        ],
     ));
     wait_for(&s, |t| t.contains("? keys") && !t.contains("NEED YOU"));
     // The same number on another server is another pane.
@@ -225,7 +236,11 @@ fn the_selection_stays_on_its_pane() {
     selected(3);
     fake.says(&answer(
         2,
-        &[pane(3, "null"), pane(5, "null"), pane(6, "null")],
+        &[
+            pane(3, "\"idle\""),
+            pane(5, "\"idle\""),
+            pane(6, "\"idle\""),
+        ],
     ));
     wait_for(&s, |t| t.contains("w6"));
     selected(6);
@@ -347,7 +362,13 @@ fn errors_are_errors() {
 /// D3 for the panel: a host that does not answer, and a service that has only just started, hide nothing else and delay no key.
 #[test]
 fn a_frozen_host_delays_no_key() {
-    let Some(l) = Lab::new("panel", r#"{"interval_ms":500,"timeout_ms":3000}"#) else {
+    // the lab's panes are shells: panel.show_shells lists them (ANSWER panel-shells (b))
+    let Some(l) = Lab::with(
+        "panel",
+        r#"{"interval_ms":500,"timeout_ms":3000}"#,
+        &[],
+        |_| r#","panel":{"show_shells":true}"#.to_owned(),
+    ) else {
         return;
     };
     let s = Server::start("panelkeys");
@@ -397,7 +418,7 @@ fn a_frozen_host_delays_no_key() {
     let _svc = l.service();
     wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
     // Other keys are not another configuration.
-    let keys = text.replace("{\"hosts\"", "{\"panel\":{\"preset\":\"vim\"},\"hosts\"");
+    let keys = text.replace("\"panel\":{", "\"panel\":{\"preset\":\"vim\",");
     assert!(keys != text);
     std::fs::write(&config, keys).expect("write");
     run(&s, &l.h.path(""), &l.h.runtime());
@@ -420,7 +441,7 @@ fn every_machine_can_be_seen() {
         )
     };
     let panes: Vec<String> = (0..10)
-        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}{}","state":null,"path":"/","title":""}}"#, if i < 5 { "low" } else { "" }))
+        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}{}","state":"idle","path":"/","title":""}}"#, if i < 5 { "low" } else { "" }))
         .collect();
     let up = format!(
         r#"{{"host":"mid","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{}]}}"#,
@@ -484,7 +505,7 @@ fn enter_after_home_on_the_first_row() {
     let s = server("edges", 60, 12, CONFIG);
     let runtime = s.root().join("r");
     let panes: Vec<String> = (0..2)
-        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}","state":null,"path":"/","title":""}}"#))
+        .map(|i| format!(r#"{{"session":"s","window":{i},"pane_id":{i},"window_name":"w{i}","command":"c{i}","state":"idle","path":"/","title":""}}"#))
         .collect();
     let up = format!(
         r#"{{"hosts":[{{"host":"elsewhere","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":1}},"panes":[{}]}}]}}"#,
@@ -513,7 +534,7 @@ fn a_host_that_is_not_known_yet_keeps_its_panes() {
     let runtime = s.root().join("r");
     let up = |n: &str, age: u32| {
         format!(
-            r#"{{"host":"{n}","ok":true,"current":true,"age_ms":{age},"server":{{"pid":1,"start_time":1}},"panes":[{{"session":"s","window":0,"pane_id":0,"window_name":"of-{n}","command":"c","state":null,"path":"/","title":""}}]}}"#
+            r#"{{"host":"{n}","ok":true,"current":true,"age_ms":{age},"server":{{"pid":1,"start_time":1}},"panes":[{{"session":"s","window":0,"pane_id":0,"window_name":"of-{n}","command":"c","state":"idle","path":"/","title":""}}]}}"#
         )
     };
     let hosts = |b: &str| format!(r#"{{"hosts":[{},{b}]}}"#, up("host-a", 1));
@@ -523,7 +544,7 @@ fn a_host_that_is_not_known_yet_keeps_its_panes() {
     s.ok(&["send-keys", "-t", PANE, "End"]);
     wait_for(&s, |t| t.contains("host-b · / · c"));
     // Other panes come in before it.
-    let more = up("host-a", 1).replace(r#""panes":["#, r#""panes":[{"session":"a","window":1,"pane_id":8,"window_name":"x","command":"d","path":"/","title":""},{"session":"a","window":2,"pane_id":9,"window_name":"x","command":"d","path":"/","title":""},"#);
+    let more = up("host-a", 1).replace(r#""panes":["#, r#""panes":[{"session":"a","window":1,"pane_id":8,"window_name":"x","command":"d","state":"idle","path":"/","title":""},{"session":"a","window":2,"pane_id":9,"window_name":"x","command":"d","state":"idle","path":"/","title":""},"#);
     fake.says(&format!(
         r#"{{"hosts":[{more},{{"host":"host-b","ok":true,"current":false}}]}}"#
     ));

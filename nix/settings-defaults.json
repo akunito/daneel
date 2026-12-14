@@ -3,6 +3,7 @@
   "panel.preset": "default",
   "panel.size": "66%x68%",
   "panel.preview_lines": 6,
+  "panel.show_shells": false,
   "poll.interval_ms": 2000,
   "poll.timeout_ms": 5000,
   "ssh.program": "ssh",

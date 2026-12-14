@@ -154,11 +154,13 @@ pub struct Panel {
     pub(crate) snooze_minutes: i64,
     /// `panel.preview_lines`: lines of the preview; 0, none.
     pub(crate) preview_lines: usize,
+    /// `panel.show_shells`: panes with no agent are rows too.
+    pub(crate) show_shells: bool,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
-    /// Board 43 A: no agent on any host, nothing narrowed: the list says so, and each host what it has open. Its shells are still listed
-    /// (the board draws none: DECISION panel-shells).
+    /// Board 43 A: no agent on any host, nothing narrowed: the list says so, and each host what it has open (its shells are rows only with
+    /// panel.show_shells).
     pub(crate) calm: bool,
     selected: Option<Id>,
     /// The line of the selected pane, and of where it was once it is gone.
@@ -204,6 +206,7 @@ impl Panel {
             menu_rows: Vec::new(),
             snooze_minutes: 15,
             preview_lines: 6,
+            show_shells: false,
             utc_offset: 0,
             lines: Vec::new(),
             calm: false,
@@ -477,6 +480,12 @@ impl Panel {
     }
 
     /// Only the panes of that machine; its heading stays, with its health, also when it has none.
+    /// panel.show_shells.
+    pub fn show_shells(&mut self, on: bool) {
+        self.show_shells = on;
+        self.arrange();
+    }
+
     pub fn only_host(&mut self, name: &str) {
         self.only_host = Some(name.to_owned());
         self.arrange();
@@ -591,7 +600,8 @@ impl Panel {
         let mut others = Vec::new();
         for (h, host) in hosts.iter().enumerate() {
             for (p, r) in host.panes.iter().enumerate() {
-                if !self.hay[h][p].contains(&needle)
+                if (r.state.is_none() && !self.show_shells)
+                    || !self.hay[h][p].contains(&needle)
                     || (self.only.is_some() && rank(r.state) != self.only)
                     || self.only_host.as_ref().is_some_and(|n| *n != host.name)
                 {

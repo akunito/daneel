@@ -63,6 +63,7 @@ pub fn run(
     panel.hidden = own::hidden(config).unwrap_or_default();
     panel.snooze_minutes = config.snooze_minutes;
     panel.preview_lines = usize::from(config.open.preview_lines);
+    panel.show_shells(config.open.show_shells);
     if let Some(s) = state {
         panel.only(s);
     }

@@ -217,6 +217,15 @@ pub const ALL: &[Key] = &[
         "lines of the selected pane under the panel's list; 0: none",
     ),
     key(
+        "panel.show_shells",
+        Bool,
+        Some("false"),
+        "",
+        Shared,
+        Open,
+        "the panel lists panes with no agent in them too; off, it lists agents only",
+    ),
+    key(
         "panel.keys.open",
         Keys,
         None,

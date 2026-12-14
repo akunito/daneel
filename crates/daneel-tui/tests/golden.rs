@@ -154,7 +154,7 @@ fn ages_and_the_oldest_first() {
         pane(2, "\"blocked\",\"block\":\"auth\"", now - 61),
         pane(3, "\"blocked\",\"block\":\"question\"", now - 7300),
         pane(4, "\"error\"", now - 3 * 86_400),
-        pane(5, "null", now + 5),
+        pane(5, "\"idle\"", now + 5),
         pane(6, "\"blocked\"", 0),
     ];
     let host = |name: &str, panes: &str| {
@@ -165,7 +165,7 @@ fn ages_and_the_oldest_first() {
     let text = format!(
         r#"{{"hosts":[{},{}]}}"#,
         host("host-a", &panes.join(",")),
-        host("host-b", &pane(7, "null", now - 60))
+        host("host-b", &pane(7, "\"idle\"", now - 60))
     );
     let own = Own {
         name: Some("host-a".to_owned()),

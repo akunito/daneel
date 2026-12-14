@@ -810,7 +810,9 @@ impl Panel {
             match rank(p.state) {
                 Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
-                None => idle += 1,
+                // a shell is no row and no count unless panel.show_shells (ANSWER panel-shells (b))
+                None if p.state.is_some() || self.show_shells => idle += 1,
+                None => {}
             }
         }
         let some = n
@@ -1250,6 +1252,35 @@ mod tests {
         assert!(!t.contains("no agent"), "{t}");
         // board 43 B: one host, no ←→ hosts in the footer
         assert!(!t.contains("hosts "), "{t}");
+    }
+
+    /// ANSWER panel-shells (b): the panel is an agent inbox: a shell (no agent state) is no row, and no `·` count, unless panel.show_shells.
+    #[test]
+    fn shells_are_listed_only_when_asked() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    pane(1, 1, r#""working""#),
+                    pane(2, 2, "null"),
+                    pane(3, 3, r#""idle""#)
+                ]
+            ),
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 80, 20);
+        assert!(
+            t.contains("w1") && t.contains("w3") && !t.contains("w2"),
+            "{t}"
+        );
+        p.show_shells(true);
+        let t = text(&mut p, 80, 20);
+        assert!(
+            t.contains("w1") && t.contains("w2") && t.contains("w3"),
+            "{t}"
+        );
     }
 
     /// Board 43 C: a filter that matches nothing says what was searched, on how many hosts, which of them only in a last snapshot, and how
