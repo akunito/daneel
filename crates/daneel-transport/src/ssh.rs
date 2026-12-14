@@ -509,3 +509,190 @@ fn failure(stderr: &str) -> Error {
         .unwrap_or("ssh failed");
     Error::new(Code::HostUnreachable, clean(last.trim()))
 }
+
+/// Board 44's "What to do…" for a host key: the key ssh was offered, as the host sent it (not checked).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Offered {
+    /// Its type as ssh names it, and its SHA256 fingerprint (`SHA256:` and 43 characters).
+    Key { kind: &'static str, sha256: String },
+    /// Through a jump host: what ssh prints may be the jump host's key (measured on OpenSSH 10.5p1: with the jump's key unknown, the only
+    /// "Server host key" line is the jump's), so none is shown.
+    Behind,
+    /// ssh did not say, or said it in a way that is not taken.
+    NotSaid,
+}
+
+/// Host key types whose fingerprint is shown; `ssh-keygen -lf /etc/ssh/ssh_host_<file>_key.pub` on the host itself shows the same.
+const KINDS: [(&str, &str); 5] = [
+    ("ssh-ed25519", "ed25519"),
+    ("ecdsa-sha2-nistp256", "ecdsa"),
+    ("ecdsa-sha2-nistp384", "ecdsa"),
+    ("ecdsa-sha2-nistp521", "ecdsa"),
+    ("ssh-rsa", "rsa"),
+];
+
+/// The name of the host key file for a type, from a fixed table: never from what the host said.
+pub fn key_file(kind: &str) -> Option<&'static str> {
+    KINDS.iter().find(|k| k.0 == kind).map(|k| k.1)
+}
+
+/// From `ssh -v`'s stderr: exactly one `debug1: Server host key: <type> SHA256:<43>` line (debug lines end in `\r`, measured), of a type of
+/// KINDS; two (a jump host's and the target's) or a malformed one: nothing.
+pub fn offered_in(stderr: &str) -> Offered {
+    let mut found = None;
+    for line in stderr.lines().map(|l| l.trim_end_matches('\r')) {
+        if line.contains("Executing proxy command") && line.contains("ssh ")
+            || line.contains("Setting implicit ProxyCommand")
+        {
+            return Offered::Behind;
+        }
+        let Some(rest) = line.strip_prefix("debug1: Server host key: ") else {
+            continue;
+        };
+        if found.is_some() {
+            return Offered::NotSaid;
+        }
+        let mut w = rest.split(' ');
+        let (Some(kind), Some(fp), None) = (w.next(), w.next(), w.next()) else {
+            return Offered::NotSaid;
+        };
+        let Some(&(kind, _)) = KINDS.iter().find(|k| k.0 == kind) else {
+            return Offered::NotSaid;
+        };
+        let good = fp.strip_prefix("SHA256:").is_some_and(|h| {
+            h.len() == 43
+                && h.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+        });
+        if !good {
+            return Offered::NotSaid;
+        }
+        found = Some(Offered::Key {
+            kind,
+            sha256: fp.to_owned(),
+        });
+    }
+    found.unwrap_or(Offered::NotSaid)
+}
+
+/// Whether `ssh -G` says the host is reached through another ssh: ProxyJump, or a ProxyCommand whose program is ssh.
+pub fn jumps(dash_g: &str) -> bool {
+    dash_g.lines().any(|l| {
+        let l = l.trim_end_matches('\r');
+        l.starts_with("proxyjump ")
+            || l.strip_prefix("proxycommand ").is_some_and(|c| {
+                let program = c.split_whitespace().next().unwrap_or_default();
+                program.rsplit('/').next() == Some("ssh")
+            })
+    })
+}
+
+/// One connection that cannot log in (no known host key, no way to authenticate, no shared connection), only to hear which host key the
+/// host offers; asked for by a person, never by the poller. ssh's own options as the user's configuration gives them, but ours first
+/// (`-o` is first-wins; `-v` wins over a LogLevel in either order, measured on 10.5p1).
+pub fn offered_key(config: &Config, host: &Host) -> Offered {
+    let base = || {
+        let mut c = Command::new(&config.ssh_program);
+        c.env("SSH_ASKPASS_REQUIRE", "never");
+        if let Some(f) = &config.ssh_config {
+            c.arg("-F").arg(f);
+        }
+        c
+    };
+    let mut g = base();
+    g.arg("-G").arg("--").arg(&host.ssh);
+    match run(&mut g, config.poll_timeout, 1 << 20) {
+        Ok(f) if f.status.success() => {
+            if jumps(&String::from_utf8_lossy(&f.stdout)) {
+                return Offered::Behind;
+            }
+        }
+        _ => return Offered::NotSaid,
+    }
+    let mut c = base();
+    c.args(["-v", "-T", "-a", "-x"]);
+    for o in [
+        "BatchMode=yes",
+        "StrictHostKeyChecking=yes",
+        "UserKnownHostsFile=/dev/null",
+        "GlobalKnownHostsFile=/dev/null",
+        "KnownHostsCommand=none",
+        "PreferredAuthentications=none",
+        "PubkeyAuthentication=no",
+        "FingerprintHash=sha256",
+        "ControlMaster=no",
+        "ClearAllForwardings=yes",
+        "RemoteCommand=none",
+        "PermitLocalCommand=no",
+        "UpdateHostKeys=no",
+    ] {
+        c.arg("-o").arg(o);
+    }
+    c.arg("-o").arg(format!(
+        "ConnectTimeout={}",
+        config.poll_timeout.as_secs().max(1)
+    ));
+    c.args(["-S", "none", "--"]).arg(&host.ssh).arg("true");
+    match run(&mut c, config.poll_timeout, 1 << 16) {
+        Ok(f) => offered_in(&String::from_utf8_lossy(&f.stderr)),
+        Err(_) => Offered::NotSaid,
+    }
+}
+
+#[cfg(test)]
+mod offered_tests {
+    use super::*;
+
+    const FP: &str = "SHA256:/xu59ymcHvOfPo0IGhzo9sX8wH5JtKNtdbKFMQa5s6o";
+
+    /// As OpenSSH 10.5p1 prints it (measured), and what is not taken.
+    #[test]
+    fn the_offered_key_from_what_ssh_says() {
+        let line = format!("debug1: Server host key: ssh-ed25519 {FP}\r\n");
+        assert_eq!(
+            offered_in(&format!(
+                "debug1: x\r\n{line}Host key verification failed.\r\n"
+            )),
+            Offered::Key {
+                kind: "ssh-ed25519",
+                sha256: FP.to_owned()
+            }
+        );
+        // two: a jump host's and the target's
+        assert_eq!(offered_in(&format!("{line}{line}")), Offered::NotSaid);
+        for bad in [
+            format!("debug1: Server host key: ssh-dss {FP}"),
+            format!("debug1: Server host key: ssh-ed25519 {FP}x"),
+            "debug1: Server host key: ssh-ed25519 SHA256:short".to_owned(),
+            format!("debug1: Server host key: ssh-ed25519 {FP} and more"),
+            "debug1: Server host key: ssh-ed25519 MD5:aa:bb".to_owned(),
+            format!(
+                "debug1: Server host certificate: ssh-ed25519-cert-v01{at}openssh.com {FP}, serial 0 ID \"x\"",
+                at = '@'
+            ),
+            format!("  debug1: Server host key: ssh-ed25519 {FP}"),
+        ] {
+            assert_eq!(offered_in(&bad), Offered::NotSaid, "{bad}");
+        }
+        assert_eq!(
+            offered_in(&format!(
+                "debug1: Setting implicit ProxyCommand from ProxyJump: ssh -v -W '[%h]:%p' j\r\n{line}"
+            )),
+            Offered::Behind
+        );
+        assert_eq!(key_file("ssh-ed25519"), Some("ed25519"));
+        assert_eq!(key_file("ecdsa-sha2-nistp384"), Some("ecdsa"));
+        assert_eq!(key_file("../../etc/passwd"), None);
+    }
+
+    /// `ssh -G`: a jump host, or a proxy command that is another ssh; a proxy that is not (nc, sshd -i) leaves the key the target's.
+    #[test]
+    fn a_jump_host_is_told_from_ssh_g() {
+        assert!(jumps("hostname x\nproxyjump j\n"));
+        assert!(jumps("proxycommand ssh -W %h:%p j\n"));
+        assert!(jumps("proxycommand /usr/bin/ssh -W %h:%p j\n"));
+        assert!(!jumps("proxycommand nc %h %p\n"));
+        assert!(!jumps("proxycommand /x/sshd -i -f c\n"));
+        assert!(!jumps("hostname x\nport 22\n"));
+    }
+}

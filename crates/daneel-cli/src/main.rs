@@ -38,6 +38,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
   seen --all              mark every done pane of this tmux as seen
   connect HOST            the service tries that host now (its waits between tries start again)
+  fix HOST                what to do about a host a person must fix: its key, its login, its agent (changes nothing)
   alias HOST [TEXT]       what the bar, the panel and the menus show for a host (empty: its name); no TEXT: what they show
   hide HOST, show HOST    take a host's chip and views off this client's bar, or put them back (not saved)
   menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
@@ -698,6 +699,23 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             Ok(Output::ok(format!("{name} · {said}\n"), Value::Null))
         }
+        // Board 44's "What to do…": asks the host once and says what to do; changes nothing.
+        #[cfg(feature = "client")]
+        ["fix", name] => {
+            let c = load(a)?;
+            let name = host_named(&c, name)?;
+            let host = c
+                .enabled_hosts()
+                .find(|h| h.name == name)
+                .ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+            let f = daneel_client::fix::fix(&c, host, runtime().as_deref());
+            let mut text = String::new();
+            for (_, l) in &f.lines {
+                text.push_str(l);
+                text.push('\n');
+            }
+            Ok(Output::ok(text, f.to_json()))
+        }
         // Board 27's "Connect now": the service tries that host at once.
         #[cfg(feature = "client")]
         ["connect", name] => {
@@ -811,7 +829,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
             | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect" | "alias" | "hide" | "show",
+            | "connect" | "alias" | "hide" | "show" | "fix",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

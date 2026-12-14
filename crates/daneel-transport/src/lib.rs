@@ -10,7 +10,10 @@ pub use local::{
     tmux_opened as local_tmux_opened,
 };
 pub use run::{Finished, RunError, run};
-pub use ssh::{Ended, Role, history as remote_history, private_dir, view};
+pub use ssh::{
+    Ended, Offered, Role, history as remote_history, key_file, offered_in, offered_key,
+    private_dir, view,
+};
 
 use daneel_core::Error;
 use daneel_core::config::{Config, Host};

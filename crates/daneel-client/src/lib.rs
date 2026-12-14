@@ -4,6 +4,7 @@ mod bar;
 pub mod clock;
 mod doctor;
 pub mod export;
+pub mod fix;
 mod list;
 pub mod menu;
 pub mod own;

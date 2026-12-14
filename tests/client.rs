@@ -143,6 +143,35 @@ fn doctor_reports_every_fault_as_itself() {
 
     write(&known, &format!("{}\n", line("host-b")));
     expect("key not known", 3, "host_key_unknown");
+    // board 44's What to do…: the whole fingerprint the host offered, the same as ssh-keygen reads from its key file, and the command to
+    // read it at the host's console; the probe that asks for it never logs in (the host's sshd accepts nothing)
+    let accepted = || read(&h.path("host-a/sshd.log")).matches("Accepted").count();
+    let before = accepted();
+    // the count can move: the logins before this one are in it
+    assert!(before > 0, "{}", read(&h.path("host-a/sshd.log")));
+    let (rc, v) = json(&h, &["fix", "host-a"]);
+    let o = Command::new("ssh-keygen")
+        .arg("-lf")
+        .arg(h.path("host-a/host_key.pub"))
+        .output()
+        .expect("ssh-keygen");
+    let listed = String::from_utf8(o.stdout).expect("utf-8");
+    let fp = listed.split(' ').nth(1).expect("a fingerprint");
+    let data = v.get("data").expect("data");
+    assert!(
+        rc == 0
+            && fp.starts_with("SHA256:")
+            && data
+                .to_string()
+                .contains(&format!("ssh-ed25519 {fp} (as host-a sent it")),
+        "{fp}: {v}"
+    );
+    assert_eq!(
+        data.get("copy").and_then(Value::as_str),
+        Some("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"),
+        "{v}"
+    );
+    assert_eq!(accepted(), before, "the probe logged in");
     write(
         &known,
         &format!(

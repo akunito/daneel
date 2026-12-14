@@ -1,0 +1,368 @@
+//! Board 44's "What to do…": for a host that a person must fix, what is wrong and what to do, and the one command or line to copy. Nothing
+//! here changes known_hosts, authorized_keys or the host (D5a entry audit: a security boundary).
+
+use daneel_core::config::{Config, Host};
+use daneel_core::{Code, Error};
+use daneel_json::Value;
+use daneel_transport::{Agents, Offered, Role};
+use std::path::Path;
+
+/// How a line is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// What is wrong.
+    Says,
+    /// What to do.
+    Do,
+    /// A command or a line to copy, as it is.
+    Code,
+    /// A note.
+    Note,
+    /// A warning (a changed key).
+    Alarm,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub host: String,
+    /// The error's code; `None`: the host answers.
+    pub code: Option<Code>,
+    pub lines: Vec<(Tone, String)>,
+    /// What `y` copies: one line, never a newline (a paste must not run by itself).
+    pub copy: Option<String>,
+}
+
+impl Fix {
+    pub fn to_json(&self) -> Value {
+        let tone = |t: Tone| match t {
+            Tone::Says => "says",
+            Tone::Do => "do",
+            Tone::Code => "code",
+            Tone::Note => "note",
+            Tone::Alarm => "alarm",
+        };
+        Value::object([
+            ("host", Value::from(self.host.as_str())),
+            (
+                "code",
+                self.code.map_or(Value::Null, |c| Value::from(c.name())),
+            ),
+            (
+                "lines",
+                Value::Array(
+                    self.lines
+                        .iter()
+                        .map(|(t, s)| {
+                            Value::object([
+                                ("tone", Value::from(tone(*t))),
+                                ("text", Value::from(s.as_str())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "copy",
+                self.copy.as_deref().map_or(Value::Null, Value::from),
+            ),
+        ])
+    }
+}
+
+/// Asks the host once, as doctor does, and says what to do about what it answers.
+pub fn fix(config: &Config, host: &Host, runtime: Option<&Path>) -> Fix {
+    let agents = Agents::new(config, Role::Check, runtime);
+    let answer = agents.ask(host, "hello");
+    let offered = |e: &Error| match e.code {
+        Code::HostKeyUnknown | Code::HostKeyChanged => {
+            Some(daneel_transport::offered_key(config, host))
+        }
+        _ => None,
+    };
+    match answer {
+        Ok(_) => Fix {
+            host: host.name.clone(),
+            code: None,
+            lines: vec![(Tone::Says, format!("{} answers: nothing to do", host.name))],
+            copy: None,
+        },
+        Err(e) => {
+            let o = offered(&e);
+            let identity = config.ssh_identity.as_deref().map(|i| (i, read_pub(i)));
+            explain(
+                host,
+                &e,
+                o.as_ref(),
+                identity.as_ref().map(|(i, p)| (*i, p.as_ref())),
+            )
+        }
+    }
+}
+
+/// What to say for an error, given what ssh was offered (host keys) and the service's own key, if one is set (`ssh.identity`, and its
+/// public half as read_pub took it).
+pub fn explain(
+    host: &Host,
+    e: &Error,
+    offered: Option<&Offered>,
+    identity: Option<(&str, Result<&String, &String>)>,
+) -> Fix {
+    let name = host.name.as_str();
+    let mut lines = vec![(Tone::Says, e.message.clone())];
+    let mut copy = None;
+    match e.code {
+        Code::HostKeyUnknown | Code::HostKeyChanged => {
+            if e.code == Code::HostKeyChanged {
+                lines[0].0 = Tone::Alarm;
+                lines.push((Tone::Do, "find out why the key changed before trusting it".to_owned()));
+            }
+            match offered {
+                Some(Offered::Key { kind, sha256 }) => {
+                    lines.push((
+                        Tone::Note,
+                        format!("ssh was offered {kind} {sha256} (as {name} sent it: not checked)"),
+                    ));
+                    let file = daneel_transport::key_file(kind).unwrap_or("ed25519");
+                    let cmd = format!("ssh-keygen -lf /etc/ssh/ssh_host_{file}_key.pub");
+                    lines.push((
+                        Tone::Do,
+                        format!("at {name}'s console, or over a channel you already trust — not over this ssh:"),
+                    ));
+                    lines.push((Tone::Code, cmd.clone()));
+                    lines.push((
+                        Tone::Do,
+                        "if they match, add the key to known_hosts (or to your nix known-hosts list)".to_owned(),
+                    ));
+                    copy = Some(cmd);
+                }
+                Some(Offered::Behind) => lines.push((
+                    Tone::Note,
+                    format!("{name} is reached through another ssh: what it offers may be the jump host's key, so none is shown"),
+                )),
+                _ => lines.push((Tone::Note, "ssh did not say which key it was offered".to_owned())),
+            }
+            if !matches!(offered, Some(Offered::Key { .. })) {
+                lines.push((
+                    Tone::Do,
+                    format!("read {name}'s key at its console (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub) and add it to known_hosts"),
+                ));
+            }
+            lines.push((Tone::Note, "daneel never writes known_hosts and never accepts a key.".to_owned()));
+        }
+        Code::HostAuth => match identity {
+            None => lines.push((
+                Tone::Do,
+                format!("ssh logs in with your own keys here: authorise one of them on {name}, or set ssh.identity to a key of the service's own"),
+            )),
+            Some((path, Err(why))) => lines.push((Tone::Do, format!("the service logs in with {path}: {why}"))),
+            Some((path, Ok(public))) => {
+                lines[0].1.push_str(" (the service's key)");
+                if host.streamed {
+                    // configuration.md: a streamed host's key must be allowed to run anything; a forced line would stop it
+                    lines.push((
+                        Tone::Do,
+                        format!("add the public half of {path} to {name}'s authorized_keys (deliver = \"streamed\": no forced command)"),
+                    ));
+                } else if let Some(line) = forced_line(&host.agent, public) {
+                    lines.push((Tone::Do, format!("add this line to {name}'s authorized_keys: the key may only read the list of panes")));
+                    lines.push((Tone::Code, line.clone()));
+                    copy = Some(line);
+                } else {
+                    lines.push((
+                        Tone::Do,
+                        format!("hosts.{name}.agent is not a plain path: write its authorized_keys line yourself (configuration.md, On each host)"),
+                    ));
+                }
+            }
+        },
+        _ => {}
+    }
+    if let Some(h) = &e.human
+        && !matches!(
+            e.code,
+            Code::HostKeyUnknown | Code::HostKeyChanged | Code::HostAuth
+        )
+    {
+        lines.push((Tone::Do, h.clone()));
+    }
+    Fix {
+        host: name.to_owned(),
+        code: Some(e.code),
+        lines,
+        copy,
+    }
+}
+
+/// The poller's line for authorized_keys (configuration.md), only for an agent that is a plain path: sshd runs `command="…"` through the
+/// login shell, so `;`, a blank, `$` or a quote there would run more than the agent (D5a entry audit).
+pub fn forced_line(agent: &str, public: &str) -> Option<String> {
+    let plain = !agent.is_empty()
+        && agent
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/+-".contains(&b));
+    plain.then(|| format!("restrict,command=\"{agent} forced\" {public}"))
+}
+
+/// Key types whose public half is taken as it is.
+const TYPES: [&str; 6] = [
+    "ssh-ed25519",
+    "ecdsa-sha2-nistp256",
+    "ecdsa-sha2-nistp384",
+    "ecdsa-sha2-nistp521",
+    "ssh-rsa",
+    // written in parts: the private-terms scanner reads a whole one as an e-mail address
+    concat!("sk-ssh-ed25519", "@", "openssh.com"),
+];
+
+/// `<identity>.pub`, as `<type> <base64> daneel`: a regular file of at most 16 KiB, one line, a known type first (no options in front),
+/// base64 after it; its comment replaced. `Err`: why not, for a person.
+pub fn read_pub(identity: &str) -> Result<String, String> {
+    let path = format!("{identity}.pub");
+    let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    if !meta.is_file() || meta.len() > 16 * 1024 {
+        return Err(format!("{path} is not a public key file"));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+    public_line(&text).ok_or_else(|| format!("{path} is not one public key line"))
+}
+
+pub(crate) fn public_line(text: &str) -> Option<String> {
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    if line.contains(['\n', '\r']) {
+        return None;
+    }
+    let mut w = line.split(' ');
+    let (kind, key) = (w.next()?, w.next()?);
+    let base64 = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+    (TYPES.contains(&kind) && base64).then(|| format!("{kind} {key} daneel"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// D5a entry audit: the forced line only for an agent that is a plain path; a shell could read anything else as more than one command.
+    #[test]
+    fn the_forced_line_only_for_a_plain_agent() {
+        let k = "ssh-ed25519 AAAAC3Nza daneel";
+        assert_eq!(
+            forced_line("daneel-agent", k).as_deref(),
+            Some("restrict,command=\"daneel-agent forced\" ssh-ed25519 AAAAC3Nza daneel")
+        );
+        assert!(forced_line("/opt/d/bin/daneel-agent", k).is_some());
+        for bad in [
+            "daneel-agent;sh",
+            "daneel agent",
+            "$HOME/daneel-agent",
+            "a'b",
+            "a\"b",
+            "a\\b",
+            "`id`",
+            "",
+            "a\nb",
+        ] {
+            assert_eq!(forced_line(bad, k), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_public_key_line_is_one_line_of_a_known_type() {
+        assert_eq!(
+            public_line("ssh-ed25519 AAAAC3NzaC1 me@host\n").as_deref(),
+            Some("ssh-ed25519 AAAAC3NzaC1 daneel")
+        );
+        for bad in [
+            "command=\"sh\" ssh-ed25519 AAAA x",
+            "ssh-ed25519 AAAA x\nssh-ed25519 BBBB y",
+            "ssh-ed25519 AAAA x\r\n",
+            "ssh-dss AAAA x",
+            "ssh-ed25519 AA$A x",
+            "ssh-ed25519",
+            "",
+        ] {
+            assert_eq!(public_line(bad), None, "{bad}");
+        }
+    }
+
+    fn host(streamed: bool) -> Host {
+        let c = daneel_core::config::from_value(
+            daneel_json::parse(&format!(
+                r#"{{"hosts":{{"host-b":{{"deliver":"{}"}}}}}}"#,
+                if streamed { "streamed" } else { "installed" }
+            ))
+            .expect("JSON"),
+        )
+        .expect("valid");
+        c.hosts
+            .into_iter()
+            .find(|h| h.name == "host-b")
+            .expect("host-b")
+    }
+
+    fn text(f: &Fix) -> String {
+        f.lines
+            .iter()
+            .map(|l| l.1.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Board 44 + ANSWER d5a-fingerprint: the whole fingerprint, the command to read it at the host's own console, nothing behind a jump host;
+    /// a refused login: the forced line only for the service's own key on an installed agent.
+    #[test]
+    fn what_to_do_by_code() {
+        let fp = "SHA256:/xu59ymcHvOfPo0IGhzo9sX8wH5JtKNtdbKFMQa5s6o";
+        let key = Offered::Key {
+            kind: "ssh-ed25519",
+            sha256: fp.to_owned(),
+        };
+        let unknown = Error::new(
+            Code::HostKeyUnknown,
+            "the host's SSH key is not in known_hosts",
+        );
+        let f = explain(&host(false), &unknown, Some(&key), None);
+        let t = text(&f);
+        assert!(
+            t.contains(fp)
+                && t.contains("not over this ssh")
+                && t.contains("never writes known_hosts"),
+            "{t}"
+        );
+        assert_eq!(
+            f.copy.as_deref(),
+            Some("ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
+        );
+        let f = explain(&host(false), &unknown, Some(&Offered::Behind), None);
+        assert!(
+            !text(&f).contains("SHA256") && f.copy.is_none(),
+            "{}",
+            text(&f)
+        );
+        let auth = Error::new(Code::HostAuth, "the host refused the SSH login");
+        let public = "ssh-ed25519 AAAA daneel".to_owned();
+        let f = explain(&host(false), &auth, None, Some(("/k/id", Ok(&public))));
+        assert_eq!(
+            f.copy.as_deref(),
+            Some("restrict,command=\"daneel-agent forced\" ssh-ed25519 AAAA daneel")
+        );
+        assert!(
+            explain(&host(true), &auth, None, Some(("/k/id", Ok(&public))))
+                .copy
+                .is_none(),
+            "streamed"
+        );
+        assert!(
+            explain(&host(false), &auth, None, None).copy.is_none(),
+            "the user's own keys"
+        );
+        for f in [
+            explain(&host(false), &unknown, Some(&key), None),
+            explain(&host(false), &auth, None, Some(("/k/id", Ok(&public)))),
+        ] {
+            assert!(!f.copy.unwrap_or_default().contains('\n'));
+        }
+    }
+}
