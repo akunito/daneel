@@ -47,6 +47,7 @@ pub struct Config {
     pub reconnect: Reconnect,
     pub open: OnOpen,
     pub bar: BarSettings,
+    pub notify: NotifySettings,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -130,6 +131,43 @@ pub struct BarSettings {
     pub motion: Motion,
     /// `notify.toast.{failure,host,result,hint}_s`, in milliseconds, in that order (board 23).
     pub toast_ms: [u32; 4],
+}
+
+/// Board 47: what is said outside tmux (`notify.*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NotifySettings {
+    /// `notify.providers`: the hosts line's toast, the desktop's notification.
+    pub tmux: bool,
+    pub desktop: bool,
+    /// `notify.on`, `notify.quiet_allow`: asks, error, done as bits 1, 2, 4 ([`NOTIFY_KINDS`]).
+    pub on: u8,
+    pub quiet_allow: u8,
+    pub delay_s: u16,
+    pub away_s: u16,
+    /// `notify.quiet_hours` as minutes of the day, start and end.
+    pub quiet: Option<(u16, u16)>,
+}
+
+/// The words of `notify.on` and `notify.quiet_allow`, bit 1 << index.
+pub const NOTIFY_KINDS: [&str; 3] = ["asks", "error", "done"];
+
+/// `notify.quiet_hours`: "HH:MM-HH:MM" as minutes of the day; empty: none.
+pub fn quiet_hours(text: &str) -> Result<Option<(u16, u16)>, &'static str> {
+    const BAD: &str = "must be HH:MM-HH:MM, two different times, or empty";
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let minutes = |t: &str| -> Result<u16, &'static str> {
+        let (h, m) = t.split_once(':').ok_or(BAD)?;
+        let (h, m): (u16, u16) = (h.parse().map_err(|_| BAD)?, m.parse().map_err(|_| BAD)?);
+        if h > 23 || m > 59 || t.len() != 5 {
+            return Err(BAD);
+        }
+        Ok(h * 60 + m)
+    };
+    let (a, b) = text.split_once('-').ok_or(BAD)?;
+    let (a, b) = (minutes(a)?, minutes(b)?);
+    if a == b { Err(BAD) } else { Ok(Some((a, b))) }
 }
 
 /// How a host that does not answer is tried again: after `min`, doubling up to `max`; answering for `stable` starts it over.
@@ -385,6 +423,34 @@ fn build(tree: &Value) -> Result<Config, Error> {
     let nt = nf.table("toast")?;
     nt.only(&keys::under("notify.toast"))?;
     let shown = |k: &str, d: u64| nt.millis(k, 500, 10_000).map(|v| v.unwrap_or(d) as u32);
+    let bits = |k: &str, d: u8| -> Result<u8, Error> {
+        Ok(match nf.words(k, &NOTIFY_KINDS)? {
+            None => d,
+            Some(ws) => ws.iter().fold(0, |b, w| {
+                b | 1 << NOTIFY_KINDS.iter().position(|k| k == w).unwrap_or(0)
+            }),
+        })
+    };
+    let providers = nf.words("providers", &["tmux", "desktop", "none"])?;
+    if providers
+        .as_ref()
+        .is_some_and(|p| p.contains(&"none") && p.len() > 1)
+    {
+        return Err(invalid(&nf.at("providers"), "none is alone or not there"));
+    }
+    let provider = |w: &str| providers.as_ref().is_none_or(|p| p.contains(&w));
+    let notify = NotifySettings {
+        tmux: provider("tmux"),
+        desktop: provider("desktop"),
+        on: bits("on", 0b111)?,
+        quiet_allow: bits("quiet_allow", 0)?,
+        delay_s: nf.int("delay_s", 1, 300)?.unwrap_or(10) as u16,
+        away_s: nf.int("away_s", 30, 3600)?.unwrap_or(300) as u16,
+        quiet: match nf.str("quiet_hours")? {
+            None => None,
+            Some(t) => quiet_hours(t).map_err(|why| invalid(&nf.at("quiet_hours"), why))?,
+        },
+    };
     let bar = BarSettings {
         ctx_show: bc.bool("show")?.unwrap_or(true),
         ctx_warn: bc.int("warn_pct", 50, 99)?.unwrap_or(85) as u8,
@@ -554,6 +620,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         reconnect,
         open,
         bar,
+        notify,
         hosts,
     })
 }
@@ -741,6 +808,30 @@ impl<'a> Table<'a> {
                 .map(Some)
                 .ok_or_else(|| wrong(&self.at(key), "a string", v)),
         }
+    }
+
+    /// A list of these words, each once.
+    fn words(&self, key: &str, known: &[&str]) -> Result<Option<Vec<&'a str>>, Error> {
+        let Some(v) = self.get(key) else {
+            return Ok(None);
+        };
+        let want = || format!("a list of {}", known.join(", "));
+        let Value::Array(a) = v else {
+            return Err(wrong(&self.at(key), &want(), v));
+        };
+        let mut out: Vec<&'a str> = Vec::with_capacity(a.len());
+        for w in a {
+            match w.as_str() {
+                Some(w) if known.contains(&w) && !out.contains(&w) => out.push(w),
+                _ => {
+                    return Err(invalid(
+                        &self.at(key),
+                        &format!("must be {}, each once", want()),
+                    ));
+                }
+            }
+        }
+        Ok(Some(out))
     }
 
     fn bool(&self, key: &str) -> Result<Option<bool>, Error> {

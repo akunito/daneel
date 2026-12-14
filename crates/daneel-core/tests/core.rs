@@ -724,6 +724,38 @@ fn the_hash_holds_what_the_service_reads_and_nothing_else() {
     assert!(n >= 15, "{n}");
 }
 
+/// Board 47's settings as the service reads them: the defaults, words as bits, none alone, quiet hours.
+#[test]
+fn notify_settings() {
+    let d = cfg(r#"{"hosts":{"host-a":{}}}"#).expect("valid").notify;
+    assert_eq!(
+        (
+            d.tmux,
+            d.desktop,
+            d.on,
+            d.quiet_allow,
+            d.delay_s,
+            d.away_s,
+            d.quiet
+        ),
+        (true, true, 0b111, 0, 10, 300, None)
+    );
+    let c = cfg(r#"{"hosts":{"host-a":{}},"notify":{"providers":["tmux"],"on":["asks","done"],"quiet_allow":["error"],"quiet_hours":"23:00-08:00"}}"#)
+        .expect("valid")
+        .notify;
+    assert_eq!(
+        (c.tmux, c.desktop, c.on, c.quiet_allow, c.quiet),
+        (true, false, 0b101, 0b010, Some((23 * 60, 8 * 60)))
+    );
+    let none = cfg(r#"{"hosts":{"host-a":{}},"notify":{"providers":["none"]}}"#)
+        .expect("valid")
+        .notify;
+    assert!(!none.tmux && !none.desktop);
+    let e = cfg(r#"{"hosts":{"host-a":{}},"notify":{"providers":["none","tmux"]}}"#)
+        .expect_err("none and another");
+    assert!(e.message.contains("none is alone"), "{}", e.message);
+}
+
 /// The registry's ranges and words are the ones validation keeps: lo and hi pass (the hash test), lo-1 and hi+1 do not, every word of an enum
 /// passes and another does not (closing audit L8).
 #[test]
@@ -759,7 +791,11 @@ fn the_registry_ranges_are_what_validation_keeps() {
                 ],
             ),
             Kind::Enum(words) => (
-                words.iter().map(|w| format!("{w:?}")).collect(),
+                words
+                    .iter()
+                    .filter(|w| **w != "none")
+                    .map(|w| format!("{w:?}"))
+                    .collect(),
                 vec!["\"nope\"".to_owned()],
             ),
             Kind::Bool => (
@@ -773,6 +809,40 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     format!("\"50%x{}%\"", hi + 1),
                     "\"50x50\"".into(),
                     "\"50%\"".into(),
+                ],
+            ),
+            // every word once (none is alone: notify_settings), one, none; a word twice, another word, not a list
+            Kind::Words(words) => (
+                vec![
+                    format!(
+                        "[{}]",
+                        words
+                            .iter()
+                            .map(|w| format!("{w:?}"))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                    format!("[{:?}]", words[0]),
+                    "[]".into(),
+                ],
+                vec![
+                    format!("[{0:?},{0:?}]", words[0]),
+                    "[\"nope\"]".into(),
+                    format!("{:?}", words[0]),
+                ],
+            ),
+            Kind::Hours => (
+                vec![
+                    "\"23:00-08:00\"".into(),
+                    "\"\"".into(),
+                    "\"00:00-23:59\"".into(),
+                ],
+                vec![
+                    "\"24:00-08:00\"".into(),
+                    "\"8:00-9:00\"".into(),
+                    "\"10:00-10:00\"".into(),
+                    "\"23:00\"".into(),
+                    "1".into(),
                 ],
             ),
             _ => continue,

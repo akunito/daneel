@@ -26,6 +26,10 @@ pub enum Kind {
     Size(i64, i64),
     /// A list of absolute folders.
     Paths,
+    /// A list of these words, each once.
+    Words(&'static [&'static str]),
+    /// `HH:MM-HH:MM`, two different times, or empty.
+    Hours,
 }
 
 /// Which file `daneel settings` and `config set` write it to by default; any layer may still set it.
@@ -112,7 +116,7 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size};
+use Kind::{Bool, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Words};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -677,6 +681,61 @@ pub const ALL: &[Key] = &[
         Reload,
         "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame",
     ),
+    // board 47: notifications outside tmux (the engine is daneel-infra's notify)
+    key(
+        "notify.providers",
+        Words(&["tmux", "desktop", "none"]),
+        Some("[\"tmux\", \"desktop\"]"),
+        "",
+        Machine,
+        Reload,
+        "where what waits for you is said: the toast on the hosts line, the desktop's notification (notify-send); none: neither",
+    ),
+    key(
+        "notify.on",
+        Words(&["asks", "error", "done"]),
+        Some("[\"asks\", \"error\", \"done\"]"),
+        "",
+        Shared,
+        Reload,
+        "what is said outside tmux; done only when no client shows that window",
+    ),
+    key(
+        "notify.delay_s",
+        Int(1, 300),
+        Some("10"),
+        "",
+        Shared,
+        Reload,
+        "how long something waits before it is said, read again then: answered inside it, nothing is sent (checked at each poll)",
+    ),
+    key(
+        "notify.away_s",
+        Int(30, 3600),
+        Some("300"),
+        "",
+        Shared,
+        Reload,
+        "a machine's desktop is told while one of its clients is attached and its terminal lost focus, or was used within this long",
+    ),
+    key(
+        "notify.quiet_hours",
+        Hours,
+        Some("\"\""),
+        "",
+        Shared,
+        Reload,
+        "HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end",
+    ),
+    key(
+        "notify.quiet_allow",
+        Words(&["asks", "error", "done"]),
+        Some("[]"),
+        "",
+        Shared,
+        Reload,
+        "what is said through quiet hours anyway",
+    ),
     key(
         "notify.toast.failure_s",
         Milli(500, 10_000),
@@ -844,6 +903,22 @@ mod tests {
                     })
                 }),
                 Kind::Paths => d.starts_with('['),
+                Kind::Words(words) => {
+                    d.starts_with('[')
+                        && d.trim_matches(['[', ']'])
+                            .split(", ")
+                            .filter(|w| !w.is_empty())
+                            .all(|w| {
+                                w.strip_prefix('"')
+                                    .and_then(|w| w.strip_suffix('"'))
+                                    .is_some_and(|w| words.contains(&w))
+                            })
+                }
+                Kind::Hours => {
+                    d.starts_with('"')
+                        && d.ends_with('"')
+                        && crate::config::quiet_hours(d.trim_matches('"')).is_ok()
+                }
                 Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }

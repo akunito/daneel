@@ -1364,6 +1364,8 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Enum(words) => format!("{} · ", words.join(", ")),
         Kind::Bool => "true or false · ".to_owned(),
         Kind::Size(lo, hi) => format!("W%xH%, each {lo} to {hi} · "),
+        Kind::Words(words) => format!("a list of {} · ", words.join(", ")),
+        Kind::Hours => "HH:MM-HH:MM, or empty · ".to_owned(),
         _ => String::new(),
     }
 }

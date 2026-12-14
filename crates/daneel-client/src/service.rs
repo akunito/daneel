@@ -259,6 +259,10 @@ pub fn serve(
             // Apart from everything else: a frozen tmux server holds up only this.
             s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log, &toasting));
         }
+        if config.notify.desktop {
+            // notify-send and busctl wait on D-Bus: apart from the bar too
+            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log));
+        }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
             let reconnect = config.reconnect;
@@ -446,6 +450,133 @@ fn keep_bar(
             std::thread::sleep(Duration::from_secs(2));
         }
     }
+}
+
+/// Board 47: the desktop's notification of what waits (the rules are daneel-infra's notify), looked at every second: notify.delay_s is in
+/// seconds, and the engine's work is a pass over the panes.
+fn keep_notify(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    runtime: &Path,
+    log: &Log,
+) -> std::convert::Infallible {
+    use daneel_infra::notify::{Engine, Input, Kind, Settings};
+    let n = config.notify;
+    let kinds = |bits: u8| {
+        [Kind::Asks, Kind::Error, Kind::Done]
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| bits & 1 << i != 0)
+            .map(|(_, k)| k)
+            .collect()
+    };
+    let settings = Settings {
+        on: kinds(n.on),
+        delay_s: i64::from(n.delay_s),
+        quiet: n.quiet,
+        quiet_allow: kinds(n.quiet_allow),
+    };
+    let mut desktop = crate::desktop::Desktop::open(runtime);
+    let mut engine = Engine::default();
+    engine.adopt(desktop.shown.clone());
+    // not before every host was asked once: an empty start would close what a service before showed, and send it again (lab test)
+    while !states.iter().all(|s| {
+        let s = lock(s);
+        s.last.is_some() || s.error.is_some()
+    }) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    loop {
+        let unix = unix_now();
+        let clients = crate::bar::presence(config).unwrap_or_default();
+        // ANSWER d5e-which-machine: a client attached, and its terminal not focused or used within notify.away_s
+        let away = clients
+            .iter()
+            .any(|&(focused, at)| !focused || unix - at < i64::from(n.away_s));
+        let typing = clients
+            .iter()
+            .any(|&(focused, at)| focused && unix - at < i64::from(n.delay_s));
+        let (items, stale) = waiting(config, hosts, states, unix, typing);
+        let minute = ((unix + crate::clock::utc_offset_cached()).rem_euclid(86_400) / 60) as u16;
+        let input = Input {
+            items: &items,
+            stale: &stale,
+            now: since_boot().as_secs() as i64,
+            minute,
+            away,
+        };
+        if let Some(a) = engine.step(&input, &settings) {
+            let (level, ev, v) = match desktop.apply(&a, engine.shown()) {
+                crate::desktop::Done::Shown(id) => {
+                    (Level::Info, "notify.shown", Value::Int(i64::from(id)))
+                }
+                crate::desktop::Done::Closed(id) => {
+                    (Level::Info, "notify.closed", Value::Int(i64::from(id)))
+                }
+                crate::desktop::Done::Nothing => (Level::Debug, "notify.held", Value::Null),
+                crate::desktop::Done::Failed(why) => {
+                    (Level::Warn, "notify.failed", Value::from(why.as_str()))
+                }
+            };
+            lock(log).event(level, ev, &[("id", v)]);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// What waits, as the notification engine takes it, and the hosts whose last answer is stale. Each pane once (a session group lists it in
+/// each session). `typing`: a focused client of this machine was used within notify.delay_s: an ask or error in this machine's window that
+/// a client shows is not sent then (board 47); a done one is not while any client shows its window.
+fn waiting(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    unix: i64,
+    typing: bool,
+) -> (Vec<daneel_infra::notify::Item>, Vec<String>) {
+    use daneel_core::state::AgentState;
+    use daneel_infra::notify::{Item, Kind};
+    let stale_after = crate::Stale::of(config).after;
+    let (mut items, mut stale): (Vec<Item>, Vec<String>) = (Vec::new(), Vec::new());
+    for (h, s) in hosts.iter().zip(states) {
+        let s = lock(s);
+        let Some((r, at)) = &s.last else { continue };
+        let label = s.alias.clone().unwrap_or_else(|| h.name.clone());
+        if since_boot().saturating_sub(*at) >= stale_after {
+            stale.push(label.clone());
+        }
+        let own = config.self_name.as_deref() == Some(h.name.as_str());
+        let server = r.server.as_ref().map_or((0, 0), |v| (v.pid, v.start_time));
+        for p in &r.panes {
+            let kind = match AgentState::from_wire(&p.state) {
+                Some(AgentState::Blocked(_)) => Kind::Asks,
+                Some(AgentState::Error) => Kind::Error,
+                Some(AgentState::Done) => Kind::Done,
+                _ => continue,
+            };
+            let key = format!("{} {}.{} %{}", h.name, server.0, server.1, p.pane_id);
+            if items.iter().any(|i| i.key == key) {
+                continue;
+            }
+            let shown = r
+                .panes
+                .iter()
+                .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
+            items.push(Item {
+                key,
+                host: label.clone(),
+                window: i64::from(p.window_index),
+                kind,
+                watched: shown && (kind == Kind::Done || own && typing),
+                snoozed: s
+                    .snoozed
+                    .iter()
+                    .any(|z| z.pane == p.pane_id && holds(z, r, unix)),
+            });
+        }
+    }
+    (items, stale)
 }
 
 /// This machine's windows for the pulse: what each tab shows (its active pane's state, as the tab's mark: board 24 "pulses only if what

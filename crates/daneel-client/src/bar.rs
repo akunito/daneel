@@ -50,6 +50,28 @@ const LISTING: &str = "#{client_pid} \
 #{?#{&&:#{!=:#{status},off},#{||:#{m:*DANEEL_TOAST*,#{status-format[0]}#{status-left}#{status-right}},#{||:#{&&:#{e|>=|:#{status},2},#{m:*DANEEL_TOAST*,#{status-format[1]}}},#{||:#{&&:#{e|>=|:#{status},3},#{m:*DANEEL_TOAST*,#{status-format[2]}}},#{||:#{&&:#{e|>=|:#{status},4},#{m:*DANEEL_TOAST*,#{status-format[3]}}},#{&&:#{e|>=|:#{status},5},#{m:*DANEEL_TOAST*,#{status-format[4]}}}}}}}},1,0} \
 #{client_name}";
 
+/// Board 47's away rule: each client of this machine's tmux, whether its terminal has focus and its last key (unix seconds). Measured on
+/// 3.7b with focus-events on: `focused` is in client_flags from the attach, goes with ESC [ O and comes back with ESC [ I; client_activity
+/// moves on a key (1 s steps). Without focus-events a client stays focused.
+pub fn presence(config: &Config) -> Option<Vec<(bool, i64)>> {
+    let listed = local_tmux(
+        config,
+        &["list-clients", "-F", "#{client_flags} #{client_activity}"],
+        DEADLINE,
+    )?;
+    Some(presence_of(&listed))
+}
+
+fn presence_of(listed: &str) -> Vec<(bool, i64)> {
+    listed
+        .lines()
+        .filter_map(|l| {
+            let (flags, at) = l.rsplit_once(' ')?;
+            Some((flags.split(',').any(|f| f == "focused"), at.parse().ok()?))
+        })
+        .collect()
+}
+
 fn clients_of(listed: &str) -> Vec<Client> {
     listed
         .lines()
@@ -274,4 +296,20 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
     .concat();
     let clients = clients_of(&local_tmux(config, &clients, DEADLINE)?);
     redraw(config, &clients).then_some(clients)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Board 47's away rule reads these (focus measured on 3.7b: see presence).
+    #[test]
+    fn presence_of_the_clients() {
+        assert_eq!(
+            presence_of(
+                "attached,focused,UTF-8 1797274264\nattached,UTF-8 1797274265\nnot a line\nattached x\n"
+            ),
+            [(true, 1797274264), (false, 1797274265)]
+        );
+    }
 }

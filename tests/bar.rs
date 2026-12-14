@@ -1171,6 +1171,74 @@ fn a_click_on_each_count() {
 }
 
 /// The same without a service, and with doctor.
+/// Board 47 (D5e): the desktop's notification, through notify-send and busctl as the service finds them on its PATH (here fakes that note
+/// their arguments). An ask is shown once it waited notify.delay_s; a done window a client shows is not; an answer closes it; a restarted
+/// service adopts what was shown instead of sending it again, and closes it.
+#[test]
+fn the_desktop_is_told_what_waits() {
+    let Some(l) = Lab::with("notify", POLL, &["host-c", "outer"], |h| {
+        format!("{},\"notify\":{{\"delay_s\":1}}", own(true)(h))
+    }) else {
+        return;
+    };
+    let said = l.h.path("notified");
+    for (name, out) in [("notify-send", "echo 7"), ("busctl", "")] {
+        let file = l.h.path("guard").join(name);
+        std::fs::write(
+            &file,
+            format!(
+                "#!/bin/sh\necho \"{name} $*\" >>'{}'\n{out}\n",
+                said.display()
+            ),
+        )
+        .expect("write");
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+    }
+    l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+    l.h.tmux("outer", &["new-window", "-d"]);
+    l.attach();
+    let lines = || std::fs::read_to_string(&said).unwrap_or_default();
+    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(20),
+            || {
+                let t = lines();
+                if pred(&t) { Ok(()) } else { Err(t) }
+            },
+        )
+    };
+    // this machine's window that both clients show: done there is seen, not sent
+    l.set_state("host-c", "done");
+    let service = l.service();
+    l.set_state("host-a", "ask");
+    wait("the ask shown", &|t| {
+        t.contains("notify-send -a daneel -p -u critical -- host-a 0 asks")
+    });
+    l.set_state("host-a", "busy");
+    wait("closed", &|t| {
+        t.contains("busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications CloseNotification u 7")
+    });
+    l.set_state("host-a", "error");
+    wait("the error shown", &|t| {
+        t.contains("-u normal -- host-a 0 error")
+    });
+    // a restart: what was shown is adopted, not sent again, and closed when it goes
+    drop(service);
+    let _service = l.service();
+    l.wait("both hosts", served);
+    std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
+    l.set_state("host-a", "busy");
+    wait("closed after the restart", &|t| {
+        t.matches("CloseNotification u 7").count() == 2
+    });
+    let t = lines();
+    assert_eq!(t.matches("notify-send").count(), 2, "{t}");
+    assert!(!t.contains("host-c"), "{t}");
+}
+
 #[test]
 fn this_machine_needs_no_ssh() {
     let Some(l) = Lab::with("local", POLL, &["host-c"], own(false)) else {

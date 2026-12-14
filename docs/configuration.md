@@ -96,6 +96,12 @@ The same in JSON:
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
+| `notify.providers` | `["tmux", "desktop"]` | where what waits for you is said: `tmux` the toast on the hosts line, `desktop` the desktop's notification (`notify-send`; closed through `busctl`); `["none"]` neither. This machine's (`[machine.<name>]`) |
+| `notify.on` | `["asks", "error", "done"]` | what is said outside tmux; done only when no client shows that window. Never a snoozed item, a stale host's, a sub-agent's |
+| `notify.delay_s` | `10` | how long something waits before it is said; read again then, so an answer inside it sends nothing (1 to 300; checked at each poll, so up to one poll.interval_ms later) |
+| `notify.away_s` | `300` | the desktop of a machine is told while one of its clients is attached and its terminal lost focus, or was used within this long (30 to 3600). Each machine decides for itself: two machines in use both show it, until the hub phase makes it one |
+| `notify.quiet_hours` | `""` | `HH:MM-HH:MM` of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end |
+| `notify.quiet_allow` | `[]` | what is said through quiet hours anyway (`asks`, `error`, `done`) |
 | `notify.toast.failure_s` | `4` | how long a toast is shown on the hosts line: your action failed, or a host needs a person (0.5 to 10 seconds) |
 | `notify.toast.host_s` | `1.5` | how long a toast is shown on the hosts line: a host drops or comes back (0.5 to 10 seconds) |
 | `notify.toast.result_s` | `1.5` | how long a toast is shown on the hosts line: what you just did (0.5 to 10 seconds) |

@@ -59,8 +59,13 @@ in
           (if config.programs.tmux.enable then config.programs.tmux.package else pkgs.tmux)
           pkgs.openssh
           pkgs.coreutils
+        ]
+        # board 47's desktop notification: notify-send shows it, busctl closes it (from the same nixpkgs; Linux only)
+        ++ lib.optionals pkgs.stdenv.isLinux [
+          pkgs.libnotify
+          pkgs.systemd
         ];
-        defaultText = lib.literalMD "tmux, OpenSSH and coreutils";
+        defaultText = lib.literalMD "tmux, OpenSSH and coreutils; on Linux libnotify and systemd (notify-send, busctl)";
         description = "Programs the service can run. A ProxyCommand of the ssh configuration may need more.";
       };
     };

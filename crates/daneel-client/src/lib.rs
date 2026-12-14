@@ -2,6 +2,7 @@
 
 mod bar;
 pub mod clock;
+mod desktop;
 mod doctor;
 pub mod export;
 pub mod fix;

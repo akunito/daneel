@@ -43,7 +43,8 @@ pub struct Item {
     /// The window's index, as the bar shows it.
     pub window: i64,
     pub kind: Kind,
-    /// A client shows its window: a done item is not sent then (board 47).
+    /// Not sent while so (board 47): a done item whose window a client shows; an ask or error in this machine's window while somebody types
+    /// in it. The service decides which.
     pub watched: bool,
     pub snoozed: bool,
 }
@@ -150,10 +151,7 @@ impl Engine {
         }
         self.stale = input.stale.to_vec();
         let eligible = |i: &Item| {
-            s.on.contains(&i.kind)
-                && !i.snoozed
-                && !(i.kind == Kind::Done && i.watched)
-                && !input.stale.contains(&i.host)
+            s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
         };
         // first seen, or seen again in another state: the wait starts again
         let mut now_keys: Vec<&Item> = input.items.iter().filter(|i| eligible(i)).collect();
@@ -246,24 +244,7 @@ impl Engine {
     }
 }
 
-/// notify.quiet_hours: "HH:MM-HH:MM" as minutes of the day; empty: none.
-pub fn quiet_hours(text: &str) -> Result<Option<(u16, u16)>, &'static str> {
-    if text.is_empty() {
-        return Ok(None);
-    }
-    const BAD: &str = "is HH:MM-HH:MM, two different times, or empty";
-    let minutes = |t: &str| -> Result<u16, &'static str> {
-        let (h, m) = t.split_once(':').ok_or(BAD)?;
-        let (h, m): (u16, u16) = (h.parse().map_err(|_| BAD)?, m.parse().map_err(|_| BAD)?);
-        if h > 23 || m > 59 || t.len() != 5 {
-            return Err(BAD);
-        }
-        Ok(h * 60 + m)
-    };
-    let (a, b) = text.split_once('-').ok_or(BAD)?;
-    let (a, b) = (minutes(a)?, minutes(b)?);
-    if a == b { Err(BAD) } else { Ok(Some((a, b))) }
-}
+pub use daneel_core::config::quiet_hours;
 
 /// notify-send's argv for an action (libnotify 0.8.8: -p prints the id, -r replaces one; measured); `--` before the text, the body's
 /// markup escaped (what is in it comes from other machines). `replace`: the id shown, if any.

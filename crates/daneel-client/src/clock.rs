@@ -2,7 +2,12 @@
 
 /// Seconds east of UTC, from `date +%z` (std has no time zone); 0 when it cannot be told. Once: a panel is open for minutes.
 pub fn utc_offset() -> i64 {
-    let out = std::process::Command::new("date").arg("+%z").output();
+    // with a deadline: the service asks it (entry audit D5e)
+    let out = daneel_transport::run(
+        std::process::Command::new("date").arg("+%z"),
+        std::time::Duration::from_secs(2),
+        64,
+    );
     let z = out
         .ok()
         .filter(|o| o.status.success())
