@@ -541,7 +541,7 @@ fn a_first_configuration() {
     assert_eq!(rc, Some(0), "{said}");
     assert!(
         said.starts_with(
-            "wrote ~/c/daneel/config.toml (and local.toml: this machine's name) · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true"
+            "wrote ~/c/daneel/config.toml (and local.toml: this machine's name) · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true --scope shared"
         ),
         "{said}"
     );
@@ -554,6 +554,11 @@ fn a_first_configuration() {
     assert!(!h.get("config.toml").contains("host-x"));
     let (rc, _) = run(&["config", "set", "self.name", "host-x", "--scope", "local"]);
     assert_eq!(rc, Some(0));
+    // unset is not refused: it takes out what an older init wrote in the shared file
+    std::fs::write(h.dir().join("config.toml"), "[self]\nname = \"old\"\n").expect("write");
+    let (rc, _) = run(&["config", "unset", "self.name", "--scope", "shared"]);
+    assert_eq!(rc, Some(0));
+    assert!(!h.get("config.toml").contains("old"));
     std::fs::remove_file(h.dir().join("local.toml")).expect("rm");
     let (rc, _) = run(&["init", "--detect", "--write"]);
     assert_eq!(rc, Some(3));

@@ -169,10 +169,12 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|x| x == "json" || x == "toml"))
     });
+    // local.json too: a local.toml beside it would make two (the configuration would not load: audit)
     for f in [
         dir.join("config.toml"),
         dir.join("config.json"),
         dir.join("local.toml"),
+        dir.join("local.json"),
     ]
     .into_iter()
     .chain(part)
@@ -215,8 +217,12 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
     let file = dir.join("config.toml");
     make(&file, &found.shared_toml())?;
     // this machine's name in local.toml (ANSWER d5d-self-name)
-    if found.self_name.is_some() {
-        make(&dir.join("local.toml"), &found.local_toml())?;
+    if found.self_name.is_some()
+        && let Err(e) = make(&dir.join("local.toml"), &found.local_toml())
+    {
+        // not half of it: a config.toml alone would make the next try say file_exists (audit)
+        let _ = std::fs::remove_file(&file);
+        return Err(e);
     }
     Ok(file)
 }
@@ -224,19 +230,17 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
 impl Found {
     /// For a configuration Home Manager writes: the same, as its lines.
     pub fn nix_lines(&self) -> String {
+        use crate::config::edit::nix_str;
         let mut t = String::from("add to programs.daneel.settings:");
-        if let Some(n) = &self.self_name {
-            let _ = write!(t, " self.name = \"{n}\";");
-        }
         for (name, alias) in &self.hosts {
             if name != alias {
-                let _ = write!(
-                    t,
-                    " hosts.{name}.ssh = \"{}\";",
-                    alias.replace(['"', '\\', '$'], "")
-                );
+                let _ = write!(t, " hosts.{name}.ssh = {};", nix_str(alias));
             }
             let _ = write!(t, " hosts.{name}.enabled = false;");
+        }
+        // this machine's name is not Home Manager's to share: local.toml (ANSWER d5d-self-name)
+        if let Some(n) = &self.self_name {
+            let _ = write!(t, " And in local.toml: [self] name = {}", quote(n));
         }
         t
     }
@@ -312,6 +316,15 @@ mod tests {
             write(&parts, &f).map_err(|e| e.code),
             Err(crate::Code::FileExists)
         );
+        // a local.json: a local.toml beside it would make two
+        let json = dir.join("json");
+        std::fs::create_dir_all(&json).expect("mkdir");
+        std::fs::write(json.join("local.json"), "{}").expect("write");
+        assert_eq!(
+            write(&json, &f).map_err(|e| e.code),
+            Err(crate::Code::FileExists)
+        );
+        assert!(!json.join("config.toml").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

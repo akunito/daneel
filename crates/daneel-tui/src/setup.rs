@@ -52,8 +52,9 @@ pub struct Setup {
     pub name: String,
     /// Where the name came from: "from the hostname", "as configured".
     pub name_from: &'static str,
-    /// `r` pressed: the name is being typed.
+    /// `r` pressed: the name is being typed; what it was, for esc.
     pub naming: bool,
+    name_was: String,
     pub hosts: Vec<Offered>,
     /// Names from ~/.ssh/config that are no host's here, and how many included files were not read.
     pub unfit: Vec<String>,
@@ -92,6 +93,7 @@ impl Setup {
             name,
             name_from,
             naming: false,
+            name_was: String::new(),
             hosts,
             unfit: Vec::new(),
             not_read: 0,
@@ -125,6 +127,10 @@ impl Setup {
                 None
             }
             1 => {
+                // this machine is not one of the hosts it watches (audit: a host of that name became this machine)
+                let me = self.name.clone();
+                self.hosts.retain(|h| h.name != me);
+                self.at = self.at.min(self.hosts.len().saturating_sub(1));
                 self.step = 2;
                 None
             }
@@ -143,14 +149,24 @@ impl Setup {
                 self.plan = None;
                 Some(Ask::Plan)
             }
-            _ => self.plan.is_some().then_some(Ask::Write),
+            // nothing planned (a file could not be): planned again
+            _ => Some(if self.plan.is_some() {
+                Ask::Write
+            } else {
+                Ask::Plan
+            }),
         }
     }
 
     pub fn key(&mut self, k: Key) -> Option<Ask> {
         if self.naming {
             match k {
-                Key::Enter | Key::Esc => {
+                Key::Ctrl('c' | 'g') => return Some(Ask::Leave),
+                Key::Esc => {
+                    self.naming = false;
+                    self.name = std::mem::take(&mut self.name_was);
+                }
+                Key::Enter => {
                     self.naming = false;
                     if !self.name_ok() {
                         self.error = Some(
@@ -174,8 +190,8 @@ impl Setup {
             }
             return None;
         }
-        // a run that is under way is waited for, except by esc
-        if self.busy.is_some() && k != Key::Esc {
+        // a run that is under way is waited for, except by what leaves
+        if self.busy.is_some() && !matches!(k, Key::Esc | Key::Ctrl('c' | 'g')) {
             return None;
         }
         match k {
@@ -190,7 +206,7 @@ impl Setup {
             }
             Key::Char('r') if self.step == 1 => {
                 self.naming = true;
-                self.name.clear();
+                self.name_was = std::mem::take(&mut self.name);
             }
             Key::Up if self.step == 2 && self.at > 0 => self.at -= 1,
             Key::Down if self.step == 2 && self.at + 1 < self.hosts.len() => self.at += 1,
@@ -227,7 +243,11 @@ impl Setup {
         f.put(
             1,
             0,
-            &format!("first run on {} · step {} of 5", self.name, self.step),
+            &if self.name.is_empty() {
+                format!("first run · step {} of 5", self.step)
+            } else {
+                format!("first run on {} · step {} of 5", self.name, self.step)
+            },
             HEAD,
             w,
         );
@@ -339,7 +359,7 @@ impl Setup {
                 }
                 5 => {
                     for p in self.plan.iter().flatten() {
-                        line!(5, &format!("{} would become:", p.file), DIM);
+                        line!(5, &p.file, DIM);
                         for d in &p.diff {
                             let style = if d.starts_with('+') {
                                 WORDS
@@ -506,6 +526,10 @@ fn nix_lines(tree: &daneel_json::Value) -> Vec<String> {
     {
         if let daneel_json::Value::Object(keys) = keys {
             for (k, v) in keys {
+                let v = match v {
+                    daneel_json::Value::Str(t) => daneel_core::config::edit::nix_str(t),
+                    v => v.to_string(),
+                };
                 out.push(format!("  hosts.{name}.{k} = {v};"));
             }
         }
@@ -523,6 +547,51 @@ fn shown(file: &std::path::Path) -> String {
     }
 }
 
+/// Writes what step 5 showed: every file's change computed again and compared with what was shown first (a file that changed since is
+/// shown again, and nothing is written), then each one written. Two files cannot be written in one step: when the second fails, what
+/// was written is said (audit: it was not, and the footer said "nothing is written").
+fn write_planned(
+    dir: &std::path::Path,
+    planned: &[(daneel_core::config::keys::Scope, daneel_json::Value, String)],
+) -> Result<Vec<String>, String> {
+    use daneel_core::config::edit;
+    for (scope, tree, text) in planned {
+        let again = edit::import(dir, *scope, tree, true).map_err(|e| e.message)?;
+        if again.0.text != *text {
+            return Err(
+                "a file changed meanwhile: nothing was written · ⏎ shows the change again"
+                    .to_owned(),
+            );
+        }
+    }
+    let mut written: Vec<String> = Vec::new();
+    for (scope, tree, text) in planned {
+        let done = edit::import(dir, *scope, tree, false).and_then(|(c, _)| {
+            if c.text != *text {
+                return Err(daneel_core::Error::new(
+                    daneel_core::Code::ConfigWrite,
+                    "it changed meanwhile",
+                ));
+            }
+            c.write().map(|()| shown(&c.file))
+        });
+        match done {
+            Ok(f) => written.push(f),
+            Err(e) if written.is_empty() => {
+                return Err(format!("nothing was written: {}", e.message));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "{} written, then: {} · look at it before going on",
+                    written.join(", "),
+                    e.message
+                ));
+            }
+        }
+    }
+    Ok(written)
+}
+
 /// Board 42's popup (`daneel setup`, and `daneel panel` where there is no configuration yet): until esc, or until the change is written.
 /// `found`: what ~/.ssh/config names. Doctor runs in a thread of its own, without the service (whose configuration is not this one yet),
 /// and wakes the loop through a pipe; esc never waits for it.
@@ -531,6 +600,7 @@ pub fn popup(
     found: daneel_core::detect::Found,
     runtime: Option<&std::path::Path>,
 ) -> Result<(), daneel_core::Error> {
+    use daneel_core::config::keys::Scope;
     use daneel_core::config::{Layers, edit};
     use daneel_core::{Code, Error};
     use daneel_term::{Event, Terminal};
@@ -625,63 +695,59 @@ pub fn popup(
                 }
                 Some(Ask::Plan) => {
                     planned.clear();
+                    managed = None;
                     let mut plans = Vec::new();
+                    let mut failed = false;
                     for (scope, tree) in trees(&base, &s) {
                         match edit::import(dir, scope, &tree, true) {
                             Ok((c, _)) => {
                                 plans.push(Plan {
-                                    file: shown(&c.file),
+                                    file: format!("{} would become:", shown(&c.file)),
                                     diff: diff(c.before().unwrap_or(""), &c.text),
                                 });
                                 planned.push((scope, tree, c.text.clone()));
                             }
-                            Err(e) if e.code == Code::ManagedFile => {
+                            // only the hosts may go elsewhere (audit: a managed local file is an error of its own)
+                            Err(e) if e.code == Code::ManagedFile && scope == Scope::Shared => {
                                 plans.push(Plan {
-                                    file: e.message.clone(),
+                                    file: format!("{}: what to add there instead", e.message),
                                     diff: nix_lines(&tree),
                                 });
-                                s.error = Some(
-                                    "the hosts go in Home Manager's configuration: ⏎ closes"
-                                        .to_owned(),
-                                );
                                 managed = Some(e);
                             }
-                            Err(e) => s.error = Some(e.message),
-                        }
-                    }
-                    s.plan = Some(plans);
-                }
-                Some(Ask::Write) => {
-                    if let Some(e) = managed.take() {
-                        // what Home Manager needs was shown: exit 3 (managed_file), as board 42 says
-                        if planned
-                            .iter()
-                            .any(|p| p.0 != daneel_core::config::keys::Scope::Shared)
-                        {
-                            for (scope, tree, _) in &planned {
-                                edit::import(dir, *scope, tree, false)?.0.write()?;
+                            Err(e) => {
+                                let todo = e
+                                    .human
+                                    .as_deref()
+                                    .map_or(String::new(), |h| format!(" · {h}"));
+                                s.error = Some(format!("{}{todo}", e.message));
+                                failed = true;
                             }
                         }
-                        return Err(e);
                     }
-                    let mut moved = false;
-                    for (scope, tree, text) in &planned {
-                        let (c, _) = edit::import(dir, *scope, tree, false)?;
-                        // the file changed since it was shown: shown again, not written
-                        if c.text != *text {
-                            moved = true;
-                            break;
+                    // a file that cannot be planned: nothing to write (⏎ plans again)
+                    s.plan = (!failed).then_some(plans);
+                    if !failed && managed.is_some() {
+                        s.error = Some(if planned.is_empty() {
+                            "⏎ closes: the hosts go where the lines above say".to_owned()
+                        } else {
+                            "⏎ writes local.toml and closes: the hosts go where the lines above say"
+                                .to_owned()
+                        });
+                    }
+                }
+                Some(Ask::Write) => {
+                    match write_planned(dir, &planned) {
+                        Ok(_) => {}
+                        Err(why) => {
+                            s.error = Some(why);
+                            s.plan = None;
+                            continue;
                         }
-                        c.write()?;
                     }
-                    if moved {
-                        s.error = Some(
-                            "a file changed meanwhile: look at the change again (⏎ shows it)"
-                                .to_owned(),
-                        );
-                        s.plan = None;
-                        s.step = 4;
-                        continue;
+                    // what Home Manager needs was shown, local.toml is written: exit 3 (managed_file), as board 42 says
+                    if let Some(e) = managed.take() {
+                        return Err(e);
                     }
                     let now = Layers::load(dir).and_then(|l| l.config())?;
                     let on: Vec<&str> = now
@@ -848,11 +914,11 @@ mod tests {
         assert_eq!(s.key(Key::Enter), Some(Ask::Plan));
         assert_eq!(
             s.key(Key::Enter),
-            None,
-            "nothing to write before the change is shown"
+            Some(Ask::Plan),
+            "nothing to write before the change is shown: it is shown"
         );
         s.plan = Some(vec![Plan {
-            file: "~/.config/daneel/local.toml".into(),
+            file: "~/.config/daneel/local.toml would become:".into(),
             diff: diff("", "[self]\nname = \"desk\""),
         }]);
         assert!(text(&s.render(90, 24)).contains("+ name = \"desk\""));
@@ -882,6 +948,71 @@ mod tests {
         assert_eq!(s.key(Key::Enter), None);
         assert_eq!(s.step, 3);
         assert_eq!(s.key(Key::Esc), Some(Ask::Leave));
+    }
+
+    /// Audit: esc while naming gives the name back; ctrl-c leaves while naming and while a run is under way; a name that is a host's
+    /// takes that host off the list; ⏎ at step 5 with nothing planned plans again; a title without a name.
+    #[test]
+    fn the_audit_s_edges() {
+        let mut s = setup();
+        s.key(Key::Char('r'));
+        s.key(Key::Char('x'));
+        s.key(Key::Esc);
+        assert_eq!((s.name.as_str(), s.naming), ("desk", false));
+        s.key(Key::Char('r'));
+        assert_eq!(s.key(Key::Ctrl('c')), Some(Ask::Leave));
+        let mut s = setup();
+        s.key(Key::Char('r'));
+        for c in "laptop".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        assert_eq!(
+            s.hosts.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            ["server"]
+        );
+        s.busy = Some("checking…");
+        assert_eq!(s.key(Key::Enter), None);
+        assert_eq!(s.key(Key::Ctrl('c')), Some(Ask::Leave));
+        s.busy = None;
+        s.step = 5;
+        s.plan = None;
+        assert_eq!(s.key(Key::Enter), Some(Ask::Plan));
+        s.name.clear();
+        assert!(text(&s.render(60, 12)).contains("first run · step 5 of 5"));
+    }
+
+    /// Audit: what step 5 showed is written, or nothing is: a file that changed since is said, and the other file is not written either.
+    #[test]
+    fn written_as_shown_or_not_at_all() {
+        use daneel_core::config::{edit, keys::Scope};
+        let dir = std::env::temp_dir().join(format!("daneel-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let own = daneel_json::parse(r#"{"self":{"name":"desk"}}"#).expect("JSON");
+        let hosts = daneel_json::parse(r#"{"hosts":{"laptop":{"enabled":true}}}"#).expect("JSON");
+        let plan = |tree: &daneel_json::Value, scope| {
+            (
+                scope,
+                tree.clone(),
+                edit::import(&dir, scope, tree, true).expect("plan").0.text,
+            )
+        };
+        let planned = vec![plan(&own, Scope::Local), plan(&hosts, Scope::Shared)];
+        // somebody writes config.toml after the change was shown
+        std::fs::write(dir.join("config.toml"), "[hosts.server]\nenabled = true\n").expect("write");
+        let e = write_planned(&dir, &planned).expect_err("moved");
+        assert!(e.contains("nothing was written"), "{e}");
+        assert!(!dir.join("local.toml").exists(), "local.toml was written");
+        let planned = vec![plan(&own, Scope::Local), plan(&hosts, Scope::Shared)];
+        assert_eq!(write_planned(&dir, &planned).map(|w| w.len()), Ok(2));
+        let shared = std::fs::read_to_string(dir.join("config.toml")).expect("read");
+        assert!(
+            shared.contains("[hosts.server]") && shared.contains("[hosts.laptop]"),
+            "{shared}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

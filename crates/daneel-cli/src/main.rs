@@ -455,6 +455,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["panel", ..] if a.json => Err(usage("panel is for people: it has no --json")),
         #[cfg(feature = "client")]
         ["setup"] if !a.json && a.config.is_none() => setup(),
+        #[cfg(feature = "client")]
         ["setup"] => Err(usage(
             "setup is for people, and writes where the configuration is looked for: no --json, no --config",
         )),
@@ -2108,7 +2109,9 @@ fn init_write() -> Result<Output, Error> {
     };
     let next = match found.hosts.first() {
         Some((n, _)) => {
-            format!("next: daneel config set hosts.{n}.enabled true · then daneel doctor")
+            format!(
+                "next: daneel config set hosts.{n}.enabled true --scope shared · then daneel doctor"
+            )
         }
         None => "next: add a host with daneel config set hosts.NAME.ssh ALIAS · then daneel doctor"
             .to_owned(),

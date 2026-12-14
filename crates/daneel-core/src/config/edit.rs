@@ -260,7 +260,10 @@ fn change_many(
     if scope == Scope::Shared
         && let Some((k, _)) = edits
             .iter()
-            .find(|(k, _)| super::keys::find(k).is_some_and(|r| r.scope == Scope::Local))
+            // a value only: unset may take one that an older init wrote there out (audit)
+            .find(|(k, v)| {
+                v.is_some() && super::keys::find(k).is_some_and(|r| r.scope == Scope::Local)
+            })
     {
         return Err(Error::new(
             Code::Usage,
@@ -401,7 +404,7 @@ fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
 }
 
 /// A Nix string: quoted as Rust quotes it, and `${` kept from starting an interpolation (DeepSeek audit).
-fn nix_str(s: &str) -> String {
+pub fn nix_str(s: &str) -> String {
     format!("{s:?}").replace("${", "\\${")
 }
 
