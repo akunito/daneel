@@ -776,6 +776,8 @@
                 laid() { for _ in $(seq 100); do [ "$(ti list-windows -t main -F '#{@row}' | tr '\n' ' ')" = "$1" ] && return 0; sleep 0.1; done
                   echo "$t: rows $(ti list-windows -t main -F '#{@row}' | tr '\n' ' '), not $1" >&2; return 1; }
                 laid "0 0 1 1 1 1 2 2 2 2 3 3 "
+                # the layout sets @daneel_rows_at after the rows (bar.nix), so it is waited for too: read once, it raced (flake check of d5)
+                for _ in $(seq 100); do [ "$(ti show -gv @daneel_rows_at 2>/dev/null)" = 4 ] && break; sleep 0.1; done
                 [ "$(ti show -gv @daneel_rows_at)" = 4 ] || { echo "$t: the layout did not say what it was for" >&2; exit 1; }
                 # board 27's Hide from bar (D4e): views of a machine this client hides are not drawn for it and take no room in its layout
                 # (own::hide's ␞PID HOST␞ records); shown again, the layout is what it was
