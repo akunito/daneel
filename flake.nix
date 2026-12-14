@@ -792,10 +792,14 @@
                 ti set-environment -gh DND_S "$(ti display -p -t main:1 '#{window_id}')"; ti set-environment -gh DND_L 1; ti set-environment -gh DND_C "$c"
                 ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape
                 shows() { "$t" -S "$o" capture-pane -p -t lab | grep -q cancelled; }
+                # hand check of the pane titles (2026-12-14): 20 DND_ variables stayed after a drop. When a drag is over and its timers have
+                # run, none is left: $1 says which end.
+                clean() { left=$(ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | tr '\n' ' '); [ -z "$left" ] || { echo "$t: after $1: $left" >&2; exit 1; }; }
                 for _ in $(seq 30); do shows && break; sleep 0.05; done
                 shows || { echo "$t: no cancelled after esc" >&2; exit 1; }
                 sleep 1.3
                 if shows; then echo "$t: cancelled stayed past 1 s" >&2; exit 1; fi
+                clean "esc"
                 ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape; sleep 0.3
                 if shows; then echo "$t: cancelled with nothing lifted" >&2; exit 1; fi
                 # board 22 "Pre-arm tint": a lifted tab resting on the near half of another, full motion: J at half the dwell (175 ms), T at
@@ -817,6 +821,7 @@
                   ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m; sleep 0.3
                   want=; [ "$mode" = full ] && want=DND_J=3
                   [ "$j" = "$want" ] && [ -z "$tt" ] && [ "$t2" = DND_T=3 ] || { echo "$t: $mode: at 260 ms J=[$j] T=[$tt], at 560 ms T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                  sleep 1; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
                 done
                 # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
                 # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it
@@ -846,6 +851,7 @@
                     full) want=" :/S E:/ E:1/ E:2/ E:3/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;;
                   esac
                   [ "$got" = "$want" ] || { echo "$t: drop flash, $mode: $got, not $want; y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
+                  clean "a drop, $mode"
                 done
                 # board 22 "Drop settle" drawn (D3d): the frames held by hand (no timer), two lifted and bound for before one. The old slot
                 # closes and a new one opens at the caret: each frame is another line, none has the caret, and with SK gone it is the drag
@@ -871,6 +877,11 @@
                   xt=$(col " two")
                   m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xt + 40)) M; sleep 0.1
                   d=$(ti display -p '#{DND_D}'); x0=$(ti display -p '#{DND_X}')
+                  # the end of a snap is its fourth frame running @daneel_drag_finish, which clears the drag: X as it was then is recorded by a
+                  # copy of the option with one command before it (3.7b keeps a { } block without its braces; run-shell -C does not expand it again)
+                  fin=$(ti show -gv @daneel_drag_finish)
+                  printf 'set -g @daneel_drag_finish { set-environment -gF DANEEL_TEST_X "#{DND_X}" ; %s }\n' "$fin" >$TMPDIR/fin.conf
+                  ti source-file $TMPDIR/fin.conf; ti set-environment -gu DANEEL_TEST_X 2>/dev/null || true
                   ti send-keys -K -c "$c" Escape
                   seen=; last=
                   for _ in $(seq 60); do
@@ -880,13 +891,15 @@
                   done
                   # the release of the press: no drag is on by then, so it does nothing
                   m 0 $((xt + 40)) m; sleep 0.1
+                  ended=$(ti show-environment -g DANEEL_TEST_X 2>/dev/null || true)
+                  printf 'set -g @daneel_drag_finish { %s }\n' "$fin" >$TMPDIR/fin.conf; ti source-file $TMPDIR/fin.conf; ti set-environment -gu DANEEL_TEST_X 2>/dev/null || true
+                  # every variable goes at the end (hand check of the pane titles); a snap's end is where its last frame put X
                   case $mode in
-                    full) want=" 1/$((x0 + (d - x0) / 16))/1 2/$((x0 + (d - x0) * 8 / 16))/1 3/$((x0 + (d - x0) * 15 / 16))/1 /$((x0 + (d - x0) * 15 / 16))/" ;; # X stays as it was; L goes
-                    reduced) want=" /$x0/" ;;
+                    full) want=" //"; [ "$ended" = "DANEEL_TEST_X=$((x0 + (d - x0) * 15 / 16))" ] || { echo "$t: cancel, full: the snap ended at [$ended], not $((x0 + (d - x0) * 15 / 16)) (D=$d X=$x0)" >&2; exit 1; } ;;
+                    reduced) want=" //"; [ -z "$ended" ] || { echo "$t: cancel, reduced: a snap ran [$ended]" >&2; exit 1; } ;;
                   esac
-                  # any frame may be missed under load, all three too (a full check with two checks built at once saw only " /53/"): each one
-                  # seen at its own place (1/16, 8/16, 15/16 of the way), and the end exact. The end alone tells the snap: without it X stays
-                  # where it was (its negative: " /88/")
+                  # any frame may be missed under load, all three too (a full check with two checks built at once saw none): each one seen at its
+                  # own place (1/16, 8/16, 15/16 of the way). The end alone tells the snap: without it nothing is recorded
                   if [ "$mode" = full ]; then
                     e1=$((x0 + (d - x0) / 16)) e2=$((x0 + (d - x0) * 8 / 16)) e3=$((x0 + (d - x0) * 15 / 16))
                     frames=$(printf '%s' "$seen" | grep -oE ' [123]/[0-9]+/1' || true)
@@ -895,7 +908,6 @@
                       [ "$v" = "$e" ] || { echo "$t: cancel, full: frame $k at $v, not $e: $seen (D=$d X=$x0)" >&2; exit 1; }
                     done
                     seen=$(printf '%s' "$seen" | sed -E 's#( [123]/[0-9]+/1)+##')
-                    want=" /$e3/"
                   fi
                   [ "$seen" = "$want" ] || { echo "$t: cancel, $mode: $seen, not $want (D=$d X=$x0)" >&2; exit 1; }
                 done
