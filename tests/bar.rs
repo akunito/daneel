@@ -1170,10 +1170,9 @@ fn a_click_on_each_count() {
     }
 }
 
-/// The same without a service, and with doctor.
 /// Board 47 (D5e): the desktop's notification, through notify-send and busctl as the service finds them on its PATH (here fakes that note
 /// their arguments). An ask is shown once it waited notify.delay_s; a done window a client shows is not; an answer closes it; a restarted
-/// service adopts what was shown instead of sending it again, and closes it.
+/// service adopts what was shown instead of sending it again, and closes it; a close that fails keeps the id, so the next one replaces it.
 #[test]
 fn the_desktop_is_told_what_waits() {
     let Some(l) = Lab::with("notify", POLL, &["host-c", "outer"], |h| {
@@ -1182,7 +1181,10 @@ fn the_desktop_is_told_what_waits() {
         return;
     };
     let said = l.h.path("notified");
-    for (name, out) in [("notify-send", "echo 7"), ("busctl", "")] {
+    // busctl fails once while this file is there
+    let fail = l.h.path("fail-close");
+    let fail_once = format!("if [ -f '{0}' ]; then rm '{0}'; exit 1; fi", fail.display());
+    for (name, out) in [("notify-send", "echo 7"), ("busctl", fail_once.as_str())] {
         let file = l.h.path("guard").join(name);
         std::fs::write(
             &file,
@@ -1225,6 +1227,16 @@ fn the_desktop_is_told_what_waits() {
     wait("the error shown", &|t| {
         t.contains("-u normal -- host-a 0 error")
     });
+    // a close that fails keeps the id: what comes next replaces it (-r), not a second one beside it
+    std::fs::write(&fail, "").expect("write");
+    l.set_state("host-a", "busy");
+    wait("the close failed", &|t| {
+        t.matches("CloseNotification u 7").count() == 2
+    });
+    l.set_state("host-a", "ask");
+    wait("the ask in its place", &|t| {
+        t.contains("-r 7 -- host-a 0 asks")
+    });
     // a restart: what was shown is adopted, not sent again, and closed when it goes
     drop(service);
     let _service = l.service();
@@ -1232,13 +1244,14 @@ fn the_desktop_is_told_what_waits() {
     std::thread::sleep(Duration::from_secs(3)); // sleep: three of the notification thread's seconds, past notify.delay_s
     l.set_state("host-a", "busy");
     wait("closed after the restart", &|t| {
-        t.matches("CloseNotification u 7").count() == 2
+        t.matches("CloseNotification u 7").count() == 3
     });
     let t = lines();
-    assert_eq!(t.matches("notify-send").count(), 2, "{t}");
+    assert_eq!(t.matches("notify-send").count(), 3, "{t}");
     assert!(!t.contains("host-c"), "{t}");
 }
 
+/// The same without a service, and with doctor.
 #[test]
 fn this_machine_needs_no_ssh() {
     let Some(l) = Lab::with("local", POLL, &["host-c"], own(false)) else {

@@ -479,16 +479,24 @@ fn keep_notify(
     };
     let mut desktop = crate::desktop::Desktop::open(runtime);
     let mut engine = Engine::default();
-    engine.adopt(desktop.shown.clone());
-    // not before every host was asked once: an empty start would close what a service before showed, and send it again (lab test)
-    while !states.iter().all(|s| {
-        let s = lock(s);
-        s.last.is_some() || s.error.is_some()
-    }) {
+    engine.adopt(desktop.shown.clone(), desktop.id.is_some());
+    // not before every host was asked once, where a service before left one shown: an empty start would close it, and send it again
+    // (lab test)
+    while desktop.id.is_some()
+        && !states.iter().all(|s| {
+            let s = lock(s);
+            s.last.is_some() || s.error.is_some()
+        })
+    {
         std::thread::sleep(Duration::from_millis(200));
     }
     loop {
         let unix = unix_now();
+        // nothing waits and nothing is shown: tmux is not asked (audit: a list-clients each second for nothing)
+        if !engine.open() && !anything_waits(states) {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
         let clients = crate::bar::presence(config).unwrap_or_default();
         // ANSWER d5e-which-machine: a client attached, and its terminal not focused or used within notify.away_s
         let away = clients
@@ -507,11 +515,14 @@ fn keep_notify(
             away,
         };
         if let Some(a) = engine.step(&input, &settings) {
-            let (level, ev, v) = match desktop.apply(&a, engine.shown()) {
+            let keys = engine.pending_keys();
+            let (level, ev, v) = match desktop.apply(&a, &keys) {
                 crate::desktop::Done::Shown(id) => {
+                    engine.applied();
                     (Level::Info, "notify.shown", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Closed(id) => {
+                    engine.applied();
                     (Level::Info, "notify.closed", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Nothing => (Level::Debug, "notify.held", Value::Null),
@@ -523,6 +534,21 @@ fn keep_notify(
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Whether any host's last answer has a pane that asks, erred or is done: else the notification thread asks tmux nothing.
+fn anything_waits(states: &[Mutex<State>]) -> bool {
+    use daneel_core::state::AgentState;
+    states.iter().any(|s| {
+        lock(s).last.as_ref().is_some_and(|(r, _)| {
+            r.panes.iter().any(|p| {
+                matches!(
+                    AgentState::from_wire(&p.state),
+                    Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
+                )
+            })
+        })
+    })
 }
 
 /// What waits, as the notification engine takes it, and the hosts whose last answer is stale. Each pane once (a session group lists it in

@@ -86,14 +86,29 @@ pub enum Action {
     Close,
 }
 
+type Pending = (
+    Vec<String>,
+    bool,
+    (String, String),
+    Vec<(String, Vec<String>)>,
+);
+
 #[derive(Default)]
 pub struct Engine {
     /// When each item was first seen waiting, and for what.
     since: HashMap<String, (i64, Kind)>,
-    /// What the notification shows now (keys, in its order) and the "is back" lines; empty: none is shown.
+    /// What the notification on the screen lists (keys, in its order), and whether one is there (a line "is back" alone lists none).
     shown: Vec<String>,
-    backs: Vec<String>,
-    /// Hosts stale at the last poll.
+    open: bool,
+    /// What it says (title, body): the same keys in other states are another text.
+    said: (String, String),
+    /// Hosts said to be back, and their items that line stands for: it stays while any of them is on the screen, so they are never
+    /// listed one by one (board 47: not a replay).
+    backed: Vec<(String, Vec<String>)>,
+    /// What the last action would make so, until the provider says it did ([`Engine::applied`]): an action that failed or was held is
+    /// worked out again at the next step, so it is tried again (audit D5e: it was lost, and a stale ask stayed on the screen).
+    pending: Option<Pending>,
+    /// Hosts stale at the last step.
     stale: Vec<String>,
     /// Adopted after a restart: due at once, in whatever state they are found.
     adopted: Vec<String>,
@@ -105,13 +120,38 @@ impl Engine {
         &self.shown
     }
 
-    /// After a restart: what the notification showed, so that it is not sent again.
-    pub fn adopt(&mut self, shown: Vec<String>) {
+    /// Whether a notification is on the screen.
+    pub fn open(&self) -> bool {
+        self.open
+    }
+
+    /// After a restart: what the notification showed (`open`: one is on the screen), so that it is not sent again.
+    pub fn adopt(&mut self, shown: Vec<String>, open: bool) {
         self.adopted.clone_from(&shown);
         self.shown = shown;
+        self.open = open;
+    }
+
+    /// What the last action would list: the keys for the provider to keep (a restart adopts them).
+    pub fn pending_keys(&self) -> Vec<String> {
+        self.pending
+            .as_ref()
+            .map(|p| p.0.clone())
+            .unwrap_or_default()
+    }
+
+    /// The provider did the last action step returned.
+    pub fn applied(&mut self) {
+        if let Some((keys, open, said, backed)) = self.pending.take() {
+            self.shown = keys;
+            self.open = open;
+            self.said = said;
+            self.backed = backed;
+        }
     }
 
     pub fn step(&mut self, input: &Input, s: &Settings) -> Option<Action> {
+        self.pending = None;
         let quiet = s.quiet.is_some_and(|(a, b)| {
             if a <= b {
                 (a..b).contains(&input.minute)
@@ -119,91 +159,103 @@ impl Engine {
                 input.minute >= a || input.minute < b
             }
         });
-        // the hosts that came back since the last poll: what they hold is not replayed, it is one line
-        let mut backs: Vec<String> = Vec::new();
-        // what they hold is in their line, not a line of its own
-        let mut backed: Vec<String> = Vec::new();
+        let eligible = |i: &Item| {
+            s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
+        };
         for i in input.items.iter().filter(|i| self.adopted.contains(&i.key)) {
             self.since
                 .insert(i.key.clone(), (input.now - s.delay_s, i.kind));
         }
         self.adopted.clear();
+        // the hosts that came back since the last step: what they hold is due at once, said in one line, not replayed; only where the
+        // person may be away and outside quiet hours (else the items wait, as any other)
+        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
         for h in &self.stale {
-            if !input.stale.contains(h) {
-                let n = input
-                    .items
-                    .iter()
-                    .filter(|i| i.host == *h && s.on.contains(&i.kind))
-                    .count();
-                if n > 0 {
-                    backs.push(format!("{h} is back · {n} waiting"));
-                }
-                for i in input.items.iter().filter(|i| i.host == *h) {
-                    // as if they had been sent: what is back is said once, by the line above
-                    self.since
-                        .insert(i.key.clone(), (input.now - s.delay_s, i.kind));
-                    backed.push(i.key.clone());
-                    if !self.shown.contains(&i.key) {
-                        self.shown.push(i.key.clone());
-                    }
-                }
+            if input.stale.contains(h) {
+                continue;
+            }
+            let theirs: Vec<&Item> = input
+                .items
+                .iter()
+                .filter(|i| i.host == *h && eligible(i))
+                .collect();
+            for i in &theirs {
+                self.since
+                    .insert(i.key.clone(), (input.now - s.delay_s, i.kind));
+            }
+            if !theirs.is_empty() && input.away && !quiet {
+                groups.push((h.clone(), theirs.iter().map(|i| i.key.clone()).collect()));
             }
         }
         self.stale = input.stale.to_vec();
-        let eligible = |i: &Item| {
-            s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
-        };
-        // first seen, or seen again in another state: the wait starts again
         let mut now_keys: Vec<&Item> = input.items.iter().filter(|i| eligible(i)).collect();
-        self.since
-            .retain(|k, (_, kind)| now_keys.iter().any(|i| i.key == *k && i.kind == *kind));
+        // first seen: the wait starts; seen in another state, the same, unless it is on the screen (it is shown again at once, not
+        // taken off for the wait: audit)
+        let shown = &self.shown;
+        self.since.retain(|k, (_, kind)| {
+            now_keys
+                .iter()
+                .any(|i| i.key == *k && (i.kind == *kind || shown.contains(k)))
+        });
         for i in &now_keys {
             self.since
                 .entry(i.key.clone())
+                .and_modify(|e| e.1 = i.kind)
                 .or_insert((input.now, i.kind));
         }
-        let due = |i: &&Item| {
-            self.since
+        let since = &self.since;
+        now_keys.retain(|i| {
+            since
                 .get(&i.key)
                 .is_some_and(|(t, _)| input.now - t >= s.delay_s)
-        };
-        now_keys.retain(due);
-        // the queue's order: asks, errors, done; the longest waiting first in each
-        now_keys.sort_by_key(|i| {
-            (
-                i.kind,
-                self.since.get(&i.key).map_or(0, |t| t.0),
-                i.key.clone(),
-            )
         });
-        let allowed = |i: &&&Item| !quiet || s.quiet_allow.contains(&i.kind);
-        let mut show: Vec<&Item> = now_keys.iter().filter(allowed).copied().collect();
-        // what is shown already stays shown while it waits, also through quiet hours
-        for i in &now_keys {
-            if self.shown.contains(&i.key) && !show.iter().any(|x| x.key == i.key) {
-                show.push(i);
-            }
+        // the queue's order: asks, errors, done; the longest waiting first in each
+        now_keys.sort_by(|a, b| {
+            let at = |i: &Item| since.get(&i.key).map_or(0, |t| t.0);
+            (a.kind, at(a), &a.key).cmp(&(b.kind, at(b), &b.key))
+        });
+        // quiet hours hold what they do not allow; what is on the screen stays while it waits
+        let mut show: Vec<&Item> = now_keys
+            .iter()
+            .filter(|i| !quiet || s.quiet_allow.contains(&i.kind) || self.shown.contains(&i.key))
+            .copied()
+            .collect();
+        // nothing new where the person is not away: what is on the screen is only taken from (audit: an answer was held when something
+        // new came at the same time)
+        if !input.away {
+            show.retain(|i| self.shown.contains(&i.key));
         }
         let keys: Vec<String> = show.iter().map(|i| i.key.clone()).collect();
-        let new = keys.iter().any(|k| !self.shown.contains(k)) || !backs.is_empty();
+        // the back lines: those on the screen keep what of theirs is still shown, then the new ones
+        let mut backed: Vec<(String, Vec<String>)> = self
+            .backed
+            .iter()
+            .map(|(h, ks)| {
+                (
+                    h.clone(),
+                    ks.iter()
+                        .filter(|k| keys.contains(k))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, ks)| !ks.is_empty())
+            .collect();
+        for (h, ks) in groups {
+            backed.retain(|(g, _)| *g != h);
+            backed.push((h, ks));
+        }
+        let backs: Vec<String> = backed
+            .iter()
+            .map(|(h, ks)| format!("{h} is back · {} waiting", ks.len()))
+            .collect();
         if keys.is_empty() && backs.is_empty() {
-            if self.shown.is_empty() && self.backs.is_empty() {
+            if !self.open {
                 return None;
             }
-            self.shown.clear();
-            self.backs.clear();
+            self.pending = Some((Vec::new(), false, Default::default(), Vec::new()));
             return Some(Action::Close);
         }
-        // nothing new, and nothing gone: as it is
-        if !new && keys.len() == self.shown.len() && keys.iter().all(|k| self.shown.contains(k)) {
-            return None;
-        }
-        // something new is only shown where the person may be away; what went goes from it anywhere
-        if new && !input.away {
-            return None;
-        }
-        self.shown = keys;
-        self.backs = backs.clone();
         let line = |i: &Item| {
             format!(
                 "{} {} {} {}",
@@ -215,7 +267,7 @@ impl Engine {
         };
         let listed: Vec<&Item> = show
             .iter()
-            .filter(|i| !backed.contains(&i.key))
+            .filter(|i| !backed.iter().any(|(_, ks)| ks.contains(&i.key)))
             .copied()
             .collect();
         let (title, body) = match (listed.as_slice(), backs.len()) {
@@ -236,10 +288,24 @@ impl Engine {
                 (title, lines.join("\n"))
             }
         };
+        let critical = show.iter().any(|i| i.kind == Kind::Asks);
+        // nothing new, nothing gone, nothing said otherwise: as it is. Adopted after a restart, its text is not known: its keys are
+        let same_keys =
+            keys.len() == self.shown.len() && keys.iter().all(|k| self.shown.contains(k));
+        if self.open
+            && ((self.said.0 == title && self.said.1 == body)
+                || (self.said.0.is_empty()
+                    && self.backed.is_empty()
+                    && backed.is_empty()
+                    && same_keys))
+        {
+            return None;
+        }
+        self.pending = Some((keys, true, (title.clone(), body.clone()), backed));
         Some(Action::Show {
             title,
             body,
-            critical: show.iter().any(|i| i.kind == Kind::Asks),
+            critical,
         })
     }
 }
@@ -317,6 +383,15 @@ mod tests {
         }
     }
 
+    /// A step whose action the provider did.
+    fn go(e: &mut Engine, input: &Input, s: &Settings) -> Option<Action> {
+        let a = e.step(input, s);
+        if a.is_some() {
+            e.applied();
+        }
+        a
+    }
+
     fn settings() -> Settings {
         Settings {
             on: vec![Kind::Asks, Kind::Error, Kind::Done],
@@ -365,27 +440,31 @@ mod tests {
     fn recheck_group_withdraw() {
         let (mut e, s) = (Engine::default(), settings());
         let a = item("a", "laptop", 4, Kind::Asks);
-        assert_eq!(e.step(&at(std::slice::from_ref(&a), 0), &s), None);
-        assert_eq!(e.step(&at(&[], 5), &s), None, "answered inside the delay");
-        assert_eq!(e.step(&at(std::slice::from_ref(&a), 6), &s), None);
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 0), &s), None);
         assert_eq!(
-            e.step(&at(std::slice::from_ref(&a), 15), &s),
+            go(&mut e, &at(&[], 5), &s),
+            None,
+            "answered inside the delay"
+        );
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 6), &s), None);
+        assert_eq!(
+            go(&mut e, &at(std::slice::from_ref(&a), 15), &s),
             None,
             "the wait started again at 6"
         );
         assert_eq!(
-            shown(e.step(&at(std::slice::from_ref(&a), 16), &s)),
+            shown(go(&mut e, &at(std::slice::from_ref(&a), 16), &s)),
             ("laptop 4 asks".into(), String::new())
         );
         assert_eq!(
-            e.step(&at(std::slice::from_ref(&a), 17), &s),
+            go(&mut e, &at(std::slice::from_ref(&a), 17), &s),
             None,
             "as it is"
         );
         let d = item("d", "desk", 2, Kind::Done);
         let x = item("x", "server", 1, Kind::Error);
-        e.step(&at(&[d.clone(), a.clone(), x.clone()], 20), &s);
-        let (title, body) = shown(e.step(&at(&[d.clone(), a.clone(), x.clone()], 30), &s));
+        go(&mut e, &at(&[d.clone(), a.clone(), x.clone()], 20), &s);
+        let (title, body) = shown(go(&mut e, &at(&[d.clone(), a.clone(), x.clone()], 30), &s));
         assert_eq!(
             (title.as_str(), body.as_str()),
             (
@@ -393,10 +472,10 @@ mod tests {
                 "! laptop 4 asks\n✗ server 1 error\n✓ desk 2 done"
             )
         );
-        let (title, _) = shown(e.step(&at(std::slice::from_ref(&d), 31), &s));
+        let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&d), 31), &s));
         assert_eq!(title, "desk 2 done");
-        assert_eq!(e.step(&at(&[], 32), &s), Some(Action::Close));
-        assert_eq!(e.step(&at(&[], 33), &s), None);
+        assert_eq!(go(&mut e, &at(&[], 32), &s), Some(Action::Close));
+        assert_eq!(go(&mut e, &at(&[], 33), &s), None);
     }
 
     /// Never: a done window a client shows, a snoozed item, a kind not in notify.on, a stale host's; a host back is one line; nothing new
@@ -410,41 +489,47 @@ mod tests {
         z.snoozed = true;
         let x = item("x", "server", 1, Kind::Error);
         let stale = ["server".to_owned()];
-        e.step(
+        go(
+            &mut e,
             &with(&[d.clone(), z.clone(), x.clone()], &stale, 0, 0, true),
             &s,
         );
         assert_eq!(
-            e.step(
+            go(
+                &mut e,
                 &with(&[d.clone(), z.clone(), x.clone()], &stale, 20, 0, true),
                 &s
             ),
             None
         );
         // server answers again: not a replay, one line
-        let (title, _) = shown(e.step(&at(std::slice::from_ref(&x), 21), &s));
+        let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&x), 21), &s));
         assert_eq!(title, "server is back · 1 waiting");
         assert_eq!(
-            e.step(&at(std::slice::from_ref(&x), 40), &s),
+            go(&mut e, &at(std::slice::from_ref(&x), 40), &s),
             None,
             "what came back is not sent again"
         );
         s.on = vec![Kind::Asks];
         let mut e = Engine::default();
         let a = item("a", "laptop", 4, Kind::Asks);
-        e.step(&with(&[a.clone(), x.clone()], &[], 0, 0, false), &s);
+        go(&mut e, &with(&[a.clone(), x.clone()], &[], 0, 0, false), &s);
         assert_eq!(
-            e.step(&with(&[a.clone(), x.clone()], &[], 20, 0, false), &s),
+            go(
+                &mut e,
+                &with(&[a.clone(), x.clone()], &[], 20, 0, false),
+                &s
+            ),
             None,
             "not away: nothing new"
         );
         assert_eq!(
-            shown(e.step(&at(&[a.clone(), x.clone()], 21), &s)).0,
+            shown(go(&mut e, &at(&[a.clone(), x.clone()], 21), &s)).0,
             "laptop 4 asks",
             "an error is not in notify.on"
         );
         assert_eq!(
-            e.step(&with(&[], &[], 22, 0, false), &s),
+            go(&mut e, &with(&[], &[], 22, 0, false), &s),
             Some(Action::Close),
             "withdrawn where the person is too"
         );
@@ -458,15 +543,32 @@ mod tests {
         s.quiet_allow = vec![Kind::Asks];
         let x = item("x", "server", 1, Kind::Error);
         let a = item("a", "laptop", 4, Kind::Asks);
-        e.step(&with(std::slice::from_ref(&x), &[], 0, 2 * 60, true), &s);
+        go(
+            &mut e,
+            &with(std::slice::from_ref(&x), &[], 0, 2 * 60, true),
+            &s,
+        );
         assert_eq!(
-            e.step(&with(std::slice::from_ref(&x), &[], 20, 2 * 60, true), &s),
+            go(
+                &mut e,
+                &with(std::slice::from_ref(&x), &[], 20, 2 * 60, true),
+                &s
+            ),
             None,
             "an error waits through the night"
         );
-        e.step(&with(&[x.clone(), a.clone()], &[], 21, 2 * 60, true), &s);
+        go(
+            &mut e,
+            &with(&[x.clone(), a.clone()], &[], 21, 2 * 60, true),
+            &s,
+        );
         assert_eq!(
-            shown(e.step(&with(&[x.clone(), a.clone()], &[], 31, 2 * 60, true), &s)).0,
+            shown(go(
+                &mut e,
+                &with(&[x.clone(), a.clone()], &[], 31, 2 * 60, true),
+                &s
+            ))
+            .0,
             "laptop 4 asks",
             "asks are allowed"
         );
@@ -477,9 +579,17 @@ mod tests {
             minute: 8 * 60,
             away: true,
         };
-        assert_eq!(shown(e.step(&morning, &s)).0, "2 need you");
+        assert_eq!(shown(go(&mut e, &morning, &s)).0, "2 need you");
         assert_eq!(quiet_hours(""), Ok(None));
-        for bad in ["23:00", "24:00-08:00", "8:00-9:00", "10:00-10:00", "a-b"] {
+        for bad in [
+            "23:00",
+            "24:00-08:00",
+            "8:00-9:00",
+            "10:00-10:00",
+            "a-b",
+            "+1:00-08:00",
+            "23:00-+8:00",
+        ] {
             assert!(quiet_hours(bad).is_err(), "{bad}");
         }
     }
@@ -508,14 +618,93 @@ mod tests {
         assert_eq!(close(7).last().map(String::as_str), Some("7"));
     }
 
+    /// Audit D5e: an action the provider did not do is worked out again (a held Close is not lost); something new where the person is not
+    /// away leaves an answer free to go; an item on the screen that changes state stays; a host back counts only what may be sent, and
+    /// says nothing where the person is not away (its items wait as any other).
+    #[test]
+    fn what_was_not_done_and_the_edges() {
+        let (mut e, s) = (Engine::default(), settings());
+        let a = item("a", "laptop", 4, Kind::Asks);
+        go(&mut e, &at(std::slice::from_ref(&a), 0), &s);
+        assert!(matches!(
+            go(&mut e, &at(std::slice::from_ref(&a), 10), &s),
+            Some(Action::Show { .. })
+        ));
+        assert_eq!(e.step(&at(&[], 11), &s), Some(Action::Close), "not applied");
+        assert_eq!(
+            go(&mut e, &at(&[], 12), &s),
+            Some(Action::Close),
+            "asked again"
+        );
+        assert_eq!(go(&mut e, &at(&[], 13), &s), None);
+        // shown, then answered while something new comes, the person not away: the answer goes, the new one waits
+        let b = item("b", "laptop", 5, Kind::Asks);
+        go(&mut e, &at(&[a.clone(), b.clone()], 20), &s);
+        assert_eq!(
+            shown(go(&mut e, &at(&[a.clone(), b.clone()], 30), &s)).0,
+            "2 need you"
+        );
+        let c = item("c", "desk", 1, Kind::Error);
+        assert_eq!(
+            shown(go(
+                &mut e,
+                &with(&[b.clone(), c.clone()], &[], 31, 0, false),
+                &s
+            ))
+            .0,
+            "laptop 5 asks",
+            "a went, c waits"
+        );
+        // b asks, then errs: on the screen, it stays and is said as it is now
+        let mut b2 = b.clone();
+        b2.kind = Kind::Error;
+        assert_eq!(
+            shown(go(&mut e, &at(&[b2.clone()], 42), &s)).0,
+            "laptop 5 error"
+        );
+        // a host back: what is snoozed is not counted
+        let (mut e, stale) = (Engine::default(), ["server".to_owned()]);
+        let x = item("x", "server", 1, Kind::Error);
+        let mut z = item("z", "server", 2, Kind::Asks);
+        z.snoozed = true;
+        go(
+            &mut e,
+            &with(&[x.clone(), z.clone()], &stale, 0, 0, true),
+            &s,
+        );
+        assert_eq!(
+            shown(go(&mut e, &at(&[x.clone(), z.clone()], 1), &s)).0,
+            "server is back · 1 waiting"
+        );
+        // back where the person is not away: nothing; the item is shown when they are
+        let mut e = Engine::default();
+        go(
+            &mut e,
+            &with(std::slice::from_ref(&x), &stale, 0, 0, true),
+            &s,
+        );
+        assert_eq!(
+            go(
+                &mut e,
+                &with(std::slice::from_ref(&x), &[], 1, 0, false),
+                &s
+            ),
+            None
+        );
+        assert_eq!(
+            shown(go(&mut e, &at(std::slice::from_ref(&x), 2), &s)).0,
+            "server 1 error"
+        );
+    }
+
     /// A restart adopts what was shown: nothing is sent again for it.
     #[test]
     fn a_restart_adopts() {
         let (mut e, s) = (Engine::default(), settings());
-        e.adopt(vec!["a".into()]);
+        e.adopt(vec!["a".into()], true);
         let a = item("a", "laptop", 4, Kind::Asks);
-        assert_eq!(e.step(&at(std::slice::from_ref(&a), 100), &s), None);
-        assert_eq!(e.step(&at(&[a], 200), &s), None);
-        assert_eq!(e.step(&at(&[], 201), &s), Some(Action::Close));
+        assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 100), &s), None);
+        assert_eq!(go(&mut e, &at(&[a], 200), &s), None);
+        assert_eq!(go(&mut e, &at(&[], 201), &s), Some(Action::Close));
     }
 }

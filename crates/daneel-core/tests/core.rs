@@ -791,11 +791,7 @@ fn the_registry_ranges_are_what_validation_keeps() {
                 ],
             ),
             Kind::Enum(words) => (
-                words
-                    .iter()
-                    .filter(|w| **w != "none")
-                    .map(|w| format!("{w:?}"))
-                    .collect(),
+                words.iter().map(|w| format!("{w:?}")).collect(),
                 vec!["\"nope\"".to_owned()],
             ),
             Kind::Bool => (
@@ -818,6 +814,7 @@ fn the_registry_ranges_are_what_validation_keeps() {
                         "[{}]",
                         words
                             .iter()
+                            .filter(|w| **w != "none")
                             .map(|w| format!("{w:?}"))
                             .collect::<Vec<_>>()
                             .join(",")

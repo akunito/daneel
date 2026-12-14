@@ -8,14 +8,16 @@ use std::time::{Duration, Instant};
 
 /// notify-send waits for the notification server; its D-Bus call gives up after 25 s by default.
 const DEADLINE: Duration = Duration::from_secs(5);
-/// After a failure (no notify-send, no session bus): tried again after this, said once in the log meanwhile.
+/// After a failure of a program (none, no session bus): that program is tried again after this; the engine asks again each step, as an
+/// action that was not done is worked out again.
 const BACKOFF: Duration = Duration::from_secs(600);
 
 pub struct Desktop {
     file: PathBuf,
-    id: Option<u32>,
+    pub id: Option<u32>,
     pub shown: Vec<String>,
-    failed: Option<Instant>,
+    /// notify-send's last failure, busctl's.
+    failed: [Option<Instant>; 2],
 }
 
 /// What a call did, for the log.
@@ -43,12 +45,14 @@ impl Desktop {
             file,
             id,
             shown,
-            failed: None,
+            failed: [None; 2],
         }
     }
 
+    /// Done::Shown and Done::Closed only when it was done: the engine keeps it as done then, and only then (audit D5e).
     pub fn apply(&mut self, a: &Action, shown: &[String]) -> Done {
-        if self.failed.is_some_and(|t| t.elapsed() < BACKOFF) {
+        let which = usize::from(matches!(a, Action::Close));
+        if self.failed[which].is_some_and(|t| t.elapsed() < BACKOFF) {
             return Done::Nothing;
         }
         let done = match a {
@@ -66,15 +70,23 @@ impl Desktop {
                 },
                 Err(e) => Done::Failed(e),
             },
-            Action::Close => match self.id.take() {
-                None => Done::Nothing,
+            // the id goes only once it is closed: a later Show replaces it then, instead of a second one beside it (audit D5e)
+            Action::Close => match self.id {
+                None => Done::Closed(0),
                 Some(id) => match run("busctl", &close(id)) {
-                    Ok(_) => Done::Closed(id),
+                    Ok(_) => {
+                        self.id = None;
+                        Done::Closed(id)
+                    }
                     Err(e) => Done::Failed(e),
                 },
             },
         };
-        self.failed = matches!(done, Done::Failed(_)).then(Instant::now);
+        if matches!(done, Done::Failed(_)) {
+            self.failed[which] = Some(Instant::now());
+            return done;
+        }
+        self.failed[which] = None;
         self.shown = shown.to_vec();
         let text = match self.id {
             Some(id) => format!("{id}\n{}", self.shown.join("\n")),

@@ -67,6 +67,10 @@ fn presence_of(listed: &str) -> Vec<(bool, i64)> {
         .lines()
         .filter_map(|l| {
             let (flags, at) = l.rsplit_once(' ')?;
+            // a control-mode client (iTerm2's -CC, a script) is nobody's terminal: not counted (audit; whether it is focused unmeasured)
+            if flags.split(',').any(|f| f == "control-mode") {
+                return None;
+            }
             Some((flags.split(',').any(|f| f == "focused"), at.parse().ok()?))
         })
         .collect()
@@ -307,7 +311,7 @@ mod tests {
     fn presence_of_the_clients() {
         assert_eq!(
             presence_of(
-                "attached,focused,UTF-8 1797274264\nattached,UTF-8 1797274265\nnot a line\nattached x\n"
+                "attached,focused,UTF-8 1797274264\nattached,UTF-8 1797274265\nnot a line\nattached x\nattached,control-mode,UTF-8 1797274266\n"
             ),
             [(true, 1797274264), (false, 1797274265)]
         );

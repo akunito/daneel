@@ -158,6 +158,18 @@ pub fn quiet_hours(text: &str) -> Result<Option<(u16, u16)>, &'static str> {
         return Ok(None);
     }
     let minutes = |t: &str| -> Result<u16, &'static str> {
+        // two digits each: u16's parse takes a leading + (audit)
+        if t.len() != 5
+            || !t.bytes().enumerate().all(|(i, b)| {
+                if i == 2 {
+                    b == b':'
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+        {
+            return Err(BAD);
+        }
         let (h, m) = t.split_once(':').ok_or(BAD)?;
         let (h, m): (u16, u16) = (h.parse().map_err(|_| BAD)?, m.parse().map_err(|_| BAD)?);
         if h > 23 || m > 59 || t.len() != 5 {
