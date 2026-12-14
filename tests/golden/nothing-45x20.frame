@@ -1,13 +1,13 @@
  daneel  6 need you · 5 hosts · 3 online     |
- /  zzz                                      |
+ /  zzz                             0 of 12  |
 ─────────────────────────────────────────────|
- nothing matches                             |
+ No session matches "zzz".                   |
+ Searched host, tab, folder, program, state  |
+ and title on 5 hosts.                       |
+ host-b is reconnecting: its last snapshot   |
+ was searched.                               |
                                              |
-                                             |
-                                             |
-                                             |
-                                             |
-                                             |
+ esc clears the filter · ⌫ edits it          |
                                              |
                                              |
                                              |
@@ -20,9 +20,15 @@
  ⏎ open   x seen   z snooze   ? keys         |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaa|
-dedffffgffffffffffffffffffffffffffffffffffffd|
-hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
-diiiiiiiiiiiiiiiddddddddddddddddddddddddddddd|
+dedffffgffffffffffffffffffffffffffffhhhhhhhfd|
+iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+djjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdd|
+djjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+djjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddd|
+djjjjjjjjjjjjjddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+djjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
@@ -32,13 +38,7 @@ ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-fjfkkkkfffjfkkkkfffjfkkkkkkfffjfkkkkfffffffff|
+fkfhhhhfffkfhhhhfffkfhhhhhhfffkfhhhhfffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -47,7 +47,7 @@ d: fg=#c9d1dc bg=#171b23
 e: fg=#c49bff bg=#171b23 bold
 f: fg=#c9d1dc bg=#1b2029
 g: fg=#c9d1dc bg=#c9d1dc
-h: fg=#2f3644 bg=#171b23
-i: fg=#949dad bg=#171b23
-j: fg=#c9d1dc bg=#1b2029 bold
-k: fg=#949dad bg=#1b2029
+h: fg=#949dad bg=#1b2029
+i: fg=#2f3644 bg=#171b23
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold

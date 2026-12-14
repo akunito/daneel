@@ -1,5 +1,5 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  WiDe                                           all  ! ✗ ✓ ⧗ |
+ /  WiDe                                 1 of 12   all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·3 |
 ◆   宽宽宽宽宽宽宽:…  shell                                 now |
@@ -24,11 +24,11 @@
  ⏎ open   x seen   z snooze   / filter   ! state   ? keys       |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
-dedffffffffffffffffffffffffffffffffffffffffffffffdgggggdhdidjdkd|
-llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll|
-dmmmmmmdjdnnnndddddddddddddddddddddddddddddddddddhddiidjjdkkdnnd|
-opppppppppppppppppppppqqqqqpppppppppppppppppppppppppppppppppqqqp|
-dddddddnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnndddddddddddddddddd|
+dedffffffffffffffffffffffffffffffffffffffgggggggfdhhhhhdidjdkdld|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+dnnnnnndkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
+pqqqqqqqqqqqqqqqqqqqqqrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrrrq|
+dddddddooooooooooooooooooooooooooooooooooooooodddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -38,15 +38,15 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll|
-rsssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr|
-ftfuuuuffftfuuuuffftfuuuuuuffftfuuuuuuffftfuuuuuffftfuuuufffffff|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+sttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
+fufggggfffufggggfffufggggggfffufggggggfffufgggggfffufggggfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -54,18 +54,18 @@ c: fg=#949dad bg=#211b30
 d: fg=#c9d1dc bg=#171b23
 e: fg=#c49bff bg=#171b23 bold
 f: fg=#c9d1dc bg=#1b2029
-g: fg=#14181f bg=#82aaff bold
-h: fg=#14181f bg=#ff9e64 bold
-i: fg=#f27a80 bg=#171b23
-j: fg=#8fd18b bg=#171b23
-k: fg=#e6c07b bg=#171b23
-l: fg=#2f3644 bg=#171b23
-m: fg=#c9d1dc bg=#171b23 bold
-n: fg=#949dad bg=#171b23
-o: fg=#c49bff bg=#2a3242
-p: fg=#c9d1dc bg=#2a3242
-q: fg=#949dad bg=#2a3242
-r: fg=#c9d1dc bg=#12151c
-s: fg=#949dad bg=#12151c
-t: fg=#c9d1dc bg=#1b2029 bold
-u: fg=#949dad bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#14181f bg=#82aaff bold
+i: fg=#14181f bg=#ff9e64 bold
+j: fg=#f27a80 bg=#171b23
+k: fg=#8fd18b bg=#171b23
+l: fg=#e6c07b bg=#171b23
+m: fg=#2f3644 bg=#171b23
+n: fg=#c9d1dc bg=#171b23 bold
+o: fg=#949dad bg=#171b23
+p: fg=#c49bff bg=#2a3242
+q: fg=#c9d1dc bg=#2a3242
+r: fg=#949dad bg=#2a3242
+s: fg=#c9d1dc bg=#12151c
+t: fg=#949dad bg=#12151c
+u: fg=#c9d1dc bg=#1b2029 bold
