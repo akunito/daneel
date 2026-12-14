@@ -6,7 +6,7 @@ mod run;
 mod ssh;
 
 pub use local::{
-    last_arg, socket as local_socket, tmux as local_tmux, tmux_bytes as local_tmux_bytes,
+    last_arg, literal, socket as local_socket, tmux as local_tmux, tmux_bytes as local_tmux_bytes,
     tmux_opened as local_tmux_opened,
 };
 pub use run::{Finished, RunError, run};

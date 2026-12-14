@@ -84,6 +84,19 @@ pub fn last_arg(s: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// A name for new-window -n, new-window -c or rename-window, taken as it is: those expand formats in it (measured on 3.7b and 3.8a:
+/// "#{pane_id}r" became "%0r", "#(…)" became nothing), so every # is doubled; then as last_arg.
+pub fn literal(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains('#') {
+        return last_arg(s);
+    }
+    let mut t = s.replace('#', "##");
+    if t.ends_with(';') {
+        t.insert(t.len() - 1, '\\');
+    }
+    std::borrow::Cow::Owned(t)
+}
+
 /// Runs commands on the local tmux server, never starting one; returns what they print. `None`: no server, or not done in time. A frozen server still
 /// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
 pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {
@@ -173,5 +186,9 @@ mod tests {
         assert_eq!(super::last_arg("a;"), "a\\;");
         assert_eq!(super::last_arg("a;b"), "a;b");
         assert_eq!(super::last_arg("-d x"), "-d x");
+        assert_eq!(super::literal("d#{x}s"), "d##{x}s");
+        assert_eq!(super::literal("##;"), "####\\;");
+        assert_eq!(super::literal("a;"), "a\\;");
+        assert_eq!(super::literal("plain"), "plain");
     }
 }

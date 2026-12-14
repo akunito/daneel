@@ -877,12 +877,13 @@ fn the_row_menu_acts() {
     });
     key("r");
     wait_for(&s, |t| t.contains("rename") && t.contains("1 mine"));
-    for k in ["d", "o", "c", "s", "Enter"] {
+    // a name is taken as it is: tmux would expand #{x} in it (measured on 3.7b and 3.8a), so ## goes to tmux
+    for k in ["d", "#", "{", "x", "}", "s", "Enter"] {
         key(k);
     }
     wait_for(&s, |t| t.contains("renamed"));
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
-    assert!(names.lines().any(|n| n == "docs"), "{names}");
+    assert!(names.lines().any(|n| n == "d#{x}s"), "{names}");
     // the mouse, as a popup passes it once asked (SGR; measured on 3.7b): a right click on host-b's row opens its menu, a left click on
     // Copy target id copies
     s.ok(&["set-buffer", "--", "none"]);
@@ -1050,4 +1051,39 @@ fn z_snoozes_an_ask() {
     assert_eq!(fake.snoozes().len(), 2);
     key("q");
     wait_for(&s, |t| t.contains("rc 0"));
+}
+
+/// The rename line takes a name as it is: tmux would expand `#{x}` in rename-window (measured on 3.7b and 3.8a), and end the command at a
+/// final `;`.
+#[test]
+fn the_rename_line_takes_a_name_as_it_is() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("renl", 80, 10, CONFIG);
+    let runtime = s.root().join("r");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    s.ok(&["new-window", "-d", "-t", "lab:", "-n", "old", "sleep 1000"]);
+    let id = s.ok(&["display-message", "-p", "-t", "lab:old", "#{window_id}"]);
+    let cmd = format!(
+        "cd /; HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} rename {3}; echo rc $?; exec sleep 1000",
+        s.root().display(),
+        runtime.display(),
+        env!("CARGO_BIN_EXE_daneel"),
+        id.trim()
+    );
+    s.ok(&["respawn-pane", "-k", "-t", PANE, &cmd]);
+    wait_for(&s, |t| t.contains("old"));
+    let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
+    key("C-u");
+    for k in ["a", "#", "{", "x", "}", "b", r"\;", "Enter"] {
+        key(k);
+    }
+    wait_for(&s, |t| t.contains("rc 0"));
+    let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
+    assert!(names.lines().any(|n| n == "a#{x}b;"), "{names}");
 }

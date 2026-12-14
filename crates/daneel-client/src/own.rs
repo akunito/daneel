@@ -452,8 +452,8 @@ pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(),
     if pid.and_then(|p| p.trim().parse().ok()) != Some(server) {
         return Err("that pane is gone");
     }
-    // `--`: a name may begin with a minus. As an argument, never parsed by tmux.
-    let name = daneel_transport::last_arg(name);
+    // `--`: a name may begin with a minus.
+    let name = daneel_transport::literal(name);
     let args = ["rename-window", "-t", &id, "--", &name];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
