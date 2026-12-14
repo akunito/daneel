@@ -10,7 +10,7 @@
   │ spc Peek            not built yet                │      now |
   │ m   Move to ▸       not built yet                │      now |
   │ f   Fork here…      not built yet                │          |
- h│ c   Continue here   not built yet                │ ✓1 ⧗1 ·3 |
+ h│ c   Continue here   not built yet                │ ✓1 ⧗1 ·1 |
   │ r   Rename…                                      │      now |
   │ x   Mark seen       it is not done               │          |
 ──│ z   Snooze 15 m                                  │──────────|

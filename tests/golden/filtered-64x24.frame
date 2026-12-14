@@ -1,12 +1,12 @@
  daneel  6 need you · 5 hosts · 3 online                        |
- /  WiDe                                 1 of 12   all  ! ✗ ✓ ⧗ |
+ /  WiDe                                 0 of 12   all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
- host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·3 |
-◆   宽宽宽宽宽宽宽:…  shell                                 now |
-       host-a · /srv/宽 · sh · last output now                  |
+ No session matches "WiDe".                                     |
+ Searched host, tab, folder, program, state and title on 5      |
+ hosts.                                                         |
+ host-b is reconnecting: its last snapshot was searched.        |
                                                                 |
-                                                                |
-                                                                |
+ esc clears the filter · ⌫ edits it                             |
                                                                 |
                                                                 |
                                                                 |
@@ -14,7 +14,7 @@
                                                                 |
                                                                 |
 ────────────────────────────────────────────────────────────────|
- preview · host-a 宽宽宽宽宽宽宽:2 WIDE 宽字 e ��� · last 6 lin…|
+ preview                                                        |
                                                                 |
                                                                 |
                                                                 |
@@ -26,12 +26,12 @@
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedffffffffffffffffffffffffffffffffffffffgggggggfdhhhhhdidjdkdld|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-dnnnnnndkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
-pqqqqqqqqqqqqqqqqqqqqqrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrrrq|
-dddddddooooooooooooooooooooooooooooooooooooooodddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnndddddd|
+dnnnnnnddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnndddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -39,14 +39,14 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-sttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss|
-fufggggfffufggggfffufggggggfffufggggggfffufgggggfffufggggfffffff|
+opppppppoooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo|
+fqfggggfffqfggggfffqfggggggfffqfggggggfffqfgggggfffqfggggfffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -61,11 +61,7 @@ j: fg=#f27a80 bg=#171b23
 k: fg=#8fd18b bg=#171b23
 l: fg=#e6c07b bg=#171b23
 m: fg=#2f3644 bg=#171b23
-n: fg=#c9d1dc bg=#171b23 bold
-o: fg=#949dad bg=#171b23
-p: fg=#c49bff bg=#2a3242
-q: fg=#c9d1dc bg=#2a3242
-r: fg=#949dad bg=#2a3242
-s: fg=#c9d1dc bg=#12151c
-t: fg=#949dad bg=#12151c
-u: fg=#c9d1dc bg=#1b2029 bold
+n: fg=#949dad bg=#171b23
+o: fg=#c9d1dc bg=#12151c
+p: fg=#949dad bg=#12151c
+q: fg=#c9d1dc bg=#1b2029 bold

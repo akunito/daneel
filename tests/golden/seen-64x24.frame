@@ -1,15 +1,15 @@
  daneel  6 need you · 5 hosts · 3 online                        |
  /  filter by host, project or state               all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
+  ! host-b 0 agent           asks · agent                       |
+  ✗ host-a �[2J:4 ��31mevil  error · �[1;1Hᄀ�� host-b · …  now |
   ✗ host-e 0 agent           error · agent                      |
   ✓ host-a web:12 build      done · agent                   now |
   ✓ host-e 0 agent           done · agent                   now |
                                                                 |
- host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·3 |
+ host-a ● here                                   !1 ✗1 ✓1 ⧗1 ·1 |
   ⧗ main:1 editor     vim · an editor                       now |
     a session with …  agent                                     |
-    main:0 shell      shell                                 now |
-    宽宽宽宽宽宽宽:…  shell                                 now |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
 ◆ ⧗ 1 vim             vim                                   now |
        host-b · /srv/example · vim · last output now            |
@@ -26,18 +26,18 @@
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-ddjdnnnnnndnnnnnnndddddddddddddddddddddddddddddddddddddddddddddd|
-ddkdnnnnnndnnnnnnnnnnnndddddddddddddddddddddddddddddddddddddoood|
-ddkdnnnnnndnnnnnnnddddddddddddddddddddddddddddddddddddddddddoood|
+ddidnnnnnndnnnnnnndddddddddddnnnnnnnnnnnnddddddddddddddddddddddd|
+ddjdoooooodoooooooooooooooodddddddddddddddddddddddddddddddddnnnd|
+ddjdoooooodooooooodddddddddddddddddddddddddddddddddddddddddddddd|
+ddkdoooooodoooooooooooodddddddddddddddddddddddddddddddddddddnnnd|
+ddkdoooooodoooooooddddddddddddddddddddddddddddddddddddddddddnnnd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dnnnnnndkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
-ddldddddddddddddddddddddddddddddddddddddddddddddddddddddddddoood|
+doooooodkdnnnndddddddddddddddddddddddddddddddddddiddjjdkkdlldnnd|
+ddldddddddddddddddddddddddddddddddddddddddddddddddddddddddddnnnd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddooooodddddddddddddddddddddddddddddddddoood|
-ddddddddddddddddddddddooooodddddddddddddddddddddddddddddddddoood|
-dnnnnnndldlllllllllllllllllloooooooooooooooooooooooooooooooooooo|
+doooooodldllllllllllllllllllnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn|
 pqrqsssssqqqqqqqqqqqqqsssqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
-dddddddooooooooooooooooooooooooooooooooooooooooooooodddddddddddd|
+dddddddnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnndddddddddddd|
 mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 tuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuttt|
 tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
@@ -61,8 +61,8 @@ j: fg=#f27a80 bg=#171b23
 k: fg=#8fd18b bg=#171b23
 l: fg=#e6c07b bg=#171b23
 m: fg=#2f3644 bg=#171b23
-n: fg=#c9d1dc bg=#171b23 bold
-o: fg=#949dad bg=#171b23
+n: fg=#949dad bg=#171b23
+o: fg=#c9d1dc bg=#171b23 bold
 p: fg=#c49bff bg=#2a3242
 q: fg=#c9d1dc bg=#2a3242
 r: fg=#e6c07b bg=#2a3242
