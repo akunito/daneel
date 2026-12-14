@@ -855,7 +855,23 @@ fn new_makes_a_session_on_a_host() {
             "new", "--on", "host-a", "--name", "homedir", folder, "shell",
         ],
     );
-    assert_eq!((rc, code(&v)), (3, Some("file_exists")), "{v}");
+    assert_eq!((rc, code(&v)), (3, Some("name_taken")), "{v}");
+    let gone = format!("{folder}/nonexistent");
+    let (rc, v) = json(&h, &["new", "--on", "host-a", &gone, "shell"]);
+    assert_eq!((rc, code(&v)), (3, Some("folder_missing")), "{v}");
+    let (rc, v) = json(
+        &h,
+        &[
+            "new",
+            "--on",
+            "host-a",
+            "--name",
+            "--dry-run",
+            folder,
+            "shell",
+        ],
+    );
+    assert_eq!((rc, code(&v)), (2, Some("usage")), "{v}");
     let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "claude"]);
     assert_eq!((rc, code(&v)), (1, Some("agent_error")), "{v}");
     let (rc, v) = json(&h, &["new", "--on", "host-a", "relative", "shell"]);

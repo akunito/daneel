@@ -76,6 +76,8 @@ codes! {
     FileExists "file_exists" Human "the file is already there, and nothing is overwritten"
     FileWrite "file_write" Error "a file cannot be written"
     FolderNotPrivate "folder_not_private" Human "the folder is not one that only you can use"
+    NameTaken "name_taken" Human "a window of that name is already there"
+    FolderMissing "folder_missing" Human "the folder does not exist there, and daneel never creates one"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

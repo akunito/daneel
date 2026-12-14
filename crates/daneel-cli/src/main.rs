@@ -222,6 +222,12 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
                 "--name needs a name"
             };
             let v = word(it.next().ok_or_else(|| usage(what))?)?;
+            // audit: `--name --dry-run` took the option for the name
+            if v.starts_with('-') {
+                return Err(usage(
+                    "--on and --name take a word that does not start with -",
+                ));
+            }
             let slot = if arg == "--on" {
                 &mut a.on
             } else {

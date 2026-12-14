@@ -25,24 +25,37 @@ pub struct Made {
 }
 
 /// What is sent is checked here too, before ssh: a name or folder goes through the login shell of the host (quote::join), and csh cannot take
-/// a newline between quotes (D5c entry audit). The agent checks the same again.
+/// a newline between quotes (D5c entry audit); a ! is refused too, as csh may expand history even between quotes (DeepSeek's audit; not
+/// measured: no csh here). The agent checks the rest again.
 pub fn check(folder: &str, program: &str, name: &str) -> Result<(), Error> {
     let bad = |what: &str| Err(Error::new(Code::Usage, what.to_owned()));
     if !PROGRAMS.contains(&program) {
         return bad("PROGRAM is claude, opencode, codex or shell");
     }
     if !(folder.starts_with('/') || folder == "~" || folder.starts_with("~/"))
-        || folder.chars().any(char::is_control)
+        || folder.chars().any(|c| c.is_control() || c == '!')
     {
         return bad(
-            "FOLDER is a path from / or ~ on that host (quote a ~, or your shell makes it this machine's home)",
+            "FOLDER is a path from / or ~ on that host, with no control character or ! (quote a ~, or your shell makes it this machine's home)",
         );
     }
-    if name.is_empty() || name.len() > 64 || name.chars().any(|c| c.is_control() || c == '\\') {
-        return bad("NAME is 1 to 64 bytes, with no control character and no backslash");
+    // as the agent: no . or .. part (audit: it went to the host to be refused there)
+    if folder.split('/').any(|p| p == "." || p == "..") {
+        return bad("FOLDER has no . or .. part");
+    }
+    if name.is_empty()
+        || name.len() > 64
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == '\\' || c == '!')
+    {
+        return bad("NAME is 1 to 64 bytes, with no control character, backslash or !");
     }
     Ok(())
 }
+
+/// After anything that may have come after the window was made: it is never asked again.
+const MAYBE: &str = ": the window may be there, look before asking again";
 
 /// Makes the window on the host's server `server` (as its hello says it). Never asks twice: a timeout or a tmux failure may have made it.
 pub fn new_window(
@@ -85,6 +98,8 @@ pub fn new_window(
             "UpdateHostKeys=no",
             "LogLevel=ERROR",
             "ConnectTimeout=10",
+            "ServerAliveInterval=5",
+            "ServerAliveCountMax=2",
         ] {
             c.arg("-o").arg(o);
         }
@@ -109,19 +124,22 @@ pub fn new_window(
         Err(RunError::Timeout) => {
             return Err(Error::new(
                 Code::HostTimeout,
-                format!(
-                    "no answer within {} s: the window may be there, look before asking again",
-                    deadline.as_secs()
-                ),
+                format!("no answer within {} s{MAYBE}", deadline.as_secs()),
             ));
         }
         Err(RunError::TooLarge) => {
             return Err(Error::new(
                 Code::AgentProtocol,
-                "more than an answer to new",
+                format!("more than an answer to new{MAYBE}"),
             ));
         }
-        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+        Err(RunError::Io(e)) => {
+            return Err(Error::new(
+                Code::Spawn,
+                format!("its answer was lost: {e}{MAYBE}"),
+            ));
+        }
+        Err(RunError::Spawn(e)) => {
             let what = if host.local {
                 "sh"
             } else {
@@ -130,7 +148,7 @@ pub fn new_window(
             return Err(Error::new(Code::Spawn, format!("cannot run {what}: {e}")));
         }
     };
-    made(&f, &nonce, server, &host.name, host.local)
+    made(&f, &nonce, server, &host.name, folder, host.local)
 }
 
 /// The agent's answer: only its `NEW <nonce> …` line (a user's hook may print), on the server that was asked for.
@@ -139,6 +157,7 @@ pub(crate) fn made(
     nonce: &str,
     server: &str,
     host: &str,
+    folder: &str,
     local: bool,
 ) -> Result<Made, Error> {
     let out = String::from_utf8_lossy(&f.stdout);
@@ -160,7 +179,7 @@ pub(crate) fn made(
                     server: s.to_owned(),
                     window: win.to_owned(),
                     index: index.parse().ok()?,
-                    pane: pane.strip_prefix('%')?.parse().ok()?,
+                    pane: i64::from(pane.strip_prefix('%')?.parse::<u32>().ok()?),
                 })
             })();
             match parsed {
@@ -169,28 +188,35 @@ pub(crate) fn made(
                     Code::AgentError,
                     format!("its tmux started anew while the window was made: it is {} on the new one", m.window),
                 ),
-                None => e(Code::AgentProtocol, "the agent's answer to new is not understood".to_owned()),
+                None => e(Code::AgentProtocol, format!("the agent's answer to new is not understood{MAYBE}")),
             }
         }
         (Some(255), _) if !local => Err(failure(&String::from_utf8_lossy(&f.stderr))),
         (Some(126 | 127), _) => e(Code::AgentMissing, "daneel-agent is not installed on the host".to_owned()),
-        (Some(2), Some("unknown_verb")) => e(
+        // as history: the same for an agent that does not know the verb and for the service's restricted key
+        (Some(2), Some("unknown_verb") | None) => e(
             Code::AgentMissing,
             "its daneel-agent cannot make a session (too old), or this login is the restricted key of the service".to_owned(),
         ),
-        (Some(2), Some("no_folder")) => e(Code::AgentError, format!("that folder does not exist on {host} · daneel never creates folders")),
-        (Some(2), Some("name_taken")) => e(Code::FileExists, format!("that name is taken on {host}")),
+        // board 46's words; the folder has no control character (check)
+        (Some(2), Some("no_folder")) => {
+            e(Code::FolderMissing, format!("folder {folder} does not exist on {host} · daneel never creates folders"))
+        }
+        (Some(2), Some("name_taken")) => e(Code::NameTaken, format!("that name is taken on {host}")),
         (Some(2), Some("no_session")) => e(Code::AgentError, format!("{host}'s tmux has no session to add a window to")),
         (Some(2), Some("bad_program")) => e(Code::AgentError, format!("{host}'s agent cannot start that program yet")),
         (Some(2), Some(c)) => e(Code::AgentError, format!("{host}'s agent refused it: {c}")),
         (Some(20), _) => e(Code::AgentError, format!("{host}'s tmux started anew: look again")),
-        (Some(22), _) => Err(Error::new(Code::TmuxDown, format!("no tmux server is running on {host}"))
-            .human(format!("start tmux on {host}"))),
-        (_, Some("tmux_timeout")) | (Some(1), _) => e(
-            Code::AgentError,
-            format!("{host}'s tmux did not answer: the window may be there, look before asking again"),
-        ),
-        (s, _) => e(Code::AgentError, format!("its agent ended with status {s:?}")),
+        (Some(22), _) => {
+            Err(Error::new(Code::TmuxDown, format!("no tmux server is running on {host}")).human(format!("start tmux on {host}")))
+        }
+        (Some(1), Some("no_tmux")) => {
+            Err(Error::new(Code::TmuxDown, format!("tmux is not installed on {host}")).human(format!("install tmux on {host}")))
+        }
+        (_, Some("tmux_timeout")) => e(Code::HostTimeout, format!("{host}'s tmux did not answer in time{MAYBE}")),
+        (Some(1), _) => e(Code::AgentError, format!("{host}'s tmux failed{MAYBE}")),
+        (Some(n), _) => e(Code::AgentError, format!("its agent ended with status {n}{MAYBE}")),
+        (None, _) => e(Code::AgentError, format!("its agent was stopped by a signal{MAYBE}")),
     }
 }
 
@@ -207,12 +233,13 @@ mod tests {
         }
     }
 
-    /// The agent's answers to new, as the client takes them: only the NEW line of its nonce, on the server asked for; a hook's line is not it.
+    /// The agent's answers to new, as the client takes them: only the NEW line of its nonce, on the server asked for; a hook's line is not it;
+    /// whatever may have come after the window was made says so (it is never asked again).
     #[test]
     fn what_new_answered() {
         let ok = done(0, "a hook said this\nNEW n1 5-6 @3 2 %7\n");
         assert_eq!(
-            made(&ok, "n1", "5-6", "host-b", false),
+            made(&ok, "n1", "5-6", "host-b", "/f", false),
             Ok(Made {
                 server: "5-6".into(),
                 window: "@3".into(),
@@ -220,36 +247,48 @@ mod tests {
                 pane: 7
             })
         );
-        // a line of another nonce (a hook that copies one) is not the answer
+        let code =
+            |c, out| made(&done(c, out), "n1", "5-6", "host-b", "/f", false).map_err(|e| e.code);
         assert_eq!(
-            made(&done(0, "NEW n0 5-6 @3 2 %7\n"), "n1", "5-6", "h", false).map_err(|e| e.code),
-            Err(Code::AgentProtocol)
+            code(0, "NEW n0 5-6 @3 2 %7\n"),
+            Err(Code::AgentProtocol),
+            "another nonce"
         );
         assert!(
-            made(&ok, "n1", "9-9", "h", false)
+            made(&ok, "n1", "9-9", "h", "/f", false)
                 .unwrap_err()
                 .message
                 .contains("started anew")
         );
-        for (code, out, want) in [
-            (2, "ERR name_taken\n", Code::FileExists),
-            (2, "ERR no_folder\n", Code::AgentError),
+        for (c, out, want) in [
+            (2, "ERR name_taken\n", Code::NameTaken),
+            (2, "ERR no_folder\n", Code::FolderMissing),
             (2, "ERR unknown_verb\n", Code::AgentMissing),
+            (2, "", Code::AgentMissing),
             (22, "", Code::TmuxDown),
+            (20, "", Code::AgentError),
             (1, "ERR tmux_error\n", Code::AgentError),
+            (1, "ERR tmux_timeout\n", Code::HostTimeout),
+            (1, "ERR no_tmux\n", Code::TmuxDown),
+            (0, "NEW n1 5-6 @3 2 %-7\n", Code::AgentProtocol),
             (127, "", Code::AgentMissing),
         ] {
-            assert_eq!(
-                made(&done(code, out), "n1", "5-6", "host-b", false).map_err(|e| e.code),
-                Err(want),
-                "{code} {out}"
-            );
+            assert_eq!(code(c, out), Err(want), "{c} {out}");
         }
-        assert!(
-            made(&done(1, "ERR tmux_error\n"), "n1", "5-6", "h", false)
-                .unwrap_err()
-                .message
-                .contains("may be there")
+        let said =
+            |c, out| made(&done(c, out), "n1", "5-6", "h", "~/src/mobilee", false).unwrap_err();
+        for (c, out) in [
+            (1, "ERR tmux_error\n"),
+            (1, "ERR tmux_timeout\n"),
+            (0, "garbage\n"),
+            (9, ""),
+        ] {
+            assert!(said(c, out).message.contains("may be there"), "{c} {out}");
+        }
+        assert!(!said(1, "ERR no_tmux\n").message.contains("may be there"));
+        assert_eq!(
+            said(2, "ERR no_folder\n").message,
+            "folder ~/src/mobilee does not exist on h · daneel never creates folders"
         );
     }
 
@@ -257,6 +296,7 @@ mod tests {
     fn what_is_sent_is_checked_first() {
         assert!(check("/a", "shell", "n").is_ok());
         assert!(check("~/src/x", "claude", "x-2").is_ok());
+        assert!(check("/a..b/c.d", "shell", "n").is_ok());
         for (f, p, n) in [
             ("rel", "shell", "n"),
             ("/a", "vim", "n"),
@@ -265,6 +305,11 @@ mod tests {
             ("/a\n", "shell", "n"),
             ("/a", "shell", "a\\b"),
             ("/a", "shell", &"x".repeat(65)),
+            ("/srv/../x", "shell", "n"),
+            ("/srv/.", "shell", "n"),
+            ("~/./x", "shell", "n"),
+            ("/a!b", "shell", "n"),
+            ("/a", "shell", "a!b"),
         ] {
             assert!(check(f, p, n).is_err(), "{f:?} {p} {n:?}");
         }
