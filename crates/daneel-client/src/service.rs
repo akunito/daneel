@@ -885,7 +885,7 @@ fn toast_in(toasting: &Toasting, args: &str) -> &'static str {
     ) else {
         return "ERR usage\n";
     };
-    if !"✗⚠●◐◆?".contains(glyph) || rest.len() > TOAST_BYTES {
+    if !"✗⚠●◐◆?›".contains(glyph) || rest.len() > TOAST_BYTES {
         return "ERR usage\n";
     }
     let toast = crate::toast::Toast {

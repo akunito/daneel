@@ -453,7 +453,7 @@ fn prefix_a_goes_down_the_queue() {
         !s.contains("\"state\":\"blocked\"") && !s.contains("\"state\":\"done\"")
     });
     d.press(0, &["C-b", "a"]);
-    d.said("nothing waits for you");
+    d.said("nothing needs you");
     // An a that went nowhere changes nothing: b still goes to where the last chain began.
     let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
     let var = format!("DANEEL_BACK_{}", pid.lines().next().unwrap_or("").trim());
@@ -468,7 +468,7 @@ fn prefix_a_goes_down_the_queue() {
     // A name, not ids: a target tmux would take, and that back must not.
     d.here(&["set-environment", "-gh", &var, "main:1.0"]);
     d.press(0, &["C-b", "b"]);
-    d.said("there is nowhere to go back to");
+    d.said("no place to go back to");
     assert_eq!(current().trim(), "");
 }
 
@@ -618,7 +618,7 @@ fn prefix_a_skips_a_snoozed_ask() {
     };
     snooze("snooze");
     d.press(0, &["C-b", "a"]);
-    d.said("nothing waits for you");
+    d.said("nothing needs you");
     assert_eq!(
         d.here(&["display-message", "-p", "#{@daneel_host}"]).trim(),
         ""

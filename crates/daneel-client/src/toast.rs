@@ -45,6 +45,9 @@ impl Kind {
     }
 }
 
+/// The glyph of a toast led by its verb (board 43: `next nothing needs you`): its subject, a short lower-case word, is drawn in the glyph's place.
+pub const LEAD: char = '›';
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
     pub kind: Kind,
@@ -364,6 +367,22 @@ fn drawn(t: &Toast, frame: u64) -> String {
         .chars()
         .filter(|c| !c.is_control() && *c != '␟' && *c != '␞')
         .collect();
+    let lead = (t.glyph == LEAD)
+        .then_some(t.subject.as_str())
+        .filter(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase()));
+    if let Some(lead) = lead {
+        return led(lead, &clean, frame);
+    }
+    let glyph = if t.glyph == LEAD {
+        match t.kind {
+            Kind::Failure => '✗',
+            Kind::Host => '●',
+            Kind::Result => '◆',
+            Kind::Hint => '?',
+        }
+    } else {
+        t.glyph
+    };
     let (end, cut) = fits(&clean, CELLS - 3);
     let mut text = clean[..end].to_owned();
     if cut {
@@ -388,10 +407,53 @@ fn drawn(t: &Toast, frame: u64) -> String {
     let text = text.replace('#', "##");
     debug_assert!(columns(&clean[..end]) <= CELLS - 3);
     format!(
-        "#[fg=#{ink:06x},bg=#{paper:06x}] {} #[fg=#{:06x}]{text} #[default]",
-        t.glyph,
+        "#[fg=#{ink:06x},bg=#{paper:06x}] {glyph} #[fg=#{:06x}]{text} #[default]",
         theme::TEXT
     )
+}
+
+/// Board 43's `next nothing needs you · 2 working`: the verb bold in the glyph's place, the text, its details (after the first ` · `) dim. The
+/// details that do not fit go whole, from the last.
+fn led(lead: &str, clean: &str, frame: u64) -> String {
+    let room = CELLS - 3 - (lead.len() - 1);
+    let mut parts = clean.split(" · ");
+    let main = parts.next().unwrap_or_default();
+    let (end, cut) = fits(main, room);
+    let mut shown = main[..end].to_owned();
+    if cut {
+        shown.push('…');
+    }
+    let main_chars = shown.chars().count();
+    if !cut {
+        for p in parts {
+            if columns(&shown) + 3 + columns(p) > room {
+                break;
+            }
+            shown.push_str(" · ");
+            shown.push_str(p);
+        }
+    }
+    let n = shown.chars().count();
+    let keep = if frame < 3 {
+        (n * frame as usize).div_ceil(3)
+    } else {
+        n
+    };
+    let head: String = shown.chars().take(keep.min(main_chars)).collect();
+    // after the main text, its blank, then the details
+    let rest: String = shown.chars().take(keep).skip(main_chars + 1).collect();
+    let mut out = format!(
+        "#[bg=#{:06x}] #[fg=#{:06x},bold]{lead}#[nobold] #[fg=#{:06x}]{}",
+        theme::TITLE,
+        theme::UI,
+        theme::TEXT,
+        head.replace('#', "##")
+    );
+    if !rest.is_empty() {
+        let _ = write!(out, " #[fg=#{:06x}]{}", theme::DIM, rest.replace('#', "##"));
+    }
+    out.push_str(" #[default]");
+    out
 }
 
 #[cfg(test)]
@@ -713,6 +775,53 @@ mod tests {
         );
         t.tick(1300, &[(A, false), (B, false)]);
         assert_eq!(shown(&t, 1300)[0], "11:● server back online");
+    }
+
+    /// Board 43: a toast led by its verb (`next`, `back`) in place of the glyph, bold UI; the text, then its details dim; a detail that does not fit
+    /// goes whole, never cut in a word. A subject that is not a short lower-case word is no lead: the glyph of its kind instead.
+    #[test]
+    fn a_toast_led_by_its_verb() {
+        let led = |subject: &str, text: &str| Toast {
+            kind: Kind::Result,
+            glyph: LEAD,
+            subject: subject.to_owned(),
+            text: text.to_owned(),
+        };
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(
+            0,
+            Some(A),
+            &led("next", "nothing needs you · 2 working · 1 snoozed"),
+        );
+        t.tick(0, &BOTH);
+        assert_eq!(
+            shown(&t, 0),
+            ["11:next nothing needs you · 2 working · 1 snoozed"]
+        );
+        let r = t.render(0, false);
+        assert!(
+            r.contains(&format!("#[fg=#{:06x},bold]next", theme::UI))
+                && r.contains(&format!("#[fg=#{:06x}]· 2 working", theme::DIM)),
+            "{r}"
+        );
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(
+            0,
+            Some(A),
+            &led(
+                "back",
+                "no place to go back to · the chain starts at the next jump",
+            ),
+        );
+        t.tick(0, &BOTH);
+        assert_eq!(shown(&t, 0), ["11:back no place to go back to"]);
+        let mut t = Toasts::default();
+        t.tick(0, &BOTH);
+        t.push(0, Some(A), &led("#[x]", "y"));
+        t.tick(0, &BOTH);
+        assert_eq!(shown(&t, 0), ["11:◆ y"]);
     }
 
     #[test]

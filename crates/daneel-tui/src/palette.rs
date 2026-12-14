@@ -211,7 +211,7 @@ impl Palette {
                     .find(|k| k.1 == id && state.is_empty())
                     .map(|k| k.0.clone()),
                 why_not: (run == Run::Next && nothing_waits)
-                    .then_some(self.no_hosts.unwrap_or("nothing waits for you")),
+                    .then_some(self.no_hosts.unwrap_or("nothing needs you")),
                 id: full,
                 label: label.to_owned(),
                 state_at: None,
@@ -783,14 +783,14 @@ mod tests {
         let mut p = palette("", r#""busy""#);
         typed(&mut p, ">next");
         assert!(matches!(p.key(Key::Enter), Then::Stay));
-        assert_eq!(p.said.as_deref(), Some("nothing waits for you"));
+        assert_eq!(p.said.as_deref(), Some("nothing needs you"));
         let mut p = palette("", r#""done""#);
         typed(&mut p, ">next");
         assert!(matches!(p.key(Key::Enter), Then::Run(Run::Next, _))); // A snoozed ask is off the queue: nothing waits.
         let mut p = palette("", r#""ask","snoozed_until":9999999999"#);
         typed(&mut p, ">next");
         assert!(matches!(p.key(Key::Enter), Then::Stay));
-        assert_eq!(p.said.as_deref(), Some("nothing waits for you"));
+        assert_eq!(p.said.as_deref(), Some("nothing needs you"));
     }
 
     fn text(f: &Frame) -> String {

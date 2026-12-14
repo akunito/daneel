@@ -4,6 +4,7 @@ use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::local_tmux;
+use std::fmt::Write;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(1);
@@ -504,13 +505,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
         queue.extend(h.panes.iter().filter(|p| queued(p)).map(|p| (i, h, p)));
     }
     if queue.is_empty() {
-        tell(
-            config,
-            &client.name,
-            crate::toast::Kind::Result,
-            "next",
-            "nothing waits for you",
-        );
+        tell_led(config, &client.name, "next", &nothing_next(hosts));
         return Ok(());
     }
     queue.sort_by_key(|q| order(q.0, q.2));
@@ -659,22 +654,55 @@ fn set(config: &Config, var: &str, value: Option<&str>) {
     let _ = local_tmux(config, args, DEADLINE);
 }
 
+/// Board 43: what `prefix a` says when nothing waits: what there is instead (working, snoozed), from the hosts that count.
+pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
+    let (mut working, mut snoozed) = (0usize, 0usize);
+    for h in hosts.iter().filter(|h| h.counts() && h.server.is_some()) {
+        for p in &h.panes {
+            if p.state == Some(daneel_core::state::AgentState::Working) {
+                working += 1;
+            } else if crate::panel::waits(p) && p.snoozed > 0 {
+                snoozed += 1;
+            }
+        }
+    }
+    let mut said = String::from("nothing needs you");
+    if working > 0 {
+        let _ = write!(said, " · {working} working");
+    }
+    // Board 43 adds ", listed in the panel", which never fits in board 23's 48 cells after "nothing needs you · 1 snoozed".
+    if snoozed > 0 {
+        let _ = write!(said, " · {snoozed} snoozed");
+    }
+    said
+}
+
+/// Board 43's prefix b with nowhere to go back to.
+pub(crate) const NOWHERE: &str = "no place to go back to · the chain starts at the next jump";
+
 /// `prefix b`: the client goes back to where its chain of `next` began; from there, `b` again comes back to where it left.
 pub fn back(config: &Config) -> Result<(), &'static str> {
     let client = client(config)?;
     forget_gone(config);
-    let Place { pid, at: now, .. } =
-        place(config, &client.name).ok_or("there is nowhere to go back to")?;
+    // Board 43: not a failure, the state of a chain not begun.
+    let nowhere = || {
+        tell_led(config, &client.name, "back", NOWHERE);
+        Ok(())
+    };
+    let Some(Place { pid, at: now, .. }) = place(config, &client.name) else {
+        return nowhere();
+    };
     let var = format!("DANEEL_BACK_{pid}");
-    let to = get(config, &var).ok_or("there is nowhere to go back to")?;
+    let Some(to) = get(config, &var) else {
+        return nowhere();
+    };
     // Only ids, as `place` wrote them: anything else is not followed.
-    if !to
+    let ids = to
         .bytes()
-        .all(|b| b.is_ascii_digit() || b"$@%:.".contains(&b))
-    {
-        return Err("there is nowhere to go back to");
-    }
-    let (window, _) = to.split_once('.').ok_or("there is nowhere to go back to")?;
+        .all(|b| b.is_ascii_digit() || b"$@%:.".contains(&b));
+    let Some((window, _)) = to.split_once('.').filter(|_| ids) else {
+        return nowhere();
+    };
     let args = [
         "switch-client",
         "-c",
@@ -926,6 +954,27 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
     );
 }
 
+/// A result led by its verb in the glyph's place (board 43: `next nothing needs you`).
+pub fn tell_led(config: &Config, client: &str, verb: &str, what: &str) {
+    let toast = crate::toast::Toast {
+        kind: crate::toast::Kind::Result,
+        glyph: crate::toast::LEAD,
+        subject: verb.to_owned(),
+        text: what.to_owned(),
+    };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
+        return;
+    }
+    let said = format!("{verb} {what}");
+    let what = daneel_transport::last_arg(&said);
+    let _ = local_tmux(
+        config,
+        &["display-message", "-c", client, "-l", "--", &what],
+        DEADLINE,
+    );
+}
+
 /// The client that this is run for, to tell it something; `None` outside of tmux.
 pub fn whose(config: &Config) -> Option<String> {
     client(config).ok().map(|c| c.name)
@@ -933,8 +982,70 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound, hidden_after, hidden_in, in_chain};
+    use super::{bound, hidden_after, hidden_in, in_chain, nothing_next};
+    use crate::Stale;
+    use crate::panel::{Health, HostPanes, PaneRow, ServerId};
+    use daneel_core::state::{AgentState, Block};
     use std::time::Duration;
+
+    fn pane(state: Option<AgentState>, snoozed: i64) -> PaneRow {
+        PaneRow {
+            session: "s".into(),
+            window: 1,
+            pane_id: 1,
+            window_name: "w".into(),
+            command: "claude".into(),
+            state,
+            path: "/".into(),
+            title: String::new(),
+            activity: 0,
+            snoozed,
+        }
+    }
+
+    fn host(health: Health, panes: Vec<PaneRow>) -> HostPanes {
+        HostPanes {
+            name: "host-a".into(),
+            health,
+            age: Some(Duration::ZERO),
+            server: Some(ServerId {
+                pid: 1,
+                start_time: 1,
+            }),
+            panes,
+            rejected: 0,
+            stale: Stale::DEFAULT,
+        }
+    }
+
+    /// Board 43: prefix a with an empty queue says what there is instead.
+    #[test]
+    fn an_empty_queue_says_what_there_is() {
+        let w = Some(AgentState::Working);
+        let asks = Some(AgentState::Blocked(Block::Permission));
+        assert_eq!(nothing_next(&[]), "nothing needs you");
+        assert_eq!(
+            nothing_next(&[host(Health::Ok, vec![pane(w, 0), pane(None, 0)])]),
+            "nothing needs you · 1 working"
+        );
+        let both = [
+            host(Health::Ok, vec![pane(w, 0), pane(w, 0)]),
+            host(Health::Ok, vec![pane(asks, 99)]),
+        ];
+        assert_eq!(
+            nothing_next(&both),
+            "nothing needs you · 2 working · 1 snoozed"
+        );
+        assert_eq!(
+            nothing_next(&[host(Health::Ok, vec![pane(asks, 99)])]),
+            "nothing needs you · 1 snoozed"
+        );
+        // a host that does not count (never answered) is not counted
+        assert_eq!(
+            nothing_next(&[host(Health::Unknown, vec![pane(w, 0)])]),
+            "nothing needs you"
+        );
+    }
 
     /// Board 27's Hide from bar: per client, records of clients gone dropped, a host once, an empty record gone.
     #[test]
