@@ -28,7 +28,7 @@ The repository is public. Nothing private goes into code, comments, configs, tes
 - Performance first: no allocation in getters or per call on hot paths, no collection built per call, cached work instead of repeated work. Measure before optimising and say what was measured.
 - Comments only for what a future session needs: a decision and its reason, a measured gotcha (kept verbatim), a constraint the code does not show.
 - Never hard-wrap prose in Markdown, messages or docs: one paragraph, one line.
-- After any `cargo fmt`, read a Rust file again before the next exact-text edit of it a Rust file: rustfmt reflows lines, and an exact-text edit against the old layout misses (about twenty such misses in one day of work).
+- After any `cargo fmt`, read a Rust file again before the next exact-text edit of it: rustfmt reflows lines, and an exact-text edit against the old layout misses (about twenty such misses in one day of work).
 - A gate's output goes to a file, never through `| tail` or `| head`: the exit code and the failing line get lost. `scripts/flake-check` writes its log and prints the path and a summary.
 
 ## Delegating to an external model (DeepSeek)
