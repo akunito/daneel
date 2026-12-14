@@ -64,6 +64,14 @@ pub fn run(
     panel.snooze_minutes = config.snooze_minutes;
     panel.preview_lines = usize::from(config.open.preview_lines);
     panel.show_shells(config.open.show_shells);
+    panel.streamed(
+        config
+            .hosts
+            .iter()
+            .filter(|h| h.streamed)
+            .map(|h| h.name.clone())
+            .collect(),
+    );
     if let Some(s) = state {
         panel.only(s);
     }

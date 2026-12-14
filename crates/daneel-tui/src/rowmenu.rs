@@ -154,6 +154,10 @@ impl Panel {
         };
         match d {
             Do::Open if local => None,
+            // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
+            Do::Open if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
+                "its agent is sent along with every call: to show a pane it has to be installed there",
+            )),
             Do::Open => match state_of(h, self.own.name.as_deref()) {
                 HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
                 HostState::Online => no_server(),
@@ -764,8 +768,17 @@ mod tests {
         for d in [Do::View, Do::Peek, Do::Move, Do::Fork, Do::Continue] {
             assert_eq!(why(&p, d), not_built, "{d:?}");
         }
-        let b = on("host-b", 5);
+        let mut b = on("host-b", 5);
         assert_eq!(why(&b, Do::Open), None, "another machine's: a view of it");
+        b.streamed(vec!["host-b".to_owned()]);
+        assert_eq!(
+            why(&b, Do::Open).as_deref(),
+            Some(
+                "its agent is sent along with every call: to show a pane it has to be installed there"
+            ),
+            "board 44: a streamed host's panes cannot open in a tab"
+        );
+        b.streamed(Vec::new());
         assert_eq!(why(&b, Do::Seen).as_deref(), Some("it is not done"));
         assert_eq!(
             why(&b, Do::Rename).as_deref(),

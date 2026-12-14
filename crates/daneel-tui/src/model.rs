@@ -156,6 +156,8 @@ pub struct Panel {
     pub(crate) preview_lines: usize,
     /// `panel.show_shells`: panes with no agent are rows too.
     pub(crate) show_shells: bool,
+    /// The hosts whose agent is sent along with every call (`deliver = "streamed"`): their panes cannot open in a tab (board 44).
+    pub(crate) streamed: Vec<String>,
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
@@ -213,6 +215,7 @@ impl Panel {
             snooze_minutes: 15,
             preview_lines: 6,
             show_shells: false,
+            streamed: Vec::new(),
             utc_offset: 0,
             lines: Vec::new(),
             calm: false,
@@ -495,13 +498,18 @@ impl Panel {
         Then::Stay
     }
 
-    /// Only the panes of that machine; its heading stays, with its health, also when it has none.
+    /// The hosts of `deliver = "streamed"`.
+    pub fn streamed(&mut self, names: Vec<String>) {
+        self.streamed = names;
+    }
+
     /// panel.show_shells.
     pub fn show_shells(&mut self, on: bool) {
         self.show_shells = on;
         self.arrange();
     }
 
+    /// Only the panes of that machine; its heading stays, with its health, also when it has none.
     pub fn only_host(&mut self, name: &str) {
         self.only_host = Some(name.to_owned());
         self.arrange();
