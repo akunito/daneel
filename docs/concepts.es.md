@@ -109,7 +109,7 @@ Mover una sesión de Claude Code necesita sus ficheros en los dos equipos y una 
 
 - **Terminales** — cualquier terminal que corra tmux. `TERM` dentro de tmux es el `default-terminal` de tmux, así que un equipo remoto nunca necesita la entrada terminfo de tu terminal; Daneel fija `TERM` de forma explícita en sus vistas.
 - **Color verdadero y Shift+Enter** — el color de 24 bits pasa por tmux anidado cuando se declara; Shift+Enter como `ESC [13;2u` cruzó intacto dos servidores tmux anidados (*medido*).
-- **Portapapeles OSC 52** — permite que un programa, aunque esté en otro equipo, ponga algo en tu portapapeles local. tmux lo manda a todos los clientes que muestran el panel, así que copiar en una ventana compartida llena el portapapeles de todos los clientes que lo muestran.
+- **Portapapeles OSC 52** — permite que un programa ponga algo en tu portapapeles local. tmux lo manda a todos los clientes que muestran el panel, así que copiar en una ventana compartida llena el portapapeles de todos los clientes que lo muestran. Una vista de Daneel de un panel de otro equipo no deja pasar ninguno: ni una escritura en el portapapeles ni un passthrough (`DCS tmux;`) de un programa de allí llega a tu tmux ni a tu terminal (*medido*: sin el filtro llegaban los dos, fuera cual fuera el `TERM` de la vista).
 - **Eventos de foco** — un panel cuenta como enfocado si lo muestra cualquier cliente enfocado. Es uno de los motivos para guardar «visto» por servidor: el foco no se informa bien por cliente (los móviles y los clientes fantasma a menudo no informan nada).
 - **Anchos de caracteres** — el ancho que cuenta es el de tmux, así que Daneel calibra sus tablas contra el servidor con `display -p '#{w:…}'` en vez de fiarse de la biblioteca de C.
 
