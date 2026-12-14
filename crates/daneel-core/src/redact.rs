@@ -261,8 +261,9 @@ fn secret_name(name: &[u8]) -> Option<&'static str> {
         return Some("token");
     }
     let [.., before, last] = words else {
-        // One word: `PWD`, `token`, `key` are said far too often for something else.
-        return None;
+        // One word: `PWD` and `key` are said far too often for something else. `token` is not, any more (L5 run, 2026-12-14: `token=…` reached
+        // the file); what keeps `let token = parse(input);` is the value's own test.
+        return is(last, "token").then_some("token");
     };
     // `max_tokens`, `input_tokens` are counts.
     if is(last, "token") {
@@ -1279,6 +1280,111 @@ mod tests {
         ),
     ];
 
+    /// L5 run (2026-12-14): a lowercase or one-word name was not one, `token=…` and `token: …` reached the file. Whole-word names in any case,
+    /// `=` and `:`, blanks around them, as env, shell, YAML and JSON write them.
+    const NAMED: [(&str, &str, &str); 14] = [
+        (
+            "token=abcd1234secretvalue",
+            "token=«redacted:token»",
+            "abcd1234",
+        ),
+        (
+            "token: abcd1234secretvalue",
+            "token: «redacted:token»",
+            "abcd1234",
+        ),
+        (
+            "Token = abcd1234secretvalue",
+            "Token = «redacted:token»",
+            "abcd1234",
+        ),
+        (
+            "TOKEN=abcd1234secretvalue",
+            "TOKEN=«redacted:token»",
+            "abcd1234",
+        ),
+        (
+            "export token=abcd1234secretvalue",
+            "export token=«redacted:token»",
+            "abcd1234",
+        ),
+        (
+            "  token: 'abcd1234secretvalue'",
+            "  token: '«redacted:token»'",
+            "abcd1234",
+        ),
+        (
+            "{\"token\": \"abcd1234secretvalue\"}",
+            "{\"token\": \"«redacted:token»\"}",
+            "abcd1234",
+        ),
+        (
+            "Secret = abcd1234secretvalue",
+            "Secret = «redacted:secret»",
+            "abcd1234",
+        ),
+        (
+            "PASSWORD: hunter22x",
+            "PASSWORD: «redacted:password»",
+            "hunter22x",
+        ),
+        (
+            "Password=hunter22x",
+            "Password=«redacted:password»",
+            "hunter22x",
+        ),
+        (
+            "api_key: abcd1234secretvalue",
+            "api_key: «redacted:api_key»",
+            "abcd1234",
+        ),
+        (
+            "Api-Key = abcd1234secretvalue",
+            "Api-Key = «redacted:api_key»",
+            "abcd1234",
+        ),
+        (
+            "X-Api-Key: abcd1234secretvalue",
+            "X-Api-Key: «redacted:api_key»",
+            "abcd1234",
+        ),
+        (
+            "{\"Token\":\"abcd1234secretvalue\"}",
+            "{\"Token\":\"«redacted:token»\"}",
+            "abcd1234",
+        ),
+    ];
+
+    #[test]
+    fn a_name_in_any_case_and_of_one_word() {
+        for (line, want, secret) in NAMED {
+            let got = text(line);
+            assert_eq!(got, want, "{line}");
+            assert!(!got.contains(secret), "{line}");
+        }
+    }
+
+    /// What a bare `token` must leave alone: code, counts, types and words.
+    #[test]
+    fn a_bare_token_that_holds_none() {
+        for line in [
+            "let token = parse(input);",
+            "token = next_token(&mut lexer)?;",
+            "max_tokens: 4096",
+            "tokens=12",
+            "token_count=3",
+            "token: string",
+            "token: 42",
+            "token: true",
+            "token=$TOKEN",
+            "Next token: <none>",
+            "for token in tokens {",
+            "if token == \"x\" {",
+        ] {
+            assert_eq!(text(line), line, "{line}");
+        }
+    }
+
     #[test]
     fn the_corpus_never_shows_the_secret() {
         for (line, want, secret) in SECRETS {
@@ -1985,7 +2091,12 @@ mod tests {
             (b"GPG_PASSPHRASE", Some("password")),
             (b"MYAPIKEY", Some("api_key")),
             (b"APITOKEN", Some("token")),
-            (b"token", None),
+            // one word: a token in any case (L5 run); counts, keys and the shell's PWD are not
+            (b"token", Some("token")),
+            (b"Token", Some("token")),
+            (b"tokens", None),
+            (b"key", None),
+            (b"PWD", None),
         ] {
             assert_eq!(secret_name(name), kind, "{}", String::from_utf8_lossy(name));
         }
