@@ -65,6 +65,8 @@
           shellcheck
           # Only its test files, which are data.
           toml-test
+          # flock, for checks.land
+          util-linux
           zsh
           ;
       };
@@ -407,8 +409,8 @@
             done
           '';
 
-          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock (not in `tools`: versions.txt tracks those).
-          land = mkCheck "land" [ tools.gitMinimal pkgs.util-linux ] ''
+          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock.
+          land = mkCheck "land" [ tools.gitMinimal tools.util-linux ] ''
             export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
             scripts/check-land
           '';
