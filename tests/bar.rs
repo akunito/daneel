@@ -2175,9 +2175,11 @@ fn the_view_header_says_where_and_what() {
         return;
     }
     let s = Server::start("vhead");
+    // -u: the flake sandbox has no UTF-8 locale, and tmux prints every non-ASCII character as _ without it (measured 2026-12-14, the
+    // gate; the working tree passed with a UTF-8 locale)
     s.ok(&["set-option", "-w", "-t", "0", "@daneel_host", "host-b"]);
     s.ok(&["set-environment", "-gh", "DANEEL_SELF", "host-a"]);
-    let pane = s.ok(&["display-message", "-p", "#{pane_id}"]);
+    let pane = s.ok(&["-u", "display-message", "-p", "#{pane_id}"]);
     // Measured on the lab's tmux: select-pane -T expands formats in the title (`#{pid}` became a number), which a real title never does; the title comes by OSC 2, as an agent's does.
     let raw = |title: &str| {
         s.ok(&[
@@ -2194,11 +2196,11 @@ fn the_view_header_says_where_and_what() {
             Duration::from_secs(5),
             Duration::from_millis(20),
             || {
-                let got = s.ok(&["display-message", "-p", "-t", &pane, "#{pane_title}"]);
+                let got = s.ok(&["-u", "display-message", "-p", "-t", &pane, "#{pane_title}"]);
                 (got == title).then_some(()).ok_or(got)
             },
         );
-        s.ok(&["display-message", "-p", "-t", &pane, VIEW_HEADER])
+        s.ok(&["-u", "display-message", "-p", "-t", &pane, VIEW_HEADER])
     };
     let said = |title: &str| drawn(&raw(title));
     let live = |name: &str, tail: &str| {
