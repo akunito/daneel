@@ -1,0 +1,99 @@
+#!/bin/sh
+# scripts/land and scripts/flake-check against a local bare origin, a fake nix and a fake systemd-run: no network, no nix, no hooks.
+set -eu
+src=$(cd "$(dirname "$0")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+mkdir "$t/bin"
+cat >"$t/bin/nix" <<'FAKE'
+#!/bin/sh
+echo "fake nix: $*"
+printf '%s\n' "${NIX_CONFIG:-}" >"$FAKE_ENV"
+if [ "${FAKE_RC:-0}" -ne 0 ]; then
+	echo "error: fake check failed"
+	echo "thread 'x' panicked at src/lib.rs:1:1"
+	exit "$FAKE_RC"
+fi
+FAKE
+cat >"$t/bin/systemd-run" <<'FAKE'
+#!/bin/sh
+echo "$*" >"$FAKE_SCOPE"
+while [ $# -gt 0 ]; do
+	case $1 in --user | --scope | -q) shift ;; -p) shift 2 ;; *) break ;; esac
+done
+exec "$@"
+FAKE
+chmod +x "$t/bin/nix" "$t/bin/systemd-run"
+export PATH="$t/bin:$PATH" FAKE_ENV="$t/env" FAKE_SCOPE="$t/scope"
+
+git init -q --bare -b main "$t/origin.git"
+git clone -q "$t/origin.git" "$t/w" 2>/dev/null
+cd "$t/w"
+git config core.hooksPath /dev/null
+git checkout -q -b main
+mkdir scripts
+cp "$src/land" "$src/flake-check" scripts/
+echo base >f
+git add -A
+git commit -qm base
+git push -q origin main
+
+fail() { echo "check-land: FAIL $*" >&2; exit 1; }
+has() { grep -q -e "$1" "$2" || { echo "--- $2"; cat "$2"; fail "$2 lacks: $1"; }; }
+# the assertion itself must be able to fail
+if (has 'no such line' "$t/env" 2>/dev/null) >/dev/null 2>&1; then fail "assertion cannot fail"; fi
+echo "check-land: negative case ok (a missing line is caught)"
+
+echo one >>f
+git commit -qam one
+FAKE_RC=1 scripts/land >"$t/red.out" 2>&1 && fail "red check landed"
+has 'nix exit code 1' "$t/red.out"
+has '^error: fake check failed' "$t/red.out"
+has 'panicked at' "$t/red.out"
+[ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse origin/main)" ] || fail "red check pushed"
+[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ] || fail "red check pushed (origin/main == HEAD)"
+echo "check-land: red check stops before the push ok"
+
+log=$(sed -n 's/^flake-check: log //p' "$t/red.out" | head -n 1)
+[ -f "$log" ] || fail "no log file $log"
+has 'fake nix: flake check -L' "$log"
+has 'error: fake check failed' "$log"
+echo "check-land: log file holds the output ok"
+
+has 'MemoryMax=12G' "$t/scope"
+[ ! -s "$t/env" ] || [ "$(tr -d '\n' <"$t/env")" = "" ] || fail "NIX_CONFIG set without DANEEL_BUILDERS"
+
+DANEEL_BUILDERS='ssh://builder-a x86_64-linux' DANEEL_HEAVY_LOCK="$t/lock" scripts/land --dry-run >"$t/dry.out" 2>&1 || { cat "$t/dry.out"; fail "dry run"; }
+has 'builders = ssh://builder-a x86_64-linux' "$t/env"
+has 'builders-use-substitutes = true' "$t/env"
+has 'max-jobs = 1' "$t/env"
+has 'dry run, would push' "$t/dry.out"
+[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$(git rev-parse HEAD)" ] || fail "dry run pushed"
+echo "check-land: DANEEL_BUILDERS in NIX_CONFIG, dry run ok"
+
+scripts/land >"$t/green.out" 2>&1 || { cat "$t/green.out"; fail "green land"; }
+sha=$(git rev-parse HEAD)
+has "land: pushed $sha" "$t/green.out"
+has "land: origin main is $sha" "$t/green.out"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$sha" ] || fail "origin not at $sha"
+echo "check-land: green check pushes and confirms the SHA ok"
+
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; do sleep 1; FAKE_RC=0 scripts/flake-check >/dev/null 2>&1 || fail "flake-check run $i"; done
+n=$(find "$(git rev-parse --git-common-dir)/daneel-flake-logs" -name "*.log" | wc -l)
+[ "$n" -le 20 ] || fail "$n logs kept"
+echo "check-land: only the last 20 logs kept ($n) ok"
+
+git clone -q "$t/origin.git" "$t/o"
+(cd "$t/o" && git config core.hooksPath /dev/null && echo theirs >f && git commit -qam theirs && git push -q origin HEAD:main)
+echo mine >f
+git commit -qam mine
+before=$(git rev-parse HEAD)
+scripts/land >"$t/conf.out" 2>&1 && fail "conflict landed"
+has 'conflicts in: f' "$t/conf.out"
+[ "$(git rev-parse HEAD)" = "$before" ] || fail "HEAD moved after abort"
+[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ] || fail "rebase left running"
+echo "check-land: rebase conflict aborts cleanly ok"
+
+echo "check-land: ok"

@@ -1,0 +1,70 @@
+#!/bin/sh
+# The one way a worker lands a branch on main: clean tree, rebase on origin/main, scripts/flake-check -L (log path in its output), push, confirm.
+#   land [--dry-run]    --dry-run stops after the check and prints what it would push
+# DANEEL_HEAVY_LOCK   path of a lock file: the check and the push run under `flock` on it, so heavy jobs of several workers queue
+# DANEEL_BUILDERS     a Nix remote-builder spec line: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs = 1
+# The pre-push hook checks that the tree was green; nothing is forced. A conflict aborts the rebase and lists the files.
+set -eu
+dry=0
+case "${1:-}" in
+'') ;;
+--dry-run) dry=1 ;;
+*) echo "usage: land [--dry-run]" >&2; exit 2 ;;
+esac
+cd "$(git rev-parse --show-toplevel)"
+if [ -n "$(git status --porcelain)" ]; then
+	echo "land: the working tree differs from HEAD: commit or stash first" >&2
+	exit 1
+fi
+
+locked() {
+	if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then flock "$DANEEL_HEAVY_LOCK" "$@"; else "$@"; fi
+}
+
+git fetch origin
+if ! git rebase origin/main; then
+	files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+	git rebase --abort
+	echo "land: rebase on origin/main conflicts in: $files" >&2
+	exit 1
+fi
+
+if [ -n "${DANEEL_BUILDERS:-}" ]; then
+	NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
+}builders = $DANEEL_BUILDERS
+builders-use-substitutes = true
+max-jobs = 1"
+	export NIX_CONFIG
+fi
+# the scope runs the command with this environment, NIX_CONFIG included
+if command -v systemd-run >/dev/null 2>&1; then
+	if ! locked systemd-run --user --scope -q -p MemoryMax=12G scripts/flake-check -L; then
+		echo "land: the check is red: nothing pushed (summary and log path above)" >&2
+		exit 1
+	fi
+elif ! locked scripts/flake-check -L; then
+	echo "land: the check is red: nothing pushed (summary and log path above)" >&2
+	exit 1
+fi
+
+sha=$(git rev-parse HEAD)
+if [ "$dry" -eq 1 ]; then
+	echo "land: dry run, would push $sha to origin main:"
+	git log --oneline origin/main..HEAD
+	exit 0
+fi
+locked git push origin HEAD:main
+echo "land: pushed $sha"
+tries=0
+remote=
+until [ "$remote" = "$sha" ] || [ "$tries" -ge 5 ]; do
+	[ "$tries" -gt 0 ] && echo "land: origin answered ${remote:-nothing}, retrying (stale refs right after a push)"
+	[ "$tries" -gt 0 ] && sleep 2
+	remote=$(git ls-remote origin refs/heads/main | cut -f1)
+	tries=$((tries + 1))
+done
+if [ "$remote" != "$sha" ]; then
+	echo "land: origin main is ${remote:-unknown}, not $sha, after $tries tries" >&2
+	exit 1
+fi
+echo "land: origin main is $sha"
