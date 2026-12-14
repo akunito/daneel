@@ -256,6 +256,18 @@ fn change_many(
     dry: bool,
 ) -> Result<Change, Error> {
     let (key, value) = (&edits[0].0, edits[0].1.as_ref());
+    // ANSWER d5d-self-name: a key of one machine is never written to the config.toml that machines share
+    if scope == Scope::Shared
+        && let Some((k, _)) = edits
+            .iter()
+            .find(|(k, _)| super::keys::find(k).is_some_and(|r| r.scope == Scope::Local))
+    {
+        return Err(Error::new(
+            Code::Usage,
+            format!("{k} is this machine's: it goes in local.toml (--scope local), never in the config.toml that machines share"),
+        )
+        .at(k.clone()));
+    }
     let own = parse_key(key)?;
     let name = if scope == Scope::Local {
         "local"

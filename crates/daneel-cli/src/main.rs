@@ -2117,8 +2117,14 @@ fn init_write() -> Result<Output, Error> {
         ("file", Value::from(file.display().to_string())),
         ("hosts", Value::Int(found.hosts.len() as i64)),
     ]);
+    // this machine's name went to local.toml (ANSWER d5d-self-name)
+    let local = if found.self_name.is_some() {
+        " (and local.toml: this machine's name)"
+    } else {
+        ""
+    };
     Ok(Output::ok(
-        format!("wrote {shown} · {}\n{next}\n", found.written()),
+        format!("wrote {shown}{local} · {}\n{next}\n", found.written()),
         json,
     ))
 }

@@ -540,10 +540,21 @@ fn a_first_configuration() {
     let (rc, said) = run(&["init", "--detect", "--write"]);
     assert_eq!(rc, Some(0), "{said}");
     assert!(
-        said.starts_with("wrote ~/c/daneel/config.toml · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true"),
+        said.starts_with(
+            "wrote ~/c/daneel/config.toml (and local.toml: this machine's name) · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true"
+        ),
         "{said}"
     );
-    assert_eq!(h.get("config.toml"), text);
+    // the same text, this machine's name in local.toml and the hosts in config.toml (ANSWER d5d-self-name)
+    assert_eq!(h.get("local.toml") + &h.get("config.toml"), text);
+    assert!(!h.get("config.toml").contains("[self]"));
+    // a key of one machine is never written to the shared file
+    let (rc, _) = run(&["config", "set", "self.name", "host-x", "--scope", "shared"]);
+    assert_eq!(rc, Some(2));
+    assert!(!h.get("config.toml").contains("host-x"));
+    let (rc, _) = run(&["config", "set", "self.name", "host-x", "--scope", "local"]);
+    assert_eq!(rc, Some(0));
+    std::fs::remove_file(h.dir().join("local.toml")).expect("rm");
     let (rc, _) = run(&["init", "--detect", "--write"]);
     assert_eq!(rc, Some(3));
     for bad in [

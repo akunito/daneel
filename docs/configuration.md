@@ -113,7 +113,8 @@ Host names are 1 to 32 lower-case letters, digits and dashes, not starting with 
 
 ```sh
 daneel init --detect                      # a first configuration to look through, from the names in ~/.ssh/config
-daneel init --detect --write              # the same, written to config.toml, every host off; never over a configuration that is there
+daneel init --detect --write              # the same, written: hosts to config.toml (every one off), this machine's name to local.toml
+daneel setup                              # board 42's first run, step by step: the change is shown before anything is written
 daneel config validate                    # is it right? If not: which file and, in TOML, which line
 daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything
 daneel config get poll.interval_ms        # its value, default, file, scope (which file settings write it to) and apply (what makes it show)
@@ -126,7 +127,7 @@ daneel config set poll.interval_ms 3000   # in local.toml, which goes before eve
 daneel config unset poll.interval_ms
 ```
 
-To start with: `daneel init --detect` to look through what it proposes, `daneel init --detect --write` to write it (every host off; a file that is there is never overwritten, `file_exists`; a config.json that Home Manager links gets the nix lines to add instead, `managed_file`), then `daneel config set hosts.NAME.enabled true` for the hosts you want, `daneel doctor` and `daneel client run`.
+To start with: `daneel init --detect` to look through what it proposes, `daneel init --detect --write` to write it (the hosts in config.toml, every one off, and this machine's name in local.toml, which is never shared; a file that is there is never overwritten, `file_exists`; a config.json that Home Manager links gets the nix lines to add instead, `managed_file`), then `daneel config set hosts.NAME.enabled true` for the hosts you want, `daneel doctor` and `daneel client run`.
 
 `set` and `unset` leave the rest of `local.toml` as it is, comments too, and change nothing unless the whole configuration is right afterwards; with `--dry-run` they only show the result. `--scope shared` writes `config.toml` instead, `--scope machine` its `[machine.<self.name>]` table (`config get` says which scope a key belongs in); a file that is a link (Home Manager's) is never written, and neither is a `config.toml` beside a `config.json`: both end with exit 3 and say what to change instead. `unset hosts.host-b` takes all of a host out of `local.toml`. A `local.toml` that is a link belongs to whatever made the link and is not touched, and neither is anything where there is a `local.json` (exit status 3). A service that runs has to be started again to see a change.
 

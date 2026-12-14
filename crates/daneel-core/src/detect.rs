@@ -63,12 +63,21 @@ impl Found {
         }
     }
 
-    /// As a configuration file.
+    /// As a configuration file: this machine's part (local.toml), then the shared one (config.toml).
     pub fn to_toml(&self) -> String {
+        self.local_toml() + &self.shared_toml()
+    }
+
+    /// This machine's name: a key of local.toml, never of a config.toml that other machines share (ANSWER d5d-self-name).
+    pub fn local_toml(&self) -> String {
+        self.self_name.as_ref().map_or(String::new(), |n| {
+            format!("[self]\nname = {}\n\n", quote(n))
+        })
+    }
+
+    /// The hosts, every one off.
+    pub fn shared_toml(&self) -> String {
         let mut t = String::new();
-        if let Some(n) = &self.self_name {
-            let _ = writeln!(t, "[self]\nname = {}\n", quote(n));
-        }
         if !self.hosts.is_empty() {
             t.push_str(
                 "# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n",
@@ -160,9 +169,13 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|x| x == "json" || x == "toml"))
     });
-    for f in [dir.join("config.toml"), dir.join("config.json")]
-        .into_iter()
-        .chain(part)
+    for f in [
+        dir.join("config.toml"),
+        dir.join("config.json"),
+        dir.join("local.toml"),
+    ]
+    .into_iter()
+    .chain(part)
     {
         if std::fs::symlink_metadata(&f).is_ok() {
             return Err(Error::new(
@@ -174,25 +187,37 @@ pub fn write(dir: &std::path::Path, found: &Found) -> Result<std::path::PathBuf,
             ));
         }
     }
-    let file = dir.join("config.toml");
-    let failed = |e: std::io::Error| {
+    std::fs::create_dir_all(dir).map_err(|e| {
         Error::new(
             Code::ConfigWrite,
-            format!("cannot write {}: {e}", file.display()),
+            format!("cannot write {}: {e}", dir.display()),
         )
-    };
-    std::fs::create_dir_all(dir).map_err(failed)?;
-    // create_new: one that appeared since the look above is not overwritten either
-    let mut f = std::fs::File::create_new(&file).map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => Error::new(
-            Code::FileExists,
-            format!("{} is already there", file.display()),
-        ),
-        _ => failed(e),
     })?;
-    std::io::Write::write_all(&mut f, found.to_toml().as_bytes())
-        .and_then(|()| f.sync_all())
-        .map_err(failed)?;
+    // create_new: one that appeared since the look above is not overwritten either
+    let make = |file: &std::path::Path, text: &str| {
+        let failed = |e: std::io::Error| {
+            Error::new(
+                Code::ConfigWrite,
+                format!("cannot write {}: {e}", file.display()),
+            )
+        };
+        let mut f = std::fs::File::create_new(file).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Error::new(
+                Code::FileExists,
+                format!("{} is already there", file.display()),
+            ),
+            _ => failed(e),
+        })?;
+        std::io::Write::write_all(&mut f, text.as_bytes())
+            .and_then(|()| f.sync_all())
+            .map_err(failed)
+    };
+    let file = dir.join("config.toml");
+    make(&file, &found.shared_toml())?;
+    // this machine's name in local.toml (ANSWER d5d-self-name)
+    if found.self_name.is_some() {
+        make(&dir.join("local.toml"), &found.local_toml())?;
+    }
     Ok(file)
 }
 
@@ -246,9 +271,12 @@ mod tests {
         assert!(
             text.contains("[hosts.laptop]")
                 && text.contains("enabled = false")
-                && text.contains("name = \"desk\""),
+                && !text.contains("[self]"),
             "{text}"
         );
+        // this machine's name in local.toml, never in the shared file (ANSWER d5d-self-name)
+        let local = std::fs::read_to_string(dir.join("daneel/local.toml")).expect("local.toml");
+        assert_eq!(local, "[self]\nname = \"desk\"\n\n");
         assert_eq!(f.written(), "2 hosts, both off");
         let again = write(&dir.join("daneel"), &f).expect_err("there");
         assert_eq!(again.code, crate::Code::FileExists);
