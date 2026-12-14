@@ -767,6 +767,12 @@ fn run(a: &Args) -> Result<Output, Error> {
         // Board 46: a session on a host, as the dialog makes it; it starts a program on another machine, so --dry-run says what it would do
         #[cfg(feature = "client")]
         ["new", folder @ ..] if a.popup && !a.json && folder.len() <= 1 => {
+            // the dialog asks for these itself (audit: they were taken and dropped)
+            if a.name.is_some() || a.dry_run {
+                return Err(usage(
+                    "new --popup takes --on and a folder, not --name or --dry-run",
+                ));
+            }
             let c = load(a)?;
             let host = match &a.on {
                 Some(h) => Some(host_named(&c, h)?),

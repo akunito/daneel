@@ -887,6 +887,7 @@ fn new_makes_a_session_on_a_host() {
     for args in [
         &["fix", "--popup", "@1"][..],
         &["new", "--popup", "--on", "host-a"],
+        &["new", "--popup", "--on", "@1"],
         &["new", "--popup"],
     ] {
         let o = daneel(&h, args);
