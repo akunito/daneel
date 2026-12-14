@@ -1,7 +1,7 @@
 //! Changes of the configuration: in `local.toml`, the layer that goes before every other one, unless a scope says `config.toml` (shared) or its
 //! `[machine.<self.name>]` table (machine).
 
-use super::keys::Scope;
+use super::keys::{Kind, Scope};
 use super::layers::{Layer, Layers, parse_key, with_layer};
 use crate::error::{Code, Error};
 use daneel_json::Value as Json;
@@ -47,6 +47,46 @@ pub fn set_in(
                 _ => Err(e),
             }
         }),
+    }
+}
+
+/// Several keys of one scope's file in one change, checked as a whole: all of them or none (the settings popup's Apply, D6). Each text is typed by
+/// its key's kind (`typed`); `None` unsets.
+pub fn set_many(
+    dir: &Path,
+    scope: Scope,
+    edits: &[(String, Option<String>)],
+    dry: bool,
+) -> Result<Change, Error> {
+    if edits.is_empty() {
+        return Err(Error::new(Code::Usage, "nothing to change"));
+    }
+    let edits: Vec<(String, Option<Value>)> = edits
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_deref().map(|t| typed(k, t))))
+        .collect();
+    change_many(dir, scope, &edits, dry)
+}
+
+/// A text as a key of its kind wants it: what can only be text stays text (an alias `true`, a level `debug`); numbers and booleans as TOML reads
+/// them; a list only when written as one. Text when it is not TOML: the check then says what is wrong with it.
+pub fn typed(key: &str, text: &str) -> Value {
+    let as_text = || Value::Str(text.to_owned());
+    let toml = || daneel_toml::parse_value(text).unwrap_or_else(|_| as_text());
+    match super::keys::find(key).map(|k| k.kind) {
+        Some(
+            Kind::Enum(_)
+            | Kind::Name
+            | Kind::Label
+            | Kind::Program
+            | Kind::Path
+            | Kind::Hours
+            | Kind::Size(..),
+        ) => as_text(),
+        Some(Kind::Keys | Kind::Paths | Kind::Words(_)) if !text.trim_start().starts_with('[') => {
+            as_text()
+        }
+        _ => toml(),
     }
 }
 

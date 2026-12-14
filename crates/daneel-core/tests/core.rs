@@ -984,3 +984,80 @@ fn new_roots_are_absolute_folders() {
         );
     }
 }
+
+/// The settings popup's Apply (D6): several keys of one file in one change, each value typed by its key's kind, an unset among them.
+#[test]
+fn many_keys_in_one_change_typed_by_kind() {
+    use daneel_core::config::edit::set_many;
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("many");
+    d.put(
+        "config.toml",
+        "[hosts.host-a]\nalias = \"a\"\n[hosts.host-b]\n",
+    );
+    d.put("local.toml", "[log]\nlevel = \"warn\"\n");
+    let edits = [
+        // a label that looks like a boolean stays text
+        ("hosts.host-a.alias".to_owned(), Some("true".to_owned())),
+        ("poll.interval_ms".to_owned(), Some("3000".to_owned())),
+        ("panel.show_shells".to_owned(), Some("true".to_owned())),
+        ("log.level".to_owned(), None),
+    ];
+    // one file per scope: the local key goes alone. A change holds the lock until it is dropped, written or not: the next one waits for it.
+    let shared = set_many(&d.0, Scope::Shared, &edits[..3], false).expect("valid");
+    shared.write().expect("written");
+    assert_eq!(
+        set_many(&d.0, Scope::Local, &edits[3..], false)
+            .expect_err("held")
+            .code,
+        Code::ConfigWrite
+    );
+    drop(shared);
+    set_many(&d.0, Scope::Local, &edits[3..], false)
+        .expect("valid")
+        .write()
+        .expect("written");
+    let text = std::fs::read_to_string(d.0.join("config.toml")).expect("read");
+    assert!(text.contains("alias = \"true\""), "{text}");
+    assert!(text.contains("interval_ms = 3000"), "{text}");
+    assert!(text.contains("show_shells = true"), "{text}");
+    let local = std::fs::read_to_string(d.0.join("local.toml")).unwrap_or_default();
+    assert!(!local.contains("level"), "{local}");
+    assert_eq!(load_dir(&d.0).expect("valid").log_level, Level::Info);
+}
+
+/// All of them or none: one wrong value and the file stays as it was; a key of this machine never goes to the shared file.
+#[test]
+fn many_keys_all_or_none() {
+    use daneel_core::config::edit::set_many;
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("many-none");
+    let before = "[hosts.host-a]\n[poll]\ninterval_ms = 2000\n";
+    d.put("config.toml", before);
+    let edits = [
+        ("poll.interval_ms".to_owned(), Some("3000".to_owned())),
+        ("poll.timeout_ms".to_owned(), Some("-5".to_owned())),
+    ];
+    let e = set_many(&d.0, Scope::Shared, &edits, false).expect_err("a wrong one");
+    assert_eq!(e.code, Code::ConfigInvalid, "{e:?}");
+    assert_eq!(e.path.as_deref(), Some("poll.timeout_ms"), "{e:?}");
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("config.toml")).expect("read"),
+        before
+    );
+    let e = set_many(
+        &d.0,
+        Scope::Shared,
+        &[("self.name".to_owned(), Some("host-a".to_owned()))],
+        true,
+    )
+    .expect_err("this machine's");
+    assert_eq!(e.code, Code::Usage, "{e:?}");
+    // a dry change writes nothing and holds no lock
+    let c = set_many(&d.0, Scope::Shared, &edits[..1], true).expect("valid");
+    drop(c);
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("config.toml")).expect("read"),
+        before
+    );
+}
