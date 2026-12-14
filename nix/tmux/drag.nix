@@ -294,8 +294,9 @@ let
     { name = "Swap places"; key = "s"; run = ''{ swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''; }
     { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}"''; }
     null
-    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split right into it"; key = "|"; run = ''{ join-pane -h -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''; }
-    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split below into it"; key = "-"; run = ''{ join-pane -v -s "${source}" -t "${target}" ; select-window -t "${target}" ; ${rowsNow} }''; }
+    # join-pane without -d selects the target window; a select-window after it aborted tmux 3.8 (flake.nix: selectAfterRenumber)
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split right into it"; key = "|"; run = ''{ join-pane -h -s "${source}" -t "${target}" ; ${rowsNow} }''; }
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split below into it"; key = "-"; run = ''{ join-pane -v -s "${source}" -t "${target}" ; ${rowsNow} }''; }
     null
     # a tab of another machine on one of here: s i m only (board 26)
     { name = "#{?#{&&:#{e|>|:#{server_sessions},1},#{!:${mirror}}},,-}Link into session…"; key = "#"; run = ''{ choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''; }

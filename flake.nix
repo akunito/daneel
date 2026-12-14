@@ -519,6 +519,12 @@
               # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
               dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
               notUndone = text: lib.subtractLists (dnd (lib.concatLines bar.undrag)) (dnd text);
+              # tmux 3.8 and 3.8a abort (fatalx "bad index" in winlink_find_by_index), measured 2026-12-15: select-window gives its hook the command
+              # list's current state unchecked, and refreshes it only when the selection changes. A kill-window, a join-pane that empties its source
+              # or a move-window -r before it in the same list, with renumber-windows on, frees every winlink (session_renumber_windows): when the
+              # target is already current, the hook reads the freed one (valgrind: invalid read in event_payload_set_target; 3.7b clean). So no
+              # select-window right after one of those; join-pane without -d selects the target itself.
+              selectAfterRenumber = text: builtins.length (builtins.filter builtins.isList (builtins.split "(join-pane|kill-window|move-window -r)[^;\n]*; *select-window" text));
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
               paneStock = ./nix/tmux/pane-stock.conf;
@@ -530,6 +536,7 @@
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
+            assert selectAfterRenumber onText == 0 && selectAfterRenumber "{ join-pane -h -s \"$1:@2\" -t \"$1:@3\" ; select-window -t \"$1:@3\" }" == 1;
             assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
