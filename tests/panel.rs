@@ -1116,3 +1116,85 @@ fn a_streamed_host_does_not_open_here() {
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
     assert!(!names.contains("host-b"), "no view tab: {names}");
 }
+
+/// Board 42: where there is no configuration, the panel's key opens the setup. Ticked, checked (a host that does not answer shows ⚠ and
+/// stays on), the change shown, then written: the name and preset in local.toml, the host in config.toml. esc writes nothing.
+#[test]
+fn first_run_opens_the_setup() {
+    if !tmux_present() {
+        return;
+    }
+    let (w, h) = (100, 40);
+    let s = server("first-run", w, h, "{}");
+    let root = s.root().to_path_buf();
+    let dir = root.join("c/daneel");
+    std::fs::remove_file(dir.join("config.json")).expect("rm");
+    std::fs::create_dir_all(root.join(".ssh")).expect("mkdir");
+    // a proxy that ends at once: ssh fails without any network, and doctor says so
+    std::fs::write(
+        root.join(".ssh/config"),
+        "Host laptop\n  ProxyCommand false\nHost server\n",
+    )
+    .expect("write");
+    let runtime = root.join("r");
+    run(&s, &root, &runtime);
+    wait_for(&s, |t| {
+        t.contains("step 1 of 5") && t.contains("from the hostname")
+    });
+    // esc at step 2: nothing is written
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    wait_for(&s, |t| t.contains("[ ] laptop") && t.contains("[ ] server"));
+    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    wait_for(&s, |t| t.contains("rc 0"));
+    assert!(
+        !dir.join("config.toml").exists() && !dir.join("local.toml").exists(),
+        "esc wrote something"
+    );
+    run(&s, &root, &runtime);
+    wait_for(&s, |t| t.contains("step 1 of 5"));
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    wait_for(&s, |t| t.contains("[ ] laptop"));
+    s.ok(&["send-keys", "-t", PANE, "Space", "Enter"]);
+    let t = wait_for(&s, |t| t.contains("⚠ laptop"));
+    assert!(
+        t.contains("step 3 of 5") && t.contains("C checks again"),
+        "{t}"
+    );
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    wait_for(&s, |t| {
+        t.contains("step 4 of 5") && t.contains("(•) default")
+    });
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    let t = wait_for(&s, |t| {
+        t.contains("step 5 of 5") && t.contains("config.toml would become")
+    });
+    assert!(
+        t.contains("local.toml would become")
+            && t.contains("+ [hosts.laptop]")
+            && t.contains("+ enabled = true"),
+        "{t}"
+    );
+    assert!(!dir.join("config.toml").exists(), "written before ⏎");
+    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    let t = wait_for(&s, |t| t.contains("rc 0"));
+    assert!(
+        t.contains("configuration written · 1 host on · daneel client run"),
+        "{t}"
+    );
+    let shared = std::fs::read_to_string(dir.join("config.toml")).expect("config.toml");
+    let local = std::fs::read_to_string(dir.join("local.toml")).expect("local.toml");
+    assert!(
+        shared.contains("[hosts.laptop]")
+            && shared.contains("enabled = true")
+            && !shared.contains("server"),
+        "{shared}"
+    );
+    assert!(
+        local.contains("[self]") && local.contains("preset = \"default\""),
+        "{local}"
+    );
+    // configured now: the panel is the panel
+    run(&s, &root, &runtime);
+    let t = wait_for(&s, |t| !t.trim().is_empty());
+    assert!(!t.contains("first run on"), "{t}");
+}

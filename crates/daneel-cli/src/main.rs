@@ -51,6 +51,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   doctor                  check the configuration and every host
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
+  setup                   board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first
   config validate [FILE]  check the configuration
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
@@ -428,7 +429,13 @@ fn run(a: &Args) -> Result<Output, Error> {
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let again = a.clone();
-            let c = load(a)?;
+            // board 42 A: where there is no configuration yet, the panel's key opens the setup instead (never back: setup does not exec
+            // the panel)
+            let c = match load(a) {
+                Ok(c) => c,
+                Err(e) if first_run(a, &e) => return setup(),
+                Err(e) => return Err(e),
+            };
             // `--host @N`: the N-th host of the bar (its chips' ranges are h1, h2…, in this order)
             let host = match a.host.as_deref() {
                 Some(h) => Some(host_named(&c, h)?),
@@ -446,6 +453,11 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["panel", ..] if a.json => Err(usage("panel is for people: it has no --json")),
+        #[cfg(feature = "client")]
+        ["setup"] if !a.json && a.config.is_none() => setup(),
+        ["setup"] => Err(usage(
+            "setup is for people, and writes where the configuration is looked for: no --json, no --config",
+        )),
         // `prefix a`: from a key binding, so what goes wrong is said to the client too, where somebody sees it.
         #[cfg(feature = "client")]
         [verb @ ("next" | "back")] if !a.json => {
@@ -2061,6 +2073,23 @@ fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
             .read_to_end(&mut b)?;
     }
     Ok(b)
+}
+
+/// Board 42 A: no configuration file at all where it is looked for (not one that is broken, nor one given with --config, nor no HOME).
+fn first_run(a: &Args, e: &Error) -> bool {
+    e.code == Code::ConfigMissing && a.config.is_none() && config::dir().is_some()
+}
+
+/// Board 42's setup popup, in this terminal (the panel's popup, or a shell's).
+#[cfg(feature = "client")]
+fn setup() -> Result<Output, Error> {
+    let ssh = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".ssh/config"))
+        .and_then(|f| ssh_names(&f).ok())
+        .unwrap_or_default();
+    let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
+    daneel_tui::setup_popup(&dir()?, found, runtime().as_deref())?;
+    Ok(Output::ok(String::new(), Value::Null))
 }
 
 /// Board 42's `init --detect --write`: the proposal written, every host off, and what to do next.

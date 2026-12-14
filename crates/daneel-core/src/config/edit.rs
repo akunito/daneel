@@ -449,6 +449,11 @@ fn failed(file: &Path, e: &std::io::Error) -> Error {
 }
 
 impl Change {
+    /// What the file said when the change was made: `None`, there was none (the setup popup's diff).
+    pub fn before(&self) -> Option<&str> {
+        self.before.as_deref()
+    }
+
     /// Whether there is anything to do.
     pub fn is_new(&self) -> bool {
         self.before.as_deref() != Some(&*self.text)
