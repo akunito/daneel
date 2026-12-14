@@ -750,6 +750,19 @@
                 printf 'bind -n\n' >$TMPDIR/bad.conf
                 if tm source-file ${on} $TMPDIR/bad.conf 2>/dev/null; then echo "$t: a broken line loaded" >&2; exit 1; fi
                 tm kill-server; rm -f "$s"
+                # A 3.8 client against a 3.7b server (a host after NixOS 26.11 until its server restarts, measured 2026-12-14): Daneel on and off
+                # through the client, and the server's own keys come back, not the client's.
+                if [ "$("$t" -V)" = "tmux 3.8" ]; then
+                  old=${lib.getExe tools.tmux}; cs=$TMPDIR/cs
+                  "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh
+                  "$t" -S "$cs" source-file ${on} && "$t" -S "$cs" source-file ${off} || { echo "$t: on and off through a 3.8 client to a 3.7b server failed" >&2; exit 1; }
+                  [ "$("$t" -S "$cs" display -p '#{version}')" = 3.7b ] || { echo "$t: the server is not 3.7b" >&2; exit 1; }
+                  "$old" -S "$cs" list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/cs-panes
+                  cmp -s $TMPDIR/cs-panes ${paneStock} || { echo "$t: a 3.8 client's undo did not put the 3.7b server's own pane keys back" >&2; diff $TMPDIR/cs-panes ${paneStock} >&2; exit 1; }
+                  # it can fail: the client's own keys are another file
+                  ! cmp -s ${paneStock} ${paneStock38} || { echo "the two stock files are the same: the check above proves nothing" >&2; exit 1; }
+                  "$old" -S "$cs" kill-server; rm -f "$cs"
+                fi
                 # bar.rows_max: the lines of tabs at most, the last one scrolling. The layout is a client's, so a client: attached in a pane of a
                 # second server, 45 columns, twelve tabs. Then the service's push of 2 and its `if -F` (bar.rs, the same text) lay it out again.
                 i=$TMPDIR/i o=$TMPDIR/o; ti() { "$t" -S "$i" "$@"; }
