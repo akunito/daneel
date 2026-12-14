@@ -355,6 +355,13 @@ pub static ACTIONS: &[Action] = &[
         summary: "list the tmux panes of every host",
         panel: false,
     },
+    Action {
+        id: "session.new",
+        args: &[],
+        risk: Risk::None,
+        summary: "a tmux window in a folder of a host, with an agent or a shell (board 46's dialog)",
+        panel: false,
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Action> {

@@ -474,9 +474,14 @@ fn run(a: &Args) -> Result<Output, Error> {
             let c = load(a)?;
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
-            let Some(daneel_tui::Run::Panel { state, host }) = daneel_tui::palette(&c, &runtime)?
-            else {
-                return Ok(Output::ok(String::new(), Value::Null));
+            let (state, host) = match daneel_tui::palette(&c, &runtime)? {
+                Some(daneel_tui::Run::Panel { state, host }) => (state, host),
+                // board 46: the dialog in the palette's place
+                Some(daneel_tui::Run::New) => {
+                    daneel_tui::new_popup(&c, None, "~/", Some(&runtime))?;
+                    return Ok(Output::ok(String::new(), Value::Null));
+                }
+                _ => return Ok(Output::ok(String::new(), Value::Null)),
             };
             use std::os::unix::process::CommandExt;
             let program =

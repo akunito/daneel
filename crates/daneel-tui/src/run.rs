@@ -112,6 +112,7 @@ pub fn run(
             drop(want.1.wait_timeout_while(lock(&want.0), EVERY, same));
         }
     });
+    let here = runtime.to_owned();
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
     let mine = config.clone();
     std::thread::spawn(move || {
@@ -259,6 +260,11 @@ pub fn run(
                             Err(e) => e.message,
                         })
                     }
+                    // board 46: the dialog in the panel's popup, in its place
+                    Then::New(host) => {
+                        drop(terminal);
+                        return crate::newsession::popup(&mine, Some(&host), "~/", Some(&here));
+                    }
                     Then::Doctor => match own::doctor_later(&mine) {
                         Ok(()) => return Ok(()),
                         Err(why) => panel.say(why),
@@ -379,7 +385,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                     Then::Close => return Ok(None),
                     Then::Run(run, id) => {
                         let done = match &run {
-                            Run::Panel { .. } => {
+                            Run::Panel { .. } | Run::New => {
                                 save(&mut p, &id);
                                 return Ok(Some(run));
                             }

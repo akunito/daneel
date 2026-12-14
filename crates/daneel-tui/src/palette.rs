@@ -38,6 +38,8 @@ impl Kind {
 pub enum Run {
     Next,
     Back,
+    /// Board 46's dialog, in the place of the palette.
+    New,
     /// `daneel panel [STATE] [--host NAME]`, in the place of the palette.
     Panel {
         state: Option<&'static str>,
@@ -58,10 +60,11 @@ pub enum Then {
 }
 
 /// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
-const ACTIONS: [(&str, &str, &str); 7] = [
+const ACTIONS: [(&str, &str, &str); 8] = [
     ("client.next", "Next that needs you", ""),
     ("client.back", "Back to the previous place", ""),
     ("panel.show", "Daneel panel", ""),
+    ("session.new", "New session on…", ""),
     ("panel.state", "Panel: only what asks", "asks"),
     ("panel.state", "Panel: only what failed", "error"),
     ("panel.state", "Panel: only what is done", "done"),
@@ -190,6 +193,7 @@ impl Palette {
             let (run, full) = match id {
                 "client.next" => (Run::Next, id.to_owned()),
                 "client.back" => (Run::Back, id.to_owned()),
+                "session.new" => (Run::New, id.to_owned()),
                 _ if state.is_empty() => (
                     Run::Panel {
                         state: None,
@@ -773,6 +777,15 @@ mod tests {
             .iter()
             .map(|s| p.items[s.1].label.as_str())
             .collect()
+    }
+
+    /// Board 46: the palette's new session opens the dialog in its place.
+    #[test]
+    fn new_session_from_the_palette() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, ">new session");
+        assert_eq!(labels(&p).first(), Some(&"New session on…"));
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::New, ref id) if id == "session.new"));
     }
 
     /// Board 43 D: nothing matches. It says so and offers the closest (at most 2 typos away), never runs it: ↓ selects it, then ⏎. ⏎ on

@@ -54,6 +54,8 @@ pub enum Then {
     },
     /// The service tries that host now (the host menu's Connect now).
     Connect(String),
+    /// The host menu's New session on…: board 46's dialog for that host, in the panel's place.
+    New(String),
     /// The host menu's Doctor: in a popup of its own, once the panel's has closed.
     Doctor,
     /// The host menu's Rename (alias)…: tmux's prompt for that host, once the panel's popup has closed.

@@ -61,6 +61,8 @@ pub(crate) enum Does {
     /// The panel shows only that host's panes (the host menu's ⏎, as `daneel panel --host`).
     OnlyHost,
     Connect,
+    /// New session on… (board 46), where the host is here or online.
+    New,
     Doctor,
     /// Rename (alias)…: tmux's prompt, once the panel has gone.
     Alias,
@@ -493,7 +495,14 @@ impl Panel {
                 // the chip menu's labels (daneel_client::menu::host), with the host's name
                 let mut v = vec![
                     it("⏎", Cow::Owned(format!("Panel for {n}")), Does::OnlyHost),
-                    later("n", format!("New session on {n}…")),
+                    // board 27: online and here; elsewhere greyed with why
+                    Some(Item {
+                        key: "n",
+                        label: Cow::Owned(format!("New session on {n}…")),
+                        why: (!matches!(s, HostState::Here | HostState::Online))
+                            .then_some(Cow::Borrowed("not online")),
+                        does: Does::New,
+                    }),
                 ];
                 if matches!(
                     s,
@@ -591,6 +600,7 @@ impl Panel {
                 self.close_menu();
                 Then::Connect(host)
             }
+            Does::New => Then::New(host),
             Does::Doctor => Then::Doctor,
             Does::Alias => Then::Alias(host),
             Does::Hide => {
@@ -1173,6 +1183,12 @@ mod tests {
         assert_eq!(c.key(Key::Char('C')), Then::Connect("host-c".to_owned()));
         c.key(Key::Char('@'));
         assert_eq!(c.key(Key::Char('D')), Then::Doctor);
+        // board 46 from the host menu: n where the host is online; dim (nothing) where it is not
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('@'));
+        assert_eq!(b.key(Key::Char('n')), Then::New("host-b".to_owned()));
+        c.key(Key::Char('@'));
+        assert_eq!(c.key(Key::Char('n')), Then::Stay);
         // this machine: no Connect now, no Hide from bar
         let mut a = on("host-a", 1);
         a.key(Key::Char('@'));
@@ -1221,7 +1237,13 @@ mod tests {
             t.contains("New session on host-b…") && t.contains("Settings for host-b…"),
             "{t}"
         );
-        // online: ⏎ and Doctor are what can be chosen (the rest are dim)
+        // online: ⏎, New session and Doctor are what can be chosen (the rest are dim)
+        b.key(Key::Down);
+        assert_eq!(
+            b.menu.as_ref().and_then(|m| m.sub),
+            Some((Sub::Host, "n")),
+            "New session"
+        );
         b.key(Key::Down);
         assert_eq!(
             b.menu.as_ref().and_then(|m| m.sub),
