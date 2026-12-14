@@ -1312,7 +1312,8 @@ mod tests {
             for _ in 0..2 {
                 p.key(Key::Down);
             }
-            let t = text(&mut p, 50, h);
+            // 60 columns: a queue row is one line there (board 48 makes it two under 56)
+            let t = text(&mut p, 60, h);
             assert_eq!(t.lines().count(), h);
             if h >= 4 {
                 assert!(t.contains("Snooze"), "{h}:\n{t}");

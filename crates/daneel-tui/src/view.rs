@@ -91,9 +91,9 @@ impl Panel {
         }
         let head = if h >= 10 && w >= 30 { 3 } else { 0 };
         let foot = usize::from(h >= 2);
-        // 22 rows for 6 lines: the list keeps 16 whatever the preview takes.
+        // 22 rows for 6 lines: the list keeps 16 whatever the preview takes. Under 80 columns there is no room for it.
         let n = self.preview_lines;
-        let look = if n > 0 && h >= 16 + n && !self.help {
+        let look = if w >= 80 && n > 0 && h >= 16 + n && !self.help {
             n + 2
         } else {
             0
@@ -205,9 +205,21 @@ impl Panel {
             .rows
             .iter()
             .position(|r| *r == Some(self.at))
-            .unwrap_or(above + self.at.saturating_sub(self.top));
-        // the selected row's detail line under it, when drawn, is part of the row: the box goes below it (hand check D4: it covered it)
-        let last = sel + usize::from(self.rows.get(sel + 1).is_some_and(|r| *r == Some(self.at)));
+            .unwrap_or_else(|| {
+                above
+                    + self
+                        .line_offset(self.at, f.width())
+                        .saturating_sub(self.top)
+            });
+        // the selected row's lines under it (a queue row's second line, the detail line) are part of the row: the box goes below them
+        // (hand check D4: it covered it)
+        let n = self
+            .rows
+            .iter()
+            .skip(sel)
+            .take_while(|r| **r == Some(self.at))
+            .count();
+        let last = sel + n.saturating_sub(1);
         let below = rows.saturating_sub(last + 1);
         let full = all.len() + 2;
         let compact = all.iter().flatten().count() + 2;
@@ -332,6 +344,11 @@ impl Panel {
             n => format!("{n} need you"),
         };
         x = f.put(x, 0, &need, TEXT, f.width());
+        // A narrow panel: just the need, esc on the right; nothing about hosts or online.
+        if f.width() < 56 {
+            f.put(f.width().saturating_sub(3), 0, "esc", FAINT, 3);
+            return;
+        }
         let hosts = self.hosts.len();
         let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
@@ -467,17 +484,26 @@ impl Panel {
             }
             return;
         }
+        let w = f.width();
         // board 43: what the list is when there is no agent anywhere, or when no other host answers; then a blank line
         let banner = self.banner();
-        let room = f.width().saturating_sub(2);
+        let room = w.saturating_sub(2);
         let tall: usize = banner
             .iter()
             .flatten()
             .map(|(t, _)| lines_of(t, room).count())
             .sum();
+        // How many screen rows each line takes: a queue row in a panel under 56 columns is two.
+        let n = self.lines.len();
+        let mut pref = Vec::with_capacity(n + 1);
+        pref.push(0);
+        for i in 0..n {
+            let next = pref[i] + self.line_height(i, w);
+            pref.push(next);
+        }
         // only over a list that fits whole under it, its detail line too (a long one starts with its first host, whose line says ◐ or ⚠)
         let detail = usize::from(self.selected().is_some());
-        let fits = self.lines.len() + detail + tall < body;
+        let fits = pref[n] + detail + tall < body;
         let (above, body) = if tall > 0 && body >= tall + 4 && fits {
             let mut y = above;
             for (t, s) in banner.iter().flatten() {
@@ -498,51 +524,78 @@ impl Panel {
             Some(_) if body > 1 => self.at - 1,
             Some(_) => self.at,
         };
+        // `top` is the first screen row shown; keep the selected row, and its detail line, in it.
+        let at = self.at;
+        let hgt = self.line_height(at, w);
         if !self.beyond {
-            let last = self.at + more;
-            self.top = self.top.min(first).max((last + 1).saturating_sub(body));
+            let lo = pref[at] + hgt + more;
+            self.top = self.top.min(pref[first]).max(lo.saturating_sub(body));
         }
-        let all = self.lines.len() + more;
-        self.top = self.top.min(all.saturating_sub(body));
+        self.top = self.top.min((pref[n] + more).saturating_sub(body));
         // Past an edge with nothing beyond it in sight: the selected one is still on the screen, and the next Enter opens it.
-        if self.beyond && self.at >= self.top && self.at + more < self.top + body {
+        if self.beyond && pref[at] >= self.top && pref[at] + hgt + more <= self.top + body {
             self.beyond = false;
         }
-        let cols = self.columns(f.width());
-        for (y, v) in (self.top..all).take(body).enumerate() {
-            let y = above + y;
-            if more == 1 && v == self.at + 1 {
-                if let Some((h, p)) = self.selected() {
-                    self.detail(f, y, h, p);
-                }
-                self.rows[y] = Some(self.at);
+        let cols = self.columns(w);
+        let view = self.top + body;
+        for (i, at) in pref.windows(2).enumerate() {
+            let hgt = at[1] - at[0];
+            // The detail line pushes every line after the selected one down a row.
+            let start = at[0] + usize::from(more == 1 && i > self.at);
+            let end = start + hgt;
+            if end <= self.top {
                 continue;
             }
-            let i = v - usize::from(more == 1 && v > self.at);
-            if matches!(self.lines[i], Line::Pane { .. }) {
-                self.rows[y] = Some(i);
+            if start >= view {
+                break;
             }
-            match self.lines[i] {
-                Line::Waiting(_) => {
-                    let x = f.put(1, y, "NEED YOU", OWN, f.width());
-                    // The queue's order (board Panel, Legend "queue"), as much of it as fits: the order the panel, prefix a and the phone share.
-                    let order = [
-                        " · asks, errors, done · oldest first in each · snoozed last",
-                        " · asks, errors, done · oldest first",
-                        " · oldest first",
-                    ]
-                    .into_iter()
-                    .find(|o| x + o.chars().count() < f.width())
-                    .unwrap_or("");
-                    f.put(x, y, order, FAINT, f.width());
+            let r0 = self.top.saturating_sub(start);
+            let r1 = (view - start).min(hgt);
+            let sel = i == self.at;
+            for r in r0..r1 {
+                let y = above + (start + r) - self.top;
+                match self.lines[i] {
+                    Line::Waiting(_) => {
+                        let x = f.put(1, y, "NEED YOU", OWN, f.width());
+                        // The queue's order (board Panel, Legend "queue"), as much of it as fits: the order the panel, prefix a and the phone share.
+                        let order = [
+                            " · asks, errors, done · oldest first in each · snoozed last",
+                            " · asks, errors, done · oldest first",
+                            " · oldest first",
+                        ]
+                        .into_iter()
+                        .find(|o| x + o.chars().count() < f.width())
+                        .unwrap_or("");
+                        f.put(x, y, order, FAINT, f.width());
+                    }
+                    Line::Host(h) => self.heading(f, y, &self.hosts[h]),
+                    Line::Blank => {}
+                    Line::Pane {
+                        host,
+                        pane,
+                        waiting,
+                    } => {
+                        if waiting && w < 56 {
+                            if r == 0 {
+                                self.queue_first(f, y, (host, pane), sel, &cols);
+                            } else {
+                                self.queue_second(f, y, (host, pane), sel);
+                            }
+                        } else {
+                            self.row(f, y, (host, pane), waiting, sel, &cols);
+                        }
+                        self.rows[y] = Some(i);
+                    }
                 }
-                Line::Host(h) => self.heading(f, y, &self.hosts[h]),
-                Line::Blank => {}
-                Line::Pane {
-                    host,
-                    pane,
-                    waiting,
-                } => self.row(f, y, (host, pane), waiting, i == self.at, &cols),
+            }
+            if more == 1 && i == self.at {
+                let y = above + end - self.top;
+                if y < above + body {
+                    if let Some((h, p)) = self.selected() {
+                        self.detail(f, y, h, p);
+                    }
+                    self.rows[y] = Some(self.at);
+                }
             }
         }
     }
@@ -664,6 +717,20 @@ impl Panel {
         c
     }
 
+    /// How many screen rows a list line takes: a queue row in a panel under 56 columns is two.
+    pub(crate) fn line_height(&self, i: usize, w: usize) -> usize {
+        if w < 56 && matches!(self.lines.get(i), Some(Line::Pane { waiting: true, .. })) {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The screen row where a list line starts.
+    pub(crate) fn line_offset(&self, i: usize, w: usize) -> usize {
+        (0..i).map(|j| self.line_height(j, w)).sum()
+    }
+
     fn row(
         &self,
         f: &mut Frame,
@@ -720,6 +787,45 @@ impl Panel {
         if let Some(t) = age.filter(|_| w > 30) {
             f.put(w - 1 - t.len(), y, &t, FAINT, 4);
         }
+    }
+
+    /// A queue row's first line in a panel under 56 columns: the marker, the mark, the host and where it is, cut to fit, its age right.
+    fn queue_first(
+        &self,
+        f: &mut Frame,
+        y: usize,
+        at: (usize, usize),
+        selected: bool,
+        c: &Columns,
+    ) {
+        let (h, w) = (&self.hosts[at.0], f.width());
+        let p = &h.panes[at.1];
+        let fresh = h.health == Health::Ok;
+        if selected {
+            f.paint(y, on(TEXT, theme::SELECTED));
+            f.put(0, y, "◆", OWN, 1);
+        }
+        let (m, style) = mark(p);
+        f.put(2, y, m, style, 1);
+        let name = if fresh { HEAD } else { FAINT };
+        f.put(4, y, self.label(&h.name), name, c.host);
+        let x = 4 + c.host + 1;
+        let end = if w > 30 { w - 6 } else { w };
+        f.put(x, y, &place(h, p), name, end.saturating_sub(x));
+        if let Some(t) = self.age(p).filter(|_| w > 30) {
+            f.put(w - 1 - t.len(), y, &t, FAINT, 4);
+        }
+    }
+
+    /// A queue row's second line: the words that follow the name on a wide row, dim, from under the host name.
+    fn queue_second(&self, f: &mut Frame, y: usize, at: (usize, usize), selected: bool) {
+        if selected {
+            f.paint(y, on(TEXT, theme::SELECTED));
+        }
+        let h = &self.hosts[at.0];
+        let p = &h.panes[at.1];
+        let (what, _) = work(p, true, self.now, self.utc_offset);
+        f.put(4, y, &what, FAINT, f.width().saturating_sub(4));
     }
 
     /// Since the last output.
@@ -993,6 +1099,19 @@ impl Panel {
             }
             return;
         }
+        // A very narrow panel: only open and keys, joined as the board's footer writes them.
+        if w < 45 {
+            let open = self.key_of("open");
+            let help = self.key_of("help");
+            if !open.is_empty() && !help.is_empty() {
+                let mut x = f.put(1, y, &open, HEAD, w);
+                x = f.put(x + 1, y, "open", FAINT, w);
+                x = f.put(x, y, " · ", FAINT, w);
+                x = f.put(x, y, &help, HEAD, w);
+                f.put(x + 1, y, "keys", FAINT, w);
+            }
+            return;
+        }
         // In this order, as many as there is room for; never without the last.
         // Board Panel's footer, of what is built: ⏎ open · x seen · z snooze · / filter · ! state · ? keys · ←→ hosts. As many as there is
         // room for, in this order; never without the keys.
@@ -1022,7 +1141,14 @@ impl Panel {
             && !hosts.is_empty()
             && x + width(&hosts, "hosts") < w
         {
-            hint(f, x, y, &hosts, "hosts");
+            x = hint(f, x, y, &hosts, "hosts");
+        }
+        // Under 80 columns there is no preview; the footer says so when one was asked for.
+        if self.preview_lines > 0 && w < 80 {
+            let said = " · preview hidden";
+            if x + columns(said) <= w {
+                f.put(x, y, said, FAINT, w);
+            }
         }
     }
 
@@ -1559,5 +1685,67 @@ mod tests {
             t.contains("host-b ◐ stale, seen 0s ago · no answer") && !t.contains("reconnecting"),
             "{t}"
         );
+    }
+
+    /// Narrow layouts: under 80 columns no preview; under 56 each queue row is two lines; under 45 the footer is only open and keys; a
+    /// click on either line of a two-line row selects it.
+    #[test]
+    fn narrow_layouts() {
+        let answer = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[pane(1, 1, r#""blocked""#), pane(2, 2, r#""done""#)]
+            ),
+            host("host-b", true, &[pane(3, 1, r#""working""#)]),
+        );
+        let mut p = with(&answer);
+        // The preview is drawn only at 100 columns, whatever the height would allow.
+        let t100 = text(&mut p, 100, 40);
+        assert!(t100.contains("preview"), "{t100}");
+        assert!(!text(&mut p, 64, 24).contains("preview"));
+        let t50 = text(&mut p, 50, 20);
+        assert!(!t50.contains("preview"), "{t50}");
+        // Under 56 columns a queue row is two lines: the host and window first, the state words on the next.
+        let lines: Vec<&str> = t50.lines().collect();
+        let words = lines
+            .iter()
+            .position(|l| l.contains("asks · zsh"))
+            .expect("the ask's words");
+        assert!(
+            lines[words - 1].contains("host-a") && lines[words - 1].contains("w1"),
+            "the first line has the host and window:\n{t50}"
+        );
+        // The narrow title says only the need: no hosts.
+        assert!(!lines[0].contains("hosts"), "{}", lines[0]);
+        // Under 45 columns the footer is only open and keys.
+        let t40 = text(&mut p, 40, 20);
+        assert_eq!(
+            t40.lines().last().expect("the footer").trim(),
+            "⏎ open · ? keys",
+            "{t40}"
+        );
+        // A click on the second line of a two-line row selects that row.
+        let mut q = with(&answer);
+        q.key(daneel_term::Key::Down);
+        let _ = q.render(50, 20);
+        let first = q
+            .rows
+            .iter()
+            .position(|r| *r == Some(1))
+            .expect("the first queue row's first line");
+        assert_eq!(
+            q.rows[first + 1],
+            Some(1),
+            "its second line is the same row"
+        );
+        q.mouse(daneel_term::Mouse {
+            button: 0,
+            x: 4,
+            y: u16::try_from(first + 1).unwrap(),
+            press: true,
+        });
+        assert_eq!(q.at, 1, "a click on the second line selects the row");
     }
 }
