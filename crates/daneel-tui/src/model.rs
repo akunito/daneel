@@ -244,6 +244,7 @@ impl Panel {
                         h.age = old.age;
                     }
                 }
+                let labels = &self.labels;
                 let text = |h: &HostPanes, p: &PaneRow| {
                     let all = [
                         &h.name,
@@ -257,6 +258,11 @@ impl Panel {
                     let mut text = all.map(String::as_str).join("\n").to_lowercase();
                     text.push('\n');
                     text.push_str(state);
+                    // the host as the panel shows it too (hosts.<n>.alias: audit of 5d5013c)
+                    if let Some(l) = labels.iter().find(|l| l.0 == h.name) {
+                        text.push('\n');
+                        text.push_str(&l.1.to_lowercase());
+                    }
                     text
                 };
                 let hay = |h: &HostPanes| h.panes.iter().map(|p| text(h, p)).collect();

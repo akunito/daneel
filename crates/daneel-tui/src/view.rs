@@ -1400,6 +1400,28 @@ mod tests {
         );
         let t = text(&mut with(&answer), 80, 24);
         assert!(!t.contains("no agent is running"), "{t}");
+        // the filter finds a host by the alias it is shown as
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""working""#)])
+        );
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: None,
+                home: None,
+            },
+        );
+        p.labels = vec![("host-a".to_owned(), "Desk".to_owned())];
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        for c in "/desk".chars() {
+            p.key(daneel_term::Key::Char(c));
+        }
+        let t = text(&mut p, 80, 24);
+        assert!(t.contains("w1") && !t.contains("No session matches"), "{t}");
     }
 
     /// Board 43 C: no other host answers: the rows are last snapshots, and this machine's agents still count.
