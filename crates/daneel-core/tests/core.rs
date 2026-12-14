@@ -1061,3 +1061,33 @@ fn many_keys_all_or_none() {
         before
     );
 }
+
+/// What the settings popup may write (D6): a config.json linked from the store is Home Manager's, so shared and machine keys are read-only
+/// there while local.toml still takes them.
+#[test]
+fn what_settings_may_write() {
+    use daneel_core::config::edit::writable;
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("writable");
+    for s in [Scope::Shared, Scope::Machine, Scope::Local] {
+        writable(&d.0, s).expect("nothing there yet");
+    }
+    let store = d.0.join("nix/store/x-config.json");
+    std::fs::create_dir_all(store.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&store, "{}").expect("write");
+    // a link into a store: only /nix/store counts, so this one is "something else", still not writable here
+    std::os::unix::fs::symlink(&store, d.0.join("config.json")).expect("link");
+    for s in [Scope::Shared, Scope::Machine] {
+        assert_eq!(
+            writable(&d.0, s).expect_err("linked").code,
+            Code::ManagedFile,
+            "{s:?}"
+        );
+    }
+    writable(&d.0, Scope::Local).expect("local.toml is still this machine's");
+    d.put("local.json", "{}");
+    assert_eq!(
+        writable(&d.0, Scope::Local).expect_err("a json").code,
+        Code::ManagedFile
+    );
+}

@@ -68,6 +68,20 @@ pub fn set_many(
     change_many(dir, scope, &edits, dry)
 }
 
+/// Whether a scope's file may be written here, as set and Apply would find it: an error that says why not (Home Manager's link, a .json
+/// beside it), with what to do instead. The settings popup marks those fields read-only before anything is typed.
+pub fn writable(dir: &Path, scope: Scope) -> Result<(), Error> {
+    let name = if scope == Scope::Local {
+        "local"
+    } else {
+        "config"
+    };
+    let nix = || {
+        "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)".to_owned()
+    };
+    current(dir, &dir.join(format!("{name}.toml")), &nix).map(|_| ())
+}
+
 /// A text as a key of its kind wants it: what can only be text stays text (an alias `true`, a level `debug`); numbers and booleans as TOML reads
 /// them; a list only when written as one. Text when it is not TOML: the check then says what is wrong with it.
 pub fn typed(key: &str, text: &str) -> Value {
