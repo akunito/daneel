@@ -507,7 +507,7 @@
                 }).config;
               bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
               # what the tmux configuration of a user reads (it was written for one in another repository)
-              read = [ "awayLines" "back" "bind" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
+              read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
               onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines ++ bar.paneLines);
               on = pkgs.writeText "on.conf" onText;
@@ -595,6 +595,8 @@
                 # the tab menu's title says the alias too, of this machine and of a view's (hand check D4, round 3: it said the name); names only:
                 # tmux writes · and — as _ in this sandbox's locale
                 title=$(grep -oE -- '-T "[^"]*"' ${tabMenu} | head -1 | sed -E 's/^-T "//; s/"$//')
+                # the tab the menu is of: its id, as a press sets it (bar.nix ofTab)
+                tm set-environment -gh DANEEL_TAB "$(tm display -p -t main '#{window_id}')"
                 tm set-environment -gh DANEEL_SELF host-c
                 tm set-environment -gh DANEEL_ALIASES '␞host-a␟lap top␞host-c␟desk␞'
                 tm display -p -t main "$title" | grep -qF 'lap top ' || { echo "$t: a view's tab menu does not say its alias: $(tm display -p -t main "$title")" >&2; exit 1; }
@@ -657,11 +659,13 @@
                 bad=$( (printf '%s\n%s\n' "$r3" "$u3"; cat ${tabMenu}) | grep -oE 'run-shell -b "[^"]*daneel[^"]*"' | grep -v '>/dev/null 2>&1 || :' || true)
                 [ -z "$bad" ] || { echo "$t: a run-shell prints to a pane: $bad" >&2; exit 1; }
                 # board 30: the tab menu's submenus open at the tab, by window id
-                for sub in 'menu export #{window_id} W' 'menu tab-host #{window_id} W'; do
-                  tm list-keys -T root | grep ' MouseDown3Status ' | grep -qF "$sub" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
+                for sub in 'menu export #{DANEEL_TAB} W' 'menu tab-host #{DANEEL_TAB} W'; do
+                  grep -qF "$sub" ${tabMenu} || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
+                  # the right press's is the same, escaped once for its run-shell -C
+                  printf '%s' "$r3" | grep -qF "''${sub//#/##}" || { echo "$t: the right press's tab menu has no $sub" >&2; exit 1; }
                 done
                 # its Host ▸ label names the host the submenu is of: @daneel_target's, by `s|…|` (`/` is in the target)
-                label=$(grep -oE '"#[{][?]#[{]@daneel_target[}],Host [^"]*"' ${tabMenu} | tr -d '"')
+                label=$(grep -oE '"[^"]*,Host [^"]*"' ${tabMenu} | head -1 | tr -d '"')
                 [ -n "$label" ] || { echo "$t: no Host item in the tab menu" >&2; exit 1; }
                 tm set -w @daneel_target 'host-a/12-34/5'
                 # (this tmux prints ▸ as _ without a UTF-8 client: the name before it is what is checked)
@@ -708,8 +712,16 @@
                 tm new-pane -d -t main:0 -x 10 -y 3 -X 1 -Y 1 /bin/sh
                 [ "$(bs main:0)" = off ] || { echo "$t: a floating pane gave a window of one pane a title row" >&2; exit 1; }
                 tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
+                # tmux 3.8 draws a border round a floating pane, inside the rect it was given (drag.nix borderless): the drags' shadows and
+                # flashes are made without one, so the rect is the pane, on every version; and each new-pane Daneel makes says so
+                tm run-shell -C "new-pane -d ${bar.borderless} -t main:0 -x 20 -y 5 -X 3 -Y 2 /bin/sh"
+                fp=$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_left},#{pane_top} #{pane_width}x#{pane_height}')
+                tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
+                [ "$fp" = "3,2 20x5" ] || { echo "$t: a shadow made at 3,2 20x5 is $fp" >&2; exit 1; }
+                n=$(grep -o 'new-pane [^ ]* [^ ]*' ${on} | wc -l); b=$(grep -oF 'new-pane -d ${bar.borderless}' ${on} | wc -l)
+                [ "$n" -gt 0 ] && [ "$n" = "$b" ] || { echo "$t: $((n - b)) of $n new-pane in on.conf without borderless" >&2; exit 1; }
                 # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
-                grep -qF 'respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
+                grep -qF 'respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
                 tm split-window -d -t main:0 /bin/sh
                 tm set -p -t main:0.1 @daneel_noclicks 1
                 # a pane drag in the middle of it: the undo ends it, its pane's style too
@@ -1144,6 +1156,29 @@
                 tq set-environment -gh DANEEL_PULSE ""
                 ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
                 tq kill-server; rm -f "$pa"
+                # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
+                # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
+                # its own, a window as high as the menu (3.7b opens no menu taller than the terminal, measured).
+                ri=$TMPDIR/ri ro=$TMPDIR/ro; tr2() { "$t" -S "$ri" "$@"; }
+                tr2 -f /dev/null new-session -d -s main -n one -x 140 -y 27 /bin/sh; tr2 set -g default-shell /bin/sh; tr2 source-file ${on}; tr2 set -g mouse on
+                for w in three four two five; do tr2 new-window -d -t main -n "$w" /bin/sh; done
+                printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/ro.conf
+                "$t" -S "$ro" -f $TMPDIR/ro.conf new-session -d -s lab -x 140 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ri attach -t main"
+                for _ in $(seq 100); do [ -n "$(tr2 list-clients -F x)" ] && break; sleep 0.05; done
+                rc=$(tr2 list-clients -F '#{client_name}')
+                ro2() { "$t" -S "$ro" "$@"; }
+                for _ in $(seq 100); do ro2 capture-pane -p -t lab | grep -q ' two' && break; sleep 0.05; done
+                cap=$(ro2 capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "''${y}p")
+                xt=$(( $(printf '%s' "''${line%%" two"*}" | LC_ALL=C.UTF-8 wc -m) + 1 ))
+                before=$(tr2 list-windows -t main -F '#W' | tr '\n' ' ')
+                ro2 send-keys -t lab -l "$(printf '\033[<2;%s;%sM\033[<2;%s;%sm' $((xt + 2)) "$y" $((xt + 2)) "$y")"
+                menu() { cap=$(ro2 capture-pane -p -t lab); printf '%s\n' "$cap" | grep -qE 'two .{1,3} (idle|asks|done|working|error)' && printf '%s\n' "$cap" | grep -q 'Swap right'; }
+                for _ in $(seq 60); do menu && break; sleep 0.05; done
+                menu || { echo "$t: a right click on a tab that is not the current one opens no menu of it (at $((xt + 2)),$y)" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                tr2 send-keys -K -c "$rc" '>'; sleep 0.5
+                after=$(tr2 list-windows -t main -F '#W' | tr '\n' ' ')
+                [ "$after" = "one three four five two " ] && [ "$(tr2 display -p -t main '#W')" = one ] || { echo "$t: its Swap right: [$before] became [$after]; current $(tr2 display -p -t main '#W')" >&2; exit 1; }
+                ro2 kill-server; tr2 kill-server; rm -f "$ri" "$ro"
                 # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
                 # attached; the fastest of three batches of 100. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
                 # board 22's 1.4 and the 5 asked for are not reachable with formats (plan d3-motion, "Frame cost (b)"). /proc's ticks are of

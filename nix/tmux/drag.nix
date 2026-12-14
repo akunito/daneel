@@ -28,6 +28,10 @@ let
   pad = n: "#{p/${n}/:}";
   # a command with values in it: run-shell expands it and tmux then parses it. Ids and numbers of tmux only, never a name.
   do = c: "run-shell -C \"${c}\"";
+  # tmux 3.8 draws a border round a floating pane, and its pane_left/width are the inside (measured: a shadow made at 0,0 119x27 read
+  # 1,1 117x25): -B none makes it what 3.7b draws, which has no -B (its new-pane refuses it; through run-shell -C, as the flag is read at
+  # run time). The server's version decides.
+  borderless = "#{?#{m:3.7*,#{version}},,-B none}";
 
   on = "#{&&:#{client_name},${same "#{client_name}" "#{?${var "L"},${var "C"},}"}}";
   isSource = same "#{window_id}" (var "S");
@@ -196,7 +200,7 @@ let
   lesser = a: b: "#{?${less a b},${a},${b}}";
   shadowW = "#{?#{&&:${tall},#{?${is "swap"},0,1}},${half "#{pane_width}"},${lesser "#{pane_width}" (diff "#{window_width}" "1")}}";
   shadowH = "#{?#{||:${is "above"},${is "below"}},${half "#{pane_height}"},${lesser "#{pane_height}" (diff "#{window_height}" "1")}}";
-  shadow = do "new-pane -d -x ${shadowW} -y ${shadowH} -X ${sum "#{pane_left}" "#{?${is "right"},${diff "#{pane_width}" shadowW},0}"} -Y ${sum "#{pane_top}" "#{?${is "below"},${diff "#{pane_height}" shadowH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${shadowCommand} '${var "S"}' '${var "Z"}'";
+  shadow = do "new-pane -d ${borderless} -x ${shadowW} -y ${shadowH} -X ${sum "#{pane_left}" "#{?${is "right"},${diff "#{pane_width}" shadowW},0}"} -Y ${sum "#{pane_top}" "#{?${is "below"},${diff "#{pane_height}" shadowH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${shadowCommand} '${var "S"}' '${var "Z"}'";
   onPane = lib.concatStringsSep " ; " [
     (set "A" "1") (unset [ "O" "T" "J" ])
     ''if -F "#{!=:#{mouse_x},}" { ${set "X" (sum "#{pane_left}" "#{mouse_x}")} }''
@@ -363,7 +367,7 @@ let
     exec ${pkgs.coreutils}/bin/sleep 1
   '';
   pFlash = lib.concatStringsSep " ; " [
-    (do "new-pane -d -x ${pW} -y ${pH} -X ${sum "#{pane_left}" "#{?${pis "right"},${diff "#{pane_width}" pW},0}"} -Y ${sum "#{pane_top}" "#{?${pis "below"},${diff "#{pane_height}" pH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${flashCommand} '${pvar "I"}' '#{pane_index}' '${pvar "Z"}'")
+    (do "new-pane -d ${borderless} -x ${pW} -y ${pH} -X ${sum "#{pane_left}" "#{?${pis "right"},${diff "#{pane_width}" pW},0}"} -Y ${sum "#{pane_top}" "#{?${pis "below"},${diff "#{pane_height}" pH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${flashCommand} '${pvar "I"}' '#{pane_index}' '${pvar "Z"}'")
   ];
   # every flash of the window, each by its own id (audit: two in one window made one -t of two ids, and the failed kill stopped the move);
   # after the move, so that nothing it does keeps the move from running
@@ -408,7 +412,7 @@ in
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
     ++ map (v: "set-environment -gu DND_${v}") all ++ [ "set-hook -gu 'client-detached[11]'" ] ++ [ "set-environment -gu DANEEL_PRESSED" "set-environment -gu DANEEL_RENAMING" "set-environment -gu DANEEL_RENAMER" ];
-  inherit shadowCommand flashCommand;
+  inherit shadowCommand flashCommand borderless;
   # the pane drag's keys (bar.nix paneLines: only where the titles are), and what takes them out
   paneLines = [
     # armed by this client's press on a title, not a floating pane's (what join-pane does with one is not measured)

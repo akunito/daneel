@@ -341,37 +341,48 @@ let
   # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
   target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";
   says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
-  menu = lib.concatStringsSep " " [
-    "display-menu -O ${menuStyle}"
-    ''-T "#[fg=${ui}]#[bold]#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}" -t = -x W -y W''
+  # The tab menu targets the client's current window, and what it says or does about the tab that was clicked goes by its id, DANEEL_TAB, set
+  # at the press: tmux 3.8 shows a menu on its target's window only (menu.c: menu_display's window is fs->w; measured: a right click on a tab
+  # that was not the current one opened nothing, tmux's own menu neither; 3.7b and 3.8a open it). The current window by id, through run-shell
+  # -C: -t takes no format, and in a mouse binding `:` is the clicked window (measured on 3.8). Its body is escaped (## for #) and comes out of
+  # run-shell as it was, so names are still expanded by the menu only, never parsed. -M: the press's mouse event does not reach it.
+  ofTab = f: "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},${f},}}";
+  menuTitle = ''-T "#[fg=${ui}]#[bold]${ofTab "#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}"}"'';
+  menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
-    ''"Open here" "" { select-window }''
+    ''"Open here" "" { select-window -t "#{DANEEL_TAB}" }''
     ''"-View only · not built yet" v "" "-Peek · not built yet" Space "" ""''
     ''"-Move to ▸ · not built yet" m "" "-Fork here… · not built yet" f ""''
-    ''"Rename…" r { ${rename "#{window_id}" "#{window_index}" ''-I "##{W:##{?##{==:##{window_id},#{window_id}},##{window_name},}}"''} }''
-    ''"#{?${is "done"},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{window_id} >/dev/null 2>&1 || :" }''
+    ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
+    ''"#{?${ofTab (is "done")},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
-    ''"#{?${is "ask"},,-}#{?${snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${snz},unsnooze,snooze} #{window_id} >/dev/null 2>&1 || :" } ""''
+    ''"#{?${ofTab (is "ask")},,-}#{?${ofTab snz},Unsnooze,Snooze ${pushed "SNOOZE_M" "snooze.minutes"} m}" z { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} #{?${ofTab snz},unsnooze,snooze} #{DANEEL_TAB} >/dev/null 2>&1 || :" } ""''
     # board 30: tmux has no submenus, so a ▸ item opens a second display-menu, built by `daneel menu` (ids only), at the current tab:
     # display-menu -t @W -x W -y W shows nothing for a window that is not the current one (measured on 3.7b and 3.8a), and a click may
     # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the formats into export.dir.
-    ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{window_id} W >/dev/null 2>&1 || :" }''
+    ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
-    ''"#{?#{||:#{@daneel_target},#{DANEEL_SELF}},,-}Copy target id" Y { set-buffer -w -- "${target}" ; display-message -d 1500 "copied: ${target}" } ""''
+    ''"#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
     ''"-Swap with… · not built yet" s ""''
-    ''"#{?window_start_flag,-,}Swap left" < { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|-|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
-    ''"#{?window_end_flag,-,}Swap right" > { swap-window -s "#{session_id}:#{window_id}" -t "#{session_id}:#{e|+|:#{window_index},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?${ofTab "#{window_start_flag}"},-,}Swap left" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?${ofTab "#{window_end_flag}"},-,}Swap right" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the
     # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
     # (menu.c, read on 3.7b).
-    ''"#{?#{@daneel_host},,New tab after this}" t { new-window -a -t "#{session_id}:#{window_id}" }''
+    ''"#{?${ofTab "#{@daneel_host}"},,New tab after this}" t { new-window -a -t "#{session_id}:#{DANEEL_TAB}" }''
     ''"-New session on… · not built yet" n "" ""''
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it on both tmux); none on a tab of this machine (hand check D4)
-    ''"#{?#{@daneel_target},Host #{s|/.*||:@daneel_target} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{window_id} W >/dev/null 2>&1 || :" }''
-    ''"#{?#{@daneel_host},,Respawn}" R { respawn-window -k -t "#{window_id}" ; set -w -t "#{window_id}" pane-border-status off } "#{?#{@daneel_host},Close view,Kill}" X { kill-window -t "#{window_id}" }''
+    ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { kill-window -t "#{DANEEL_TAB}" }''
   ];
+  pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
+  # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab
+  # One format pass (run-shell -C) gives the text back: ## is #, except a run of # before [, which it keeps as it is (measured on 3.7b and 3.8:
+  # `##[` and `###[` come out unchanged, so a title's #[fg=…] showed as text when doubled). So #[ stays single, and there is no ##[ to keep.
+  escaped = s: assert !(lib.hasInfix "##[" s); lib.replaceStrings [ "\\" "\"" "#[" "#" ] [ "\\\\" "\\\"" "#[" "##" ] s;
+  menu = ''${pressed} ; run-shell -C "display-menu -O -M ${escaped "${menuStyle} ${menuTitle}"} -t '#{session_id}:#{active_window_index}' -x M -y M ${escaped menuItems}"'';
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
   # Those three open on the button's release: a menu that another process opens (run-shell, then display-menu) while the button is down
@@ -435,7 +446,7 @@ in
     + "bind -n MouseDown3Status { if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
     + "bind -n MouseUp3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
-  tabMenu = "bind u ${lib.replaceStrings [ " -t = -x W -y W" ] [ " -x W -y W" ] menu}";
+  tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
   # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag
@@ -451,8 +462,8 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
-  inherit (drag) shadowCommand flashCommand;
+  undrag = drag.undo ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;
