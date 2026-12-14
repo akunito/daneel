@@ -180,6 +180,8 @@ pub struct Panel {
     pub(crate) beyond: bool,
     /// How many lines were last shown.
     pub(crate) page: usize,
+    /// The width of the last drawing: a page under 56 columns steps by rows (a queue row is two), not panes.
+    pub(crate) w: usize,
 }
 
 const MAX_FILTER: usize = 100;
@@ -230,6 +232,7 @@ impl Panel {
             top: 0,
             beyond: false,
             page: 1,
+            w: 80,
         }
     }
 
@@ -382,7 +385,6 @@ impl Panel {
 
     /// What `d` does on the list: from its key, or from the help's find (board 31: ⏎ on a found row does it). `esc`: it came as Esc.
     pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
-        let page = self.page.saturating_sub(1).max(1) as isize;
         match d {
             Do::Close if esc && self.narrowed() => {
                 self.filter.clear();
@@ -419,8 +421,8 @@ impl Panel {
             Do::Help => self.help = true,
             Do::Down => self.step(1),
             Do::Up => self.step(-1),
-            Do::PageDown => self.step(page),
-            Do::PageUp => self.step(-page),
+            Do::PageDown => self.page_step(true),
+            Do::PageUp => self.page_step(false),
             Do::First => self.step(isize::MIN),
             Do::Last => self.step(isize::MAX),
             Do::NextGroup => self.group(true),
@@ -598,6 +600,60 @@ impl Panel {
         }
         let to = next.and_then(|n| panes().nth(n)).unwrap_or(self.at);
         self.select(to);
+    }
+
+    /// A page up or down. `page` is the list's rows; under 56 columns a queue row is two rows, so the step walks pane by pane until the
+    /// selection has moved by a page of rows, or the list ends (then the view moves, as `step` does past an edge). At 56 and more every
+    /// row is one, and a page is as many panes, as ever.
+    fn page_step(&mut self, down: bool) {
+        let rows = self.page.saturating_sub(1).max(1);
+        if self.w >= 56 {
+            self.step(if down {
+                rows as isize
+            } else {
+                -(rows as isize)
+            });
+            return;
+        }
+        // rows walked from the selected line's start, kept as the walk goes (line_offset each step would make a page O(n²))
+        let mut to = self.at;
+        let mut moved = false;
+        let mut j = self.at;
+        let mut walked = 0usize;
+        while let Some(next) = if down {
+            j.checked_add(1)
+        } else {
+            j.checked_sub(1)
+        } {
+            if next >= self.lines.len() {
+                break;
+            }
+            walked += if down {
+                self.line_height(j, self.w)
+            } else {
+                self.line_height(next, self.w)
+            };
+            j = next;
+            if !is_pane(&self.lines[j]) {
+                continue;
+            }
+            to = j;
+            moved = true;
+            if walked >= rows {
+                break;
+            }
+        }
+        if moved {
+            self.select(to);
+            return;
+        }
+        // At the edge already: the view moves, as `step` does past one.
+        self.beyond = true;
+        self.top = self.top.saturating_add_signed(if down {
+            rows as isize
+        } else {
+            -(rows as isize)
+        });
     }
 
     /// To the first pane under the next heading that has any, or the one before.

@@ -71,6 +71,7 @@ const WIDER: usize = 100;
 impl Panel {
     /// Moves what is shown so that the selected pane is in it, and draws it.
     pub fn render(&mut self, w: usize, h: usize) -> Frame {
+        self.w = w;
         if self.until.is_some_and(|u| Instant::now() >= u) {
             self.message = None;
             self.until = None;
@@ -92,9 +93,8 @@ impl Panel {
         let head = if h >= 10 && w >= 30 { 3 } else { 0 };
         let foot = usize::from(h >= 2);
         // 22 rows for 6 lines: the list keeps 16 whatever the preview takes. Under 80 columns there is no room for it.
-        let n = self.preview_lines;
-        let look = if w >= 80 && n > 0 && h >= 16 + n && !self.help {
-            n + 2
+        let look = if self.preview_drawn(w, h) {
+            self.preview_lines + 2
         } else {
             0
         };
@@ -131,6 +131,12 @@ impl Panel {
             }
         }
         f
+    }
+
+    /// Whether the preview is drawn: some lines asked for, 80 columns or more, tall enough for them, and not the help. One predicate for
+    /// `render` and run.rs, which must not capture what is not drawn.
+    pub(crate) fn preview_drawn(&self, w: usize, h: usize) -> bool {
+        self.preview_lines > 0 && w >= 80 && h >= 16 + self.preview_lines && !self.help
     }
 
     /// Board 29: the selected pane's menu, a box over the list under its row, or above it where there is no room below. Where neither has
@@ -543,7 +549,9 @@ impl Panel {
             // The detail line pushes every line after the selected one down a row.
             let start = at[0] + usize::from(more == 1 && i > self.at);
             let end = start + hgt;
-            if end <= self.top {
+            // The detail line under the selected row is part of it: it is drawn even where the row itself is just off the top (audit: the
+            // panel scrolled past the last pane).
+            if end + usize::from(more == 1 && i == self.at) <= self.top {
                 continue;
             }
             if start >= view {
@@ -713,7 +721,9 @@ impl Panel {
         c.host = c.host.min(w / 4);
         c.place = c.place.min(w / 4).max(8);
         c.path = if w >= WIDER { c.path.min(w / 5) } else { 0 };
-        c.text = w >= WIDE;
+        // Board 48: the words come in at 56 columns, not 64: at 56 the name column still has room for at least 10 cells (its cap is
+        // w / 4 = 14), so the words keep their place on the one-line row.
+        c.text = w >= 56;
         c
     }
 
@@ -1099,14 +1109,17 @@ impl Panel {
             }
             return;
         }
-        // A very narrow panel: only open and keys, joined as the board's footer writes them.
+        // A very narrow panel: only open and keys; the keys hint always, open only where its key is bound.
         if w < 45 {
+            let mut x = 1;
             let open = self.key_of("open");
-            let help = self.key_of("help");
-            if !open.is_empty() && !help.is_empty() {
-                let mut x = f.put(1, y, &open, HEAD, w);
+            if !open.is_empty() {
+                x = f.put(x, y, &open, HEAD, w);
                 x = f.put(x + 1, y, "open", FAINT, w);
                 x = f.put(x, y, " · ", FAINT, w);
+            }
+            let help = self.key_of("help");
+            if !help.is_empty() {
                 x = f.put(x, y, &help, HEAD, w);
                 f.put(x + 1, y, "keys", FAINT, w);
             }
@@ -1125,9 +1138,23 @@ impl Panel {
         let width = |k: &str, label: &str| columns(k) + 1 + label.len();
         let help = self.key_of("help");
         let last = width(&help, "keys");
+        // Under 80 columns the preview is not drawn; its note takes a hint of its own (dim, like a label) and reserves its room before
+        // the optional hints, so the optional ones yield to it, never the keys hint.
+        let preview = if w < 80 && self.preview_lines > 0 {
+            "preview hidden"
+        } else {
+            ""
+        };
+        // the gap hint() leaves after each hint, and then the note itself
+        let before = if preview.is_empty() {
+            0
+        } else {
+            3 + columns(preview)
+        };
+        let tail = last + before;
         for (name, label) in all {
             let k = self.key_of(name);
-            if !k.is_empty() && x + width(&k, label) + 3 + last < w {
+            if !k.is_empty() && x + width(&k, label) + 3 + tail < w {
                 x = hint(f, x, y, &k, label);
             }
         }
@@ -1139,16 +1166,12 @@ impl Panel {
         if self.hosts.len() > 1
             && self.only_host.is_none()
             && !hosts.is_empty()
-            && x + width(&hosts, "hosts") < w
+            && x + width(&hosts, "hosts") + before < w
         {
             x = hint(f, x, y, &hosts, "hosts");
         }
-        // Under 80 columns there is no preview; the footer says so when one was asked for.
-        if self.preview_lines > 0 && w < 80 {
-            let said = " · preview hidden";
-            if x + columns(said) <= w {
-                f.put(x, y, said, FAINT, w);
-            }
+        if !preview.is_empty() {
+            f.put(x, y, preview, FAINT, w);
         }
     }
 
@@ -1687,6 +1710,24 @@ mod tests {
         );
     }
 
+    /// Audit (board 48): a page is the list's rows; under 56 columns a queue pane is two of them, so PageDown moves half as many panes.
+    #[test]
+    fn a_page_is_rows() {
+        let panes: Vec<String> = (1..=24).map(|i| pane(i, i, r#""blocked""#)).collect();
+        let answer = format!(r#"{{"hosts":[{}]}}"#, host("host-a", true, &panes));
+        let moved = |w| {
+            let mut p = with(&answer);
+            let _ = p.render(w, 20);
+            let (from, rows) = (p.at, p.page.saturating_sub(1).max(1));
+            p.key(daneel_term::Key::PageDown);
+            (p.at - from, rows)
+        };
+        let (wide, rows) = moved(60);
+        assert_eq!(wide, rows, "a line a pane");
+        let (narrow, rows) = moved(50);
+        assert_eq!(narrow, rows.div_ceil(2), "two rows a pane");
+    }
+
     /// Narrow layouts: under 80 columns no preview; under 56 each queue row is two lines; under 45 the footer is only open and keys; a
     /// click on either line of a two-line row selects it.
     #[test]
@@ -1701,12 +1742,22 @@ mod tests {
             host("host-b", true, &[pane(3, 1, r#""working""#)]),
         );
         let mut p = with(&answer);
-        // The preview is drawn only at 100 columns, whatever the height would allow.
+        // The preview is drawn only at 100 columns; under 80 the footer says it is hidden, and the preview header is not drawn.
         let t100 = text(&mut p, 100, 40);
-        assert!(t100.contains("preview"), "{t100}");
-        assert!(!text(&mut p, 64, 24).contains("preview"));
+        assert!(
+            t100.contains("preview") && !t100.contains("preview hidden"),
+            "{t100}"
+        );
+        let t64 = text(&mut p, 64, 24);
+        assert!(
+            t64.contains("preview hidden") && !t64.contains("preview ·"),
+            "the footer says the preview is hidden, no preview area:\n{t64}"
+        );
         let t50 = text(&mut p, 50, 20);
-        assert!(!t50.contains("preview"), "{t50}");
+        assert!(
+            t50.contains("preview hidden") && !t50.contains("preview ·"),
+            "{t50}"
+        );
         // Under 56 columns a queue row is two lines: the host and window first, the state words on the next.
         let lines: Vec<&str> = t50.lines().collect();
         let words = lines

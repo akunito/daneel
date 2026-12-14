@@ -1305,27 +1305,29 @@ mod tests {
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.
     #[test]
     fn a_low_panel_still_has_the_chosen_item() {
-        for h in [3, 6, 12, 17, 19, 24, 25, 26, 40] {
-            let mut p = on("host-a", 1);
-            p.key(Key::Char('.'));
-            // Rename, then Snooze (Mark seen is dim)
-            for _ in 0..2 {
-                p.key(Key::Down);
-            }
-            // 60 columns: a queue row is one line there (board 48 makes it two under 56)
-            let t = text(&mut p, 60, h);
-            assert_eq!(t.lines().count(), h);
-            if h >= 4 {
-                assert!(t.contains("Snooze"), "{h}:\n{t}");
-            }
-            // under its row and its detail line (hand check D4: the box covered it) with the lines between groups from 26 rows on: the title,
-            // search and rule, NEED YOU, the row, its detail, 19 for the box, the footer
-            assert_eq!(t.contains('├'), h >= 26, "{h}:\n{t}");
-            if h >= 25 {
-                assert!(
-                    t.contains("last output now"),
-                    "the detail line stays: {h}:\n{t}"
-                );
+        // 60 columns: a queue row is one line there. 50: it is two (board 48), so the selected row is a row taller and the box below it
+        // needs one more row of height: the group separators from 27 rows, the detail line from 26. The box under the row and its detail
+        // line (hand check D4: it covered it) is the title, search and rule, NEED YOU, the row, its detail, the box, the footer.
+        for (w, sep, detail) in [(60, 26, 25), (50, 27, 26)] {
+            for h in [3, 6, 12, 17, 19, 24, 25, 26, 27, 40] {
+                let mut p = on("host-a", 1);
+                p.key(Key::Char('.'));
+                // Rename, then Snooze (Mark seen is dim)
+                for _ in 0..2 {
+                    p.key(Key::Down);
+                }
+                let t = text(&mut p, w, h);
+                assert_eq!(t.lines().count(), h);
+                if h >= 4 {
+                    assert!(t.contains("Snooze"), "{w}x{h}:\n{t}");
+                }
+                assert_eq!(t.contains('├'), h >= sep, "{w}x{h}:\n{t}");
+                if h >= detail {
+                    assert!(
+                        t.contains("last output now"),
+                        "the detail line stays: {w}x{h}:\n{t}"
+                    );
+                }
             }
         }
     }

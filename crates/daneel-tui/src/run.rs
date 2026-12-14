@@ -148,7 +148,12 @@ pub fn run(
         if terminal.show(panel.render(w, h)).is_err() {
             return Ok(());
         }
-        let look = panel.local();
+        // Nothing is captured while the preview is hidden (under 80 columns): the worker would keep asking for it on every selection.
+        let look = if panel.preview_drawn(w, h) {
+            panel.local()
+        } else {
+            None
+        };
         let mut now = lock(&wanted.0);
         if *now != look {
             *now = look;
