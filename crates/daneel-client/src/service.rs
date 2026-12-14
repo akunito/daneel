@@ -399,9 +399,7 @@ fn keep_bar(
                 // as status::ticks: a host that answered lately and that a retry may bring back (not each host down, audit D3d)
                 let ticks = ticking
                     && s.misses >= 2
-                    && s.error
-                        .as_ref()
-                        .is_some_and(|(e, _)| e.code.exit() != daneel_core::Exit::Human)
+                    && s.error.as_ref().is_some_and(|(e, _)| !e.needs_person())
                     && s.last
                         .as_ref()
                         .is_some_and(|(_, at)| since_boot().saturating_sub(*at) < stale_after);
@@ -554,7 +552,7 @@ fn watch(
             }
             Err(e) => {
                 let mut held = lock(state);
-                let human = e.code.exit() == daneel_core::Exit::Human;
+                let human = e.needs_person();
                 let was = held.error.as_ref().map(|(e, _)| e.code);
                 if human && was != Some(e.code) {
                     let what = status::human_word(e.code);
@@ -676,7 +674,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 error: s
                     .error
                     .as_ref()
-                    .filter(|(e, _)| s.misses >= 2 || e.code.exit() == daneel_core::Exit::Human)
+                    .filter(|(e, _)| s.misses >= 2 || e.needs_person())
                     .map(|(e, _)| e),
                 age: s.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
                 stale: crate::Stale::of(config),

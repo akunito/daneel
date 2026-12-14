@@ -5,7 +5,7 @@
 use crate::Stale;
 use daneel_core::state::Counts;
 use daneel_core::theme;
-use daneel_core::{Code, Error, Exit};
+use daneel_core::{Code, Error};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -45,7 +45,7 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
                 let _ = write!(marks, " {} ", h.host);
                 match h.age {
                     // Waiting does not help here.
-                    _ if e.code.exit() == Exit::Human => marks.push('⚠'),
+                    _ if e.needs_person() => marks.push('⚠'),
                     // Coarse: the bar is drawn again whenever the line changes.
                     Some(a) => {
                         let s = a.as_secs();
@@ -248,7 +248,7 @@ pub(crate) fn ticks(h: &HostStatus) -> bool {
     h.tick.is_some()
         && h.down.is_some()
         && is_stale(h)
-        && h.error.is_some_and(|e| e.code.exit() != Exit::Human)
+        && h.error.is_some_and(|e| !e.needs_person())
 }
 
 /// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
@@ -293,6 +293,8 @@ pub(crate) fn human_word(code: Code) -> &'static str {
         Code::HostAuth => "auth",
         Code::HostKeyUnknown | Code::HostKeyChanged => "host key",
         Code::TmuxDown => "no tmux",
+        Code::AgentMissing => "no agent",
+        Code::AgentProtocol => "version",
         c => c.name(),
     }
 }
@@ -314,7 +316,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
     }
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
-        (Some(e), _) if e.code.exit() == Exit::Human => {
+        (Some(e), _) if e.needs_person() => {
             // What the person has to fix, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
             let what = human_word(e.code);
             let _ = write!(out, "{}⚠ {what} ", of(theme::ASKS));
@@ -449,6 +451,44 @@ mod tests {
                 b.hosts
             );
         }
+    }
+
+    /// Board 44: a setup gap is ⚠ with its word (no agent, version); the same code for a fault a retry may mend is ◐.
+    #[test]
+    fn a_setup_gap_is_for_a_person() {
+        let missing = Error::new(Code::AgentMissing, "x").human("install it");
+        let old = Error::new(Code::AgentProtocol, "x").human("update it");
+        let cut = Error::new(Code::AgentProtocol, "the answer is too large");
+        let h = |error| HostStatus {
+            host: "host-b",
+            label: "host-b",
+            counts: None,
+            rejected: 0,
+            error: Some(error),
+            age: Some(Duration::from_secs(5)),
+            stale: Stale::DEFAULT,
+            down: Some(1000),
+            utc: 0,
+            tick: Some(1067),
+            back: false,
+        };
+        let drawn = |e| bar(&[h(e)], None, true);
+        assert!(
+            drawn(&missing).hosts.contains("⚠ no agent"),
+            "{}",
+            drawn(&missing).hosts
+        );
+        assert!(
+            drawn(&old).hosts.contains("⚠ version"),
+            "{}",
+            drawn(&old).hosts
+        );
+        let b = drawn(&cut);
+        assert!(
+            !b.hosts.contains('⚠') && b.hosts.contains('◐') && b.ticking,
+            "{}",
+            b.hosts
+        );
     }
 
     /// `stale.after_s` and `counts.stale_hosts` change what the line and the counts say of a host that does not answer.

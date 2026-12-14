@@ -2,8 +2,8 @@
 
 use crate::Stale;
 use crate::list::{Row, host_json};
+use daneel_core::Code;
 use daneel_core::state::{AgentState, Block};
-use daneel_core::{Code, Exit};
 use daneel_json::Value;
 use std::time::Duration;
 
@@ -226,7 +226,8 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         (true, Some(e)) => {
             let why = text(e, "message")?;
             let code = text(e, "code").and_then(|c| Code::ALL.iter().find(|k| k.name() == c));
-            if code.is_some_and(|c| c.exit() == Exit::Human) {
+            let fix = e.get("human").is_some_and(|h| h.as_str().is_some());
+            if code.is_some_and(|c| c.needs_person(fix)) {
                 Health::Stuck(why)
             } else {
                 Health::Failed(why)
@@ -355,6 +356,29 @@ mod tests {
             panic!("{wire}");
         };
         assert_eq!(h[0].health, Health::Stuck("refused".to_owned()));
+        // board 44: a setup gap that says what to do is for a person too; the same code without is tried again
+        let gaps = [
+            (Error::new(Code::AgentMissing, "m").human("install"), true),
+            (Error::new(Code::AgentProtocol, "m"), false),
+        ];
+        for (e, stuck) in &gaps {
+            let stuck = *stuck;
+            let wire = to_wire(
+                [(row(Some(e), None), true, vec![])].into_iter(),
+                Stale::DEFAULT,
+            )
+            .to_string();
+            let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
+            else {
+                panic!("{wire}");
+            };
+            let want = if stuck {
+                Health::Stuck("m".to_owned())
+            } else {
+                Health::Failed("m".to_owned())
+            };
+            assert_eq!(h[0].health, want, "{wire}");
+        }
         let server = Some(ServerId {
             pid: 42,
             start_time: 99,

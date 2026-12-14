@@ -30,6 +30,14 @@ macro_rules! codes {
                 match self { $(Code::$variant => Exit::$exit),* }
             }
 
+            /// As [`Error::needs_person`], for an error known by its code and whether it says what to do.
+            pub fn needs_person(self, says_what_to_do: bool) -> bool {
+                match self {
+                    Code::AgentMissing | Code::AgentProtocol => says_what_to_do,
+                    c => c.exit() == Exit::Human,
+                }
+            }
+
             pub fn doc(self) -> &'static str {
                 match self { $(Code::$variant => $doc),* }
             }
@@ -106,6 +114,12 @@ impl Error {
     pub fn human(mut self, what: impl Into<String>) -> Self {
         self.human = Some(what.into());
         self
+    }
+
+    /// Board 44's ⚠: waiting will not mend it. Exit 3, or a setup gap (no agent, another protocol) that says what to do; the same codes
+    /// without a `human` are faults a retry may mend (an answer cut short or too large).
+    pub fn needs_person(&self) -> bool {
+        self.code.needs_person(self.human.is_some())
     }
 
     pub fn to_json(&self) -> Value {

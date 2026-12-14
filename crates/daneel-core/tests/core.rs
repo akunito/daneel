@@ -829,3 +829,27 @@ fn a_host_alias() {
     assert_ne!(hash(&a), hash(&d));
     assert_ne!(a, b, "still another configuration");
 }
+
+/// Board 44: ⚠ "a person must fix this host" is exit 3, or a setup gap (no agent, the wrong protocol): those carry what to do. The same codes
+/// for a fault that a retry may mend (an answer cut short, too large) carry none, and stay ◐.
+#[test]
+fn what_a_person_must_fix() {
+    assert!(Error::new(Code::HostAuth, "x").needs_person());
+    assert!(Error::new(Code::HostKeyUnknown, "x").needs_person());
+    assert!(
+        Error::new(Code::AgentMissing, "x")
+            .human("install it")
+            .needs_person()
+    );
+    assert!(
+        Error::new(Code::AgentProtocol, "x")
+            .human("update it")
+            .needs_person()
+    );
+    assert!(!Error::new(Code::AgentProtocol, "the answer is too large").needs_person());
+    assert!(!Error::new(Code::AgentMissing, "x").needs_person());
+    assert!(!Error::new(Code::HostTimeout, "x").human("y").needs_person());
+    assert!(!Error::new(Code::HostUnreachable, "x").needs_person());
+    // the exit stays what the code says: a CLI that scripts on it sees no change
+    assert_eq!(Code::AgentMissing.exit(), Exit::Error);
+}

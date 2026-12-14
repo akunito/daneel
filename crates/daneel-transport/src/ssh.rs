@@ -141,7 +141,10 @@ impl<'a> Ssh<'a> {
                 if f.status.code() == Some(255) && !self.connected(host) {
                     return Err(failure(&String::from_utf8_lossy(&f.stderr)));
                 }
-                answer(&f, &nonce)
+                answer(&f, &nonce).map_err(|e| match e.human {
+                    Some(_) => e.at(format!("hosts.{}", host.name)),
+                    None => e,
+                })
             }
             Err(RunError::Spawn(e)) => Err(Error::new(
                 Code::Spawn,
@@ -447,7 +450,11 @@ pub(crate) fn answer(f: &Finished, nonce: &str) -> Result<Reply, Error> {
         Err(WireError::NotAgent) if matches!(f.status.code(), Some(126 | 127)) => Err(Error::new(
             Code::AgentMissing,
             "daneel-agent is not installed on the host",
-        )),
+        )
+        .human("install daneel-agent there, the same version as here, or set its deliver = \"streamed\"")),
+        // Board 44's setup gap, ⚠: only this one of the wire's faults says what to do; an answer cut short may mend itself.
+        Err(e @ WireError::Protocol(_)) => Err(Error::new(Code::AgentProtocol, e.to_string())
+            .human("update the older side: daneel and daneel-agent of the same version")),
         Err(e) => Err(Error::new(Code::AgentProtocol, e.to_string())),
         Ok(_) => Err(Error::new(
             Code::AgentError,

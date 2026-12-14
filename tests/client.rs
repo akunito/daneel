@@ -180,7 +180,17 @@ fn doctor_reports_every_fault_as_itself() {
     let agent = h.path("host-a/bin/daneel-agent");
     let agent_good = read(&agent);
     std::fs::remove_file(&agent).expect("rm");
+    // Board 44: a setup gap says what to do (and is ⚠); a fault that a retry may mend says nothing (and stays ◐).
+    let fixable = |what: &str, yes: bool| {
+        let (_, v) = json(&h, &["doctor"]);
+        let human = host(&v, "host-a")
+            .get("error")
+            .and_then(|e| e.get("human"))
+            .is_some();
+        assert_eq!(human, yes, "{what}: {v}");
+    };
     expect("no agent", 4, "agent_missing");
+    fixable("no agent", true);
     for (script, error) in [
         ("echo hello", "agent_protocol"),
         ("exit 0", "agent_protocol"),
@@ -215,6 +225,7 @@ fn doctor_reports_every_fault_as_itself() {
     ] {
         h.install_agent("host-a", &format!("#!/bin/sh\n{script}\n"));
         expect(script, 4, error);
+        fixable(script, script.starts_with("echo 'DANEEL 2 "));
     }
     h.install_agent("host-a", &agent_good);
 
