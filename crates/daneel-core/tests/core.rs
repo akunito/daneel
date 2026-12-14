@@ -623,6 +623,16 @@ fn reconnect_takes_seconds_with_a_fraction() {
     assert!(r(r#"{"min_s":10,"max_s":10}"#).is_ok());
     let e = r(r#"{"min_s":10,"max_s":10,"stable_s":10}"#).map(|r| r.stable.as_secs());
     assert_eq!(e.expect("valid"), 10);
+    // board 44 + ANSWER d5a-park (b): a host parked for a person is still tried this often
+    let parked = |t: &str| r(t).map(|r| r.parked.as_secs());
+    assert_eq!(parked("{}").expect("valid"), 600);
+    assert_eq!(parked(r#"{"parked_recheck_s":60}"#).expect("valid"), 60);
+    for bad in [
+        r#"{"parked_recheck_s":59}"#,
+        r#"{"parked_recheck_s":86401}"#,
+    ] {
+        assert!(r(bad).is_err(), "{bad}");
+    }
 }
 
 /// What applies when a popup opens is not in the configuration's hash, so the service does not refuse the panel after such a change; whatever

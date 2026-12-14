@@ -6,7 +6,8 @@ use daneel_transport::Role;
 use std::fmt::Write;
 use std::path::Path;
 
-/// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing.
+/// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing on a host; a running
+/// service is told to try at once each host that answered (ANSWER d5a-park (b): one parked for a person may be mended).
 pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     let answers = ask_all(config, Role::Check, runtime, "hello")?;
     let mut text = String::new();
@@ -35,6 +36,10 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
         let name = ("host", Value::from(host.name.as_str()));
         match result {
             Ok((r, s)) => {
+                // ANSWER d5a-park (b): it answers now, so a service that parked it for a person tries it at once (no service: nothing to do)
+                if let Some(rt) = runtime {
+                    let _ = crate::connect_now(config, rt, &host.name);
+                }
                 let _ = writeln!(
                     text,
                     "ok    {}: agent {}, tmux {}",

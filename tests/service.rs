@@ -149,6 +149,83 @@ fn a_lost_connection_is_made_again() {
     });
 }
 
+/// Board 44 + ANSWER d5a-park (b): a host a person must fix is no longer polled once the same trouble has lasted 30 s; Connect now, and a change
+/// of known_hosts, each bring one more try; mended, it is polled again. About a minute: the 30 s are the rule under test.
+#[test]
+fn a_host_for_a_person_is_parked_until_something_changes() {
+    let Some(l) = Lab::with(
+        "parked",
+        r#"{"interval_ms":500,"timeout_ms":2000}"#,
+        &[],
+        |_| r#","reconnect":{"max_s":10}"#.to_owned(),
+    ) else {
+        return;
+    };
+    let _s = l.service();
+    l.wait("both hosts", served);
+    let agent = l.h.path("host-a/bin/daneel-agent");
+    let good = std::fs::read(&agent).expect("agent");
+    std::fs::remove_file(&agent).expect("rm");
+    l.wait("no agent", |v| {
+        host(v, "host-a")
+            .and_then(|h| h.get("error"))
+            .and_then(|e| e.get("human"))
+            .is_some()
+    });
+    // with reconnect.max_s 10, a host that is not parked is tried every 10 s at most: 14 s without a try is the park
+    let quiet = |what: &str| {
+        let before = l.calls("host-a");
+        std::thread::sleep(Duration::from_secs(14)); // sleep: no try over a while is what is tested
+        assert_eq!(l.calls("host-a"), before, "{what}: tried while parked");
+    };
+    let tried = |what: &str, before: usize| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(8),
+            Duration::from_millis(100),
+            || {
+                let n = l.calls("host-a");
+                if n > before {
+                    Ok(())
+                } else {
+                    Err(n.to_string())
+                }
+            },
+        );
+    };
+    // the 30 s of the same trouble, and the backoff's next try after them: parked once no try has come for 11 s (reconnect.max_s 10)
+    daneel_lab::until(
+        "parked",
+        Duration::from_secs(70),
+        Duration::from_secs(11),
+        || {
+            let n = l.calls("host-a");
+            std::thread::sleep(Duration::from_secs(11)); // sleep: no try over a while is what is waited for
+            if l.calls("host-a") == n {
+                Ok(())
+            } else {
+                Err(n.to_string())
+            }
+        },
+    );
+    quiet("parked");
+    let before = l.calls("host-a");
+    let o = l.daneel(&["connect", "host-a"]).output().expect("spawn");
+    assert!(o.status.success(), "{o:?}");
+    tried("Connect now", before);
+    quiet("parked again after Connect now");
+    let before = l.calls("host-a");
+    std::fs::create_dir_all(l.h.path(".ssh")).expect("mkdir");
+    std::fs::write(l.h.path(".ssh/known_hosts"), "# changed\n").expect("write");
+    tried("a change of known_hosts", before);
+    std::fs::write(&agent, good).expect("write");
+    std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let o = l.daneel(&["connect", "host-a"]).output().expect("spawn");
+    assert!(o.status.success(), "{o:?}");
+    l.wait("mended", |v| ok(v, "host-a"));
+}
+
 /// The log says when a host goes and comes back, once each, and nothing of what the panes hold.
 #[test]
 fn the_log_has_the_changes_and_no_contents() {

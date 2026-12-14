@@ -54,7 +54,13 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
         )
         .env_remove("TMUX");
     match run(&mut c, config.poll_timeout, MAX_ANSWER) {
-        Ok(f) => answer(&f, &nonce),
+        // this machine has no deliver to set: the agent belongs beside daneel
+        Ok(f) => answer(&f, &nonce).map_err(|mut e| {
+            if e.code == Code::AgentMissing && e.human.is_some() {
+                e.human = Some("install daneel-agent beside daneel, of the same version".into());
+            }
+            e
+        }),
         Err(RunError::Timeout) => Err(Error::new(
             Code::HostTimeout,
             format!("no answer within {} ms", config.poll_timeout.as_millis()),

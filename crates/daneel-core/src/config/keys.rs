@@ -469,6 +469,15 @@ pub const ALL: &[Key] = &[
         "answering this long starts the waits over from reconnect.min_s",
     ),
     key(
+        "reconnect.parked_recheck_s",
+        Int(60, 86_400),
+        Some("600"),
+        "",
+        Shared,
+        Reload,
+        "a host a person must fix (⚠) is not polled; it is still tried this often, and at once after Connect now (C), a doctor run that reaches it, a resume or a change of the ssh files",
+    ),
+    key(
         "privacy.redact_export",
         Bool,
         Some("true"),

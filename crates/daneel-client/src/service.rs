@@ -114,6 +114,9 @@ struct State {
     back: Option<Instant>,
     /// Board 27's "Connect now": the wait before the next try ends, and the backoff starts again.
     poke: bool,
+    /// Board 44: a person must fix it, so it is not polled; tried again every reconnect.parked_recheck_s, and after a poke, a resume or a
+    /// change of the ssh files (ANSWER d5a-park (b)). What it said last holds meanwhile.
+    parked: bool,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -170,11 +173,17 @@ fn counted(r: &Reply, snoozed: &[Snooze], now: i64) -> Counts {
 struct Limit {
     answer: Duration,
     retry: Duration,
+    /// reconnect.parked_recheck_s: how long a parked host's last try holds.
+    parked: Duration,
 }
 
 impl State {
     fn is_current(&self, now: Duration, limit: Limit) -> bool {
         match (&self.error, &self.last) {
+            // its last try is minutes ago on purpose
+            (Some((_, at)), _) if self.parked => {
+                now.saturating_sub(*at) <= limit.answer + limit.parked
+            }
             // Retried at ever longer intervals.
             (Some((_, at)), _) => now.saturating_sub(*at) <= limit.answer + limit.retry,
             (None, Some((_, at))) => now.saturating_sub(*at) <= limit.answer,
@@ -242,7 +251,7 @@ pub fn serve(
                     agents,
                     host,
                     state,
-                    (config.poll_interval, reconnect),
+                    (config.poll_interval, reconnect, SshFiles::of(config)),
                     changed,
                     log,
                     toasting,
@@ -485,13 +494,16 @@ fn watch(
     agents: &Agents,
     host: &Host,
     state: &Mutex<State>,
-    (interval, reconnect): (Duration, Reconnect),
+    (interval, reconnect, files): (Duration, Reconnect, SshFiles),
     changed: &Changed,
     log: &Log,
     toasting: &Toasting,
 ) {
     let mut backoff = Backoff::new(&reconnect);
     let mut up = None;
+    let mut person: Option<(Code, Instant)> = None;
+    let mut poked_try = false;
+    let files = std::cell::RefCell::new(files);
     // Starting the service again is how to make it forget a connection, after a change that only ssh knows about. An `ls` may be using it right now.
     agents.retire(host);
     loop {
@@ -546,15 +558,38 @@ fn watch(
                     back,
                     // a host that answers needs no poke
                     poke: false,
+                    parked: false,
                 };
+                person = None;
                 drop(held);
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
                 let mut held = lock(state);
                 let human = e.needs_person();
-                let was = held.error.as_ref().map(|(e, _)| e.code);
-                if human && was != Some(e.code) {
+                let was = held.error.as_ref().map(|(e, _)| (e.code, e.needs_person()));
+                person = person_since(person, &e, now);
+                let parked_before = held.parked;
+                // only a trouble for a person parks; a blip on a parked host keeps it parked, and what the person must fix stays shown
+                if human {
+                    held.parked = parks(person, now);
+                }
+                let blip = parked_before && !human;
+                if held.parked && !parked_before {
+                    // what the person may change from now on is measured against what is there now
+                    files.borrow_mut().forget();
+                }
+                if !blip && says_still(was, &e, poked_try) {
+                    let what = status::human_word(e.code);
+                    let t = crate::toast::Toast {
+                        kind: crate::toast::Kind::Failure,
+                        glyph: '⚠',
+                        subject: host.name.clone(),
+                        text: format!("{} · still {what} · daneel doctor", host.name),
+                    };
+                    lock(&toasting.queue).0.push(toasting.ms(), None, &t);
+                }
+                if !blip && human && was != Some((e.code, true)) {
                     let what = status::human_word(e.code);
                     let said = format!("{} · {what} · daneel doctor", host.name);
                     let t = crate::toast::Toast {
@@ -565,9 +600,16 @@ fn watch(
                     };
                     lock(&toasting.queue).0.push(toasting.ms(), None, &t);
                 }
-                held.error = Some((e, since_boot()));
+                if blip {
+                    // when it was last tried, for is_current; the error a person must fix stays
+                    if let Some((_, at)) = held.error.as_mut() {
+                        *at = since_boot();
+                    }
+                } else {
+                    held.error = Some((e, since_boot()));
+                }
                 held.misses = held.misses.saturating_add(1);
-                if held.misses == 2 {
+                if held.misses == 2 && !blip {
                     held.down = Some(unix_now());
                     if !human {
                         held.lost = true;
@@ -579,13 +621,28 @@ fn watch(
                         );
                     }
                 }
+                let parked = held.parked;
                 drop(held);
-                // Never more often than a host that works.
-                backoff.bad().max(interval.saturating_sub(now - start))
+                if parked {
+                    reconnect.parked
+                } else {
+                    // Never more often than a host that works.
+                    backoff.bad().max(interval.saturating_sub(now - start))
+                }
             }
         };
+        poked_try = false;
         changed.notify();
-        let poked = || std::mem::take(&mut lock(state).poke);
+        let parked = lock(state).parked;
+        let poked = || {
+            if std::mem::take(&mut lock(state).poke) {
+                Some(Woke::Poked)
+            } else if parked && files.borrow_mut().changed(Instant::now()) {
+                Some(Woke::Files)
+            } else {
+                None
+            }
+        };
         // only a host that fails has a Connect now: it looks for the poke 4 times a second, one that answers once (audit D4a)
         let step = if code.is_some() {
             Duration::from_millis(250)
@@ -593,15 +650,123 @@ fn watch(
             Duration::from_secs(1)
         };
         match sleep_unless_suspended(start, boot, now + wait, step, &poked) {
-            Woke::Time => {}
-            Woke::Poked => backoff = Backoff::new(&reconnect),
+            Woke::Time | Woke::Files => {}
+            Woke::Poked => {
+                // a doctor run pokes hosts that answer too: their minute of reconnect.stable_s goes on
+                if code.is_some() {
+                    backoff = Backoff::new(&reconnect);
+                }
+                poked_try = true;
+            }
             Woke::Suspended => {
                 // Whatever was open is dead, and why the host failed before no longer matters; the network needs a moment.
                 std::thread::sleep(Duration::from_secs(2));
                 agents.retire(host);
                 backoff = Backoff::new(&reconnect);
+                // another network: its trouble gets its own 30 s (an Instant does not count the suspend)
+                person = None;
             }
         }
+    }
+}
+
+/// Board 44 + ANSWER d5a-park (b): the same trouble for a person this long, and the host is parked. Not on the first one: an agent replaced
+/// during a deploy is "not installed" for a moment.
+const PARK_AFTER: Duration = Duration::from_secs(30);
+
+/// Since when the host has had this trouble for a person, by its code. A fault a retry may mend in between changes nothing (DeepSeek audit:
+/// a host between a refused login and timeouts would never park); only an answer (`None`, by the caller) or another trouble for a person do.
+fn person_since(was: Option<(Code, Instant)>, e: &Error, now: Instant) -> Option<(Code, Instant)> {
+    if !e.needs_person() {
+        return was;
+    }
+    match was {
+        Some((c, since)) if c == e.code => Some((c, since)),
+        _ => Some((e.code, now)),
+    }
+}
+
+/// Board 44's Check again (`C`): a try it asked for that fails as before says so, or C would look like it did nothing. Not after a try that
+/// came by time or by a change of the ssh files: nobody asked. `was`: the trouble before it, and whether that was for a person.
+fn says_still(was: Option<(Code, bool)>, e: &Error, asked: bool) -> bool {
+    asked && e.needs_person() && was == Some((e.code, true))
+}
+
+fn parks(person: Option<(Code, Instant)>, now: Instant) -> bool {
+    person.is_some_and(|(_, since)| now.saturating_duration_since(since) >= PARK_AFTER)
+}
+
+/// A file as seen: (time of change, size, inode) of what it points to, and (time of change, inode) of the link itself. Home Manager and NixOS
+/// files are links into the Nix store, whose times are all 1: a switch changes the link.
+type Stamp = Option<((SystemTime, u64, u64), Option<(SystemTime, u64)>)>;
+
+fn stamp(p: &Path) -> Stamp {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    let link = std::fs::symlink_metadata(p)
+        .ok()
+        .filter(|l| l.file_type().is_symlink())
+        .map(|l| (l.modified().unwrap_or(UNIX_EPOCH), l.ino()));
+    Some(((m.modified().unwrap_or(UNIX_EPOCH), m.len(), m.ino()), link))
+}
+
+/// What a person changes to mend a parked host: known_hosts, the ssh config, the key the service logs in with. Looked at every 5 s while one
+/// is parked, by size and time of change.
+struct SshFiles {
+    paths: Vec<PathBuf>,
+    seen: Vec<Stamp>,
+    at: Option<Instant>,
+}
+
+impl SshFiles {
+    const EVERY: Duration = Duration::from_secs(5);
+
+    fn of(config: &Config) -> SshFiles {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let at_home = |p: &str| -> Option<PathBuf> {
+            match p.strip_prefix("~/") {
+                Some(rest) => home.as_ref().map(|h| h.join(rest)),
+                None => Some(PathBuf::from(p)),
+            }
+        };
+        let mut paths: Vec<PathBuf> =
+            ["~/.ssh/known_hosts", "~/.ssh/known_hosts2", "~/.ssh/config"]
+                .into_iter()
+                .chain(["/etc/ssh/ssh_known_hosts", "/etc/ssh/ssh_config"])
+                .filter_map(at_home)
+                .collect();
+        paths.extend(config.ssh_config.as_deref().and_then(at_home));
+        paths.extend(config.ssh_identity.as_deref().and_then(at_home));
+        let seen = vec![None; paths.len()];
+        SshFiles {
+            paths,
+            seen,
+            at: None,
+        }
+    }
+
+    /// Whether any of them changed since the last look, at most every 5 s; the first look only notes them.
+    fn changed(&mut self, now: Instant) -> bool {
+        if self
+            .at
+            .is_some_and(|at| now.saturating_duration_since(at) < Self::EVERY)
+        {
+            return false;
+        }
+        let first = self.at.is_none();
+        self.at = Some(now);
+        let mut any = false;
+        for (p, seen) in self.paths.iter().zip(&mut self.seen) {
+            let now = stamp(p);
+            any |= *seen != now;
+            *seen = now;
+        }
+        any && !first
+    }
+
+    /// The next look only notes what is there (a host parked again, maybe days later).
+    fn forget(&mut self) {
+        self.at = None;
     }
 }
 
@@ -609,8 +774,10 @@ fn watch(
 enum Woke {
     Time,
     Suspended,
-    /// "Connect now" (board 27).
+    /// "Connect now" (board 27), or a doctor that reached the host.
     Poked,
+    /// A parked host's ssh files changed.
+    Files,
 }
 
 /// Sleeps until `end`, but not through the machine's own sleep (as soon as that is over, also if it came earlier, since `start` and `boot`),
@@ -620,15 +787,15 @@ fn sleep_unless_suspended(
     boot: Duration,
     end: Instant,
     step: Duration,
-    poked: &dyn Fn() -> bool,
+    poked: &dyn Fn() -> Option<Woke>,
 ) -> Woke {
     loop {
         let now = Instant::now();
         if was_suspended(now - start, since_boot().saturating_sub(boot)) {
             return Woke::Suspended;
         }
-        if poked() {
-            return Woke::Poked;
+        if let Some(w) = poked() {
+            return w;
         }
         if now >= end {
             return Woke::Time;
@@ -647,6 +814,7 @@ fn age_limit(config: &Config) -> Limit {
     Limit {
         answer: config.poll_interval + config.poll_timeout + Duration::from_secs(1),
         retry: config.reconnect.max,
+        parked: config.reconnect.parked,
     }
 }
 
@@ -1226,6 +1394,117 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Board 44 + ANSWER d5a-park (b): parked once the same trouble for a person has lasted 30 s; another code starts over; a fault a retry
+    /// may mend never parks.
+    #[test]
+    fn a_host_is_parked_after_30_s_of_the_same_trouble_for_a_person() {
+        let t0 = Instant::now();
+        let auth = Error::new(Code::HostAuth, "x");
+        let key = Error::new(Code::HostKeyUnknown, "x");
+        let cut = Error::new(Code::AgentProtocol, "the answer is too large");
+        let p = person_since(None, &auth, t0);
+        assert!(!parks(p, t0));
+        let p = person_since(p, &auth, t0 + Duration::from_secs(29));
+        assert!(!parks(p, t0 + Duration::from_secs(29)));
+        let p = person_since(p, &auth, t0 + PARK_AFTER);
+        assert!(parks(p, t0 + PARK_AFTER));
+        // another trouble for a person: its own 30 s
+        let q = person_since(p, &key, t0 + Duration::from_secs(40));
+        assert!(!parks(q, t0 + Duration::from_secs(40)));
+        assert!(parks(q, t0 + Duration::from_secs(70)));
+        // a fault a retry may mend parks nothing by itself
+        let r = person_since(None, &cut, t0 + Duration::from_secs(100));
+        assert_eq!(r, None);
+        assert!(!parks(r, t0 + Duration::from_secs(1000)));
+        // between a refused login and timeouts the 30 s go on (DeepSeek audit): it parks at the next refusal
+        let f = person_since(None, &auth, t0);
+        let f = person_since(f, &cut, t0 + Duration::from_secs(15));
+        let f = person_since(f, &auth, t0 + Duration::from_secs(31));
+        assert!(parks(f, t0 + Duration::from_secs(31)));
+    }
+
+    /// A parked host's last word still holds (its error is minutes old on purpose); not parked, it ages out as before.
+    #[test]
+    fn a_parked_host_stays_current() {
+        let limit = Limit {
+            answer: Duration::from_secs(8),
+            retry: Duration::from_secs(120),
+            parked: Duration::from_secs(600),
+        };
+        let mut s = State {
+            error: Some((Error::new(Code::HostAuth, "x"), Duration::from_secs(10))),
+            ..State::default()
+        };
+        let later = Duration::from_secs(10 + 600);
+        assert!(!s.is_current(later, limit));
+        s.parked = true;
+        assert!(s.is_current(later, limit));
+        // but not for ever: a thread that no longer tries it is not believed
+        assert!(!s.is_current(Duration::from_secs(10 + 700), limit));
+    }
+
+    /// Board 44's Check again says "still" only for a try somebody asked for that fails as before, with the same trouble for a person.
+    #[test]
+    fn still_only_after_a_try_that_was_asked_for() {
+        let auth = Error::new(Code::HostAuth, "x");
+        let gap = Error::new(Code::AgentProtocol, "x").human("update");
+        assert!(says_still(Some((Code::HostAuth, true)), &auth, true));
+        assert!(
+            !says_still(Some((Code::HostAuth, true)), &auth, false),
+            "by time or by files"
+        );
+        assert!(
+            !says_still(Some((Code::HostKeyUnknown, true)), &auth, true),
+            "another trouble"
+        );
+        // agent_protocol that was a cut answer (◐) and is now another version: not "still"
+        assert!(!says_still(Some((Code::AgentProtocol, false)), &gap, true));
+        assert!(!says_still(None, &auth, true));
+    }
+
+    /// What a person changes to mend a parked host is noticed, at most every 5 s; the first look only notes what is there.
+    #[test]
+    fn a_change_of_the_ssh_files_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("daneel-sshfiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let known = dir.join("known_hosts");
+        std::fs::write(&known, "a\n").expect("write");
+        let mut f = SshFiles {
+            paths: vec![known.clone(), dir.join("absent")],
+            seen: vec![None; 2],
+            at: None,
+        };
+        let t0 = Instant::now();
+        assert!(!f.changed(t0), "the first look notes");
+        std::fs::write(&known, "a\nb\n").expect("write");
+        assert!(!f.changed(t0 + Duration::from_secs(1)), "not before 5 s");
+        assert!(f.changed(t0 + Duration::from_secs(5)));
+        assert!(!f.changed(t0 + Duration::from_secs(10)), "once");
+        std::fs::write(dir.join("absent"), "now").expect("write");
+        assert!(
+            f.changed(t0 + Duration::from_secs(15)),
+            "a file that appears"
+        );
+        // a link that points elsewhere, the file it points to as old and as long: a Home Manager switch
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::write(&a, "x").expect("write");
+        std::fs::write(&b, "x").expect("write");
+        let link = dir.join("config");
+        std::os::unix::fs::symlink(&a, &link).expect("link");
+        f.paths.push(link.clone());
+        f.seen.push(None);
+        f.forget();
+        assert!(
+            !f.changed(t0 + Duration::from_secs(20)),
+            "forgotten: the first look again"
+        );
+        std::fs::remove_file(&link).expect("rm");
+        std::os::unix::fs::symlink(&b, &link).expect("link");
+        assert!(f.changed(t0 + Duration::from_secs(25)), "the link changed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
     fn reply(pid: u32, start: u64, state: &str) -> Reply {
         let line = |session: &str| {
@@ -1516,6 +1795,7 @@ mod tests {
             min: Duration::from_secs(1),
             max: Duration::from_secs(10),
             stable: Duration::from_secs(30),
+            parked: Duration::from_secs(600),
         };
         let mut b = Backoff::new(&r);
         let t = Instant::now();
@@ -1529,6 +1809,7 @@ mod tests {
             min: Duration::from_millis(100),
             max: Duration::from_secs(3600),
             stable: Duration::from_secs(10),
+            parked: Duration::from_secs(600),
         });
         let last = (0..40).map(|_| b.bad()).last();
         assert_eq!(last, Some(Duration::from_secs(3600)));
@@ -1542,6 +1823,7 @@ mod tests {
             Limit {
                 answer: Duration::from_secs(8),
                 retry: Reconnect::DEFAULT.max,
+                parked: Reconnect::DEFAULT.parked,
             },
         );
         let mut state = State::default();
@@ -1564,7 +1846,7 @@ mod tests {
         assert!(was_suspended(s(0.5), s(30.0)));
         let t = Instant::now();
         let end = t + Duration::from_millis(50);
-        let never = || false;
+        let never = || None;
         assert!(
             sleep_unless_suspended(t, since_boot(), end, s(1.0), &never) == Woke::Time
                 && Instant::now() >= end
@@ -1588,7 +1870,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(100)); // sleep: the poke comes while the other waits
                 poke.store(true, std::sync::atomic::Ordering::SeqCst);
             });
-            let poked = || poke.swap(false, std::sync::atomic::Ordering::SeqCst);
+            let poked = || {
+                poke.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    .then_some(Woke::Poked)
+            };
             sleep_unless_suspended(
                 at,
                 since_boot(),
@@ -1598,6 +1883,12 @@ mod tests {
             )
         });
         assert_eq!(woke, Woke::Poked);
+        // a change of the ssh files is its own wake, which says nothing
+        let files = || Some(Woke::Files);
+        assert_eq!(
+            sleep_unless_suspended(Instant::now(), since_boot(), end + s(30.0), s(1.0), &files),
+            Woke::Files
+        );
         assert!(
             at.elapsed() < Duration::from_millis(600),
             "{:?}",

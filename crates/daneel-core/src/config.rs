@@ -136,6 +136,8 @@ pub struct Reconnect {
     pub min: Duration,
     pub max: Duration,
     pub stable: Duration,
+    /// A host a person must fix (board 44's ⚠) is not polled; still tried this often (ANSWER d5a-park (b)).
+    pub parked: Duration,
 }
 
 impl Reconnect {
@@ -143,6 +145,7 @@ impl Reconnect {
         min: Duration::from_millis(500),
         max: Duration::from_secs(120),
         stable: Duration::from_secs(60),
+        parked: Duration::from_secs(600),
     };
 }
 
@@ -328,6 +331,9 @@ fn build(tree: &Value) -> Result<Config, Error> {
         stable: rc
             .int("stable_s", 10, 3600)?
             .map_or(Reconnect::DEFAULT.stable, Duration::from_secs),
+        parked: rc
+            .int("parked_recheck_s", 60, 86_400)?
+            .map_or(Reconnect::DEFAULT.parked, Duration::from_secs),
     };
     // Unreachable with today's ranges (min_s ≤ 10 ≤ max_s); kept for when one of them changes.
     if reconnect.min > reconnect.max {
