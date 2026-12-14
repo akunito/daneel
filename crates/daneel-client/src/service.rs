@@ -173,6 +173,17 @@ fn held_off(r: &Reply, snoozed: &[Snooze], now: i64) -> usize {
         .count()
 }
 
+/// The panes whose asks an answer's snoozes hold off, each once, and when each ends: `ls --json`'s (held_off counts them, without a list).
+fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
+    let mut out: Vec<(u32, i64)> = Vec::new();
+    for z in snoozed {
+        if holds(z, r, now) && !out.iter().any(|y| y.0 == z.pane) {
+            out.push((z.pane, z.until));
+        }
+    }
+    out
+}
+
 /// How old an answer may be and still hold: one poll and its timeout; for a host that fails, plus the longest wait before it is tried again.
 #[derive(Clone, Copy)]
 struct Limit {
@@ -1214,7 +1225,7 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
         snoozed: state
             .last
             .as_ref()
-            .map_or(0, |(r, _)| held_off(r, &state.snoozed, unix_now())),
+            .map_or_else(Vec::new, |(r, _)| held(r, &state.snoozed, unix_now())),
     }
 }
 

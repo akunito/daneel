@@ -296,7 +296,12 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
     }
-    if a.dry_run && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..]) {
+    if a.dry_run
+        && !matches!(
+            words.as_slice(),
+            ["config", "set" | "unset" | "import", ..] | ["snooze" | "unsnooze", ..]
+        )
+    {
         return Err(usage(
             "--dry-run goes with a command that changes something",
         ));
@@ -573,6 +578,10 @@ fn run(a: &Args) -> Result<Output, Error> {
             } else {
                 0
             };
+            if a.dry_run {
+                would_check(&c, &runtime, &name, &server, pane, minutes > 0)?;
+                return Ok(would_snooze(&[(&name, &server, pane)], minutes));
+            }
             let done = daneel_client::snooze(&c, &runtime, &name, &server, pane, minutes);
             // From a tab's menu (run-shell has no terminal): said to the client that chose it.
             if let Some(client) = daneel_client::own::whose(&c) {
@@ -606,6 +615,10 @@ fn run(a: &Args) -> Result<Output, Error> {
             } else {
                 0
             };
+            if a.dry_run {
+                would_check(&c, &runtime, name, server, pane, minutes > 0)?;
+                return Ok(would_snooze(&[(name, server, pane)], minutes));
+            }
             daneel_client::snooze(&c, &runtime, name, server, pane, minutes)?;
             Ok(Output::ok(String::new(), Value::Null))
         }
@@ -635,6 +648,7 @@ fn run(a: &Args) -> Result<Output, Error> {
             let on = *verb == "snooze";
             let minutes = if on { c.snooze_minutes } else { 0 };
             let (mut n, mut lost, mut failed) = (0, 0, None);
+            let mut would = Vec::new();
             // the hosts the counts menu counts: its label says how many (audit D4a)
             for h in hosts.iter().filter(|h| h.counts()) {
                 let Some(s) = h.server else { continue };
@@ -647,6 +661,10 @@ fn run(a: &Args) -> Result<Output, Error> {
                     if !asks || (p.snoozed > 0) == on {
                         continue;
                     }
+                    if a.dry_run {
+                        would.push((h.name.clone(), server.clone(), pane));
+                        continue;
+                    }
                     match daneel_client::snooze(&c, &runtime, &h.name, &server, pane, minutes) {
                         Ok(()) => n += 1,
                         Err(e) => {
@@ -655,6 +673,10 @@ fn run(a: &Args) -> Result<Output, Error> {
                         }
                     }
                 }
+            }
+            if a.dry_run {
+                let w: Vec<_> = would.iter().map(|(h, s, p)| (&h[..], &s[..], *p)).collect();
+                return Ok(would_snooze(&w, minutes));
             }
             if let Some(client) = daneel_client::own::whose(&c) {
                 use daneel_client::toast::Kind;
@@ -1525,6 +1547,73 @@ fn config_export(a: &Args) -> Result<Output, Error> {
     let text =
         format!("# daneel {what} · exported from {me} · import with daneel config import\n{toml}");
     Ok(Output::ok(text, tree))
+}
+
+/// What the service would refuse, from what it said last (the snapshot): its words, as daneel_client::snooze gives them. The service checks
+/// again when it is done for real.
+#[cfg(feature = "client")]
+fn would_check(
+    c: &Config,
+    runtime: &Path,
+    host: &str,
+    server: &str,
+    pane: u32,
+    on: bool,
+) -> Result<(), Error> {
+    let hosts = hosts_now(c, runtime)?;
+    let h = hosts
+        .iter()
+        .find(|h| h.name == host)
+        .ok_or_else(|| Error::new(Code::Usage, format!("the service has no host {host:?}")))?;
+    let p = h
+        .server
+        .filter(|s| format!("{}-{}", s.pid, s.start_time) == server)
+        .and_then(|_| h.panes.iter().find(|p| p.pane_id == i64::from(pane)))
+        .ok_or_else(|| Error::new(Code::Usage, "the service does not take that server or pane"))?;
+    if on && !matches!(p.state, Some(daneel_core::state::AgentState::Blocked(_))) {
+        return Err(Error::new(
+            Code::Usage,
+            "that pane does not ask for anything now",
+        ));
+    }
+    if !on && p.snoozed == 0 {
+        return Err(Error::new(Code::Usage, "that pane is not snoozed"));
+    }
+    Ok(())
+}
+
+/// `--dry-run` of snooze and unsnooze (0 minutes): what would go off the queue or back to it, one line a pane; nothing is sent, nothing is said
+/// to a client.
+#[cfg(feature = "client")]
+fn would_snooze(panes: &[(&str, &str, u32)], minutes: i64) -> Output {
+    let mut text = String::new();
+    for (host, server, pane) in panes {
+        text.push_str(&if minutes > 0 {
+            format!("would snooze {host} {server} %{pane} for {minutes} m\n")
+        } else {
+            format!("would put {host} {server} %{pane} back in the queue\n")
+        });
+    }
+    if panes.is_empty() {
+        text.push_str("nothing to do\n");
+    }
+    let rows = panes
+        .iter()
+        .map(|(host, server, pane)| {
+            Value::Object(vec![
+                ("host".to_owned(), Value::Str((*host).to_owned())),
+                ("server".to_owned(), Value::Str((*server).to_owned())),
+                ("pane".to_owned(), Value::Int(i64::from(*pane))),
+            ])
+        })
+        .collect();
+    Output::ok(
+        text,
+        Value::Object(vec![
+            ("minutes".to_owned(), Value::Int(minutes)),
+            ("would".to_owned(), Value::Array(rows)),
+        ]),
+    )
 }
 
 /// `config import FILE [--scope S] [--dry-run]`: every key of the file, in one change; what changes, from what it is now to what it will be.

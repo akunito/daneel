@@ -332,7 +332,7 @@ mod tests {
             error,
             reply,
             age: reply.map(|_| Duration::from_millis(1500)),
-            snoozed: 0,
+            snoozed: Vec::new(),
         };
         // The first host's pane 5 is snoozed until then; in its session group it is the same pane twice.
         let rows = [

@@ -15,8 +15,9 @@ pub(crate) struct Row<'a> {
     pub reply: Option<&'a Reply>,
     /// How old the answer is.
     pub age: Option<Duration>,
-    /// Asks that a snooze of the service holds off: still listed, not counted (as on the bar), and said apart. None without the service.
-    pub snoozed: usize,
+    /// Asks that a snooze of the service holds off, each pane once, and when it ends (Unix time): still listed, not counted (as on the bar), and
+    /// said apart. None without the service.
+    pub snoozed: Vec<(u32, i64)>,
 }
 
 /// Every pane of every enabled host. A host without a tmux server is not a failure here: it has no panes.
@@ -29,7 +30,7 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             error: a.as_ref().err(),
             reply: a.as_ref().ok(),
             age: a.as_ref().ok().map(|_| Duration::ZERO),
-            snoozed: 0,
+            snoozed: Vec::new(),
         })
         .collect();
     Ok(render(&rows, Source::Hosts))
@@ -89,7 +90,7 @@ pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
             ("rejected".to_owned(), Value::Int(r.rejected as i64)),
             (
                 "panes".to_owned(),
-                Value::Array(r.panes.iter().map(pane_json).collect()),
+                Value::Array(r.panes.iter().map(|p| pane_json(p, &row.snoozed)).collect()),
             ),
         ]);
         if counts {
@@ -124,7 +125,7 @@ fn describe(text: &mut String, host: &str, r: &Reply) {
 /// A host's counts as the bar has them (L5 run, 2026-12-14: `ls --json` counted a snoozed ask the bar did not), and its snoozed asks.
 fn counts_of(row: &Row, r: &Reply) -> (Counts, usize) {
     let mut c = Counts::of(&r.panes);
-    let z = row.snoozed.min(c.blocked);
+    let z = row.snoozed.len().min(c.blocked);
     c.blocked -= z;
     (c, z)
 }
@@ -154,7 +155,9 @@ fn server_json(s: &Server) -> Value {
     ])
 }
 
-fn pane_json(p: &Pane) -> Value {
+/// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14).
+fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
+    let until = snoozed.iter().find(|z| z.0 == p.pane_id).map_or(0, |z| z.1);
     let state = AgentState::from_wire(&p.state);
     let text = |s: &str| {
         if s.is_empty() {
@@ -188,6 +191,7 @@ fn pane_json(p: &Pane) -> Value {
         ("activity", int(p.activity)),
         ("path", Value::from(p.path.as_str())),
         ("title", Value::from(p.title.as_str())),
+        ("snoozed", Value::Int(until)),
     ])
 }
 
@@ -272,12 +276,13 @@ mod tests {
             line(7, "done")
         );
         let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
-        let row = |snoozed| Row {
+        // n snoozes, of the panes from %5 on, until 1000 + the pane
+        let row = |n: u32| Row {
             host: "host-a",
             error: None,
             reply: Some(&reply),
             age: Some(Duration::ZERO),
-            snoozed,
+            snoozed: (5..5 + n).map(|p| (p, 1000 + i64::from(p))).collect(),
         };
         let counts = |rows: &[Row]| {
             let v = render(rows, Source::Service).json;
@@ -312,5 +317,17 @@ mod tests {
             counts(&[row(5)]),
             [Some(0), Some(2), Some(0), Some(2), Some(1)]
         );
+        // and each pane says whether, and until when
+        let v = render(&[row(1)], Source::Service).json;
+        let panes = v
+            .get("data")
+            .and_then(|d| d.get("hosts"))
+            .and_then(|h| h.as_array())
+            .and_then(|h| h.first())
+            .and_then(|h| h.get("panes"))
+            .and_then(|p| p.as_array())
+            .expect("panes");
+        let of = |i: usize| panes[i].get("snoozed").and_then(Value::as_i64);
+        assert_eq!((of(0), of(1), of(2)), (Some(1005), Some(0), Some(0)));
     }
 }

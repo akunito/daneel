@@ -679,6 +679,43 @@ fn a_snoozed_ask_leaves_the_counts() {
         rc == Some(2) && v.to_string().contains("not snoozed"),
         "{v}"
     );
+    // --dry-run (hand check, 2026-12-14: refused): the same refusals, and what it would do; nothing is done.
+    let (rc, v) = run(&[
+        "--dry-run",
+        "snooze",
+        "host-b",
+        &bserver,
+        bpane.trim_start_matches('%'),
+    ]);
+    assert!(
+        rc == Some(2) && v.to_string().contains("does not ask"),
+        "{v}"
+    );
+    let (rc, v) = run(&["--dry-run", "unsnooze", "host-a", &server, pane]);
+    assert!(
+        rc == Some(2) && v.to_string().contains("not snoozed"),
+        "{v}"
+    );
+    let (rc, v) = run(&["--dry-run", "snooze", "host-a", &server, pane]);
+    let would = v
+        .get("data")
+        .and_then(|d| d.get("would"))
+        .and_then(Value::as_array)
+        .map(|w| w.len());
+    assert!(
+        rc == Some(0) && would == Some(1) && v.to_string().contains(&format!("\"pane\":{pane}")),
+        "{v}"
+    );
+    let (rc, v) = run(&["--dry-run", "snooze", "--all"]);
+    let would = v
+        .get("data")
+        .and_then(|d| d.get("would"))
+        .and_then(Value::as_array)
+        .map(|w| w.len());
+    assert!(rc == Some(0) && would == Some(1), "{v}");
+    // a snooze sent would show on the bar within one poll (500 ms): two of them pass, and it still asks
+    std::thread::sleep(std::time::Duration::from_millis(1200)); // sleep: what must not happen has no event to wait for
+    l.wait_status("not snoozed by a dry run", |s| s == "!1 ✓1\n");
     // Snoozed: not counted. Unsnoozed: counted again.
     let (rc, v) = run(&["snooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0), "{v}");
@@ -691,11 +728,38 @@ fn a_snoozed_ask_leaves_the_counts() {
     };
     let (_, v) = run(&["ls"]);
     assert_eq!(asks(&v), (Some(0), Some(1)), "{v}");
+    // and the pane says until when (hand check, 2026-12-14)
+    let until = |v: &Value| {
+        v.get("data")
+            .and_then(|d| d.get("hosts"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|h| h.get("host").and_then(Value::as_str) == Some("host-a"))
+            .flat_map(|h| {
+                h.get("panes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+            })
+            .find(|p| p.get("pane_id").and_then(Value::as_i64) == pane.parse().ok())
+            .and_then(|p| p.get("snoozed"))
+            .and_then(Value::as_i64)
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(
+        until(&v).is_some_and(|t| t > now && t <= now + 60 * 60),
+        "{v}"
+    );
     let (rc, v) = run(&["unsnooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0), "{v}");
     l.wait_status("back", |s| s == "!1 ✓1\n");
     let (_, v) = run(&["ls"]);
     assert_eq!(asks(&v), (Some(1), Some(0)), "{v}");
+    assert_eq!(until(&v), Some(0), "{v}");
     // Answered, and asking again: that is a new question.
     let (rc, _) = run(&["snooze", "host-a", &server, pane]);
     assert_eq!(rc, Some(0));
