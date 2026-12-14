@@ -24,22 +24,22 @@ pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2
 pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
 /// The header of a view tab (its pane-border-format): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME` while the view is live and
-/// `off|HOST` after it ended. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
+/// `off|HOST` after it ended (matched whole: the remote's state word cannot claim it), and anything without a `|` is a view still connecting. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
 pub const VIEW_HEADER: &str = concat!(
-    "#{?#{m:off|*,#{pane_title}},",
-    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} ◐ connection lost · r tries again · Enter closes",
-    ",",
+    "#{?#{==:#{pane_title},off|#{@daneel_host}},",
+    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes",
+    ",#{?#{m:*|*,#{pane_title}},",
     "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} #[fg=#c9d1dc]#{s/^[^|]*[|]//:#{q/h:pane_title}}",
-    "#{?#{DANEEL_SELF},#[fg=#949dad] · #[fg=#c9d1dc]viewed from #{DANEEL_SELF},}",
-    "#[fg=#949dad] · #[fg=#c9d1dc]input goes to #{@daneel_host}",
-    "#{?#{m:blocked:permission|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks permission,",
-    "#{?#{m:blocked:question|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks question,",
-    "#{?#{m:blocked:auth|*,#{pane_title}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks auth,",
-    "#{?#{||:#{m:ask|*,#{pane_title}},#{m:blocked|*,#{pane_title}}},#[fg=#949dad] · #[fg=#ff9e64]! #{@daneel_host}: asks,",
-    "#{?#{m:error|*,#{pane_title}},#[fg=#949dad] · #[fg=#f27a80]\u{2717} #{@daneel_host}: error,",
-    "#{?#{m:done|*,#{pane_title}},#[fg=#949dad] · #[fg=#8fd18b]\u{2713} #{@daneel_host}: done,",
-    "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] · #[fg=#e6c07b]\u{29d7} #{@daneel_host}: working,}}}}}}}",
-    "}#[default]"
+    "#{?#{DANEEL_SELF},#[fg=#949dad] \u{b7} #[fg=#c9d1dc]viewed from #{DANEEL_SELF},}",
+    "#[fg=#949dad] \u{b7} #[fg=#c9d1dc]input goes to #{@daneel_host}",
+    "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#e6c07b]\u{29d7} #{@daneel_host}: working,",
+    "#{?#{m:blocked:permission|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks permission,",
+    "#{?#{m:blocked:question|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks question,",
+    "#{?#{m:blocked:auth|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks auth,",
+    "#{?#{||:#{m:ask|*,#{pane_title}},#{m:blocked|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks,",
+    "#{?#{m:error|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#f27a80]\u{2717} #{@daneel_host}: error,",
+    "#{?#{m:done|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#8fd18b]\u{2713} #{@daneel_host}: done,}}}}}}}",
+    ",#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} connecting\u{2026}}}#[default]"
 );
 
 /// How long a line may be shown, and how often it is renewed.

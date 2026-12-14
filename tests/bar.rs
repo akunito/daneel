@@ -2170,17 +2170,17 @@ fn drawn(s: &str) -> String {
 
 #[test]
 fn the_view_header_says_where_and_what() {
-    let (true, Some(sshd)) = (tmux_present(), daneel_lab::sshd()) else {
+    use daneel_core::theme::{ASKS, DONE, ERROR, WORKING};
+    if !tmux_present() {
         return;
-    };
-    let h = Hosts::start("vhead", &sshd, &["host-a"]);
-    let t = |args: &[&str]| h.tmux("host-a", args);
-    t(&["set-option", "-w", "-t", "main:0", "@daneel_host", "host-b"]);
-    t(&["set-environment", "-g", "DANEEL_SELF", "host-a"]);
-    let pane = t(&["display-message", "-p", "-t", "main:0", "#{pane_id}"]);
+    }
+    let s = Server::start("vhead");
+    s.ok(&["set-option", "-w", "-t", "0", "@daneel_host", "host-b"]);
+    s.ok(&["set-environment", "-gh", "DANEEL_SELF", "host-a"]);
+    let pane = s.ok(&["display-message", "-p", "#{pane_id}"]);
     // Measured on the lab's tmux: select-pane -T expands formats in the title (`#{pid}` became a number), which a real title never does; the title comes by OSC 2, as an agent's does.
     let raw = |title: &str| {
-        t(&[
+        s.ok(&[
             "respawn-pane",
             "-k",
             "-t",
@@ -2194,11 +2194,11 @@ fn the_view_header_says_where_and_what() {
             Duration::from_secs(5),
             Duration::from_millis(20),
             || {
-                let got = t(&["display-message", "-p", "-t", &pane, "#{pane_title}"]);
+                let got = s.ok(&["display-message", "-p", "-t", &pane, "#{pane_title}"]);
                 (got == title).then_some(()).ok_or(got)
             },
         );
-        t(&["display-message", "-p", "-t", &pane, VIEW_HEADER])
+        s.ok(&["display-message", "-p", "-t", &pane, VIEW_HEADER])
     };
     let said = |title: &str| drawn(&raw(title));
     let live = |name: &str, tail: &str| {
@@ -2206,37 +2206,87 @@ fn the_view_header_says_where_and_what() {
             "host-b \u{203a} {name} \u{b7} viewed from host-a \u{b7} input goes to host-b{tail}"
         )
     };
+    let colour = |c: u32, glyph: &str| format!("#[fg=#{c:06x}]{glyph}");
     let cases = [
         (
             "blocked:permission|mobile",
             live("mobile", " \u{b7} ! host-b: asks permission"),
+            Some(colour(ASKS, "!")),
         ),
         (
             "blocked:question|mobile",
             live("mobile", " \u{b7} ! host-b: asks question"),
+            Some(colour(ASKS, "!")),
         ),
         (
             "blocked:auth|mobile",
             live("mobile", " \u{b7} ! host-b: asks auth"),
+            Some(colour(ASKS, "!")),
         ),
-        ("ask|mobile", live("mobile", " \u{b7} ! host-b: asks")),
-        ("blocked|mobile", live("mobile", " \u{b7} ! host-b: asks")),
-        ("error|api", live("api", " \u{b7} \u{2717} host-b: error")),
-        ("done|web", live("web", " \u{b7} \u{2713} host-b: done")),
-        ("busy|x", live("x", " \u{b7} \u{29d7} host-b: working")),
-        ("working|x", live("x", " \u{b7} \u{29d7} host-b: working")),
-        ("idle|x", live("x", "")),
-        ("wait|x", live("x", "")),
-        ("|x", live("x", "")),
+        (
+            "ask|mobile",
+            live("mobile", " \u{b7} ! host-b: asks"),
+            Some(colour(ASKS, "!")),
+        ),
+        (
+            "blocked|mobile",
+            live("mobile", " \u{b7} ! host-b: asks"),
+            Some(colour(ASKS, "!")),
+        ),
+        (
+            "error|api",
+            live("api", " \u{b7} \u{2717} host-b: error"),
+            Some(colour(ERROR, "\u{2717}")),
+        ),
+        (
+            "done|web",
+            live("web", " \u{b7} \u{2713} host-b: done"),
+            Some(colour(DONE, "\u{2713}")),
+        ),
+        (
+            "busy|x",
+            live("x", " \u{b7} \u{29d7} host-b: working"),
+            Some(colour(WORKING, "\u{29d7}")),
+        ),
+        (
+            "working|x",
+            live("x", " \u{b7} \u{29d7} host-b: working"),
+            Some(colour(WORKING, "\u{29d7}")),
+        ),
+        ("idle|x", live("x", ""), None),
+        ("wait|x", live("x", ""), None),
+        ("|x", live("x", ""), None),
+        (
+            "done|a|b",
+            live("a|b", " \u{b7} \u{2713} host-b: done"),
+            None,
+        ),
+        (
+            "done|a,b}c",
+            live("a,b}c", " \u{b7} \u{2713} host-b: done"),
+            None,
+        ),
+        // the remote's state word cannot claim the lost line: only the tab's own `off|HOST` is it
+        ("off|mobile", live("mobile", ""), None),
         (
             "off|host-b",
             "host-b \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes"
                 .to_owned(),
+            None,
         ),
-        ("done|a|b", live("a|b", " \u{b7} \u{2713} host-b: done")),
+        // no `|`: a fresh pane (its title is the host name), connecting, an ssh prompt, an older agent
+        (
+            "plain",
+            "host-b \u{203a} connecting\u{2026}".to_owned(),
+            None,
+        ),
     ];
-    for (title, want) in &cases {
-        assert_eq!(&said(title), want, "{title}");
+    for (title, want, glyph) in &cases {
+        let r = raw(title);
+        assert_eq!(&drawn(&r), want, "{title}");
+        if let Some(g) = glyph {
+            assert!(r.contains(g.as_str()), "{title}: {r}");
+        }
     }
 
     // A name that is a format or a style shows as typed, and adds no style of its own.
@@ -2250,10 +2300,10 @@ fn the_view_header_says_where_and_what() {
     // the one `#[` more is the name's own, as `##[`: text to the style parser
     assert_eq!(plain.matches("#[").count() + 1, bad.matches("#[").count());
 
-    t(&["set-environment", "-gu", "DANEEL_SELF"]);
+    s.ok(&["set-environment", "-gru", "DANEEL_SELF"]);
     assert_eq!(
         said("done|web"),
         "host-b \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
     );
-    t(&["kill-server"]);
+    s.ok(&["kill-server"]);
 }
