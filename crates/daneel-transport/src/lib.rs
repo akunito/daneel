@@ -3,6 +3,7 @@
 
 mod local;
 pub mod new;
+pub mod osc;
 mod run;
 mod ssh;
 

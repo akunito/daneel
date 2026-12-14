@@ -192,6 +192,61 @@ impl Desk {
     }
 }
 
+/// What an app on the other machine writes to the clipboard, plainly or by passthrough, stays there (views strip it, daneel-transport's osc). Both
+/// servers as a user may have them: set-clipboard on, allow-passthrough on.
+#[test]
+fn a_view_brings_no_clipboard_write() {
+    let Some(d) = Desk::new("oclip") else { return };
+    for (h, s) in [("here", "set-clipboard"), ("host-a", "set-clipboard")] {
+        d.lab.h.tmux(h, &["set-option", "-s", s, "on"]);
+        d.lab
+            .h
+            .tmux(h, &["set-option", "-g", "allow-passthrough", "on"]);
+    }
+    // It can fail: a pane here that writes one gives this server a buffer.
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:7",
+        "printf '\\033]52;c;%s\\007' $(printf LOCALX52 | base64); exec cat",
+    ]);
+    d.wait(&["list-buffers", "-F", "#{buffer_sample}"], |b| {
+        b.contains("LOCALX52")
+    });
+    d.here(&["kill-window", "-t", "main:7"]);
+    d.here(&["delete-buffer"]);
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let writes = concat!(
+        "printf '\\033]52;c;%s\\007' $(printf PLAINX52 | base64); ",
+        "printf '\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\' $(printf PASSX52 | base64); ",
+        "printf 'AFTER IT'; exec cat"
+    );
+    d.lab
+        .h
+        .tmux("host-a", &["respawn-pane", "-k", "-t", "main:1", writes]);
+    d.sees(0, "AFTER IT");
+    // that machine's tmux had it, and sent it on to its clients: the view's among them
+    daneel_lab::until(
+        "host-a's buffer",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(20),
+        || {
+            let b = d
+                .lab
+                .h
+                .tmux("host-a", &["list-buffers", "-F", "#{buffer_sample}"]);
+            if b.contains("PLAINX52") {
+                Ok(())
+            } else {
+                Err(b)
+            }
+        },
+    );
+    assert_eq!(d.here(&["list-buffers", "-F", "#{buffer_sample}"]), "");
+}
+
 #[test]
 fn a_tab_for_each_and_only_one() {
     let Some(d) = Desk::new("otab") else { return };

@@ -203,6 +203,33 @@ impl<'a> Ssh<'a> {
     }
 }
 
+/// ssh's output to this terminal, without what osc::Strip takes out; a chunk at a time, as it comes.
+fn relay(mut from: std::process::ChildStdout) {
+    use std::io::{Read, Write};
+    let mut strip = crate::osc::Strip::new();
+    let mut buf = vec![0u8; 64 << 10];
+    let mut out = Vec::with_capacity(64 << 10);
+    loop {
+        let n = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        out.clear();
+        strip.feed(&buf[..n], &mut out);
+        // Locked per chunk only: what view says once ssh has ended goes to the same terminal.
+        let mut to = std::io::stdout().lock();
+        if to.write_all(&out).and_then(|()| to.flush()).is_err() {
+            return;
+        }
+    }
+    out.clear();
+    strip.finish(&mut out);
+    let mut to = std::io::stdout().lock();
+    let _ = to.write_all(&out).and_then(|()| to.flush());
+}
+
 /// How a view came to its end.
 #[derive(Debug)]
 pub enum Ended {
@@ -245,14 +272,23 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
     }
     let call = quote::join([host.agent.as_str(), "view", server, pane]);
     c.arg("--").arg(&host.ssh).arg(call);
-    // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too.
-    let mut child = match c.stderr(Stdio::piped()).spawn() {
+    // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
+    // write, no passthrough). ssh keeps the terminal on stdin: raw mode and the window's size are read there (OpenSSH 10.5p1: sshtty.c
+    // tcgetattr(fileno(stdin)), channels.c TIOCGWINSZ on the channel's rfd), so a pipe on stdout changes neither.
+    let mut child = match c.stderr(Stdio::piped()).stdout(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
             let m = format!("cannot run {}: {e}", config.ssh_program);
             return Ended::Broken(Error::new(Code::Spawn, m));
         }
     };
+    let (relayed, relaying) = std::sync::mpsc::channel::<()>();
+    if let Some(o) = child.stdout.take() {
+        std::thread::spawn(move || {
+            relay(o);
+            let _ = relayed.send(());
+        });
+    }
     // Not to its end: a ProxyCommand may keep it open.
     let (say, said) = std::sync::mpsc::channel();
     if let Some(e) = child.stderr.take() {
@@ -269,6 +305,8 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
         Ok(s) => s,
         Err(e) => return Ended::Broken(Error::new(Code::Spawn, e.to_string())),
     };
+    // What it wrote last is on the screen before anything is said about how it ended; not forever, should something else hold the pipe open.
+    let _ = relaying.recv_timeout(Duration::from_secs(1));
     let error = |code, m: &str| Error::new(code, m);
     match status.code() {
         Some(0) => Ended::Well,
