@@ -693,8 +693,10 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             let Some(kind) = secret_name(&p[j..name_end]) else {
                 continue;
             };
-            // Said to be secret outright: any value counts that is not code.
-            let strong = kind == "password" || kind == "secret";
+            // Said to be secret outright: any value counts that is not code. A token too (the owner's answer, 2026-12-14: a word hidden wrongly
+            // in an export is cheap, a leaked token is not): `token: hunter2` and `Token = abc` went through as short values without a digit.
+            let said = kind == "password" || kind == "secret";
+            let strong = said || kind == "token";
             let s = skip_blanks(p, i + 1);
             let (s, e, quoted) = ends.value(p, s);
             if quoted {
@@ -713,7 +715,7 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             let v = &p[s..e];
             let (len, digit, alpha, code, only_digits) = run.facts(p, s);
             // A count (`max_retries_token=3`); a key of sixteen digits is not one.
-            let counted = only_digits && !strong && len <= 6;
+            let counted = only_digits && !said && len <= 6;
             // In code's `=` only, and without a digit: `password=password)`, `x.password = hashed_password`. A shell's `API_KEY=Xsecret12` and a
             // YAML `password: password` (the usual compose default) are values.
             let named = c == b'=' && !shell && !digit && names_a_secret(v);
@@ -1358,6 +1360,39 @@ mod tests {
             let got = text(line);
             assert_eq!(got, want, "{line}");
             assert!(!got.contains(secret), "{line}");
+        }
+    }
+
+    /// A token is said to be secret, as a password is (the owner's answer, 2026-12-14): a value of four bytes or more that is not code goes, with
+    /// or without a digit. The prose it hides too, accepted: a status after `token:` (expired, valid, refreshed, Bearer).
+    #[test]
+    fn a_token_is_said_to_be_secret() {
+        for (line, want) in [
+            ("token: hunter2", "token: «redacted:token»"),
+            ("API_TOKEN: hunter2", "API_TOKEN: «redacted:token»"),
+            ("token: mypassphrase", "token: «redacted:token»"),
+            ("\"token\": \"abc\"", "\"token\": \"«redacted:token»\""),
+            ("token=abc", "token=«redacted:token»"),
+            // accepted: prose hidden as well
+            ("token: expired", "token: «redacted:token»"),
+            (
+                "Token: invalid or expired",
+                "Token: «redacted:token» or expired",
+            ),
+            ("access token: refreshed", "access token: «redacted:token»"),
+            ("Token: Bearer", "Token: «redacted:token»"),
+            // as for a password: under four bytes, code, a placeholder, a count, a reference
+            ("Token = abc", "Token = abc"),
+            ("token: abc.def", "token: abc.def"),
+            ("token: <redacted>", "token: <redacted>"),
+            ("token: none", "token: none"),
+            ("A_TOKEN=123", "A_TOKEN=123"),
+            (
+                "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+                "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+            ),
+        ] {
+            assert_eq!(text(line), want, "{line}");
         }
     }
 
@@ -2184,7 +2219,7 @@ mod tests {
             ("API_KEY = \"ab\"", "API_KEY = \"ab\""),
             ("api_key:\"ab\"", "api_key:\"ab\""),
             ("API_KEY=\"$OTHER\"", "API_KEY=\"$OTHER\""),
-            // A count is a count unless the name says password.
+            // A count is a count unless the name says password (or secret): a token's too.
             ("A_TOKEN=123", "A_TOKEN=123"),
             ("PASSWORD=123", "PASSWORD=«redacted:password»"),
             // A credential: eight bytes or more, a digit and a letter, no code.
