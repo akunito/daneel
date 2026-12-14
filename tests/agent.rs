@@ -1004,6 +1004,8 @@ fn the_forced_key_never_makes_a_window() {
         "new",
         "daneel-agent forced new 1-1 / shell n abc",
         "a b c new abc",
+        "x dirs abc",
+        "daneel-agent dirs / abc",
         "daneel-agent new new",
     ];
     let mut real = Vec::new();
@@ -1019,4 +1021,84 @@ fn the_forced_key_never_makes_a_window() {
     }
     // the copy reached the verb and asked a server (none there): a copy that merely broke would pass a "not unknown_verb" check (audit)
     assert_eq!(mutated, (Some(22), String::new()));
+}
+
+/// Board 46's folder list: the folders in FOLDER, one level, no file, no link, none whose name holds a line end (it would be two); the
+/// programs on this login's PATH; the folders of this user's panes, never a view's; framed by the nonce. Read only.
+#[test]
+fn dirs_lists_folders_and_programs() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("dirs");
+    let root = s.root().join("tree");
+    for d in ["api", "web", ".git", "bad\nname"] {
+        std::fs::create_dir_all(root.join(d)).expect("mkdir");
+    }
+    std::fs::write(root.join("file"), "x").expect("write");
+    std::os::unix::fs::symlink(root.join("api"), root.join("link")).expect("symlink");
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        root.join("web").to_str().expect("UTF-8"),
+        "exec sleep 1000",
+    ]);
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        "/",
+        "exec sleep 1000",
+    ]);
+    s.ok(&["set-option", "-w", "-t", "lab:2", "@daneel_host", "host-b"]);
+    let folder = root.to_str().expect("UTF-8");
+    for shell in shells() {
+        let o = run(shell, s.sock(), &["dirs", folder], "C.UTF-8");
+        let out = String::from_utf8(o.stdout).expect("utf-8");
+        assert_eq!(o.status.code(), Some(0), "{shell}: {out}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            (lines.first(), lines.last()),
+            (
+                Some(&format!("DIRS {NONCE}").as_str()),
+                Some(&format!("END {NONCE}").as_str())
+            ),
+            "{out}"
+        );
+        assert!(lines[1].starts_with("P shell"), "{out}");
+        let mut dirs: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("D ")).collect();
+        dirs.sort_unstable();
+        assert_eq!(dirs, [".git", "api", "web"], "{shell}: {out}");
+        let recent: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("R ")).collect();
+        assert!(
+            recent.contains(&root.join("web").to_str().expect("UTF-8")),
+            "{shell}: {out}"
+        );
+        assert!(!recent.contains(&"/"), "a view's folder: {out}");
+    }
+    for (args, err) in [
+        (["rel"], "bad_folder"),
+        (["/nonexistent-daneel"], "no_folder"),
+        (["/tmp/../etc"], "bad_folder"),
+    ] {
+        let o = run(
+            "sh",
+            s.sock(),
+            &[&["dirs"][..], &args[..]].concat(),
+            "C.UTF-8",
+        );
+        assert_eq!(
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            ),
+            (Some(2), format!("ERR {err}\n")),
+            "{args:?}"
+        );
+    }
 }

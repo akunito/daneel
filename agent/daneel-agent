@@ -18,6 +18,7 @@
 #                                     have started anew between the agent's two calls). Exit status: 0, 2 refused (ERR <why>), 20 another server by
 #                                     now, 22 no server answers, 1 tmux failed or did not answer in time (the window may be there: never ask again,
 #                                     look). Over the user's own login only: never on the forced key's list
+#   daneel-agent dirs FOLDER NONCE    board 46's folders and programs, read only (see dirs_verb). Over the user's own login only
 #   daneel-agent forced               for authorized_keys: `restrict,command="daneel-agent forced"` gives that key these verbs and nothing else
 # DANEEL_TMUX_SOCKET: the server's socket; default, the `default` socket of this user. DANEEL_TMUX_TIMEOUT: seconds to wait for it, default 4.
 DANEEL_AGENT_VERSION=0.0.0
@@ -279,6 +280,56 @@ EOF_FOUND
 	exit 0
 }
 
+# folder_of FOLDER: $folder, from / or ~ (with an absolute HOME; no ~user), no . or .. part, no control character. Refusals end the script.
+folder_of() {
+	# shellcheck disable=SC2088 # a ~ that the client sent, expanded here with HOME
+	case $1 in
+	'~' | '~/'*)
+		case ${HOME-} in /*) ;; *) fail no_home 2 ;; esac
+		folder=$HOME${1#\~}
+		;;
+	/*) folder=$1 ;;
+	*) fail bad_folder 2 ;;
+	esac
+	case /$folder/ in */../* | */./*) fail bad_folder 2 ;; esac
+	case $folder in *[[:cntrl:]]*) fail bad_folder 2 ;; esac
+}
+
+# shellcheck disable=SC2329 # on_server runs it
+dirs_recent() {
+	# shellcheck disable=SC2086 # $limit is a command and its arguments
+	$limit tmux -N -u "$1" "$2" list-panes -a -f "$PANE_FILTER" -F "$RECENT" 2>/dev/null | awk '!seen[$0]++' | head -n 20
+	exit 0
+}
+
+# dirs FOLDER NONCE: for board 46's dialog, read only. `DIRS NONCE`, `P` and the programs of new on this login's PATH (shell always), `D` and
+# each folder in FOLDER (one level, at most 500; names with a control character left out), `R` and the folders of this user's panes (at most
+# 20, the most used first as tmux lists them), `END NONCE`. Over the user's own login only, as new.
+dirs_verb() {
+	case $2 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
+	folder_of "$1"
+	[ -d "$folder" ] || fail no_folder 2
+	printf 'DIRS %s\n' "$2"
+	programs=shell
+	for p in claude opencode codex; do
+		if command -v "$p" >/dev/null 2>&1; then programs=$programs,$p; fi
+	done
+	printf 'P %s\n' "$programs"
+	limit=
+	if command -v timeout >/dev/null 2>&1; then limit="timeout -s KILL 5"; fi
+	# one level, no stat of what is in them; a name with a control character would be two lines: left out
+	# shellcheck disable=SC2086
+	$limit find "$folder/." ! -name . -prune -type d ! -name '*[[:cntrl:]]*' -print 2>/dev/null | head -n 500 | while IFS= read -r d; do
+		printf 'D %s\n' "${d##*/}"
+	done
+	if command -v tmux >/dev/null 2>&1; then
+		RECENT=$(printf 'R #{s/[\001-\037\177]/_/:pane_current_path}')
+		(on_server dirs_recent) || :
+	fi
+	printf 'END %s\n' "$2"
+	exit 0
+}
+
 new_verb() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $5 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
@@ -287,16 +338,7 @@ new_verb() {
 	# default-shell
 	case $3 in claude | opencode | codex) command=$3 ;; shell) command= ;; *) fail bad_program 2 ;; esac
 	program=$3
-	# shellcheck disable=SC2088 # a ~ that the client sent, expanded here with HOME
-	case $2 in
-	'~' | '~/'*)
-		case ${HOME-} in /*) ;; *) fail no_home 2 ;; esac
-		folder=$HOME${2#\~}
-		;;
-	/*) folder=$2 ;;
-	*) fail bad_folder 2 ;;
-	esac
-	case /$folder/ in */../* | */./*) fail bad_folder 2 ;; esac
+	folder_of "$2"
 	name=$4
 	# bytes, in any shell and locale (${#} counts characters in bash's and mksh's UTF-8 modes; wc pads its number on macOS)
 	size=$(printf %s "$name" | wc -c)
@@ -326,6 +368,9 @@ main() {
 	fi
 	if [ "$verb" = new ]; then
 		new_verb "${2-}" "${3-}" "${4-}" "${5-}" "${6-}"
+	fi
+	if [ "$verb" = dirs ]; then
+		dirs_verb "${2-}" "${3-}"
 	fi
 	exec 3>&1
 	nonce=${2-0}
