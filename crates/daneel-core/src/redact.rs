@@ -700,7 +700,8 @@ fn spans(p: &[u8], out: &mut Vec<(u32, u32, &'static str)>) {
             if quoted {
                 let v = &p[s..e];
                 let shell = c == b'=' && !spaced && !quoted_name;
-                if !not_a_value(v) && (shell || strong || v.len() >= 4) {
+                // a type is no secret, quoted as a schema or a log writes it (audit: `token: "string"` went once a bare token was a name)
+                if !not_a_value(v) && !type_word(v) && (shell || strong || v.len() >= 4) {
                     push(s, e, kind);
                 }
                 continue;
@@ -1376,6 +1377,9 @@ mod tests {
             "Next token: <none>",
             "for token in tokens {",
             "if token == \"x\" {",
+            "token: \"string\"",
+            "{\"token\": \"string\"}",
+            "\"password\": \"boolean\"",
         ] {
             assert_eq!(text(line), line, "{line}");
         }
