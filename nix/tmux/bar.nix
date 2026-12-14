@@ -450,7 +450,7 @@ in
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
   undrag = drag.undo ++ [ "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
-  inherit (drag) shadowCommand;
+  inherit (drag) shadowCommand flashCommand;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
   keyStripCols = stripCols;

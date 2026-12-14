@@ -521,6 +521,7 @@
                 tm source-file ${on}
                 [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
                 [ "$(tm list-keys -T daneel-pane-drag | wc -l)" -gt 10 ] || { echo "$t: no pane drag table" >&2; exit 1; }
+                tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
                 tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
                 # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
                 # no other key of the prefix runs Daneel. Its negative: a stray bind y that runs it.
@@ -692,11 +693,15 @@
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
                 [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
-                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up|Drag)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
+                ! tm list-keys -T root | grep -qE ' Mouse(Down|Up|Drag|DragEnd)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
                 # the pane drag's (board 21): its table, its detach hook, its variables
                 [ "$(tm list-keys -T daneel-pane-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the pane drag table" >&2; exit 1; }
                 ! tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: the undo left the pane drag's detach hook" >&2; exit 1; }
                 [ -z "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: the undo left a pane drag variable" >&2; exit 1; }
+                # negatives: a hook and a variable left behind are seen
+                tm set-hook -g 'client-detached[12]' 'display-message x'; tm set-environment -gh DPD_S x
+                tm show-hooks -g | grep -q 'client-detached\[12\]' && [ -n "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: a pane drag hook or variable left behind passed the check" >&2; exit 1; }
+                tm set-hook -gu 'client-detached[12]'; tm set-environment -gu DPD_S
                 panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
                 if [ "$("$t" -V)" = "tmux 3.7b" ]; then
                   panes >$TMPDIR/panes
@@ -1011,7 +1016,10 @@
                 printf '%s' "$cap" | grep -q 'moving…' || { echo "$t: the lifted title does not say moving…" >&2; printf '%s\n' "$cap" >&2; exit 1; }
                 printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
                 [ -n "$(ti show -pv -t "$p3" window-style)" ] || { echo "$t: the lifted pane is not dimmed" >&2; exit 1; }
-                ti send-keys -K -c "$c" Escape; sleep 0.2; mm 0 4 4 m; sleep 0.2
+                # Esc, then the held button moves on over the title (Opus audit: on 3.8a every motion has the key of where the drag began)
+                ti send-keys -K -c "$c" Escape; sleep 0.2; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M; sleep 0.2
+                [ -z "$(dpd)" ] || { echo "$t: a motion after Esc lifted the pane again" >&2; exit 1; }
+                mm 0 4 4 m; sleep 0.2
                 [ -z "$(dpd)" ] && [ -z "$(ti show -pv -t "$p3" window-style)" ] && [ "$(ti display -p '#{DND_V}')" = "$c" ] || {
                   echo "$t: Esc left the pane drag: [$(dpd)] style [$(ti show -pv -t "$p3" window-style)] cancelled [$(ti display -p '#{DND_V}')]" >&2; exit 1; }
                 # its own pane, the status line: nothing moves, and it says cancelled
@@ -1043,7 +1051,7 @@
                   echo "$t: a drop on p2's right edge with ui.motion reduced: flash seen [$seen], p3 at $(geo "$p3"), p2 at $(geo "$p2")" >&2; exit 1; }
                 # mouse.drag.enabled off: no lift
                 ti set-environment -gh DANEEL_DRAG_ON 0; lift "$p3"; sleep 0.2; [ -z "$(dpd)" ] || { echo "$t: a pane was lifted with mouse.drag.enabled off" >&2; exit 1; }
-                mm 0 4 4 m; ti set-environment -gu DANEEL_DRAG_ON
+                set -- $(tcell "$p3"); mm 0 $(( $1 + 4 )) "$2" m; sleep 0.2; ti set-environment -gu DANEEL_DRAG_ON
                 left=$(ti show-environment -gh | { grep -o '^DPD_[A-Z]*' || true; } | tr '\n' ' ')
                 [ -z "$left" ] || { echo "$t: after the pane drags: $left" >&2; exit 1; }
                 for p in "$p1" "$p2" "$p3"; do [ -z "$(ti show -pv -t "$p" window-style)" ] || { echo "$t: $p kept the lifted style" >&2; exit 1; }; done

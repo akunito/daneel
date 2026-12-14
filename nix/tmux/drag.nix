@@ -143,8 +143,8 @@ let
   press = lib.concatStringsSep " ; " [
     finishNow
     reset
-    # a press of the status line is no pane's: its release reaches none (pane.nix)
-    "set-environment -gu DANEEL_PRESSED"
+    # a press of the status line is no pane's: its release reaches none (pane.nix); nor does it arm a pane's lift
+    "set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A"
     ''if -F "${same "#{mouse_status_range}" "window"}" { ${lib.concatStringsSep " ; " [
       (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "R" "#{@row}") (set "M" "#{@daneel_host}")
       (set "W" (sum "#{?window_active,#{w:#{T:window-status-current-format}},#{w:#{T:window-status-format}}}" "0")) (set "Q" "#{e|>|:#{window_panes},1}") (set "X" "#{mouse_x}") (set "D" "#{mouse_x}") (set "Y" "#{mouse_status_line}")
@@ -317,35 +317,42 @@ let
   # it and a position in that pane, MouseDragEnd1Control3 with the pane of another title (no position), MouseDragEnd1StatusDefault on the
   # status line. A key table entered at the first motion gets the rest of the drag, Escape too. So: the title says moving…, the bar what ends
   # it, and at the release the tab drag's zones (mouse.drag.edge_pct) choose; the chosen part flashes for 0.4 s (board 21), then the pane goes.
-  # State in hidden variables of its own (DPD_*): S the pane, C its client, I its index. pane.nix reads DPD_S for the title.
+  # State in hidden variables of its own (DPD_*): S the pane, C its client, I its index, W its window; A: the client whose press on a title
+  # arms the lift (pane.nix), taken by any other press, release or end (Opus audit: on 3.8a every motion has the key of where the drag began,
+  # so a root lift on the motion alone lifted again right after Esc). pane.nix reads DPD_S for the title.
   ptable = "daneel-pane-drag";
   pvar = n: "#{DPD_${n}}";
   pset = n: v: ''set-environment -ghF DPD_${n} "${v}"'';
   punset = ns: lib.concatMapStringsSep " ; " (n: "set-environment -gu DPD_${n}") ns;
   pOn = "#{&&:#{client_name},${same "#{client_name}" (pvar "C")}}";
   pStay = "switch-client -T ${ptable}";
-  # the pane's own style while it is lifted (board 21: its text dim on a darker ground); a style of the user's own for that pane is lost
+  # the pane's own style while it is lifted (board 21: its text dim on a darker ground); a style of the user's own for that pane is lost for good.
+  # No threshold (mouse.drag.threshold_cells): a motion on a title has no position (measured).
   dimmed = "fg=${dim},bg=${lifted}";
   pSrcIs = "#{S:#{W:#{P:#{?${same "#{pane_id}" (pvar "S")},1,}}}}";
   pRestore = ''if -F "${pSrcIs}" { ${do "set -pu -t '${pvar "S"}' window-style ; set -pu -t '${pvar "S"}' window-active-style"} }'';
-  pEnd = ''${pRestore} ; ${punset [ "S" "C" "I" "Z" "U" ]} ; refresh-client -S'';
+  pEnd = ''${pRestore} ; ${punset [ "S" "C" "I" "W" "Z" "U" "A" ]} ; refresh-client -S'';
   pCancel = "${cancelled} ; ${pEnd}";
   # A drag that was left (a release that never came to the table, a client gone) is ended by the next one.
   plift = lib.concatStringsSep " ; " [
     ''if -F "${pvar "S"}" { ${pEnd} }''
-    (pset "S" "#{pane_id}") (pset "C" "#{client_name}") (pset "I" "#{pane_index}")
+    (punset [ "A" ])
+    (pset "S" "#{pane_id}") (pset "C" "#{client_name}") (pset "I" "#{pane_index}") (pset "W" "#{window_id}")
     ''set -p -t = window-style "${dimmed}"'' ''set -p -t = window-active-style "${dimmed}"''
     pStay "refresh-client -S"
   ];
-  # where it would go, from the pane under the release: none on itself, on a floating pane, or with no position
-  pZone = "#{?#{||:${same "#{pane_id}" (pvar "S")},#{||:${same "#{mouse_x}" ""},#{==:#{pane_floating_flag},1}}},,${edge}}";
+  # where it would go, from the pane under the release: none on itself, on a floating pane, with no position, or in another window than the
+  # one it was taken from (another client changed it meanwhile)
+  pNot = "#{||:#{||:${same "#{pane_id}" (pvar "S")},#{==:#{pane_floating_flag},1}},#{!=:#{window_id},${pvar "W"}}}";
+  pZone = "#{?#{||:${pNot},${same "#{mouse_x}" ""}},,${edge}}";
   # on another title: the title is no part of the pane's body; a swap
-  pZoneTitle = "#{?#{||:${same "#{pane_id}" (pvar "S")},#{==:#{pane_floating_flag},1}},,swap}";
+  pZoneTitle = "#{?${pNot},,swap}";
   pis = z: same (pvar "Z") z;
   ptall = "#{||:${pis "left"},${pis "right"}}";
   pW = "#{?${ptall},${half "#{pane_width}"},${lesser "#{pane_width}" (diff "#{window_width}" "1")}}";
   pH = "#{?#{||:${pis "above"},${pis "below"}},${half "#{pane_height}"},${lesser "#{pane_height}" (diff "#{window_height}" "1")}}";
-  # It names itself, as the tab drag's shadow does, and goes by itself after 2 s if nothing took it away.
+  # It names itself, as the tab drag's shadow does, and goes by itself after 1 s if nothing took it away: the move runs on its client's queue,
+  # and a client that goes within the 0.4 s takes it along (the tab drag's measured note above; DeepSeek audit): then nothing moves.
   flashCommand = pkgs.writeShellScript "daneel-pane-flash" ''
     case $3 in
       left) m='◐ split left' w="pane $1 goes left of pane $2" ;; right) m='◑ split right' w="pane $1 goes right of pane $2" ;;
@@ -353,20 +360,28 @@ let
       *) m='⇄ swap' w="pane $1 and pane $2 trade places" ;;
     esac
     printf '\033[?25l\n  \033[48;2;196;155;255m\033[38;2;20;24;31m\033[1m %s \033[0m\n\n  \033[38;2;238;242;247m%s\033[0m' "$m" "$w"
-    exec ${pkgs.coreutils}/bin/sleep 2
+    exec ${pkgs.coreutils}/bin/sleep 1
   '';
   pFlash = lib.concatStringsSep " ; " [
     (do "new-pane -d -x ${pW} -y ${pH} -X ${sum "#{pane_left}" "#{?${pis "right"},${diff "#{pane_width}" pW},0}"} -Y ${sum "#{pane_top}" "#{?${pis "below"},${diff "#{pane_height}" pH},0}"} -s 'bg=${slot}' -R 'fg=${ui}' -t '#{pane_id}' ${flashCommand} '${pvar "I"}' '#{pane_index}' '${pvar "Z"}'")
-    (pset "H" "#{P:#{?#{m:*daneel-pane-flash*,#{pane_start_command}},#{pane_id},}}")
   ];
+  # every flash of the window, each by its own id (audit: two in one window made one -t of two ids, and the failed kill stopped the move);
+  # after the move, so that nothing it does keeps the move from running
+  pKills = "#{P:#{?#{m:*daneel-pane-flash*,#{pane_start_command}}, ; kill-pane -t #{pane_id},}}";
   # what the release does, by its zone: join-pane moves the pane and makes it the active one; a swap selects it in its new place
   pMove = lib.concatStringsSep " ; " (map (s: ''if -F '${pis s.z}' { join-pane ${s.f} -s '${pvar "S"}' -t '${pvar "U"}' }'') splits
     ++ [ "if -F '${pis "swap"}' { swap-pane -s '${pvar "S"}' -t '${pvar "U"}' ; select-pane -t '${pvar "S"}' }" ]);
   # The flash's pane goes, then the move: expanded at the release (run-shell -C at its call, laterMs), so the drag's variables may go at once.
   pSettle = lib.concatMapStringsSep " ; " (c: c) settle;
   flashing = "#{&&:#{!=:${hold},0},#{!=:${bar.pushed "MOTION" "ui.motion"},off}}";
-  pGo = ''if -F "${flashing}" { ${pFlash} ; run-shell -b -C -d 0.4 "if -F '${pvar "H"}' { kill-pane -t '${pvar "H"}' } ; ${pMove} ; ${pSettle}" } { ${do "${pMove}"} ; ${pSettle} }'';
-  pDrop = zone: ''${pset "Z" zone} ; ${pset "U" "#{pane_id}"} ; if -F "${pvar "Z"}" { ${pRestore} ; ${pGo} } { ${cancelled} } ; ${punset [ "H" ]} ; ${pEnd}'';
+  pGo = ''if -F "${flashing}" { ${pFlash} ; run-shell -b -C -d 0.4 "${pMove}${pKills} ; ${pSettle}" } { ${do "${pMove}"} ; ${pSettle} }'';
+  # Only the dragging client's release and keys act (audit: another client's lift took the state, and the first one's release moved its pane).
+  # A source pane gone meanwhile: nothing to move, cancelled.
+  pDrop = zone: ''if -F "${pOn}" { ${pset "Z" zone} ; ${pset "U" "#{pane_id}"} ; if -F "#{&&:${pvar "Z"},${pSrcIs}}" { ${pRestore} ; ${pGo} } { ${cancelled} } ; ${pEnd} }'';
+  pCancelOwn = ''if -F "${pOn}" { ${pCancel} }'';
+  # every place a motion can be over keeps the drag (audit: Any with no mouse pane, over the status line's sides, cancelled it); a release
+  # anywhere but a pane or a title ends it (another control range too)
+  controls = map (n: "Control${toString n}") (lib.range 0 9);
   pbind = k: c: "bind -T ${ptable} ${k} { ${c} }";
   pEnds = lib.subtractLists [ "Pane" ] places;
   presses = [ "MouseDown1Status" "SecondClick1Status" "TripleClick1Status" ]; # a second press within 300 ms is another key
@@ -388,7 +403,7 @@ in
     ++ [ "unbind -q -n MouseDrag1Status" ]
     ++ map (k: bind k (other press)) presses
     ++ [ (bind "Any" ''if -F "#{mouse_pane}" { ${motion} } { ${finishNow} ; ${reset} ; send-keys -K }'') (bind "Escape" ''if -F "${on}" { ${giveUp} } ; ${ends}'')
-         (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
+         (bind "MouseDown1Pane" "${finishNow} ; ${reset} ; set-environment -gu DPD_A ; select-pane -t = ; send-keys -M ; set-environment -ghF DANEEL_PRESSED '#{pane_id}'") detached ]
     ++ lib.concatMap (p: [ (bind "MouseUp1${p}" release) (bind "MouseDragEnd1${p}" release) ]) places;
   # nothing in tmux puts a key back
   undo = map (k: "unbind -q -n ${k}") (lib.tail presses) ++ [ "unbind -q -a -T ${table}" ] ++ map (n: "set -gu @daneel_drag_${n}") (lib.attrNames options ++ [ "finish" ])
@@ -396,21 +411,22 @@ in
   inherit shadowCommand flashCommand;
   # the pane drag's keys (bar.nix paneLines: only where the titles are), and what takes them out
   paneLines = [
-    ''bind -n MouseDrag1Control3 { if -F "#{!=:${bar.pushed "DRAG_ON" "mouse.drag.enabled"},0}" { ${plift} } }''
+    # armed by this client's press on a title, not a floating pane's (what join-pane does with one is not measured)
+    ''bind -n MouseDrag1Control3 { if -F "#{&&:#{!=:${bar.pushed "DRAG_ON" "mouse.drag.enabled"},0},#{&&:${same "#{client_name}" (pvar "A")},#{!:#{pane_floating_flag}}}}" { ${plift} } }''
     ''set-hook -g 'client-detached[12]' { if -F "#{==:#{hook_client},${pvar "C"}}" { ${pEnd} } }''
-    (pbind "Any" ''if -F "#{mouse_pane}" { ${pStay} } { ${pCancel} ; send-keys -K }'')
-    (pbind "Escape" pCancel)
+    (pbind "Any" ''if -F "#{mouse_pane}" { ${pStay} } { ${pCancelOwn} ; send-keys -K }'')
+    (pbind "Escape" pCancelOwn)
     (pbind "MouseDragEnd1Pane" (pDrop pZone))
     (pbind "MouseDragEnd1Control3" (pDrop pZoneTitle))
-  ] ++ map (k: pbind k pStay) [ "MouseDrag1Control3" "MouseDrag1Pane" "MouseDrag1Border" "MouseDrag1Status" "MouseDrag1StatusDefault" ]
-    ++ map (p: pbind "MouseDragEnd1${p}" pCancel) pEnds
-    ++ map (p: pbind "MouseUp1${p}" pCancel) (places ++ [ "Control3" ])
-    ++ map (k: pbind k pCancel) (lib.concatMap (n: map (p: "MouseDown${n}${p}") (places ++ [ "Control3" ])) [ "1" "2" "3" ]);
+  ] ++ map (p: pbind "MouseDrag1${p}" pStay) (places ++ controls)
+    ++ map (p: pbind "MouseDragEnd1${p}" pCancelOwn) (pEnds ++ lib.remove "Control3" controls)
+    ++ map (p: pbind "MouseUp1${p}" pCancelOwn) (places ++ controls)
+    ++ map (k: pbind k pCancelOwn) (lib.concatMap (n: map (p: "MouseDown${n}${p}") (places ++ controls)) [ "1" "2" "3" ]);
   paneUndo = [
     "unbind -q -n MouseDrag1Control3"
     "set-hook -gu 'client-detached[12]'"
     "unbind -q -a -T ${ptable}"
     ''if -F "${pvar "S"}" { ${pRestore} }''
-  ] ++ map (n: "set-environment -gu DPD_${n}") [ "S" "C" "I" "Z" "U" "H" ];
+  ] ++ map (n: "set-environment -gu DPD_${n}") [ "S" "C" "I" "W" "Z" "U" "A" ];
   menuKeys = map (i: i.key) (lib.filter (i: i != null) menuItems);
 }

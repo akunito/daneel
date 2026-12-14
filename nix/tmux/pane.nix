@@ -74,7 +74,7 @@ let
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
   # 3.7b's (pane-stock.conf, below)
   mouse = {
-    MouseDown1Pane = ''select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
+    MouseDown1Pane = ''set-environment -gu DPD_A ; select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
     MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { paste-buffer -p }'';
     # copy mode's drag too, whose end must reach it
     # the drag's press set it already (MouseDown1Pane), and a motion is not one
@@ -90,7 +90,7 @@ let
   passed = map (n: "SecondClick${n}Pane") [ "1" "2" "3" ]
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
   pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
-  release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED'';
+  release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A'';
   # tmux's own bindings of those keys, as list-keys prints them on 3.7b (the hosts' tmux): nothing in tmux puts a key back. On 3.8a only
   # MouseDown3Pane differs, and a host there with Daneel turned off gets 3.7b's pane menu (without Line Numbers, Refresh, Move, Tile,
   # Float). checks.tmux-bar compares the file with a fresh 3.7b.
@@ -101,8 +101,12 @@ in
     ''set-hook -g 'window-layout-changed[12]' 'set -wF pane-border-status "${titled}"' ''
     ''run-shell -C "#{S:#{W:set -w -t #{window_id} pane-border-status ${titled} ; }}"''
     ''set -g pane-border-format "${title}"''
-    "bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = }"
-    "bind -n MouseDown3Control3 { ${unpressed} ; ${menu} }"
+    # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
+    ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
+    "bind -n MouseDown3Control3 { ${unpressed} ; set-environment -gu DPD_A ; ${menu} }"
+    # a title's click, or a drag of it that did not lift (mouse.drag.enabled off), ends there
+    "bind -n MouseUp1Control3 { set-environment -gu DPD_A }"
+    "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A }"
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
     ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
@@ -114,6 +118,8 @@ in
     "set -gu pane-border-format"
     "unbind -q -n MouseDown1Control3"
     "unbind -q -n MouseDown3Control3"
+    "unbind -q -n MouseUp1Control3"
+    "unbind -q -n MouseDragEnd1Control3"
     "set-environment -gu DANEEL_PRESSED"
     "set-environment -gu DANEEL_SWAP"
   ] ++ stock ++ map (k: "unbind -q -n ${k}") (passed ++ releases);
