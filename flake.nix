@@ -120,6 +120,31 @@
           };
         };
 
+      # What a tmux configuration of the bar is made of (checks.tmux-bar, tests/menus.rs through packages.tmux-conf).
+      barConfOf =
+        pkgs:
+        let
+          hm =
+            (home-manager.lib.homeManagerConfiguration {
+              inherit pkgs;
+              modules = [
+                self.homeModules.default
+                {
+                  home = {
+                    username = "alice";
+                    homeDirectory = "/h/alice";
+                    stateVersion = "26.05";
+                  };
+                  programs.daneel.enable = true;
+                }
+              ];
+            }).config;
+          bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
+          onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines ++ bar.paneLines);
+          on = pkgs.writeText "on.conf" onText;
+        in
+        { inherit hm bar onText on; };
+
       daneelPackages =
         pkgs:
         let
@@ -172,7 +197,7 @@
         };
     in
     {
-      packages = forAll daneelPackages;
+      packages = forAll (pkgs: daneelPackages pkgs // { tmux-conf = (barConfOf pkgs).on; });
 
       homeModules.default = import ./nix/home-manager.nix self;
 
@@ -248,6 +273,7 @@
           # A check that measures time is built on this machine only: no remote builder is given "benchmark" (the shared VPS failed the bar's
           # frame cost, 2026-12-14: a redraw 12800 µs on 3.7b, and 3.8a's slowed frame did not stand out from the noise).
           benchmarked = drv: drv.overrideAttrs (_: { requiredSystemFeatures = [ "benchmark" ]; });
+          barConf = barConfOf pkgs;
           shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
         in
         {
@@ -261,6 +287,7 @@
           test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
             ${sandboxSshd}
             ${require}
+            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
             # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
             DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
@@ -268,6 +295,7 @@
           test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
+            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
@@ -275,6 +303,7 @@
           test-tmux-38 = mkCheck "test-tmux-38" (rust ++ testTools ++ [ tools.tmux-38 ]) ''
             ${sandboxSshd}
             ${require}
+            export DANEEL_TMUX_CONF=${barConf.on} DANEEL_REQUIRE_TMUX_CONF=1
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
@@ -495,27 +524,10 @@
           # line tmux refuses.
           tmux-bar =
             let
-              hm =
-                (home-manager.lib.homeManagerConfiguration {
-                  inherit pkgs;
-                  modules = [
-                    self.homeModules.default
-                    {
-                      home = {
-                        username = "alice";
-                        homeDirectory = "/h/alice";
-                        stateVersion = "26.05";
-                      };
-                      programs.daneel.enable = true;
-                    }
-                  ];
-                }).config;
-              bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
+              inherit (barConf) hm bar onText on;
               # what the tmux configuration of a user reads (it was written for one in another repository)
               read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
-              onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines ++ bar.paneLines);
-              on = pkgs.writeText "on.conf" onText;
               # every DND_ variable the bar sets or reads (and the service's client list) is one the undo removes (audit D3 L8)
               dnd = text: lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "DND_([A-Z]+)" text)));
               notUndone = text: lib.subtractLists (dnd (lib.concatLines bar.undrag)) (dnd text);

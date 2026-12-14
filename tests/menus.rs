@@ -191,7 +191,10 @@ impl Lab {
         ];
         // exit 2 is usage. The one usage error a run has besides a refusal: the prompt's text lives in a tmux server's variable (the lab
         // has none), so `alias` run as the prompt runs it says nothing was typed
-        let runtime = err.contains("nothing was typed");
+        // and the ones of a lab with no tmux server: a window that is not there, no client to act on
+        let runtime = ["nothing was typed", "that window is gone", "no client"]
+            .iter()
+            .any(|r| err.contains(r));
         if (status.code() == Some(2) && !runtime) || said.iter().any(|s| err.contains(s)) {
             return Some(format!(
                 "{args:?}: exit {:?}: {}",
@@ -389,4 +392,185 @@ fn the_checker_catches_a_refused_command() {
         HostState::Here,
         menu::state_of(&fleet(vec![], vec![])[0], Some("host-a"))
     );
+}
+
+/// Where the Nix side's configuration is (the flake's `packages.tmux-conf`); the gate always sets DANEEL_REQUIRE_TMUX_CONF.
+const CONF_VAR: &str = "DANEEL_TMUX_CONF";
+
+/// The daneel path as the configuration writes it: the first `/nix/store/…/bin/daneel` that a space follows (`/bin/daneel-save-probe` and `daneel-away` are other programs).
+fn conf_program(text: &str) -> Option<&str> {
+    let end = text.find("/bin/daneel ")? + "/bin/daneel".len();
+    let start = text[..end].rfind("/nix/store/")?;
+    Some(&text[start..end])
+}
+
+/// Splits at the commas outside `#{…}`.
+fn top_commas(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut from) = (Vec::new(), 0usize, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&s[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[from..]);
+    out
+}
+
+/// A tmux format's value in this test: the name after the modifiers (`s/^h//:mouse_status_range` is the range with its `h` cut).
+fn format_value(inner: &str) -> &'static str {
+    let name = inner.rsplit(':').next().unwrap_or(inner);
+    match (inner, name) {
+        (_, "client_name") => CLIENT,
+        (_, "client_pid") => PID,
+        (_, "pane_id") => "%3",
+        (_, "window_id" | "DANEEL_TAB") => "@7",
+        (_, "window_index") => "2",
+        (_, "mouse_x" | "mouse_y") => "17",
+        (_, "session_id") => "$1",
+        (i, "mouse_status_range") if i.starts_with("s/^h//") => "2",
+        (_, "mouse_status_range") => "h2",
+        _ => panic!("a format this test does not know: #{{{inner}}}"),
+    }
+}
+
+/// Every text a tmux format can come to: `#{?cond,a,b}` is each of its branches, any other `#{name}` its value here.
+fn format_variants(s: &str) -> Vec<String> {
+    let Some(at) = s.find("#{") else {
+        return vec![s.to_owned()];
+    };
+    let (mut depth, mut close) = (0usize, None);
+    for (i, c) in s[at + 1..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(at + 1 + i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close = close.unwrap_or_else(|| panic!("unbalanced #{{ in {s:?}"));
+    let inner = &s[at + 2..close];
+    let alts: Vec<String> = match inner.strip_prefix('?') {
+        Some(cond) => top_commas(cond)[1..]
+            .iter()
+            .flat_map(|a| format_variants(a))
+            .collect(),
+        None => vec![format_value(inner).to_owned()],
+    };
+    let rests = format_variants(&s[close + 1..]);
+    let mut out = Vec::new();
+    for a in &alts {
+        for r in &rests {
+            out.push(format!("{}{a}{r}", &s[..at]));
+        }
+    }
+    out
+}
+
+/// The argument lists of every invocation of `program` in a tmux configuration. An unquoted program ends its arguments at the redirect or the closing quote of the run-shell string; one inside `'…'` at that quote.
+fn conf_invocations(text: &str, program: &str) -> BTreeSet<Vec<String>> {
+    let mut found = BTreeSet::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(program) {
+        let start = from + at;
+        let after = start + program.len();
+        from = after;
+        let tail = &text[after..];
+        // `/bin/daneel-away`, `/bin/daneel-save-probe`: another program
+        if !tail.starts_with([' ', '\'']) {
+            continue;
+        }
+        let quoted_before = text[..start].ends_with('\'');
+        let (args, close): (&str, &[&str]) = match tail.strip_prefix('\'') {
+            Some(t) if quoted_before => (t, &[" >/dev/null", "\\\"", "\""]),
+            _ if quoted_before => (tail, &["'"]),
+            _ => (tail, &[" >/dev/null", "\\\"", "\""]),
+        };
+        let end = close
+            .iter()
+            .filter_map(|c| args.find(c))
+            .min()
+            .unwrap_or_else(|| panic!("no end of the arguments in {:?}", &text[start..]));
+        for v in format_variants(&args[..end].replace("##", "#").replace("@ARGS@", "asks")) {
+            let argv = words(&v);
+            assert!(!argv.is_empty(), "a bare program in {:?}", &text[start..]);
+            found.insert(argv);
+        }
+    }
+    found
+}
+
+#[test]
+fn the_nix_menus_run_through_the_parser() {
+    let Some(path) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set (the flake's packages.tmux-conf)");
+        return;
+    };
+    let text = std::fs::read_to_string(&path).expect("read the configuration");
+    let program = conf_program(&text).expect("no daneel program in the configuration");
+    let found = conf_invocations(&text, program);
+    eprintln!("{} distinct invocations of {program}", found.len());
+    assert!(found.len() >= 20, "only {} invocations found", found.len());
+    let lab = Lab::new("menus-nix");
+    let refused: Vec<String> = found.iter().filter_map(|a| lab.refusal(a)).collect();
+    assert!(
+        refused.is_empty(),
+        "the parser refuses:\n{}",
+        refused.join("\n")
+    );
+    let verbs: BTreeSet<&str> = found.iter().map(|a| a[0].as_str()).collect();
+    eprintln!("subcommands: {verbs:?}");
+    eprintln!("{found:?}");
+    for verb in [
+        "menu", "panel", "palette", "next", "back", "rename", "seen", "snooze", "unsnooze",
+        "toast", "setup",
+    ] {
+        assert!(verbs.contains(verb), "no invocation of `{verb}` found");
+    }
+    for sub in ["export", "tab-host", "counts", "host", "bar"] {
+        assert!(
+            found
+                .iter()
+                .any(|a| a[0] == "menu" && a.get(1).is_some_and(|s| s == sub)),
+            "no `menu {sub}` found"
+        );
+    }
+}
+
+/// The Nix check can fail: a made-up subcommand in a configuration line is found, and the parser refuses it.
+#[test]
+fn the_nix_check_catches_a_refused_command() {
+    let program = "/nix/store/aaaa-daneel-full-0.0.0/bin/daneel";
+    let text = format!(
+        "bind x {{ run-shell -b \"DANEEL_CLIENT='#{{client_name}}' {program} frobnicate #{{pane_id}} >/dev/null 2>&1 || :\" }}\nset -g y '{program}-away out'\n"
+    );
+    assert_eq!(conf_program(&text), Some(program));
+    let found = conf_invocations(&text, program);
+    assert_eq!(
+        found.into_iter().collect::<Vec<_>>(),
+        vec![vec!["frobnicate".to_owned(), "%3".to_owned()]]
+    );
+    let lab = Lab::new("menus-nix-neg");
+    let why = lab
+        .refusal(&["frobnicate".to_owned(), "%3".to_owned()])
+        .expect("refused");
+    assert!(why.contains("unknown command"), "{why}");
+    let two =
+        format!("x \"{program} #{{?#{{==:a,b}},unsnooze,snooze}} #{{DANEEL_TAB}} >/dev/null\"");
+    let got: Vec<_> = conf_invocations(&two, program).into_iter().collect();
+    assert_eq!(got, vec![vec!["snooze", "@7"], vec!["unsnooze", "@7"]]);
 }
