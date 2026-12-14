@@ -256,19 +256,15 @@ fn secret_name(name: &[u8]) -> Option<&'static str> {
     {
         return Some("api_key");
     }
-    // `APITOKEN`, `ACCESSTOKEN`; `TOKENIZER` and a bare `token` are not.
-    if last.len() > 5 && last[last.len() - 5..].eq_ignore_ascii_case(b"token") {
+    // `token`, `APITOKEN`, `access_token`; `TOKENIZER` and `max_tokens` (a count) are not. A bare `token` too (L5 run, 2026-12-14: `token=…`
+    // reached the file): what keeps `let token = parse(input);` is the value's own test.
+    if last.len() >= 5 && last[last.len() - 5..].eq_ignore_ascii_case(b"token") {
         return Some("token");
     }
     let [.., before, last] = words else {
-        // One word: `PWD` and `key` are said far too often for something else. `token` is not, any more (L5 run, 2026-12-14: `token=…` reached
-        // the file); what keeps `let token = parse(input);` is the value's own test.
-        return is(last, "token").then_some("token");
+        // One word: `PWD` and `key` are said far too often for something else.
+        return None;
     };
-    // `max_tokens`, `input_tokens` are counts.
-    if is(last, "token") {
-        return Some("token");
-    }
     if (is(last, "key") || is(last, "keys"))
         && !NOT_SECRET_KEY
             .iter()
