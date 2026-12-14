@@ -217,6 +217,9 @@ pub(crate) fn made(
         (Some(2), Some("no_folder")) => {
             e(Code::FolderMissing, format!("folder {folder} does not exist on {host} · daneel never creates folders"))
         }
+        (Some(2), Some("outside_home")) => {
+            e(Code::OutsideHome, format!("folder {folder} is not in your home on {host} · daneel starts sessions there only"))
+        }
         (Some(2), Some("name_taken")) => e(Code::NameTaken, format!("that name is taken on {host}")),
         (Some(2), Some("no_session")) => e(Code::AgentError, format!("{host}'s tmux has no session to add a window to")),
         (Some(2), Some("bad_program")) => e(Code::AgentError, format!("{host}'s agent cannot start {program} (too old)")),

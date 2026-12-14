@@ -126,7 +126,7 @@ impl Hosts {
                      StrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPidFile none\nMaxSessions 10\n\
                      PermitUserRC no\n\
                      SetEnv HOME={d}/homedir ZDOTDIR={d}/homedir XDG_CONFIG_HOME={d}/homedir/.config XDG_STATE_HOME={d}/homedir/.local/state XDG_DATA_HOME={d}/homedir/.local/share XDG_CACHE_HOME={d}/homedir/.cache BASH_ENV= ENV=\n\
-                     ForceCommand cd {d} || exit 1; PATH={d}/bin:{path}; export PATH; exec env -i PATH=\"$PATH\" LC_ALL=C.UTF-8 DANEEL_TMUX_SOCKET={d}/tmux DANEEL_LAB_LOGIN_HOME=\"$HOME\" SSH_ORIGINAL_COMMAND=\"$SSH_ORIGINAL_COMMAND\" /bin/sh -c 'exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"'\n",
+                     ForceCommand cd {d} || exit 1; PATH={d}/bin:{path}; export PATH; exec env -i PATH=\"$PATH\" HOME=\"$HOME\" LC_ALL=C.UTF-8 DANEEL_TMUX_SOCKET={d}/tmux DANEEL_LAB_LOGIN_HOME=\"$HOME\" SSH_ORIGINAL_COMMAND=\"$SSH_ORIGINAL_COMMAND\" /bin/sh -c 'exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"'\n",
                     hosts.path("client_key.pub").display()
                 ),
             );
@@ -366,6 +366,7 @@ mod tests {
             ("b", "daneel-agent"),
             ("c", "daneel"),
             ("d", "sh"),
+            ("e", "ssh"),
         ] {
             let d = root.join(dir);
             std::fs::create_dir_all(&d).expect("mkdir");
@@ -374,7 +375,12 @@ mod tests {
         }
         let path = std::env::join_paths(&dirs).expect("path");
         let left: Vec<_> = std::env::split_paths(&tools(&path)).collect();
+        // ssh beside claude: left out with it, and the lab says so rather than fail later for no reason it gives
+        write(&dirs[4].join("claude"), "");
+        let lost = std::panic::catch_unwind(|| tools(&path)).expect_err("ssh lost");
         std::fs::remove_dir_all(&root).expect("rm");
-        assert_eq!(left, [dirs[0].clone(), dirs[3].clone()]);
+        assert_eq!(left, [dirs[0].clone(), dirs[3].clone(), dirs[4].clone()]);
+        let said = lost.downcast_ref::<String>().map_or("", String::as_str);
+        assert!(said.contains("lost ssh"), "{said}");
     }
 }

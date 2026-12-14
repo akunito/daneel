@@ -339,6 +339,16 @@ dirs_verb() {
 	exit 0
 }
 
+# Whether folder $1 is in HOME, both as cd -P finds them.
+inside() {
+	case ${HOME-} in /*) ;; *) return 1 ;; esac
+	home=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) || return 1
+	real=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1
+	# through a variable: bash 5.3 does not match "${home%/}"/* for a home of / (measured; "$p"* matches in sh, bash, dash and zsh)
+	p=${home%/}/
+	case $real/ in "$p"*) return 0 ;; esac
+	return 1
+}
 new_verb() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $5 in '' | *[!0-9a-z]*) fail bad_nonce 2 ;; esac
@@ -358,6 +368,9 @@ new_verb() {
 	case $folder$name in *[[:cntrl:]]*) fail bad_name 2 ;; esac
 	case $name in *\\*) fail bad_name 2 ;; esac
 	[ -d "$folder" ] || fail no_folder 2
+	# Only in this login's home (the condition the verb was approved with): its real path, links followed, so that ~/link to /etc is
+	# /etc. A guard against a slip, not a boundary: this login can run anything here anyway.
+	inside "$folder" || fail outside_home 2
 	# A new pane gets the PATH of the tmux client that asks for it, this agent's, not the server's global environment (measured on 3.7b and
 	# 3.8a); so the program is looked for here, on the PATH of this login (on a Mac, without Homebrew's folder unless ~/.zshenv adds it).
 	# Before tmux is asked (audit: a missing program on a host with no server said "no tmux"). A default-shell whose startup files change

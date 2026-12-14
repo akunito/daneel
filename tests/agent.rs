@@ -35,6 +35,8 @@ fn run(shell: &str, sock: &str, verb: &[&str], locale: &str) -> Output {
         .env("PATH", std::env::var_os("PATH").expect("PATH"))
         .env("LC_ALL", locale)
         .env("DANEEL_TMUX_SOCKET", sock)
+        // every folder is in a home of / (new's home rule has cases of its own in new_takes_only_its_shapes)
+        .env("HOME", "/")
         .output()
         .expect("spawn agent")
 }
@@ -557,6 +559,7 @@ fn the_forced_key_never_exports() {
         let o = Command::new("sh")
             .arg(agent)
             .arg("forced")
+            .env("HOME", "/")
             .env("SSH_ORIGINAL_COMMAND", asked)
             .env("DANEEL_TMUX_SOCKET", dir.join("none"))
             .output()
@@ -662,6 +665,20 @@ fn history_tells_a_gone_pane_from_a_tmux_error() {
 /// Board 46's `new`: what it is given is checked before anything runs, each of its own shape; it never creates a folder. Only `shell` so far.
 #[test]
 fn new_takes_only_its_shapes() {
+    // a home of its own, with a link that leads out of it
+    let lab = std::env::temp_dir().join(format!("daneel-new-home-{}", std::process::id()));
+    std::fs::create_dir_all(lab.join("home")).expect("mkdir");
+    let _ = std::fs::remove_file(lab.join("home/out"));
+    std::os::unix::fs::symlink("/tmp", lab.join("home/out")).expect("symlink");
+    let lab_home = lab.join("home").to_str().expect("UTF-8").to_owned();
+    let out_link = format!("{lab_home}/out");
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _gone = Gone(lab);
     let long = "x".repeat(65);
     let wide = "é".repeat(33); // 66 bytes, 33 characters
     let (ascii64, wide64) = ("x".repeat(64), "é".repeat(32));
@@ -716,6 +733,19 @@ fn new_takes_only_its_shapes() {
             ["1-1", "~", "shell", "n"],
             Some("/nonexistent-daneel"),
             "no_folder",
+        ),
+        // the condition new was approved with: only in the login's home, its real path (a link out of it is where it leads)
+        (["1-1", "/", "shell", "n"], Some("/tmp"), "outside_home"),
+        (["1-1", "/tmp", "shell", "n"], None, "outside_home"),
+        (
+            ["1-1", "/tmp/.", "shell", "n"],
+            Some("/nonexistent-daneel"),
+            "bad_folder",
+        ),
+        (
+            ["1-1", out_link.as_str(), "shell", "n"],
+            Some(lab_home.as_str()),
+            "outside_home",
         ),
     ] {
         for shell in shells() {
@@ -868,6 +898,7 @@ fn new_makes_a_window_as_asked() {
             .arg(AGENT)
             .args(["new", id, folder, program, name, NONCE])
             .env_clear()
+            .env("HOME", "/")
             .env("PATH", path)
             .env("LC_ALL", "C.UTF-8")
             .env("DANEEL_TMUX_SOCKET", s.sock())
@@ -991,6 +1022,7 @@ fn the_forced_key_never_makes_a_window() {
         let o = Command::new(shell)
             .arg(agent)
             .arg("forced")
+            .env("HOME", "/")
             .env("SSH_ORIGINAL_COMMAND", asked)
             .env("DANEEL_TMUX_SOCKET", dir.join("none"))
             .output()

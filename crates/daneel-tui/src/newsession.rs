@@ -666,7 +666,7 @@ pub fn popup(
                                 continue;
                             }
                             let field = match e.code {
-                                Code::FolderMissing => Field::Folder,
+                                Code::FolderMissing | Code::OutsideHome => Field::Folder,
                                 Code::NameTaken => Field::Name,
                                 Code::ProgramMissing => Field::Program,
                                 _ => Field::Host,
