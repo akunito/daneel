@@ -549,7 +549,7 @@ fn the_forced_key_never_exports() {
         text.replace(list, "case $verb in hello | snapshot | history) ;;")
             .replace(
                 last,
-                "history) history 1-1 1 0 - \"$nonce\" ;;\nhello) ask ;;",
+                "history) history_verb 1-1 1 0 - \"$nonce\" ;;\nhello) ask ;;",
             ),
     )
     .expect("write");
@@ -573,7 +573,8 @@ fn the_forced_key_never_exports() {
     for r in real {
         assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()));
     }
-    assert_ne!(mutated.1, "ERR unknown_verb\n", "{mutated:?}");
+    // the copy reached the verb and asked a server (none there): a copy that merely broke would pass a "not unknown_verb" check (audit)
+    assert_eq!(mutated, (Some(22), String::new()));
 }
 
 /// What `history` is given is checked before anything runs: a server, a pane, a flag, a number of lines and a nonce, each of its own shape.
@@ -663,6 +664,7 @@ fn history_tells_a_gone_pane_from_a_tmux_error() {
 fn new_takes_only_its_shapes() {
     let long = "x".repeat(65);
     let wide = "é".repeat(33); // 66 bytes, 33 characters
+    let (ascii64, wide64) = ("x".repeat(64), "é".repeat(32));
     for (args, home, err) in [
         (["1-1;id", "/", "shell", "n"], Some("/"), "bad_server"),
         (["1-1", "/", "claude", "n"], Some("/"), "bad_program"),
@@ -686,9 +688,33 @@ fn new_takes_only_its_shapes() {
             Some("/"),
             "bad_name",
         ),
+        (["1-1", "/", "shell", "a\x7fb"], Some("/"), "bad_name"),
+        // tmux keeps a backslash escaped in a name: it would never match its window (audit)
+        (["1-1", "/", "shell", "a\\b"], Some("/"), "bad_name"),
         (
             ["1-1", "/nonexistent-daneel", "shell", "n"],
             Some("/"),
+            "no_folder",
+        ),
+        // what passes the name's check: 64 bytes, as ASCII and as 32 two-byte characters; ~ with a HOME
+        (
+            ["1-1", "/nonexistent-daneel", "shell", &ascii64],
+            Some("/"),
+            "no_folder",
+        ),
+        (
+            ["1-1", "/nonexistent-daneel", "shell", &wide64],
+            Some("/"),
+            "no_folder",
+        ),
+        (
+            ["1-1", "~/nonexistent-daneel", "shell", "n"],
+            Some("/"),
+            "no_folder",
+        ),
+        (
+            ["1-1", "~", "shell", "n"],
+            Some("/nonexistent-daneel"),
             "no_folder",
         ),
     ] {
@@ -715,6 +741,23 @@ fn new_takes_only_its_shapes() {
                 "{shell} {args:?}"
             );
         }
+    }
+    for shell in shells() {
+        let o = Command::new(shell)
+            .arg(AGENT)
+            .args(["new", "1-1", "/", "shell", "n", "A;b"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .output()
+            .expect("spawn agent");
+        assert_eq!(
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            ),
+            (Some(2), "ERR bad_nonce\n".to_owned()),
+            "{shell}"
+        );
     }
 }
 
@@ -743,14 +786,17 @@ fn new_makes_a_window_as_asked() {
         let out = String::from_utf8(o.stdout).expect("utf-8");
         assert_eq!(o.status.code(), Some(0), "{shell}: {out}");
         let w: Vec<&str> = out.trim_end().split(' ').collect();
+        // the server it was made on, for the client to check (audit: it may have started anew between the agent's two calls)
         assert!(
-            w.len() == 5
+            w.len() == 6
                 && w[0] == "NEW"
                 && w[1] == NONCE
-                && w[2].starts_with('@')
-                && w[4].starts_with('%'),
+                && w[2] == id
+                && w[3].starts_with('@')
+                && w[5].starts_with('%'),
             "{shell}: {out}"
         );
+        let w = &w[1..];
         let made = s.ok(&[
             "display-message",
             "-p",
@@ -792,6 +838,54 @@ fn new_makes_a_window_as_asked() {
     }
     let names = s.ok(&["list-windows", "-a", "-F", "#{window_name}"]);
     assert!(!names.contains('z'), "{names}");
+    // a view's or a mirror's window is not the user's: its name is free (audit), as the snapshot leaves those out
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-n",
+        "api",
+        "exec sleep 1000",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:api",
+        "@daneel_host",
+        "host-b",
+    ]);
+    let o = run(
+        "sh",
+        s.sock(),
+        &["new", id, folder, "shell", "api"],
+        "C.UTF-8",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    // a server with no session of the user's: no_session, not "another server" (audit)
+    let bare = start("new-bare");
+    bare.ok(&["set-option", "-s", "exit-empty", "off"]);
+    bare.ok(&["kill-session", "-t", "lab"]);
+    let bare_id = bare.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let o = run(
+        "sh",
+        bare.sock(),
+        &["new", bare_id.trim(), folder, "shell", "n"],
+        "C.UTF-8",
+    );
+    assert_eq!(
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        ),
+        (Some(2), "ERR no_session\n".to_owned())
+    );
 }
 
 /// `new` changes a host: never under the poller's forced key, whatever it is sent. A copy of the agent that lets it through does not answer
@@ -832,6 +926,8 @@ fn the_forced_key_never_makes_a_window() {
         "x new abc",
         "new",
         "daneel-agent forced new 1-1 / shell n abc",
+        "a b c new abc",
+        "daneel-agent new new",
     ];
     let mut real = Vec::new();
     for shell in shells() {
@@ -844,5 +940,6 @@ fn the_forced_key_never_makes_a_window() {
     for (shell, a, r) in real {
         assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()), "{shell} {a}");
     }
-    assert_ne!(mutated.1, "ERR unknown_verb\n", "{mutated:?}");
+    // the copy reached the verb and asked a server (none there): a copy that merely broke would pass a "not unknown_verb" check (audit)
+    assert_eq!(mutated, (Some(22), String::new()));
 }
