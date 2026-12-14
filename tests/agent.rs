@@ -1649,13 +1649,13 @@ fn new_starts_what_it_checked() {
         "/",
         "exec sleep 1000",
     ]);
-    let dirs = |folder: &str, roots: &[&str]| {
+    let dirs_in = |home: &std::path::Path, folder: &str, roots: &[&str]| {
         let o = Command::new("sh")
             .arg(AGENT)
             .args(["dirs", folder, NONCE])
             .args(roots)
             .env_clear()
-            .env("HOME", root)
+            .env("HOME", home)
             .env("PATH", std::env::var_os("PATH").expect("PATH"))
             .env("LC_ALL", "C.UTF-8")
             .env("DANEEL_TMUX_SOCKET", s.sock())
@@ -1666,6 +1666,7 @@ fn new_starts_what_it_checked() {
             String::from_utf8_lossy(&o.stdout).into_owned(),
         )
     };
+    let dirs = |folder: &str, roots: &[&str]| dirs_in(root, folder, roots);
     assert_eq!(dirs("/", &[]), (Some(2), "ERR outside_home\n".to_owned()));
     let (rc, out) = dirs(root.to_str().expect("UTF-8"), &[]);
     assert_eq!(rc, Some(0), "{out}");
@@ -1674,8 +1675,13 @@ fn new_starts_what_it_checked() {
         !out.lines().any(|l| l == "R /"),
         "a recent folder new would refuse: {out}"
     );
-    let (rc, out) = dirs("/", &["/usr"]);
+    // a root: what is under it is listed, what is beside it is not (lab folders: the flake's sandbox has no /usr)
+    let real = root.join("real");
+    let real = real.to_str().expect("UTF-8");
+    let (rc, out) = dirs_in(&good, real, &[]);
     assert_eq!((rc, out.as_str()), (Some(2), "ERR outside_home\n"));
-    let usr = dirs("/usr", &["/usr"]);
-    assert_eq!(usr.0, Some(0), "{}", usr.1);
+    let (rc, out) = dirs_in(&good, real, &[real]);
+    assert_eq!(rc, Some(0), "{out}");
+    let (rc, out) = dirs_in(&good, root.to_str().expect("UTF-8"), &[real]);
+    assert_eq!((rc, out.as_str()), (Some(2), "ERR outside_home\n"));
 }
