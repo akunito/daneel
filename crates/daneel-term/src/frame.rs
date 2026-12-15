@@ -1,5 +1,6 @@
 use crate::table::{NONE, WIDE};
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 pub const BOLD: u8 = 1;
 pub const DIM: u8 = 2;
@@ -208,7 +209,34 @@ impl Frame {
     }
 }
 
+/// No colour (board 39): the one switch point, where a Style becomes escape codes (and `plain` for what compares frames). Set once by `set_plain`
+/// before drawing; the cells keep their colours, so a frame is the same in both modes and only what the terminal gets changes.
+static PLAIN: AtomicBool = AtomicBool::new(false);
+static REVERSED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+/// `reversed`: the backgrounds (as `rgb` made them; 0 is none) that mark a selection or a cursor; without colour they become reverse video.
+pub fn set_plain(on: bool, reversed: [u32; 4]) {
+    for (a, c) in REVERSED.iter().zip(reversed) {
+        a.store(c, Relaxed);
+    }
+    PLAIN.store(on, Relaxed);
+}
+
+/// What the terminal is told for `s`: itself, or without colour and with reverse where the background marked a selection.
+pub fn plain(s: Style) -> Style {
+    if !PLAIN.load(Relaxed) {
+        return s;
+    }
+    let sel = s.bg != 0 && REVERSED.iter().any(|a| a.load(Relaxed) == s.bg);
+    Style {
+        fg: 0,
+        bg: 0,
+        attrs: s.attrs | if sel { REVERSE } else { 0 },
+    }
+}
+
 fn sgr(out: &mut String, s: Style) {
+    let s = plain(s);
     out.push_str("\x1b[0");
     for (bit, n) in [
         (BOLD, 1),

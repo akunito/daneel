@@ -50,19 +50,19 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
                     Some(a) => {
                         let s = a.as_secs();
                         let _ = match s {
-                            0..60 => write!(marks, "◐"),
+                            0..60 => write!(marks, "{}", theme::glyph("◐")),
                             // ◐ while it is tried again and what it said is recent; off after that: `·` (board Legend, as the hosts line)
                             _ if a >= h.stale.after => match s {
                                 0..3600 => write!(marks, "·{}m", s / 60),
                                 3600..86_400 => write!(marks, "·{}h", s / 3600),
                                 _ => write!(marks, "·{}d", s / 86_400),
                             },
-                            60..3600 => write!(marks, "◐{}m", s / 60),
-                            3600..86_400 => write!(marks, "◐{}h", s / 3600),
-                            _ => write!(marks, "◐{}d", s / 86_400),
+                            60..3600 => write!(marks, "{}{}m", theme::glyph("◐"), s / 60),
+                            3600..86_400 => write!(marks, "{}{}h", theme::glyph("◐"), s / 3600),
+                            _ => write!(marks, "{}{}d", theme::glyph("◐"), s / 86_400),
                         };
                     }
-                    None => marks.push('◐'),
+                    None => marks.push_str(theme::glyph("◐")),
                 }
             }
             (None, Some(c)) => {
@@ -79,9 +79,9 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
     let mut out = String::new();
     for (mark, n) in [
         ('!', total.blocked),
-        ('✗', total.error),
-        ('✓', total.done),
-        ('⧗', total.working),
+        (theme::glyph_char('✗'), total.error),
+        (theme::glyph_char('✓'), total.done),
+        (theme::glyph_char('⧗'), total.working),
     ] {
         if n > 0 {
             let _ = write!(out, " {mark}{n}");
@@ -120,9 +120,9 @@ fn asks_mark() -> (char, u32) {
 }
 fn rest_marks() -> [(char, u32); 3] {
     [
-        ('✗', theme::error()),
-        ('✓', theme::done()),
-        ('⧗', theme::working()),
+        (theme::glyph_char('✗'), theme::error()),
+        (theme::glyph_char('✓'), theme::done()),
+        (theme::glyph_char('⧗'), theme::working()),
     ]
 }
 
@@ -377,8 +377,9 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                         let e = (now - d).max(0) / 5 * 5;
                         write!(
                             out,
-                            "{}◐ {}{}:{:02}",
+                            "{}{} {}{}:{:02}",
                             of(theme::working()),
+                            theme::glyph("◐"),
                             of(theme::dim()),
                             e / 60,
                             e % 60
@@ -386,12 +387,13 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                     }
                     _ => write!(
                         out,
-                        "{}◐ {}since {t}",
+                        "{}{} {}since {t}",
                         of(theme::working()),
+                        theme::glyph("◐"),
                         of(theme::dim())
                     ),
                 },
-                (false, None) => write!(out, "{}◐", of(theme::working())),
+                (false, None) => write!(out, "{}{}", of(theme::working()), theme::glyph("◐")),
             };
             if off {
                 return;

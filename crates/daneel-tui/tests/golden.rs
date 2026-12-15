@@ -41,6 +41,8 @@ const PALETTES: [(&str, usize, usize, &str); 4] = [
 
 /// Drawn by tests/golden_light.rs, in a process of its own.
 const LIGHT_FRAMES: [&str; 2] = ["palette-light-120x30", "rename-light-120"];
+/// Drawn by tests/golden_modes.rs (no colour, ascii glyphs), in a process of its own.
+const MODE_FRAMES: [&str; 2] = ["rename-nocolour-120", "panel-ascii-64x24"];
 
 /// One used today, often; the bar's keys as the dotfiles bind them.
 fn palette() -> daneel_tui::Palette {
@@ -86,12 +88,13 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 13] = [
+const SETTINGS: [(&str, usize, usize); 14] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
     ("settings-locked-100x30", 100, 30),
     ("settings-theme-100x24", 100, 24),
+    ("settings-theme-own-120x30", 120, 30),
     ("settings-64x24", 64, 24),
     ("settings-50x20", 50, 20),
     ("settings-capture-100x30", 100, 30),
@@ -158,6 +161,27 @@ fn keys_settings() -> Settings {
     s
 }
 
+/// Board 39: the four settings and the token table; `own`: dim is set in local.toml (#6b7487, 2.7 on its grounds), and the cursor goes to its row.
+fn theme_settings(own: bool) -> Settings {
+    use daneel_json::Value::Str;
+    let mut fields = vec![
+        explained("theme.name", Some(Str("dark".into())), &["config.toml"]),
+        explained("theme.no_color", None, &[]),
+        explained("theme.glyphs", None, &[]),
+        explained("theme.contrast", None, &[]),
+    ];
+    if own {
+        fields.push(explained(
+            "theme.tokens.dim",
+            Some(Str("#6b7487".into())),
+            &["local.toml"],
+        ));
+    }
+    let mut s = Settings::new(fields, Vec::new(), Section::Theme);
+    s.me = "host-a".to_owned();
+    s
+}
+
 /// Board 40: three hosts, host-a this machine, host-b with an alias, host-c off with a change pending.
 fn hosts_settings() -> Settings {
     use daneel_json::Value::{Bool, Int, Str};
@@ -218,7 +242,8 @@ fn settings_frames() {
     for (name, w, h) in SETTINGS {
         let mut s = match name {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
-            "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
+            "settings-theme-100x24" => theme_settings(false),
+            "settings-theme-own-120x30" => theme_settings(true),
             "settings-capture-100x30" | "settings-keyscheck-100x30" => keys_settings(),
             "settings-hosts-140x30"
             | "settings-hosts-ssh-140x30"
@@ -252,6 +277,12 @@ fn settings_frames() {
             }
             "settings-locked-100x30" => {
                 s.key(Key::Down);
+            }
+            "settings-theme-own-120x30" => {
+                // the cursor on dim, the fourth token: past the four settings and three tokens
+                for _ in 0..7 {
+                    s.key(Key::Down);
+                }
             }
             "settings-capture-100x30" => {
                 s.key(Key::Down);
@@ -355,6 +386,7 @@ fn every_scene_is_drawn_as_it_should() {
         .chain(PALETTES.iter().map(|r| r.0))
         .chain(SETTINGS.iter().map(|r| r.0))
         .chain(LIGHT_FRAMES)
+        .chain(MODE_FRAMES)
         .collect();
     check_goldens(&names);
 }

@@ -692,10 +692,10 @@ impl Panel {
             let mut x = f.put(1, y, "legend ", head_style(), w);
             for (m, word) in [
                 ("!", "asks"),
-                ("✗", "error"),
-                ("✓", "done"),
-                ("⧗", "working"),
-                ("◷", "snoozed"),
+                (daneel_core::theme::glyph("✗"), "error"),
+                (daneel_core::theme::glyph("✓"), "done"),
+                (daneel_core::theme::glyph("⧗"), "working"),
+                (daneel_core::theme::glyph("◷"), "snoozed"),
             ] {
                 x = f.put(x, y, m, key_style(), w) + 1;
                 x = f.put(x, y, word, words_style(), w) + 2;
@@ -704,7 +704,7 @@ impl Panel {
             let mut x = 1 + columns("legend ");
             for (m, word) in [
                 ("●", "online"),
-                ("◐", "reconnecting"),
+                (daneel_core::theme::glyph("◐"), "reconnecting"),
                 ("·", "off"),
                 ("⚠", "a person must fix it"),
             ] {

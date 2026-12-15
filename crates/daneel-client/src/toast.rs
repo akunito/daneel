@@ -389,6 +389,7 @@ fn drawn(t: &Toast, frame: u64) -> String {
     } else {
         t.glyph
     };
+    let glyph = theme::glyph_char(glyph);
     let (end, cut) = fits(&clean, CELLS - 3);
     let mut text = clean[..end].to_owned();
     if cut {

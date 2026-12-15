@@ -358,6 +358,7 @@ pub enum Prompt {
 
 const KEYS_PREFIX: &str = "panel.keys.";
 const HOSTS_PREFIX: &str = "hosts.";
+pub(crate) const TOKEN_PREFIX: &str = "theme.tokens.";
 /// The hosts table's cells the cursor visits: `hosts.<h>.<this>`.
 pub const CELLS: [&str; 4] = ["alias", "enabled", "ssh", "deliver"];
 
@@ -534,6 +535,98 @@ impl Settings {
         self.section == Section::Hosts && self.search.is_none()
     }
 
+    /// Whether the token table (board 39) is drawn under the Theme fields: the Theme section, not searching.
+    pub fn theme_table(&self) -> bool {
+        self.section == Section::Theme && self.search.is_none()
+    }
+
+    /// The token the cursor is on, when it is on the table: the table's rows come after the section's fields.
+    pub fn token_at(&self) -> Option<&'static str> {
+        if !self.theme_table() {
+            return None;
+        }
+        let n = self.shown().len();
+        daneel_core::theme::TOKENS
+            .get(self.row.checked_sub(n)?)
+            .copied()
+    }
+
+    /// `theme.name` as it would be with the pending changes.
+    pub fn theme_name(&self) -> String {
+        let now = self
+            .fields
+            .iter()
+            .find(|f| f.key == "theme.name")
+            .map_or_else(String::new, |f| self.now(f));
+        if now == "light" {
+            now
+        } else {
+            "dark".to_owned()
+        }
+    }
+
+    /// The value a token has of its own, pending included; `None`: the preset's.
+    pub fn token_own(&self, token: &str) -> Option<String> {
+        let key = format!("{TOKEN_PREFIX}{token}");
+        match self.pending_of(&key) {
+            Some(p) => p.to.clone(),
+            None => self
+                .fields
+                .iter()
+                .find(|f| f.key == key)
+                .and_then(|f| f.value.clone()),
+        }
+    }
+
+    /// The preset `theme.name` says, with every own token (pending included) that is a colour.
+    pub fn theme_now(&self) -> daneel_core::theme::Theme {
+        use daneel_core::theme;
+        let mut t = if self.theme_name() == "light" {
+            theme::LIGHT
+        } else {
+            theme::DARK
+        };
+        for token in theme::TOKENS {
+            if let Some(c) = self
+                .token_own(token)
+                .and_then(|v| daneel_core::config::colour(&v))
+            {
+                t.set(token, c);
+            }
+        }
+        t
+    }
+
+    /// The cursor's token as a field: the one there is, or one built from the registry (not set anywhere, scoped as the registry says), added
+    /// after the others of the Theme section. `None`, with why in `said`, when it cannot be changed.
+    fn token_cell(&mut self) -> Option<Field> {
+        let key = format!("{TOKEN_PREFIX}{}", self.token_at()?);
+        let at = self.fields.iter().position(|f| f.key == key);
+        let f = match at {
+            Some(i) => self.fields[i].clone(),
+            None => Field::of(Explained {
+                default: keys::find(&key).and_then(|k| k.default),
+                key,
+                value: None,
+                from: Vec::new(),
+                machine: Vec::new(),
+            }),
+        };
+        if let Some(why) = self.why_not(&f, self.target(&f)) {
+            self.said = Some(why);
+            return None;
+        }
+        if at.is_none() {
+            let at = self
+                .fields
+                .iter()
+                .rposition(|f| Section::of(&f.key) == Section::Theme)
+                .map_or(self.fields.len(), |i| i + 1);
+            self.fields.insert(at, f.clone());
+        }
+        Some(f)
+    }
+
     /// The host a key belongs to: `hosts.h.k` or the leaf `hosts.h` an empty table is; a `<name>` template is none.
     fn host_of(key: &str) -> Option<&str> {
         let rest = key.strip_prefix(HOSTS_PREFIX)?;
@@ -661,7 +754,13 @@ impl Settings {
 
     /// Rows in all: the table's, then the fields'.
     fn rows(&self) -> usize {
-        self.host_rows() + self.shown().len()
+        self.host_rows()
+            + self.shown().len()
+            + if self.theme_table() {
+                daneel_core::theme::TOKENS.len()
+            } else {
+                0
+            }
     }
 
     /// The fields the table shows: the section's, or every match of the search. The hosts table has the hosts' keys.
@@ -679,10 +778,13 @@ impl Settings {
             }
             _ => {
                 let table = self.table();
+                let tokens = self.theme_table();
                 (0..self.fields.len())
                     .filter(|&i| {
                         let k = &self.fields[i].key;
-                        Section::of(k) == self.section && !(table && k.starts_with(HOSTS_PREFIX))
+                        Section::of(k) == self.section
+                            && !(table && k.starts_with(HOSTS_PREFIX))
+                            && !(tokens && k.starts_with(TOKEN_PREFIX))
                     })
                     .collect()
             }
@@ -696,7 +798,14 @@ impl Settings {
             let key = self.cell_key()?;
             return self.fields.iter().find(|f| f.key == key);
         }
-        self.shown().get(self.row - h).map(|&i| &self.fields[i])
+        let shown = self.shown();
+        match shown.get(self.row - h) {
+            Some(&i) => Some(&self.fields[i]),
+            None => {
+                let key = format!("{TOKEN_PREFIX}{}", self.token_at()?);
+                self.fields.iter().find(|f| f.key == key)
+            }
+        }
     }
 
     /// The row on a field that is there (audit D6a 9).
@@ -1139,6 +1248,14 @@ impl Settings {
                             }
                             self.hosts().iter().position(|x| *x == h).unwrap_or(0)
                         }
+                        _ if key.starts_with(TOKEN_PREFIX) && self.theme_table() => {
+                            let t = key.strip_prefix(TOKEN_PREFIX).unwrap_or_default();
+                            self.shown().len()
+                                + daneel_core::theme::TOKENS
+                                    .iter()
+                                    .position(|x| *x == t)
+                                    .unwrap_or(0)
+                        }
                         _ => {
                             self.host_rows()
                                 + self
@@ -1156,6 +1273,18 @@ impl Settings {
                     return self.toggle();
                 }
                 self.edit = Some(self.now(&f));
+            }
+            Key::Enter if self.token_at().is_some() => {
+                let f = self.token_cell()?;
+                let token = self.token_at()?;
+                let own = self.now(&f);
+                // typed over: the colour it has now, to change a digit of
+                self.edit = Some(if own.is_empty() {
+                    let c = self.theme_now().get(token).unwrap_or(0);
+                    format!("#{c:06x}")
+                } else {
+                    own
+                });
             }
             Key::Enter => {
                 let f = self.current()?;
@@ -1960,7 +2089,7 @@ pub fn popup(
     use std::time::Duration;
     // A configuration that does not load draws DARK; the popup is how one repairs it.
     if let Ok(c) = Layers::load(dir).and_then(|l| l.config()) {
-        daneel_core::theme::install(&c.theme.colours, c.theme.name);
+        daneel_client::install_theme(&c.theme);
     }
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
@@ -4206,5 +4335,109 @@ mod tests {
             wrong: None,
         });
         let _ = s.hosts();
+    }
+
+    fn theme_sample(locked: Vec<(Scope, String)>) -> Settings {
+        Settings::new(
+            vec![
+                ex(
+                    "theme.name",
+                    Some(Json::Str("dark".into())),
+                    &["config.toml"],
+                ),
+                ex("theme.no_color", None, &[]),
+                ex("theme.glyphs", None, &[]),
+                ex("theme.contrast", None, &[]),
+                ex(
+                    "theme.tokens.dim",
+                    Some(Json::Str("#6b7487".into())),
+                    &["local.toml"],
+                ),
+            ],
+            locked,
+            Section::Theme,
+        )
+    }
+
+    /// Board 39: the four settings come first, the token table after them; a token set in a file is its row, not one of the fields.
+    #[test]
+    fn the_token_table_follows_the_four_settings() {
+        let mut s = theme_sample(Vec::new());
+        assert_eq!(s.shown().len(), 4);
+        assert_eq!(s.rows(), 4 + daneel_core::theme::TOKENS.len());
+        assert_eq!(s.token_at(), None);
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        assert_eq!(s.token_at(), Some("ground"));
+        assert!(s.current().is_none(), "ground has no field yet");
+        s.key(Key::End);
+        assert_eq!(s.token_at(), Some("line"));
+        // a search lists fields as rows, no table
+        s.key(Key::Char('/'));
+        for c in "tokens".chars() {
+            s.key(Key::Char(c));
+        }
+        assert!(!s.theme_table() && s.token_at().is_none());
+        assert_eq!(
+            s.shown().len(),
+            1,
+            "theme.tokens.dim is a row of the search"
+        );
+    }
+
+    /// ⏎ on a token with no field builds one from the registry (Machine scope), edits it with its colour in the preset, and a pending change goes to
+    /// `theme.tokens.<token>`.
+    #[test]
+    fn enter_on_a_token_edits_its_key() {
+        let mut s = theme_sample(Vec::new());
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        s.key(Key::Enter);
+        assert_eq!(
+            s.edit.as_deref(),
+            Some("#14181f"),
+            "the preset's colour to start from"
+        );
+        let f = s
+            .fields
+            .iter()
+            .find(|f| f.key == "theme.tokens.ground")
+            .expect("built");
+        assert_eq!(f.scope, Scope::Machine);
+        for _ in 0..7 {
+            s.key(Key::Backspace);
+        }
+        for c in "#102030".chars() {
+            s.key(Key::Char(c));
+        }
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.pending[0].key, "theme.tokens.ground");
+        assert_eq!(s.pending[0].to.as_deref(), Some("#102030"));
+        assert_eq!(s.pending[0].scope, Scope::Machine);
+        assert_eq!(s.token_own("ground").as_deref(), Some("#102030"));
+        assert_eq!(s.theme_now().ground, 0x10_20_30);
+        // an own token that is set: u reverts it, and the cursor stays on the row
+        assert_eq!(s.token_at(), Some("ground"));
+        s.key(Key::Char('u'));
+        assert!(s.pending.is_empty());
+    }
+
+    #[test]
+    fn a_locked_scope_refuses_a_token_edit() {
+        let why = "set it in Home Manager".to_owned();
+        let mut s = theme_sample(vec![(Scope::Machine, why)]);
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        s.key(Key::Enter);
+        assert!(s.edit.is_none());
+        assert!(
+            s.said.as_deref().is_some_and(|m| m.contains("read-only")),
+            "{:?}",
+            s.said
+        );
     }
 }

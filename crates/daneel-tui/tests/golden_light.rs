@@ -13,14 +13,14 @@ struct Light;
 
 impl Light {
     fn on() -> Light {
-        theme::install(&theme::LIGHT, "light");
+        theme::install(&theme::LIGHT, "light", false, false);
         Light
     }
 }
 
 impl Drop for Light {
     fn drop(&mut self) {
-        theme::install(&theme::DARK, "dark");
+        theme::install(&theme::DARK, "dark", false, false);
     }
 }
 

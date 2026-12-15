@@ -701,7 +701,7 @@ pub const ALL: &[Key] = &[
         "",
         Machine,
         Reload,
-        "on: no colour, only weight and marks; auto: when NO_COLOR is set. Not drawn yet (D6c-3)",
+        "on: no colour, only weight and marks; auto: when NO_COLOR is set",
     ),
     key(
         "theme.glyphs",
@@ -710,7 +710,7 @@ pub const ALL: &[Key] = &[
         "",
         Machine,
         Reload,
-        "ascii: plain characters for the marks. Not drawn yet (D6c-3)",
+        "ascii: plain characters for the marks",
     ),
     key(
         "theme.contrast",

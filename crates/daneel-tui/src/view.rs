@@ -89,15 +89,15 @@ fn m_chosen_style() -> Style {
 fn marks() -> [(&'static str, Style); STATES] {
     [
         ("!", on(bold(ink(theme::ground())), theme::asks())),
-        ("✗", ink(theme::error())),
-        ("✓", ink(theme::done())),
-        ("⧗", ink(theme::working())),
+        (theme::glyph("✗"), ink(theme::error())),
+        (theme::glyph("✓"), ink(theme::done())),
+        (theme::glyph("⧗"), ink(theme::working())),
     ]
 }
 
 fn mark(p: &PaneRow) -> (&'static str, Style) {
     if p.snoozed > 0 {
-        return ("◷", faint_style());
+        return (theme::glyph("◷"), faint_style());
     }
     rank(p.state).map_or((" ", text_style()), |i| marks()[i])
 }
@@ -417,7 +417,8 @@ impl Panel {
         let here = [
             ("you are on ", faint_style()),
             (name, head_style()),
-            (" ◆", own_style()),
+            (" ", own_style()),
+            (theme::glyph("◆"), own_style()),
         ];
         let here = if name.is_empty() { &here[..0] } else { &here };
         let esc = [("  esc ", text_style())];
@@ -847,7 +848,7 @@ impl Panel {
         let faint = |s: Style| if fresh { s } else { faint_style() };
         if selected {
             f.paint(y, on(text_style(), theme::selected()));
-            f.put(0, y, "◆", own_style(), 1);
+            f.put(0, y, theme::glyph("◆"), own_style(), 1);
         }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
@@ -904,7 +905,7 @@ impl Panel {
         let fresh = h.health == Health::Ok;
         if selected {
             f.paint(y, on(text_style(), theme::selected()));
-            f.put(0, y, "◆", own_style(), 1);
+            f.put(0, y, theme::glyph("◆"), own_style(), 1);
         }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
@@ -1001,7 +1002,7 @@ impl Panel {
                 x = if off {
                     f.put(x, y, "·", faint_style(), w) + 1
                 } else {
-                    f.put(x, y, "◐", warn_style(), w) + 1
+                    f.put(x, y, theme::glyph("◐"), warn_style(), w) + 1
                 };
                 let seen = match h.age {
                     Some(a) if a < h.stale.after => format!("stale, seen {} ago", ago(a)),
@@ -1074,7 +1075,7 @@ impl Panel {
             }
         }
         let some = n.iter().copied().zip(marks()).chain([
-            (snoozed, ("◷", faint_style())),
+            (snoozed, (theme::glyph("◷"), faint_style())),
             (idle, ("·", faint_style())),
         ]);
         let some: Vec<_> = some

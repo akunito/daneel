@@ -117,7 +117,7 @@ pub enum Contrast {
     Off,
 }
 
-/// `[theme]` (board 39). `no_color` and `glyphs` are read here and not drawn yet (D6c-3).
+/// `[theme]` (board 39).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeSettings {
     /// `theme.name`: `dark` or `light`.
@@ -145,6 +145,19 @@ impl std::hash::Hash for ThemeSettings {
 }
 
 impl ThemeSettings {
+    /// The effective mode: `auto` is no colour when NO_COLOR is set and not empty (no-color.org); the caller read the environment.
+    pub fn plain(&self, no_color_env: bool) -> bool {
+        match self.no_color {
+            NoColor::On => true,
+            NoColor::Off => false,
+            NoColor::Auto => no_color_env,
+        }
+    }
+
+    pub fn ascii(&self) -> bool {
+        self.glyphs == Glyphs::Ascii
+    }
+
     pub fn is_own(&self, token: &str) -> bool {
         theme::TOKENS
             .iter()

@@ -1,6 +1,6 @@
 //! The colours of everything Daneel draws, as 0xRRGGBB; docs/img/legend.png is where they come from.
 
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 pub const GROUND: u32 = 0x14181f;
 pub const STATUS: u32 = 0x1b2029;
@@ -275,8 +275,61 @@ static RUNNING_EXTRAS: [AtomicU32; 11] = [
     AtomicU32::new(TINT_ERROR),
 ];
 
-/// `name` is the configuration's `theme.name`: the extras follow the preset, `light` or else dark.
-pub fn install(t: &Theme, name: &str) {
+/// No colour (board 39): what the drawing reads once, `install` sets it. The environment is read where the configuration is loaded, never here.
+static NO_COLOR: AtomicBool = AtomicBool::new(false);
+static ASCII: AtomicBool = AtomicBool::new(false);
+
+#[inline]
+pub fn no_color() -> bool {
+    NO_COLOR.load(Relaxed)
+}
+
+/// Board 39's ascii table, for the glyphs daneel draws at run time (not the Nix-embedded formats). Anything not in the table is itself.
+#[inline]
+pub fn glyph(g: &'static str) -> &'static str {
+    if !ASCII.load(Relaxed) {
+        return g;
+    }
+    match g {
+        "✗" => "x",
+        "✓" => "+",
+        "⧗" => "*",
+        "◐" => "~",
+        "◷" => "z",
+        "◆" => ">",
+        "│" => "|",
+        "├" => "|-",
+        "└" => "`-",
+        "▾" => "v",
+        _ => g,
+    }
+}
+
+/// The glyph as a char, for the places that hold one; ascii maps to the first char of the table's text.
+#[inline]
+pub fn glyph_char(c: char) -> char {
+    if !ASCII.load(Relaxed) {
+        return c;
+    }
+    match c {
+        '✗' => 'x',
+        '✓' => '+',
+        '⧗' => '*',
+        '◐' => '~',
+        '◷' => 'z',
+        '◆' => '>',
+        '│' | '├' => '|',
+        '└' => '`',
+        '▾' => 'v',
+        _ => c,
+    }
+}
+
+/// `name` is the configuration's `theme.name`: the extras follow the preset, `light` or else dark. `no_color` is the effective mode (the caller
+/// resolved `auto` against NO_COLOR), `ascii` is `theme.glyphs`.
+pub fn install(t: &Theme, name: &str, no_color: bool, ascii: bool) {
+    NO_COLOR.store(no_color, Relaxed);
+    ASCII.store(ascii, Relaxed);
     let tokens = [
         t.ground,
         t.status,
@@ -384,6 +437,30 @@ impl Theme {
         true
     }
 
+    /// Every (ink, ground) pair that is checked: `INKS` on `GROUNDS`, host on host_tag, then `EXTRA`.
+    fn pairs() -> impl Iterator<Item = (&'static str, &'static str)> {
+        INKS.into_iter()
+            .flat_map(|i| GROUNDS.into_iter().map(move |g| (i, g)))
+            .chain([("host", "host_tag")])
+            .chain(EXTRA)
+    }
+
+    /// The lowest ratio of `token` as an ink over its grounds; `None`: it is no ink.
+    pub fn lowest(&self, token: &str) -> Option<f64> {
+        Self::pairs()
+            .filter(|p| p.0 == token)
+            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.get(g)?)))
+            .reduce(f64::min)
+    }
+
+    /// The lowest ratio of an ink over `token` as a ground; `None`: it is no ground.
+    pub fn lowest_on(&self, token: &str) -> Option<f64> {
+        Self::pairs()
+            .filter(|p| p.1 == token)
+            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.get(g)?)))
+            .reduce(f64::min)
+    }
+
     /// Every ink on every ground under `FLOOR`, plus host on host_tag and the pairs of `EXTRA`: (ink, ground, ratio), in the order of `INKS`
     /// then `GROUNDS`, then `EXTRA`.
     pub fn low(&self) -> Vec<(&'static str, &'static str, f64)> {
@@ -484,9 +561,26 @@ mod tests {
     }
 
     #[test]
+    fn the_lowest_ratio_is_over_the_grounds_of_an_ink() {
+        let r = shown(DARK.lowest("text").expect("ink"));
+        let by_hand = [
+            "status", "pill", "panel", "selected", "title", "preview", "ground",
+        ]
+        .iter()
+        .map(|g| contrast(DARK.text, DARK.get(g).expect("token")))
+        .fold(f64::MAX, f64::min);
+        assert_eq!(r, shown(by_hand));
+        assert!(DARK.lowest("pill").is_none() && DARK.lowest_on("pill").is_some());
+        assert!(DARK.lowest("line").is_none() && DARK.lowest_on("line").is_none());
+        let mut t = DARK;
+        t.dim = 0x6b7487;
+        assert!(t.lowest("dim").expect("ink") < FLOOR);
+    }
+
+    #[test]
     fn install_changes_what_the_accessors_say_and_dark_restores_it() {
         let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
-        install(&LIGHT, "light");
+        install(&LIGHT, "light", false, false);
         assert_eq!(
             (text(), panel(), line(), ground()),
             (LIGHT.text, LIGHT.panel, LIGHT.line, LIGHT.ground)
@@ -499,7 +593,7 @@ mod tests {
             RUNNING.each_ref().map(|a| a.load(Relaxed)),
             TOKENS.map(|n| LIGHT.get(n).expect("token"))
         );
-        install(&DARK, "dark");
+        install(&DARK, "dark", false, false);
         assert_eq!(
             (text(), panel(), line(), ground()),
             (TEXT, PANEL, LINE, GROUND)
@@ -513,9 +607,9 @@ mod tests {
             TOKENS.map(|n| DARK.get(n).expect("token"))
         );
         // light tokens with a custom name keep the dark extras
-        install(&LIGHT, "dark");
+        install(&LIGHT, "dark", false, false);
         assert_eq!((text(), bright()), (LIGHT.text, BRIGHT));
-        install(&DARK, "dark");
+        install(&DARK, "dark", false, false);
     }
 
     #[test]
@@ -712,5 +806,23 @@ mod tests {
         let mut t = LIGHT;
         t.set("line", 0x000000);
         assert_eq!(t.low(), []);
+    }
+
+    #[test]
+    fn the_glyph_table_maps_when_ascii_is_installed() {
+        let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+        let all = ["✗", "✓", "⧗", "◐", "◷", "◆", "│", "├", "└", "▾"];
+        install(&DARK, "dark", false, false);
+        assert!(all.iter().all(|g| glyph(g) == *g));
+        install(&DARK, "dark", true, true);
+        assert!(no_color());
+        assert_eq!(
+            all.map(glyph),
+            ["x", "+", "*", "~", "z", ">", "|", "|-", "`-", "v"]
+        );
+        assert_eq!(glyph("●"), "●");
+        assert_eq!(glyph_char('✗'), 'x');
+        install(&DARK, "dark", false, false);
+        assert!(!no_color() && glyph_char('✗') == '✗');
     }
 }

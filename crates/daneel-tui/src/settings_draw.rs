@@ -1,7 +1,7 @@
 //! Boards 37–40's settings popup: its frame (D6a). The model is settings.rs. Narrow (DECISION d6-narrow): under 80 columns no layers block and no
 //! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
-use crate::settings::{Pending, Prompt, Section, Settings, doctor_summary};
+use crate::settings::{Pending, Prompt, Section, Settings, TOKEN_PREFIX, doctor_summary};
 use crate::view::{dim_style, head_style, lines_of, small, too_small, trouble_style, words_style};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
@@ -152,6 +152,8 @@ impl Settings {
                 "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
             } else if self.section == Section::Keys && self.search.is_none() {
                 "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
+            } else if self.theme_table() && self.reload.is_empty() {
+                "A apply · u revert · Z default · y copy as Nix · I explain"
             } else if self.table() && self.reload.is_empty() {
                 "tab cell · ⏎ edit · + add · D doctor · X remove · A apply · U revert all · u revert · esc close"
             } else if self.table() {
@@ -179,7 +181,7 @@ impl Settings {
         let mut x = w - 4;
         f.put(x, 0, "esc", dim_style(), 3);
         if wrong > 0 {
-            let t = format!("✗{wrong} wrong");
+            let t = format!("{}{wrong} wrong", theme::glyph("✗"));
             x = x.saturating_sub(columns(&t) + 2);
             f.put(x, 0, &t, trouble_style(), w - x);
         }
@@ -303,6 +305,21 @@ impl Settings {
                     (x + mw).saturating_sub(at + 2),
                 );
             }
+            None if self.theme_table() => {
+                let at = f.put(x, top, "theme", head_style(), mw);
+                let t = format!(
+                    "{} fields · {} tokens, no colour, glyphs, the contrast rule",
+                    shown.len() + theme::TOKENS.len(),
+                    theme::TOKENS.len()
+                );
+                f.put(
+                    at + 2,
+                    top,
+                    &t,
+                    dim_style(),
+                    (x + mw).saturating_sub(at + 2),
+                );
+            }
             None => {
                 let at = f.put(x, top, self.section.word(), head_style(), mw);
                 let at = f.put(
@@ -324,10 +341,9 @@ impl Settings {
             }
         }
         let hr = if self.table() { self.hosts().len() } else { 0 };
-        if shown.is_empty() && hr == 0 {
+        if shown.is_empty() && hr == 0 && !self.theme_table() {
             let why = match (&self.search, self.section) {
                 (Some(_), _) => "no key matches: / again to change the search",
-                (_, Section::Theme) => "theme tokens come with D6c: today they are built in",
                 (_, Section::Plugins) => "no plugins yet",
                 _ => "no key of this section is known",
             };
@@ -389,7 +405,8 @@ impl Settings {
         }
         let first = head + 1 + usize::from(prefix);
         let room = end.saturating_sub(first);
-        let on_host = self.row < hr;
+        let on_token = self.token_at().is_some();
+        let on_host = self.row < hr || on_token;
         let row = self
             .row
             .saturating_sub(hr)
@@ -424,16 +441,20 @@ impl Settings {
                     notes.push((format!("{name}  {keys}"), head_style()));
                     let k = c.last.as_deref().unwrap_or("");
                     match claim {
-                        Claim::Unfit(why) => notes.push((format!("✗ {why}"), trouble_style())),
-                        Claim::Already => {
-                            notes.push(("✓ already its key".to_owned(), words_style()))
+                        Claim::Unfit(why) => {
+                            notes.push((format!("{} {why}", theme::glyph("✗")), trouble_style()))
                         }
+                        Claim::Already => notes.push((
+                            format!("{} already its key", theme::glyph("✓")),
+                            words_style(),
+                        )),
                         Claim::Takes(other) => {
                             notes.push((format!("⚠ takes it from {other}"), head_style()))
                         }
-                        Claim::Free => {
-                            notes.push((format!("✓ no other panel action has {k}"), words_style()))
-                        }
+                        Claim::Free => notes.push((
+                            format!("{} no other panel action has {k}", theme::glyph("✓")),
+                            words_style(),
+                        )),
                     }
                     if let Some(other) = left {
                         notes.push((format!("  {other} is left with no key"), dim_style()));
@@ -442,7 +463,10 @@ impl Settings {
                 _ => {}
             }
         } else if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
-            notes.push((format!("✗ {m} · Apply waits until it is"), trouble_style()));
+            notes.push((
+                format!("{} {m} · Apply waits until it is", theme::glyph("✗")),
+                trouble_style(),
+            ));
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
             notes.push((
                 "set in Nix · read-only here · E override in local.toml · y copy as Nix".to_owned(),
@@ -476,7 +500,7 @@ impl Settings {
                 fill(f, x, y, mw, selected_style());
             }
             match pend {
-                Some(p) if p.wrong.is_some() => f.put(x, y, "✗", trouble_on(on), 1),
+                Some(p) if p.wrong.is_some() => f.put(x, y, theme::glyph("✗"), trouble_on(on), 1),
                 Some(_) => f.put(
                     x,
                     y,
@@ -540,6 +564,143 @@ impl Settings {
                     y += 1;
                 }
             }
+        }
+        if self.theme_table() {
+            self.token_table(f, x, mw, y + 1, end);
+        }
+    }
+
+    /// Board 39's token table: a row a token with both presets' values, what it is for, its contrast; an own token has a line under its row. The
+    /// column of the theme in use is drawn normal, the other dim. The rows scroll to keep the cursor's in sight.
+    fn token_table(&self, f: &mut Frame, x: usize, mw: usize, head: usize, end: usize) {
+        if head + 1 >= end {
+            return;
+        }
+        let now = self.theme_now();
+        let light = self.theme_name() == "light";
+        let (w_tok, w_val) = (10, 10);
+        let w_con = if mw >= 80 { 21 } else { 11 };
+        let (tx, dx, lx) = (x + 2, x + 2 + w_tok, x + 2 + w_tok + w_val);
+        let ux = lx + w_val;
+        let cx = (x + mw).saturating_sub(w_con).max(ux + 1);
+        for (cx, t, w) in [
+            (tx, "token", w_tok),
+            (dx + 2, "dark", w_val - 2),
+            (lx + 2, "light", w_val - 2),
+            (ux, "used for", cx.saturating_sub(ux + 1)),
+            (
+                cx,
+                if mw >= 80 {
+                    "contrast dark · light"
+                } else {
+                    "contrast"
+                },
+                (x + mw).saturating_sub(cx),
+            ),
+        ] {
+            f.put(cx, head, t, dim_style(), w);
+        }
+        // the lines: a token, then its own line when it has one
+        let lines: Vec<(usize, bool)> = theme::TOKENS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, t)| {
+                let own = self.token_own(t).is_some();
+                [(i, false)].into_iter().chain(own.then_some((i, true)))
+            })
+            .collect();
+        let n = self.shown().len();
+        let at = self.row.checked_sub(n).filter(|i| *i < theme::TOKENS.len());
+        let room = end.saturating_sub(head + 1);
+        let sel = at
+            .and_then(|i| lines.iter().position(|l| *l == (i, false)))
+            .unwrap_or(0);
+        let skip = (sel + 1 + usize::from(lines.get(sel + 1).is_some_and(|l| l.1)))
+            .saturating_sub(room)
+            .min(sel);
+        let ratio = |t: &theme::Theme, token: &str| t.lowest(token).map(theme::shown);
+        for (y, &(i, own)) in (head + 1..end).zip(lines.iter().skip(skip)) {
+            let token = theme::TOKENS[i];
+            let on = at == Some(i);
+            if own {
+                let value = self.token_own(token).unwrap_or_default();
+                let key = format!("{TOKEN_PREFIX}{token}");
+                let file = if self.pending_of(&key).is_some() {
+                    "pending".to_owned()
+                } else {
+                    self.fields
+                        .iter()
+                        .find(|f| f.key == key)
+                        .map_or_else(String::new, |f| f.source())
+                };
+                let r = now.lowest(token).or_else(|| now.lowest_on(token));
+                let (t, st) = match r {
+                    Some(r) if r < theme::FLOOR => (
+                        format!(
+                            "↳ {token} {value}  — {file} yours {:.1} {}",
+                            theme::shown(r),
+                            theme::glyph("✗")
+                        ),
+                        trouble_style(),
+                    ),
+                    Some(r) => (
+                        format!(
+                            "↳ {token} {value}  — {file} yours {:.1} {}",
+                            theme::shown(r),
+                            theme::glyph("✓")
+                        ),
+                        words_style(),
+                    ),
+                    None => (format!("↳ {token} {value}  — {file} yours"), words_style()),
+                };
+                f.put(tx, y, &t, st, (x + mw).saturating_sub(tx));
+                continue;
+            }
+            let base = if on { selected_style() } else { words_style() };
+            let faint = if on { selected_style() } else { dim_style() };
+            if on {
+                fill(f, x, y, mw, selected_style());
+            }
+            let key = format!("{TOKEN_PREFIX}{token}");
+            match self.pending_of(&key) {
+                Some(p) if p.wrong.is_some() => {
+                    f.put(x, y, theme::glyph("✗"), trouble_on(on), 1);
+                }
+                Some(_) => {
+                    f.put(
+                        x,
+                        y,
+                        "●",
+                        if on { selected_style() } else { head_style() },
+                        1,
+                    );
+                }
+                None => {}
+            }
+            f.put(tx, y, token, base, w_tok - 1);
+            let (d, l) = (
+                theme::DARK.get(token).unwrap_or(0),
+                theme::LIGHT.get(token).unwrap_or(0),
+            );
+            for (vx, c, used) in [(dx, d, !light), (lx, l, light)] {
+                // a space with the colour behind it: no colour, no swatch
+                f.put(vx, y, " ", Style { bg: rgb(c), ..base }, 1);
+                f.put(
+                    vx + 2,
+                    y,
+                    &format!("#{c:06x}"),
+                    if used { base } else { faint },
+                    w_val - 2,
+                );
+            }
+            let doc = keys::find(&key).map_or("", |k| k.doc);
+            f.put(ux, y, doc, base, cx.saturating_sub(ux + 1));
+            let both = match (ratio(&theme::DARK, token), ratio(&theme::LIGHT, token)) {
+                (Some(a), Some(b)) => format!("{a:.1} · {b:.1}"),
+                _ if theme::DARK.lowest_on(token).is_some() => "ground".to_owned(),
+                _ => "—".to_owned(),
+            };
+            f.put(cx, y, &both, faint, (x + mw).saturating_sub(cx));
         }
     }
 
@@ -653,7 +814,7 @@ impl Settings {
                 .filter(|p| p.key.starts_with(&own) || p.key.strip_prefix("hosts.") == Some(*h))
                 .fold((false, false), |(_, b), p| (true, b || p.wrong.is_some()));
             if wrong {
-                f.put(x, y, "✗", trouble_on(on), 1);
+                f.put(x, y, theme::glyph("✗"), trouble_on(on), 1);
             } else if pending {
                 f.put(
                     x,
@@ -769,7 +930,10 @@ impl Settings {
             let scope = field.map(|f| f.scope).or(spec.map(|k| k.scope));
             let wrong = self.pending_of(&key).and_then(|p| p.wrong.as_ref());
             let (t, st) = match (wrong, scope.and_then(|s| self.locked(s)), spec) {
-                (Some(m), ..) => (format!("✗ {m} · Apply waits until it is"), trouble_style()),
+                (Some(m), ..) => (
+                    format!("{} {m} · Apply waits until it is", theme::glyph("✗")),
+                    trouble_style(),
+                ),
                 (_, Some(_), _) => ("set in Nix · read-only here".to_owned(), dim_style()),
                 (_, _, Some(k)) => {
                     let d = k
@@ -919,7 +1083,7 @@ impl Settings {
         let mut out = vec![("keys check".to_owned(), head_style())];
         for (ok, text) in self.keymap().check(&self.preset_name()) {
             out.push(if ok {
-                (format!("✓ {text}"), words_style())
+                (format!("{} {text}", theme::glyph("✓")), words_style())
             } else {
                 (format!("⚠ {text}"), head_style())
             });
@@ -962,7 +1126,7 @@ impl Settings {
                     line!(x, &format!("→ {}", file_of(scope)), head_style());
                 }
                 let (mark, st) = if p.wrong.is_some() {
-                    ("✗", trouble_style())
+                    (theme::glyph("✗"), trouble_style())
                 } else {
                     ("●", words_style())
                 };

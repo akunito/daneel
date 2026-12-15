@@ -175,3 +175,21 @@ fn verdict<'e>(errors: impl Iterator<Item = &'e Error>, hosts: usize) -> Option<
         },
     ))
 }
+
+/// Installs what a process draws with: the colours, no colour, the glyphs. The one place that reads NO_COLOR (no-color.org: set and not empty);
+/// core is given a bool. The backgrounds that mark a selection or a cursor become reverse video without colour.
+pub fn install_theme(t: &daneel_core::config::ThemeSettings) {
+    use daneel_core::theme;
+    let env = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
+    let plain = t.plain(env);
+    theme::install(&t.colours, t.name, plain, t.ascii());
+    daneel_term::set_plain(
+        plain,
+        [
+            daneel_term::rgb(theme::selected()),
+            daneel_term::rgb(theme::selection()),
+            daneel_term::rgb(theme::ui()),
+            daneel_term::rgb(theme::active()),
+        ],
+    );
+}
