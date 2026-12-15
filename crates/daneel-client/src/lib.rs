@@ -213,6 +213,29 @@ pub fn install_theme(t: &daneel_core::config::ThemeSettings) {
 #[cfg(test)]
 pub(crate) static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A test that installs the running theme runs again alone, in a child of this test binary: the theme is the process's, and the tests beside it
+/// draw with it (the bar, toasts and menus read the running theme; measured: 1 failing run in 40 of this binary with the install in-process).
+/// True in the child, where the test goes on.
+#[cfg(test)]
+pub(crate) fn alone(name: &str) -> bool {
+    if std::env::var_os("DANEEL_TEST_ALONE").is_some() {
+        return true;
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("own path"))
+        .args([name, "--exact", "--test-threads=1"])
+        .env("DANEEL_TEST_ALONE", "1")
+        .output()
+        .expect("spawn");
+    let text = String::from_utf8_lossy(&out.stdout);
+    // a name that matches no test would pass with nothing run
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

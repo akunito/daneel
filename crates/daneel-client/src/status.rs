@@ -997,6 +997,9 @@ mod tests {
     /// The hosts line, the counts pill and the settings popup are drawn in the installed theme: LIGHT's colours appear, DARK's own colours do not.
     #[test]
     fn the_pushed_bar_follows_the_installed_theme() {
+        if !crate::alone("status::tests::the_pushed_bar_follows_the_installed_theme") {
+            return;
+        }
         use daneel_core::theme::{DARK, DARK_EXTRAS, LIGHT, LIGHT_EXTRAS};
         let _one = crate::THEME.lock().unwrap_or_else(|e| e.into_inner());
         theme::install(&LIGHT, "light", false, false);
