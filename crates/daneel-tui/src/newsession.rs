@@ -66,6 +66,8 @@ pub struct Dialog {
     /// Typed by the person; None: the folder's name.
     pub name: Option<String>,
     pub open_here: bool,
+    /// This machine's host, if it is one of them: there "then" goes to the window, elsewhere it opens a view tab of it.
+    pub here: Option<String>,
     pub at: Field,
     pub seen: Option<Seen>,
     /// The folder suggestion ↑↓ is on, and whether ↑↓ moved it (only then, or with a name begun, does tab complete).
@@ -108,6 +110,7 @@ impl Dialog {
             program: 0,
             name: None,
             open_here,
+            here: here.map(str::to_owned),
             at: Field::Folder,
             seen: None,
             pick: 0,
@@ -489,7 +492,14 @@ impl Dialog {
         } else {
             ("( )", "(•)")
         };
-        let here = format!("{a} open it here as a view tab");
+        let local =
+            self.here.is_some() && self.hosts.get(self.host).map(|h| &h.name) == self.here.as_ref();
+        // hand check f7200f5: on this machine "then" is board 46's "go there": the client switches to the new window
+        let here = if local {
+            format!("{a} go to it")
+        } else {
+            format!("{a} open it here as a view tab")
+        };
         let there = format!("{b} leave it running there");
         // on one line where both fit, else two
         if col + here.chars().count() + 2 + there.chars().count() < w {
@@ -637,12 +647,28 @@ pub fn popup(
                             }
                             let mut said = format!("{made} · created on {host}");
                             if open_here {
-                                progress.push("⧗ opening the view tab…".to_owned());
+                                progress.push(
+                                    if h.local {
+                                        "⧗ going there…"
+                                    } else {
+                                        "⧗ opening the view tab…"
+                                    }
+                                    .to_owned(),
+                                );
                                 show(&mut terminal, &d, &progress, None);
                                 drop(terminal);
-                                if let Err(why) =
+                                // hand check f7200f5: this machine's window is in this tmux: the client goes there (a view of it would be a
+                                // view of itself)
+                                let went = if h.local {
+                                    let pid =
+                                        m.server.split_once('-').and_then(|(p, _)| p.parse().ok());
+                                    pid.ok_or("its tmux said no server id").and_then(|pid| {
+                                        daneel_client::own::open(config, pid, m.pane)
+                                    })
+                                } else {
                                     daneel_client::own::join(config, h, &m.server, m.pane)
-                                {
+                                };
+                                if let Err(why) = went {
                                     said.push_str(&format!(" · not opened here: {why}"));
                                 }
                             }
@@ -930,5 +956,14 @@ mod tests {
                 "{w}x{h}:\n{t}"
             );
         }
+    }
+
+    /// Hand check f7200f5: on this machine "then" goes to the window; on another it opens a view tab of it.
+    #[test]
+    fn then_goes_there_on_this_machine() {
+        let d = Dialog::new(offers(), Some("desk"), Some("desk"), "~/", true);
+        assert!(text(&d.render(&[], None, 100, 30)).contains("(•) go to it"));
+        let d = Dialog::new(offers(), Some("laptop"), Some("desk"), "~/", true);
+        assert!(text(&d.render(&[], None, 100, 30)).contains("(•) open it here as a view tab"));
     }
 }

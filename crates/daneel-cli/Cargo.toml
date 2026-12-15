@@ -82,6 +82,11 @@ path = "../../tests/settings.rs"
 required-features = ["client"]
 
 [[test]]
+name = "newpopup"
+path = "../../tests/newpopup.rs"
+required-features = ["client"]
+
+[[test]]
 name = "hostile"
 path = "../../tests/hostile.rs"
 required-features = ["client"]
