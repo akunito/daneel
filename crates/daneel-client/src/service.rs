@@ -1466,7 +1466,11 @@ fn see_views(
         Some(l) => l,
         None if view_look_due(*last, now) => match crate::bar::looking(config) {
             Some(l) => l,
-            None => return,
+            // a tmux that does not answer is asked again at the next renewal, not at every wake
+            None => {
+                *last = Some(now);
+                return;
+            }
         },
         None => return,
     };
@@ -2259,7 +2263,6 @@ mod tests {
         assert!(entry_of_item(&odd, 1).is_none());
     }
 
-    /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.
     /// `see_views` asks tmux at most once per bar renewal, and not again where `tell_news` has just asked.
     #[test]
     fn the_view_tabs_are_looked_at_once_per_renewal() {
@@ -2356,6 +2359,7 @@ mod tests {
         assert_eq!(left(), 0);
     }
 
+    /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.
     #[test]
     fn the_panel_report_lists_what_was_missed_and_its_state_now() {
         let (config, host) = missed_config();
