@@ -448,9 +448,10 @@ impl Settings {
                             format!("{} already its key", theme::glyph("✓")),
                             words_style(),
                         )),
-                        Claim::Takes(other) => {
-                            notes.push((format!("⚠ takes it from {other}"), head_style()))
-                        }
+                        Claim::Takes(other) => notes.push((
+                            format!("{} takes it from {other}", theme::glyph("⚠")),
+                            head_style(),
+                        )),
                         Claim::Free => notes.push((
                             format!("{} no other panel action has {k}", theme::glyph("✓")),
                             words_style(),
@@ -576,14 +577,29 @@ impl Settings {
         if head + 1 >= end {
             return;
         }
-        let now = self.theme_now();
+        let rows = token_rows();
+        let own = self.own_tokens();
+        let mut t = if self.theme_name() == "light" {
+            theme::LIGHT
+        } else {
+            theme::DARK
+        };
+        for (i, o) in own.iter().enumerate() {
+            if let Some(c) = o
+                .as_ref()
+                .and_then(|o| o.value.as_deref())
+                .and_then(edit_colour)
+            {
+                t.set(theme::TOKENS[i], c);
+            }
+        }
         let light = self.theme_name() == "light";
         let (w_tok, w_val) = (10, 10);
         let w_con = if mw >= 80 { 21 } else { 11 };
         let (tx, dx, lx) = (x + 2, x + 2 + w_tok, x + 2 + w_tok + w_val);
         let ux = lx + w_val;
         let cx = (x + mw).saturating_sub(w_con).max(ux + 1);
-        for (cx, t, w) in [
+        for (cx, h, w) in [
             (tx, "token", w_tok),
             (dx + 2, "dark", w_val - 2),
             (lx + 2, "light", w_val - 2),
@@ -598,109 +614,83 @@ impl Settings {
                 (x + mw).saturating_sub(cx),
             ),
         ] {
-            f.put(cx, head, t, dim_style(), w);
+            f.put(cx, head, h, dim_style(), w);
         }
-        // the lines: a token, then its own line when it has one
-        let lines: Vec<(usize, bool)> = theme::TOKENS
-            .iter()
-            .enumerate()
-            .flat_map(|(i, t)| {
-                let own = self.token_own(t).is_some();
-                [(i, false)].into_iter().chain(own.then_some((i, true)))
-            })
-            .collect();
         let n = self.shown().len();
         let at = self.row.checked_sub(n).filter(|i| *i < theme::TOKENS.len());
         let room = end.saturating_sub(head + 1);
-        let sel = at
-            .and_then(|i| lines.iter().position(|l| *l == (i, false)))
-            .unwrap_or(0);
-        let skip = (sel + 1 + usize::from(lines.get(sel + 1).is_some_and(|l| l.1)))
+        // lines before token i: a token each, and an own line under those that have a value
+        let has = |i: usize| own[i].as_ref().is_some_and(|o| o.value.is_some());
+        let sel = at.map_or(0, |a| a + (0..a).filter(|&i| has(i)).count());
+        let skip = (sel + 1 + usize::from(at.is_some_and(has)))
             .saturating_sub(room)
             .min(sel);
-        let ratio = |t: &theme::Theme, token: &str| t.lowest(token).map(theme::shown);
-        for (y, &(i, own)) in (head + 1..end).zip(lines.iter().skip(skip)) {
-            let token = theme::TOKENS[i];
+        let mut y = head + 1;
+        let mut line = 0;
+        let plain = theme::no_color();
+        for (i, row) in rows.iter().enumerate() {
+            if y >= end {
+                break;
+            }
             let on = at == Some(i);
-            if own {
-                let value = self.token_own(token).unwrap_or_default();
-                let key = format!("{TOKEN_PREFIX}{token}");
-                let file = if self.pending_of(&key).is_some() {
-                    "pending".to_owned()
-                } else {
-                    self.fields
-                        .iter()
-                        .find(|f| f.key == key)
-                        .map_or_else(String::new, |f| f.source())
-                };
-                let r = now.lowest(token).or_else(|| now.lowest_on(token));
-                let (t, st) = match r {
-                    Some(r) if r < theme::FLOOR => (
-                        format!(
-                            "↳ {token} {value}  — {file} yours {:.1} {}",
-                            theme::shown(r),
-                            theme::glyph("✗")
-                        ),
-                        trouble_style(),
-                    ),
-                    Some(r) => (
-                        format!(
-                            "↳ {token} {value}  — {file} yours {:.1} {}",
-                            theme::shown(r),
-                            theme::glyph("✓")
-                        ),
-                        words_style(),
-                    ),
-                    None => (format!("↳ {token} {value}  — {file} yours"), words_style()),
-                };
-                f.put(tx, y, &t, st, (x + mw).saturating_sub(tx));
+            if line >= skip {
+                let base = if on { selected_style() } else { words_style() };
+                let faint = if on { selected_style() } else { dim_style() };
+                if on {
+                    fill(f, x, y, mw, selected_style());
+                }
+                if let Some(o) = &own[i] {
+                    if o.wrong {
+                        f.put(x, y, theme::glyph("✗"), trouble_on(on), 1);
+                    } else if o.pending {
+                        f.put(
+                            x,
+                            y,
+                            "●",
+                            if on { selected_style() } else { head_style() },
+                            1,
+                        );
+                    }
+                }
+                f.put(tx, y, row.token, base, w_tok - 1);
+                for (vx, c, text, used) in [
+                    (dx, row.dark.0, &row.dark.1, !light),
+                    (lx, row.light.0, &row.light.1, light),
+                ] {
+                    // a space with the colour behind it; without colour a swatch of a selection's colour would look like one
+                    if !plain {
+                        f.put(vx, y, " ", Style { bg: rgb(c), ..base }, 1);
+                    }
+                    f.put(vx + 2, y, text, if used { base } else { faint }, w_val - 2);
+                }
+                f.put(ux, y, row.doc, base, cx.saturating_sub(ux + 1));
+                f.put(cx, y, &row.contrast, faint, (x + mw).saturating_sub(cx));
+                y += 1;
+            }
+            line += 1;
+            let Some(o) = own[i].as_ref().filter(|o| o.value.is_some()) else {
                 continue;
-            }
-            let base = if on { selected_style() } else { words_style() };
-            let faint = if on { selected_style() } else { dim_style() };
-            if on {
-                fill(f, x, y, mw, selected_style());
-            }
-            let key = format!("{TOKEN_PREFIX}{token}");
-            match self.pending_of(&key) {
-                Some(p) if p.wrong.is_some() => {
-                    f.put(x, y, theme::glyph("✗"), trouble_on(on), 1);
-                }
-                Some(_) => {
-                    f.put(
-                        x,
-                        y,
-                        "●",
-                        if on { selected_style() } else { head_style() },
-                        1,
-                    );
-                }
-                None => {}
-            }
-            f.put(tx, y, token, base, w_tok - 1);
-            let (d, l) = (
-                theme::DARK.get(token).unwrap_or(0),
-                theme::LIGHT.get(token).unwrap_or(0),
-            );
-            for (vx, c, used) in [(dx, d, !light), (lx, l, light)] {
-                // a space with the colour behind it: no colour, no swatch
-                f.put(vx, y, " ", Style { bg: rgb(c), ..base }, 1);
-                f.put(
-                    vx + 2,
-                    y,
-                    &format!("#{c:06x}"),
-                    if used { base } else { faint },
-                    w_val - 2,
-                );
-            }
-            let doc = keys::find(&key).map_or("", |k| k.doc);
-            f.put(ux, y, doc, base, cx.saturating_sub(ux + 1));
-            let both = match (ratio(&theme::DARK, token), ratio(&theme::LIGHT, token)) {
-                (Some(a), Some(b)) => format!("{a:.1} · {b:.1}"),
-                _ if theme::DARK.lowest_on(token).is_some() => "ground".to_owned(),
-                _ => "—".to_owned(),
             };
-            f.put(cx, y, &both, faint, (x + mw).saturating_sub(cx));
+            if line >= skip && y < end {
+                let value = o.value.as_deref().unwrap_or_default();
+                let r = t.lowest(row.token).or_else(|| t.lowest_on(row.token));
+                let (mark, st) = match r {
+                    Some(r) if r < theme::FLOOR => (theme::glyph("✗"), trouble_style()),
+                    _ => (theme::glyph("✓"), words_style()),
+                };
+                let text = match r {
+                    Some(r) => format!(
+                        "↳ {} {value}  — {} yours {:.1} {mark}",
+                        row.token,
+                        o.file,
+                        theme::shown(r)
+                    ),
+                    None => format!("↳ {} {value}  — {} yours", row.token, o.file),
+                };
+                f.put(tx, y, &text, st, (x + mw).saturating_sub(tx));
+                y += 1;
+            }
+            line += 1;
         }
     }
 
@@ -975,7 +965,7 @@ impl Settings {
                     dim_style()
                 };
                 if y < end {
-                    f.put(x + 4, y, l, st, mw.saturating_sub(4));
+                    f.put(x + 4, y, &theme::ascii_text(l), st, mw.saturating_sub(4));
                 }
                 y += 1;
             }
@@ -993,21 +983,27 @@ impl Settings {
         end: usize,
         a: &crate::settings::Adding,
     ) -> usize {
-        let tick = |done: bool| if done { "✓ " } else { "" };
+        let tick = |done: bool| {
+            if done {
+                [theme::glyph("✓"), " "].concat()
+            } else {
+                String::new()
+            }
+        };
         let mut t = String::from("add host  1 name ");
-        t.push_str(tick(a.step > 1));
+        t.push_str(&tick(a.step > 1));
         t.push_str(&a.name);
         if a.step == 1 {
             t.push('█');
         } else {
             t.push_str(" › 2 ssh ");
-            t.push_str(tick(a.step > 2));
+            t.push_str(&tick(a.step > 2));
             t.push_str(&a.ssh);
             if a.step == 2 {
                 t.push('█');
             } else {
                 t.push_str(" › 3 deliver ");
-                t.push_str(tick(a.step > 3));
+                t.push_str(&tick(a.step > 3));
                 t.push_str(Settings::deliver_word(a.deliver));
             }
         }
@@ -1085,7 +1081,7 @@ impl Settings {
             out.push(if ok {
                 (format!("{} {text}", theme::glyph("✓")), words_style())
             } else {
-                (format!("⚠ {text}"), head_style())
+                (format!("{} {text}", theme::glyph("⚠")), head_style())
             });
         }
         out
@@ -1183,4 +1179,46 @@ fn trouble_on(on: bool) -> Style {
     } else {
         trouble_style()
     }
+}
+
+/// What a token row says of the presets, which never changes: formatted once.
+struct TokenRow {
+    token: &'static str,
+    dark: (u32, String),
+    light: (u32, String),
+    doc: &'static str,
+    contrast: String,
+}
+
+fn token_rows() -> &'static [TokenRow] {
+    static ROWS: std::sync::OnceLock<Vec<TokenRow>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| {
+        theme::TOKENS
+            .iter()
+            .map(|&token| {
+                let (d, l) = (
+                    theme::DARK.get(token).unwrap_or(0),
+                    theme::LIGHT.get(token).unwrap_or(0),
+                );
+                let contrast = match (theme::DARK.lowest(token), theme::LIGHT.lowest(token)) {
+                    (Some(a), Some(b)) => {
+                        format!("{:.1} · {:.1}", theme::shown(a), theme::shown(b))
+                    }
+                    _ if theme::DARK.lowest_on(token).is_some() => "ground".to_owned(),
+                    _ => "—".to_owned(),
+                };
+                TokenRow {
+                    token,
+                    dark: (d, format!("#{d:06x}")),
+                    light: (l, format!("#{l:06x}")),
+                    doc: keys::find(&format!("{TOKEN_PREFIX}{token}")).map_or("", |k| k.doc),
+                    contrast,
+                }
+            })
+            .collect()
+    })
+}
+
+fn edit_colour(v: &str) -> Option<u32> {
+    daneel_core::config::colour(v)
 }

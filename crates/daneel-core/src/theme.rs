@@ -218,7 +218,7 @@ pub const LIGHT_EXTRAS: Extras = Extras {
 };
 
 impl Extras {
-    fn array(&self) -> [u32; 11] {
+    pub fn array(&self) -> [u32; 11] {
         [
             self.bright,
             self.ctx_chip,
@@ -285,6 +285,8 @@ pub fn no_color() -> bool {
 }
 
 /// Board 39's ascii table, for the glyphs daneel draws at run time (not the Nix-embedded formats). Anything not in the table is itself.
+/// `├` and `└` map to two cells (`|-`, `` `- ``): they must not reach a one-cell site, which uses `glyph_char`. `⚠` is not the board's: `!`
+/// (the asks mark), so the doctor's and the checks' lines read in ascii.
 #[inline]
 pub fn glyph(g: &'static str) -> &'static str {
     if !ASCII.load(Relaxed) {
@@ -301,6 +303,7 @@ pub fn glyph(g: &'static str) -> &'static str {
         "├" => "|-",
         "└" => "`-",
         "▾" => "v",
+        "⚠" => "!",
         _ => g,
     }
 }
@@ -321,8 +324,17 @@ pub fn glyph_char(c: char) -> char {
         '│' | '├' => '|',
         '└' => '`',
         '▾' => 'v',
+        '⚠' => '!',
         _ => c,
     }
+}
+
+/// A text from elsewhere (the doctor's, a check's) as it is shown: its marks as `glyph_char` maps them.
+pub fn ascii_text(s: &str) -> std::borrow::Cow<'_, str> {
+    if !ASCII.load(Relaxed) || !s.chars().any(|c| glyph_char(c) != c) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    std::borrow::Cow::Owned(s.chars().map(glyph_char).collect())
 }
 
 /// `name` is the configuration's `theme.name`: the extras follow the preset, `light` or else dark. `no_color` is the effective mode (the caller
@@ -811,16 +823,17 @@ mod tests {
     #[test]
     fn the_glyph_table_maps_when_ascii_is_installed() {
         let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
-        let all = ["✗", "✓", "⧗", "◐", "◷", "◆", "│", "├", "└", "▾"];
+        let all = ["✗", "✓", "⧗", "◐", "◷", "◆", "│", "├", "└", "▾", "⚠"];
         install(&DARK, "dark", false, false);
         assert!(all.iter().all(|g| glyph(g) == *g));
         install(&DARK, "dark", true, true);
         assert!(no_color());
         assert_eq!(
             all.map(glyph),
-            ["x", "+", "*", "~", "z", ">", "|", "|-", "`-", "v"]
+            ["x", "+", "*", "~", "z", ">", "|", "|-", "`-", "v", "!"]
         );
         assert_eq!(glyph("●"), "●");
+        assert_eq!(ascii_text("✓ ok ⚠ no"), "+ ok ! no");
         assert_eq!(glyph_char('✗'), 'x');
         install(&DARK, "dark", false, false);
         assert!(!no_color() && glyph_char('✗') == '✗');

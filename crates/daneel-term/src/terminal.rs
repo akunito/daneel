@@ -93,6 +93,11 @@ impl Terminal {
         daneel_sys::window_size(io::stdout().as_fd()).map_or((0, 0), |(w, h)| (w.into(), h.into()))
     }
 
+    /// The next `show` draws everything: what the terminal has is not what was shown (a switch that changes the codes, not the cells).
+    pub fn redraw(&mut self) {
+        self.shown = None;
+    }
+
     pub fn show(&mut self, frame: Frame) -> io::Result<()> {
         self.out.clear();
         draw(self.shown.as_ref(), &frame, &mut self.out);

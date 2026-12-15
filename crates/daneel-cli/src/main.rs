@@ -459,7 +459,8 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             daneel_tui::run(
                 &c,
-                move || load(&again).ok(),
+                // the panel installs it itself, between frames: not on the poller thread
+                move || layers(&again).and_then(|l| l.config()).ok(),
                 &runtime,
                 state,
                 host.as_deref(),
@@ -2208,7 +2209,12 @@ fn setup(step: usize) -> Result<Output, Error> {
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
     let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
-    daneel_tui::setup_popup(&dir()?, found, runtime().as_deref(), step)?;
+    let dir = dir()?;
+    // a machine that is configured draws with its theme; one that is not (or whose file does not load) with DARK
+    if let Ok(c) = config::Layers::load(&dir).and_then(|l| l.config()) {
+        daneel_client::install_theme(&c.theme);
+    }
+    daneel_tui::setup_popup(&dir, found, runtime().as_deref(), step)?;
     Ok(Output::ok(String::new(), Value::Null))
 }
 

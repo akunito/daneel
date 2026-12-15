@@ -97,8 +97,8 @@ The same in JSON:
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
 | `theme.name` | `dark` | the colour set, `dark` or `light` (board 39); each token below replaces one of its colours. This machine's (`[machine.<name>]`) |
-| `theme.no_color` | `auto` | `auto` follows NO_COLOR, `on`, `off`. Read, not drawn yet (D6c-3). This machine's |
-| `theme.glyphs` | `unicode` | `unicode` or `ascii` marks. Read, not drawn yet (D6c-3). This machine's |
+| `theme.no_color` | `auto` | `auto` follows NO_COLOR, `on`, `off`. `on`: no colour, only weight and marks, in daneel's own drawing; the bar and menus are tmux's: the Nix module's. `auto`: when NO_COLOR is set in the environment of the process that draws. This machine's |
+| `theme.glyphs` | `unicode` | `unicode` or `ascii` marks. This machine's |
 | `theme.contrast` | `warn` | what a token under 4.5 on its grounds does: `warn` in doctor and `daneel theme check`, `refuse` the configuration, `off`. This machine's |
 | `theme.tokens.ground` | the theme's | `#rrggbb`: terminal ground (dark #14181f, light #f7f8fa). This machine's |
 | `theme.tokens.status` | the theme's | `#rrggbb`: the bar (dark #1b2029, light #e8ebf0). This machine's |

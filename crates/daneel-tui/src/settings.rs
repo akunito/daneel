@@ -356,6 +356,15 @@ pub enum Prompt {
     Import,
 }
 
+/// What the token table says of a token that has a value of its own, or a change pending.
+#[derive(Clone, Debug, Default)]
+pub struct OwnToken {
+    pub value: Option<String>,
+    pub pending: bool,
+    pub wrong: bool,
+    pub file: String,
+}
+
 const KEYS_PREFIX: &str = "panel.keys.";
 const HOSTS_PREFIX: &str = "hosts.";
 pub(crate) const TOKEN_PREFIX: &str = "theme.tokens.";
@@ -563,6 +572,36 @@ impl Settings {
         } else {
             "dark".to_owned()
         }
+    }
+
+    /// Every token's own value, pending included, in one pass over the fields and the pending changes.
+    pub fn own_tokens(&self) -> [Option<OwnToken>; 20] {
+        let mut out: [Option<OwnToken>; 20] = Default::default();
+        let at = |key: &str| {
+            let t = key.strip_prefix(TOKEN_PREFIX)?;
+            daneel_core::theme::TOKENS.iter().position(|x| *x == t)
+        };
+        for f in &self.fields {
+            if let (Some(i), Some(v)) = (at(&f.key), &f.value) {
+                out[i] = Some(OwnToken {
+                    value: Some(v.clone()),
+                    pending: false,
+                    wrong: false,
+                    file: f.source(),
+                });
+            }
+        }
+        for p in &self.pending {
+            if let Some(i) = at(&p.key) {
+                out[i] = Some(OwnToken {
+                    value: p.to.clone(),
+                    pending: true,
+                    wrong: p.wrong.is_some(),
+                    file: "pending".to_owned(),
+                });
+            }
+        }
+        out
     }
 
     /// The value a token has of its own, pending included; `None`: the preset's.
@@ -1686,6 +1725,16 @@ impl Settings {
 
     /// A field's change becomes pending (or stops being, when it is what is in effect, in the scope it would go to).
     fn change(&mut self, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
+        // ⏎ ⏎ on a token offers the preset's colour: committing it unchanged must not make it the person's own
+        if let (Some(token), Some(t)) = (self.token_at(), &to)
+            && self.token_own(token).is_none()
+            && self
+                .theme_now()
+                .get(token)
+                .is_some_and(|c| format!("#{c:06x}") == t.to_lowercase())
+        {
+            return None;
+        }
         let f = self.current()?.clone();
         self.change_field(&f, to, scope)
     }
@@ -1806,11 +1855,18 @@ impl Settings {
             Some(h) => format!("{} · {h}", e.message),
             None => e.message.clone(),
         };
-        let at = self.pending.iter().position(|p| {
-            e.path
-                .as_deref()
-                .is_some_and(|x| x == p.key || p.key.starts_with(&format!("{x}.")))
+        // a machine-scoped key is written to [machine.<self>], and the error says that path
+        let path = e.path.as_deref().map(|x| {
+            x.strip_prefix("machine.")
+                .and_then(|r| r.strip_prefix(self.me.as_str()))
+                .and_then(|r| r.strip_prefix('.'))
+                .filter(|_| !self.me.is_empty())
+                .unwrap_or(x)
         });
+        let at = self
+            .pending
+            .iter()
+            .position(|p| path.is_some_and(|x| x == p.key || p.key.starts_with(&format!("{x}."))));
         match at {
             Some(i) => self.pending[i].wrong = Some(says),
             None => {
@@ -4439,5 +4495,91 @@ mod tests {
             "{:?}",
             s.said
         );
+    }
+
+    /// A refused token is the error of `machine.<self>.theme.tokens.X`: only that row is wrong, not every pending one.
+    #[test]
+    fn a_machine_path_marks_its_own_row() {
+        let mut s = theme_sample(Vec::new());
+        s.me = "host-a".to_owned();
+        s.pending = ["theme.tokens.dim", "theme.glyphs"]
+            .map(|k| Pending {
+                key: k.to_owned(),
+                to: Some("x".to_owned()),
+                was: String::new(),
+                scope: Scope::Machine,
+                wrong: None,
+            })
+            .to_vec();
+        let mut e = Error::new(daneel_core::Code::Unknown, "dim on panel is 3.0, under 4.5");
+        e.path = Some("machine.host-a.theme.tokens.dim".to_owned());
+        s.checked(Some(&e));
+        assert!(s.pending[0].wrong.is_some() && s.pending[1].wrong.is_none());
+    }
+
+    /// Without colour a swatch is a plain blank: a swatch whose colour is one of the reversed backgrounds would look like a selection.
+    #[test]
+    fn no_swatch_without_colour() {
+        use daneel_core::theme;
+        let s = theme_sample(Vec::new());
+        let swatch = |s: &Settings| {
+            let f = s.render(120, 30);
+            for y in 0..f.height() {
+                let row = f.row(y);
+                let text: String = row.iter().map(|c| c.ch).collect();
+                if let Some(x) = text.find("#14181f") {
+                    let cell = row[text[..x].chars().count() - 2];
+                    return cell.style.bg;
+                }
+            }
+            panic!("no ground row");
+        };
+        assert_eq!(swatch(&s), daneel_term::rgb(theme::GROUND));
+        theme::install(&theme::DARK, "dark", true, false);
+        let plain = swatch(&s);
+        theme::install(&theme::DARK, "dark", false, false);
+        assert_eq!(plain, 0);
+    }
+
+    /// In ascii the doctor's text is shown with the table's marks: its ✓ and ⚠ are not in a font that has none of them.
+    #[test]
+    fn the_doctors_marks_are_ascii_when_ascii_is_installed() {
+        use daneel_core::theme;
+        let mut s = table();
+        s.doctor = Some(Doctored {
+            run: 1,
+            host: "host-b".to_owned(),
+            text: "ok ✓ tmux\nFAIL ⚠ agent\n".to_owned(),
+            done: true,
+        });
+        let drawn = |s: &Settings| {
+            let f = s.render(140, 30);
+            (0..f.height())
+                .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain(['\n']))
+                .collect::<String>()
+        };
+        assert!(drawn(&s).contains("ok ✓ tmux"));
+        theme::install(&theme::DARK, "dark", false, true);
+        let t = drawn(&s);
+        theme::install(&theme::DARK, "dark", false, false);
+        assert!(t.contains("ok + tmux") && t.contains("FAIL ! agent"), "{t}");
+    }
+
+    /// ⏎ ⏎ on a token with no value of its own commits the preset's colour that ⏎ offered: that is no change.
+    #[test]
+    fn a_token_committed_as_the_preset_is_no_change() {
+        let mut s = theme_sample(Vec::new());
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        s.key(Key::Enter);
+        assert_eq!(s.key(Key::Enter), None);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
+        // a different colour is one
+        s.key(Key::Enter);
+        s.key(Key::Backspace);
+        s.key(Key::Char('1'));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        assert_eq!(s.pending.len(), 1);
     }
 }

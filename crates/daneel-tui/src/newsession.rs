@@ -670,21 +670,28 @@ pub fn popup(
                     let given = d.name.is_some().then_some(name.as_str());
                     match daneel_client::new::create(config, h, &folder, program, given, runtime) {
                         Ok((made, m)) => {
-                            progress
-                                .push(format!("✓ tmux window {} \"{made}\" in {folder}", m.index));
+                            progress.push(format!(
+                                "{} tmux window {} \"{made}\" in {folder}",
+                                daneel_core::theme::glyph("✓"),
+                                m.index
+                            ));
                             if program != "shell" {
-                                progress.push(format!("✓ {program} started"));
+                                progress.push(format!(
+                                    "{} {program} started",
+                                    daneel_core::theme::glyph("✓")
+                                ));
                             }
                             let mut said = format!("{made} · created on {host}");
                             if open_here {
-                                progress.push(
+                                progress.push(format!(
+                                    "{} {}",
+                                    daneel_core::theme::glyph("⧗"),
                                     if h.local {
-                                        "⧗ going there…"
+                                        "going there…"
                                     } else {
-                                        "⧗ opening the view tab…"
+                                        "opening the view tab…"
                                     }
-                                    .to_owned(),
-                                );
+                                ));
                                 show(&mut terminal, &d, &progress, None);
                                 drop(terminal);
                                 // hand check f7200f5: this machine's window is in this tmux: the client goes there (a view of it would be a

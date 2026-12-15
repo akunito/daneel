@@ -701,7 +701,7 @@ pub const ALL: &[Key] = &[
         "",
         Machine,
         Reload,
-        "on: no colour, only weight and marks; auto: when NO_COLOR is set",
+        "on: no colour, only weight and marks, in daneel's own drawing; the bar and menus are tmux's: the Nix module's. auto: when NO_COLOR is set in the environment of the process that draws",
     ),
     key(
         "theme.glyphs",

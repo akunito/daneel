@@ -20,6 +20,8 @@ struct News {
     answer: Option<Answer>,
     /// Of a server, a pane, what it shows.
     look: Option<(i64, i64, String)>,
+    /// A configuration read again, for the main loop to install between frames.
+    theme: Option<daneel_core::config::ThemeSettings>,
 }
 
 /// The pane to look at, a server and its number.
@@ -122,6 +124,10 @@ pub fn run(
             if answer == Answer::OtherConfig
                 && let Some(c) = reload().filter(|c| *c != config)
             {
+                lock(&slot).theme = Some(c.theme);
+                if waker.write_all(&[0]).is_err() {
+                    return;
+                }
                 config = c;
                 answer = panel_now(&config, &runtime);
             }
@@ -132,6 +138,7 @@ pub fn run(
             std::thread::sleep(EVERY);
         }
     });
+    let mut shown_theme = mine.theme;
     loop {
         // board 31: tmux's prefix table, read once when the help opens
         if panel.help && !panel.help_state.looked {
@@ -326,6 +333,13 @@ pub fn run(
                         return Err(Error::new(Code::Unknown, "internal error"));
                     }
                     let new = std::mem::take(&mut *lock(&news));
+                    if let Some(t) = new.theme {
+                        daneel_client::install_theme(&t);
+                        if daneel_client::needs_full_redraw(&shown_theme, &t) {
+                            terminal.redraw();
+                        }
+                        shown_theme = t;
+                    }
                     if let Some(a) = new.answer {
                         panel.news(a, unix_now());
                     }

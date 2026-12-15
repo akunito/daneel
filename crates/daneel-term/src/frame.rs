@@ -213,9 +213,11 @@ impl Frame {
 /// before drawing; the cells keep their colours, so a frame is the same in both modes and only what the terminal gets changes.
 static PLAIN: AtomicBool = AtomicBool::new(false);
 static REVERSED: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static FAINT: AtomicU32 = AtomicU32::new(0);
 
 /// `reversed`: the backgrounds (as `rgb` made them; 0 is none) that mark a selection or a cursor; without colour they become reverse video.
-pub fn set_plain(on: bool, reversed: [u32; 4]) {
+pub fn set_plain(on: bool, reversed: [u32; 4], faint: u32) {
+    FAINT.store(faint, Relaxed);
     for (a, c) in REVERSED.iter().zip(reversed) {
         a.store(c, Relaxed);
     }
@@ -228,15 +230,17 @@ pub fn plain(s: Style) -> Style {
         return s;
     }
     let sel = s.bg != 0 && REVERSED.iter().any(|a| a.load(Relaxed) == s.bg);
+    // what was dim in colour is faint (SGR 2) without it
+    let faint = s.fg != 0 && s.fg == FAINT.load(Relaxed);
     Style {
         fg: 0,
         bg: 0,
-        attrs: s.attrs | if sel { REVERSE } else { 0 },
+        attrs: s.attrs | if sel { REVERSE } else { 0 } | if faint { DIM } else { 0 },
     }
 }
 
+/// `s` as `plain` made it.
 fn sgr(out: &mut String, s: Style) {
-    let s = plain(s);
     out.push_str("\x1b[0");
     for (bit, n) in [
         (BOLD, 1),
@@ -285,9 +289,10 @@ pub fn draw(old: Option<&Frame>, new: &Frame, out: &mut String) {
         if pen != Some(i) {
             let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
         }
-        if style != Some(c.style) {
-            sgr(out, c.style);
-            style = Some(c.style);
+        let told = plain(c.style);
+        if style != Some(told) {
+            sgr(out, told);
+            style = Some(told);
         }
         out.push(c.ch);
         // If the terminal gives a character another width than the table, that is as far as it goes.

@@ -1,6 +1,7 @@
 //! The line for a tmux status bar. tmux expands what a `#()` prints once more, and the hosts line itself again (#{E:DANEEL_HOSTS}: a `#(…)`
 //! there runs, a `%` goes through strftime), so the line is built only from numbers, fixed marks, host names (letters, digits and dashes)
 //! and labels with any `#` and `%` doubled: nothing a host says ever gets into it, error messages included.
+//! Colours here are the DARK constants, never the running theme: bar.nix draws a dark status line, so a light theme would make the bar two-tone until the module follows theme.name.
 
 use crate::Stale;
 use daneel_core::state::Counts;
@@ -116,13 +117,13 @@ pub const COUNTS_WIDTH: usize = INNER + 2;
 const INNER: usize = 13;
 
 fn asks_mark() -> (char, u32) {
-    ('!', theme::asks())
+    ('!', theme::ASKS)
 }
 fn rest_marks() -> [(char, u32); 3] {
     [
-        (theme::glyph_char('✗'), theme::error()),
-        (theme::glyph_char('✓'), theme::done()),
-        (theme::glyph_char('⧗'), theme::working()),
+        (theme::glyph_char('✗'), theme::ERROR),
+        (theme::glyph_char('✓'), theme::DONE),
+        (theme::glyph_char('⧗'), theme::WORKING),
     ]
 }
 
@@ -134,13 +135,13 @@ fn ink(fg: u32, bg: u32) -> String {
 /// What asks for somebody differs in shape and lightness, not in hue alone: a filled plate.
 fn plate(paper: u32) -> String {
     let (mark, color) = asks_mark();
-    let (on, off) = (ink(theme::ground(), color), ink(theme::text(), paper));
+    let (on, off) = (ink(theme::GROUND, color), ink(theme::TEXT, paper));
     format!("{on}#[bold]{mark}#[nobold]{off}")
 }
 
 pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     let mut total = Counts::default();
-    let mut chips = format!("{}hosts", ink(theme::dim(), theme::status()));
+    let mut chips = format!("{}hosts", ink(theme::DIM, theme::STATUS));
     for (i, h) in hosts.iter().enumerate() {
         if let (Some(c), true) = (
             h.counts,
@@ -148,7 +149,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         ) {
             total.add(c);
         }
-        chips.push_str(&ink(theme::text(), theme::status()));
+        chips.push_str(&ink(theme::TEXT, theme::STATUS));
         // Board 27: a click on a chip is for its host (bar.nix: left, its panel; right, its menu). A range's name has room for a few
         // bytes, so the host's place in the bar (`daneel menu host @N`); written before the blank, as the counts' (tmux 3.7b's border
         // between two ranges is one cell late).
@@ -177,8 +178,8 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.host)) {
         let offer = format!(
             "{} · the only machine · {}#[range=user|setup]+ add a host#[norange]",
-            ink(theme::dim(), theme::status()),
-            ink(theme::text(), theme::status())
+            ink(theme::DIM, theme::STATUS),
+            ink(theme::TEXT, theme::STATUS)
         );
         let _ = write!(
             chips,
@@ -199,6 +200,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
 
 /// `bold`: board 24's "count goes up": that digit in bold for 600 ms (the service draws it again when that is over).
 pub(crate) fn counts(c: Counts, fixed: bool, bold: [bool; 4]) -> String {
+    let rest = rest_marks();
     let n = [c.blocked, c.error, c.done, c.working];
     let mut text = n.map(|n| n.to_string());
     // All of them, always: where there are too many, how many of the least urgent matters least.
@@ -213,12 +215,12 @@ pub(crate) fn counts(c: Counts, fixed: bool, bold: [bool; 4]) -> String {
             "+".clone_into(&mut text[i]);
         }
     }
-    let paper = theme::counts();
+    let paper = theme::COUNTS;
     // A click on a count is for its own state (the bar's click opens `daneel panel STATE`). Each range is written one cell early, before the cap and
     // before the blanks: tmux 3.7b puts the border between two ranges one cell to the right of where it is written (measured, also with ASCII only;
     // with the asks range after the cap, a click on `!` was the bar's own, found by hand on a real bar).
     let mut out = String::from("#[range=user|daneel-asks]");
-    out.push_str(&ink(paper, theme::status()));
+    out.push_str(&ink(paper, theme::STATUS));
     out.push('\u{e0b6}');
     for (i, t) in text.iter().enumerate() {
         if i > 0 {
@@ -237,16 +239,12 @@ pub(crate) fn counts(c: Counts, fixed: bool, bold: [bool; 4]) -> String {
             ("", "")
         };
         if n[i] == 0 {
-            let mark = if i == 0 {
-                asks_mark().0
-            } else {
-                rest_marks()[i - 1].0
-            };
-            let _ = write!(out, "{}{mark}{t}", ink(theme::dim(), paper));
+            let mark = if i == 0 { asks_mark().0 } else { rest[i - 1].0 };
+            let _ = write!(out, "{}{mark}{t}", ink(theme::DIM, paper));
         } else if i == 0 {
             let _ = write!(out, "{}{on}{t}{off}", plate(paper));
         } else {
-            let (mark, color) = rest_marks()[i - 1];
+            let (mark, color) = rest[i - 1];
             let _ = write!(out, "{}{mark}{on}{t}{off}", ink(color, paper));
         }
     }
@@ -255,7 +253,7 @@ pub(crate) fn counts(c: Counts, fixed: bool, bold: [bool; 4]) -> String {
     let _ = write!(
         out,
         "#[range=user|daneel]{}\u{e0b4}{:room$}#[default]",
-        ink(paper, theme::status()),
+        ink(paper, theme::STATUS),
         ""
     );
     out
@@ -277,6 +275,7 @@ pub(crate) fn ticks(h: &HostStatus) -> bool {
 
 /// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
 fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
+    let rest = rest_marks();
     let mut first = true;
     for (i, (n, word)) in [
         (c.blocked, "asks"),
@@ -292,30 +291,21 @@ fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
         }
         let before = if first || !words { " " } else { "· " };
         first = false;
-        let _ = write!(out, "{}{before}", ink(theme::dim(), paper));
+        let _ = write!(out, "{}{before}", ink(theme::DIM, paper));
         let _ = match (i, words) {
             _ if stale => {
-                let mark = if i == 0 {
-                    asks_mark().0
-                } else {
-                    rest_marks()[i - 1].0
-                };
-                write!(out, "{}{mark}{n}", ink(theme::dim(), paper))
+                let mark = if i == 0 { asks_mark().0 } else { rest[i - 1].0 };
+                write!(out, "{}{mark}{n}", ink(theme::DIM, paper))
             }
             (0, true) => write!(out, "{} {n} {word} ", plate(paper)),
             (0, false) => write!(out, "{}{n}", plate(paper)),
             (_, true) => write!(
                 out,
                 "{}{}{n} {word} ",
-                ink(rest_marks()[i - 1].1, paper),
-                rest_marks()[i - 1].0
+                ink(rest[i - 1].1, paper),
+                rest[i - 1].0
             ),
-            (_, false) => write!(
-                out,
-                "{}{}{n}",
-                ink(rest_marks()[i - 1].1, paper),
-                rest_marks()[i - 1].0
-            ),
+            (_, false) => write!(out, "{}{}{n}", ink(rest[i - 1].1, paper), rest[i - 1].0),
         };
     }
 }
@@ -342,25 +332,25 @@ fn fail_word(code: Code) -> &'static str {
 
 fn chip(out: &mut String, h: &HostStatus, own: bool) {
     let paper = if h.back {
-        theme::tint_done()
+        theme::TINT_DONE
     } else {
-        theme::host_chip()
+        theme::HOST_CHIP
     };
     let of = |color| ink(color, paper);
     // valid_label refuses # and %, so this copies nothing today; but the hosts line is expanded again (#{E:DANEEL_HOSTS}), where a # would
     // be #(…) run by tmux and a % strftime (audit D4e-2, measured on 3.7b and 3.8a): one relaxed check must not become that
     if h.label.contains(['#', '%']) {
         let safe = h.label.replace('#', "##").replace('%', "%%");
-        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::text()), safe);
+        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), safe);
     } else {
-        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::text()), h.label);
+        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::TEXT), h.label);
     }
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.needs_person() => {
             // What the person has to fix, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
             let what = human_word(e.code);
-            let _ = write!(out, "{}⚠ {what} ", of(theme::asks()));
+            let _ = write!(out, "{}⚠ {what} ", of(theme::ASKS));
         }
         (Some(e), _) => {
             let stale = is_stale(h);
@@ -369,8 +359,8 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             let off = !stale && h.age.is_some();
             let since = h.down.map(|d| crate::clock::hm(d.max(0) as u64, h.utc));
             let _ = match (off, &since) {
-                (true, Some(t)) => write!(out, "{}· off since {t} ", of(theme::dim())),
-                (true, None) => write!(out, "{}· off ", of(theme::dim())),
+                (true, Some(t)) => write!(out, "{}· off since {t} ", of(theme::DIM)),
+                (true, None) => write!(out, "{}· off ", of(theme::DIM)),
                 (false, Some(t)) => match (h.tick, h.down) {
                     // how long it has been down, m:ss, in steps of 5 s
                     (Some(now), Some(d)) if ticks(h) => {
@@ -378,9 +368,9 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                         write!(
                             out,
                             "{}{} {}{}:{:02}",
-                            of(theme::working()),
+                            of(theme::WORKING),
                             theme::glyph("◐"),
-                            of(theme::dim()),
+                            of(theme::DIM),
                             e / 60,
                             e % 60
                         )
@@ -388,12 +378,12 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                     _ => write!(
                         out,
                         "{}{} {}since {t}",
-                        of(theme::working()),
+                        of(theme::WORKING),
                         theme::glyph("◐"),
-                        of(theme::dim())
+                        of(theme::DIM)
                     ),
                 },
-                (false, None) => write!(out, "{}{}", of(theme::working()), theme::glyph("◐")),
+                (false, None) => write!(out, "{}{}", of(theme::WORKING), theme::glyph("◐")),
             };
             if off {
                 return;
@@ -406,23 +396,23 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
             let _ = match h.age.map(|a| a.as_secs()) {
                 // board 44's "server ◐ 0:42 no route to host": a fixed word for the failure, never what ssh said (above). Only here, in
                 // place of "no answer": one word more for each host down would push the toast off this line when the network goes (audit)
-                None => write!(out, " {}{} ", of(theme::dim()), fail_word(e.code)),
-                Some(0..60) => write!(out, " {}· stale ", of(theme::dim())),
-                Some(s) => write!(out, " {}· stale, seen {}m ago ", of(theme::dim()), s / 60),
+                None => write!(out, " {}{} ", of(theme::DIM), fail_word(e.code)),
+                Some(0..60) => write!(out, " {}· stale ", of(theme::DIM)),
+                Some(s) => write!(out, " {}· stale, seen {}m ago ", of(theme::DIM), s / 60),
             };
         }
         (None, None) => {
-            let _ = write!(out, "{}… ", of(theme::dim()));
+            let _ = write!(out, "{}… ", of(theme::DIM));
         }
         (None, Some(c)) => {
             if own {
-                let _ = write!(out, "{}here ", of(theme::dim()));
+                let _ = write!(out, "{}here ", of(theme::DIM));
             } else {
-                let _ = write!(out, "{}● ", of(theme::done()));
+                let _ = write!(out, "{}● ", of(theme::DONE));
             }
             marks(out, c, paper, true, false);
             if h.rejected > 0 {
-                let _ = write!(out, "{}?{} ", of(theme::dim()), h.rejected);
+                let _ = write!(out, "{}?{} ", of(theme::DIM), h.rejected);
             }
         }
     }
@@ -1002,5 +992,49 @@ mod tests {
             b.hosts
         );
         assert!(!b.hosts.contains("#(") && !b.hosts.contains('%'));
+    }
+
+    /// The hosts line and the counts pill are pushed into bar.nix's dark status line: whatever theme is running, they hold DARK's colours.
+    #[test]
+    fn the_pushed_bar_is_dark_in_the_light_theme() {
+        use daneel_core::theme::{DARK, DARK_EXTRAS, LIGHT, LIGHT_EXTRAS};
+        let _one = crate::THEME.lock().unwrap_or_else(|e| e.into_inner());
+        theme::install(&LIGHT, "light", false, false);
+        let c = Counts {
+            blocked: 1,
+            error: 1,
+            done: 1,
+            working: 1,
+            idle: 0,
+        };
+        let off = Error::new(Code::HostTimeout, "x");
+        let host = |error, counts| HostStatus {
+            host: "host-b",
+            label: "host-b",
+            counts,
+            rejected: 1,
+            error,
+            age: Some(Duration::from_secs(5)),
+            stale: Stale::DEFAULT,
+            down: Some(1000),
+            utc: 0,
+            tick: Some(1067),
+            back: true,
+        };
+        let b = bar(&[host(None, Some(c)), host(Some(&off), None)], None, true);
+        let popup = crate::menu::settings_popup("daneel", "bar");
+        let all = [b.hosts, b.counts, counts(c, true, [true; 4]), popup].join("\n");
+        theme::install(&DARK, "dark", false, false);
+        let mut own_light: Vec<u32> = LIGHT_EXTRAS.array().to_vec();
+        own_light.extend(theme::TOKENS.iter().filter_map(|t| LIGHT.get(t)));
+        let shared: Vec<u32> = theme::TOKENS
+            .iter()
+            .filter_map(|t| DARK.get(t))
+            .chain(DARK_EXTRAS.array())
+            .collect();
+        for c in own_light.iter().filter(|c| !shared.contains(c)) {
+            assert!(!all.contains(&format!("#{c:06x}")), "{c:06x} in {all}");
+        }
+        assert!(all.contains(&format!("#{:06x}", theme::COUNTS)));
     }
 }

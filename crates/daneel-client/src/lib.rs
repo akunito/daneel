@@ -176,12 +176,25 @@ fn verdict<'e>(errors: impl Iterator<Item = &'e Error>, hosts: usize) -> Option<
     ))
 }
 
+/// The effective no-colour mode: `theme.no_color`, with `auto` following NO_COLOR.
+pub fn is_plain(t: &daneel_core::config::ThemeSettings) -> bool {
+    t.plain(std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
+}
+
+/// Whether a switch from one theme to another needs the whole screen drawn: the cells of a frame are the same with or without colour, and
+/// `draw` sends only the cells that differ.
+pub fn needs_full_redraw(
+    old: &daneel_core::config::ThemeSettings,
+    new: &daneel_core::config::ThemeSettings,
+) -> bool {
+    is_plain(old) != is_plain(new) || old.ascii() != new.ascii()
+}
+
 /// Installs what a process draws with: the colours, no colour, the glyphs. The one place that reads NO_COLOR (no-color.org: set and not empty);
 /// core is given a bool. The backgrounds that mark a selection or a cursor become reverse video without colour.
 pub fn install_theme(t: &daneel_core::config::ThemeSettings) {
     use daneel_core::theme;
-    let env = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    let plain = t.plain(env);
+    let plain = is_plain(t);
     theme::install(&t.colours, t.name, plain, t.ascii());
     daneel_term::set_plain(
         plain,
@@ -191,5 +204,44 @@ pub fn install_theme(t: &daneel_core::config::ThemeSettings) {
             daneel_term::rgb(theme::ui()),
             daneel_term::rgb(theme::active()),
         ],
+        daneel_term::rgb(theme::dim()),
     );
+}
+
+/// Tests that install a theme take this: the theme is process-wide.
+#[cfg(test)]
+pub(crate) static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daneel_core::config::{Contrast, Glyphs, NoColor, ThemeSettings};
+
+    fn t(no_color: NoColor, glyphs: Glyphs, name: &'static str) -> ThemeSettings {
+        let colours = if name == "light" {
+            daneel_core::theme::LIGHT
+        } else {
+            daneel_core::theme::DARK
+        };
+        ThemeSettings {
+            name,
+            no_color,
+            glyphs,
+            contrast: Contrast::Warn,
+            own: 0,
+            colours,
+        }
+    }
+
+    /// Only a change of what the terminal is told with the same cells (colour off or on, ascii) needs the screen drawn whole.
+    #[test]
+    fn a_full_redraw_is_for_no_colour_and_ascii() {
+        use {Glyphs::*, NoColor::*};
+        let base = t(Off, Unicode, "dark");
+        assert!(needs_full_redraw(&base, &t(On, Unicode, "dark")));
+        assert!(needs_full_redraw(&t(On, Unicode, "dark"), &base));
+        assert!(needs_full_redraw(&base, &t(Off, Ascii, "dark")));
+        assert!(!needs_full_redraw(&base, &t(Off, Unicode, "light")));
+        assert!(!needs_full_redraw(&base, &base));
+    }
 }

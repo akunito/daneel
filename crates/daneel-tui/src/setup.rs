@@ -285,7 +285,7 @@ impl Setup {
         for (i, title) in STEPS.iter().enumerate() {
             let n = i + 1;
             let (mark, style) = match n.cmp(&self.step) {
-                std::cmp::Ordering::Less => ("✓", dim_style()),
+                std::cmp::Ordering::Less => (daneel_core::theme::glyph("✓"), dim_style()),
                 std::cmp::Ordering::Equal => ("▸", head_style()),
                 std::cmp::Ordering::Greater => ("·", dim_style()),
             };
@@ -364,12 +364,19 @@ impl Setup {
                             Checked::Ok { agent, tmux } => {
                                 line!(
                                     5,
-                                    &format!("✓ {host} agent {agent} · tmux {tmux}"),
+                                    &format!(
+                                        "{} {host} agent {agent} · tmux {tmux}",
+                                        daneel_core::theme::glyph("✓")
+                                    ),
                                     words_style()
                                 );
                             }
                             Checked::Failed { why, todo } => {
-                                line!(5, &format!("⚠ {host} {why}"), trouble_style());
+                                line!(
+                                    5,
+                                    &format!("{} {host} {why}", daneel_core::theme::glyph("⚠")),
+                                    trouble_style()
+                                );
                                 if let Some(t) = todo {
                                     line!(7, &format!("for you to do: {t}"), words_style());
                                 }

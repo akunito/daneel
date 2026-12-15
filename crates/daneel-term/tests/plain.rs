@@ -17,6 +17,16 @@ fn no_colour_leaves_shape_bold_and_reverse() {
         attrs: 0,
     };
     f.put(0, 0, "heading", own, 20);
+    f.put(
+        0,
+        2,
+        "faint",
+        Style {
+            fg: rgb(0x949dad),
+            ..Style::default()
+        },
+        20,
+    );
     f.paint(1, row);
     f.put(
         0,
@@ -38,9 +48,9 @@ fn no_colour_leaves_shape_bold_and_reverse() {
         coloured.contains("38;2;") && coloured.contains("48;2;"),
         "{coloured:?}"
     );
-    set_plain(true, [selected, 0, 0, 0]);
+    set_plain(true, [selected, 0, 0, 0], rgb(0x949dad));
     let out = drawn(&f);
-    set_plain(false, [0; 4]);
+    set_plain(false, [0; 4], 0);
     assert!(!out.contains("38;2;") && !out.contains("48;2;"), "{out:?}");
     assert!(!out.contains(";3") && !out.contains(";4"), "{out:?}");
     assert!(out.contains("\x1b[0;1mh"), "bold stays: {out:?}");
@@ -48,5 +58,6 @@ fn no_colour_leaves_shape_bold_and_reverse() {
         out.contains("\x1b[0;7ms"),
         "the selected row is reversed: {out:?}"
     );
+    assert!(out.contains("\x1b[0;2mf"), "what was dim is faint: {out:?}");
     assert_eq!(plain(row), row, "off: itself");
 }

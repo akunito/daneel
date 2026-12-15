@@ -2,6 +2,7 @@
 //! pushes what each client shows as DANEEL_TOAST: `␞PID␟TEXT␞PID␟TEXT␞`, one entry per client pid, which the bar's format picks by
 //! `#{client_pid}` (measured on 3.7b and 3.8a: three clients on one session each show only their own). Time is milliseconds from the caller,
 //! so the rules are tested without a clock.
+//! Colours here are the DARK constants, never the running theme: bar.nix draws a dark status line, so a light theme would make the bar two-tone until the module follows theme.name.
 
 use daneel_core::theme;
 use daneel_term::{columns, fits};
@@ -401,24 +402,24 @@ fn drawn(t: &Toast, frame: u64) -> String {
         text = text.chars().take(keep).collect();
     }
     let paper = if t.kind == Kind::Failure {
-        theme::toast_failure()
+        theme::TOAST_FAILURE
     } else {
-        theme::title()
+        theme::TITLE
     };
     let ink = match t.kind {
-        Kind::Failure => theme::error(),
+        Kind::Failure => theme::ERROR,
         // an agent's toast (ANSWER d5e (2)) is a host toast with the mark of its state, in that state's colour
-        Kind::Host if t.glyph == '!' => theme::asks(),
-        Kind::Host if t.glyph == '✗' => theme::error(),
-        Kind::Host => theme::host(),
-        Kind::Result => theme::ui(),
-        Kind::Hint => theme::dim(),
+        Kind::Host if t.glyph == '!' => theme::ASKS,
+        Kind::Host if t.glyph == '✗' => theme::ERROR,
+        Kind::Host => theme::HOST,
+        Kind::Result => theme::UI,
+        Kind::Hint => theme::DIM,
     };
     let text = text.replace('#', "##");
     debug_assert!(columns(&clean[..end]) <= CELLS - 3);
     format!(
         "#[fg=#{ink:06x},bg=#{paper:06x}] {glyph} #[fg=#{:06x}]{text} #[default]",
-        theme::text()
+        theme::TEXT
     )
 }
 
@@ -454,18 +455,13 @@ fn led(lead: &str, clean: &str, frame: u64) -> String {
     let rest: String = shown.chars().take(keep).skip(main_chars + 1).collect();
     let mut out = format!(
         "#[bg=#{:06x}] #[fg=#{:06x},bold]{lead}#[nobold] #[fg=#{:06x}]{}",
-        theme::title(),
-        theme::ui(),
-        theme::text(),
+        theme::TITLE,
+        theme::UI,
+        theme::TEXT,
         head.replace('#', "##")
     );
     if !rest.is_empty() {
-        let _ = write!(
-            out,
-            " #[fg=#{:06x}]{}",
-            theme::dim(),
-            rest.replace('#', "##")
-        );
+        let _ = write!(out, " #[fg=#{:06x}]{}", theme::DIM, rest.replace('#', "##"));
     }
     out.push_str(" #[default]");
     out
