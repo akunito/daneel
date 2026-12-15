@@ -160,7 +160,9 @@ view_on() {
 	rc=$?
 	# A client that was detached or got a TERM has no session any more by the time of client-detached, so its hook did not run; and what could not be
 	# attached never had one. Killing the session from here would run the user's hooks, as `set-hook -R` does; from a hook it does not (all measured on 3.7b).
-	[ "$rc" -ge 128 ] || tmux -N "$1" "$2" rename-session -t "=$view:" "${view}_" 2>/dev/null
+	# with the time limit of every other call: this shell ignores HUP here, so a server that does not answer would keep it for ever
+	# shellcheck disable=SC2086 # $limit is a command and its arguments
+	[ "$rc" -ge 128 ] || $limit tmux -N "$1" "$2" rename-session -t "=$view:" "${view}_" 2>/dev/null
 	exit "$rc"
 }
 

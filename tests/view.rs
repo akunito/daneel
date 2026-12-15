@@ -277,6 +277,74 @@ fn a_hangup_closes_it_without_the_client_hook() {
     }
 }
 
+/// While its shell ignores HUP, a server that does not answer must not keep it: the rename after a hangup has the agent's time limit too, so the
+/// shell ends and no tmux client of that server is left (a tmux that never answers rename-session stands in for a hung server).
+#[test]
+fn a_hangup_leaves_nothing_running_when_the_server_hangs() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vhang", AGENT);
+    let real = std::process::Command::new("sh")
+        .args(["-c", "command -v tmux"])
+        .output()
+        .expect("sh");
+    let real = String::from_utf8(real.stdout).expect("utf-8");
+    let bin = t.there.root().join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let fake = bin.join("tmux");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" rename-session \"*) while :; do sleep 1; done ;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    )
+    .expect("write");
+    let mut mode = std::fs::metadata(&fake).expect("stat").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+    std::fs::set_permissions(&fake, mode).expect("chmod");
+    let line = format!(
+        "PATH={}:$PATH DANEEL_TMUX_TIMEOUT=1 {}",
+        bin.display(),
+        t.line(&t.server(), &t.pane("lab:1"))
+    );
+    t.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    t.there
+        .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+            c.contains("_dnl_")
+        });
+    t.sees("SECOND");
+    t.here
+        .ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+    let server = t.there.ok(&["display-message", "-p", "#{pid}"]);
+    let agent = t.agent.to_str().expect("utf-8").to_owned();
+    let sock = t.there.sock().to_string();
+    let left = || {
+        let mut found = Vec::new();
+        for pattern in [&agent, &sock] {
+            let o = std::process::Command::new("pgrep")
+                .args(["-a", "-f", pattern])
+                .output()
+                .expect("pgrep");
+            for l in String::from_utf8_lossy(&o.stdout).lines() {
+                if l.split(' ').next() != Some(server.trim()) {
+                    found.push(l.to_owned());
+                }
+            }
+        }
+        if found.is_empty() {
+            Ok(())
+        } else {
+            Err(found.join("\n"))
+        }
+    };
+    let ms = std::time::Duration::from_millis;
+    if let Err(e) = daneel_lab::try_until("nothing left", ms(8000), ms(50), left) {
+        panic!("still running 8 s after the hangup:\n{e}");
+    }
+}
+
 #[test]
 fn closing_it_runs_no_hook_of_the_user() {
     if tmux_present() {
