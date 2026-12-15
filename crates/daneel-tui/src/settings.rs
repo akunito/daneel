@@ -582,21 +582,19 @@ impl Settings {
         let c = self.capture.as_ref()?;
         let k = c.last.as_deref()?;
         let name = c.field.strip_prefix(KEYS_PREFIX)?;
-        let mut km = self.keymap();
+        let before = self.keymap();
+        let mut km = before.clone();
         if !c.got.is_empty() {
             km.set(name, c.got.clone());
         }
         let claim = km.claim(name, k);
-        let left = match claim {
-            Claim::Takes(other) => {
-                let mut after = km.clone();
-                let mut mine = c.got.clone();
-                mine.push(k.to_owned());
-                after.set(name, mine);
-                after.keyless().find(|n| *n == other)
-            }
-            _ => None,
-        };
+        // over every key given, those kept with tab too (re-review D6b 1): an action that had keys and would have none
+        let mut after = km.clone();
+        let mut mine = c.got.clone();
+        mine.push(k.to_owned());
+        after.set(name, mine);
+        let had = |n: &str| before.all().any(|(m, keys)| m == n && !keys.is_empty());
+        let left = after.keyless().find(|n| *n != name && had(n));
         Some((claim, left))
     }
 
@@ -1931,7 +1929,11 @@ mod tests {
         s.key(Key::Char('n'));
         s.key(Key::Tab);
         s.key(Key::Char('o'));
-        assert_eq!(s.claim(), Some((Claim::Free, None)));
+        assert_eq!(
+            s.claim(),
+            Some((Claim::Free, Some("down"))),
+            "n, kept with tab, leaves down none: the screen says so"
+        );
         s.key(Key::Enter);
         assert_eq!(pend(&s, "panel.keys.open"), Some("[\"n\", \"o\"]"));
         assert_eq!(pend(&s, "panel.keys.down"), Some("[]"), "n was down's own");
@@ -1960,6 +1962,14 @@ mod tests {
     fn taking_a_shared_own_key_checks_clean() {
         let d = std::env::temp_dir().join(format!("dt-settings-take-{}", std::process::id()));
         std::fs::create_dir_all(&d).expect("mkdir");
+        // removed even when an expect below fails (re-review D6b 3)
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _gone = Gone(d.clone());
         std::fs::write(d.join("config.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
         std::fs::write(d.join("local.toml"), "[self]\nname = \"host-a\"\n").expect("write");
         let explained = daneel_core::config::Layers::load(&d)
@@ -1971,7 +1981,6 @@ mod tests {
         s.key(Key::Enter);
         assert_eq!(pend(&s, "panel.keys.down"), Some("[]"));
         let e = check(&d, &s.plan());
-        std::fs::remove_dir_all(&d).expect("rm");
         assert!(e.is_none(), "{e:?}");
     }
 }

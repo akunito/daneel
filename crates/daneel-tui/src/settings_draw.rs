@@ -315,14 +315,14 @@ impl Settings {
                         Claim::Unfit(why) => notes.push((format!("✗ {why}"), TROUBLE)),
                         Claim::Already => notes.push(("✓ already its key".to_owned(), WORDS)),
                         Claim::Takes(other) => {
-                            notes.push((format!("⚠ takes it from {other}"), HEAD));
-                            if left.is_some() {
-                                notes.push((format!("  {other} is left with no key"), DIM));
-                            }
+                            notes.push((format!("⚠ takes it from {other}"), HEAD))
                         }
                         Claim::Free => {
                             notes.push((format!("✓ no other panel action has {k}"), WORDS))
                         }
+                    }
+                    if let Some(other) = left {
+                        notes.push((format!("  {other} is left with no key"), DIM));
                     }
                 }
                 _ => {}
@@ -377,7 +377,9 @@ impl Settings {
                             .all()
                             .find(|(n, _)| *n == name)
                             .map(|(_, k)| k.join(" "))
-                            .unwrap_or_default();
+                            .filter(|k| !k.is_empty())
+                            // every preset key taken by others (re-review D6b 2)
+                            .unwrap_or_else(|| "none".to_owned());
                         (own.as_str(), if on { SELECTED } else { DIM })
                     }
                     _ => {
