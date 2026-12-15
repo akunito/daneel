@@ -17,7 +17,7 @@
  !         asks → errors → done → working → all                 |
  a         next that needs you (prefix a)                       |
  b         back where it began (prefix b)                       |
- N         notifications                                        |
+ N         missed notifications                                 |
  mouse click: counts → panel by state · chip → panel by host ·… |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
@@ -42,7 +42,7 @@ diiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjd|
 diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|

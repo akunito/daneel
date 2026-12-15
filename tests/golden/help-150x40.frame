@@ -17,7 +17,7 @@
  !         asks → errors → done → working → all   s         swap with…                             g         daneel panel                             |
  a         next that needs you (prefix a)         < >       swap left · right (tab menu)           a         next that needs you                      |
  b         back where it began (prefix b)         t         new tab (tab menu)                     b         back                                     |
- N         notifications                          | -       split beside · below                   u         menu of this tab                         |
+ N         missed notifications                   | -       split beside · below                   u         menu of this tab                         |
  u         undo the last move, snooze, seen       M         clicks go to the app                   v         command palette                          |
                                                   R         respawn (tab menu)                     g?        this screen                              |
                                                   X         close view · kill · close pane                                                            |
@@ -58,7 +58,7 @@ diiiidddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddd
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjdddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeeeddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddeddddddddddddddddddddddddddddddddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddddddddjjjdddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddjdddddddddjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddedddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddeeddddddddddddddddddddddddddddddddddddddddddddddddd|
 ddddddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
