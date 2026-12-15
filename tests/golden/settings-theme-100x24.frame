@@ -1,0 +1,54 @@
+ daneel settings › theme   host-a · files                                                       esc |
+ General          1   theme  0 fields                                 pending · 0                   |
+ Hosts            0                                                                                 |
+ Bar              6   nothing here yet                                nothing pending               |
+ Mouse & drag     1   theme tokens come with D6c: today they are      A apply  U revert all         |
+ Keys             1   built in                                                                      |
+ Theme            0                                                                                 |
+ Motion           0                                                                                 |
+ Notifications    0                                                                                 |
+ Privacy & expo…  0                                                                                 |
+ Plugins          0                                                                                 |
+ Advanced         0                                                                                 |
+                                                                                                    |
+ layers, last wins                                                                                  |
+ default                                                                                            |
+ config.toml                                                                                        |
+ config.d/*                                                                                         |
+ machine.host-a                                                                                     |
+ local.toml                                                                                         |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+ ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
+ A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close  |
+
+.aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.......................................................bbb.|
+cccccccccccccccccccc..aaaaa..bbbbbbbb.................................aaaaaaaaaaa...................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc..cccccccccccccccc................................bbbbbbbbbbbbbbb...............|
+cccccccccccccccccccc..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......ccccccccccccccccccccc.........|
+cccccccccccccccccccc..bbbbbbbb......................................................................|
+dddddddddddddddddddd................................................................................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc................................................................................|
+....................................................................................................|
+.bbbbbbbbbbbbbbbbb..................................................................................|
+.bbbbbbb............................................................................................|
+.bbbbbbbbbbb........................................................................................|
+.bbbbbbbbbb.........................................................................................|
+.bbbbbbbbbbbbbb.....................................................................................|
+.bbbbbbbbbb.........................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#c9d1dc
+d: fg=#c9d1dc bg=#2a3242

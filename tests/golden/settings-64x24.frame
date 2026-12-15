@@ -1,0 +1,56 @@
+ daneel settings › bar                ●2 pending  ✗1 wrong  esc |
+ General          1   bar  6 fields                             |
+ Hosts            0                                             |
+ Bar ●2           6     key              value     source       |
+ Mouse & drag     1   ✗ bar.rows_max     bogus     config.toml  |
+ Keys             1     how many lines of tabs the bar may tak… |
+ Theme            0     ✗ not a number · Apply waits until it … |
+ Motion           0   ● bar.counts_fixed false     local.toml   |
+ Notifications    0     bar.key_strip    true      default      |
+ Privacy & expo…  0     bar.clock        true      default      |
+ Plugins          0     bar.ctx.show     true      default      |
+ Advanced         0     bar.ctx.warn_pct 80        local.toml   |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ ↑↓ field ←→ section ⏎ edit space toggle / search all keys      |
+ A apply · u revert field · Z default · E override locally · y… |
+
+.aaaaaaaaaaaaaaaaaaaaa................aaaaaaaaaa..bbbbbbbb..ccc.|
+dddddddddddddddddddd..aaa..cccccccc.............................|
+dddddddddddddddddddd............................................|
+eeeeeeeeeeeeeeeeeeee....ccc..............ccccc.....cccccc.......|
+dddddddddddddddddddd..feeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.|
+dddddddddddddddddddd....ccccccccccccccccccccccccccccccccccccccc.|
+dddddddddddddddddddd....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
+dddddddddddddddddddd..a.dddddddddddddddd.aaaaa.....cccccccccc...|
+dddddddddddddddddddd....ddddddddddddd....dddd......ccccccc......|
+dddddddddddddddddddd....ddddddddd........dddd......ccccccc......|
+dddddddddddddddddddd....dddddddddddd.....dddd......ccccccc......|
+dddddddddddddddddddd....dddddddddddddddd.dd........cccccccccc...|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......|
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.|
+
+a: fg=#c9d1dc bold
+b: fg=#f27a80
+c: fg=#949dad
+d: fg=#c9d1dc
+e: fg=#c9d1dc bg=#2a3242
+f: fg=#f27a80 bg=#2a3242

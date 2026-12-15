@@ -1,0 +1,48 @@
+ daneel settings › bar  ●2 pending  ✗1 wrong  esc |
+ ‹ Bar ›                                          |
+ bar  6 fields                                    |
+                                                  |
+   key              value    source      scope    |
+ ✗ bar.rows_max     bogus    config.toml machine  |
+   how many lines of tabs the bar may take; the … |
+   ✗ not a number · Apply waits until it is       |
+ ● bar.counts_fixed false    local.toml  machine  |
+   bar.key_strip    true     default     machine  |
+   bar.clock        true     default     machine  |
+   bar.ctx.show     true     default     shared   |
+   bar.ctx.warn_pct 80       local.toml  shared   |
+                                                  |
+                                                  |
+                                                  |
+                                                  |
+                                                  |
+ ↑↓ field ←→ section ⏎ edit space toggle / searc… |
+ A apply · u revert field · Z default · E overri… |
+
+.aaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaa..bbbbbbbb..ccc.|
+.aaaaaaa..........................................|
+.aaa..cccccccc....................................|
+..................................................|
+...ccc..............ccccc....cccccc......ccccc....|
+.deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.|
+...cccccccccccccccccccccccccccccccccccccccccccccc.|
+...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
+.a.ffffffffffffffff.aaaaa....cccccccccc..ccccccc..|
+...fffffffffffff....ffff.....ccccccc.....ccccccc..|
+...fffffffff........ffff.....ccccccc.....ccccccc..|
+...ffffffffffff.....ffff.....ccccccc.....cccccc...|
+...ffffffffffffffff.ff.......cccccccccc..cccccc...|
+..................................................|
+..................................................|
+..................................................|
+..................................................|
+..................................................|
+.cccccccccccccccccccccccccccccccccccccccccccccccc.|
+.cccccccccccccccccccccccccccccccccccccccccccccccc.|
+
+a: fg=#c9d1dc bold
+b: fg=#f27a80
+c: fg=#949dad
+d: fg=#f27a80 bg=#2a3242
+e: fg=#c9d1dc bg=#2a3242
+f: fg=#c9d1dc

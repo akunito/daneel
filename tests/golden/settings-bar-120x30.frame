@@ -1,0 +1,68 @@
+ daneel settings › bar   host-a · files                                                       ●2 pending  ✗1 wrong  esc |
+ General          1   bar  6 fields                                                       pending · 2                   |
+ Hosts            0                                                                                                     |
+ Bar ●2           6     key              value                       source      scope    → config.toml [machine]       |
+ Mouse & drag     1   ✗ bar.rows_max     bogus                       config.toml machine  ✗ bar.rows_max  3 → bogus     |
+ Keys             1     how many lines of tabs the bar may take; the last of them scroll…   not a number                |
+ Theme            0     ✗ not a number · Apply waits until it is                          ● bar.counts_fixed  true → f… |
+ Motion           0   ● bar.counts_fixed false                       local.toml  machine                                |
+ Notifications    0     bar.key_strip    true                        default     machine  A apply  U revert all         |
+ Privacy & expo…  0     bar.clock        true                        default     machine  apply waits: 1 field is wrong |
+ Plugins          0     bar.ctx.show     true                        default     shared                                 |
+ Advanced         0     bar.ctx.warn_pct 80                          local.toml  shared                                 |
+                                                                                                                        |
+ layers, last wins                                                                                                      |
+ default                                                                                                                |
+ config.toml                                                                                                            |
+ config.d/*                                                                                                             |
+ machine.host-a                                                                                                         |
+ local.toml                                                                                                             |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+                                                                                                                        |
+ ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
+ A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close                      |
+
+.aaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.......................................................aaaaaaaaaa..cccccccc..bbb.|
+dddddddddddddddddddd..aaa..bbbbbbbb.......................................................aaaaaaaaaaa...................|
+dddddddddddddddddddd....................................................................................................|
+eeeeeeeeeeeeeeeeeeee....bbb..............bbbbb.......................bbbbbb......bbbbb....aaaaaaaaaaaaaaaaaaaaaaa.......|
+dddddddddddddddddddd..feeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.ccccccccccccccccccccccccc.....|
+dddddddddddddddddddd....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...bbbbbbbbbbbb................|
+dddddddddddddddddddd....cccccccccccccccccccccccccccccccccccccccc..........................ddddddddddddddddddddddddddddd.|
+dddddddddddddddddddd..a.dddddddddddddddd.aaaaa.......................bbbbbbbbbb..bbbbbbb................................|
+dddddddddddddddddddd....ddddddddddddd....dddd........................bbbbbbb.....bbbbbbb..ddddddddddddddddddddd.........|
+dddddddddddddddddddd....ddddddddd........dddd........................bbbbbbb.....bbbbbbb..ccccccccccccccccccccccccccccc.|
+dddddddddddddddddddd....dddddddddddd.....dddd........................bbbbbbb.....bbbbbb.................................|
+dddddddddddddddddddd....dddddddddddddddd.dd..........................bbbbbbbbbb..bbbbbb.................................|
+........................................................................................................................|
+.bbbbbbbbbbbbbbbbb......................................................................................................|
+.bbbbbbb................................................................................................................|
+.bbbbbbbbbbb............................................................................................................|
+.bbbbbbbbbb.............................................................................................................|
+.bbbbbbbbbbbbbb.........................................................................................................|
+.bbbbbbbbbb.............................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+........................................................................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#f27a80
+d: fg=#c9d1dc
+e: fg=#c9d1dc bg=#2a3242
+f: fg=#f27a80 bg=#2a3242
