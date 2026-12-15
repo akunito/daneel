@@ -1157,3 +1157,23 @@ fn a_plan_is_checked_as_a_whole() {
         "[self]\nname = \"host-b\"\n"
     );
 }
+
+/// Re-review 2: a plan that takes self.name out has no machine table to put machine keys in.
+#[test]
+fn a_plan_without_a_name_has_no_machine_table() {
+    use daneel_core::config::edit::set_plan;
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("plan-noname");
+    d.put("config.toml", "[hosts.host-a]\n");
+    d.put("local.toml", "[self]\nname = \"host-b\"\n");
+    let plan = vec![
+        (
+            Scope::Machine,
+            vec![("bar.clock".to_owned(), Some("false".to_owned()))],
+        ),
+        (Scope::Local, vec![("self.name".to_owned(), None)]),
+    ];
+    let e = set_plan(&d.0, &plan, true).expect_err("no name");
+    assert_eq!(e.code, Code::Usage, "{e:?}");
+    assert!(e.human.is_some());
+}

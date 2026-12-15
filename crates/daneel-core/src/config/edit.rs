@@ -80,9 +80,13 @@ pub struct Planned {
 }
 
 impl Planned {
-    /// Each file in turn, each atomically; an error names the file, and the files before it are written.
-    pub fn write(&self) -> Result<(), Error> {
-        self.changes.iter().try_for_each(Change::write)
+    /// Each file in turn, each atomically. An error with how many files were written before it (re-review 3: their changes are made, the
+    /// rest are not).
+    pub fn write(&self) -> Result<(), (usize, Error)> {
+        for (n, c) in self.changes.iter().enumerate() {
+            c.write().map_err(|e| (n, e))?;
+        }
+        Ok(())
     }
 }
 
@@ -118,6 +122,14 @@ pub fn set_plan(dir: &Path, plan: &[(Scope, Edits)], dry: bool) -> Result<Planne
         };
         let prefix: Vec<String> = match (scope, &named) {
             (Scope::Machine, Some(Some(n))) => vec!["machine".to_owned(), n.clone()],
+            // re-review 2: the old name's table would be ignored once the name goes
+            (Scope::Machine, Some(None)) => {
+                return Err(Error::new(
+                    Code::Usage,
+                    "this change unsets self.name: the machine table has no name to go under",
+                )
+                .human("apply the machine keys before taking the name out, or set them in local.toml (E)"));
+            }
             (Scope::Machine, _) => machine_prefix(dir)?,
             _ => Vec::new(),
         };

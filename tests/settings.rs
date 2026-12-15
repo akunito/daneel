@@ -68,8 +68,7 @@ fn plain(d: &Path) {
 }
 
 /// The selected row is the one that has the selection background (measured: `capture-pane -e` puts `48;2;42;50;66m` before the row's two spaces and
-/// its key; the section list's selected name has the same background and a different text). Down until the key is selected; a search is no way
-/// to it: while one is open space and A are typed into it, and esc clears it and the row with it.
+/// its key; the section list's selected name has the same background and a different text). Down until the key is selected.
 fn goto(p: &Pop, key: &str) {
     let mark = format!("48;2;42;50;66m  {key} ");
     let selected = || {
@@ -209,4 +208,39 @@ fn it_asks_once_before_leaving_with_changes_pending() {
     p.sees("rc 0");
     assert_eq!(p.file("config.toml"), SHARED);
     assert_eq!(p.file("local.toml"), LOCAL);
+}
+
+/// Re-review 1: an Apply that names this machine opens its machine table at once, not at the next popup.
+#[test]
+fn naming_the_machine_opens_its_table() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setname", "bar", |d| {
+        std::fs::write(d.join("config.toml"), SHARED).unwrap();
+    });
+    p.sees("daneel settings › bar");
+    goto(&p, "bar.clock");
+    p.send(&["Space"]);
+    p.sees("no name");
+    p.send(&["Left", "Left"]);
+    p.sees("daneel settings › general");
+    goto(&p, "self.name");
+    p.send(&["Enter"]);
+    p.text("host-c");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    p.send(&["Right", "Right"]);
+    p.sees("daneel settings › bar");
+    goto(&p, "bar.clock");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    assert_eq!(
+        p.file("config.toml"),
+        format!("{SHARED}\n[machine.host-c.bar]\nclock = false\n")
+    );
 }

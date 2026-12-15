@@ -120,6 +120,8 @@ enum Layer {
     Config,
     /// A file of `config.d`, which goes after config.toml.
     Part,
+    /// The machine table of a `config.d` file, which goes after config.toml's (re-review 4).
+    PartMachine,
 }
 
 fn layer_of(source: &str, machine: bool) -> Layer {
@@ -136,6 +138,7 @@ fn layer_of(source: &str, machine: bool) -> Layer {
         .and_then(|n| n.to_str())
         .unwrap_or("");
     match (machine, name, parent) {
+        (true, _, "config.d") => Layer::PartMachine,
         (true, ..) => Layer::Machine,
         (_, "local.toml" | "local.json", _) => Layer::Local,
         (_, _, "config.d") => Layer::Part,
@@ -202,6 +205,7 @@ impl Field {
         match layer_of(s, self.machine.first() == Some(&true)) {
             Layer::Machine => "machine table".to_owned(),
             Layer::Part => format!("config.d/{name}"),
+            Layer::PartMachine => format!("config.d/{name} [machine]"),
             _ => name.to_owned(),
         }
     }
@@ -219,10 +223,16 @@ impl Field {
         })
     }
 
-    /// A file of config.d wins over config.toml: a shared change there would not show.
+    /// A file of config.d wins over config.toml: a shared change there would not show, nor a machine one where its machine table sets it.
     fn hidden(&self) -> Option<String> {
         let first = self.from.first()?;
-        (self.scope == Scope::Shared && layer_of(first, false) == Layer::Part).then(|| {
+        let layer = layer_of(first, self.machine.first() == Some(&true));
+        let hides = matches!(
+            (self.scope, layer),
+            (Scope::Shared, Layer::Part | Layer::PartMachine)
+                | (Scope::Machine, Layer::PartMachine)
+        );
+        hides.then(|| {
             format!(
                 "{} sets it after config.toml: change it there, or E overrides it here",
                 self.source()
@@ -422,7 +432,7 @@ impl Settings {
         if let Some(why) = self.locked(scope) {
             return Some(format!("{} is read-only here: {why}", f.key));
         }
-        if scope == Scope::Shared && self.pending_of(&f.key).is_none() {
+        if scope != Scope::Local && self.pending_of(&f.key).is_none() {
             return f.hidden();
         }
         None
@@ -693,15 +703,15 @@ impl Settings {
     /// what the files say now, `None` when the configuration no longer loads (the rows stay, the written changes go all the same).
     pub fn applied(
         &mut self,
-        written: bool,
+        written: &[Scope],
         failed: Option<&Error>,
         explained: Option<Vec<Explained>>,
     ) {
-        let done = if written {
-            std::mem::take(&mut self.pending)
-        } else {
-            Vec::new()
-        };
+        let (done, kept): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|p| written.contains(&p.scope));
+        self.pending = kept;
+        let written = !done.is_empty();
         for p in &done {
             let needs = keys::find(&p.key).is_some_and(|k| k.apply != keys::Apply::Open);
             if needs && !self.reload.contains(&p.key) {
@@ -729,7 +739,8 @@ impl Settings {
             Some(e) if written => format!("written, then: {}", e.message),
             Some(e) => format!("nothing written: {}", e.message),
         });
-        if let (Some(e), false) = (failed, written) {
+        // what is still pending is what the error is about
+        if let Some(e) = failed {
             self.checked(Some(e));
         }
     }
@@ -751,13 +762,24 @@ pub fn check(dir: &Path, plan: &[(Scope, Edits)]) -> Option<Error> {
 
 /// Apply (DECISION d6-write, audit D6a 1): every file's new text checked together, nothing written unless all of it is right; then each file
 /// atomically, under one lock. Whether anything was written, and what went wrong.
-pub fn apply(dir: &Path, plan: &[(Scope, Edits)]) -> (bool, Option<Error>) {
+pub fn apply(dir: &Path, plan: &[(Scope, Edits)]) -> (Vec<Scope>, Option<Error>) {
+    let scopes = |files: &[edit::Change]| -> Vec<Scope> {
+        let mut out = Vec::new();
+        for c in files {
+            if c.file.file_name().is_some_and(|n| n == "local.toml") {
+                out.push(Scope::Local);
+            } else {
+                out.extend([Scope::Shared, Scope::Machine]);
+            }
+        }
+        out
+    };
     match edit::set_plan(dir, plan, false) {
-        Err(e) => (false, Some(e)),
+        Err(e) => (Vec::new(), Some(e)),
         Ok(p) => match p.write() {
-            Ok(()) => (true, None),
-            // a file after the first may have failed: the first ones are written
-            Err(e) => (true, Some(e)),
+            Ok(()) => (scopes(&p.changes), None),
+            // re-review 3: the files before the failing one are written, their changes made; the rest stay pending
+            Err((n, e)) => (scopes(&p.changes[..n]), Some(e)),
         },
     }
 }
@@ -790,11 +812,7 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
     use std::time::Duration;
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
-    s.me = Layers::load(dir)
-        .and_then(|l| l.config())
-        .ok()
-        .and_then(|c| c.self_name)
-        .unwrap_or_default();
+    s.me = name(dir);
     let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -835,8 +853,11 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
                 }
                 Some(Ask::Apply) => {
                     let (written, failed) = apply(dir, &s.plan());
+                    // re-review 1: an Apply may name this machine (or lock a file): what is writable, and the name, are read again
+                    s.locked = locked(dir);
+                    s.me = name(dir);
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
-                    s.applied(written, failed.as_ref(), explain().ok());
+                    s.applied(&written, failed.as_ref(), explain().ok());
                 }
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
@@ -861,6 +882,15 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
             }
         }
     }
+}
+
+/// This machine's name (self.name), or empty.
+fn name(dir: &Path) -> String {
+    daneel_core::config::Layers::load(dir)
+        .and_then(|l| l.config())
+        .ok()
+        .and_then(|c| c.self_name)
+        .unwrap_or_default()
 }
 
 /// `daneel client reload`, this daneel's own, and what it said.
@@ -1271,7 +1301,7 @@ mod tests {
             ),
         ];
         let (written, failed) = apply(&d, &wrong);
-        assert!(!written);
+        assert!(written.is_empty());
         assert_eq!(
             failed.expect("refused").path.as_deref(),
             Some("poll.interval_ms")
@@ -1295,8 +1325,8 @@ mod tests {
             ),
         ];
         let (written, failed) = apply(&d, &right);
+        assert_eq!(written, [Scope::Local, Scope::Shared, Scope::Machine]);
         assert!(failed.is_none(), "{failed:?}");
-        assert!(written);
         let local = std::fs::read_to_string(d.join("local.toml")).expect("read");
         let shared = std::fs::read_to_string(d.join("config.toml")).expect("read");
         assert!(local.contains("level = \"debug\""), "{local}");
@@ -1316,7 +1346,7 @@ mod tests {
         select(&mut s, "bar.clock");
         s.key(Key::Char(' '));
         s.applied(
-            true,
+            &[Scope::Shared, Scope::Machine],
             None,
             Some(vec![ex(
                 "bar.rows_max",
@@ -1329,8 +1359,65 @@ mod tests {
         assert!(s.current().is_some());
         assert_eq!(s.reload, ["bar.clock"]);
         s.key(Key::Char(' '));
-        s.applied(true, Some(&Error::new(Code::ConfigInvalid, "x")), None);
+        s.applied(
+            &[Scope::Shared, Scope::Machine],
+            Some(&Error::new(Code::ConfigInvalid, "x")),
+            None,
+        );
         assert!(s.pending.is_empty(), "written: not pending again");
+    }
+
+    /// Re-review 3: local.toml written, config.toml failed: its changes stay pending, marked.
+    #[test]
+    fn a_half_written_apply_keeps_what_was_not() {
+        let mut s = sample();
+        select(&mut s, "bar.clock");
+        s.key(Key::Char('E'));
+        select(&mut s, "bar.rows_max");
+        s.key(Key::Char(' '));
+        s.key(Key::Enter);
+        s.key(Key::Backspace);
+        s.key(Key::Char('2'));
+        s.key(Key::Enter);
+        assert_eq!(s.pending.len(), 2);
+        s.applied(
+            &[Scope::Local],
+            Some(&Error::new(Code::ConfigWrite, "disk full")),
+            None,
+        );
+        assert_eq!(
+            s.pending.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+            ["bar.rows_max"]
+        );
+        assert_eq!(s.pending[0].wrong.as_deref(), Some("disk full"));
+        assert_eq!(s.said.as_deref(), Some("written, then: disk full"));
+    }
+
+    /// Re-review 4: a config.d file's machine table goes after config.toml's: a machine change there would not show.
+    #[test]
+    fn a_machine_table_of_config_d_hides_config_toml() {
+        let mut level = ex(
+            "log.level",
+            Some(Json::Str("warn".into())),
+            &["config.d/team.toml"],
+        );
+        level.machine = vec![true];
+        let mut s = Settings::new(vec![level], Vec::new(), Section::General);
+        select(&mut s, "log.level");
+        assert_eq!(
+            s.current().map(Field::source).as_deref(),
+            Some("config.d/team.toml [machine]")
+        );
+        assert_eq!(s.key(Key::Enter), None);
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|m| m.contains("change it there")),
+            "{:?}",
+            s.said
+        );
+        assert_eq!(s.key(Key::Char('Z')), None, "not config.toml's to take out");
+        assert_eq!(s.key(Key::Char('E')), Some(Ask::Check));
     }
 
     /// A Apply that wrote nothing keeps its changes and says what is wrong.
@@ -1340,7 +1427,7 @@ mod tests {
         select(&mut s, "bar.clock");
         s.key(Key::Char(' '));
         let e = Error::new(Code::ConfigInvalid, "no").at("bar.clock");
-        s.applied(false, Some(&e), None);
+        s.applied(&[], Some(&e), None);
         assert_eq!(s.pending.len(), 1);
         assert_eq!(s.wrong(), 1);
         assert_eq!(s.said.as_deref(), Some("nothing written: no"));
