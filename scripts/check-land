@@ -17,6 +17,11 @@ if [ -n "${FAKE_TIMES:-}" ]; then
 	sleep 1 # sleep: holds the check long enough for a second land to start and have to wait on the lock
 	echo end >>"$FAKE_TIMES"
 fi
+if [ -n "${FAKE_DAEMON:-}" ]; then
+	# a daemon the check starts (a test's tmux server outlives its test): its stdio is not the land's, its other fds are what it inherits
+	sleep 30 </dev/null >/dev/null 2>&1 & # sleep: stands for a server that outlives the check
+	echo $! >"$FAKE_DAEMON"
+fi
 if [ "${FAKE_RC:-0}" -ne 0 ]; then
 	echo "error: fake check failed"
 	echo "thread 'x' panicked at src/lib.rs:1:1"
@@ -169,5 +174,14 @@ case "$top|$below" in
 esac
 [ "$($og rev-parse main~2)" = "$old" ] || fail "the two commits do not sit on the main of before"
 echo "check-land: the lock serialises two lands, fetch and rebase inside it ok"
+
+# a daemon started inside the land does not hold the lock after it: flock passes its fd to the command and to everything that starts
+# (measured 2026-12-15: a test's leaked tmux server held the heavy lock and every worker's queued job waited on it); flock -o keeps it
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_DAEMON="$t/daemon" scripts/land --dry-run >"$t/d.out" 2>&1) || { cat "$t/d.out"; fail "land with a daemon"; }
+daemon=$(cat "$t/daemon")
+kill -0 "$daemon" || fail "the daemon is not running"
+flock -n "$t/lock" true || { kill "$daemon"; fail "a daemon of the land still holds the lock"; }
+kill "$daemon"
+echo "check-land: a daemon of the land does not keep the lock ok"
 
 echo "check-land: ok"
