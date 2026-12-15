@@ -14,6 +14,7 @@ mod rename;
 mod rowmenu;
 mod run;
 pub mod settings;
+mod settings_draw;
 mod setup;
 mod tab;
 mod view;
