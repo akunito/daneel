@@ -1129,8 +1129,15 @@ fn a_click_on_each_count() {
             continue;
         }
         let hc: Vec<char> = b.chars().collect();
+        // a chip's name, or the start of one cut at the line's end: with a state on host-a (⧗1 working, as the poll may have seen it or
+        // not) the third chip is cut to "host" at 64 columns (found failing once in the sandbox, h3 for h2)
+        let name = ['h', 'o', 's', 't', '-'];
         let starts: Vec<usize> = (1..hc.len())
-            .filter(|&x| hc[x..].starts_with(&['h', 'o', 's', 't', '-']) && hc[x - 1] == ' ')
+            .filter(|&x| {
+                hc[x - 1] == ' '
+                    && (hc[x..].starts_with(&name)
+                        || (hc.len() - x < name.len() && name.starts_with(&hc[x..])))
+            })
             .collect();
         assert!(starts.len() >= 2, "the chips of {b:?}");
         let end = hc.iter().rposition(|c| *c != ' ').unwrap_or(0);
