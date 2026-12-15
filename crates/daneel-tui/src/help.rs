@@ -241,11 +241,11 @@ fn says(command: &str) -> String {
 /// A key's name as the help shows it.
 fn glyph(k: &str) -> &str {
     match k {
-        "Up" => "↑",
-        "Down" => "↓",
-        "Left" => "←",
-        "Right" => "→",
-        "Enter" => "⏎",
+        "Up" => daneel_core::theme::glyph("↑"),
+        "Down" => daneel_core::theme::glyph("↓"),
+        "Left" => daneel_core::theme::glyph("←"),
+        "Right" => daneel_core::theme::glyph("→"),
+        "Enter" => daneel_core::theme::glyph("⏎"),
         "Esc" => "esc",
         "Space" => "␣",
         "PageUp" => "PgUp",

@@ -17,6 +17,7 @@ pub struct Entry {
     pub server: (u32, u64),
     pub pane: u32,
     pub window: i64,
+    pub session: String,
     pub name: String,
     pub kind: Kind,
     /// Unix seconds.
@@ -206,6 +207,7 @@ impl List {
                         ),
                         ("pane", Value::Int(i64::from(e.pane))),
                         ("window", Value::Int(e.window)),
+                        ("session", Value::from(e.session.as_str())),
                         ("name", Value::from(e.name.as_str())),
                         ("kind", Value::from(kind_word(e.kind))),
                         ("at", Value::Int(e.at)),
@@ -265,6 +267,7 @@ mod tests {
             server: (7, 100),
             pane,
             window: 4,
+            session: "main".into(),
             name: "mobile".into(),
             kind,
             at,

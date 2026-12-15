@@ -130,15 +130,15 @@ impl Settings {
                     w.saturating_sub(3 + at),
                 )
             }
-            (Some(s), ..) => f.put(1, h - 2, s, words_style(), w - 2),
+            (Some(s), ..) => f.put(1, h - 2, &theme::keys_text(s), words_style(), w - 2),
             _ => f.put(
                 1,
                 h - 2,
-                if self.table() {
+                &theme::keys_text(if self.table() {
                     "↑↓ row ←→ section / search all keys · wake, colour: not built yet"
                 } else {
                     "↑↓ field ←→ section ⏎ edit space toggle / search all keys"
-                },
+                }),
                 dim_style(),
                 w - 2,
             ),
@@ -146,7 +146,7 @@ impl Settings {
         f.put(
             1,
             h - 1,
-            if self.prompt.is_some() {
+            &theme::keys_text(if self.prompt.is_some() {
                 "⏎ go · esc cancels"
             } else if let Some(a) = self.adding.as_ref().filter(|a| a.step < 4) {
                 match a.step {
@@ -175,7 +175,7 @@ impl Settings {
                 "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
             } else {
                 "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
-            },
+            }),
             dim_style(),
             w - 2,
         );
@@ -293,7 +293,7 @@ impl Settings {
                         if n == 1 { "" } else { "es" }
                     )
                 };
-                f.put(at + 2, top, &found, dim_style(), mw);
+                f.put(at + 2, top, &theme::keys_text(&found), dim_style(), mw);
             }
             None if self.table() => {
                 let new = self.being_added();
@@ -578,7 +578,7 @@ impl Settings {
             if on {
                 for (t, st) in &notes {
                     if y < end {
-                        f.put(kx, y, t, *st, mw - 2);
+                        f.put(kx, y, &theme::keys_text(t), *st, mw - 2);
                     }
                     y += 1;
                 }

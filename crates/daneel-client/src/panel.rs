@@ -47,6 +47,8 @@ pub struct Missed {
     pub server: ServerId,
     pub pane: i64,
     pub window: i64,
+    /// Empty from a service that does not send it.
+    pub session: String,
     pub name: String,
     /// What it was when it was shown: `asks`, `error` or `done`.
     pub kind: String,
@@ -266,6 +268,7 @@ fn missed(v: &Value) -> Option<(String, Missed)> {
             },
             pane: int("pane")?,
             window: int("window")?,
+            session: text(v, "session").unwrap_or_default(),
             name: text(v, "name")?,
             kind: text(v, "kind")?,
             at: int("at")?,

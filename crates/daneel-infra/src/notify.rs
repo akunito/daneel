@@ -42,6 +42,8 @@ pub struct Item {
     pub host: String,
     /// The window's index, as the bar shows it.
     pub window: i64,
+    /// The tmux session the window is in: what tells two windows of one label apart.
+    pub session: String,
     /// Its name, control characters already replaced (the wire's).
     pub name: String,
     pub kind: Kind,
@@ -451,6 +453,7 @@ mod tests {
             key: key.into(),
             host: host.into(),
             window,
+            session: "main".into(),
             name: "mobile".into(),
             kind,
             watched: false,

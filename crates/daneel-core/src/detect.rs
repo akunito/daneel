@@ -31,8 +31,8 @@ pub enum Me {
     Mine,
 }
 
-/// Aliases, HostName, User, and whether the block goes through another host (ProxyJump, ProxyCommand: its address is relative to that one).
-type Block = (Vec<String>, String, String, bool);
+/// Aliases, HostName, User, whether the block goes through another host (ProxyJump, ProxyCommand: its address is relative to that one), and HostKeyAlias.
+type Block = (Vec<String>, String, String, bool, String);
 
 /// One entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line); and how many
 /// included files there are.
@@ -51,11 +51,23 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
             "host" => {
                 let all: Vec<String> = words.collect();
                 let aliases = all.iter().filter(|w| !w.contains(['*', '?', '!'])).cloned();
-                blocks.push((aliases.collect(), String::new(), String::new(), false));
+                blocks.push((
+                    aliases.collect(),
+                    String::new(),
+                    String::new(),
+                    false,
+                    String::new(),
+                ));
                 patterns.push(all);
             }
             "match" => {
-                blocks.push((Vec::new(), String::new(), String::new(), false));
+                blocks.push((
+                    Vec::new(),
+                    String::new(),
+                    String::new(),
+                    false,
+                    String::new(),
+                ));
                 patterns.push(Vec::new());
             }
             // `none` turns a jump off. A jump is the block's, not each alias's, and Match blocks are not read: both err towards offering the Host.
@@ -79,6 +91,13 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
                     && b.2.is_empty()
                 {
                     b.2 = words.next().unwrap_or_default();
+                }
+            }
+            "hostkeyalias" => {
+                if let Some(b) = blocks.last_mut()
+                    && b.4.is_empty()
+                {
+                    b.4 = words.next().unwrap_or_default();
                 }
             }
             "include" => not_read += words.count(),
@@ -150,7 +169,7 @@ fn target<'a>(alias: &'a str, host_name: &'a str) -> &'a str {
 /// The names `detect` asks `is_me` about, once each, so that the caller can look them all up at once.
 pub fn names_to_resolve(ssh_config: &[u8]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (aliases, host_name, _, proxied) in blocks(ssh_config).0 {
+    for (aliases, host_name, _, proxied, _) in blocks(ssh_config).0 {
         if proxied {
             continue;
         }
@@ -178,13 +197,20 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
     let alias_of_me = blocks
         .iter()
         .filter(|b| !b.3)
-        .flat_map(|(aliases, host_name, _, _)| aliases.iter().map(move |a| (a, host_name)))
+        .flat_map(|(aliases, host_name, _, _, _)| aliases.iter().map(move |a| (a, host_name)))
         .filter(|(a, h)| is_me(target(a, h)) == Me::Mine)
         .find_map(|(a, _)| name(a));
     if alias_of_me.is_some() {
         found.self_name = alias_of_me;
     }
-    for (aliases, hostname, user, proxied) in blocks {
+    // the machine's own unlock or wired aliases name addresses that are not up, so no address test knows them: by name (hc3)
+    let own_prefix = found.self_name.as_ref().map(|n| format!("{n}-"));
+    let by_name = |x: &str| {
+        own_prefix.as_ref().is_some_and(|p| {
+            x.len() >= p.len() && x.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())
+        })
+    };
+    for (aliases, hostname, user, proxied, key_alias) in blocks {
         for alias in aliases {
             // a jump is never this machine: its address is the jump's
             let why = if !proxied
@@ -192,6 +218,8 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
                     || is_me(target(&alias, &hostname)) != Me::No)
             {
                 Some("this machine")
+            } else if !proxied && (by_name(&alias) || by_name(&key_alias)) {
+                Some("this machine, by name")
             } else if git_only(&alias, &hostname, &user) {
                 Some("git")
             } else {
@@ -638,6 +666,45 @@ mod tests {
         let f = detect("other", cfg, &|_| Me::No);
         assert_eq!(f.hosts.len(), 4);
         assert_eq!(f.self_name.as_deref(), Some("other"));
+    }
+
+    /// Hand check (hc3): this machine's initrd-unlock aliases have addresses that are not up, so only the name tells.
+    #[test]
+    fn this_machines_own_unlock_aliases_are_left_out_by_name() {
+        let cfg = b"Host host-a\n  HostName vpn.example.org\nHost host-a-unlock\n  HostName lan-a.example.org\n  HostKeyAlias host-a-initrd\n  Port 2222\nHost host-a-unlock-wired\n  HostName lan-b.example.org\n  HostKeyAlias host-a-initrd\nHost unlock-b\n  HostName lan-c.example.org\n  HostKeyAlias HOST-A-initrd\nHost host-ab\n  HostName other.example.org\nHost host-b-unlock\n  HostName lan-d.example.org\n  HostKeyAlias host-b-initrd\n";
+        let is_me = |n: &str| {
+            if n == "vpn.example.org" {
+                Me::Mine
+            } else {
+                Me::No
+            }
+        };
+        let f = detect("whatever", cfg, &is_me);
+        assert_eq!(f.self_name.as_deref(), Some("host-a"));
+        let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(kept, ["host-ab", "host-b-unlock"], "{f:?}");
+        let out: Vec<(&str, &str)> = f.left_out.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        assert_eq!(
+            out,
+            [
+                ("host-a", "this machine"),
+                ("host-a-unlock", "this machine, by name"),
+                ("host-a-unlock-wired", "this machine, by name"),
+                ("unlock-b", "this machine, by name"),
+            ]
+        );
+        assert!(
+            f.left_out_text()
+                .contains("host-a-unlock (this machine, by name)")
+        );
+        // with the hostname as the self name, and a jumped block never matched by name
+        let f = detect(
+            "desk",
+            b"Host desk-unlock\n  HostName x.example.org\nHost desk-via\n  ProxyJump j\n",
+            &|_| Me::No,
+        );
+        assert_eq!(f.left_out.len(), 1, "{f:?}");
+        assert_eq!(f.hosts.len(), 1);
     }
 
     /// Audit: a loopback address leaves a Host out and never names the machine; nor does a Host that goes through another one.

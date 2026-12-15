@@ -304,6 +304,14 @@ pub fn glyph(g: &'static str) -> &'static str {
         "└" => "`-",
         "▾" => "v",
         "⚠" => "!",
+        // keys as the footers and the help write them: names, as wide as the key's own
+        "⏎" => "Enter",
+        "↑↓" => "Up/Dn",
+        "←→" => "Left/Right",
+        "↑" => "Up",
+        "↓" => "Down",
+        "←" => "Left",
+        "→" => "Right",
         _ => g,
     }
 }
@@ -335,6 +343,34 @@ pub fn ascii_text(s: &str) -> std::borrow::Cow<'_, str> {
         return std::borrow::Cow::Borrowed(s);
     }
     std::borrow::Cow::Owned(s.chars().map(glyph_char).collect())
+}
+
+/// A hint sentence with its keys named when ascii is installed (⏎ Enter, ↑↓ Up/Dn, ←→ Left/Right, a lone ↑ ↓ ←); a lone `→` is prose and stays.
+/// Borrowed, and no scan, while ascii is off.
+pub fn keys_text(s: &str) -> std::borrow::Cow<'_, str> {
+    if !ASCII.load(Relaxed) || !s.contains(['⏎', '↑', '↓', '←']) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match (c, it.peek()) {
+            ('↑', Some('↓')) => {
+                it.next();
+                out.push_str("Up/Dn");
+            }
+            ('←', Some('→')) => {
+                it.next();
+                out.push_str("Left/Right");
+            }
+            ('⏎', _) => out.push_str("Enter"),
+            ('↑', _) => out.push_str("Up"),
+            ('↓', _) => out.push_str("Down"),
+            ('←', _) => out.push_str("Left"),
+            _ => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// `name` is the configuration's `theme.name`: the extras follow the preset, `light` or else dark. `no_color` is the effective mode (the caller
@@ -826,6 +862,11 @@ mod tests {
         let all = ["✗", "✓", "⧗", "◐", "◷", "◆", "│", "├", "└", "▾", "⚠"];
         install(&DARK, "dark", false, false);
         assert!(all.iter().all(|g| glyph(g) == *g));
+        assert!(
+            ["⏎", "↑↓", "←→", "↑", "↓", "←", "→"]
+                .iter()
+                .all(|g| glyph(g) == *g)
+        );
         install(&DARK, "dark", true, true);
         assert!(no_color());
         assert_eq!(
@@ -833,8 +874,25 @@ mod tests {
             ["x", "+", "*", "~", "z", ">", "|", "|-", "`-", "v", "!"]
         );
         assert_eq!(glyph("●"), "●");
+        assert_eq!(
+            ["⏎", "↑↓", "←→", "↑", "↓", "←", "→"].map(glyph),
+            [
+                "Enter",
+                "Up/Dn",
+                "Left/Right",
+                "Up",
+                "Down",
+                "Left",
+                "Right"
+            ]
+        );
         assert_eq!(ascii_text("✓ ok ⚠ no"), "+ ok ! no");
         assert_eq!(glyph_char('✗'), 'x');
+        assert_eq!(
+            keys_text("↑↓ row ←→ go ⏎ ok ← back → file ↓"),
+            "Up/Dn row Left/Right go Enter ok Left back → file Down"
+        );
+        assert!(matches!(keys_text("plain"), std::borrow::Cow::Borrowed(_)));
         install(&DARK, "dark", false, false);
         assert!(!no_color() && glyph_char('✗') == '✗');
     }

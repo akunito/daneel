@@ -733,6 +733,7 @@ fn waiting(
                 key,
                 host: label.clone(),
                 window: i64::from(p.window_index),
+                session: p.session.clone(),
                 name: p.window_name.clone(),
                 kind,
                 watched: shown && (kind == Kind::Done || own && typing),
@@ -1409,6 +1410,7 @@ struct News {
     /// This machine's pane: its window is a window of the clients' own tmux.
     local: bool,
     window: u32,
+    session: String,
     target: String,
     /// For the missed list: the host's name, its server, the pane, the window's index and name, and what it asks.
     item: (
@@ -1473,6 +1475,7 @@ fn agent_news(
             },
             local: host.local,
             window: p.window_id,
+            session: p.session.clone(),
             target: format!("{}/{}-{}/{}", host.name, server.0, server.1, p.pane_id),
             item: (
                 host.name.clone(),
@@ -1542,6 +1545,7 @@ fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
         server,
         pane,
         window,
+        session: n.session.clone(),
         name,
         kind,
         at: unix,
@@ -1605,6 +1609,7 @@ fn entry_of_item(i: &daneel_infra::notify::Item, unix: i64) -> Option<crate::mis
         server,
         pane,
         window: i.window,
+        session: i.session.clone(),
         name: i.name.clone(),
         kind: i.kind,
         at: unix,
@@ -2458,6 +2463,7 @@ mod tests {
             key: crate::missed::item_key("host-a", (42, 99), pane),
             host: "host-a".into(),
             window: 3,
+            session: "main".into(),
             name: "w".into(),
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,
@@ -2530,6 +2536,7 @@ mod tests {
             key: crate::missed::item_key("host-a", (42, 99), pane),
             host: "host-a".into(),
             window: 3,
+            session: "main".into(),
             name: "w".into(),
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,

@@ -557,7 +557,7 @@ impl Dialog {
                 dim_style(),
             ),
         };
-        f.put(1, last, &said.0, said.1, w);
+        f.put(1, last, &daneel_core::theme::keys_text(&said.0), said.1, w);
         f
     }
 }

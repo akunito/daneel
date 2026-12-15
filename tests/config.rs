@@ -1287,6 +1287,56 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
     assert_eq!(hosts.len(), 1, "{d}");
 }
 
+/// Hand check (hc3): the unlock aliases of this machine have addresses that are not up, so only their name (or their HostKeyAlias) says whose they are.
+#[test]
+fn init_detect_leaves_out_this_machines_aliases_by_name() {
+    let h = Home::new("detectname");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    let o = Command::new("hostname").output().expect("hostname");
+    let full = String::from_utf8(o.stdout).unwrap();
+    let me = full.trim().split('.').next().unwrap().to_owned();
+    let doc = std::net::Ipv4Addr::new(192, 0, 2, 7);
+    std::fs::write(
+        h.0.join(".ssh/config"),
+        format!(
+            "Host web\n  HostName {doc}\nHost {me}-unlock\n  HostName {doc}\n  Port 2222\nHost odd\n  HostName {doc}\n  HostKeyAlias {me}-initrd\n"
+        ),
+    )
+    .expect("write");
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .args(["--json", "init", "--detect"])
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("XDG_CONFIG_HOME", h.0.join("c"))
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .output()
+        .expect("spawn");
+    assert_eq!(o.status.code(), Some(0));
+    let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
+    let d = v.get("data").expect("data");
+    let left: Vec<(String, String)> = d
+        .get("left_out")
+        .and_then(Value::as_array)
+        .expect("left_out")
+        .iter()
+        .map(|e| {
+            (
+                e.get("name").and_then(Value::as_str).unwrap().to_owned(),
+                e.get("why").and_then(Value::as_str).unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        left,
+        [
+            (format!("{me}-unlock"), "this machine, by name".to_owned()),
+            ("odd".to_owned(), "this machine, by name".to_owned())
+        ]
+    );
+    let hosts = d.get("hosts").and_then(Value::as_array).expect("hosts");
+    assert_eq!(hosts.len(), 1, "{d}");
+}
+
 /// Audit: warnings come from what is in effect after the write; TOML reads the list; unset warns; --json keeps them out of stderr.
 #[test]
 fn key_warnings_follow_the_effect_not_the_scope() {

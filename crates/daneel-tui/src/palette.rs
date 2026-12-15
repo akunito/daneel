@@ -583,8 +583,8 @@ impl Palette {
         }
         let mut x = 1;
         for (k, word) in [
-            ("⏎", "run"),
-            ("↑↓", "select"),
+            (theme::glyph("⏎"), "run"),
+            (theme::glyph("↑↓"), "select"),
             ("tab", "complete"),
             ("esc", "close"),
         ] {

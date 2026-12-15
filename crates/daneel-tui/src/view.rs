@@ -754,7 +754,10 @@ impl Panel {
             } else {
                 head_style()
             };
-            let place = format!("{} {} {}", self.label(&host.name), e.window, e.name);
+            let me = Spot::of(self.label(&host.name), e);
+            let place = me.place(self.missed_rows.iter().map(|&(h, m)| {
+                Spot::of(self.label(&self.hosts[h].name), &self.hosts[h].missed[m])
+            }));
             let words = match e.now.as_str() {
                 "gone" => format!("{} · gone", e.kind),
                 now if now == e.kind => e.kind.clone(),
@@ -1258,8 +1261,8 @@ impl Panel {
             let h = &self.help_state;
             if h.typing || !h.find.is_empty() {
                 for (k, label) in [
-                    ("⏎", "on a found row: do it"),
-                    ("↑↓", "the found ones"),
+                    (theme::glyph("⏎"), "on a found row: do it"),
+                    (theme::glyph("↑↓"), "the found ones"),
                     ("esc", "clear"),
                 ] {
                     if x + columns(k) + 1 + label.len() < w {
@@ -1271,7 +1274,7 @@ impl Panel {
             for (k, label) in [
                 ("esc", "back"),
                 ("/", "find"),
-                ("⏎", "on a found row: do it"),
+                (theme::glyph("⏎"), "on a found row: do it"),
             ] {
                 if x + columns(k) + 1 + label.len() < w {
                     x = hint(f, x, y, k, label);
@@ -1292,7 +1295,11 @@ impl Panel {
             } else {
                 "back to the list"
             };
-            for (k, label) in [("⏎", "do it"), ("↑↓", "choose"), ("esc", back)] {
+            for (k, label) in [
+                (theme::glyph("⏎"), "do it"),
+                (theme::glyph("↑↓"), "choose"),
+                ("esc", back),
+            ] {
                 if x + columns(k) + 1 + label.len() < w {
                     x = hint(f, x, y, k, label);
                 }
@@ -1307,7 +1314,7 @@ impl Panel {
             // the keys as this panel has them (a preset, panel.keys): ⏎ and ↑↓ as the queue's footer writes them, esc where it closes
             let (up, down) = (self.key_of("up"), self.key_of("down"));
             let arrows = if up == "Up" && down == "Down" {
-                "↑↓".to_owned()
+                theme::glyph("↑↓").to_owned()
             } else {
                 format!("{up}{down}")
             };
@@ -1418,10 +1425,10 @@ impl Panel {
         };
         let has = |n: &str, k: &str| keys(n).iter().any(|x| x == k);
         if name == "next_group" && has("next_group", "Right") && has("prev_group", "Left") {
-            return "←→".to_owned();
+            return theme::glyph("←→").to_owned();
         }
         match keys(name).first().map_or("", String::as_str) {
-            "Enter" => "⏎".to_owned(),
+            "Enter" => theme::glyph("⏎").to_owned(),
             k => k.to_owned(),
         }
     }
@@ -1501,6 +1508,60 @@ pub(crate) fn wrapped(
 fn hint(f: &mut Frame, x: usize, y: usize, key: &str, label: &str) -> usize {
     let x = f.put(x, y, key, head_style(), f.width());
     f.put(x + 1, y, label, faint_style(), f.width()) + 3
+}
+
+/// Where a missed entry was, for the list's label.
+#[derive(Clone, Copy)]
+struct Spot<'a> {
+    label: &'a str,
+    window: i64,
+    name: &'a str,
+    session: &'a str,
+    pane: i64,
+}
+
+impl<'a> Spot<'a> {
+    fn of(label: &'a str, e: &'a daneel_client::panel::Missed) -> Self {
+        Spot {
+            label,
+            window: e.window,
+            name: &e.name,
+            session: &e.session,
+            pane: e.pane,
+        }
+    }
+
+    /// `host 1 zsh`; where another listed entry reads the same, the session too (`host main:1 zsh`), and where that still reads the same
+    /// (or the session is not known), the pane (`host main:1 zsh %4`). `all` holds this entry as well.
+    fn place<'b>(&self, all: impl Iterator<Item = Spot<'b>>) -> String {
+        let (mut same, mut same_session) = (0, 0);
+        for o in all {
+            if o.label == self.label && o.window == self.window && o.name == self.name {
+                same += 1;
+                if o.session == self.session {
+                    same_session += 1;
+                }
+            }
+        }
+        if same <= 1 {
+            format!("{} {} {}", self.label, self.window, self.name)
+        } else if same_session <= 1 && !self.session.is_empty() {
+            format!(
+                "{} {}:{} {}",
+                self.label, self.session, self.window, self.name
+            )
+        } else if self.session.is_empty() {
+            format!(
+                "{} {} {} %{}",
+                self.label, self.window, self.name, self.pane
+            )
+        } else {
+            format!(
+                "{} {}:{} {} %{}",
+                self.label, self.session, self.window, self.name, self.pane
+            )
+        }
+    }
 }
 
 /// A line across.
@@ -2217,6 +2278,110 @@ mod tests {
         p.key(Key::Char('?'));
         let t = text(&mut p, 150, 40);
         assert!(t.contains("missed notifications"), "{t}");
+    }
+
+    /// Under `theme.glyphs = ascii` the panel's footers and the help name their keys (Enter, Up/Dn) and carry no ⏎ or arrow.
+    #[test]
+    fn the_footer_and_help_keys_are_ascii_when_ascii_is_installed() {
+        if !crate::settings::tests::alone(
+            "view::tests::the_footer_and_help_keys_are_ascii_when_ascii_is_installed",
+        ) {
+            return;
+        }
+        use daneel_core::theme;
+        use daneel_term::Key;
+        let keys = ['⏎', '↑', '↓', '←', '→'];
+        let screens = |ascii: bool| {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            let mut p = missed_panel();
+            let mut out = vec![text(&mut p, 100, 24), text(&mut p, 40, 20)];
+            p.key(Key::Char('N'));
+            out.push(text(&mut p, 100, 24));
+            p.key(Key::Char('N'));
+            p.key(Key::Char('?'));
+            out.push(text(&mut p, 150, 60));
+            out
+        };
+        let unicode = screens(false);
+        let ascii = screens(true);
+        theme::install(&theme::DARK, "dark", false, false);
+        assert!(unicode[0].contains("⏎ open") && unicode[1].contains("⏎ open · ? keys"));
+        assert!(ascii[1].contains("Enter open · ? keys"), "{}", ascii[1]);
+        assert!(
+            ascii[2].contains("Enter go to it") && ascii[2].contains("Up/Dn choose"),
+            "{}",
+            ascii[2]
+        );
+        for (i, t) in ascii.iter().enumerate() {
+            // the list's own marks and prose arrows are not keys
+            let keyed: Vec<&str> = t
+                .lines()
+                .filter(|l| l.contains(keys) && !l.contains(" → ") && !l.contains("click:"))
+                .collect();
+            assert!(keyed.is_empty(), "screen {i}: {keyed:?}");
+        }
+    }
+
+    /// The label rule: unique stays; the same label reads the session; the same session too reads the pane; no session known, the pane.
+    #[test]
+    fn a_label_that_collides_reads_the_session_and_then_the_pane() {
+        use super::Spot;
+        let spot = |session: &'static str, pane: i64| Spot {
+            label: "host-a",
+            window: 1,
+            name: "zsh",
+            session,
+            pane,
+        };
+        let all = [spot("main", 4), spot("work", 5), spot("work", 6)];
+        let place = |i: usize| all[i].place(all.iter().copied());
+        assert_eq!(place(0), "host-a main:1 zsh");
+        assert_eq!(place(1), "host-a work:1 zsh %5");
+        assert_eq!(place(2), "host-a work:1 zsh %6");
+        let alone = [
+            spot("main", 4),
+            Spot {
+                name: "vim",
+                ..spot("main", 5)
+            },
+        ];
+        assert_eq!(alone[0].place(alone.iter().copied()), "host-a 1 zsh");
+        let unknown = [spot("", 7), spot("main", 8)];
+        assert_eq!(unknown[0].place(unknown.iter().copied()), "host-a 1 zsh %7");
+        assert_eq!(
+            unknown[1].place(unknown.iter().copied()),
+            "host-a main:1 zsh"
+        );
+    }
+
+    /// Hand check (hc3): three entries of three panes that all read `host-a 1 zsh` tell themselves apart in the list; a unique one is as it was.
+    #[test]
+    fn the_list_tells_entries_of_one_label_apart() {
+        use daneel_term::Key;
+        let base = include_str!("../../../tests/fixtures/panel.json");
+        let entry = |id: u32, session: &str, pane: u32, name: &str, at: i64| {
+            format!(
+                r#"{{"id":{id},"host":"host-a","server":{{"pid":10,"start_time":100}},"pane":{pane},"window":1,"session":"{session}","name":"{name}","kind":"done","at":{at},"now":"done"}}"#
+            )
+        };
+        let list = [
+            entry(1, "main", 4, "zsh", 1_800_031_300),
+            entry(2, "work", 5, "zsh", 1_800_031_200),
+            entry(3, "work", 6, "zsh", 1_800_031_100),
+            entry(4, "main", 7, "vim", 1_800_031_000),
+        ];
+        let text_ = base.trim_end().strip_suffix('}').expect("an object");
+        let mut p = with(&format!("{text_},\"missed\":[{}]}}", list.join(",")));
+        p.key(Key::Char('N'));
+        let t = text(&mut p, 100, 20);
+        for want in [
+            "host-a main:1 zsh",
+            "host-a work:1 zsh %5",
+            "host-a work:1 zsh %6",
+            "host-a 1 vim",
+        ] {
+            assert!(t.contains(want), "{want}:\n{t}");
+        }
     }
 
     /// `answer` with `n` missed entries of host-a's pane 1 (one each), newest first.

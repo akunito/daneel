@@ -2398,12 +2398,12 @@ fn reload() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A test that installs the running theme runs again alone, in a child of this test binary: the theme is the process's, and a test
     /// drawing beside it saw ascii or no colour (measured: 4 failures in 60 runs of this binary). True in the child, where the test goes on.
-    fn alone(name: &str) -> bool {
+    pub(crate) fn alone(name: &str) -> bool {
         if std::env::var_os("DANEEL_TEST_ALONE").is_some() {
             return true;
         }
@@ -4751,6 +4751,45 @@ mod tests {
             daneel_term::rgb(theme::panel()),
             "a blank on the ground, not a swatch"
         );
+    }
+
+    /// Under ascii the settings footers and notes name their keys: no ⏎ or arrow key is drawn (a prose → is not a key).
+    #[test]
+    fn the_hints_hold_no_key_glyphs_when_ascii_is_installed() {
+        if !alone("settings::tests::the_hints_hold_no_key_glyphs_when_ascii_is_installed") {
+            return;
+        }
+        use daneel_core::theme;
+        let drawn = |s: &Settings| {
+            let f = s.render(140, 30);
+            (0..f.height())
+                .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain(['\n']))
+                .collect::<String>()
+        };
+        let frames = |ascii: bool| {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            let mut s = sample();
+            let mut out = vec![drawn(&s), drawn(&table())];
+            s.key(Key::Char('/'));
+            out.push(drawn(&s));
+            out
+        };
+        let unicode = frames(false);
+        let ascii = frames(true);
+        theme::install(&theme::DARK, "dark", false, false);
+        assert!(
+            unicode[0].contains("↑↓ field ←→ section ⏎ edit"),
+            "{}",
+            unicode[0]
+        );
+        assert!(
+            ascii[0].contains("Up/Dn field Left/Right section Enter edit"),
+            "{}",
+            ascii[0]
+        );
+        for t in &ascii {
+            assert!(!t.contains(['⏎', '↑', '↓', '←']), "{t}");
+        }
     }
 
     /// In ascii the doctor's text is shown with the table's marks: its ✓ and ⚠ are not in a font that has none of them.

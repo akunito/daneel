@@ -276,7 +276,7 @@ impl Setup {
         macro_rules! line {
             ($x:expr, $text:expr, $style:expr) => {
                 if y < last {
-                    f.put($x, y, $text, $style, w);
+                    f.put($x, y, &daneel_core::theme::keys_text($text), $style, w);
                 }
                 y += 1;
             };
@@ -442,7 +442,7 @@ impl Setup {
                 (keys.to_owned(), dim_style())
             }
         };
-        f.put(1, last, &said.0, said.1, w);
+        f.put(1, last, &daneel_core::theme::keys_text(&said.0), said.1, w);
         f
     }
 }
@@ -947,6 +947,43 @@ mod tests {
         s.unfit = vec!["git.example.org".into()];
         s.not_read = 1;
         s
+    }
+
+    /// Under ascii each step's footer names its keys: no ⏎ or arrow key is drawn.
+    #[test]
+    fn the_footers_hold_no_key_glyphs_when_ascii_is_installed() {
+        if !crate::settings::tests::alone(
+            "setup::tests::the_footers_hold_no_key_glyphs_when_ascii_is_installed",
+        ) {
+            return;
+        }
+        use daneel_core::theme;
+        let frames = |ascii: bool| {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            let mut s = setup();
+            let mut out = vec![text(&s.render(100, 24))];
+            for _ in 0..3 {
+                s.key(Key::Enter);
+                out.push(text(&s.render(100, 24)));
+            }
+            out
+        };
+        let unicode = frames(false);
+        let ascii = frames(true);
+        theme::install(&theme::DARK, "dark", false, false);
+        assert!(
+            unicode[1].contains("↑↓ move  ⏎ next step  ← back"),
+            "{}",
+            unicode[1]
+        );
+        assert!(
+            ascii[1].contains("Up/Dn move  Enter next step  Left back"),
+            "{}",
+            ascii[1]
+        );
+        for t in &ascii {
+            assert!(!t.contains(['⏎', '↑', '↓', '←']), "{t}");
+        }
     }
 
     /// Board 42: step 2 as drawn; space ticks; ⏎ checks what was ticked; ⏎ goes on past a host that failed; step 5 asks for the change

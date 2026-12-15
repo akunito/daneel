@@ -494,7 +494,11 @@ impl Panel {
                 };
                 // the chip menu's labels (daneel_client::menu::host), with the host's name
                 let mut v = vec![
-                    it("⏎", Cow::Owned(format!("Panel for {n}")), Does::OnlyHost),
+                    it(
+                        daneel_core::theme::glyph("⏎"),
+                        Cow::Owned(format!("Panel for {n}")),
+                        Does::OnlyHost,
+                    ),
                     // board 27: online and here; elsewhere greyed with why
                     Some(Item {
                         key: "n",
