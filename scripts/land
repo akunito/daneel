@@ -2,7 +2,8 @@
 # The one way a worker lands a branch on main: clean tree, rebase on origin/main, scripts/flake-check -L (log path in its output), push, confirm.
 #   land [--dry-run]    --dry-run stops after the check and prints what it would push
 # DANEEL_HEAVY_LOCK   path of a lock file: the whole land (fetch, rebase, check, push) runs under `flock` on it, by re-executing this script once, so heavy jobs of several workers queue and each rebases on what the one before pushed
-# DANEEL_BUILDERS     a Nix remote-builder spec line: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs = 1
+# DANEEL_BUILDERS     a Nix remote-builder spec line, several builders separated by ` ; ` as nix.conf has them: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs
+# DANEEL_MAX_JOBS     max-jobs with DANEEL_BUILDERS (default 1); 2 when two builders take the checks. Host names stay in these variables, never in this public script
 # The pre-push hook checks that the tree was green; nothing is forced. A conflict aborts the rebase and lists the files.
 set -eu
 dry=0
@@ -33,7 +34,7 @@ if [ -n "${DANEEL_BUILDERS:-}" ]; then
 	NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }builders = $DANEEL_BUILDERS
 builders-use-substitutes = true
-max-jobs = 1"
+max-jobs = ${DANEEL_MAX_JOBS:-1}"
 	export NIX_CONFIG
 fi
 # the scope runs the command with this environment, NIX_CONFIG included

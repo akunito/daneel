@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/land and scripts/flake-check against a local bare origin, a fake nix and a fake systemd-run: no network, no nix, no hooks.
 set -eu
-unset NIX_CONFIG DANEEL_BUILDERS DANEEL_HEAVY_LOCK DANEEL_LAND_LOCKED
+unset NIX_CONFIG DANEEL_BUILDERS DANEEL_MAX_JOBS DANEEL_HEAVY_LOCK DANEEL_LAND_LOCKED
 src=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -90,6 +90,10 @@ has 'max-jobs = 1' "$t/env"
 has 'dry run, would push' "$t/dry.out"
 [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$(git rev-parse HEAD)" ] || fail "dry run pushed"
 echo "check-land: DANEEL_BUILDERS in NIX_CONFIG, dry run ok"
+DANEEL_BUILDERS='ssh://builder-a x86_64-linux - 2 ; ssh://builder-b x86_64-linux - 3' DANEEL_MAX_JOBS=2 scripts/land --dry-run >"$t/dry2.out" 2>&1 || { cat "$t/dry2.out"; fail "dry run, two builders"; }
+has 'builders = ssh://builder-a x86_64-linux - 2 ; ssh://builder-b x86_64-linux - 3' "$t/env"
+has 'max-jobs = 2' "$t/env"
+echo "check-land: two builders and DANEEL_MAX_JOBS ok"
 
 scripts/land >"$t/green.out" 2>&1 || { cat "$t/green.out"; fail "green land"; }
 sha=$(git rev-parse HEAD)
