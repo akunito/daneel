@@ -1268,6 +1268,25 @@ fn theme_settings() {
     assert_ne!(h("{}"), h(r##"{"tokens":{"active":"#ABCDEF"}}"##));
 }
 
+/// Re-review D6c: a low token that local.toml sets over this machine's table is local.toml's: the error is not at the table's key.
+#[test]
+fn a_refused_token_is_where_it_wins() {
+    let d = Dir::new("refuse-local");
+    d.put(
+        "config.toml",
+        "[self]\nname = \"host-a\"\n[theme]\ncontrast = \"refuse\"\n[machine.host-a.theme.tokens]\ndim = \"#6b7487\"\n",
+    );
+    let e = load_dir(&d.0).expect_err("refused");
+    assert_eq!(e.path.as_deref(), Some("machine.host-a.theme.tokens.dim"));
+    d.put("local.toml", "[theme.tokens]\ndim = \"#6b7488\"\n");
+    let e = load_dir(&d.0).expect_err("refused");
+    assert_eq!(
+        e.path.as_deref(),
+        Some("theme.tokens.dim"),
+        "local.toml's value is the one in use"
+    );
+}
+
 /// Audit D6c-1: a ratio just under 4.5 reads under 4.5; refuse is for this machine's configuration only (another machine's table gets the parse
 /// checks); an own token equal to the preset's value is not a change of the hash.
 #[test]

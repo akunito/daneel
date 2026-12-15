@@ -227,7 +227,7 @@ impl Layers {
         // First without the machine tables, or its own errors would be blamed on the first of them.
         let base = build(&tree)?;
         let Some(m) = machine else {
-            return refused(base, None).map(|c| (c, tree));
+            return refused(base, None, None).map(|c| (c, tree));
         };
         let tables = m
             .as_object()
@@ -261,12 +261,12 @@ impl Layers {
             .as_ref()
             .and_then(|n| m.get(n).map(|t| (n, t)))
         else {
-            return refused(base, None).map(|c| (c, tree));
+            return refused(base, None, None).map(|c| (c, tree));
         };
         let mut tree = shared;
         merge(&mut tree, t.clone());
-        merge(&mut tree, local);
-        refused(build(&tree)?, Some((n, t))).map(|c| (c, tree))
+        merge(&mut tree, local.clone());
+        refused(build(&tree)?, Some((n, t)), Some(&local)).map(|c| (c, tree))
     }
 
     /// The names of the hosts the files set, in the order the files give them (the `Config`'s `hosts` are sorted by name).
@@ -444,15 +444,19 @@ pub(super) fn with_layer(layers: &mut Layers, layer: Layer) {
     }
 }
 
-/// `theme.contrast = "refuse"`: the first low token is an error, at the machine's table when that is where it is set (so that the file
-/// that says it is found).
-fn refused(c: Config, own: Option<(&String, &Value)>) -> Result<Config, Error> {
+/// `theme.contrast = "refuse"`: the first low token is an error, at the machine's table when that is where it is set and local.toml does
+/// not set it over that (so that the file that says it is found; re-review D6c).
+fn refused(
+    c: Config,
+    own: Option<(&String, &Value)>,
+    local: Option<&Value>,
+) -> Result<Config, Error> {
     let Some(mut e) = c.theme.refusal() else {
         return Ok(c);
     };
     if let (Some((name, t)), Some(p)) = (own, e.path.clone()) {
-        let set = p.split('.').try_fold(t, |v, k| v.get(k)).is_some();
-        if set {
+        let at = |v: &Value| p.split('.').try_fold(v, |v, k| v.get(k)).is_some();
+        if at(t) && !local.is_some_and(at) {
             e.path = Some(format!("{}.{p}", key_text(&["machine", name])));
         }
     }
