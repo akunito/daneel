@@ -7,7 +7,12 @@ use daneel_transport::local_tmux;
 use std::fmt::Write;
 use std::time::Duration;
 
-const DEADLINE: Duration = Duration::from_secs(1);
+/// The local tmux, for what a key or the panel asks (run-shell -b or a popup that this server draws: a stalled server stalls those anyway, and an
+/// answer comes back as soon as it is there). 1 s was too short under load: a list-clients that missed it made `next` take the client for one
+/// in no queue and start over at the first entry (measured: a stand-in tmux 1.2 s slow on list-clients gave the gate's "stayed host-b" of
+/// tests/open.rs, 3.8a).
+const DEADLINE: Duration = Duration::from_secs(3);
+const NO_ANSWER: &str = "tmux does not answer";
 /// Of the window of a tab that shows another machine's pane: which one.
 const TARGET: &str = "@daneel_target";
 
@@ -50,7 +55,7 @@ fn client(config: &Config) -> Result<Client, &'static str> {
     };
     let name = name.trim().to_owned();
     let all = ["list-clients", "-F", "#{session_id} #{client_name}"];
-    let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
+    let all = local_tmux(config, &all, DEADLINE).ok_or(NO_ANSWER)?;
     let mut all = all.lines().filter_map(|l| l.split_once(' '));
     let session = all.find(|(_, c)| *c == name);
     let session = session.ok_or("that tmux client is gone")?.0.to_owned();
@@ -509,7 +514,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
         return Ok(());
     }
     queue.sort_by_key(|q| order(q.0, q.2));
-    let me = place(config, &client.name);
+    let me = place(config, &client.name)?;
     let (pid, pane, target) = me.as_ref().map_or(("", "", ""), |m| {
         (m.server.as_str(), m.pane(), m.target.as_str())
     });
@@ -550,7 +555,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     };
     let shown = show(config, &h.name, s, p.pane_id);
     // Also after an error: a tab may have been opened before a later step failed. Only where the client did move.
-    if let (Some(m), Some(after)) = (&me, place(config, &client.name))
+    if let (Some(m), Ok(Some(after))) = (&me, place(config, &client.name))
         && after.at != m.at
     {
         if !chain {
@@ -601,20 +606,25 @@ impl Place {
 }
 
 /// From `list-clients`, which takes each client's own session: `display-message -c` without `-t` judges in the session used last, which may be
-/// another client's (audit, from tmux's cmd-find.c: then `client_pid` is another client's too).
-fn place(config: &Config, client: &str) -> Option<Place> {
+/// another client's (audit, from tmux's cmd-find.c: then `client_pid` is another client's too). `Ok(None)`: no such client; an error: tmux did not
+/// answer, which is not a client in no queue.
+fn place(config: &Config, client: &str) -> Result<Option<Place>, &'static str> {
     let fmt = format!(
         "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t#{{{TARGET}}}"
     );
-    let all = local_tmux(config, &["list-clients", "-F", &fmt], DEADLINE)?;
-    let line = all.lines().find(|l| l.split('\t').next() == Some(client))?;
-    let mut f = line.splitn(5, '\t').skip(1);
-    Some(Place {
-        pid: f.next()?.to_owned(),
-        at: f.next()?.to_owned(),
-        server: f.next()?.to_owned(),
-        target: f.next().unwrap_or("").to_owned(),
-    })
+    let all = local_tmux(config, &["list-clients", "-F", &fmt], DEADLINE).ok_or(NO_ANSWER)?;
+    Ok(all
+        .lines()
+        .find(|l| l.split('\t').next() == Some(client))
+        .and_then(|line| {
+            let mut f = line.splitn(5, '\t').skip(1);
+            Some(Place {
+                pid: f.next()?.to_owned(),
+                at: f.next()?.to_owned(),
+                server: f.next()?.to_owned(),
+                target: f.next().unwrap_or("").to_owned(),
+            })
+        }))
 }
 
 /// A hidden variable of the server, for `next` and `back`: where each client's chain of `next` began (`DANEEL_BACK_<pid>`) and where its last
@@ -689,7 +699,7 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
         tell_led(config, &client.name, "back", NOWHERE);
         Ok(())
     };
-    let Some(Place { pid, at: now, .. }) = place(config, &client.name) else {
+    let Some(Place { pid, at: now, .. }) = place(config, &client.name)? else {
         return nowhere();
     };
     let var = format!("DANEEL_BACK_{pid}");

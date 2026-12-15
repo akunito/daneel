@@ -438,8 +438,34 @@ fn prefix_a_goes_down_the_queue() {
     };
     set("host-a", "done");
     set("host-b", "ask");
+    // next's own tmux, slow to list the clients while `slow` exists: a list-clients past 1 s made next start the queue over (the gate's
+    // "stayed host-b", 3.8a; this stand-in gave the same failure before the fix).
+    let wrap = d.out.root().join("wrap");
+    std::fs::create_dir_all(&wrap).expect("mkdir");
+    let real = std::env::var("PATH")
+        .expect("PATH")
+        .split(':')
+        .map(|p| std::path::Path::new(p).join("tmux"))
+        .find(|p| p.exists())
+        .expect("a tmux on PATH");
+    let stand_in = wrap.join("tmux");
+    std::fs::write(
+        &stand_in,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" list-clients \"*) [ -e {0}/slow ] && sleep 1.2 ;; esac\nexec {1} \"$@\"\n",
+            wrap.display(),
+            real.display()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(
+        &stand_in,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
     let next = format!(
-        "DANEEL_CLIENT='#{{client_name}}' {} next",
+        "PATH={}:$PATH DANEEL_CLIENT='#{{client_name}}' {} next",
+        wrap.display(),
         env!("CARGO_BIN_EXE_daneel")
     );
     d.here(&["bind-key", "a", "run-shell", "-b", &next]);
@@ -471,7 +497,12 @@ fn prefix_a_goes_down_the_queue() {
         });
     };
     for want in ["host-b", "host-a", "host-b"] {
+        let slow = wrap.join("slow");
+        if want == "host-a" {
+            std::fs::write(&slow, "").expect("write");
+        }
         a_to(want);
+        let _ = std::fs::remove_file(&slow);
         d.sees(0, &format!("THIS IS {want}"));
     }
     assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
