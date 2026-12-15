@@ -1,7 +1,9 @@
 //! Board 42's setup popup, first run: five steps, nothing written before the fifth, which shows the change first. The model and its frame;
 //! what is asked (a doctor run, the change, writing it) is the run loop's (Ask).
 
-use crate::view::{dim_style, head_style, small, too_small, trouble_style, words_style};
+use crate::view::{
+    dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
+};
 use daneel_term::{Frame, Key};
 
 /// A host the second step offers: from ~/.ssh/config, or already in the configuration.
@@ -276,7 +278,7 @@ impl Setup {
         macro_rules! line {
             ($x:expr, $text:expr, $style:expr) => {
                 if y < last {
-                    f.put($x, y, &daneel_core::theme::keys_text($text), $style, w);
+                    f.put($x, y, $text, $style, w);
                 }
                 y += 1;
             };
@@ -391,7 +393,9 @@ impl Setup {
                     {
                         line!(
                             5,
-                            "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar",
+                            &daneel_core::theme::keys_text(
+                                "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar"
+                            ),
                             dim_style()
                         );
                     }
@@ -428,6 +432,7 @@ impl Setup {
                 _ => {}
             }
         }
+        let mut hints = None;
         let said = match (&self.error, self.busy) {
             (_, Some(b)) => (b.to_owned(), dim_style()),
             (Some(e), None) => (e.clone(), trouble_style()),
@@ -439,10 +444,19 @@ impl Setup {
                     4 => "↑↓ pick  ⏎ next step  ← back  esc leave · nothing is written",
                     _ => "⏎ write it  ← back  esc leave · nothing is written",
                 };
-                (keys.to_owned(), dim_style())
+                hints = Some(keys);
+                (String::new(), dim_style())
             }
         };
-        f.put(1, last, &daneel_core::theme::keys_text(&said.0), said.1, w);
+        match hints {
+            // the last two stay: esc, and that nothing is written
+            Some(keys) => {
+                put_hints(&mut f, (1, last, w - 1), &hints_of(keys), 2, said.1);
+            }
+            None => {
+                f.put(1, last, &said.0, said.1, w);
+            }
+        }
         f
     }
 }
@@ -635,10 +649,10 @@ fn write_planned(
     for (scope, tree, text) in planned {
         let again = edit::import(dir, *scope, tree, true).map_err(|e| e.message)?;
         if again.0.text != *text {
-            return Err(
-                "a file changed meanwhile: nothing was written · ⏎ shows the change again"
-                    .to_owned(),
-            );
+            return Err(daneel_core::theme::keys_text(
+                "a file changed meanwhile: nothing was written · ⏎ shows the change again",
+            )
+            .into_owned());
         }
     }
     let mut written: Vec<String> = Vec::new();
@@ -814,10 +828,15 @@ pub fn popup(
                     s.plan = (!failed).then_some(plans);
                     if !failed && managed.is_some() {
                         s.error = Some(if planned.is_empty() {
-                            "⏎ closes: the hosts go where the lines above say".to_owned()
+                            daneel_core::theme::keys_text(
+                                "⏎ closes: the hosts go where the lines above say",
+                            )
+                            .into_owned()
                         } else {
-                            "⏎ writes local.toml and closes: the hosts go where the lines above say"
-                                .to_owned()
+                            daneel_core::theme::keys_text(
+                                "⏎ writes local.toml and closes: the hosts go where the lines above say",
+                            )
+                            .into_owned()
                         });
                     }
                 }
@@ -984,6 +1003,36 @@ mod tests {
         for t in &ascii {
             assert!(!t.contains(['⏎', '↑', '↓', '←']), "{t}");
         }
+    }
+
+    /// Step 2's footer at 64 and 80 columns, ascii or not: hints go whole, esc and "nothing is written" stay, no `…`; and what is data (a host's
+    /// name with an arrow in it) is drawn as it is.
+    #[test]
+    fn the_footer_drops_whole_hints_and_data_is_not_rewritten() {
+        if !crate::settings::tests::alone(
+            "setup::tests::the_footer_drops_whole_hints_and_data_is_not_rewritten",
+        ) {
+            return;
+        }
+        use daneel_core::theme;
+        for ascii in [false, true] {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            for w in [64, 80] {
+                let mut s = setup();
+                s.hosts[0].name = "up↑".into();
+                s.hosts[0].ssh = "up↑".into();
+                s.key(Key::Enter);
+                let t = text(&s.render(w, 24));
+                let foot = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+                assert!(
+                    foot.contains("esc leave") && foot.contains("nothing is written"),
+                    "{ascii} {w}: {t}"
+                );
+                assert!(!foot.contains('…'), "{ascii} {w}: {t}");
+                assert!(t.contains("up↑"), "{ascii} {w}: {t}");
+            }
+        }
+        theme::install(&theme::DARK, "dark", false, false);
     }
 
     /// Board 42: step 2 as drawn; space ticks; ⏎ checks what was ticked; ⏎ goes on past a host that failed; step 5 asks for the change

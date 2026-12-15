@@ -247,7 +247,7 @@ fn glyph(k: &str) -> &str {
         "Right" => daneel_core::theme::glyph("→"),
         "Enter" => daneel_core::theme::glyph("⏎"),
         "Esc" => "esc",
-        "Space" => "␣",
+        "Space" => daneel_core::theme::glyph("␣"),
         "PageUp" => "PgUp",
         "PageDown" => "PgDn",
         "BackTab" => "S-Tab",
@@ -273,7 +273,8 @@ impl Panel {
             .join(" ")
     }
 
-    /// One key of each of a pair (board 31: ↑↓, ←→): the first that is one column wide, else the first.
+    /// One key of each of a pair (board 31: ↑↓, ←→): the first that is one column wide, else the first. Under ascii the arrows are two or more
+    /// columns, so a preset with letters reads as they are (vim: `kj`, `hl`, the preset's own keys), and one with only arrows reads `Up Down`.
     fn pair(&self, a: Do, b: Do) -> String {
         let one = |d| {
             let k = self.keys(d);

@@ -2,7 +2,10 @@
 //! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
 use crate::settings::{Pending, Prompt, Section, Settings, TOKEN_PREFIX, doctor_summary};
-use crate::view::{dim_style, head_style, lines_of, small, too_small, trouble_style, words_style};
+use crate::view::{
+    dim_style, head_style, hints_of, lines_of, put_hints, small, too_small, trouble_style,
+    words_style,
+};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
 use daneel_core::keymap::Claim;
@@ -130,35 +133,51 @@ impl Settings {
                     w.saturating_sub(3 + at),
                 )
             }
-            (Some(s), ..) => f.put(1, h - 2, &theme::keys_text(s), words_style(), w - 2),
-            _ => f.put(
-                1,
-                h - 2,
-                &theme::keys_text(if self.table() {
-                    "↑↓ row ←→ section / search all keys · wake, colour: not built yet"
+            (Some(s), ..) => f.put(1, h - 2, s, words_style(), w - 2),
+            _ => put_hints(
+                &mut f,
+                (1, h - 2, w - 2),
+                &if self.table() {
+                    vec![
+                        ("", "↑↓ row"),
+                        (" ", "←→ section"),
+                        (" ", "/ search all keys"),
+                        (" · ", "wake, colour: not built yet"),
+                    ]
                 } else {
-                    "↑↓ field ←→ section ⏎ edit space toggle / search all keys"
-                }),
+                    vec![
+                        ("", "↑↓ field"),
+                        (" ", "←→ section"),
+                        (" ", "⏎ edit"),
+                        (" ", "space toggle"),
+                        (" ", "/ search all keys"),
+                    ]
+                },
+                1,
                 dim_style(),
-                w - 2,
             ),
         };
-        f.put(
-            1,
-            h - 1,
-            &theme::keys_text(if self.prompt.is_some() {
+        put_hints(
+            &mut f,
+            (1, h - 1, w - 2),
+            &hints_of(if self.prompt.is_some() {
                 "⏎ go · esc cancels"
             } else if let Some(a) = self.adding.as_ref().filter(|a| a.step < 4) {
                 match a.step {
                     1 => "⏎ next · esc cancel",
                     2 => "↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel",
-                    _ => "space or ↑↓ deliver · ⏎ add, off for now · esc cancel · joins off until the doctor passes",
+                    _ => {
+                        "space or ↑↓ deliver · ⏎ add, off for now · esc cancel · joins off until the doctor passes"
+                    }
                 }
             } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
                 "⏎ take it  tab another  ⌫ none  esc keep"
             } else if self.capture.is_some() {
                 "any key is taken, esc and ⏎ too · ctrl-c cancels"
-            } else if self.section == Section::Keys && self.search.is_none() && !self.reload.is_empty() {
+            } else if self.section == Section::Keys
+                && self.search.is_none()
+                && !self.reload.is_empty()
+            {
                 // R stays while a reload waits (audit D6b2 6)
                 "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
             } else if self.section == Section::Keys && self.search.is_none() {
@@ -176,8 +195,8 @@ impl Settings {
             } else {
                 "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
             }),
+            1,
             dim_style(),
-            w - 2,
         );
         f
     }
@@ -484,11 +503,11 @@ impl Settings {
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
             notes.push((
                 if self.locked(Scope::Local).is_none() {
-                    "set in Nix · ⏎ or E writes local.toml · y copy as Nix"
+                    theme::keys_text("set in Nix · ⏎ or E writes local.toml · y copy as Nix")
+                        .into_owned()
                 } else {
-                    "set in Nix · read-only here · y copy as Nix"
-                }
-                .to_owned(),
+                    "set in Nix · read-only here · y copy as Nix".to_owned()
+                },
                 dim_style(),
             ));
         }
@@ -578,7 +597,7 @@ impl Settings {
             if on {
                 for (t, st) in &notes {
                     if y < end {
-                        f.put(kx, y, &theme::keys_text(t), *st, mw - 2);
+                        f.put(kx, y, t, *st, mw - 2);
                     }
                     y += 1;
                 }

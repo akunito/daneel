@@ -2,7 +2,9 @@
 //! name begun, it first completes it), ↑↓ pick a folder, ←→ the host and the program, esc cancels. The model and its frame; what is asked
 //! of the hosts is the run loop's (Ask).
 
-use crate::view::{dim_style, head_style, small, too_small, trouble_style, words_style};
+use crate::view::{
+    dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
+};
 use daneel_term::{Frame, Key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -549,15 +551,18 @@ impl Dialog {
             line!(1, p, words_style());
             y += 1;
         }
-        let said = match (busy, self.blocked()) {
-            (Some(b), _) => (b.to_owned(), dim_style()),
-            (None, Some(why)) if progress.is_empty() => (why, trouble_style()),
-            _ => (
-                "⏎ create  tab next field  ↑↓ pick  ←→ host, program  esc cancel".to_owned(),
-                dim_style(),
-            ),
-        };
-        f.put(1, last, &daneel_core::theme::keys_text(&said.0), said.1, w);
+        match (busy, self.blocked()) {
+            (Some(b), _) => {
+                f.put(1, last, b, dim_style(), w);
+            }
+            (None, Some(why)) if progress.is_empty() => {
+                f.put(1, last, &why, trouble_style(), w);
+            }
+            _ => {
+                let keys = "⏎ create  tab next field  ↑↓ pick  ←→ host, program  esc cancel";
+                put_hints(&mut f, (1, last, w - 1), &hints_of(keys), 1, dim_style());
+            }
+        }
         f
     }
 }
@@ -792,6 +797,30 @@ mod tests {
             ],
             recent: vec!["~/src/web".into()],
         }
+    }
+
+    /// The footer at 64 and 80 columns, ascii or not: hints go whole, esc stays, no `…`.
+    #[test]
+    fn the_footer_drops_whole_hints_and_keeps_esc() {
+        if !crate::settings::tests::alone(
+            "newsession::tests::the_footer_drops_whole_hints_and_keeps_esc",
+        ) {
+            return;
+        }
+        use daneel_core::theme;
+        for ascii in [false, true] {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            for w in [64, 80] {
+                let d = Dialog::new(offers(), Some("laptop"), None, "~/", true);
+                let t = text(&d.render(&[], None, w, 24));
+                let foot = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+                assert!(
+                    foot.contains("esc cancel") && !foot.contains('…'),
+                    "{ascii} {w}: {t}"
+                );
+            }
+        }
+        theme::install(&theme::DARK, "dark", false, false);
     }
 
     /// Board 46: the host it was opened for; a / asks the host for its folders; ↑↓ then tab completes; the name is the folder's; a program

@@ -200,14 +200,19 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
         .flat_map(|(aliases, host_name, _, _, _)| aliases.iter().map(move |a| (a, host_name)))
         .filter(|(a, h)| is_me(target(a, h)) == Me::Mine)
         .find_map(|(a, _)| name(a));
-    if alias_of_me.is_some() {
+    let named_by_alias = alias_of_me.is_some();
+    if named_by_alias {
         found.self_name = alias_of_me;
     }
-    // the machine's own unlock or wired aliases name addresses that are not up, so no address test knows them: by name (hc3)
-    let own_prefix = found.self_name.as_ref().map(|n| format!("{n}-"));
-    let by_name = |x: &str| {
-        own_prefix.as_ref().is_some_and(|p| {
-            x.len() >= p.len() && x.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())
+    // The machine's own unlock or wired aliases name addresses that are not up, so no address test knows them: by name (hc3). A
+    // HostKeyAlias `<self>-…` counts alone; an alias name `<self>-…` only where the name is an alias that is Mine, or what follows is an
+    // unlock word: a hostname such as `nixos` or `pc` is another machine's prefix too (`nixos-builder`).
+    let own = found.self_name.clone();
+    let own = own.as_deref();
+    let by_key = |k: &str| own.is_some_and(|me| after_self(k, me).is_some());
+    let by_name = |a: &str| {
+        own.is_some_and(|me| {
+            after_self(a, me).is_some_and(|rest| named_by_alias || unlock_word(rest))
         })
     };
     for (aliases, hostname, user, proxied, key_alias) in blocks {
@@ -218,7 +223,7 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
                     || is_me(target(&alias, &hostname)) != Me::No)
             {
                 Some("this machine")
-            } else if !proxied && (by_name(&alias) || by_name(&key_alias)) {
+            } else if !proxied && (by_name(&alias) || by_key(&key_alias)) {
                 Some("this machine, by name")
             } else if git_only(&alias, &hostname, &user) {
                 Some("git")
@@ -232,6 +237,35 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
         }
     }
     found
+}
+
+/// What follows `<me>-` in `x`, compared per byte with `.` and `_` read as `-` and case ignored, as `name()` reads a name: no allocation. `me` is
+/// a name already.
+fn after_self<'a>(x: &'a str, me: &str) -> Option<&'a str> {
+    let (xb, mb) = (x.as_bytes(), me.as_bytes());
+    if xb.len() <= mb.len() || mb.is_empty() {
+        return None;
+    }
+    let dash = |b: u8| {
+        if matches!(b, b'.' | b'_') {
+            b'-'
+        } else {
+            b.to_ascii_lowercase()
+        }
+    };
+    (xb[..mb.len()].iter().zip(mb).all(|(&a, &b)| dash(a) == b) && dash(xb[mb.len()]) == b'-')
+        .then(|| &x[mb.len() + 1..])
+}
+
+/// `unlock`, `initrd` or `boot`, alone or followed by `-…` (the initrd's ssh, however the person spells it).
+fn unlock_word(rest: &str) -> bool {
+    ["unlock", "initrd", "boot"].iter().any(|w| {
+        let r = rest.as_bytes();
+        r.len() >= w.len()
+            && r[..w.len()].eq_ignore_ascii_case(w.as_bytes())
+            && r.get(w.len())
+                .is_none_or(|&b| matches!(b, b'-' | b'.' | b'_'))
+    })
 }
 
 /// The ssh name or its HostName is this machine's: the same name, a short one against a full one, or a loopback address.
@@ -704,6 +738,22 @@ mod tests {
             &|_| Me::No,
         );
         assert_eq!(f.left_out.len(), 1, "{f:?}");
+        assert_eq!(f.hosts.len(), 1);
+    }
+
+    /// Audit: with a hostname for the name (no alias is Mine), `nixos-builder` is another machine's; the unlock words and a HostKeyAlias still say whose.
+    #[test]
+    fn a_default_hostname_prefix_does_not_take_another_machines_alias() {
+        let cfg = b"Host nixos-builder\n  HostName b.example.org\nHost nixos-unlock\n  HostName c.example.org\nHost nixos-boot-wired\n  HostName d.example.org\nHost nixos-bootstrap\n  HostName e.example.org\nHost odd\n  HostName f.example.org\n  HostKeyAlias nixos-initrd\n";
+        let f = detect("nixos", cfg, &|_| Me::No);
+        let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(kept, ["nixos-builder", "nixos-bootstrap"], "{f:?}");
+        let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(out, ["nixos-unlock", "nixos-boot-wired", "odd"]);
+        // `.` and `_` read as `-`, as name() does, and case is ignored
+        let f = detect("my_pc", b"Host my_pc-unlock\n  HostName g.example.org\nHost MY.PC-Initrd-x\n  HostName h.example.org\nHost my-pcx-unlock\n", &|_| Me::No);
+        let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(out, ["my_pc-unlock", "MY.PC-Initrd-x"], "{f:?}");
         assert_eq!(f.hosts.len(), 1);
     }
 

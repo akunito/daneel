@@ -1400,7 +1400,11 @@ impl Settings {
                 let f = self.current()?;
                 let v = self.now(f);
                 if v.is_empty() && f.value.is_none() {
-                    self.said = Some(format!("{} has no value to copy: ⏎ types one", f.key));
+                    self.said = Some(format!(
+                        "{} has no value to copy: {}",
+                        f.key,
+                        daneel_core::theme::keys_text("⏎ types one")
+                    ));
                     return None;
                 }
                 return Some(Ask::Copy(edit::nix_setting(&f.key, &v)));
@@ -4790,6 +4794,40 @@ pub(crate) mod tests {
         for t in &ascii {
             assert!(!t.contains(['⏎', '↑', '↓', '←']), "{t}");
         }
+    }
+
+    /// Footers are hints that go whole, never cut: at 64 and 80 columns, ascii or not, esc stays and no `…` is drawn. A status message that is
+    /// data (it holds an arrow) is shown as it is.
+    #[test]
+    fn the_footers_drop_whole_hints_and_keep_esc() {
+        if !alone("settings::tests::the_footers_drop_whole_hints_and_keep_esc") {
+            return;
+        }
+        use daneel_core::theme;
+        let last_rows = |s: &Settings, w: usize| {
+            let f = s.render(w, 24);
+            (f.height() - 2..f.height())
+                .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        for ascii in [false, true] {
+            theme::install(&theme::DARK, "dark", false, ascii);
+            for w in [64, 80] {
+                for s in [sample(), table()] {
+                    let rows = last_rows(&s, w);
+                    assert!(rows[1].contains("esc close"), "{ascii} {w}: {rows:?}");
+                    assert!(
+                        rows.iter().all(|r| !r.contains('…')),
+                        "{ascii} {w}: {rows:?}"
+                    );
+                }
+            }
+            let mut s = sample();
+            s.said = Some("diff a ↑ b ⏎".to_owned());
+            let rows = last_rows(&s, 80);
+            assert!(rows[0].contains("diff a ↑ b ⏎"), "{ascii}: {rows:?}");
+        }
+        theme::install(&theme::DARK, "dark", false, false);
     }
 
     /// In ascii the doctor's text is shown with the table's marks: its ✓ and ⚠ are not in a font that has none of them.

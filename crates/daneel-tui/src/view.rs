@@ -720,6 +720,18 @@ impl Panel {
         self.page = room;
         self.missed_top = self.missed_top.min(at).max((at + 1).saturating_sub(room));
         self.missed_top = self.missed_top.min(n.saturating_sub(room));
+        // each listed entry's label once, not once per visible row
+        let spots: Vec<Spot> = self
+            .missed_rows
+            .iter()
+            .map(|&(h, m)| Spot::of(self.label(&self.hosts[h].name), &self.hosts[h].missed[m]))
+            .collect();
+        let places: Vec<String> = spots
+            .iter()
+            .skip(self.missed_top)
+            .take(room)
+            .map(|s| s.place(spots.iter().copied()))
+            .collect();
         for (row, &(h, m)) in self
             .missed_rows
             .iter()
@@ -728,7 +740,7 @@ impl Panel {
             .take(room)
         {
             let y = above + (row - self.missed_top) * tall;
-            let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
+            let e = &self.hosts[h].missed[m];
             // drawn is shown: only these are cleared when the list is left
             if !self.missed_seen.contains(&e.id) {
                 self.missed_seen.push(e.id);
@@ -754,20 +766,17 @@ impl Panel {
             } else {
                 head_style()
             };
-            let me = Spot::of(self.label(&host.name), e);
-            let place = me.place(self.missed_rows.iter().map(|&(h, m)| {
-                Spot::of(self.label(&self.hosts[h].name), &self.hosts[h].missed[m])
-            }));
+            let place = &places[row - self.missed_top];
             let words = match e.now.as_str() {
                 "gone" => format!("{} · gone", e.kind),
                 now if now == e.kind => e.kind.clone(),
                 now => format!("{} · now {now}", e.kind),
             };
             if w < 56 {
-                f.put(11, y, &place, name, w.saturating_sub(11));
+                f.put(11, y, place, name, w.saturating_sub(11));
                 f.put(11, y + 1, &words, faint_style(), w.saturating_sub(11));
             } else {
-                let x = f.put(11, y, &place, name, w.saturating_sub(11));
+                let x = f.put(11, y, place, name, w.saturating_sub(11));
                 f.put(x + 2, y, &words, faint_style(), w.saturating_sub(x + 2));
             }
         }
@@ -1562,6 +1571,72 @@ impl<'a> Spot<'a> {
             )
         }
     }
+}
+
+/// A hint sentence as pieces: each with the separator before it (` · ` or two blanks), the first with none.
+pub(crate) fn hints_of(text: &str) -> Vec<(&str, &str)> {
+    let b = text.as_bytes();
+    let (mut out, mut start, mut sep, mut i) = (Vec::new(), 0, "", 0);
+    while i < b.len() {
+        let (len, next) = if b[i..].starts_with(" · ".as_bytes()) {
+            (" · ".len(), " · ")
+        } else if b[i..].starts_with(b"  ") {
+            (2, "  ")
+        } else {
+            i += 1;
+            continue;
+        };
+        out.push((sep, &text[start..i]));
+        (sep, i, start) = (next, i + len, i + len);
+    }
+    out.push((sep, &text[start..]));
+    out
+}
+
+/// Hints in a row as the panel's footer draws them: a hint that does not fit is dropped whole, the last one first, and the final `keep` (the
+/// esc hint) never; the keys are named as ascii needs (`keys_text`), so the row is measured after that. Returns the column after it.
+pub(crate) fn put_hints(
+    f: &mut Frame,
+    (x, y, max): (usize, usize, usize),
+    hints: &[(&str, &str)],
+    keep: usize,
+    style: Style,
+) -> usize {
+    let mapped: Vec<(&str, std::borrow::Cow<str>)> = hints
+        .iter()
+        .map(|&(sep, body)| (sep, theme::keys_text(body)))
+        .collect();
+    let mut on = vec![true; mapped.len()];
+    let width = |on: &[bool]| {
+        let mut first = true;
+        let mut cols = 0;
+        for (i, (sep, body)) in mapped.iter().enumerate() {
+            if on[i] {
+                cols += columns(body) + if first { 0 } else { columns(sep) };
+                first = false;
+            }
+        }
+        cols
+    };
+    while width(&on) > max {
+        let Some(i) = (0..mapped.len().saturating_sub(keep))
+            .rev()
+            .find(|&i| on[i])
+        else {
+            break;
+        };
+        on[i] = false;
+    }
+    let mut line = String::new();
+    for (i, (sep, body)) in mapped.iter().enumerate() {
+        if on[i] {
+            if !line.is_empty() {
+                line.push_str(sep);
+            }
+            line.push_str(body);
+        }
+    }
+    f.put(x, y, &line, style, max)
 }
 
 /// A line across.

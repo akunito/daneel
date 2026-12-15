@@ -312,6 +312,7 @@ pub fn glyph(g: &'static str) -> &'static str {
         "↓" => "Down",
         "←" => "Left",
         "→" => "Right",
+        "␣" => "Space",
         _ => g,
     }
 }
@@ -345,7 +346,8 @@ pub fn ascii_text(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(s.chars().map(glyph_char).collect())
 }
 
-/// A hint sentence with its keys named when ascii is installed (⏎ Enter, ↑↓ Up/Dn, ←→ Left/Right, a lone ↑ ↓ ←); a lone `→` is prose and stays.
+/// A hint sentence with its keys named when ascii is installed (⏎ Enter, ↑↓ Up/Dn, ←→ Left/Right, a lone ↑ ↓ ←). A lone `→` is not mapped: in
+/// the sentences it is prose ("a → b", "→ file"), never a key; a key `→` is only ever half of `←→`.
 /// Borrowed, and no scan, while ascii is off.
 pub fn keys_text(s: &str) -> std::borrow::Cow<'_, str> {
     if !ASCII.load(Relaxed) || !s.contains(['⏎', '↑', '↓', '←']) {
@@ -875,7 +877,7 @@ mod tests {
         );
         assert_eq!(glyph("●"), "●");
         assert_eq!(
-            ["⏎", "↑↓", "←→", "↑", "↓", "←", "→"].map(glyph),
+            ["⏎", "↑↓", "←→", "↑", "↓", "←", "→", "␣"].map(glyph),
             [
                 "Enter",
                 "Up/Dn",
@@ -883,7 +885,8 @@ mod tests {
                 "Up",
                 "Down",
                 "Left",
-                "Right"
+                "Right",
+                "Space"
             ]
         );
         assert_eq!(ascii_text("✓ ok ⚠ no"), "+ ok ! no");
