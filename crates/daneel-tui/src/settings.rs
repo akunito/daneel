@@ -1725,8 +1725,13 @@ impl Settings {
 
     /// A field's change becomes pending (or stops being, when it is what is in effect, in the scope it would go to).
     fn change(&mut self, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
-        // ⏎ ⏎ on a token offers the preset's colour: committing it unchanged must not make it the person's own
-        if let (Some(token), Some(t)) = (self.token_at(), &to)
+        // ⏎ ⏎ on a token offers the preset's colour: committing it unchanged must not make it the person's own (from the table or from a
+        // search row: by the field's key, re-review D6c)
+        let token = self
+            .current()
+            .and_then(|f| f.key.strip_prefix(TOKEN_PREFIX))
+            .map(str::to_owned);
+        if let (Some(token), Some(t)) = (token.as_deref(), &to)
             && self.token_own(token).is_none()
             && self
                 .theme_now()
@@ -4581,5 +4586,31 @@ mod tests {
         s.key(Key::Char('1'));
         assert_eq!(s.key(Key::Enter), Some(Ask::Check));
         assert_eq!(s.pending.len(), 1);
+        // from a search row too (re-review D6c): the preset's colour typed there is no change either
+        let mut s = theme_sample(Vec::new());
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        s.key(Key::Enter);
+        s.key(Key::Esc);
+        s.key(Key::Char('/'));
+        for c in "tokens.ground".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        assert_eq!(
+            s.current().map(|f| f.key.as_str()),
+            Some("theme.tokens.ground"),
+            "the search row"
+        );
+        s.key(Key::Enter);
+        while s.edit.as_deref().is_some_and(|t| !t.is_empty()) {
+            s.key(Key::Backspace);
+        }
+        for c in "#14181F".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
     }
 }
