@@ -410,3 +410,33 @@ fn it_captures_a_default_key_on_a_linked_config_into_local() {
     let l = p.file("local.toml");
     assert!(l.starts_with(LOCAL) && l.contains("snooze = \"W\""), "{l}");
 }
+
+/// Hand check (frame 10): K right after an apply, with the first row selected, as the person pressed it.
+#[test]
+fn it_shows_the_keys_check_on_k_after_an_apply() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setkapply", "keys", |d| {
+        let store = d.parent().unwrap().join("nix/store");
+        std::fs::create_dir_all(&store).unwrap();
+        let t = store.join("config.toml");
+        std::fs::write(&t, SHARED).unwrap();
+        std::os::unix::fs::symlink(&t, d.join("config.toml")).unwrap();
+        std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+    });
+    p.t.ok(&["resize-window", "-t", "lab:0", "-x", "140", "-y", "45"]);
+    p.sees("daneel settings › keys");
+    goto(&p, "panel.keys.snooze");
+    p.send(&["Enter"]);
+    p.sees("capturing · press the new key");
+    p.text("W");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    p.send(&["Home"]);
+    p.text("K");
+    let s = p.sees("keys check\n");
+    assert!(s.contains("no key on two actions"), "{s}");
+}
