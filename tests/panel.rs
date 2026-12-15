@@ -759,14 +759,19 @@ fn the_panes_of_this_machine() {
     wait_for(&s, |t| t.contains("rc 0"));
 
     // Two people look at it, and each goes where they say.
+    // Each popup's script says in panel.log that it started and how the panel ended, the h key that it was pressed, and a panel that ends with
+    // an error stays on the screen with its code. The gate on 3.8a (bar conf) twice showed only the shell's "$ x" 5 s after prefix h, with
+    // nothing to tell whether the key, the popup or the panel failed; not reproduced in 80 runs here (20 of them on one busy CPU).
+    let log = s.root().join("panel.log");
     let script = s.root().join("panel.sh");
     std::fs::write(
         &script,
         format!(
-            "HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} exec {2} panel\n",
+            "echo start >>{3}\nHOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nrc=$?\necho \"rc $rc\" >>{3}\n[ $rc = 0 ] || {{ echo \"panel rc $rc\"; sleep 30; }}\n",
             s.root().display(),
             runtime.display(),
-            env!("CARGO_BIN_EXE_daneel")
+            env!("CARGO_BIN_EXE_daneel"),
+            log.display()
         ),
     )
     .expect("write");
@@ -776,7 +781,12 @@ fn the_panes_of_this_machine() {
     );
     s.ok(&["bind-key", "g", "run-shell", "-C", &popup]);
     let bare = format!("sh {}", script.display());
-    s.ok(&["bind-key", "h", "display-popup", "-E", &bare]);
+    // one string: as separate arguments, tmux ends bind-key at the ";" and runs display-popup at once ("no current client")
+    let key_h = format!(
+        "run-shell -b 'echo key-h >>{}' ; display-popup -E '{bare}'",
+        log.display()
+    );
+    s.ok(&["bind-key", "h", &key_h]);
     let out = Server::start("ownout");
     let mut ttys = Vec::new();
     for (i, session) in ["a", "b"].iter().enumerate() {
@@ -812,7 +822,20 @@ fn the_panes_of_this_machine() {
     };
     let sees = |i: usize, what: &str| {
         let w = format!("lab:{i}");
-        out.wait(&["capture-pane", "-p", "-t", &w], |t| t.contains(what));
+        daneel_lab::until(
+            &format!("{w} to show {what:?}"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let t = out.ok(&["capture-pane", "-p", "-t", &w]);
+                if t.contains(what) {
+                    Ok(())
+                } else {
+                    let log = std::fs::read_to_string(&log).unwrap_or_default();
+                    Err(format!("{t:?}; panel.log: {log:?}"))
+                }
+            },
+        );
     };
     press(1, &["C-b", "g"]);
     sees(1, "NEED YOU");
