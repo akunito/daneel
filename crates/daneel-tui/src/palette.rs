@@ -127,22 +127,36 @@ const fn bold(s: Style) -> Style {
     Style { attrs: BOLD, ..s }
 }
 
-const TEXT: Style = ink(theme::TEXT);
-const DIM: Style = ink(theme::DIM);
-const UI: Style = ink(theme::UI);
-const RULE: Style = ink(theme::LINE);
-const TROUBLE: Style = ink(theme::ERROR);
-const MATCHED: Style = Style {
-    attrs: UNDERLINE,
-    ..ink(theme::UI)
-};
+fn text_style() -> Style {
+    ink(theme::text())
+}
+fn dim_style() -> Style {
+    ink(theme::dim())
+}
+fn ui_style() -> Style {
+    ink(theme::ui())
+}
+fn rule_style() -> Style {
+    ink(theme::line())
+}
+fn trouble_style() -> Style {
+    ink(theme::error())
+}
+fn matched_style() -> Style {
+    Style {
+        attrs: UNDERLINE,
+        ..ink(theme::ui())
+    }
+}
 /// By `rank`, as the panel's marks.
-const STATE_INK: [Style; 4] = [
-    ink(theme::ASKS),
-    ink(theme::ERROR),
-    ink(theme::DONE),
-    ink(theme::WORKING),
-];
+fn state_inks() -> [Style; 4] {
+    [
+        ink(theme::asks()),
+        ink(theme::error()),
+        ink(theme::done()),
+        ink(theme::working()),
+    ]
+}
 
 impl Palette {
     /// `keys`: what this tmux binds to which action (`own::keys`); `own`: this machine's name, `home`: what `~` stands for.
@@ -269,7 +283,10 @@ impl Palette {
                     host.name, server.pid, server.start_time, pane.pane_id
                 ),
                 completes: format!("{} {}", host.name, pane.window_name),
-                state_at: Some((at, rank(Some(state)).map_or(DIM, |r| STATE_INK[r]))),
+                state_at: Some((
+                    at,
+                    rank(Some(state)).map_or(dim_style(), |r| state_inks()[r]),
+                )),
                 label,
                 about: (path, pane.command.clone()),
                 run: Run::Show {
@@ -465,18 +482,18 @@ impl Palette {
             f.paint(
                 y,
                 Style {
-                    bg: rgb(theme::PANEL),
-                    ..TEXT
+                    bg: rgb(theme::panel()),
+                    ..text_style()
                 },
             );
         }
         let count = format!("{} of {}", self.shown.len(), self.items.len());
         let right = w - 1 - columns(&count);
-        f.put(right, 0, &count, DIM, w);
-        let x = f.put(1, 0, "palette", bold(UI), w);
+        f.put(right, 0, &count, dim_style(), w);
+        let x = f.put(1, 0, "palette", bold(ui_style()), w);
         let field = Style {
-            bg: rgb(theme::STATUS),
-            ..TEXT
+            bg: rgb(theme::status()),
+            ..text_style()
         };
         let end = right.saturating_sub(2);
         for c in x + 1..end {
@@ -490,8 +507,8 @@ impl Palette {
             0,
             " ",
             Style {
-                bg: rgb(theme::TEXT),
-                ..TEXT
+                bg: rgb(theme::text()),
+                ..text_style()
             },
             1,
         );
@@ -499,10 +516,10 @@ impl Palette {
         let mut y = 1;
         if big {
             rule(&mut f, 1);
-            let mut x = f.put(1, 2, "narrow with a first character:", DIM, w);
+            let mut x = f.put(1, 2, "narrow with a first character:", dim_style(), w);
             for (s, word) in [("> ", "actions"), ("@ ", "hosts"), ("# ", "sessions")] {
-                x = f.put(x + 3, 2, s, bold(TEXT), w);
-                x = f.put(x, 2, word, TEXT, w);
+                x = f.put(x + 3, 2, s, bold(text_style()), w);
+                x = f.put(x, 2, word, text_style(), w);
             }
             rule(&mut f, 3);
             y = 4;
@@ -527,12 +544,12 @@ impl Palette {
         {
             let at = y + self.shown.len().min(rows) + 1;
             if at + foot < h {
-                let x = f.put(1, at, "@ ", bold(TEXT), w);
+                let x = f.put(1, at, "@ ", bold(text_style()), w);
                 f.put(
                     x,
                     at,
                     "no other host is configured · daneel init --detect",
-                    DIM,
+                    dim_style(),
                     w,
                 );
             }
@@ -547,13 +564,13 @@ impl Palette {
             rule(&mut f, h - 5);
             match (&self.said, self.selected()) {
                 (Some(said), _) => {
-                    f.put(1, h - 4, said, TROUBLE, w - 2);
+                    f.put(1, h - 4, said, trouble_style(), w - 2);
                 }
                 (None, Some(i)) => {
                     let (head, rest) = &self.items[i].about;
-                    let x = f.put(1, h - 4, head, bold(TEXT), w - 2);
-                    let x = f.put(x, h - 4, " · ", DIM, w - 2);
-                    wrap(&mut f, x, h - 4, rest, DIM);
+                    let x = f.put(1, h - 4, head, bold(text_style()), w - 2);
+                    let x = f.put(x, h - 4, " · ", dim_style(), w - 2);
+                    wrap(&mut f, x, h - 4, rest, dim_style());
                 }
                 (None, None) => {}
             }
@@ -561,7 +578,7 @@ impl Palette {
         }
         // Small: what went wrong in the place of the keys, as there is no other.
         if !big && let Some(said) = &self.said {
-            f.put(1, h - 1, said, TROUBLE, w - 2);
+            f.put(1, h - 1, said, trouble_style(), w - 2);
             return f;
         }
         let mut x = 1;
@@ -571,12 +588,12 @@ impl Palette {
             ("tab", "complete"),
             ("esc", "close"),
         ] {
-            x = f.put(x, h - 1, k, bold(TEXT), w);
-            x = (f.put(x + 1, h - 1, word, DIM, w) + 3).min(w);
+            x = f.put(x, h - 1, k, bold(text_style()), w);
+            x = (f.put(x + 1, h - 1, word, dim_style(), w) + 3).min(w);
         }
         let why = "ranked by match, then by how often and how lately you used it";
         if big && x + columns(why) < w {
-            f.put(w - 1 - columns(why), h - 1, why, DIM, w);
+            f.put(w - 1 - columns(why), h - 1, why, dim_style(), w);
         }
         f
     }
@@ -586,30 +603,36 @@ impl Palette {
         let w = f.width();
         let typed = self.needle.trim_start_matches(['>', '#', '@']).trim_start();
         if typed.is_empty() {
-            f.put(1, y, "nothing matches", DIM, w);
+            f.put(1, y, "nothing matches", dim_style(), w);
             return;
         }
-        let x = f.put(1, y, "Nothing matches \"", TEXT, w);
-        let x = f.put(x, y, typed, bold(TEXT), w);
-        f.put(x, y, "\".", TEXT, w);
+        let x = f.put(1, y, "Nothing matches \"", text_style(), w);
+        let x = f.put(x, y, typed, bold(text_style()), w);
+        f.put(x, y, "\".", text_style(), w);
         let Some(c) = self.closest.and_then(|c| self.items.get(c)) else {
             return;
         };
         if !big {
             return;
         }
-        let x = f.put(1, y + 2, "closest ", DIM, w);
-        let x = f.put(x, y + 2, &format!("{} ", c.kind.sigil()), bold(UI), w);
-        let x = f.put(x, y + 2, &c.label, bold(TEXT), w);
+        let x = f.put(1, y + 2, "closest ", dim_style(), w);
+        let x = f.put(
+            x,
+            y + 2,
+            &format!("{} ", c.kind.sigil()),
+            bold(ui_style()),
+            w,
+        );
+        let x = f.put(x, y + 2, &c.label, bold(text_style()), w);
         let word = match c.why_not {
             Some(why) => format!("  {} · {why}", c.kind.word()),
             None => format!("  {}", c.kind.word()),
         };
-        f.put(x, y + 2, &word, DIM, w);
-        let x = f.put(1, y + 4, "↓", bold(TEXT), w);
-        let x = f.put(x + 1, y + 4, "selects the closest · ", DIM, w);
-        let x = f.put(x, y + 4, "esc", bold(TEXT), w);
-        f.put(x + 1, y + 4, "closes", DIM, w);
+        f.put(x, y + 2, &word, dim_style(), w);
+        let x = f.put(1, y + 4, "↓", bold(text_style()), w);
+        let x = f.put(x + 1, y + 4, "selects the closest · ", dim_style(), w);
+        let x = f.put(x, y + 4, "esc", bold(text_style()), w);
+        f.put(x + 1, y + 4, "closes", dim_style(), w);
     }
 
     fn row(&mut self, f: &mut Frame, y: usize, i: usize, mask: u128, selected: bool) {
@@ -618,8 +641,8 @@ impl Palette {
             f.paint(
                 y,
                 Style {
-                    bg: rgb(theme::SELECTED),
-                    ..TEXT
+                    bg: rgb(theme::selected()),
+                    ..text_style()
                 },
             );
         }
@@ -645,16 +668,26 @@ impl Palette {
             }
         }
         let tail_x = w.saturating_sub(1 + columns(tail));
-        f.put(1, y, it.kind.sigil().encode_utf8(&mut [0; 4]), DIM, 1);
+        f.put(
+            1,
+            y,
+            it.kind.sigil().encode_utf8(&mut [0; 4]),
+            dim_style(),
+            1,
+        );
         self.styled.clear();
-        let base = if it.why_not.is_some() { DIM } else { TEXT };
+        let base = if it.why_not.is_some() {
+            dim_style()
+        } else {
+            text_style()
+        };
         for (n, c) in it.label.chars().enumerate() {
             let mut s = match it.state_at {
                 Some((at, ink)) if n >= at => ink,
                 _ => base,
             };
             if n < 128 && mask >> n & 1 == 1 {
-                s = MATCHED;
+                s = matched_style();
             }
             self.styled.push((c, s));
         }
@@ -678,13 +711,13 @@ impl Palette {
             self.styled.push(('…', base));
         }
         f.put_styled(3, y, &self.styled, room);
-        f.put(tail_x, y, &self.right, DIM, w);
+        f.put(tail_x, y, &self.right, dim_style(), w);
     }
 }
 
 fn rule(f: &mut Frame, y: usize) {
     for x in 0..f.width() {
-        f.put(x, y, "─", RULE, 1);
+        f.put(x, y, "─", rule_style(), 1);
     }
 }
 

@@ -1367,8 +1367,11 @@ fn hosts_now(c: &Config, runtime: &Path) -> Result<Vec<daneel_client::panel::Hos
     }
 }
 
+/// Every command that draws loads its configuration here first: the theme it draws with is the configuration's.
 fn load(a: &Args) -> Result<Config, Error> {
-    layers(a)?.config()
+    let c = layers(a)?.config()?;
+    daneel_core::theme::install(&c.theme.colours, c.theme.name);
+    Ok(c)
 }
 
 fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {

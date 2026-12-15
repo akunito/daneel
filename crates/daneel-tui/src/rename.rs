@@ -20,14 +20,30 @@ const fn style(fg: u32, bg: u32, attrs: u8) -> Style {
     }
 }
 
-const PAPER: Style = style(theme::TEXT, theme::PANEL, 0);
-const LABEL: Style = style(theme::UI, theme::PANEL, BOLD);
-const WHAT: Style = style(theme::DIM, theme::PANEL, 0);
-const TEXT: Style = style(theme::BRIGHT, theme::STATUS, 0);
-const SELECTED: Style = style(theme::BRIGHT, theme::SELECTION, 0);
-const CURSOR: Style = style(theme::GROUND, theme::UI, 0);
-const KEY: Style = style(theme::UI, theme::STATUS, BOLD);
-const BUTTON: Style = style(theme::BRIGHT, theme::STATUS, 0);
+fn paper_style() -> Style {
+    style(theme::text(), theme::panel(), 0)
+}
+fn label_style() -> Style {
+    style(theme::ui(), theme::panel(), BOLD)
+}
+fn what_style() -> Style {
+    style(theme::dim(), theme::panel(), 0)
+}
+fn text_style() -> Style {
+    style(theme::bright(), theme::status(), 0)
+}
+fn selected_style() -> Style {
+    style(theme::bright(), theme::selection(), 0)
+}
+fn cursor_style() -> Style {
+    style(theme::ground(), theme::ui(), 0)
+}
+fn key_style() -> Style {
+    style(theme::ui(), theme::status(), BOLD)
+}
+fn button_style() -> Style {
+    style(theme::bright(), theme::status(), 0)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Done {
@@ -141,9 +157,9 @@ impl Rename {
         if w == 0 {
             return f;
         }
-        f.paint(0, PAPER);
+        f.paint(0, paper_style());
         let mut x = 1;
-        x = f.put(x, 0, "rename", LABEL, w.saturating_sub(x)) + 1;
+        x = f.put(x, 0, "rename", label_style(), w.saturating_sub(x)) + 1;
         let label = format!("{} ›", self.label);
         let buttons = [("↵", "save"), ("esc", "cancel")];
         let right: usize = buttons
@@ -155,7 +171,7 @@ impl Rename {
         let show_label =
             room(x, columns(&label) + 1 + right) >= 8 || room(x, columns(&label) + 1) >= 16;
         if show_label {
-            x = f.put(x, 0, &label, WHAT, room(x, 0)) + 1;
+            x = f.put(x, 0, &label, what_style(), room(x, 0)) + 1;
         }
         let show_buttons = room(x, right) >= 8;
         let field = room(x, if show_buttons { right + 1 } else { 1 }).min(FIELD);
@@ -164,8 +180,14 @@ impl Rename {
             let mut bx = w.saturating_sub(right);
             for (k, s) in buttons {
                 bx += 1;
-                bx = f.put(bx, 0, &format!(" {k}"), KEY, w.saturating_sub(bx));
-                bx = f.put(bx, 0, &format!(" {s} "), BUTTON, w.saturating_sub(bx));
+                bx = f.put(bx, 0, &format!(" {k}"), key_style(), w.saturating_sub(bx));
+                bx = f.put(
+                    bx,
+                    0,
+                    &format!(" {s} "),
+                    button_style(),
+                    w.saturating_sub(bx),
+                );
                 bx += 1;
             }
         }
@@ -177,7 +199,7 @@ impl Rename {
         if w == 0 {
             return;
         }
-        f.put(x, 0, &" ".repeat(w), TEXT, w);
+        f.put(x, 0, &" ".repeat(w), text_style(), w);
         // Columns from the start of the text to each character, and to its end.
         let mut at = Vec::with_capacity(self.text.len() + 1);
         let mut c = 0;
@@ -197,17 +219,17 @@ impl Rename {
                 break;
             }
             let st = if self.all {
-                SELECTED
+                selected_style()
             } else if i == self.at {
-                CURSOR
+                cursor_style()
             } else {
-                TEXT
+                text_style()
             };
             let col = at[i] - from;
             f.put(x + col, 0, &s, st, w - col);
         }
         if self.at == self.text.len() && cursor - from < w {
-            f.put(x + cursor - from, 0, " ", CURSOR, 1);
+            f.put(x + cursor - from, 0, " ", cursor_style(), 1);
         }
     }
 }
@@ -358,7 +380,10 @@ mod tests {
         let f = e.render(30);
         let row: String = f.row(0).iter().map(|c| c.ch).collect();
         assert_eq!(
-            f.row(0).iter().filter(|c| c.style == CURSOR).count(),
+            f.row(0)
+                .iter()
+                .filter(|c| c.style == cursor_style())
+                .count(),
             1,
             "{row}"
         );

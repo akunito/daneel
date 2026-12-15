@@ -225,6 +225,8 @@ pub fn serve(
     runtime: &Path,
     running: &str,
 ) -> Result<std::convert::Infallible, Error> {
+    // A reload restarts the process (`client reload`), so the theme is installed once, before anything is drawn.
+    daneel_core::theme::install(&config.theme.colours, config.theme.name);
     let hosts: Vec<&Host> = config.enabled_hosts().collect();
     if hosts.is_empty() {
         return Err(Error::new(

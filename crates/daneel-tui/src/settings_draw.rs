@@ -2,7 +2,7 @@
 //! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
 use crate::settings::{Pending, Prompt, Section, Settings, doctor_summary};
-use crate::view::{DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small};
+use crate::view::{dim_style, head_style, lines_of, small, too_small, trouble_style, words_style};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
 use daneel_core::keymap::Claim;
@@ -11,16 +11,20 @@ use daneel_term::{BOLD, Frame, Style, UNDERLINE, columns, rgb};
 
 const LEFT: usize = 20;
 const RIGHT: usize = 30;
-const SELECTED: Style = Style {
-    fg: rgb(theme::TEXT),
-    bg: rgb(theme::SELECTED),
-    attrs: 0,
-};
+fn selected_style() -> Style {
+    Style {
+        fg: rgb(theme::text()),
+        bg: rgb(theme::selected()),
+        attrs: 0,
+    }
+}
 /// The hosts table's cell under the cursor, in the highlighted row.
-const CELL: Style = Style {
-    attrs: BOLD | UNDERLINE,
-    ..SELECTED
-};
+fn cell_style() -> Style {
+    Style {
+        attrs: BOLD | UNDERLINE,
+        ..selected_style()
+    }
+}
 const SPACES: &str = "                                                                                                                                ";
 
 fn fill(f: &mut Frame, x: usize, y: usize, n: usize, style: Style) {
@@ -78,7 +82,13 @@ impl Settings {
         let rail = w >= 56;
         let mut top = 1;
         if !rail {
-            f.put(1, 1, &format!("‹ {} ›", self.section.title()), HEAD, w - 2);
+            f.put(
+                1,
+                1,
+                &format!("‹ {} ›", self.section.title()),
+                head_style(),
+                w - 2,
+            );
             top = 2;
         }
         let end = h - 2;
@@ -100,16 +110,16 @@ impl Settings {
         };
         match (&self.said, asking, &self.edit) {
             (_, Some(ask), Some(t)) => {
-                let at = f.put(1, h - 2, ask, DIM, w - 2);
+                let at = f.put(1, h - 2, ask, dim_style(), w - 2);
                 f.put(
                     1 + at,
                     h - 2,
                     &format!("{t}█"),
-                    WORDS,
+                    words_style(),
                     w.saturating_sub(3 + at),
                 )
             }
-            (Some(s), ..) => f.put(1, h - 2, s, WORDS, w - 2),
+            (Some(s), ..) => f.put(1, h - 2, s, words_style(), w - 2),
             _ => f.put(
                 1,
                 h - 2,
@@ -118,7 +128,7 @@ impl Settings {
                 } else {
                     "↑↓ field ←→ section ⏎ edit space toggle / search all keys"
                 },
-                DIM,
+                dim_style(),
                 w - 2,
             ),
         };
@@ -151,7 +161,7 @@ impl Settings {
             } else {
                 "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
             },
-            DIM,
+            dim_style(),
             w - 2,
         );
         f
@@ -162,21 +172,21 @@ impl Settings {
             1,
             0,
             &format!("daneel settings › {}", self.section.word()),
-            HEAD,
+            head_style(),
             w - 2,
         );
         // right to left: esc, then what is wrong, then what is pending
         let mut x = w - 4;
-        f.put(x, 0, "esc", DIM, 3);
+        f.put(x, 0, "esc", dim_style(), 3);
         if wrong > 0 {
             let t = format!("✗{wrong} wrong");
             x = x.saturating_sub(columns(&t) + 2);
-            f.put(x, 0, &t, TROUBLE, w - x);
+            f.put(x, 0, &t, trouble_style(), w - x);
         }
         if !self.pending.is_empty() {
             let t = format!("●{} pending", self.pending.len());
             x = x.saturating_sub(columns(&t) + 2);
-            f.put(x, 0, &t, HEAD, w - x);
+            f.put(x, 0, &t, head_style(), w - x);
         }
         // only a link of Home Manager's makes it one (audit D6a 13): a file somebody else writes, or a .json, is read-only all the same
         let install = if self
@@ -194,7 +204,7 @@ impl Settings {
             format!("{} · {install}", self.me)
         };
         if left + 3 + columns(&install) < x {
-            f.put(left + 3, 0, &install, DIM, x - left - 4);
+            f.put(left + 3, 0, &install, dim_style(), x - left - 4);
         }
     }
 
@@ -205,7 +215,11 @@ impl Settings {
                 return;
             }
             let (n, p) = self.counts(*s);
-            let style = if *s == self.section { SELECTED } else { WORDS };
+            let style = if *s == self.section {
+                selected_style()
+            } else {
+                words_style()
+            };
             fill(f, 0, y, LEFT, style);
             let x = f.put(1, y, s.title(), style, LEFT - 5);
             if p > 0 {
@@ -242,7 +256,7 @@ impl Settings {
             if y >= end {
                 return;
             }
-            f.put(1, y, l, DIM, LEFT - 2);
+            f.put(1, y, l, dim_style(), LEFT - 2);
         }
     }
 
@@ -251,7 +265,7 @@ impl Settings {
         match &self.search {
             Some(q) => {
                 let cursor = if self.typing { "█" } else { "" };
-                let at = f.put(x, top, &format!("search: {q}{cursor}"), HEAD, mw);
+                let at = f.put(x, top, &format!("search: {q}{cursor}"), head_style(), mw);
                 let n = shown.len();
                 let found = if self.typing {
                     format!(
@@ -264,13 +278,13 @@ impl Settings {
                         if n == 1 { "" } else { "es" }
                     )
                 };
-                f.put(at + 2, top, &found, DIM, mw);
+                f.put(at + 2, top, &found, dim_style(), mw);
             }
             None if self.table() => {
                 let new = self.being_added();
                 let hosts = self.hosts();
                 let n = hosts.iter().filter(|h| self.filed(h)).count();
-                let at = f.put(x, top, "hosts", HEAD, mw);
+                let at = f.put(x, top, "hosts", head_style(), mw);
                 let added = if new > 0 {
                     format!(" + {new} being added")
                 } else {
@@ -281,11 +295,23 @@ impl Settings {
                     if n == 1 { "" } else { "s" }
                 );
                 // the pending column starts where the table ends
-                f.put(at + 2, top, &t, DIM, (x + mw).saturating_sub(at + 2));
+                f.put(
+                    at + 2,
+                    top,
+                    &t,
+                    dim_style(),
+                    (x + mw).saturating_sub(at + 2),
+                );
             }
             None => {
-                let at = f.put(x, top, self.section.word(), HEAD, mw);
-                let at = f.put(at + 2, top, &format!("{} fields", shown.len()), DIM, mw);
+                let at = f.put(x, top, self.section.word(), head_style(), mw);
+                let at = f.put(
+                    at + 2,
+                    top,
+                    &format!("{} fields", shown.len()),
+                    dim_style(),
+                    mw,
+                );
                 if self.section == Section::Keys {
                     let n = self.own_key_count();
                     let t = format!(
@@ -293,7 +319,7 @@ impl Settings {
                         self.preset_name(),
                         if n == 1 { "" } else { "s" }
                     );
-                    f.put(at + 2, top, &t, DIM, mw);
+                    f.put(at + 2, top, &t, dim_style(), mw);
                 }
             }
         }
@@ -310,9 +336,9 @@ impl Settings {
             } else {
                 "nothing here yet"
             };
-            f.put(x, top + 2, say, WORDS, mw);
+            f.put(x, top + 2, say, words_style(), mw);
             for (i, l) in lines_of(why, mw).take(2).enumerate() {
-                f.put(x, top + 3 + i, l, DIM, mw);
+                f.put(x, top + 3 + i, l, dim_style(), mw);
             }
             if self.keys_check {
                 for (i, (t, st)) in self.check_block().iter().enumerate() {
@@ -340,16 +366,16 @@ impl Settings {
         if hr > 0 {
             let after = self.hosts_table(f, x, mw, head, end);
             head = after + 1;
-            f.put(kx, head, "every host", DIM, kw);
+            f.put(kx, head, "every host", dim_style(), kw);
         } else {
-            f.put(kx, head, "key", DIM, kw);
+            f.put(kx, head, "key", dim_style(), kw);
         }
-        f.put(vx, head, "value", DIM, vw);
+        f.put(vx, head, "value", dim_style(), vw);
         if with_source {
-            f.put(sx, head, "source", DIM, sw);
+            f.put(sx, head, "source", dim_style(), sw);
         }
         if with_scope {
-            f.put(cx, head, "scope", DIM, cw);
+            f.put(cx, head, "scope", dim_style(), cw);
         }
         let prefix = self.section == Section::Keys && self.search.is_none();
         if prefix {
@@ -357,7 +383,7 @@ impl Settings {
                 kx,
                 head + 1,
                 "prefix keys · set in the Nix module",
-                DIM,
+                dim_style(),
                 mw - 2,
             );
         }
@@ -379,7 +405,7 @@ impl Settings {
                 .map_or_else(|| k.unset.to_owned(), edit::default_text);
             notes.push((
                 format!("{} · default {d} · apply: {}", k.doc, apply_word(k.apply)),
-                DIM,
+                dim_style(),
             ));
         }
         let p = sel.and_then(|s| self.pending_of(&s.key));
@@ -392,33 +418,35 @@ impl Settings {
             match (&c.last, self.claim()) {
                 (None, _) => notes.push((
                     format!("{name}  {keys}█  capturing · press the new key"),
-                    HEAD,
+                    head_style(),
                 )),
                 (Some(_), Some((claim, left))) => {
-                    notes.push((format!("{name}  {keys}"), HEAD));
+                    notes.push((format!("{name}  {keys}"), head_style()));
                     let k = c.last.as_deref().unwrap_or("");
                     match claim {
-                        Claim::Unfit(why) => notes.push((format!("✗ {why}"), TROUBLE)),
-                        Claim::Already => notes.push(("✓ already its key".to_owned(), WORDS)),
+                        Claim::Unfit(why) => notes.push((format!("✗ {why}"), trouble_style())),
+                        Claim::Already => {
+                            notes.push(("✓ already its key".to_owned(), words_style()))
+                        }
                         Claim::Takes(other) => {
-                            notes.push((format!("⚠ takes it from {other}"), HEAD))
+                            notes.push((format!("⚠ takes it from {other}"), head_style()))
                         }
                         Claim::Free => {
-                            notes.push((format!("✓ no other panel action has {k}"), WORDS))
+                            notes.push((format!("✓ no other panel action has {k}"), words_style()))
                         }
                     }
                     if let Some(other) = left {
-                        notes.push((format!("  {other} is left with no key"), DIM));
+                        notes.push((format!("  {other} is left with no key"), dim_style()));
                     }
                 }
                 _ => {}
             }
         } else if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
-            notes.push((format!("✗ {m} · Apply waits until it is"), TROUBLE));
+            notes.push((format!("✗ {m} · Apply waits until it is"), trouble_style()));
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
             notes.push((
                 "set in Nix · read-only here · E override in local.toml · y copy as Nix".to_owned(),
-                DIM,
+                dim_style(),
             ));
         }
         if self.keys_check {
@@ -443,13 +471,19 @@ impl Settings {
             let fld = &self.fields[i];
             let pend = self.pending_of(&fld.key);
             let on = !on_host && n == row;
-            let base = if on { SELECTED } else { WORDS };
+            let base = if on { selected_style() } else { words_style() };
             if on {
-                fill(f, x, y, mw, SELECTED);
+                fill(f, x, y, mw, selected_style());
             }
             match pend {
                 Some(p) if p.wrong.is_some() => f.put(x, y, "✗", trouble_on(on), 1),
-                Some(_) => f.put(x, y, "●", if on { SELECTED } else { HEAD }, 1),
+                Some(_) => f.put(
+                    x,
+                    y,
+                    "●",
+                    if on { selected_style() } else { head_style() },
+                    1,
+                ),
                 None => x,
             };
             f.put(kx, y, &fld.key, base, kw.saturating_sub(1));
@@ -459,7 +493,7 @@ impl Settings {
                     own = format!("{t}█");
                     (own.as_str(), base)
                 }
-                (_, Some(p)) => (to_of(p), if on { SELECTED } else { HEAD }),
+                (_, Some(p)) => (to_of(p), if on { selected_style() } else { head_style() }),
                 _ => match (
                     &km,
                     fld.value.is_none(),
@@ -473,7 +507,10 @@ impl Settings {
                             .filter(|k| !k.is_empty())
                             // every preset key taken by others (re-review D6b 2)
                             .unwrap_or_else(|| "none".to_owned());
-                        (own.as_str(), if on { SELECTED } else { DIM })
+                        (
+                            own.as_str(),
+                            if on { selected_style() } else { dim_style() },
+                        )
                     }
                     _ => {
                         own = fld.shown();
@@ -482,7 +519,7 @@ impl Settings {
                 },
             };
             f.put(vx, y, text, vstyle, vw.saturating_sub(1));
-            let dim = if on { SELECTED } else { DIM };
+            let dim = if on { selected_style() } else { dim_style() };
             if with_source {
                 f.put(sx, y, &fld.source(), dim, sw.saturating_sub(1));
             }
@@ -590,7 +627,13 @@ impl Settings {
             shown = i + 1;
         }
         for i in 0..shown {
-            f.put(at[i], head, heads[i], DIM, widths[i].saturating_sub(1));
+            f.put(
+                at[i],
+                head,
+                heads[i],
+                dim_style(),
+                widths[i].saturating_sub(1),
+            );
         }
         for (n, h) in hosts.iter().enumerate() {
             let y = head + 1 + n;
@@ -598,9 +641,9 @@ impl Settings {
                 break;
             }
             let on = self.row == n;
-            let base = if on { SELECTED } else { WORDS };
+            let base = if on { selected_style() } else { words_style() };
             if on {
-                fill(f, x, y, mw, SELECTED);
+                fill(f, x, y, mw, selected_style());
             }
             let own = format!("hosts.{h}.");
             let removed = self.removing(h);
@@ -612,7 +655,13 @@ impl Settings {
             if wrong {
                 f.put(x, y, "✗", trouble_on(on), 1);
             } else if pending {
-                f.put(x, y, "●", if on { SELECTED } else { HEAD }, 1);
+                f.put(
+                    x,
+                    y,
+                    "●",
+                    if on { selected_style() } else { head_style() },
+                    1,
+                );
             }
             let name_style = if removed { trouble_on(on) } else { base };
             f.put(
@@ -632,15 +681,15 @@ impl Settings {
                 let (t, style) = match (&self.edit, editing) {
                     (Some(e), true) => {
                         own = format!("{e}█");
-                        (own.as_str(), CELL)
+                        (own.as_str(), cell_style())
                     }
-                    _ if editing => (t.as_str(), CELL),
+                    _ if editing => (t.as_str(), cell_style()),
                     _ => (
                         t.as_str(),
                         match (kind, on) {
-                            _ if removed && !on => DIM,
-                            (Cellular::Pending, false) => HEAD,
-                            (Cellular::Dim, false) => DIM,
+                            _ if removed && !on => dim_style(),
+                            (Cellular::Pending, false) => head_style(),
+                            (Cellular::Dim, false) => dim_style(),
                             _ => base,
                         },
                     ),
@@ -648,7 +697,13 @@ impl Settings {
                 f.put(at[col], y, t, style, widths[col].saturating_sub(1));
             }
             for &cx in at.iter().take(shown).skip(5) {
-                f.put(cx, y, "—", if on { SELECTED } else { DIM }, 1);
+                f.put(
+                    cx,
+                    y,
+                    "—",
+                    if on { selected_style() } else { dim_style() },
+                    1,
+                );
             }
             if shown == 8 && !self.filed(h) {
                 let room = (x + mw).saturating_sub(at[7]);
@@ -657,7 +712,13 @@ impl Settings {
                 } else {
                     "adding"
                 };
-                f.put(at[7], y, t, if on { SELECTED } else { HEAD }, room);
+                f.put(
+                    at[7],
+                    y,
+                    t,
+                    if on { selected_style() } else { head_style() },
+                    room,
+                );
             }
         }
         if let Some(a) = adding {
@@ -666,24 +727,36 @@ impl Settings {
                 let ssh = if a.ssh.is_empty() { &a.name } else { &a.ssh };
                 let deliver = Settings::deliver_word(a.deliver);
                 let row = [a.name.as_str(), "off", ssh.as_str(), deliver];
-                f.put(x, y, "●", HEAD, 1);
+                f.put(x, y, "●", head_style(), 1);
                 f.put(
                     at[0],
                     y,
                     extra.as_deref().unwrap_or(""),
-                    HEAD,
+                    head_style(),
                     widths[0].saturating_sub(1),
                 );
                 for (c, t) in row.iter().enumerate() {
                     if c + 1 < shown {
-                        f.put(at[c + 1], y, t, HEAD, widths[c + 1].saturating_sub(1));
+                        f.put(
+                            at[c + 1],
+                            y,
+                            t,
+                            head_style(),
+                            widths[c + 1].saturating_sub(1),
+                        );
                     }
                 }
                 for &cx in at.iter().take(shown).skip(5) {
-                    f.put(cx, y, "—", DIM, 1);
+                    f.put(cx, y, "—", dim_style(), 1);
                 }
                 if shown == 8 {
-                    f.put(at[7], y, "adding", HEAD, (x + mw).saturating_sub(at[7]));
+                    f.put(
+                        at[7],
+                        y,
+                        "adding",
+                        head_style(),
+                        (x + mw).saturating_sub(at[7]),
+                    );
                 }
             }
         }
@@ -696,8 +769,8 @@ impl Settings {
             let scope = field.map(|f| f.scope).or(spec.map(|k| k.scope));
             let wrong = self.pending_of(&key).and_then(|p| p.wrong.as_ref());
             let (t, st) = match (wrong, scope.and_then(|s| self.locked(s)), spec) {
-                (Some(m), ..) => (format!("✗ {m} · Apply waits until it is"), TROUBLE),
-                (_, Some(_), _) => ("set in Nix · read-only here".to_owned(), DIM),
+                (Some(m), ..) => (format!("✗ {m} · Apply waits until it is"), trouble_style()),
+                (_, Some(_), _) => ("set in Nix · read-only here".to_owned(), dim_style()),
                 (_, _, Some(k)) => {
                     let d = k
                         .default
@@ -708,10 +781,10 @@ impl Settings {
                             k.doc,
                             apply_word(k.apply)
                         ),
-                        DIM,
+                        dim_style(),
                     )
                 }
-                _ => (key, DIM),
+                _ => (key, dim_style()),
             };
             f.put(x + 2, below, &t, st, mw.saturating_sub(2));
         }
@@ -726,16 +799,16 @@ impl Settings {
                 doctor_summary(&d.text)
             );
             if y < end {
-                f.put(x + 2, y, &title, HEAD, mw.saturating_sub(2));
+                f.put(x + 2, y, &title, head_style(), mw.saturating_sub(2));
             }
             y += 1;
             for l in d.text.lines().take(8) {
                 let st = if l.starts_with("FAIL") {
-                    TROUBLE
+                    trouble_style()
                 } else if l.starts_with("ok") {
-                    WORDS
+                    words_style()
                 } else {
-                    DIM
+                    dim_style()
                 };
                 if y < end {
                     f.put(x + 4, y, l, st, mw.saturating_sub(4));
@@ -778,7 +851,7 @@ impl Settings {
             t.push_str("   ssh from ~/.ssh/config");
         }
         if y < end {
-            f.put(x, y, &t, HEAD, w);
+            f.put(x, y, &t, head_style(), w);
         }
         y += 1;
         if a.step == 4 && y < end {
@@ -786,7 +859,7 @@ impl Settings {
                 x,
                 y,
                 "4 doctor: A apply, then D · on stays off until you turn it on",
-                HEAD,
+                head_style(),
                 w,
             );
             y += 1;
@@ -803,12 +876,22 @@ impl Settings {
                 String::new()
             };
             let mut at = if offers.is_empty() {
-                f.put(x, y, "no other name in ~/.ssh/config: type one", DIM, w)
+                f.put(
+                    x,
+                    y,
+                    "no other name in ~/.ssh/config: type one",
+                    dim_style(),
+                    w,
+                )
             } else {
-                f.put(x, y, "offers", DIM, w)
+                f.put(x, y, "offers", dim_style(), w)
             };
             for (i, o) in offers.iter().enumerate() {
-                let style = if i == a.offer { SELECTED } else { WORDS };
+                let style = if i == a.offer {
+                    selected_style()
+                } else {
+                    words_style()
+                };
                 at = f.put(
                     at + 1,
                     y,
@@ -822,7 +905,7 @@ impl Settings {
                     at + 2,
                     y,
                     &format!("· {unread}"),
-                    DIM,
+                    dim_style(),
                     (x + w).saturating_sub(at + 2),
                 );
             }
@@ -833,12 +916,12 @@ impl Settings {
 
     /// K: the keys check of the keymap Apply would give, under a title.
     fn check_block(&self) -> Vec<(String, Style)> {
-        let mut out = vec![("keys check".to_owned(), HEAD)];
+        let mut out = vec![("keys check".to_owned(), head_style())];
         for (ok, text) in self.keymap().check(&self.preset_name()) {
             out.push(if ok {
-                (format!("✓ {text}"), WORDS)
+                (format!("✓ {text}"), words_style())
             } else {
-                (format!("⚠ {text}"), HEAD)
+                (format!("⚠ {text}"), head_style())
             });
         }
         out
@@ -862,22 +945,26 @@ impl Settings {
                 y += 1;
             };
         }
-        line!(x, &format!("pending · {}", self.pending.len()), HEAD);
+        line!(
+            x,
+            &format!("pending · {}", self.pending.len()),
+            head_style()
+        );
         y += 1;
         if self.pending.is_empty() {
-            line!(x, "nothing pending", DIM);
+            line!(x, "nothing pending", dim_style());
         }
         for scope in [Scope::Local, Scope::Shared, Scope::Machine] {
             let mut any = false;
             for p in self.pending.iter().filter(|p| p.scope == scope) {
                 if !any {
                     any = true;
-                    line!(x, &format!("→ {}", file_of(scope)), HEAD);
+                    line!(x, &format!("→ {}", file_of(scope)), head_style());
                 }
                 let (mark, st) = if p.wrong.is_some() {
-                    ("✗", TROUBLE)
+                    ("✗", trouble_style())
                 } else {
-                    ("●", WORDS)
+                    ("●", words_style())
                 };
                 line!(
                     x,
@@ -885,14 +972,14 @@ impl Settings {
                     st
                 );
                 if let Some(m) = &p.wrong {
-                    line!(x + 2, m, DIM);
+                    line!(x + 2, m, dim_style());
                 }
             }
             if any {
                 y += 1;
             }
         }
-        line!(x, "A apply  U revert all", WORDS);
+        line!(x, "A apply  U revert all", words_style());
         if wrong > 0 {
             line!(
                 x,
@@ -900,17 +987,17 @@ impl Settings {
                     "apply waits: {wrong} field{} wrong",
                     if wrong == 1 { " is" } else { "s are" }
                 ),
-                TROUBLE
+                trouble_style()
             );
         } else if self
             .pending
             .iter()
             .any(|p| keys::find(&p.key).is_some_and(|k| k.apply != Apply::Open))
         {
-            line!(x, "reload service after apply", DIM);
+            line!(x, "reload service after apply", dim_style());
         }
         if !self.reload.is_empty() && y < end {
-            f.put(x, y, "R reload the service now", WORDS, rw);
+            f.put(x, y, "R reload the service now", words_style(), rw);
         }
     }
 }
@@ -926,10 +1013,10 @@ enum Cellular {
 fn trouble_on(on: bool) -> Style {
     if on {
         Style {
-            bg: rgb(theme::SELECTED),
-            ..TROUBLE
+            bg: rgb(theme::selected()),
+            ..trouble_style()
         }
     } else {
-        TROUBLE
+        trouble_style()
     }
 }

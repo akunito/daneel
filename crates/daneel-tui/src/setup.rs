@@ -1,7 +1,7 @@
 //! Board 42's setup popup, first run: five steps, nothing written before the fifth, which shows the change first. The model and its frame;
 //! what is asked (a doctor run, the change, writing it) is the run loop's (Ask).
 
-use crate::view::{DIM, HEAD, TROUBLE, WORDS, small, too_small};
+use crate::view::{dim_style, head_style, small, too_small, trouble_style, words_style};
 use daneel_term::{Frame, Key};
 
 /// A host the second step offers: from ~/.ssh/config, or already in the configuration.
@@ -266,11 +266,11 @@ impl Setup {
             } else {
                 format!("first run on {} · step {} of 5", self.name, self.step)
             },
-            HEAD,
+            head_style(),
             w,
         );
         if w > 16 {
-            f.put(w - 4, 0, "esc", DIM, w);
+            f.put(w - 4, 0, "esc", dim_style(), w);
         }
         let mut y = 2;
         macro_rules! line {
@@ -285,9 +285,9 @@ impl Setup {
         for (i, title) in STEPS.iter().enumerate() {
             let n = i + 1;
             let (mark, style) = match n.cmp(&self.step) {
-                std::cmp::Ordering::Less => ("✓", DIM),
-                std::cmp::Ordering::Equal => ("▸", HEAD),
-                std::cmp::Ordering::Greater => ("·", DIM),
+                std::cmp::Ordering::Less => ("✓", dim_style()),
+                std::cmp::Ordering::Equal => ("▸", head_style()),
+                std::cmp::Ordering::Greater => ("·", dim_style()),
             };
             let what = match n {
                 1 => format!("{title} {} · {} · r changes it", self.name, self.name_from),
@@ -305,23 +305,31 @@ impl Setup {
             }
             match n {
                 1 if self.naming => {
-                    line!(5, &format!("name: {}█", self.name), WORDS);
+                    line!(5, &format!("name: {}█", self.name), words_style());
                 }
                 2 => {
                     if self.hosts.is_empty() {
                         line!(
                             5,
                             "no host in ~/.ssh/config: add one later with daneel config set hosts.NAME.ssh ALIAS",
-                            DIM
+                            dim_style()
                         );
                     }
                     for (i, hst) in self.hosts.iter().enumerate() {
                         let mark = if hst.on { "[x]" } else { "[ ]" };
-                        let style = if i == self.at { HEAD } else { WORDS };
+                        let style = if i == self.at {
+                            head_style()
+                        } else {
+                            words_style()
+                        };
                         line!(5, &format!("{mark} {}  ssh {}", hst.name, hst.ssh), style);
                     }
                     for u in &self.unfit {
-                        line!(5, &format!("· {u} not a host name here · left out"), DIM);
+                        line!(
+                            5,
+                            &format!("· {u} not a host name here · left out"),
+                            dim_style()
+                        );
                     }
                     if !self.left_out.is_empty() {
                         let list: Vec<String> = self
@@ -329,7 +337,7 @@ impl Setup {
                             .iter()
                             .map(|(n, why)| format!("{n} ({why})"))
                             .collect();
-                        line!(5, &format!("· left out: {}", list.join(", ")), DIM);
+                        line!(5, &format!("· left out: {}", list.join(", ")), dim_style());
                     }
                     if self.not_read > 0 {
                         let s = if self.not_read == 1 { "" } else { "s" };
@@ -339,23 +347,31 @@ impl Setup {
                                 "· {} included file{s} not read · add their hosts by hand",
                                 self.not_read
                             ),
-                            DIM
+                            dim_style()
                         );
                     }
                 }
                 3 => {
                     if on == 0 {
-                        line!(5, "nothing ticked: only this machine is watched", DIM);
+                        line!(
+                            5,
+                            "nothing ticked: only this machine is watched",
+                            dim_style()
+                        );
                     }
                     for (host, c) in &self.checks {
                         match c {
                             Checked::Ok { agent, tmux } => {
-                                line!(5, &format!("✓ {host} agent {agent} · tmux {tmux}"), WORDS);
+                                line!(
+                                    5,
+                                    &format!("✓ {host} agent {agent} · tmux {tmux}"),
+                                    words_style()
+                                );
                             }
                             Checked::Failed { why, todo } => {
-                                line!(5, &format!("⚠ {host} {why}"), TROUBLE);
+                                line!(5, &format!("⚠ {host} {why}"), trouble_style());
                                 if let Some(t) = todo {
-                                    line!(7, &format!("for you to do: {t}"), WORDS);
+                                    line!(7, &format!("for you to do: {t}"), words_style());
                                 }
                             }
                         }
@@ -369,7 +385,7 @@ impl Setup {
                         line!(
                             5,
                             "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar",
-                            DIM
+                            dim_style()
                         );
                     }
                 }
@@ -379,20 +395,24 @@ impl Setup {
                         line!(
                             5,
                             &format!("{mark} {p}"),
-                            if i == self.preset { HEAD } else { WORDS }
+                            if i == self.preset {
+                                head_style()
+                            } else {
+                                words_style()
+                            }
                         );
                     }
                 }
                 5 => {
                     for p in self.plan.iter().flatten() {
-                        line!(5, &p.file, DIM);
+                        line!(5, &p.file, dim_style());
                         for d in &p.diff {
                             let style = if d.starts_with('+') {
-                                WORDS
+                                words_style()
                             } else if d.starts_with('-') {
-                                TROUBLE
+                                trouble_style()
                             } else {
-                                DIM
+                                dim_style()
                             };
                             line!(5, d, style);
                         }
@@ -402,8 +422,8 @@ impl Setup {
             }
         }
         let said = match (&self.error, self.busy) {
-            (_, Some(b)) => (b.to_owned(), DIM),
-            (Some(e), None) => (e.clone(), TROUBLE),
+            (_, Some(b)) => (b.to_owned(), dim_style()),
+            (Some(e), None) => (e.clone(), trouble_style()),
             (None, None) => {
                 let keys = match self.step {
                     1 => "⏎ next step  r changes the name  esc leave · nothing is written",
@@ -412,7 +432,7 @@ impl Setup {
                     4 => "↑↓ pick  ⏎ next step  ← back  esc leave · nothing is written",
                     _ => "⏎ write it  ← back  esc leave · nothing is written",
                 };
-                (keys.to_owned(), DIM)
+                (keys.to_owned(), dim_style())
             }
         };
         f.put(1, last, &said.0, said.1, w);

@@ -1,7 +1,10 @@
 //! Board 44's "What to do…" popup: `daneel fix --popup HOST`, from the host chip menu. What daneel_client::fix says, wrapped, never cut; C asks
 //! the host again (and tells the service, which unparks it), y copies the one command or line, esc closes.
 
-use crate::view::{ALARM, CODE, DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small, wrapped};
+use crate::view::{
+    alarm_style, code_style, dim_style, head_style, lines_of, small, too_small, trouble_style,
+    words_style, wrapped,
+};
 use daneel_client::fix::{Fix, Tone};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
@@ -15,7 +18,7 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         return small(w, h);
     }
     let mut fr = Frame::new(w, h);
-    let mut x = fr.put(1, 0, &f.host, HEAD, w);
+    let mut x = fr.put(1, 0, &f.host, head_style(), w);
     let what = match f.code {
         None => "answers",
         Some(Code::HostKeyUnknown | Code::HostKeyChanged) => "⚠ host key · a person must act",
@@ -29,9 +32,9 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         0,
         what,
         if f.code == Some(Code::HostKeyChanged) {
-            ALARM
+            alarm_style()
         } else {
-            DIM
+            dim_style()
         },
         w,
     );
@@ -40,11 +43,11 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     let foot = h - 1;
     for (tone, text) in &f.lines {
         let style = match tone {
-            Tone::Says => HEAD,
-            Tone::Alarm => ALARM,
-            Tone::Do => WORDS,
-            Tone::Code => CODE,
-            Tone::Note => DIM,
+            Tone::Says => head_style(),
+            Tone::Alarm => alarm_style(),
+            Tone::Do => words_style(),
+            Tone::Code => code_style(),
+            Tone::Note => dim_style(),
         };
         if y >= foot {
             break;
@@ -56,7 +59,7 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     if let Some(s) = said {
         let room = w.saturating_sub(2);
         if let Some(line) = lines_of(s, room).next() {
-            fr.put(1, foot, line, TROUBLE, room);
+            fr.put(1, foot, line, trouble_style(), room);
         }
         return fr;
     }
@@ -75,8 +78,8 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     for (k, long, short, shown) in keys {
         if shown {
             let label = if wide < w { long } else { short };
-            x = fr.put(x, foot, k, HEAD, w);
-            x = fr.put(x + 1, foot, label, DIM, w) + 3;
+            x = fr.put(x, foot, k, head_style(), w);
+            x = fr.put(x + 1, foot, label, dim_style(), w) + 3;
         }
     }
     fr

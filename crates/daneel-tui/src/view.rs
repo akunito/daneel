@@ -25,43 +25,81 @@ const fn on(s: Style, paper: u32) -> Style {
     }
 }
 
-const TEXT: Style = ink(theme::TEXT);
-pub(crate) const WORDS: Style = TEXT;
-pub(crate) const DIM: Style = FAINT;
-pub(crate) const TROUBLE: Style = ink(theme::ERROR);
-pub(crate) const HEAD: Style = bold(TEXT);
-pub(crate) const CODE: Style = on(bold(ink(theme::UI)), theme::STATUS);
-pub(crate) const ALARM: Style = bold(ink(theme::ERROR));
-const FAINT: Style = ink(theme::DIM);
-const OWN: Style = ink(theme::UI);
-const WARN: Style = ink(theme::WORKING);
-const CHIP: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
+fn text_style() -> Style {
+    ink(theme::text())
+}
+pub(crate) fn words_style() -> Style {
+    text_style()
+}
+pub(crate) fn dim_style() -> Style {
+    faint_style()
+}
+pub(crate) fn trouble_style() -> Style {
+    ink(theme::error())
+}
+pub(crate) fn head_style() -> Style {
+    bold(text_style())
+}
+pub(crate) fn code_style() -> Style {
+    on(bold(ink(theme::ui())), theme::status())
+}
+pub(crate) fn alarm_style() -> Style {
+    bold(ink(theme::error()))
+}
+fn faint_style() -> Style {
+    ink(theme::dim())
+}
+fn own_style() -> Style {
+    ink(theme::ui())
+}
+fn warn_style() -> Style {
+    ink(theme::working())
+}
+fn chip_style() -> Style {
+    on(bold(ink(theme::ground())), theme::active())
+}
 
 // Board 29: the row menu in the colours of the bar's tmux menus (menu.rs argv: -S, -s, -H from the same tokens)
-const M_BORDER: Style = on(ink(theme::UI), theme::STATUS);
-const M_TITLE: Style = on(bold(ink(theme::UI)), theme::STATUS);
-const M_TEXT: Style = on(TEXT, theme::STATUS);
-const M_KEY: Style = on(bold(ink(theme::UI)), theme::STATUS);
-const M_DIM: Style = on(FAINT, theme::STATUS);
-const M_WHY: Style = Style {
-    attrs: ITALIC,
-    ..M_DIM
-};
-const M_CHOSEN: Style = on(bold(ink(theme::GROUND)), theme::ACTIVE);
+fn m_border_style() -> Style {
+    on(ink(theme::ui()), theme::status())
+}
+fn m_title_style() -> Style {
+    on(bold(ink(theme::ui())), theme::status())
+}
+fn m_text_style() -> Style {
+    on(text_style(), theme::status())
+}
+fn m_key_style() -> Style {
+    on(bold(ink(theme::ui())), theme::status())
+}
+fn m_dim_style() -> Style {
+    on(faint_style(), theme::status())
+}
+fn m_why_style() -> Style {
+    Style {
+        attrs: ITALIC,
+        ..m_dim_style()
+    }
+}
+fn m_chosen_style() -> Style {
+    on(bold(ink(theme::ground())), theme::active())
+}
 
 /// The states that have a mark, by `rank`. A shape each, not only a colour; what asks for somebody is a filled plate.
-const MARKS: [(&str, Style); STATES] = [
-    ("!", on(bold(ink(theme::GROUND)), theme::ASKS)),
-    ("✗", ink(theme::ERROR)),
-    ("✓", ink(theme::DONE)),
-    ("⧗", ink(theme::WORKING)),
-];
+fn marks() -> [(&'static str, Style); STATES] {
+    [
+        ("!", on(bold(ink(theme::ground())), theme::asks())),
+        ("✗", ink(theme::error())),
+        ("✓", ink(theme::done())),
+        ("⧗", ink(theme::working())),
+    ]
+}
 
 fn mark(p: &PaneRow) -> (&'static str, Style) {
     if p.snoozed > 0 {
-        return ("◷", FAINT);
+        return ("◷", faint_style());
     }
-    rank(p.state).map_or((" ", TEXT), |i| MARKS[i])
+    rank(p.state).map_or((" ", text_style()), |i| marks()[i])
 }
 
 /// Room for what a pane says, and then for where it is too.
@@ -88,7 +126,7 @@ impl Panel {
             return small(w, h);
         }
         for y in 0..h {
-            f.paint(y, on(TEXT, theme::PANEL));
+            f.paint(y, on(text_style(), theme::panel()));
         }
         let head = if h >= 10 && w >= 30 { 3 } else { 0 };
         let foot = usize::from(h >= 2);
@@ -119,7 +157,7 @@ impl Panel {
             self.row_menu(&mut f, head);
         }
         if foot > 0 {
-            f.paint(h - 1, on(TEXT, theme::STATUS));
+            f.paint(h - 1, on(text_style(), theme::status()));
             match &self.renaming {
                 Some((_, edit)) => {
                     let line = edit.render(w);
@@ -278,14 +316,14 @@ impl Panel {
         self.menu_box = Some((y0, y0 + height - 1, x0, end));
         self.rows_of = m.sub.map(|s| s.0);
         let across = |f: &mut Frame, y: usize, l: &str, r: &str| {
-            f.put(x0, y, l, M_BORDER, 1);
+            f.put(x0, y, l, m_border_style(), 1);
             for x in x0 + 1..end {
-                f.put(x, y, "─", M_BORDER, 1);
+                f.put(x, y, "─", m_border_style(), 1);
             }
-            f.put(end, y, r, M_BORDER, 1);
+            f.put(end, y, r, m_border_style(), 1);
         };
         across(f, y0, "╭", "╮");
-        f.put(x0 + 2, y0, &title, M_TITLE, width.saturating_sub(4));
+        f.put(x0 + 2, y0, &title, m_title_style(), width.saturating_sub(4));
         for (n, &i) in shown.iter().enumerate() {
             let y = y0 + 1 + n;
             let Some((k, l, why)) = &all[i] else {
@@ -297,17 +335,21 @@ impl Panel {
                 self.menu_rows.push((y, x0, end, i));
             }
             let chosen = i == chosen;
-            let paper = if chosen { M_CHOSEN } else { M_TEXT };
-            f.put(x0, y, "│", M_BORDER, 1);
+            let paper = if chosen {
+                m_chosen_style()
+            } else {
+                m_text_style()
+            };
+            f.put(x0, y, "│", m_border_style(), 1);
             for x in x0 + 1..end {
                 f.put(x, y, " ", paper, 1);
             }
-            f.put(end, y, "│", M_BORDER, 1);
+            f.put(end, y, "│", m_border_style(), 1);
             let inside = end.saturating_sub(x0 + 2);
             let (ks, ls) = match (chosen, why.is_some()) {
-                (true, _) => (M_CHOSEN, M_CHOSEN),
-                (false, true) => (M_DIM, M_DIM),
-                (false, false) => (M_KEY, M_TEXT),
+                (true, _) => (m_chosen_style(), m_chosen_style()),
+                (false, true) => (m_dim_style(), m_dim_style()),
+                (false, false) => (m_key_style(), m_text_style()),
             };
             let x = x0 + 2;
             f.put(x, y, k, ks, inside);
@@ -319,7 +361,11 @@ impl Panel {
                     rx,
                     y,
                     why,
-                    if chosen { M_CHOSEN } else { M_WHY },
+                    if chosen {
+                        m_chosen_style()
+                    } else {
+                        m_why_style()
+                    },
                     end.saturating_sub(rx),
                 );
             }
@@ -328,16 +374,16 @@ impl Panel {
     }
 
     fn title(&self, f: &mut Frame) {
-        f.paint(0, on(TEXT, theme::TITLE));
-        let mut x = f.put(1, 0, "daneel", bold(OWN), f.width()) + 2;
+        f.paint(0, on(text_style(), theme::title()));
+        let mut x = f.put(1, 0, "daneel", bold(own_style()), f.width()) + 2;
         if self.help {
             // board 31's title: what keys these are, and the keys check
             let t = self.help_title();
             if x + columns(&t) + 8 <= f.width() {
-                f.put(x, 0, &t, FAINT, f.width());
+                f.put(x, 0, &t, faint_style(), f.width());
             }
             let ex = f.width().saturating_sub(5);
-            f.put(ex, 0, "esc ", TEXT, 4);
+            f.put(ex, 0, "esc ", text_style(), 4);
             return;
         }
         let all = || self.hosts.iter().filter(|h| h.counts());
@@ -349,10 +395,10 @@ impl Panel {
             1 => "1 needs you".to_owned(),
             n => format!("{n} need you"),
         };
-        x = f.put(x, 0, &need, TEXT, f.width());
+        x = f.put(x, 0, &need, text_style(), f.width());
         // A narrow panel: just the need, esc on the right; nothing about hosts or online.
         if f.width() < 56 {
-            f.put(f.width().saturating_sub(3), 0, "esc", FAINT, 3);
+            f.put(f.width().saturating_sub(3), 0, "esc", faint_style(), 3);
             return;
         }
         let hosts = self.hosts.len();
@@ -365,12 +411,16 @@ impl Panel {
             rest.truncate(cut);
         }
         if x + columns(&rest) < f.width() {
-            x = f.put(x, 0, &rest, FAINT, f.width());
+            x = f.put(x, 0, &rest, faint_style(), f.width());
         }
         let name = self.own.name.as_deref().unwrap_or_default();
-        let here = [("you are on ", FAINT), (name, HEAD), (" ◆", OWN)];
+        let here = [
+            ("you are on ", faint_style()),
+            (name, head_style()),
+            (" ◆", own_style()),
+        ];
         let here = if name.is_empty() { &here[..0] } else { &here };
-        let esc = [("  esc ", TEXT)];
+        let esc = [("  esc ", text_style())];
         let parts = || here.iter().chain(&esc);
         let wide = parts().map(|p| columns(p.0)).sum::<usize>();
         if x + 2 + wide <= f.width() {
@@ -385,9 +435,9 @@ impl Panel {
         let w = f.width();
         if self.help {
             // board 31: the same line finds a key or what it does
-            f.put(1, y, "/", bold(OWN), 1);
+            f.put(1, y, "/", bold(own_style()), 1);
             for x in 3..w - 1 {
-                f.put(x, y, " ", on(TEXT, theme::STATUS), 1);
+                f.put(x, y, " ", on(text_style(), theme::status()), 1);
             }
             let h = &self.help_state;
             let room = w.saturating_sub(6);
@@ -396,38 +446,38 @@ impl Panel {
                     4,
                     y,
                     tail(&h.find, room.saturating_sub(1)),
-                    on(TEXT, theme::STATUS),
+                    on(text_style(), theme::status()),
                     room,
                 );
                 if h.typing {
-                    f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+                    f.put(x, y, " ", on(text_style(), theme::text()), 1);
                 }
             } else {
                 f.put(
                     4,
                     y,
                     "find a key or what it does",
-                    on(FAINT, theme::STATUS),
+                    on(faint_style(), theme::status()),
                     room,
                 );
             }
             return;
         }
         let chips = if w >= 56 { 5 + 2 * STATES + 1 } else { 0 };
-        f.put(1, y, "/", bold(OWN), 1);
+        f.put(1, y, "/", bold(own_style()), 1);
         let end = w - chips - 1;
         for x in 3..end {
-            f.put(x, y, " ", on(TEXT, theme::STATUS), 1);
+            f.put(x, y, " ", on(text_style(), theme::status()), 1);
         }
         let mut room = end.saturating_sub(5);
         let mut x = 4;
         if let Some(h) = &self.only_host {
-            x = f.put(x, y, "@", on(OWN, theme::STATUS), room);
+            x = f.put(x, y, "@", on(own_style(), theme::status()), room);
             x = f.put(
                 x,
                 y,
                 h,
-                on(ink(theme::HOST), theme::STATUS),
+                on(ink(theme::host()), theme::status()),
                 room.saturating_sub(x - 4),
             );
             x += 1;
@@ -451,15 +501,33 @@ impl Panel {
             room.min(at - x - 1)
         };
         if self.typing || !self.filter.is_empty() {
-            let x = f.put(x, y, tail(&self.filter, room.saturating_sub(1)), TEXT, room);
+            let x = f.put(
+                x,
+                y,
+                tail(&self.filter, room.saturating_sub(1)),
+                text_style(),
+                room,
+            );
             if self.typing {
-                f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+                f.put(x, y, " ", on(text_style(), theme::text()), 1);
             }
         } else if self.only_host.is_none() {
-            f.put(x, y, "filter by host, project or state", FAINT, room);
+            f.put(
+                x,
+                y,
+                "filter by host, project or state",
+                faint_style(),
+                room,
+            );
         }
         if !count.is_empty() && at > x + 2 {
-            f.put(at, y, count, on(FAINT, theme::STATUS), count.len());
+            f.put(
+                at,
+                y,
+                count,
+                on(faint_style(), theme::status()),
+                count.len(),
+            );
         }
         if chips > 0 {
             let x = end + 1;
@@ -467,11 +535,19 @@ impl Panel {
                 x,
                 y,
                 " all ",
-                if self.only.is_none() { CHIP } else { FAINT },
+                if self.only.is_none() {
+                    chip_style()
+                } else {
+                    faint_style()
+                },
                 5,
             );
-            for (i, (m, style)) in MARKS.iter().enumerate() {
-                let style = if self.only == Some(i) { CHIP } else { *style };
+            for (i, (m, style)) in marks().iter().enumerate() {
+                let style = if self.only == Some(i) {
+                    chip_style()
+                } else {
+                    *style
+                };
                 f.put(x + 6 + 2 * i, y, m, style, 1);
             }
         }
@@ -481,11 +557,11 @@ impl Panel {
         if self.lines.is_empty() {
             match self.trouble {
                 Some(t) => {
-                    f.put(1, above, t, FAINT, f.width());
+                    f.put(1, above, t, faint_style(), f.width());
                 }
                 None if self.narrowed() => self.no_match(f, above, body),
                 None => {
-                    f.put(1, above, "no machines", FAINT, f.width());
+                    f.put(1, above, "no machines", faint_style(), f.width());
                 }
             }
             return;
@@ -564,7 +640,7 @@ impl Panel {
                 let y = above + (start + r) - self.top;
                 match self.lines[i] {
                     Line::Waiting(_) => {
-                        let x = f.put(1, y, "NEED YOU", OWN, f.width());
+                        let x = f.put(1, y, "NEED YOU", own_style(), f.width());
                         // The queue's order (board Panel, Legend "queue"), as much of it as fits: the order the panel, prefix a and the phone share.
                         let order = [
                             " · asks, errors, done · oldest first in each · snoozed last",
@@ -574,7 +650,7 @@ impl Panel {
                         .into_iter()
                         .find(|o| x + o.chars().count() < f.width())
                         .unwrap_or("");
-                        f.put(x, y, order, FAINT, f.width());
+                        f.put(x, y, order, faint_style(), f.width());
                     }
                     Line::Host(h) => self.heading(f, y, &self.hosts[h]),
                     Line::Blank => {}
@@ -613,18 +689,19 @@ impl Panel {
     fn banner(&self) -> [Option<(&str, Style)>; 2] {
         // no host answering comes first: calm needs every host to have answered, so the two never meet
         if self.silent && !self.narrowed() {
-            let own = (!self.own_line.is_empty()).then_some((self.own_line.as_str(), FAINT));
+            let own =
+                (!self.own_line.is_empty()).then_some((self.own_line.as_str(), faint_style()));
             return [
                 Some((
                     "No host answers right now. The rows below are last snapshots.",
-                    WARN,
+                    warn_style(),
                 )),
                 own,
             ];
         }
         if self.calm {
             return [
-                Some(("Nothing needs you, and no agent is running.", TEXT)),
+                Some(("Nothing needs you, and no agent is running.", text_style())),
                 None,
             ];
         }
@@ -645,12 +722,19 @@ impl Panel {
         };
         if !self.filter.is_empty() {
             let said = format!("No session matches \"{}\".", tail(&self.filter, 40));
-            y += wrapped(f, 1, y, &said, TEXT, room);
+            y += wrapped(f, 1, y, &said, text_style(), room);
             let n = searched().count();
             let s = if n == 1 { "" } else { "s" };
             let said =
                 format!("Searched host, tab, folder, program, state and title on {n} host{s}.");
-            y += wrapped(f, 1, y, &said, FAINT, (above + room).saturating_sub(y));
+            y += wrapped(
+                f,
+                1,
+                y,
+                &said,
+                faint_style(),
+                (above + room).saturating_sub(y),
+            );
             for h in searched().filter(|h| !h.panes.is_empty()) {
                 let why = match h.health {
                     Health::Failed(_) => "is reconnecting",
@@ -662,7 +746,14 @@ impl Panel {
                     "{} {why}: its last snapshot was searched.",
                     self.label(&h.name)
                 );
-                y += wrapped(f, 1, y, &said, FAINT, (above + room).saturating_sub(y));
+                y += wrapped(
+                    f,
+                    1,
+                    y,
+                    &said,
+                    faint_style(),
+                    (above + room).saturating_sub(y),
+                );
             }
             // after Enter the list has the keys: the filter's own key opens it again (⌫ does nothing there)
             let edit = if self.typing {
@@ -678,11 +769,11 @@ impl Panel {
                 1,
                 y + 1,
                 said,
-                FAINT,
+                faint_style(),
                 (above + room).saturating_sub(y + 1),
             );
         } else if let Some(i) = self.only {
-            let (mark, style) = MARKS[i];
+            let (mark, style) = marks()[i];
             let x = f.put(1, y, mark, style, f.width());
             let none = [
                 "nothing asks",
@@ -695,9 +786,9 @@ impl Panel {
                 None => "anywhere".to_owned(),
             };
             let said = format!("only · 0 of {all} · {none} {place} · all shows every state");
-            wrapped(f, x + 1, y, &said, FAINT, room);
+            wrapped(f, x + 1, y, &said, faint_style(), room);
         } else {
-            f.put(1, y, "nothing matches", FAINT, f.width());
+            f.put(1, y, "nothing matches", faint_style(), f.width());
         }
     }
 
@@ -753,14 +844,14 @@ impl Panel {
         let (h, w) = (&self.hosts[at.0], f.width());
         let p = &h.panes[at.1];
         let fresh = h.health == Health::Ok;
-        let faint = |s: Style| if fresh { s } else { FAINT };
+        let faint = |s: Style| if fresh { s } else { faint_style() };
         if selected {
-            f.paint(y, on(TEXT, theme::SELECTED));
-            f.put(0, y, "◆", OWN, 1);
+            f.paint(y, on(text_style(), theme::selected()));
+            f.put(0, y, "◆", own_style(), 1);
         }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
-        let name = faint(if waiting { HEAD } else { TEXT });
+        let name = faint(if waiting { head_style() } else { text_style() });
         let mut x = 4;
         if waiting {
             f.put(x, y, self.label(&h.name), name, c.host);
@@ -776,7 +867,7 @@ impl Panel {
             f.put(x, y, &place, name, c.place);
             x += c.place + 2;
             if c.path > 0 && !waiting {
-                f.put(x, y, tail(&self.path(h, p), c.path), FAINT, c.path);
+                f.put(x, y, tail(&self.path(h, p), c.path), faint_style(), c.path);
                 x += c.path + 2;
             }
             let mut end = end;
@@ -787,7 +878,7 @@ impl Panel {
                 let t = format!("stale, seen {} ago", ago(a));
                 let wide = columns(&t);
                 if x + 20 + wide < end {
-                    f.put(end - wide, y, &t, FAINT, wide);
+                    f.put(end - wide, y, &t, faint_style(), wide);
                     end -= wide + 2;
                 }
             }
@@ -795,7 +886,7 @@ impl Panel {
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, FAINT, 4);
+            f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
         }
     }
 
@@ -812,30 +903,30 @@ impl Panel {
         let p = &h.panes[at.1];
         let fresh = h.health == Health::Ok;
         if selected {
-            f.paint(y, on(TEXT, theme::SELECTED));
-            f.put(0, y, "◆", OWN, 1);
+            f.paint(y, on(text_style(), theme::selected()));
+            f.put(0, y, "◆", own_style(), 1);
         }
         let (m, style) = mark(p);
         f.put(2, y, m, style, 1);
-        let name = if fresh { HEAD } else { FAINT };
+        let name = if fresh { head_style() } else { faint_style() };
         f.put(4, y, self.label(&h.name), name, c.host);
         let x = 4 + c.host + 1;
         let end = if w > 30 { w - 6 } else { w };
         f.put(x, y, &place(h, p), name, end.saturating_sub(x));
         if let Some(t) = self.age(p).filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, FAINT, 4);
+            f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
         }
     }
 
     /// A queue row's second line: the words that follow the name on a wide row, dim, from under the host name.
     fn queue_second(&self, f: &mut Frame, y: usize, at: (usize, usize), selected: bool) {
         if selected {
-            f.paint(y, on(TEXT, theme::SELECTED));
+            f.paint(y, on(text_style(), theme::selected()));
         }
         let h = &self.hosts[at.0];
         let p = &h.panes[at.1];
         let (what, _) = work(p, true, self.now, self.utc_offset);
-        f.put(4, y, &what, FAINT, f.width().saturating_sub(4));
+        f.put(4, y, &what, faint_style(), f.width().saturating_sub(4));
     }
 
     /// Since the last output.
@@ -854,7 +945,7 @@ impl Panel {
     /// Where it is comes first, so that nothing a pane says passes for another's.
     fn detail(&self, f: &mut Frame, y: usize, h: &HostPanes, p: &PaneRow) {
         let w = f.width();
-        let mut x = f.put(7, y, self.label(&h.name), FAINT, w);
+        let mut x = f.put(7, y, self.label(&h.name), faint_style(), w);
         let path = self.path(h, p);
         let age = match self.age(p) {
             Some(a) if a == "now" => "last output now".to_owned(),
@@ -865,8 +956,8 @@ impl Panel {
         let title = if w < WIDE { p.title.as_str() } else { "" };
         for t in [&path, &p.command, &age, title] {
             if !t.is_empty() {
-                x = f.put(x, y, " · ", FAINT, w);
-                x = f.put(x, y, t, FAINT, w);
+                x = f.put(x, y, " · ", faint_style(), w);
+                x = f.put(x, y, t, faint_style(), w);
             }
         }
     }
@@ -887,30 +978,30 @@ impl Panel {
             1,
             y,
             self.label(&h.name),
-            if hidden { FAINT } else { HEAD },
+            if hidden { faint_style() } else { head_style() },
             w,
         ) + 1;
         // board 27: still listed, dimmed and marked
         if hidden {
-            x = f.put(x, y, "hidden ·", FAINT, w) + 1;
+            x = f.put(x, y, "hidden ·", faint_style(), w) + 1;
         }
         let own = self.own.name.as_deref() == Some(&h.name);
         match &h.health {
             Health::Unknown => {
-                x = f.put(x, y, "… not known yet", FAINT, w);
+                x = f.put(x, y, "… not known yet", faint_style(), w);
             }
             // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
             Health::Stuck(why) => {
-                x = f.put(x, y, "⚠", ink(theme::ASKS), w) + 1;
-                x = f.put(x, y, why, FAINT, w);
+                x = f.put(x, y, "⚠", ink(theme::asks()), w) + 1;
+                x = f.put(x, y, why, faint_style(), w);
             }
             Health::Failed(why) => {
                 // ◐ while it is tried again and what it said is recent; after that it is off: `·` (board Legend).
                 let off = h.age.is_some_and(|a| a >= h.stale.after);
                 x = if off {
-                    f.put(x, y, "·", FAINT, w) + 1
+                    f.put(x, y, "·", faint_style(), w) + 1
                 } else {
-                    f.put(x, y, "◐", WARN, w) + 1
+                    f.put(x, y, "◐", warn_style(), w) + 1
                 };
                 let seen = match h.age {
                     Some(a) if a < h.stale.after => format!("stale, seen {} ago", ago(a)),
@@ -930,28 +1021,28 @@ impl Panel {
                         );
                         format!("reconnecting since {at}")
                     };
-                    x = f.put(x, y, &said, WARN, w);
-                    x = f.put(x, y, " · ", FAINT, w);
+                    x = f.put(x, y, &said, warn_style(), w);
+                    x = f.put(x, y, " · ", faint_style(), w);
                 } else if !seen.is_empty() {
-                    x = f.put(x, y, &seen, WARN, w);
-                    x = f.put(x, y, " · ", FAINT, w);
+                    x = f.put(x, y, &seen, warn_style(), w);
+                    x = f.put(x, y, " · ", faint_style(), w);
                 }
-                x = f.put(x, y, why, FAINT, w);
+                x = f.put(x, y, why, faint_style(), w);
             }
             Health::Ok => {
-                x = f.put(x, y, "●", ink(theme::DONE), w) + 1;
+                x = f.put(x, y, "●", ink(theme::done()), w) + 1;
                 if own {
-                    x = f.put(x, y, "here", FAINT, w) + 1;
+                    x = f.put(x, y, "here", faint_style(), w) + 1;
                 }
                 // Where the hosts are asked less often, it may be so no longer.
                 if let Some(a) = h.age.filter(|a| a.as_secs() >= 10) {
-                    x = f.put(x, y, &format!("{} ago", ago(a)), FAINT, w) + 1;
+                    x = f.put(x, y, &format!("{} ago", ago(a)), faint_style(), w) + 1;
                 }
                 if h.server.is_none() {
-                    x = f.put(x, y, "no tmux server", FAINT, w) + 1;
+                    x = f.put(x, y, "no tmux server", faint_style(), w) + 1;
                 }
                 if h.rejected > 0 {
-                    x = f.put(x, y, &format!("?{}", h.rejected), FAINT, w);
+                    x = f.put(x, y, &format!("?{}", h.rejected), faint_style(), w);
                 }
             }
         }
@@ -966,7 +1057,7 @@ impl Panel {
             // on the right, as the counts; not where it does not fit
             let n = columns(&said);
             if x + 1 + n < w {
-                f.put(w - n - 1, y, &said, FAINT, n);
+                f.put(w - n - 1, y, &said, faint_style(), n);
             }
             return;
         }
@@ -982,11 +1073,10 @@ impl Panel {
                 None => {}
             }
         }
-        let some = n
-            .iter()
-            .copied()
-            .zip(MARKS)
-            .chain([(snoozed, ("◷", FAINT)), (idle, ("·", FAINT))]);
+        let some = n.iter().copied().zip(marks()).chain([
+            (snoozed, ("◷", faint_style())),
+            (idle, ("·", faint_style())),
+        ]);
         let some: Vec<_> = some
             .filter(|s| s.0 > 0)
             .map(|(n, (m, style))| (m, style, n.to_string()))
@@ -999,7 +1089,7 @@ impl Panel {
         for (i, (m, style, n)) in some.iter().enumerate() {
             x = f.put(x, y, m, *style, 1);
             // Only the mark is on a plate.
-            let style = if style.bg == 0 { *style } else { TEXT };
+            let style = if style.bg == 0 { *style } else { text_style() };
             x = f.put(x, y, n, style, w) + usize::from(i + 1 < some.len());
         }
     }
@@ -1008,30 +1098,36 @@ impl Panel {
     fn look_at(&self, f: &mut Frame, y: usize) {
         rule(f, y);
         for i in 1..self.preview_lines + 2 {
-            f.paint(y + i, on(TEXT, theme::PREVIEW));
+            f.paint(y + i, on(text_style(), theme::preview()));
         }
         let w = f.width();
         let Some((h, p)) = self.selected().filter(|_| !self.help) else {
-            f.put(1, y + 1, "preview", FAINT, w);
+            f.put(1, y + 1, "preview", faint_style(), w);
             return;
         };
         let x = f.put(
             1,
             y + 1,
             &format!("preview · {} ", self.label(&h.name)),
-            FAINT,
+            faint_style(),
             w,
         );
-        let x = f.put(x, y + 1, &place(h, p), FAINT, w / 2);
+        let x = f.put(x, y + 1, &place(h, p), faint_style(), w / 2);
         let Some((server, pane)) = self.local() else {
-            f.put(x, y + 1, " · so far only of this machine's panes", FAINT, w);
+            f.put(
+                x,
+                y + 1,
+                " · so far only of this machine's panes",
+                faint_style(),
+                w,
+            );
             return;
         };
         f.put(
             x,
             y + 1,
             &format!(" · last {} lines", self.preview_lines),
-            FAINT,
+            faint_style(),
             w,
         );
         if let Some((s, p, lines)) = &self.preview
@@ -1048,13 +1144,19 @@ impl Panel {
         let w = f.width();
         let mut x = 1;
         if !has && (self.typing || !self.filter.is_empty()) {
-            x = f.put(x, y, "/", bold(OWN), w);
+            x = f.put(x, y, "/", bold(own_style()), w);
             if self.typing {
-                x = f.put(x, y, tail(&self.filter, w.saturating_sub(x + 1)), TEXT, w);
-                f.put(x, y, " ", on(TEXT, theme::TEXT), 1);
+                x = f.put(
+                    x,
+                    y,
+                    tail(&self.filter, w.saturating_sub(x + 1)),
+                    text_style(),
+                    w,
+                );
+                f.put(x, y, " ", on(text_style(), theme::text()), 1);
                 return;
             }
-            x = f.put(x, y, &self.filter, TEXT, w / 2) + 2;
+            x = f.put(x, y, &self.filter, text_style(), w / 2) + 2;
         }
         // Where the list would be it says so too, when there is none.
         let what = self
@@ -1062,7 +1164,7 @@ impl Panel {
             .as_deref()
             .or(self.trouble.filter(|_| !self.lines.is_empty()));
         if let Some(t) = what {
-            f.put(x, y, t, WARN, w);
+            f.put(x, y, t, warn_style(), w);
             return;
         }
         if self.help {
@@ -1089,7 +1191,13 @@ impl Panel {
                     x = hint(f, x, y, k, label);
                 }
             }
-            f.put(x, y, "one meaning per key on every surface", FAINT, w);
+            f.put(
+                x,
+                y,
+                "one meaning per key on every surface",
+                faint_style(),
+                w,
+            );
             return;
         }
         if let Some(m) = &self.menu {
@@ -1105,7 +1213,7 @@ impl Panel {
             }
             // the submenu's keys are its own (board 30); the menu's work on the list too
             if m.sub.is_none() {
-                f.put(x, y, "keys work on the list too", FAINT, w);
+                f.put(x, y, "keys work on the list too", faint_style(), w);
             }
             return;
         }
@@ -1114,14 +1222,14 @@ impl Panel {
             let mut x = 1;
             let open = self.key_of("open");
             if !open.is_empty() {
-                x = f.put(x, y, &open, HEAD, w);
-                x = f.put(x + 1, y, "open", FAINT, w);
-                x = f.put(x, y, " · ", FAINT, w);
+                x = f.put(x, y, &open, head_style(), w);
+                x = f.put(x + 1, y, "open", faint_style(), w);
+                x = f.put(x, y, " · ", faint_style(), w);
             }
             let help = self.key_of("help");
             if !help.is_empty() {
-                x = f.put(x, y, &help, HEAD, w);
-                f.put(x + 1, y, "keys", FAINT, w);
+                x = f.put(x, y, &help, head_style(), w);
+                f.put(x + 1, y, "keys", faint_style(), w);
             }
             return;
         }
@@ -1171,7 +1279,7 @@ impl Panel {
             x = hint(f, x, y, &hosts, "hosts");
         }
         if !preview.is_empty() {
-            f.put(x, y, preview, FAINT, w);
+            f.put(x, y, preview, faint_style(), w);
         }
     }
 
@@ -1205,7 +1313,7 @@ pub(crate) fn too_small(w: usize, h: usize) -> bool {
 pub(crate) fn small(w: usize, h: usize) -> Frame {
     let mut f = Frame::new(w, h);
     for y in 0..h {
-        f.paint(y, on(TEXT, theme::PANEL));
+        f.paint(y, on(text_style(), theme::panel()));
     }
     let said = format!(
         "too small: {w}×{h} · daneel needs {}×{} · esc closes",
@@ -1214,7 +1322,7 @@ pub(crate) fn small(w: usize, h: usize) -> Frame {
     // from column 0 here: every cell counts
     let room = w.max(1);
     for (y, line) in lines_of(&said, room).take(h).enumerate() {
-        f.put(0, y, line, WARN, room);
+        f.put(0, y, line, warn_style(), room);
     }
     f
 }
@@ -1266,14 +1374,14 @@ pub(crate) fn wrapped(
 }
 
 fn hint(f: &mut Frame, x: usize, y: usize, key: &str, label: &str) -> usize {
-    let x = f.put(x, y, key, HEAD, f.width());
-    f.put(x + 1, y, label, FAINT, f.width()) + 3
+    let x = f.put(x, y, key, head_style(), f.width());
+    f.put(x + 1, y, label, faint_style(), f.width()) + 3
 }
 
 /// A line across.
 fn rule(f: &mut Frame, y: usize) {
     for x in 0..f.width() {
-        f.put(x, y, "─", ink(theme::LINE), 1);
+        f.put(x, y, "─", ink(theme::line()), 1);
     }
 }
 
@@ -1313,9 +1421,9 @@ fn work(p: &PaneRow, waiting: bool, now: i64, offset: i64) -> (String, Style) {
     let Some(s) = p.state else {
         // Many programs leave the title of the shell before.
         return if SHELLS.contains(&p.command.as_str()) {
-            ("shell".to_owned(), FAINT)
+            ("shell".to_owned(), faint_style())
         } else {
-            (p.command.clone(), TEXT)
+            (p.command.clone(), text_style())
         };
     };
     let (what, why) = says(s);
@@ -1336,7 +1444,7 @@ fn work(p: &PaneRow, waiting: bool, now: i64, offset: i64) -> (String, Style) {
     } else {
         format!("{} · {title}", p.command)
     };
-    (t, TEXT)
+    (t, text_style())
 }
 
 /// How long ago.

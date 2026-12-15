@@ -129,15 +129,25 @@ const fn style(fg: u32, attrs: u8) -> Style {
         attrs,
     }
 }
-const KEY: Style = style(daneel_core::theme::UI, BOLD);
-const WORDS: Style = style(daneel_core::theme::TEXT, 0);
-const DIM: Style = style(daneel_core::theme::DIM, 0);
-const HEAD: Style = style(daneel_core::theme::TEXT, BOLD);
-const FOUND: Style = Style {
-    fg: rgb(daneel_core::theme::GROUND),
-    bg: rgb(daneel_core::theme::ACTIVE),
-    attrs: BOLD,
-};
+fn key_style() -> Style {
+    style(daneel_core::theme::ui(), BOLD)
+}
+fn words_style() -> Style {
+    style(daneel_core::theme::text(), 0)
+}
+fn dim_style() -> Style {
+    style(daneel_core::theme::dim(), 0)
+}
+fn head_style() -> Style {
+    style(daneel_core::theme::text(), BOLD)
+}
+fn found_style() -> Style {
+    Style {
+        fg: rgb(daneel_core::theme::ground()),
+        bg: rgb(daneel_core::theme::active()),
+        attrs: BOLD,
+    }
+}
 
 /// What the help draws, one line each: a section's title, an entry (keys, words, dim), or a blank.
 pub(crate) enum Row {
@@ -627,16 +637,16 @@ impl Panel {
             colw = w.saturating_sub(1) / cut.len();
         }
         let line = |f: &mut Frame, x: usize, y: usize, r: &Row, maxw: usize, chosen: bool| match r {
-            Row::Title(t) => drop(f.put(x, y, t, HEAD, maxw)),
+            Row::Title(t) => drop(f.put(x, y, t, head_style(), maxw)),
             Row::Entry {
                 keys, words, dim, ..
             } => {
                 let (ks, ws) = if chosen {
-                    (FOUND, FOUND)
+                    (found_style(), found_style())
                 } else if *dim {
-                    (DIM, DIM)
+                    (dim_style(), dim_style())
                 } else {
-                    (KEY, WORDS)
+                    (key_style(), words_style())
                 };
                 let kx = f.put(x, y, keys, ks, 9.min(maxw));
                 f.put(kx.max(x + 9) + 1, y, words, ws, maxw.saturating_sub(10));
@@ -676,10 +686,10 @@ impl Panel {
         }
         if tail > 0 {
             let y = above + body - 3;
-            let x = f.put(1, y, "mouse ", HEAD, w);
-            f.put(x, y, MOUSE, DIM, w.saturating_sub(x + 1));
+            let x = f.put(1, y, "mouse ", head_style(), w);
+            f.put(x, y, MOUSE, dim_style(), w.saturating_sub(x + 1));
             let y = y + 1;
-            let mut x = f.put(1, y, "legend ", HEAD, w);
+            let mut x = f.put(1, y, "legend ", head_style(), w);
             for (m, word) in [
                 ("!", "asks"),
                 ("✗", "error"),
@@ -687,8 +697,8 @@ impl Panel {
                 ("⧗", "working"),
                 ("◷", "snoozed"),
             ] {
-                x = f.put(x, y, m, KEY, w) + 1;
-                x = f.put(x, y, word, WORDS, w) + 2;
+                x = f.put(x, y, m, key_style(), w) + 1;
+                x = f.put(x, y, word, words_style(), w) + 2;
             }
             let y = y + 1;
             let mut x = 1 + columns("legend ");
@@ -698,8 +708,8 @@ impl Panel {
                 ("·", "off"),
                 ("⚠", "a person must fix it"),
             ] {
-                x = f.put(x, y, m, KEY, w) + 1;
-                x = f.put(x, y, word, WORDS, w) + 2;
+                x = f.put(x, y, m, key_style(), w) + 1;
+                x = f.put(x, y, word, words_style(), w) + 2;
             }
         }
     }

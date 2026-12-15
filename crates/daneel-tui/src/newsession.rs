@@ -2,7 +2,7 @@
 //! name begun, it first completes it), ↑↓ pick a folder, ←→ the host and the program, esc cancels. The model and its frame; what is asked
 //! of the hosts is the run loop's (Ask).
 
-use crate::view::{DIM, HEAD, TROUBLE, WORDS, small, too_small};
+use crate::view::{dim_style, head_style, small, too_small, trouble_style, words_style};
 use daneel_term::{Frame, Key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,9 +360,9 @@ impl Dialog {
             return small(w, h);
         }
         let mut f = Frame::new(w, h);
-        f.put(1, 0, "new session", HEAD, w);
+        f.put(1, 0, "new session", head_style(), w);
         if w > 16 {
-            f.put(w - 4, 0, "esc", DIM, w);
+            f.put(w - 4, 0, "esc", dim_style(), w);
         }
         let last = h - 1;
         let col = 10;
@@ -377,7 +377,17 @@ impl Dialog {
         }
         let label = |f: &mut Frame, y: usize, field: Field, text: &str| {
             if y < last {
-                f.put(1, y, text, if self.at == field { HEAD } else { DIM }, w);
+                f.put(
+                    1,
+                    y,
+                    text,
+                    if self.at == field {
+                        head_style()
+                    } else {
+                        dim_style()
+                    },
+                    w,
+                );
             }
         };
         let on = |field: Field| match &self.error {
@@ -388,11 +398,11 @@ impl Dialog {
         let mut x = col;
         for (i, o) in self.hosts.iter().enumerate() {
             let style = if i == self.host {
-                HEAD
+                head_style()
             } else if o.why.is_some() {
-                DIM
+                dim_style()
             } else {
-                WORDS
+                words_style()
             };
             let shown = if i == self.host {
                 format!("[{}]", o.label)
@@ -413,29 +423,37 @@ impl Dialog {
             .and_then(|h| h.why.as_deref())
             .or(on(Field::Host))
         {
-            line!(col, why, TROUBLE);
+            line!(col, why, trouble_style());
             y += 1;
         }
         y += 1;
         label(&mut f, y, Field::Folder, "folder");
         if y < last {
-            let x = f.put(col, y, &self.folder, WORDS, w);
+            let x = f.put(col, y, &self.folder, words_style(), w);
             if self.at == Field::Folder {
-                f.put(x, y, "█", DIM, w);
+                f.put(x, y, "█", dim_style(), w);
             }
         }
         y += 1;
         if let Some(m) = on(Field::Folder) {
-            line!(col, m, TROUBLE);
+            line!(col, m, trouble_style());
             y += 1;
         }
         if let Some(n) = &self.note {
-            line!(col, n, DIM);
+            line!(col, n, dim_style());
             y += 1;
         }
         if self.at == Field::Folder {
             for (i, s) in self.suggestions().iter().enumerate() {
-                line!(col, s, if i == self.pick { HEAD } else { DIM });
+                line!(
+                    col,
+                    s,
+                    if i == self.pick {
+                        head_style()
+                    } else {
+                        dim_style()
+                    }
+                );
                 y += 1;
             }
         }
@@ -444,7 +462,11 @@ impl Dialog {
         let mut x = col;
         for (i, p) in PROGRAMS.iter().enumerate() {
             let why = self.program_why(i);
-            let style = if why.is_some() { DIM } else { WORDS };
+            let style = if why.is_some() {
+                dim_style()
+            } else {
+                words_style()
+            };
             if y < last {
                 x = f.put(
                     x,
@@ -463,7 +485,11 @@ impl Dialog {
             .as_deref()
             .or(on(Field::Program))
         {
-            line!(col, &format!("{} · {why}", PROGRAMS[self.program]), TROUBLE);
+            line!(
+                col,
+                &format!("{} · {why}", PROGRAMS[self.program]),
+                trouble_style()
+            );
             y += 1;
         }
         y += 1;
@@ -473,16 +499,20 @@ impl Dialog {
                 col,
                 y,
                 &self.name(),
-                if self.name.is_some() { WORDS } else { DIM },
+                if self.name.is_some() {
+                    words_style()
+                } else {
+                    dim_style()
+                },
                 w,
             );
             if self.at == Field::Name {
-                f.put(x, y, "█", DIM, w);
+                f.put(x, y, "█", dim_style(), w);
             }
         }
         y += 1;
         if let Some(m) = on(Field::Name) {
-            line!(col, m, TROUBLE);
+            line!(col, m, trouble_style());
             y += 1;
         }
         y += 1;
@@ -504,27 +534,27 @@ impl Dialog {
         // on one line where both fit, else two
         if col + here.chars().count() + 2 + there.chars().count() < w {
             if y < last {
-                let x = f.put(col, y, &here, WORDS, w);
-                f.put(x + 2, y, &there, WORDS, w);
+                let x = f.put(col, y, &here, words_style(), w);
+                f.put(x + 2, y, &there, words_style(), w);
             }
         } else {
-            line!(col, &here, WORDS);
+            line!(col, &here, words_style());
             y += 1;
-            line!(col, &there, WORDS);
+            line!(col, &there, words_style());
         }
         y += 2;
-        line!(col, "[ ] in a new git worktree · later", DIM);
+        line!(col, "[ ] in a new git worktree · later", dim_style());
         y += 2;
         for p in progress {
-            line!(1, p, WORDS);
+            line!(1, p, words_style());
             y += 1;
         }
         let said = match (busy, self.blocked()) {
-            (Some(b), _) => (b.to_owned(), DIM),
-            (None, Some(why)) if progress.is_empty() => (why, TROUBLE),
+            (Some(b), _) => (b.to_owned(), dim_style()),
+            (None, Some(why)) if progress.is_empty() => (why, trouble_style()),
             _ => (
                 "⏎ create  tab next field  ↑↓ pick  ←→ host, program  esc cancel".to_owned(),
-                DIM,
+                dim_style(),
             ),
         };
         f.put(1, last, &said.0, said.1, w);

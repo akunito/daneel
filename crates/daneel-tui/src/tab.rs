@@ -1,6 +1,6 @@
 //! The tab that shows a pane of another machine.
 
-use crate::view::{DIM, HEAD, TROUBLE, WORDS};
+use crate::view::{dim_style, head_style, trouble_style, words_style};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
 use daneel_term::{Event, Frame, Key, Terminal, columns, fits};
@@ -72,12 +72,12 @@ fn frame(host: &str, error: &Error, again: bool, w: usize, h: usize) -> Frame {
         "Enter closes this"
     };
     let lines = [
-        Some((head.as_str(), HEAD)),
+        Some((head.as_str(), head_style())),
         None,
-        Some((error.message.as_str(), TROUBLE)),
-        error.human.as_deref().map(|h| (h, WORDS)),
+        Some((error.message.as_str(), trouble_style())),
+        error.human.as_deref().map(|h| (h, words_style())),
         None,
-        Some((keys, DIM)),
+        Some((keys, dim_style())),
     ];
     let wide = lines.iter().flatten().map(|l| columns(l.0)).max();
     let x = w.saturating_sub(wide.unwrap_or(0)) / 2;

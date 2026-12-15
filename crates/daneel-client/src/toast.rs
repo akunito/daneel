@@ -400,24 +400,24 @@ fn drawn(t: &Toast, frame: u64) -> String {
         text = text.chars().take(keep).collect();
     }
     let paper = if t.kind == Kind::Failure {
-        theme::TOAST_FAILURE
+        theme::toast_failure()
     } else {
-        theme::TITLE
+        theme::title()
     };
     let ink = match t.kind {
-        Kind::Failure => theme::ERROR,
+        Kind::Failure => theme::error(),
         // an agent's toast (ANSWER d5e (2)) is a host toast with the mark of its state, in that state's colour
-        Kind::Host if t.glyph == '!' => theme::ASKS,
-        Kind::Host if t.glyph == '✗' => theme::ERROR,
-        Kind::Host => theme::HOST,
-        Kind::Result => theme::UI,
-        Kind::Hint => theme::DIM,
+        Kind::Host if t.glyph == '!' => theme::asks(),
+        Kind::Host if t.glyph == '✗' => theme::error(),
+        Kind::Host => theme::host(),
+        Kind::Result => theme::ui(),
+        Kind::Hint => theme::dim(),
     };
     let text = text.replace('#', "##");
     debug_assert!(columns(&clean[..end]) <= CELLS - 3);
     format!(
         "#[fg=#{ink:06x},bg=#{paper:06x}] {glyph} #[fg=#{:06x}]{text} #[default]",
-        theme::TEXT
+        theme::text()
     )
 }
 
@@ -453,13 +453,18 @@ fn led(lead: &str, clean: &str, frame: u64) -> String {
     let rest: String = shown.chars().take(keep).skip(main_chars + 1).collect();
     let mut out = format!(
         "#[bg=#{:06x}] #[fg=#{:06x},bold]{lead}#[nobold] #[fg=#{:06x}]{}",
-        theme::TITLE,
-        theme::UI,
-        theme::TEXT,
+        theme::title(),
+        theme::ui(),
+        theme::text(),
         head.replace('#', "##")
     );
     if !rest.is_empty() {
-        let _ = write!(out, " #[fg=#{:06x}]{}", theme::DIM, rest.replace('#', "##"));
+        let _ = write!(
+            out,
+            " #[fg=#{:06x}]{}",
+            theme::dim(),
+            rest.replace('#', "##")
+        );
     }
     out.push_str(" #[default]");
     out

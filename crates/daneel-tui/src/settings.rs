@@ -1958,6 +1958,10 @@ pub fn popup(
     use std::io::{Read, Write};
     use std::os::fd::AsFd;
     use std::time::Duration;
+    // A configuration that does not load draws DARK; the popup is how one repairs it.
+    if let Ok(c) = Layers::load(dir).and_then(|l| l.config()) {
+        daneel_core::theme::install(&c.theme.colours, c.theme.name);
+    }
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
     s.me = name(dir);

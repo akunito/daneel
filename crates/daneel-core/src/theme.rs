@@ -1,5 +1,7 @@
 //! The colours of everything Daneel draws, as 0xRRGGBB; docs/img/legend.png is where they come from.
 
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
 pub const GROUND: u32 = 0x14181f;
 pub const STATUS: u32 = 0x1b2029;
 pub const TEXT: u32 = 0xc9d1dc;
@@ -168,6 +170,164 @@ pub const LIGHT: Theme = Theme {
     line: 0xc5ccd6,
 };
 
+/// The colours that are no token, for one preset. Board 39 is silent on them: LIGHT_EXTRAS is a recorded choice (D6c-2), not the board's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extras {
+    pub bright: u32,
+    pub ctx_chip: u32,
+    pub toast_failure: u32,
+    pub selection: u32,
+    pub lifted: u32,
+    pub blend_most: u32,
+    pub blend_half: u32,
+    pub blend_least: u32,
+    pub tint_done: u32,
+    pub tint_asks: u32,
+    pub tint_error: u32,
+}
+
+pub const DARK_EXTRAS: Extras = Extras {
+    bright: BRIGHT,
+    ctx_chip: CTX_CHIP,
+    toast_failure: TOAST_FAILURE,
+    selection: SELECTION,
+    lifted: LIFTED,
+    blend_most: BLEND_MOST,
+    blend_half: BLEND_HALF,
+    blend_least: BLEND_LEAST,
+    tint_done: TINT_DONE,
+    tint_asks: TINT_ASKS,
+    tint_error: TINT_ERROR,
+};
+
+/// Each mix is the share `t` of the first colour over the second, per channel, rounded half away from zero (a test recomputes them):
+/// ctx_chip = WORKING light 16 % over white, toast_failure = ERROR light 16 % over white, selection = UI light 20 % over white,
+/// blend_* = UI light over ACTIVE light at 75, 50 and 25 %; bright = the light ground's dark twin #14181f; lifted = #eceef2.
+pub const LIGHT_EXTRAS: Extras = Extras {
+    bright: 0x14181f,
+    ctx_chip: 0xeae4d6,
+    toast_failure: 0xf4dcdf,
+    selection: 0xe3d7f3,
+    lifted: 0xeceef2,
+    blend_most: 0x6140c5,
+    blend_half: 0x4f48c7,
+    blend_least: 0x3d4fc8,
+    tint_done: TINT_DONE_LIGHT,
+    tint_asks: TINT_ASKS_LIGHT,
+    tint_error: TINT_ERROR_LIGHT,
+};
+
+impl Extras {
+    fn array(&self) -> [u32; 11] {
+        [
+            self.bright,
+            self.ctx_chip,
+            self.toast_failure,
+            self.selection,
+            self.lifted,
+            self.blend_most,
+            self.blend_half,
+            self.blend_least,
+            self.tint_done,
+            self.tint_asks,
+            self.tint_error,
+        ]
+    }
+}
+
+/// What this process draws with: DARK until `install`. A process installs once, when it has loaded its configuration, before it draws; the
+/// stores are not one atomic step, so nothing may draw during the call. Tests and goldens install nothing and so draw DARK.
+/// Measured (x86-64, release, 1e8 iterations through `black_box`, `cost_of_an_accessor`): 0.47 ns per accessor, the same as reading the
+/// constant (the loop's own cost); a Relaxed load is a plain `mov`.
+static RUNNING: [AtomicU32; 20] = [
+    AtomicU32::new(GROUND),
+    AtomicU32::new(STATUS),
+    AtomicU32::new(TEXT),
+    AtomicU32::new(DIM),
+    AtomicU32::new(ACTIVE),
+    AtomicU32::new(UI),
+    AtomicU32::new(HOST),
+    AtomicU32::new(ASKS),
+    AtomicU32::new(ERROR),
+    AtomicU32::new(DONE),
+    AtomicU32::new(WORKING),
+    AtomicU32::new(PILL),
+    AtomicU32::new(COUNTS),
+    AtomicU32::new(HOST_CHIP),
+    AtomicU32::new(HOST_TAG),
+    AtomicU32::new(TITLE),
+    AtomicU32::new(PANEL),
+    AtomicU32::new(SELECTED),
+    AtomicU32::new(PREVIEW),
+    AtomicU32::new(LINE),
+];
+static RUNNING_EXTRAS: [AtomicU32; 11] = [
+    AtomicU32::new(BRIGHT),
+    AtomicU32::new(CTX_CHIP),
+    AtomicU32::new(TOAST_FAILURE),
+    AtomicU32::new(SELECTION),
+    AtomicU32::new(LIFTED),
+    AtomicU32::new(BLEND_MOST),
+    AtomicU32::new(BLEND_HALF),
+    AtomicU32::new(BLEND_LEAST),
+    AtomicU32::new(TINT_DONE),
+    AtomicU32::new(TINT_ASKS),
+    AtomicU32::new(TINT_ERROR),
+];
+
+/// `name` is the configuration's `theme.name`: the extras follow the preset, `light` or else dark.
+pub fn install(t: &Theme, name: &str) {
+    let tokens = [
+        t.ground,
+        t.status,
+        t.text,
+        t.dim,
+        t.active,
+        t.ui,
+        t.host,
+        t.asks,
+        t.error,
+        t.done,
+        t.working,
+        t.pill,
+        t.counts,
+        t.host_chip,
+        t.host_tag,
+        t.title,
+        t.panel,
+        t.selected,
+        t.preview,
+        t.line,
+    ];
+    for (a, v) in RUNNING.iter().zip(tokens) {
+        a.store(v, Relaxed);
+    }
+    let extras = if name == "light" {
+        LIGHT_EXTRAS
+    } else {
+        DARK_EXTRAS
+    };
+    for (a, v) in RUNNING_EXTRAS.iter().zip(extras.array()) {
+        a.store(v, Relaxed);
+    }
+}
+
+macro_rules! running {
+    ($arr:ident: $($i:expr => $name:ident),* $(,)?) => {
+        $(
+            #[inline]
+            pub fn $name() -> u32 {
+                $arr[$i].load(Relaxed)
+            }
+        )*
+    };
+}
+running!(RUNNING: 0 => ground, 1 => status, 2 => text, 3 => dim, 4 => active, 5 => ui, 6 => host, 7 => asks, 8 => error, 9 => done,
+    10 => working, 11 => pill, 12 => counts, 13 => host_chip, 14 => host_tag, 15 => title, 16 => panel, 17 => selected, 18 => preview,
+    19 => line);
+running!(RUNNING_EXTRAS: 0 => bright, 1 => ctx_chip, 2 => toast_failure, 3 => selection, 4 => lifted, 5 => blend_most, 6 => blend_half,
+    7 => blend_least, 8 => tint_done, 9 => tint_asks, 10 => tint_error);
+
 impl Theme {
     pub fn get(&self, token: &str) -> Option<u32> {
         Some(match token {
@@ -276,6 +436,112 @@ pub fn contrast(a: u32, b: u32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static INSTALLING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn mix(a: u32, b: u32, t: f64) -> u32 {
+        let ch = |s: u32| {
+            let (x, y) = (f64::from((a >> s) & 0xff), f64::from((b >> s) & 0xff));
+            ((x * t + y * (1.0 - t)).round() as u32) << s
+        };
+        ch(16) | ch(8) | ch(0)
+    }
+
+    #[test]
+    fn the_light_extras_are_their_formulas() {
+        let e = LIGHT_EXTRAS;
+        assert_eq!(e.ctx_chip, mix(LIGHT.working, 0xffffff, 0.16));
+        assert_eq!(e.toast_failure, mix(LIGHT.error, 0xffffff, 0.16));
+        assert_eq!(e.selection, mix(LIGHT.ui, 0xffffff, 0.20));
+        assert_eq!(e.blend_most, mix(LIGHT.ui, LIGHT.active, 0.75));
+        assert_eq!(e.blend_half, mix(LIGHT.ui, LIGHT.active, 0.50));
+        assert_eq!(e.blend_least, mix(LIGHT.ui, LIGHT.active, 0.25));
+        // the board's own tints are the same formula
+        assert_eq!(e.tint_done, mix(LIGHT.done, 0xffffff, 0.16));
+        assert_eq!(e.tint_asks, mix(LIGHT.asks, 0xffffff, 0.16));
+        assert_eq!(e.tint_error, mix(LIGHT.error, 0xffffff, 0.16));
+    }
+
+    /// The inks drawn on the extras' grounds: the chip's text and ctx figure, the failure toast's text and mark, the selected text of a line
+    /// editor.
+    #[test]
+    fn the_light_inks_can_be_read_on_the_light_extras() {
+        let e = LIGHT_EXTRAS;
+        for (what, ink, ground) in [
+            ("working on ctx_chip", LIGHT.working, e.ctx_chip),
+            ("text on ctx_chip", LIGHT.text, e.ctx_chip),
+            ("error on toast_failure", LIGHT.error, e.toast_failure),
+            ("text on toast_failure", LIGHT.text, e.toast_failure),
+            ("bright on selection", e.bright, e.selection),
+            ("text on selection", LIGHT.text, e.selection),
+            ("bright on lifted", e.bright, e.lifted),
+            ("text on tint_done", LIGHT.text, e.tint_done),
+        ] {
+            let c = contrast(ink, ground);
+            eprintln!("{what}: {c:.2}");
+            assert!(c >= FLOOR, "{what}: {c:.2}");
+        }
+    }
+
+    #[test]
+    fn install_changes_what_the_accessors_say_and_dark_restores_it() {
+        let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+        install(&LIGHT, "light");
+        assert_eq!(
+            (text(), panel(), line(), ground()),
+            (LIGHT.text, LIGHT.panel, LIGHT.line, LIGHT.ground)
+        );
+        assert_eq!(
+            (bright(), selection(), tint_done()),
+            (LIGHT_EXTRAS.bright, LIGHT_EXTRAS.selection, TINT_DONE_LIGHT)
+        );
+        assert_eq!(
+            RUNNING.each_ref().map(|a| a.load(Relaxed)),
+            TOKENS.map(|n| LIGHT.get(n).expect("token"))
+        );
+        install(&DARK, "dark");
+        assert_eq!(
+            (text(), panel(), line(), ground()),
+            (TEXT, PANEL, LINE, GROUND)
+        );
+        assert_eq!(
+            (bright(), selection(), blend_half(), tint_error()),
+            (BRIGHT, SELECTION, BLEND_HALF, TINT_ERROR)
+        );
+        assert_eq!(
+            RUNNING.each_ref().map(|a| a.load(Relaxed)),
+            TOKENS.map(|n| DARK.get(n).expect("token"))
+        );
+        // light tokens with a custom name keep the dark extras
+        install(&LIGHT, "dark");
+        assert_eq!((text(), bright()), (LIGHT.text, BRIGHT));
+        install(&DARK, "dark");
+    }
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_an_accessor() {
+        let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 100_000_000u32;
+        for _ in 0..2 {
+            let t = std::time::Instant::now();
+            let mut sum = 0u32;
+            for _ in 0..n {
+                sum = sum.wrapping_add(std::hint::black_box(text()));
+            }
+            let a = t.elapsed();
+            let t = std::time::Instant::now();
+            let mut sum2 = 0u32;
+            for _ in 0..n {
+                sum2 = sum2.wrapping_add(std::hint::black_box(TEXT));
+            }
+            eprintln!(
+                "accessor {:.3} ns, const {:.3} ns ({sum} {sum2})",
+                a.as_secs_f64() * 1e9 / f64::from(n),
+                t.elapsed().as_secs_f64() * 1e9 / f64::from(n)
+            );
+        }
+    }
 
     /// Every state's ink stays readable on every ground it is drawn on (4.5:1, WCAG AA for text): the selected row is the darkest test.
     /// Each blend step is that share of UI over ACTIVE, channel by channel, rounded.
