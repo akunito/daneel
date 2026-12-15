@@ -1292,8 +1292,8 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
 fn init_detect_leaves_out_this_machines_aliases_by_name() {
     let h = Home::new("detectname");
     std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
-    let o = Command::new("hostname").output().expect("hostname");
-    let full = String::from_utf8(o.stdout).unwrap();
+    // gethostname, as daneel reads it: the Nix sandbox has no hostname program
+    let full = daneel_sys::hostname();
     let me = full.trim().split('.').next().unwrap().to_owned();
     let doc = std::net::Ipv4Addr::new(192, 0, 2, 7);
     std::fs::write(
