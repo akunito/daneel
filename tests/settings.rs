@@ -329,3 +329,32 @@ fn it_edits_a_hosts_alias_in_the_table() {
     p.file_says("config.toml", &format!("{SHARED}alias = \"ha\"\n"));
     assert_eq!(p.file("local.toml"), LOCAL);
 }
+
+/// Board 40's add host: `+`, a name, ⏎ (ssh is the name), ⏎ (the default deliver), and Apply writes the host's table, off. The doctor needs
+/// ssh, so it is not driven here.
+#[test]
+fn it_adds_a_host_off_until_the_doctor_passes() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("addhost", "hosts", plain);
+    p.sees("host-a");
+    p.send(&["+"]);
+    p.sees("add host  1 name");
+    p.text("host-c");
+    p.send(&["Enter"]);
+    p.sees("2 ssh host-c");
+    p.send(&["Enter"]);
+    p.sees("3 deliver installed");
+    p.send(&["Enter"]);
+    p.sees("●2 pending");
+    p.send(&["A"]);
+    p.sees("applied 2");
+    let shared = p.file("config.toml");
+    assert!(shared.starts_with(SHARED), "{shared}");
+    assert!(shared.contains("[hosts.host-c]"), "{shared}");
+    assert!(shared.contains("ssh = \"host-c\""), "{shared}");
+    assert!(shared.contains("enabled = false"), "{shared}");
+    assert!(!shared.contains("deliver"), "{shared}");
+    assert_eq!(p.file("local.toml"), LOCAL);
+}

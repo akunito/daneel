@@ -298,7 +298,41 @@ pub enum Ask {
     Export(PathBuf),
     /// P: read a file; what it says of the keys becomes pending changes (board 38).
     Import(PathBuf),
+    /// D on a host row: run the doctor for that host (a blocking call, so the loop draws "doctor of …" first).
+    Doctor(String),
     Leave,
+}
+
+/// Board 40's add-host flow: 1 name, 2 ssh, 3 deliver, then (after ⏎) 4 doctor, which waits for A.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adding {
+    pub step: usize,
+    pub name: String,
+    pub ssh: String,
+    /// Index into the enum words of `hosts.<name>.deliver`.
+    pub deliver: usize,
+    /// The highlighted ssh offer; `usize::MAX`: none yet (the line holds the name, or what was typed).
+    pub offer: usize,
+}
+
+/// The last doctor run of a host: the report's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Doctored {
+    pub host: String,
+    pub text: String,
+}
+
+/// `N checks · K ok · F not ok`, counted from a doctor report's `ok` and `FAIL` lines (a `warn` line is none of them).
+pub fn doctor_summary(text: &str) -> String {
+    let (mut ok, mut fail) = (0, 0);
+    for l in text.lines() {
+        if l.starts_with("ok ") {
+            ok += 1;
+        } else if l.starts_with("FAIL ") {
+            fail += 1;
+        }
+    }
+    format!("{} checks · {ok} ok · {fail} not ok", ok + fail)
 }
 
 /// Board 38: a key being captured for one `panel.keys.*` field.
@@ -418,6 +452,12 @@ pub struct Settings {
     pub me: String,
     /// The hosts table's cursor: an index of `CELLS`.
     pub cell: usize,
+    /// `+` on the hosts table: the add flow.
+    pub adding: Option<Adding>,
+    /// ssh names of ~/.ssh/config that may become hosts (the caller leaves out the hosts it knows).
+    pub offers: Vec<String>,
+    /// D: the report shown under the table.
+    pub doctor: Option<Doctored>,
     /// esc with changes pending asks once.
     leaving: bool,
 }
@@ -464,6 +504,9 @@ impl Settings {
             reload: Vec::new(),
             me: String::new(),
             cell: 0,
+            adding: None,
+            offers: Vec::new(),
+            doctor: None,
             leaving: false,
         }
     }
@@ -477,7 +520,12 @@ impl Settings {
     pub fn hosts(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         for f in &self.fields {
-            let Some(rest) = f.key.strip_prefix(HOSTS_PREFIX) else {
+            // a cell built for a host that is only pending has no file behind it
+            let Some(rest) = f
+                .key
+                .strip_prefix(HOSTS_PREFIX)
+                .filter(|_| !f.from.is_empty())
+            else {
                 continue;
             };
             if let Some((h, _)) = rest.rsplit_once('.')
@@ -487,7 +535,41 @@ impl Settings {
                 out.push(h);
             }
         }
+        // a host that is only pending (an add not applied yet) comes after the files' hosts
+        for p in &self.pending {
+            if let Some(rest) = p.key.strip_prefix(HOSTS_PREFIX)
+                && let Some((h, _)) = rest.rsplit_once('.')
+                && !h.starts_with('<')
+                && !out.contains(&h)
+            {
+                out.push(h);
+            }
+        }
         out
+    }
+
+    /// Whether a file sets a key of this host (a host that only the pending changes or a synthesized cell know is not filed).
+    pub fn filed(&self, host: &str) -> bool {
+        self.fields.iter().any(|f| {
+            !f.from.is_empty()
+                && f.key
+                    .strip_prefix(HOSTS_PREFIX)
+                    .and_then(|r| r.rsplit_once('.'))
+                    .is_some_and(|(h, _)| h == host)
+        })
+    }
+
+    /// Hosts being added: the pending ones, in the table's order.
+    pub fn being_added(&self) -> usize {
+        self.hosts().iter().filter(|h| !self.filed(h)).count()
+            + usize::from(self.adding.as_ref().is_some_and(|a| a.step < 4))
+    }
+
+    /// Whether the host's whole table is pending removal.
+    pub fn removing(&self, host: &str) -> bool {
+        self.pending
+            .iter()
+            .any(|p| p.to.is_none() && p.key.strip_prefix(HOSTS_PREFIX) == Some(host))
     }
 
     /// How many rows of the table come before the fields.
@@ -561,6 +643,12 @@ impl Settings {
     /// its host's others. `None`, with why in `said`, when it cannot be changed.
     fn host_cell(&mut self) -> Option<Field> {
         let key = self.cell_key()?;
+        if let Some(h) = self.host_at()
+            && self.removing(h)
+        {
+            self.said = Some(format!("{h} is marked for removal: u reverts it"));
+            return None;
+        }
         let at = self.fields.iter().position(|f| f.key == key);
         let f = match at {
             Some(i) => self.fields[i].clone(),
@@ -578,8 +666,12 @@ impl Settings {
         }
         if at.is_none() {
             let own = format!("{HOSTS_PREFIX}{}.", self.host_at()?);
-            let last = self.fields.iter().rposition(|f| f.key.starts_with(&own))?;
-            self.fields.insert(last + 1, f.clone());
+            let at = self
+                .fields
+                .iter()
+                .rposition(|f| f.key.starts_with(&own))
+                .map_or(self.fields.len(), |i| i + 1);
+            self.fields.insert(at, f.clone());
         }
         Some(f)
     }
@@ -647,7 +739,16 @@ impl Settings {
     /// Pasted, not typed (audit D6a 5): into the value or the search being typed, up to the first line's end; never a command.
     pub fn paste(&mut self, text: &str) {
         let line: String = text.chars().take_while(|c| !c.is_control()).collect();
-        if let Some(t) = &mut self.edit {
+        if let Some(a) = &mut self.adding {
+            match a.step {
+                1 => a.name.push_str(&line),
+                2 => {
+                    a.ssh.extend(line.chars().filter(|c| !c.is_whitespace()));
+                    a.offer = usize::MAX;
+                }
+                _ => {}
+            }
+        } else if let Some(t) = &mut self.edit {
             t.push_str(&line);
         } else if let (Some(q), true) = (&mut self.search, self.typing) {
             q.push_str(&line);
@@ -819,6 +920,9 @@ impl Settings {
         if self.capture.is_some() {
             return self.capturing(k);
         }
+        if self.adding.as_ref().is_some_and(|a| a.step < 4) {
+            return self.adding_key(k);
+        }
         if let Some(text) = &mut self.edit {
             match k {
                 Key::Char(c) if !c.is_control() => text.push(c),
@@ -891,6 +995,16 @@ impl Settings {
                 self.row = 0;
             }
             Key::Char('K') => self.keys_check = !self.keys_check,
+            Key::Char('+') if self.table() => return self.start_adding(),
+            Key::Char('D') if self.host_at().is_some() => {
+                let h = self.host_at()?.to_owned();
+                if !self.filed(&h) {
+                    self.said = Some(format!("{h} is not written yet: A apply, then D"));
+                    return None;
+                }
+                return Some(Ask::Doctor(h));
+            }
+            Key::Char('X') if self.host_at().is_some() => return self.remove_host(),
             Key::Char(c @ ('e' | 'P')) if self.section == Section::Keys => {
                 self.prompt = Some(if c == 'e' {
                     Prompt::Export
@@ -901,6 +1015,8 @@ impl Settings {
                 self.said = None;
             }
             Key::Esc if self.keys_check => self.keys_check = false,
+            Key::Esc if self.doctor.is_some() => self.doctor = None,
+            Key::Esc if self.adding.is_some() => return self.cancel_adding(),
             // the search ends where its field is: that field's section, at it
             Key::Esc if self.search.is_some() => {
                 let at = self.current().map(|f| f.key.clone());
@@ -953,6 +1069,11 @@ impl Settings {
                 }
             }
             Key::Char(' ') => return self.toggle(),
+            Key::Char('u') if self.host_at().is_some_and(|h| self.removing(h)) => {
+                let key = format!("{HOSTS_PREFIX}{}", self.host_at()?);
+                self.pending.retain(|p| p.key != key);
+                return Some(Ask::Check);
+            }
             Key::Char('u') => {
                 let key = self.current()?.key.clone();
                 self.pending.retain(|p| p.key != key);
@@ -960,6 +1081,8 @@ impl Settings {
             }
             Key::Char('U') => {
                 self.pending.clear();
+                self.adding = None;
+                self.clamp();
                 self.said = Some("every change reverted".to_owned());
             }
             Key::Char('Z') => {
@@ -1040,6 +1163,247 @@ impl Settings {
             _ => {}
         }
         None
+    }
+
+    /// The words of `hosts.<name>.deliver`, and the default's.
+    fn deliver_words() -> (&'static [&'static str], usize) {
+        let spec = keys::find("hosts.x.deliver");
+        let words = match spec.map(|k| k.kind) {
+            Some(Kind::Enum(w)) => w,
+            _ => &[],
+        };
+        let default = spec
+            .and_then(|k| k.default)
+            .map(edit::default_text)
+            .and_then(|d| words.iter().position(|w| *w == d))
+            .unwrap_or(0);
+        (words, default)
+    }
+
+    /// The word of `hosts.<name>.deliver` at an index of its enum.
+    pub fn deliver_word(i: usize) -> &'static str {
+        Self::deliver_words().0.get(i).copied().unwrap_or("")
+    }
+
+    /// The ssh names to offer: the caller's, minus the hosts there are now (pending ones too).
+    pub fn offers_now(&self) -> Vec<&str> {
+        let hosts = self.hosts();
+        self.offers
+            .iter()
+            .map(String::as_str)
+            .filter(|o| !hosts.contains(o))
+            .collect()
+    }
+
+    /// Why a name cannot be a new host, if it cannot.
+    fn name_problem(&self, name: &str) -> Option<String> {
+        if name.is_empty() {
+            return Some("a host needs a name".to_owned());
+        }
+        if name.starts_with('<') {
+            return Some("a name cannot start with <".to_owned());
+        }
+        if name.chars().count() > 32 {
+            return Some("a name has at most 32 characters".to_owned());
+        }
+        // the configuration's own rule (a name becomes a tmux session's, a file's): nothing taken here is refused at Check
+        if !daneel_core::config::valid_name(name) {
+            return Some(
+                "a name is lower-case letters, digits and -, starting with a letter or a digit"
+                    .to_owned(),
+            );
+        }
+        if self.hosts().contains(&name) {
+            return Some(format!("{name} is a host already"));
+        }
+        None
+    }
+
+    /// `+`: step 1. A key of the hosts' shared file, so a read-only one refuses here, not after the typing.
+    fn start_adding(&mut self) -> Option<Ask> {
+        if let Some(why) = self.locked(Scope::Shared) {
+            self.said = Some(format!(
+                "hosts are shared, and config.toml is read-only here: {why}"
+            ));
+            return None;
+        }
+        let (_, default) = Self::deliver_words();
+        self.adding = Some(Adding {
+            step: 1,
+            name: String::new(),
+            ssh: String::new(),
+            deliver: default,
+            offer: usize::MAX,
+        });
+        self.said = None;
+        None
+    }
+
+    /// Esc: the flow ends, and what it made pending goes with it.
+    fn cancel_adding(&mut self) -> Option<Ask> {
+        let a = self.adding.take()?;
+        let own = format!("{HOSTS_PREFIX}{}.", a.name);
+        if a.step == 4 {
+            self.pending.retain(|p| !p.key.starts_with(&own));
+        }
+        self.said = Some(format!("adding {} cancelled", a.name));
+        self.clamp();
+        Some(Ask::Check)
+    }
+
+    fn pushed(&mut self, key: String, to: String) {
+        let was = keys::find(&key).map_or_else(String::new, |k| {
+            k.default
+                .map_or_else(|| k.unset.to_owned(), edit::default_text)
+        });
+        self.pending.push(Pending {
+            key,
+            to: Some(to),
+            was,
+            scope: Scope::Shared,
+            wrong: None,
+        });
+    }
+
+    /// The keys of steps 1 to 3.
+    fn adding_key(&mut self, k: Key) -> Option<Ask> {
+        let mut a = self.adding.take()?;
+        let (words, default) = Self::deliver_words();
+        let n = self.offers_now().len();
+        match (a.step, k) {
+            (_, Key::Esc | Key::Ctrl('c')) => {
+                self.adding = Some(a);
+                return self.cancel_adding();
+            }
+            (1, Key::Char(c)) if !c.is_control() => a.name.push(c),
+            (1, Key::Backspace) => {
+                a.name.pop();
+            }
+            (1, Key::Enter) => match self.name_problem(&a.name) {
+                Some(why) => self.said = Some(why),
+                None => {
+                    self.said = None;
+                    a.ssh = a.name.clone();
+                    a.offer = usize::MAX;
+                    a.step = 2;
+                }
+            },
+            (2, Key::Char(c)) if !c.is_control() && !c.is_whitespace() => {
+                a.ssh.push(c);
+                a.offer = usize::MAX;
+            }
+            (2, Key::Backspace) => {
+                a.ssh.pop();
+                a.offer = usize::MAX;
+            }
+            (2, Key::Up | Key::Down) if n > 0 => {
+                a.offer = match (k, a.offer) {
+                    (Key::Down, usize::MAX) => 0,
+                    (Key::Up, usize::MAX) => n - 1,
+                    (Key::Down, i) => (i + 1) % n,
+                    (_, i) => (i + n - 1) % n,
+                };
+                if let Some(o) = self.offers_now().get(a.offer) {
+                    a.ssh = (*o).to_owned();
+                }
+            }
+            (2, Key::Enter) => {
+                if a.ssh.is_empty() {
+                    self.said =
+                        Some("ssh needs a name: an alias of ~/.ssh/config or user@host".to_owned());
+                } else {
+                    self.said = None;
+                    a.step = 3;
+                }
+            }
+            (3, Key::Char(' ') | Key::Down) if !words.is_empty() => {
+                a.deliver = (a.deliver + 1) % words.len();
+            }
+            (3, Key::Up) if !words.is_empty() => {
+                a.deliver = (a.deliver + words.len() - 1) % words.len();
+            }
+            (3, Key::Enter) => {
+                let own = format!("{HOSTS_PREFIX}{}", a.name);
+                self.pushed(format!("{own}.ssh"), a.ssh.clone());
+                if a.deliver != default
+                    && let Some(w) = words.get(a.deliver)
+                {
+                    self.pushed(format!("{own}.deliver"), (*w).to_owned());
+                }
+                self.pushed(format!("{own}.enabled"), "false".to_owned());
+                if let Some(i) = self.hosts().iter().position(|h| *h == a.name) {
+                    self.row = i;
+                    self.cell = 0;
+                }
+                a.step = 4;
+                self.adding = Some(a);
+                self.said = None;
+                return Some(Ask::Check);
+            }
+            _ => {}
+        }
+        self.adding = Some(a);
+        None
+    }
+
+    /// X: the host's whole table is pending removal, in the file its keys are set in; a host that is only pending is dropped instead.
+    fn remove_host(&mut self) -> Option<Ask> {
+        let h = self.host_at()?.to_owned();
+        if !self.filed(&h) {
+            let own = format!("{HOSTS_PREFIX}{h}.");
+            self.pending.retain(|p| !p.key.starts_with(&own));
+            if self.adding.as_ref().is_some_and(|a| a.name == h) {
+                self.adding = None;
+            }
+            self.clamp();
+            self.said = Some(format!(
+                "{h} was not written: its pending changes are dropped"
+            ));
+            return Some(Ask::Check);
+        }
+        if self.removing(&h) {
+            self.said = Some(format!("{h} is marked for removal already: u reverts it"));
+            return None;
+        }
+        // one file or none: every layer that sets a key of the host
+        let own = format!("{HOSTS_PREFIX}{h}.");
+        let mut layer: Option<Layer> = None;
+        for f in self.fields.iter().filter(|f| f.key.starts_with(&own)) {
+            for (i, src) in f.from.iter().enumerate() {
+                let l = layer_of(src, f.machine.get(i) == Some(&true));
+                if layer.is_some_and(|x| x != l) {
+                    self.said = Some(format!(
+                        "{h} is set in more than one file: remove it in each with daneel config unset"
+                    ));
+                    return None;
+                }
+                layer = Some(l);
+            }
+        }
+        let scope = match layer? {
+            Layer::Local => Scope::Local,
+            Layer::Machine => Scope::Machine,
+            Layer::Config => Scope::Shared,
+            Layer::Part | Layer::PartMachine => {
+                self.said = Some(format!(
+                    "{h} is set in config.d: remove it there with daneel config unset"
+                ));
+                return None;
+            }
+        };
+        if let Some(why) = self.locked(scope) {
+            self.said = Some(format!("hosts.{h} is read-only here: {why}"));
+            return None;
+        }
+        self.pending.push(Pending {
+            key: format!("{HOSTS_PREFIX}{h}"),
+            to: None,
+            was: "table".to_owned(),
+            scope,
+            wrong: None,
+        });
+        self.said = None;
+        Some(Ask::Check)
     }
 
     /// space: a boolean flips, a word of a list goes to the next one.
@@ -1221,6 +1585,9 @@ impl Settings {
             let keep = (self.section, self.row, self.search.take(), self.typing);
             let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
             fresh.pending = std::mem::take(&mut self.pending);
+            fresh.offers = std::mem::take(&mut self.offers);
+            fresh.doctor = self.doctor.take();
+            fresh.adding = self.adding.take();
             fresh.reload = std::mem::take(&mut self.reload);
             fresh.me = std::mem::take(&mut self.me);
             fresh.keys_check = self.keys_check;
@@ -1230,6 +1597,12 @@ impl Settings {
             *self = fresh;
             self.clamp();
         }
+        // step 4 waited for the host to be written
+        let adding = self.adding.take().filter(|a| {
+            let own = format!("{HOSTS_PREFIX}{}.", a.name);
+            a.step < 4 || self.pending.iter().any(|p| p.key.starts_with(&own))
+        });
+        self.adding = adding;
         let n = done.len();
         self.said = Some(match failed {
             None if self.reload.is_empty() => {
@@ -1429,7 +1802,12 @@ pub fn locked(dir: &Path) -> Vec<(Scope, String)> {
 }
 
 /// The popup (`daneel settings [SECTION]`), in this terminal: the panel's popup, or a shell's.
-pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
+pub fn popup(
+    dir: &Path,
+    section: Section,
+    offers: Vec<String>,
+    runtime: Option<&Path>,
+) -> Result<(), Error> {
     use daneel_core::Code;
     use daneel_core::config::Layers;
     use daneel_term::{Event, Terminal};
@@ -1439,6 +1817,7 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
     s.me = name(dir);
+    s.offers = offers;
     let dry = |s: &mut Settings| {
         let plan = s.plan();
         let error = if plan.is_empty() {
@@ -1503,6 +1882,16 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
                         Err(why) => format!("not copied ({why}): {line}"),
                     });
                 }
+                Some(Ask::Doctor(host)) => {
+                    // a blocking call: the frame that says so is drawn first
+                    s.said = Some(format!("doctor of {host}…"));
+                    if terminal.show(s.render(w, h)).is_err() {
+                        return Ok(());
+                    }
+                    let text = doctor_text(dir, &host, runtime);
+                    s.said = None;
+                    s.doctor = Some(Doctored { host, text });
+                }
                 Some(Ask::Reload) => {
                     s.said = Some("reloading the service… (about 2 s)".to_owned());
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
@@ -1515,6 +1904,24 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
                 }
             }
         }
+    }
+}
+
+/// What `daneel doctor --host NAME` says: that host only, forced on (a host being added joins off until this passes).
+fn doctor_text(dir: &Path, host: &str, runtime: Option<&Path>) -> String {
+    let loaded = daneel_core::config::Layers::load(dir).and_then(|l| l.config());
+    let mut c = match loaded {
+        Ok(c) => c,
+        Err(e) => return format!("FAIL  {host}: {}\n", e.message),
+    };
+    c.hosts.retain(|x| x.name == host);
+    let Some(one) = c.hosts.first_mut() else {
+        return format!("FAIL  {host}: not in the configuration\n");
+    };
+    one.enabled = true;
+    match daneel_client::doctor(&c, runtime) {
+        Ok(r) => r.text,
+        Err(e) => format!("FAIL  {host}: {}\n", e.message),
     }
 }
 
@@ -2857,6 +3264,385 @@ mod tests {
             "{said}"
         );
         assert!(!d.join("nowhere.toml").exists());
+        std::fs::remove_dir_all(&d).expect("rm");
+    }
+
+    fn add_start(offers: &[&str]) -> Settings {
+        let mut s = table();
+        s.offers = offers.iter().map(|o| (*o).to_owned()).collect();
+        s.key(Key::Char('+'));
+        s
+    }
+
+    /// Board 40: a name is the configuration's (lower-case letters, digits, -; 1 to 32), not a host; otherwise the flow stays on step 1.
+    #[test]
+    fn a_new_hosts_name_follows_the_rules() {
+        let mut s = add_start(&[]);
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(1));
+        let long = "x".repeat(33);
+        for (typed, why) in [
+            ("", "needs a name"),
+            ("a b", "lower-case letters"),
+            ("é", "lower-case letters"),
+            ("Tab", "lower-case letters"),
+            ("a_b", "lower-case letters"),
+            ("-a", "lower-case letters"),
+            ("<name>", "cannot start with <"),
+            ("host-a", "is a host already"),
+            (long.as_str(), "at most 32"),
+        ] {
+            s.adding.as_mut().expect("flow").name.clear();
+            type_in(&mut s, typed);
+            s.said = None;
+            assert_eq!(s.key(Key::Enter), None);
+            assert!(
+                s.said.as_deref().is_some_and(|t| t.contains(why)),
+                "{typed:?}: {:?}",
+                s.said
+            );
+            assert_eq!(s.adding.as_ref().map(|a| a.step), Some(1), "{typed:?}");
+        }
+        s.adding.as_mut().expect("flow").name.clear();
+        type_in(&mut s, &"y".repeat(32));
+        s.key(Key::Enter);
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(2));
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tab-1-x");
+        s.key(Key::Backspace);
+        s.key(Key::Enter);
+        let a = s.adding.as_ref().expect("flow");
+        assert_eq!(
+            (a.step, a.name.as_str(), a.ssh.as_str()),
+            (2, "tab-1-", "tab-1-")
+        );
+        // a pending host counts as one
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        s.key(Key::Esc);
+        s.key(Key::Char('+'));
+        type_in(&mut s, "host-a");
+        s.key(Key::Enter);
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(1));
+    }
+
+    /// `+` does nothing outside the table, while searching or typing.
+    #[test]
+    fn plus_is_for_the_table_only() {
+        let mut s = table();
+        s.section = Section::General;
+        s.key(Key::Char('+'));
+        assert!(s.adding.is_none());
+        let mut s = table();
+        s.key(Key::Char('/'));
+        s.key(Key::Char('+'));
+        assert!(s.adding.is_none());
+        assert_eq!(s.search.as_deref(), Some("+"));
+        let mut s = table();
+        s.locked = vec![(Scope::Shared, "linked".to_owned())];
+        s.key(Key::Char('+'));
+        assert!(s.adding.is_none());
+        assert!(
+            s.said.as_deref().is_some_and(|t| t.contains("read-only")),
+            "{:?}",
+            s.said
+        );
+    }
+
+    /// The ssh line starts as the name; the offers are the caller's names that are not hosts; up and down choose, typing leaves the choice.
+    #[test]
+    fn the_ssh_step_offers_names_that_are_not_hosts() {
+        let mut s = add_start(&["host-a", "box-1", "box-2"]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        assert_eq!(s.offers_now(), ["box-1", "box-2"], "host-a is a host");
+        let ssh = |s: &Settings| s.adding.as_ref().map(|a| (a.ssh.clone(), a.offer));
+        assert_eq!(ssh(&s), Some(("tablet".to_owned(), usize::MAX)));
+        s.key(Key::Down);
+        assert_eq!(ssh(&s), Some(("box-1".to_owned(), 0)));
+        s.key(Key::Down);
+        s.key(Key::Down);
+        assert_eq!(ssh(&s), Some(("box-1".to_owned(), 0)), "wraps");
+        s.key(Key::Up);
+        assert_eq!(ssh(&s), Some(("box-2".to_owned(), 1)));
+        type_in(&mut s, "x");
+        assert_eq!(ssh(&s), Some(("box-2x".to_owned(), usize::MAX)));
+        let f = s.render(140, 30);
+        let text = (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("offers  box-1   box-2"), "{text}");
+        for _ in 0..6 {
+            s.key(Key::Backspace);
+        }
+        assert_eq!(s.key(Key::Enter), None);
+        assert!(
+            s.said.as_deref().is_some_and(|t| t.contains("ssh needs")),
+            "{:?}",
+            s.said
+        );
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(2));
+        // none to offer: the arrows do nothing
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        s.key(Key::Down);
+        assert_eq!(ssh(&s), Some(("tablet".to_owned(), usize::MAX)));
+    }
+
+    #[test]
+    fn the_deliver_step_cycles_the_registry_words() {
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        let at = |s: &Settings| s.adding.as_ref().map(|a| Settings::deliver_word(a.deliver));
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(3));
+        assert_eq!(at(&s), Some("installed"), "the default first");
+        s.key(Key::Char(' '));
+        assert_eq!(at(&s), Some("streamed"));
+        s.key(Key::Char(' '));
+        assert_eq!(at(&s), Some("installed"));
+        s.key(Key::Up);
+        assert_eq!(at(&s), Some("streamed"));
+        s.key(Key::Down);
+        assert_eq!(at(&s), Some("installed"));
+    }
+
+    fn added(deliver_streamed: bool) -> Settings {
+        let mut s = add_start(&["box-1"]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        s.key(Key::Down);
+        s.key(Key::Enter);
+        if deliver_streamed {
+            s.key(Key::Char(' '));
+        }
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        s
+    }
+
+    #[test]
+    fn an_add_makes_two_or_three_shared_changes_and_esc_drops_them() {
+        let s = added(false);
+        let got: Vec<(&str, Option<&str>, Scope)> = s
+            .pending
+            .iter()
+            .map(|p| (p.key.as_str(), p.to.as_deref(), p.scope))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("hosts.tablet.ssh", Some("box-1"), Scope::Shared),
+                ("hosts.tablet.enabled", Some("false"), Scope::Shared),
+            ],
+            "deliver is the default: not written"
+        );
+        assert_eq!(s.adding.as_ref().map(|a| a.step), Some(4));
+        assert_eq!(s.hosts().last(), Some(&"tablet"));
+        assert!(!s.filed("tablet"));
+        assert_eq!(s.being_added(), 1);
+        let f = s.render(140, 30);
+        let text = (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("› 4 doctor"), "{text}");
+        assert!(text.contains("doctor: A apply, then D"), "{text}");
+        assert!(text.contains("+tablet"), "{text}");
+        assert!(text.contains("3 hosts + 1 being added"), "{text}");
+        assert!(text.contains("adding"), "{text}");
+        let mut s = added(true);
+        let keys: Vec<&str> = s.pending.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "hosts.tablet.ssh",
+                "hosts.tablet.deliver",
+                "hosts.tablet.enabled"
+            ]
+        );
+        assert_eq!(s.pending[1].to.as_deref(), Some("streamed"));
+        // a cell of the new host is edited like another's
+        s.cell = 0;
+        s.key(Key::Enter);
+        type_in(&mut s, "tb");
+        s.key(Key::Enter);
+        assert!(s.pending_of("hosts.tablet.alias").is_some(), "{:?}", s.said);
+        // esc at step 4 drops the add
+        assert_eq!(s.key(Key::Esc), Some(Ask::Check));
+        assert!(
+            s.pending.is_empty() && s.adding.is_none(),
+            "{:?}",
+            s.pending
+        );
+        assert_eq!(s.hosts(), ["host-b", "host-a", "host-c"]);
+        // esc at an earlier step: nothing was made
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        assert_eq!(s.key(Key::Esc), Some(Ask::Check));
+        assert!(s.pending.is_empty() && s.adding.is_none());
+    }
+
+    #[test]
+    fn d_asks_for_the_doctor_of_a_written_host_only() {
+        let mut s = table();
+        s.row = 1;
+        assert_eq!(
+            s.key(Key::Char('D')),
+            Some(Ask::Doctor("host-a".to_owned()))
+        );
+        let mut s = added(false);
+        assert_eq!(s.host_at(), Some("tablet"));
+        assert_eq!(s.key(Key::Char('D')), None);
+        assert_eq!(
+            s.said.as_deref(),
+            Some("tablet is not written yet: A apply, then D")
+        );
+        let mut s = table();
+        s.section = Section::General;
+        assert_eq!(s.key(Key::Char('D')), None);
+    }
+
+    #[test]
+    fn the_doctor_summary_counts_ok_and_fail_lines() {
+        let text = "ok    host-a: agent 0.1, tmux 3.7b\nFAIL  host-b: no route\n      for you to do: start it\nwarn  keys: x\nok    host-c: agent 0.1, tmux 3.7b\n";
+        assert_eq!(doctor_summary(text), "3 checks · 2 ok · 1 not ok");
+        assert_eq!(doctor_summary(""), "0 checks · 0 ok · 0 not ok");
+    }
+
+    #[test]
+    fn x_marks_a_host_for_removal_and_u_takes_it_back() {
+        let mut s = table();
+        s.row = 2;
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        let p = &s.pending[0];
+        assert_eq!(
+            (p.key.as_str(), p.to.as_deref(), p.scope),
+            ("hosts.host-c", None, Scope::Shared)
+        );
+        assert!(s.removing("host-c"));
+        let text = screen(&s);
+        assert!(text.contains("− host-c"), "{text}");
+        assert!(text.contains("hosts.host-c  table → (rem"), "{text}");
+        // its cells are not edited meanwhile
+        s.key(Key::Enter);
+        assert!(
+            s.edit.is_none()
+                && s.said
+                    .as_deref()
+                    .is_some_and(|t| t.contains("marked for removal"))
+        );
+        assert_eq!(s.key(Key::Char('X')), None);
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.key(Key::Char('u')), Some(Ask::Check));
+        assert!(s.pending.is_empty() && !s.removing("host-c"));
+    }
+
+    #[test]
+    fn x_on_a_host_in_two_files_is_refused_and_on_a_pending_one_drops_it() {
+        let mut s = Settings::new(
+            vec![
+                ex(
+                    "hosts.host-b.ssh",
+                    Some(Json::Str("b".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-b.alias",
+                    Some(Json::Str("hb".into())),
+                    &["local.toml"],
+                ),
+            ],
+            Vec::new(),
+            Section::Hosts,
+        );
+        assert_eq!(s.key(Key::Char('X')), None);
+        assert!(s.pending.is_empty());
+        assert_eq!(
+            s.said.as_deref(),
+            Some("host-b is set in more than one file: remove it in each with daneel config unset")
+        );
+        let mut s = added(false);
+        s.row = 3;
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        assert!(s.pending.is_empty() && s.adding.is_none());
+        assert_eq!(s.hosts().len(), 3);
+        // a read-only file refuses
+        let mut s = table();
+        s.locked = vec![(Scope::Shared, "linked".to_owned())];
+        s.row = 2;
+        assert_eq!(s.key(Key::Char('X')), None);
+        assert!(s.pending.is_empty());
+    }
+
+    fn on_disk(d: &Path) -> Settings {
+        let explained = daneel_core::config::Layers::load(d)
+            .and_then(|l| l.explain(None))
+            .expect("explain");
+        let mut s = Settings::new(explained, locked(d), Section::Hosts);
+        s.offers = vec!["tablet".to_owned()];
+        s
+    }
+
+    /// Board 40 on disk: an add, then Apply, writes the table; an X, then Apply, takes it out; the dry check is clean both times.
+    #[test]
+    fn an_add_and_a_removal_are_written_and_check_clean() {
+        let d = tmp("addremove");
+        std::fs::write(d.join("config.toml"), "[hosts.host-a]\nssh = \"host-a\"\n").expect("write");
+        let mut s = on_disk(&d);
+        s.key(Key::Char('+'));
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        s.key(Key::Enter);
+        s.key(Key::Char(' '));
+        s.key(Key::Enter);
+        assert!(check(&d, &s.plan()).is_none(), "{:?}", check(&d, &s.plan()));
+        let (written, failed) = apply(&d, &s.plan());
+        assert!(failed.is_none(), "{failed:?}");
+        s.applied(
+            &written,
+            None,
+            daneel_core::config::Layers::load(&d)
+                .and_then(|l| l.explain(None))
+                .ok(),
+        );
+        assert!(
+            s.pending.is_empty() && s.adding.is_none(),
+            "{:?}",
+            s.pending
+        );
+        let text = std::fs::read_to_string(d.join("config.toml")).expect("read");
+        assert!(text.contains("[hosts.tablet]"), "{text}");
+        assert!(text.contains("ssh = \"tablet\""), "{text}");
+        assert!(text.contains("deliver = \"streamed\""), "{text}");
+        assert!(text.contains("enabled = false"), "{text}");
+        assert!(s.filed("tablet"), "the row is a written host now");
+        // X on it
+        s.row = s.hosts().iter().position(|h| *h == "tablet").expect("row");
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        assert_eq!(
+            s.plan(),
+            [(Scope::Shared, vec![("hosts.tablet".to_owned(), None)])]
+        );
+        assert!(check(&d, &s.plan()).is_none(), "{:?}", check(&d, &s.plan()));
+        let (written, failed) = apply(&d, &s.plan());
+        assert!(failed.is_none(), "{failed:?}");
+        s.applied(
+            &written,
+            None,
+            daneel_core::config::Layers::load(&d)
+                .and_then(|l| l.explain(None))
+                .ok(),
+        );
+        let text = std::fs::read_to_string(d.join("config.toml")).expect("read");
+        assert!(!text.contains("tablet"), "{text}");
+        assert!(text.contains("[hosts.host-a]"), "{text}");
+        assert_eq!(s.hosts(), ["host-a"]);
         std::fs::remove_dir_all(&d).expect("rm");
     }
 }

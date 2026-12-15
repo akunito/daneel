@@ -1,7 +1,7 @@
 //! Boards 37–40's settings popup: its frame (D6a). The model is settings.rs. Narrow (DECISION d6-narrow): under 80 columns no layers block and no
 //! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
-use crate::settings::{Pending, Prompt, Section, Settings};
+use crate::settings::{Pending, Prompt, Section, Settings, doctor_summary};
 use crate::view::{DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
@@ -57,7 +57,12 @@ fn apply_word(a: Apply) -> &'static str {
 }
 
 fn to_of(p: &Pending) -> &str {
-    p.to.as_deref().unwrap_or("(default)")
+    let table = p
+        .key
+        .strip_prefix("hosts.")
+        .is_some_and(|r| !r.contains('.'));
+    p.to.as_deref()
+        .unwrap_or(if table { "(removed)" } else { "(default)" })
 }
 
 impl Settings {
@@ -122,6 +127,12 @@ impl Settings {
             h - 1,
             if self.prompt.is_some() {
                 "⏎ go · esc cancels"
+            } else if let Some(a) = self.adding.as_ref().filter(|a| a.step < 4) {
+                match a.step {
+                    1 => "⏎ next · esc cancel",
+                    2 => "↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel",
+                    _ => "space or ↑↓ deliver · ⏎ add, off for now · esc cancel · joins off until the doctor passes",
+                }
             } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
                 "⏎ take it  tab another  ⌫ none  esc keep"
             } else if self.capture.is_some() {
@@ -132,9 +143,9 @@ impl Settings {
             } else if self.section == Section::Keys && self.search.is_none() {
                 "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
             } else if self.table() && self.reload.is_empty() {
-                "tab cell · ⏎ edit · space toggle · A apply · U revert all · u revert · esc close"
+                "tab cell · ⏎ edit · + add · D doctor · X remove · A apply · U revert all · u revert · esc close"
             } else if self.table() {
-                "R reload · tab cell · ⏎ edit · space toggle · A apply · U revert all · u revert · esc close"
+                "R reload · tab cell · ⏎ edit · + add · D doctor · X remove · A apply · U revert all · u revert · esc close"
             } else if !self.reload.is_empty() {
                 "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
             } else {
@@ -256,10 +267,16 @@ impl Settings {
                 f.put(at + 2, top, &found, DIM, mw);
             }
             None if self.table() => {
-                let n = self.hosts().len();
+                let new = self.being_added();
+                let n = self.hosts().len() - new.min(self.hosts().len());
                 let at = f.put(x, top, "hosts", HEAD, mw);
+                let added = if new > 0 {
+                    format!(" + {new} being added")
+                } else {
+                    String::new()
+                };
                 let t = format!(
-                    "{n} host{} · order, alias, on, ssh, deliver, wake, colour · every one shared",
+                    "{n} host{}{added} · order, alias, on, ssh, deliver, wake, colour · every one shared",
                     if n == 1 { "" } else { "s" }
                 );
                 f.put(at + 2, top, &t, DIM, mw);
@@ -532,7 +549,26 @@ impl Settings {
             let n = cells.iter().map(|c| columns(&c[i].0)).max().unwrap_or(0);
             (n.max(least) + 2).min(most)
         };
-        let nw = hosts.iter().map(|h| columns(h)).max().unwrap_or(0).max(4) + 2;
+        let label = |h: &str| -> String {
+            if self.removing(h) {
+                format!("− {h}")
+            } else if !self.filed(h) {
+                format!("+{h}")
+            } else {
+                h.to_owned()
+            }
+        };
+        let labels: Vec<String> = hosts.iter().map(|h| label(h)).collect();
+        let adding = self.adding.as_ref().filter(|a| a.step < 4);
+        let extra = adding.map(|a| format!("+{}", a.name));
+        let nw = labels
+            .iter()
+            .chain(extra.iter())
+            .map(|l| columns(l))
+            .max()
+            .unwrap_or(0)
+            .max(4)
+            + 2;
         // name, alias, on, ssh, deliver, wake, colour, now
         let widths = [nw, widest(0, 5, 24), 4, widest(2, 3, 30), 11, 14, 9, 4];
         let heads = [
@@ -563,17 +599,25 @@ impl Settings {
                 fill(f, x, y, mw, SELECTED);
             }
             let own = format!("hosts.{h}.");
+            let removed = self.removing(h);
             let (pending, wrong) = self
                 .pending
                 .iter()
-                .filter(|p| p.key.starts_with(&own))
+                .filter(|p| p.key.starts_with(&own) || p.key.strip_prefix("hosts.") == Some(*h))
                 .fold((false, false), |(_, b), p| (true, b || p.wrong.is_some()));
             if wrong {
                 f.put(x, y, "✗", trouble_on(on), 1);
             } else if pending {
                 f.put(x, y, "●", if on { SELECTED } else { HEAD }, 1);
             }
-            f.put(at[0], y, h, base, widths[0].saturating_sub(1));
+            let name_style = if removed { trouble_on(on) } else { base };
+            f.put(
+                at[0],
+                y,
+                &labels[n],
+                name_style,
+                widths[0].saturating_sub(1),
+            );
             for (c, (t, kind)) in cells[n].iter().enumerate() {
                 let col = c + 1;
                 if col >= shown {
@@ -590,6 +634,7 @@ impl Settings {
                     _ => (
                         t.as_str(),
                         match (kind, on) {
+                            _ if removed && !on => DIM,
                             (Cellular::Pending, false) => HEAD,
                             (Cellular::Dim, false) => DIM,
                             _ => base,
@@ -601,8 +646,44 @@ impl Settings {
             for &cx in at.iter().take(shown).skip(5) {
                 f.put(cx, y, "—", if on { SELECTED } else { DIM }, 1);
             }
+            if shown == 8 && !self.filed(h) {
+                let room = (x + mw).saturating_sub(at[7]);
+                let t = if room >= 15 {
+                    "adding · doctor"
+                } else {
+                    "adding"
+                };
+                f.put(at[7], y, t, if on { SELECTED } else { HEAD }, room);
+            }
         }
-        let below = head + 1 + hosts.len();
+        if let Some(a) = adding {
+            let y = head + 1 + hosts.len();
+            if y < end {
+                let ssh = if a.ssh.is_empty() { &a.name } else { &a.ssh };
+                let deliver = Settings::deliver_word(a.deliver);
+                let row = [a.name.as_str(), "off", ssh.as_str(), deliver];
+                f.put(x, y, "●", HEAD, 1);
+                f.put(
+                    at[0],
+                    y,
+                    extra.as_deref().unwrap_or(""),
+                    HEAD,
+                    widths[0].saturating_sub(1),
+                );
+                for (c, t) in row.iter().enumerate() {
+                    if c + 1 < shown {
+                        f.put(at[c + 1], y, t, HEAD, widths[c + 1].saturating_sub(1));
+                    }
+                }
+                for &cx in at.iter().take(shown).skip(5) {
+                    f.put(cx, y, "—", DIM, 1);
+                }
+                if shown == 8 {
+                    f.put(at[7], y, "adding", HEAD, (x + mw).saturating_sub(at[7]));
+                }
+            }
+        }
+        let below = head + 1 + hosts.len() + usize::from(adding.is_some());
         if below < end
             && let Some(key) = self.cell_key()
         {
@@ -630,7 +711,101 @@ impl Settings {
             };
             f.put(x + 2, below, &t, st, mw.saturating_sub(2));
         }
-        below + 1
+        let mut y = below + 1;
+        if let Some(a) = &self.adding {
+            y = self.steps(f, x + 2, mw.saturating_sub(2), y, end, a);
+        }
+        if let Some(d) = &self.doctor {
+            let title = format!(
+                "daneel doctor --host {}   {}",
+                d.host,
+                doctor_summary(&d.text)
+            );
+            if y < end {
+                f.put(x + 2, y, &title, HEAD, mw.saturating_sub(2));
+            }
+            y += 1;
+            for l in d.text.lines().take(8) {
+                let st = if l.starts_with("FAIL") {
+                    TROUBLE
+                } else if l.starts_with("ok") {
+                    WORDS
+                } else {
+                    DIM
+                };
+                if y < end {
+                    f.put(x + 4, y, l, st, mw.saturating_sub(4));
+                }
+                y += 1;
+            }
+        }
+        y
+    }
+
+    /// The add flow's line under the table (and, on step 2, the ssh names on offer). The line after them.
+    fn steps(
+        &self,
+        f: &mut Frame,
+        x: usize,
+        w: usize,
+        mut y: usize,
+        end: usize,
+        a: &crate::settings::Adding,
+    ) -> usize {
+        let tick = |done: bool| if done { "✓ " } else { "" };
+        let mut t = String::from("add host  1 name ");
+        t.push_str(tick(a.step > 1));
+        t.push_str(&a.name);
+        if a.step == 1 {
+            t.push('█');
+        } else {
+            t.push_str(" › 2 ssh ");
+            t.push_str(tick(a.step > 2));
+            t.push_str(&a.ssh);
+            if a.step == 2 {
+                t.push('█');
+            } else {
+                t.push_str(" › 3 deliver ");
+                t.push_str(tick(a.step > 3));
+                t.push_str(Settings::deliver_word(a.deliver));
+                if a.step == 3 {
+                    // the choice is cycled, not typed
+                } else {
+                    t.push_str(" › 4 doctor");
+                }
+            }
+        }
+        if a.step == 2 {
+            t.push_str("   ssh from ~/.ssh/config");
+        }
+        if y < end {
+            f.put(x, y, &t, HEAD, w);
+        }
+        y += 1;
+        if a.step == 4 && y < end {
+            f.put(x, y, "doctor: A apply, then D", DIM, w);
+            y += 1;
+        }
+        if a.step == 2 && y < end {
+            let offers = self.offers_now();
+            if offers.is_empty() {
+                f.put(x, y, "no other name in ~/.ssh/config: type one", DIM, w);
+            } else {
+                let mut at = f.put(x, y, "offers", DIM, w);
+                for (i, o) in offers.iter().enumerate() {
+                    let style = if i == a.offer { SELECTED } else { WORDS };
+                    at = f.put(
+                        at + 1,
+                        y,
+                        &format!(" {o} "),
+                        style,
+                        (x + w).saturating_sub(at + 1),
+                    );
+                }
+            }
+            y += 1;
+        }
+        y
     }
 
     /// K: the keys check of the keymap Apply would give, under a title.

@@ -493,7 +493,12 @@ fn run(a: &Args) -> Result<Output, Error> {
                     ))
                 })?,
             };
-            daneel_tui::settings::popup(&dir()?, section)?;
+            daneel_tui::settings::popup(
+                &dir()?,
+                section,
+                ssh_offers(&dir()?),
+                runtime().as_deref(),
+            )?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
@@ -549,7 +554,12 @@ fn run(a: &Args) -> Result<Output, Error> {
                 }
                 // boards 37-40: the settings popup in the palette's place
                 Some(daneel_tui::Run::Settings) => {
-                    daneel_tui::settings::popup(&dir()?, daneel_tui::settings::Section::General)?;
+                    daneel_tui::settings::popup(
+                        &dir()?,
+                        daneel_tui::settings::Section::General,
+                        ssh_offers(&dir()?),
+                        Some(&runtime),
+                    )?;
                     return Ok(Output::ok(String::new(), Value::Null));
                 }
                 _ => return Ok(Output::ok(String::new(), Value::Null)),
@@ -2142,6 +2152,27 @@ fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
             .read_to_end(&mut b)?;
     }
     Ok(b)
+}
+
+/// The settings popup's ssh offers (board 40's add host, as `init --detect`): the found hosts' ssh names, minus the hosts configured now; the
+/// ones left out (this machine, git) are not offered.
+#[cfg(feature = "client")]
+fn ssh_offers(dir: &Path) -> Vec<String> {
+    let ssh = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".ssh/config"))
+        .and_then(|f| ssh_names(&f).ok())
+        .unwrap_or_default();
+    let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
+    let known: Vec<String> = config::Layers::load(dir)
+        .and_then(|l| l.config())
+        .map(|c| c.hosts.iter().map(|h| h.name.clone()).collect())
+        .unwrap_or_default();
+    found
+        .hosts
+        .into_iter()
+        .filter(|(name, _)| !known.contains(name))
+        .map(|(_, alias)| alias)
+        .collect()
 }
 
 /// Board 42 A: no configuration file at all where it is looked for (not one that is broken, nor one given with --config, nor no HOME).
