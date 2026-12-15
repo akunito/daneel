@@ -83,7 +83,7 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 7] = [
+const SETTINGS: [(&str, usize, usize); 8] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
@@ -91,6 +91,7 @@ const SETTINGS: [(&str, usize, usize); 7] = [
     ("settings-theme-100x24", 100, 24),
     ("settings-64x24", 64, 24),
     ("settings-50x20", 50, 20),
+    ("settings-capture-100x30", 100, 30),
 ];
 
 fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
@@ -128,6 +129,27 @@ fn settings(section: Section, locked: Vec<(Scope, String)>) -> Settings {
     s
 }
 
+/// Board 38: the Keys section, `open` having captured `n`, which `down` has of its own.
+fn keys_settings() -> Settings {
+    use daneel_json::Value::{Array, Str};
+    let mut s = Settings::new(
+        vec![
+            explained("panel.preset", Some(Str("vim".into())), &["config.toml"]),
+            explained("panel.keys.open", None, &[]),
+            explained(
+                "panel.keys.down",
+                Some(Array(vec![Str("n".into())])),
+                &["local.toml"],
+            ),
+            explained("panel.keys.up", None, &[]),
+        ],
+        Vec::new(),
+        Section::Keys,
+    );
+    s.me = "host-a".to_owned();
+    s
+}
+
 fn type_text(s: &mut Settings, text: &str) {
     for c in text.chars() {
         s.key(Key::Char(c));
@@ -147,6 +169,7 @@ fn settings_frames() {
         let mut s = match name {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
             "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
+            "settings-capture-100x30" => keys_settings(),
             _ => settings(Section::Bar, Vec::new()),
         };
         match name {
@@ -175,6 +198,11 @@ fn settings_frames() {
             }
             "settings-locked-100x30" => {
                 s.key(Key::Down);
+            }
+            "settings-capture-100x30" => {
+                s.key(Key::Down);
+                s.key(Key::Enter);
+                s.key(Key::Char('n'));
             }
             _ => {}
         }
