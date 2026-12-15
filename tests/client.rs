@@ -140,6 +140,10 @@ fn doctor_checks_one_host_off_or_not() {
         .and_then(Value::as_array)
         .map(<[_]>::len);
     assert_eq!(hosts, Some(1), "that host only: {v}");
+    let left = std::fs::read_dir(h.runtime().join("daneel/k"))
+        .expect("dir")
+        .count();
+    assert_eq!(left, 0, "doctor left a connection open");
     let o = daneel(&h, &["doctor", "--host", "nope"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("no host \"nope\" in the configuration"));

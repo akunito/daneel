@@ -9,6 +9,25 @@ use std::path::Path;
 /// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing on a host; a running
 /// service is told to try at once each host that answered (ANSWER d5a-park (b): one parked for a person may be mended).
 pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
+    doctor_of(config, config, runtime)
+}
+
+/// `doctor --host NAME`: that host only, an off one too (a host being added joins off until this passes). The service is told with the
+/// unchanged configuration: its request carries the hash, and the changed one would be refused.
+pub fn doctor_host(full: &Config, name: &str, runtime: Option<&Path>) -> Result<Report, Error> {
+    let mut one = full.clone();
+    one.hosts.retain(|x| x.name == name);
+    let Some(h) = one.hosts.first_mut() else {
+        return Err(Error::new(
+            Code::Usage,
+            format!("no host {name:?} in the configuration"),
+        ));
+    };
+    h.enabled = true;
+    doctor_of(full, &one, runtime)
+}
+
+fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
     let answers = ask_all(config, Role::Check, runtime, "hello")?;
     let mut text = String::new();
     let mut checks = Vec::with_capacity(answers.len());
@@ -38,7 +57,7 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
             Ok((r, s)) => {
                 // ANSWER d5a-park (b): it answers now, so a service that parked it for a person tries it at once (no service: nothing to do)
                 if let Some(rt) = runtime {
-                    let _ = crate::connect_now(config, rt, &host.name);
+                    let _ = crate::connect_now(full, rt, &host.name);
                 }
                 let _ = writeln!(
                     text,

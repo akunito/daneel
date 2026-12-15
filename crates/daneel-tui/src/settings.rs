@@ -320,6 +320,8 @@ pub struct Adding {
 pub struct Doctored {
     pub host: String,
     pub text: String,
+    /// False while the run is on its thread: nothing to show but the footer's "doctor of …".
+    pub done: bool,
 }
 
 /// `N checks · K ok · F not ok`, counted from a doctor report's `ok` and `FAIL` lines (a `warn` line is none of them).
@@ -452,6 +454,10 @@ pub struct Settings {
     pub me: String,
     /// The hosts table's cursor: an index of `CELLS`.
     pub cell: usize,
+    /// The hosts in the files' order (`Layers::host_order`); `explain` sorts by key.
+    pub order: Vec<String>,
+    /// How many files ssh's Include names were not read for the offers.
+    pub offers_unread: usize,
     /// `+` on the hosts table: the add flow.
     pub adding: Option<Adding>,
     /// ssh names of ~/.ssh/config that may become hosts (the caller leaves out the hosts it knows).
@@ -504,6 +510,8 @@ impl Settings {
             reload: Vec::new(),
             me: String::new(),
             cell: 0,
+            order: Vec::new(),
+            offers_unread: 0,
             adding: None,
             offers: Vec::new(),
             doctor: None,
@@ -516,47 +524,72 @@ impl Settings {
         self.section == Section::Hosts && self.search.is_none()
     }
 
-    /// The hosts, in the order their keys first appear in the file; a `<name>` template is none.
+    /// The host a key belongs to: `hosts.h.k` or the leaf `hosts.h` an empty table is; a `<name>` template is none.
+    fn host_of(key: &str) -> Option<&str> {
+        let rest = key.strip_prefix(HOSTS_PREFIX)?;
+        let h = rest.rsplit_once('.').map_or(rest, |(h, _)| h);
+        (!h.starts_with('<')).then_some(h)
+    }
+
+    /// The hosts in the order of `order` (the files'); the others (those the configuration does not
+    /// know yet: pending adds) come last. A `<name>` template is none.
     pub fn hosts(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
-        for f in &self.fields {
-            // a cell built for a host that is only pending has no file behind it
-            let Some(rest) = f
-                .key
-                .strip_prefix(HOSTS_PREFIX)
-                .filter(|_| !f.from.is_empty())
-            else {
-                continue;
-            };
-            if let Some((h, _)) = rest.rsplit_once('.')
-                && !h.starts_with('<')
+        // a cell built for a host that is only pending has no file behind it
+        for f in self.fields.iter().filter(|f| !f.from.is_empty()) {
+            if let Some(h) = Self::host_of(&f.key)
                 && !out.contains(&h)
             {
                 out.push(h);
             }
         }
-        // a host that is only pending (an add not applied yet) comes after the files' hosts
         for p in &self.pending {
-            if let Some(rest) = p.key.strip_prefix(HOSTS_PREFIX)
-                && let Some((h, _)) = rest.rsplit_once('.')
-                && !h.starts_with('<')
+            if let Some(h) = Self::host_of(&p.key)
                 && !out.contains(&h)
             {
                 out.push(h);
             }
         }
+        // stable: hosts of equal rank keep the key order, pending ones last
+        out.sort_by_cached_key(|h| self.order.iter().position(|o| o == h).unwrap_or(usize::MAX));
         out
     }
 
     /// Whether a file sets a key of this host (a host that only the pending changes or a synthesized cell know is not filed).
     pub fn filed(&self, host: &str) -> bool {
-        self.fields.iter().any(|f| {
-            !f.from.is_empty()
-                && f.key
-                    .strip_prefix(HOSTS_PREFIX)
-                    .and_then(|r| r.rsplit_once('.'))
-                    .is_some_and(|(h, _)| h == host)
-        })
+        self.fields
+            .iter()
+            .any(|f| !f.from.is_empty() && Self::host_of(&f.key) == Some(host))
+    }
+
+    /// The one scope every key set for a host comes from: `Ok(None)` when no file sets any (a host being added). Refused, with why, when
+    /// the host is set in several files or in config.d, which nothing here writes.
+    fn host_home(&self, h: &str) -> Result<Option<Scope>, String> {
+        let mut layer: Option<Layer> = None;
+        for f in self
+            .fields
+            .iter()
+            .filter(|f| Self::host_of(&f.key) == Some(h))
+        {
+            for (i, src) in f.from.iter().enumerate() {
+                let l = layer_of(src, f.machine.get(i) == Some(&true));
+                if layer.is_some_and(|x| x != l) {
+                    return Err(format!(
+                        "{h} is set in more than one file: remove it in each with daneel config unset"
+                    ));
+                }
+                layer = Some(l);
+            }
+        }
+        match layer {
+            None => Ok(None),
+            Some(Layer::Local) => Ok(Some(Scope::Local)),
+            Some(Layer::Machine) => Ok(Some(Scope::Machine)),
+            Some(Layer::Config) => Ok(Some(Scope::Shared)),
+            Some(Layer::Part | Layer::PartMachine) => Err(format!(
+                "{h} is set in config.d: change it there with daneel config set"
+            )),
+        }
     }
 
     /// Hosts being added: the pending ones, in the table's order.
@@ -652,13 +685,25 @@ impl Settings {
         let at = self.fields.iter().position(|f| f.key == key);
         let f = match at {
             Some(i) => self.fields[i].clone(),
-            None => Field::of(Explained {
-                default: keys::find(&key).and_then(|k| k.default),
-                key: key.clone(),
-                value: None,
-                from: Vec::new(),
-                machine: Vec::new(),
-            }),
+            None => {
+                // a cell the host's file does not have yet goes where the host lives, not to the registry's Shared
+                let home = match self.host_home(self.host_at()?) {
+                    Ok(h) => h,
+                    Err(why) => {
+                        self.said = Some(why);
+                        return None;
+                    }
+                };
+                let mut f = Field::of(Explained {
+                    default: keys::find(&key).and_then(|k| k.default),
+                    key: key.clone(),
+                    value: None,
+                    from: Vec::new(),
+                    machine: Vec::new(),
+                });
+                f.scope = home.unwrap_or(Scope::Shared);
+                f
+            }
         };
         if let Some(why) = self.why_not(&f, self.target(&f)) {
             self.said = Some(why);
@@ -739,7 +784,7 @@ impl Settings {
     /// Pasted, not typed (audit D6a 5): into the value or the search being typed, up to the first line's end; never a command.
     pub fn paste(&mut self, text: &str) {
         let line: String = text.chars().take_while(|c| !c.is_control()).collect();
-        if let Some(a) = &mut self.adding {
+        if let Some(a) = self.adding.as_mut().filter(|a| a.step < 4) {
             match a.step {
                 1 => a.name.push_str(&line),
                 2 => {
@@ -1002,6 +1047,16 @@ impl Settings {
                     self.said = Some(format!("{h} is not written yet: A apply, then D"));
                     return None;
                 }
+                if self.doctor.as_ref().is_some_and(|d| !d.done) {
+                    self.said = Some("a doctor is running: esc drops it".to_owned());
+                    return None;
+                }
+                self.said = Some(format!("doctor of {h}…"));
+                self.doctor = Some(Doctored {
+                    host: h.clone(),
+                    text: String::new(),
+                    done: false,
+                });
                 return Some(Ask::Doctor(h));
             }
             Key::Char('X') if self.host_at().is_some() => return self.remove_host(),
@@ -1015,7 +1070,12 @@ impl Settings {
                 self.said = None;
             }
             Key::Esc if self.keys_check => self.keys_check = false,
-            Key::Esc if self.doctor.is_some() => self.doctor = None,
+            Key::Esc if self.doctor.is_some() => {
+                // a run still going is dropped: its result finds nobody to show it
+                if self.doctor.take().is_some_and(|d| !d.done) {
+                    self.said = None;
+                }
+            }
             Key::Esc if self.adding.is_some() => return self.cancel_adding(),
             // the search ends where its field is: that field's section, at it
             Key::Esc if self.search.is_some() => {
@@ -1185,13 +1245,31 @@ impl Settings {
         Self::deliver_words().0.get(i).copied().unwrap_or("")
     }
 
-    /// The ssh names to offer: the caller's, minus the hosts there are now (pending ones too).
+    /// The ssh names to offer: the caller's, minus the hosts there are now (pending ones too) and the names their ssh already connects to.
     pub fn offers_now(&self) -> Vec<&str> {
         let hosts = self.hosts();
+        let used = |o: &str| {
+            let pending = |k: &str| {
+                self.pending
+                    .iter()
+                    .find(|p| p.key == k)
+                    .map(|p| p.to.as_deref())
+            };
+            hosts.iter().any(|h| {
+                let key = format!("{HOSTS_PREFIX}{h}.ssh");
+                match pending(&key) {
+                    Some(to) => to == Some(o),
+                    None => self
+                        .fields
+                        .iter()
+                        .any(|f| f.key == key && f.value.as_deref() == Some(o)),
+                }
+            })
+        };
         self.offers
             .iter()
             .map(String::as_str)
-            .filter(|o| !hosts.contains(o))
+            .filter(|o| !hosts.contains(o) && !used(o))
             .collect()
     }
 
@@ -1263,6 +1341,15 @@ impl Settings {
             scope: Scope::Shared,
             wrong: None,
         });
+    }
+
+    /// The doctor's report arrived: shown unless esc dropped the run meanwhile.
+    pub fn doctored(&mut self, host: &str, text: String) {
+        if let Some(d) = self.doctor.as_mut().filter(|d| !d.done && d.host == host) {
+            d.text = text;
+            d.done = true;
+            self.said = None;
+        }
     }
 
     /// The keys of steps 1 to 3.
@@ -1365,29 +1452,11 @@ impl Settings {
             self.said = Some(format!("{h} is marked for removal already: u reverts it"));
             return None;
         }
-        // one file or none: every layer that sets a key of the host
-        let own = format!("{HOSTS_PREFIX}{h}.");
-        let mut layer: Option<Layer> = None;
-        for f in self.fields.iter().filter(|f| f.key.starts_with(&own)) {
-            for (i, src) in f.from.iter().enumerate() {
-                let l = layer_of(src, f.machine.get(i) == Some(&true));
-                if layer.is_some_and(|x| x != l) {
-                    self.said = Some(format!(
-                        "{h} is set in more than one file: remove it in each with daneel config unset"
-                    ));
-                    return None;
-                }
-                layer = Some(l);
-            }
-        }
-        let scope = match layer? {
-            Layer::Local => Scope::Local,
-            Layer::Machine => Scope::Machine,
-            Layer::Config => Scope::Shared,
-            Layer::Part | Layer::PartMachine => {
-                self.said = Some(format!(
-                    "{h} is set in config.d: remove it there with daneel config unset"
-                ));
+        let scope = match self.host_home(&h) {
+            Ok(Some(scope)) => scope,
+            Ok(None) => return None,
+            Err(why) => {
+                self.said = Some(why);
                 return None;
             }
         };
@@ -1395,6 +1464,11 @@ impl Settings {
             self.said = Some(format!("hosts.{h} is read-only here: {why}"));
             return None;
         }
+        // the removal replaces them: a cell edit pending in another file would write the host back
+        let own = format!("{HOSTS_PREFIX}{h}.");
+        let before = self.pending.len();
+        self.pending.retain(|p| !p.key.starts_with(&own));
+        let dropped = before - self.pending.len();
         self.pending.push(Pending {
             key: format!("{HOSTS_PREFIX}{h}"),
             to: None,
@@ -1402,7 +1476,13 @@ impl Settings {
             scope,
             wrong: None,
         });
-        self.said = None;
+        self.said = (dropped > 0).then(|| {
+            format!(
+                "{dropped} pending change{} of {h} dropped: the removal replaces {}",
+                if dropped == 1 { "" } else { "s" },
+                if dropped == 1 { "it" } else { "them" }
+            )
+        });
         Some(Ask::Check)
     }
 
@@ -1587,6 +1667,8 @@ impl Settings {
             fresh.pending = std::mem::take(&mut self.pending);
             fresh.offers = std::mem::take(&mut self.offers);
             fresh.doctor = self.doctor.take();
+            fresh.order = std::mem::take(&mut self.order);
+            fresh.offers_unread = self.offers_unread;
             fresh.adding = self.adding.take();
             fresh.reload = std::mem::take(&mut self.reload);
             fresh.me = std::mem::take(&mut self.me);
@@ -1806,6 +1888,7 @@ pub fn popup(
     dir: &Path,
     section: Section,
     offers: Vec<String>,
+    offers_unread: usize,
     runtime: Option<&Path>,
 ) -> Result<(), Error> {
     use daneel_core::Code;
@@ -1818,6 +1901,8 @@ pub fn popup(
     let mut s = Settings::new(explain()?, locked(dir), section);
     s.me = name(dir);
     s.offers = offers;
+    s.offers_unread = offers_unread;
+    s.order = host_order(dir);
     let dry = |s: &mut Settings| {
         let plan = s.plan();
         let error = if plan.is_empty() {
@@ -1829,7 +1914,7 @@ pub fn popup(
     };
     let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let (tx, rx) = std::sync::mpsc::channel::<Heard>();
     let mut terminal = Terminal::open().map_err(io)?;
     loop {
         let (w, h) = terminal.size();
@@ -1846,8 +1931,11 @@ pub fn popup(
                 }
                 Event::Ready => {
                     let _ = woken.read(&mut [0; 16]);
-                    for said in rx.try_iter() {
-                        s.said = Some(said);
+                    for heard in rx.try_iter() {
+                        match heard {
+                            Heard::Said(said) => s.said = Some(said),
+                            Heard::Doctor(host, text) => s.doctored(&host, text),
+                        }
                     }
                     None
                 }
@@ -1871,6 +1959,7 @@ pub fn popup(
                     s.me = name(dir);
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
                     s.applied(&written, failed.as_ref(), explain().ok());
+                    s.order = host_order(dir);
                 }
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
@@ -1883,21 +1972,20 @@ pub fn popup(
                     });
                 }
                 Some(Ask::Doctor(host)) => {
-                    // a blocking call: the frame that says so is drawn first
-                    s.said = Some(format!("doctor of {host}…"));
-                    if terminal.show(s.render(w, h)).is_err() {
-                        return Ok(());
-                    }
-                    let text = doctor_text(dir, &host, runtime);
-                    s.said = None;
-                    s.doctor = Some(Doctored { host, text });
+                    let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
+                    let (dir, runtime) = (dir.to_path_buf(), runtime.map(Path::to_path_buf));
+                    std::thread::spawn(move || {
+                        let text = doctor_text(&dir, &host, runtime.as_deref());
+                        let _ = tx.send(Heard::Doctor(host, text));
+                        let _ = wake.write_all(&[1]);
+                    });
                 }
                 Some(Ask::Reload) => {
                     s.said = Some("reloading the service… (about 2 s)".to_owned());
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
                     std::thread::spawn(move || {
                         let said = reload();
-                        let _ = tx.send(said);
+                        let _ = tx.send(Heard::Said(said));
                         let _ = wake.write_all(&[1]);
                     });
                     s.reload.clear();
@@ -1907,21 +1995,26 @@ pub fn popup(
     }
 }
 
-/// What `daneel doctor --host NAME` says: that host only, forced on (a host being added joins off until this passes).
+/// What a thread of the popup tells its loop.
+enum Heard {
+    Said(String),
+    Doctor(String, String),
+}
+
+/// The hosts in the files' order (the configuration's own list is sorted by name); empty when it does not load.
+fn host_order(dir: &Path) -> Vec<String> {
+    daneel_core::config::Layers::load(dir)
+        .and_then(|l| l.host_order())
+        .unwrap_or_default()
+}
+
+/// What `daneel doctor --host NAME` says.
 fn doctor_text(dir: &Path, host: &str, runtime: Option<&Path>) -> String {
     let loaded = daneel_core::config::Layers::load(dir).and_then(|l| l.config());
-    let mut c = match loaded {
-        Ok(c) => c,
-        Err(e) => return format!("FAIL  {host}: {}\n", e.message),
-    };
-    c.hosts.retain(|x| x.name == host);
-    let Some(one) = c.hosts.first_mut() else {
-        return format!("FAIL  {host}: not in the configuration\n");
-    };
-    one.enabled = true;
-    match daneel_client::doctor(&c, runtime) {
+    let fail = |e: Error| format!("FAIL  {host}: {}\n", e.message);
+    match loaded.and_then(|c| daneel_client::doctor_host(&c, host, runtime)) {
         Ok(r) => r.text,
-        Err(e) => format!("FAIL  {host}: {}\n", e.message),
+        Err(e) => fail(e),
     }
 }
 
@@ -2102,7 +2195,6 @@ mod tests {
             .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(text.contains("this machine · no ssh"), "{text}");
         assert!(text.contains("host-b.example.org"), "{text}");
         assert!(text.contains("3 hosts"), "{text}");
     }
@@ -3450,8 +3542,10 @@ mod tests {
             .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(text.contains("› 4 doctor"), "{text}");
-        assert!(text.contains("doctor: A apply, then D"), "{text}");
+        assert!(
+            text.contains("4 doctor: A apply, then D · on stays off until you turn it on"),
+            "{text}"
+        );
         assert!(text.contains("+tablet"), "{text}");
         assert!(text.contains("3 hosts + 1 being added"), "{text}");
         assert!(text.contains("adding"), "{text}");
@@ -3644,5 +3738,259 @@ mod tests {
         assert!(text.contains("[hosts.host-a]"), "{text}");
         assert_eq!(s.hosts(), ["host-a"]);
         std::fs::remove_dir_all(&d).expect("rm");
+    }
+
+    fn hosts_in(files: &[(&str, Option<Json>, &[&str], bool)]) -> Settings {
+        let explained = files
+            .iter()
+            .map(|(k, v, from, machine)| {
+                let mut e = ex(k, v.clone(), from);
+                e.machine = vec![*machine; from.len()];
+                e
+            })
+            .collect();
+        Settings::new(explained, Vec::new(), Section::Hosts)
+    }
+
+    fn edit_alias(s: &mut Settings) {
+        s.cell = 0;
+        s.key(Key::Enter);
+        type_in(s, "hb");
+        s.key(Key::Enter);
+    }
+
+    /// Audit 1: a cell the host's file does not have goes where the host lives, never to config.toml for every machine.
+    #[test]
+    fn a_new_cell_goes_where_its_host_lives() {
+        let ssh = Some(Json::Str("b".into()));
+        let mut s = hosts_in(&[("hosts.host-b.ssh", ssh.clone(), &["local.toml"], false)]);
+        edit_alias(&mut s);
+        assert_eq!(s.pending.len(), 1, "{:?}", s.said);
+        assert_eq!(
+            (s.pending[0].key.as_str(), s.pending[0].scope),
+            ("hosts.host-b.alias", Scope::Local)
+        );
+        let mut s = hosts_in(&[("hosts.host-b.ssh", ssh.clone(), &["config.toml"], true)]);
+        edit_alias(&mut s);
+        assert_eq!(s.pending[0].scope, Scope::Machine, "{:?}", s.said);
+        let mut s = hosts_in(&[("hosts.host-b.ssh", ssh.clone(), &["config.toml"], false)]);
+        edit_alias(&mut s);
+        assert_eq!(s.pending[0].scope, Scope::Shared);
+        let mut s = hosts_in(&[("hosts.host-b.ssh", ssh.clone(), &["config.d/x.toml"], false)]);
+        edit_alias(&mut s);
+        assert!(s.pending.is_empty());
+        assert!(
+            s.said.as_deref().is_some_and(|t| t.contains("config.d")),
+            "{:?}",
+            s.said
+        );
+        let mut s = hosts_in(&[
+            ("hosts.host-b.ssh", ssh, &["config.toml"], false),
+            (
+                "hosts.host-b.enabled",
+                Some(Json::Bool(false)),
+                &["local.toml"],
+                false,
+            ),
+        ]);
+        edit_alias(&mut s);
+        assert!(s.pending.is_empty());
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.contains("more than one file")),
+            "{:?}",
+            s.said
+        );
+        // a host being added is Shared
+        let mut s = added(false);
+        edit_alias(&mut s);
+        assert_eq!(
+            s.pending_of("hosts.tablet.alias").map(|p| p.scope),
+            Some(Scope::Shared)
+        );
+    }
+
+    fn explained_of(d: &Path) -> Settings {
+        let mut s = on_disk(d);
+        s.order = host_order(d);
+        s
+    }
+
+    /// Audit 2: the table is in the file's order, not explain's key order; a pending add is last.
+    #[test]
+    fn the_table_is_in_the_files_order() {
+        let d = tmp("order");
+        std::fs::write(
+            d.join("config.toml"),
+            "[hosts.zeta]\nssh = \"z\"\n\n[hosts.mid]\nssh = \"m\"\n\n[hosts.alpha]\nssh = \"a\"\n",
+        )
+        .expect("write");
+        let mut s = explained_of(&d);
+        assert_eq!(s.hosts(), ["zeta", "mid", "alpha"]);
+        s.order.clear();
+        assert_eq!(
+            s.hosts(),
+            ["alpha", "mid", "zeta"],
+            "explain's order, without the configuration's"
+        );
+        let mut s = explained_of(&d);
+        s.key(Key::Char('+'));
+        type_in(&mut s, "aaa");
+        for _ in 0..3 {
+            s.key(Key::Enter);
+        }
+        assert_eq!(s.hosts(), ["zeta", "mid", "alpha", "aaa"]);
+        std::fs::remove_dir_all(&d).expect("rm");
+    }
+
+    /// Audit 3: `hosts.alpha = {}` is a host, its cells are built, and X removes it.
+    #[test]
+    fn an_empty_host_table_is_a_host() {
+        let d = tmp("emptytable");
+        std::fs::write(
+            d.join("config.toml"),
+            "[hosts.alpha]\n\n[hosts.beta]\nssh = \"b\"\n",
+        )
+        .expect("write");
+        let mut s = explained_of(&d);
+        assert_eq!(s.hosts(), ["alpha", "beta"]);
+        assert!(s.filed("alpha"));
+        edit_alias(&mut s);
+        assert_eq!(s.pending[0].key, "hosts.alpha.alias");
+        assert_eq!(s.pending[0].scope, Scope::Shared);
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        assert_eq!(
+            s.plan(),
+            [(Scope::Shared, vec![("hosts.alpha".to_owned(), None)])]
+        );
+        assert!(check(&d, &s.plan()).is_none(), "{:?}", check(&d, &s.plan()));
+        let (written, failed) = apply(&d, &s.plan());
+        assert!(failed.is_none(), "{failed:?}");
+        s.applied(
+            &written,
+            None,
+            daneel_core::config::Layers::load(&d)
+                .and_then(|l| l.explain(None))
+                .ok(),
+        );
+        let text = std::fs::read_to_string(d.join("config.toml")).expect("read");
+        assert!(
+            !text.contains("alpha") && text.contains("[hosts.beta]"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&d).expect("rm");
+    }
+
+    /// Audit 5: the removal replaces the host's pending cell edits, which would write the host back from another file.
+    #[test]
+    fn x_drops_the_hosts_pending_edits() {
+        let mut s = table();
+        s.row = 2;
+        s.pending.push(Pending {
+            key: "hosts.host-c.alias".to_owned(),
+            to: Some("hc".to_owned()),
+            was: "host-c".to_owned(),
+            scope: Scope::Local,
+            wrong: None,
+        });
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.pending[0].key, "hosts.host-c");
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.contains("1 pending change of host-c dropped")),
+            "{:?}",
+            s.said
+        );
+    }
+
+    /// Audit 6: three filed hosts and one being added say so.
+    #[test]
+    fn the_header_counts_the_filed_hosts() {
+        let mut s = add_start(&[]);
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        let text = screen(&s);
+        assert!(text.contains("3 hosts + 1 being added"), "{text}");
+        assert!(!text.contains("every one shared"), "{text}");
+    }
+
+    /// Audit 7: in step 4 a paste goes to the cell's edit line and to the search.
+    #[test]
+    fn a_paste_after_the_add_goes_to_the_edit_line() {
+        let mut s = added(false);
+        s.cell = 0;
+        s.key(Key::Enter);
+        s.paste("pasted\nnot this");
+        assert_eq!(s.edit.as_deref(), Some("pasted"));
+        s.key(Key::Esc);
+        s.key(Key::Char('/'));
+        s.paste("ssh");
+        assert_eq!(s.search.as_deref(), Some("ssh"));
+    }
+
+    /// Audit 8: D shows "doctor of …" at once; the report is shown when it comes, and dropped when esc closed the run.
+    #[test]
+    fn the_doctor_runs_aside_and_esc_drops_it() {
+        let mut s = table();
+        s.row = 1;
+        assert_eq!(
+            s.key(Key::Char('D')),
+            Some(Ask::Doctor("host-a".to_owned()))
+        );
+        assert_eq!(s.said.as_deref(), Some("doctor of host-a…"));
+        assert_eq!(s.key(Key::Char('D')), None, "one at a time");
+        s.doctored("host-a", "ok    host-a: agent 1, tmux 3.7b\n".to_owned());
+        assert!(s.said.is_none());
+        let text = screen(&s);
+        assert!(
+            text.contains("daneel doctor --host host-a   1 checks · 1 ok · 0 not ok"),
+            "{text}"
+        );
+        s.key(Key::Esc);
+        assert!(s.doctor.is_none());
+        s.key(Key::Char('D'));
+        s.key(Key::Esc);
+        assert!(s.doctor.is_none() && s.said.is_none());
+        s.doctored("host-a", "ok    host-a\n".to_owned());
+        assert!(s.doctor.is_none(), "the result of a dropped run is dropped");
+    }
+
+    /// Audit 9: names the hosts' ssh already reaches are not offered.
+    #[test]
+    fn offers_leave_out_the_ssh_names_of_hosts() {
+        let mut s = add_start(&["host-b.example.org", "box-1", "host-a"]);
+        s.key(Key::Esc);
+        s.offers_unread = 2;
+        s.key(Key::Char('+'));
+        type_in(&mut s, "tablet");
+        s.key(Key::Enter);
+        assert_eq!(s.offers_now(), ["box-1"]);
+        let text = screen(&s);
+        assert!(text.contains("2 included files not read"), "{text}");
+    }
+
+    /// Audit 10: this machine shows no-ssh only when it sets none.
+    #[test]
+    fn this_machine_shows_its_ssh_when_it_has_one() {
+        let mut s = hosts_in(&[(
+            "hosts.host-a.alias",
+            Some(Json::Str("ha".into())),
+            &["config.toml"],
+            false,
+        )]);
+        s.me = "host-a".to_owned();
+        let text = screen(&s);
+        assert!(text.contains("this machine · no ssh"), "{text}");
+        let mut s = hosts_in(&[(
+            "hosts.host-a.ssh",
+            Some(Json::Str("ha".into())),
+            &["config.toml"],
+            false,
+        )]);
+        s.me = "host-a".to_owned();
+        assert!(!screen(&s).contains("no ssh"));
     }
 }

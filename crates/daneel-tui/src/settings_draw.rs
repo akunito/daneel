@@ -268,7 +268,8 @@ impl Settings {
             }
             None if self.table() => {
                 let new = self.being_added();
-                let n = self.hosts().len() - new.min(self.hosts().len());
+                let hosts = self.hosts();
+                let n = hosts.iter().filter(|h| self.filed(h)).count();
                 let at = f.put(x, top, "hosts", HEAD, mw);
                 let added = if new > 0 {
                     format!(" + {new} being added")
@@ -276,10 +277,11 @@ impl Settings {
                     String::new()
                 };
                 let t = format!(
-                    "{n} host{}{added} · order, alias, on, ssh, deliver, wake, colour · every one shared",
+                    "{n} host{}{added} · order, alias, on, ssh, deliver, wake, colour",
                     if n == 1 { "" } else { "s" }
                 );
-                f.put(at + 2, top, &t, DIM, mw);
+                // the pending column starts where the table ends
+                f.put(at + 2, top, &t, DIM, (x + mw).saturating_sub(at + 2));
             }
             None => {
                 let at = f.put(x, top, self.section.word(), HEAD, mw);
@@ -524,7 +526,9 @@ impl Settings {
                 .find(|f| f.key == key)
                 .and_then(|f| f.value.as_deref());
             match (k, set) {
-                ("ssh", _) if h == self.me => ("this machine · no ssh".to_owned(), Cellular::Dim),
+                ("ssh", None) if h == self.me => {
+                    ("this machine · no ssh".to_owned(), Cellular::Dim)
+                }
                 ("enabled", Some("false")) => ("off".to_owned(), Cellular::Plain),
                 ("enabled", Some(_)) => ("on".to_owned(), Cellular::Plain),
                 ("enabled", None) => ("on".to_owned(), Cellular::Dim),
@@ -715,7 +719,7 @@ impl Settings {
         if let Some(a) = &self.adding {
             y = self.steps(f, x + 2, mw.saturating_sub(2), y, end, a);
         }
-        if let Some(d) = &self.doctor {
+        if let Some(d) = self.doctor.as_ref().filter(|d| d.done) {
             let title = format!(
                 "daneel doctor --host {}   {}",
                 d.host,
@@ -768,11 +772,6 @@ impl Settings {
                 t.push_str(" › 3 deliver ");
                 t.push_str(tick(a.step > 3));
                 t.push_str(Settings::deliver_word(a.deliver));
-                if a.step == 3 {
-                    // the choice is cycled, not typed
-                } else {
-                    t.push_str(" › 4 doctor");
-                }
             }
         }
         if a.step == 2 {
@@ -783,25 +782,49 @@ impl Settings {
         }
         y += 1;
         if a.step == 4 && y < end {
-            f.put(x, y, "doctor: A apply, then D", DIM, w);
+            f.put(
+                x,
+                y,
+                "4 doctor: A apply, then D · on stays off until you turn it on",
+                HEAD,
+                w,
+            );
             y += 1;
         }
         if a.step == 2 && y < end {
             let offers = self.offers_now();
-            if offers.is_empty() {
-                f.put(x, y, "no other name in ~/.ssh/config: type one", DIM, w);
+            let unread = if self.offers_unread > 0 {
+                format!(
+                    "{} included file{} not read",
+                    self.offers_unread,
+                    if self.offers_unread == 1 { "" } else { "s" }
+                )
             } else {
-                let mut at = f.put(x, y, "offers", DIM, w);
-                for (i, o) in offers.iter().enumerate() {
-                    let style = if i == a.offer { SELECTED } else { WORDS };
-                    at = f.put(
-                        at + 1,
-                        y,
-                        &format!(" {o} "),
-                        style,
-                        (x + w).saturating_sub(at + 1),
-                    );
-                }
+                String::new()
+            };
+            let mut at = if offers.is_empty() {
+                f.put(x, y, "no other name in ~/.ssh/config: type one", DIM, w)
+            } else {
+                f.put(x, y, "offers", DIM, w)
+            };
+            for (i, o) in offers.iter().enumerate() {
+                let style = if i == a.offer { SELECTED } else { WORDS };
+                at = f.put(
+                    at + 1,
+                    y,
+                    &format!(" {o} "),
+                    style,
+                    (x + w).saturating_sub(at + 1),
+                );
+            }
+            if !unread.is_empty() {
+                f.put(
+                    at + 2,
+                    y,
+                    &format!("· {unread}"),
+                    DIM,
+                    (x + w).saturating_sub(at + 2),
+                );
             }
             y += 1;
         }

@@ -410,14 +410,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["doctor"] => {
-            let mut c = load(a)?;
+            let c = load(a)?;
             // board 40's D and add host: one host, off ones too (a host being added joins off until this passes)
             if let Some(h) = &a.host {
-                c.hosts.retain(|x| x.name == *h);
-                let Some(one) = c.hosts.first_mut() else {
-                    return Err(usage(format!("no host {h:?} in the configuration")));
-                };
-                one.enabled = true;
+                return Ok(daneel_client::doctor_host(&c, h, runtime().as_deref())?.into());
             }
             Ok(daneel_client::doctor(&c, runtime().as_deref())?.into())
         }
@@ -493,12 +489,8 @@ fn run(a: &Args) -> Result<Output, Error> {
                     ))
                 })?,
             };
-            daneel_tui::settings::popup(
-                &dir()?,
-                section,
-                ssh_offers(&dir()?),
-                runtime().as_deref(),
-            )?;
+            let (offers, unread) = ssh_offers(&dir()?);
+            daneel_tui::settings::popup(&dir()?, section, offers, unread, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
@@ -554,10 +546,12 @@ fn run(a: &Args) -> Result<Output, Error> {
                 }
                 // boards 37-40: the settings popup in the palette's place
                 Some(daneel_tui::Run::Settings) => {
+                    let (offers, unread) = ssh_offers(&dir()?);
                     daneel_tui::settings::popup(
                         &dir()?,
                         daneel_tui::settings::Section::General,
-                        ssh_offers(&dir()?),
+                        offers,
+                        unread,
                         Some(&runtime),
                     )?;
                     return Ok(Output::ok(String::new(), Value::Null));
@@ -2154,25 +2148,45 @@ fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
     Ok(b)
 }
 
-/// The settings popup's ssh offers (board 40's add host, as `init --detect`): the found hosts' ssh names, minus the hosts configured now; the
-/// ones left out (this machine, git) are not offered.
+/// The settings popup's ssh offers (board 40's add host, as `init --detect`): the ssh names found, minus the hosts configured now, this
+/// machine, and the ones detect leaves out (git); names that cannot be a host's are offered as ssh only. With how many included files were
+/// not read. ssh.config (-F) is read when the configuration sets one.
 #[cfg(feature = "client")]
-fn ssh_offers(dir: &Path) -> Vec<String> {
-    let ssh = std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join(".ssh/config"))
-        .and_then(|f| ssh_names(&f).ok())
-        .unwrap_or_default();
+fn ssh_offers(dir: &Path) -> (Vec<String>, usize) {
+    let c = config::Layers::load(dir).and_then(|l| l.config()).ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let file = match c.as_ref().and_then(|c| c.ssh_config.as_deref()) {
+        Some(f) => match (f.strip_prefix("~/"), &home) {
+            (Some(rest), Some(h)) => Some(h.join(rest)),
+            _ => Some(PathBuf::from(f)),
+        },
+        None => home.map(|h| h.join(".ssh/config")),
+    };
+    let ssh = file.and_then(|f| ssh_names(&f).ok()).unwrap_or_default();
     let found = daneel_core::detect::detect(&daneel_sys::hostname(), &ssh);
-    let known: Vec<String> = config::Layers::load(dir)
-        .and_then(|l| l.config())
-        .map(|c| c.hosts.iter().map(|h| h.name.clone()).collect())
-        .unwrap_or_default();
-    found
+    let me = c.as_ref().and_then(|c| c.self_name.clone());
+    let known: Vec<&str> = c
+        .iter()
+        .flat_map(|c| c.hosts.iter().map(|h| h.name.as_str()))
+        .collect();
+    let mut out: Vec<String> = found
         .hosts
-        .into_iter()
-        .filter(|(name, _)| !known.contains(name))
-        .map(|(_, alias)| alias)
-        .collect()
+        .iter()
+        .filter(|(name, alias)| {
+            !known.contains(&name.as_str())
+                && me.as_deref() != Some(name)
+                && me.as_deref() != Some(alias)
+        })
+        .map(|(_, alias)| alias.clone())
+        .collect();
+    out.extend(
+        found
+            .unfit
+            .iter()
+            .filter(|u| me.as_deref() != Some(u.as_str()))
+            .cloned(),
+    );
+    (out, found.not_read)
 }
 
 /// Board 42 A: no configuration file at all where it is looked for (not one that is broken, nor one given with --config, nor no HOME).

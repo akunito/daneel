@@ -264,6 +264,16 @@ impl Layers {
         Ok((build(&tree)?, tree))
     }
 
+    /// The names of the hosts the files set, in the order the files give them (the `Config`'s `hosts` are sorted by name).
+    pub fn host_order(&self) -> Result<Vec<String>, Error> {
+        let (_, tree) = self.resolve()?;
+        Ok(tree
+            .get("hosts")
+            .and_then(Value::as_object)
+            .map(|o| o.iter().map(|(k, _)| k.clone()).collect())
+            .unwrap_or_default())
+    }
+
     /// Every key that is set, and those that are not; or the one named, or those under it.
     pub fn explain(&self, key: Option<&str>) -> Result<Vec<Explained>, Error> {
         self.config()?;
