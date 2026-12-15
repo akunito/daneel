@@ -68,10 +68,15 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     }
     // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
     let keyless: Vec<&str> = config.keys.keyless().collect();
-    for n in &keyless {
+    for (_, t) in config
+        .keys
+        .check(config.keys_preset.0)
+        .into_iter()
+        .filter(|(ok, _)| !ok)
+    {
         let _ = writeln!(
             text,
-            "warn  keys: panel.keys.{n} has no key, so the panel cannot do it from the keyboard; give it one in daneel settings keys"
+            "warn  keys: {t} (daneel keys check, daneel settings keys)"
         );
     }
     let data = Value::object([
@@ -86,4 +91,22 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
         data,
         verdict(errors.iter(), answers.len()),
     ))
+}
+
+/// `daneel keys check` (board 38): the panel's keys against their preset. Its warnings leave it green, as doctor's do: the panel works.
+pub fn keys_check(config: &Config) -> Report {
+    let checks = config.keys.check(config.keys_preset.0);
+    let mut text = String::new();
+    for (ok, t) in &checks {
+        let _ = writeln!(text, "{} {t}", if *ok { "✓" } else { "⚠" });
+    }
+    let rows = checks
+        .iter()
+        .map(|(ok, t)| Value::object([("ok", Value::Bool(*ok)), ("text", Value::from(t.as_str()))]))
+        .collect();
+    let data = Value::object([
+        ("preset", Value::from(config.keys_preset.0)),
+        ("checks", Value::Array(rows)),
+    ]);
+    Report::new(text, data, None)
 }

@@ -147,6 +147,43 @@ impl Keymap {
         self.all().filter(|(_, k)| k.is_empty()).map(|(n, _)| n)
     }
 
+    /// Board 38's keys check (`daneel keys check`, doctor, the popup's K), against the preset it started from: each line ok or not and what
+    /// it says. Two actions on one key cannot be here: the configuration refuses that when it loads.
+    pub fn check(&self, preset: &str) -> Vec<(bool, String)> {
+        let mut out = vec![(true, "no key on two actions".to_owned())];
+        let keyless: Vec<&str> = self.keyless().collect();
+        out.push(match keyless.as_slice() {
+            [] => (true, "every action has a key".to_owned()),
+            k => (false, format!("no key: {}", k.join(", "))),
+        });
+        let mut moved = Vec::new();
+        if let Some(p) = Keymap::preset(preset) {
+            for (name, keys) in self.all() {
+                for k in keys {
+                    if let Some(d) = p.find(k).filter(|d| self::name(*d) != name) {
+                        moved.push(format!(
+                            "{k} is {}'s in the letter table, {name}'s here",
+                            self::name(d)
+                        ));
+                    }
+                }
+            }
+        }
+        out.push(if moved.is_empty() {
+            (
+                true,
+                "letter table: every letter means one thing".to_owned(),
+            )
+        } else {
+            (false, moved.join("; "))
+        });
+        out.push((
+            true,
+            "C-i C-m C-h are refused: a terminal sends Tab, Enter, Backspace for them".to_owned(),
+        ));
+        out
+    }
+
     /// Everything there is to do, with its name and its keys.
     pub fn all(&self) -> impl Iterator<Item = (&'static str, &[String])> {
         self.0
@@ -253,5 +290,31 @@ mod tests {
         k.set("open", vec!["x".into()]);
         assert_eq!(k.keyless().collect::<Vec<_>>(), ["seen"]);
         assert_eq!(k.claim("seen", "x"), Claim::Takes("open"));
+    }
+
+    /// Board 38's keys check: green on a preset; an own key on another's letter and an action left with none say so.
+    #[test]
+    fn the_keys_check_says_what_moved() {
+        let k = Keymap::preset("vim").expect("vim");
+        assert!(
+            k.check("vim").iter().all(|(ok, _)| *ok),
+            "{:?}",
+            k.check("vim")
+        );
+        let mut k = Keymap::preset("default").expect("default");
+        k.set("open", vec!["x".into()]);
+        let bad: Vec<String> = k
+            .check("default")
+            .into_iter()
+            .filter(|(ok, _)| !ok)
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(
+            bad,
+            [
+                "no key: seen",
+                "x is seen's in the letter table, open's here"
+            ]
+        );
     }
 }

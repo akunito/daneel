@@ -866,6 +866,35 @@ fn set_in_the_file_of_a_scope() {
     );
 }
 
+/// Board 38: `daneel keys check` is green on a preset; an own key on another's letter warns of it and of the action left with none, and
+/// stays green (the panel works).
+#[test]
+fn keys_check_says_what_moved() {
+    let a = Home::new("keys-check");
+    let run = |a: &Home| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(["keys", "check"])
+            .env_clear()
+            .env("HOME", &a.0)
+            .env("XDG_CONFIG_HOME", a.0.join("c"))
+            .output()
+            .expect("spawn");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    a.put("config.toml", "[panel]\npreset = \"vim\"\n");
+    let (rc, text) = run(&a);
+    assert_eq!(rc, Some(0));
+    assert!(!text.contains('⚠'), "{text}");
+    a.put("config.toml", "[panel.keys]\nopen = \"x\"\n");
+    let (rc, text) = run(&a);
+    assert_eq!(rc, Some(0));
+    assert!(text.contains("⚠ no key: seen\n"), "{text}");
+    assert!(
+        text.contains("⚠ x is seen's in the letter table, open's here\n"),
+        "{text}"
+    );
+}
+
 /// Board 38: `--section keys` is the settings popup's Keys section, panel.preset and panel.keys, and nothing else.
 #[test]
 fn export_of_the_keys_section() {

@@ -49,6 +49,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor                  check the configuration and every host
+  keys check              the panel's keys: none on two actions, none left without, the letter table (board 38)
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
   setup [hosts]           board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first;
@@ -409,6 +410,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["doctor"] => Ok(daneel_client::doctor(&load(a)?, runtime().as_deref())?.into()),
+        #[cfg(feature = "client")]
+        ["keys", "check"] => Ok(daneel_client::keys_check(&load(a)?).into()),
         #[cfg(feature = "client")]
         ["ls"] => list(a),
         #[cfg(feature = "client")]
@@ -992,7 +995,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
             | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect" | "alias" | "hide" | "show" | "fix" | "new",
+            | "connect" | "alias" | "hide" | "show" | "fix" | "new" | "keys",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
