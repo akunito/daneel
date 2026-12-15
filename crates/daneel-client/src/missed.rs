@@ -75,6 +75,19 @@ impl Default for List {
     }
 }
 
+/// `HOST/PID-START/PANE` (a view tab's `@daneel_target`).
+fn split_target(t: &str) -> Option<(&str, u32, u64, u32)> {
+    let (host, rest) = t.split_once('/')?;
+    let (server, pane) = rest.split_once('/')?;
+    let (pid, start) = server.split_once('-')?;
+    Some((
+        host,
+        pid.parse().ok()?,
+        start.parse().ok()?,
+        pane.parse().ok()?,
+    ))
+}
+
 impl List {
     /// Ids start from the service's start time in milliseconds: a panel left open over a restart sends the old ids, and they must not hit the
     /// new entries (they are about 13 digits long).
@@ -140,13 +153,22 @@ impl List {
     /// A client shows a view tab of the item's pane (its `@daneel_target`, `HOST/PID-START/PANE`): another machine's pane that a person
     /// looks at is seen, though that machine's snapshot says nobody does.
     pub fn seen_by_target(&mut self, targets: &[&str]) {
-        if targets.is_empty() {
+        // each target split once; the entries are compared field by field
+        let parsed: Vec<(&str, u32, u64, u32)> =
+            targets.iter().filter_map(|t| split_target(t)).collect();
+        if parsed.is_empty() {
             return;
         }
         self.items.retain(|e| {
-            let t = format!("{}/{}-{}/{}", e.host, e.server.0, e.server.1, e.pane);
-            !targets.contains(&t.as_str())
+            !parsed
+                .iter()
+                .any(|&(h, p, s, n)| h == e.host && (p, s) == e.server && n == e.pane)
         });
+    }
+
+    /// Whether an entry belongs to a host that `local` does not call this machine's.
+    pub fn has_remote(&self, local: impl Fn(&str) -> bool) -> bool {
+        self.items.iter().any(|e| !local(&e.host))
     }
 
     /// The entries the panel showed, by id.
@@ -370,6 +392,32 @@ mod tests {
         l.seen_by_target(&["host-a/7-100/2", "host-b/7-100/1"]);
         let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
         assert_eq!(left, [2]);
+    }
+
+    #[test]
+    fn only_another_machines_entries_need_the_view_tabs() {
+        let mut l = List::default();
+        assert!(!l.has_remote(|_| true));
+        l.add(entry("host-c", 1, Kind::Asks, 1));
+        assert!(!l.has_remote(|h| h == "host-c"));
+        l.add(entry("host-b", 1, Kind::Asks, 2));
+        assert!(l.has_remote(|h| h == "host-c"));
+    }
+
+    #[test]
+    fn a_target_that_is_not_one_matches_nothing() {
+        let mut l = List::default();
+        l.add(entry("host-b", 1, Kind::Asks, 1));
+        l.seen_by_target(&[
+            "",
+            "host-b",
+            "host-b/7-100",
+            "host-b/x-100/1",
+            "host-b/7-100/x",
+        ]);
+        assert_eq!(l.len(), 1);
+        l.seen_by_target(&["host-b/7-100/1"]);
+        assert_eq!(l.len(), 0);
     }
 
     #[test]

@@ -315,12 +315,16 @@ fn keep_bar(
     // left one
     let mut pulses = crate::pulse::Pulses::default();
     let mut pulsed: Option<String> = None;
+    // when tmux was last asked who looks at which view tab (see_views)
+    let mut looked: Option<Instant> = None;
     loop {
         let news = std::mem::take(&mut *lock(&toasting.news));
-        if !news.is_empty() {
-            tell_news(config, toasting, &news);
-        }
-        see_views(config, toasting);
+        let fetched = if news.is_empty() {
+            None
+        } else {
+            tell_news(config, toasting, &news)
+        };
+        see_views(config, hosts, toasting, fetched, &mut looked);
         let ms = toasting.ms();
         let (toasts, recheck) = {
             let mut q = lock(&toasting.queue);
@@ -1382,10 +1386,12 @@ fn agent_news(
 /// To each client whose bar has the hosts line, that is not held (do-not-disturb, a rename, the away line), and that does not look at the
 /// pane: its window (this machine's pane) or a view tab of it (another machine's). Measured on 3.7b: list-clients gives each client's own
 /// current window and that window's @daneel_target. Without an answer from tmux, nothing (a toast to somebody who looks at it is worse).
-fn tell_news(config: &Config, toasting: &Toasting, news: &[News]) {
-    let Some(looking) = crate::bar::looking(config) else {
-        return;
-    };
+fn tell_news(
+    config: &Config,
+    toasting: &Toasting,
+    news: &[News],
+) -> Option<Vec<(u32, u32, String)>> {
+    let looking = crate::bar::looking(config)?;
     let mut q = lock(&toasting.queue);
     let to: Vec<u32> =
         q.1.iter()
@@ -1411,12 +1417,13 @@ fn tell_news(config: &Config, toasting: &Toasting, news: &[News]) {
     }
     drop(q);
     if told.is_empty() {
-        return;
+        return Some(looking);
     }
     let (unix, mut missed) = (unix_now(), lock(&toasting.missed));
     for n in told {
         missed.add(entry_of_news(n, unix));
     }
+    Some(looking)
 }
 
 /// The missed list's entry for a toast that was shown.
@@ -1434,15 +1441,36 @@ fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
     }
 }
 
+/// Whether `see_views` asks tmux who looks at what: not more often than the bar is renewed (every host poll wakes `keep_bar`, and an audit took
+/// a `list-clients` a second out of it), a pass that asked already (`tell_news`) having done it.
+fn view_look_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) >= bar::RENEW)
+}
+
 /// A client that shows a view tab of another machine's pane has seen what was missed there (`List::seen`, from that machine's snapshot, cannot
-/// know). tmux is asked only while something is listed.
-fn see_views(config: &Config, toasting: &Toasting) {
-    if lock(&toasting.missed).is_empty() {
+/// know). Only while an entry of another machine is listed: this machine's are `List::seen`'s. `fetched`: what `tell_news` found in this pass.
+fn see_views(
+    config: &Config,
+    hosts: &[&Host],
+    toasting: &Toasting,
+    fetched: Option<Vec<(u32, u32, String)>>,
+    last: &mut Option<Instant>,
+) {
+    let remote =
+        lock(&toasting.missed).has_remote(|h| hosts.iter().any(|x| x.local && x.name == h));
+    if !remote {
         return;
     }
-    let Some(looking) = crate::bar::looking(config) else {
-        return;
+    let now = Instant::now();
+    let looking = match fetched {
+        Some(l) => l,
+        None if view_look_due(*last, now) => match crate::bar::looking(config) {
+            Some(l) => l,
+            None => return,
+        },
+        None => return,
     };
+    *last = Some(now);
     let showing: Vec<u32> = lock(&toasting.queue)
         .1
         .iter()
@@ -2232,6 +2260,19 @@ mod tests {
     }
 
     /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.
+    /// `see_views` asks tmux at most once per bar renewal, and not again where `tell_news` has just asked.
+    #[test]
+    fn the_view_tabs_are_looked_at_once_per_renewal() {
+        let t0 = Instant::now();
+        assert!(view_look_due(None, t0));
+        assert!(!view_look_due(Some(t0), t0 + Duration::from_secs(1)));
+        assert!(!view_look_due(
+            Some(t0),
+            t0 + bar::RENEW - Duration::from_millis(1)
+        ));
+        assert!(view_look_due(Some(t0), t0 + bar::RENEW));
+    }
+
     /// A clear never makes a line the socket would cut (MAX_REQUEST), with ids of 13 digits and the longest header.
     #[test]
     fn a_clear_line_fits_the_request() {
