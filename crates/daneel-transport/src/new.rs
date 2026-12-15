@@ -149,8 +149,26 @@ pub fn new_check(
         ),
         RunError::TooLarge => Error::new(Code::AgentProtocol, "more than an answer to new-check"),
         RunError::Io(e) => Error::new(Code::Spawn, format!("its answer was lost: {e}")),
-        RunError::Spawn(e) => Error::new(Code::Spawn, format!("cannot run ssh: {e}")),
+        RunError::Spawn(e) => {
+            let what = if host.local {
+                "sh"
+            } else {
+                config.ssh_program.as_str()
+            };
+            Error::new(Code::Spawn, format!("cannot run {what}: {e}"))
+        }
     })?;
+    checked(&f, &nonce, &host.name, (folder, program), host.local)
+}
+
+/// What new-check's answer says (separate, for its tests).
+fn checked(
+    f: &Finished,
+    nonce: &str,
+    host: &str,
+    (folder, program): (&str, &str),
+    local: bool,
+) -> Result<Checked, Error> {
     let out = String::from_utf8_lossy(&f.stdout);
     let said = format!("NEWOK {nonce}");
     let last = out.lines().next_back().unwrap_or_default();
@@ -161,9 +179,22 @@ pub fn new_check(
             "the agent's answer to new-check is not understood",
         )),
         Some(2) if last == "ERR unknown_verb" => Ok(Checked::Arguments),
-        // its refusals are new's
-        _ => made(&f, &nonce, "0-0", &host.name, (folder, program), host.local)
-            .map(|_| Checked::Host),
+        // its refusals, no tmux, a missing agent and ssh's failures say what new's say; nothing of new's "may be there": a check makes
+        // nothing (audit 4)
+        Some(2 | 126 | 127 | 255) => {
+            made(f, nonce, "0-0", host, (folder, program), local).map(|_| Checked::Host)
+        }
+        Some(1) if last == "ERR no_tmux" => {
+            made(f, nonce, "0-0", host, (folder, program), local).map(|_| Checked::Host)
+        }
+        Some(n) => Err(Error::new(
+            Code::AgentError,
+            format!("{}'s agent ended its check with status {n}", host),
+        )),
+        None => Err(Error::new(
+            Code::AgentError,
+            format!("{}'s agent was stopped by a signal during its check", host),
+        )),
     }
 }
 
@@ -456,6 +487,39 @@ mod tests {
             status: std::process::ExitStatus::from_raw(code << 8),
             stdout: out.as_bytes().to_vec(),
             stderr: Vec::new(),
+        }
+    }
+
+    /// new-check's answers (hand check f7200f5 and its audit): its own nonce's NEWOK only; an older agent leaves the arguments as all that was
+    /// checked; its refusals are new's; nothing says the window may be there (a check makes none).
+    #[test]
+    fn what_new_check_answered() {
+        let ask = |code: i32, out: &str| {
+            checked(&done(code, out), "n1", "host-a", ("/srv", "shell"), false)
+        };
+        assert_eq!(ask(0, "NEWOK n1\n").ok(), Some(Checked::Host));
+        assert_eq!(ask(0, "a hook\nNEWOK n1\n").ok(), Some(Checked::Host));
+        assert_eq!(
+            ask(0, "NEWOK n2\n").map_err(|e| e.code),
+            Err(Code::AgentProtocol),
+            "another nonce"
+        );
+        assert_eq!(ask(2, "ERR unknown_verb\n").ok(), Some(Checked::Arguments));
+        assert_eq!(
+            ask(2, "ERR outside_home\n").map_err(|e| e.code),
+            Err(Code::OutsideHome)
+        );
+        assert_eq!(
+            ask(2, "ERR not_on_path\n").map_err(|e| e.code),
+            Err(Code::ProgramMissing)
+        );
+        assert_eq!(
+            ask(1, "ERR no_tmux\n").map_err(|e| e.code),
+            Err(Code::TmuxDown)
+        );
+        for (code, out) in [(1, ""), (20, ""), (22, "")] {
+            let e = ask(code, out).expect_err("refused");
+            assert!(!e.message.contains("may be there"), "{code}: {}", e.message);
         }
     }
 

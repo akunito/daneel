@@ -361,19 +361,31 @@ fn markup(s: &str) -> String {
 
 /// One item as a notification says it (board 47, hand check f7200f5: "desk-a-lab 0 asks" read as a count): the host, the tab and its
 /// name, what it does. A long name is cut, as the bar cuts it.
+/// The name is another machine's to choose and the title is not escaped (some daemons read markup in it, audit 1): < > & become
+/// lookalikes, which read the same everywhere; an empty name says nothing.
 fn what(i: &Item) -> String {
-    let name: String = i.name.chars().take(24).collect();
+    let name: String = i
+        .name
+        .chars()
+        .take(24)
+        .map(|c| match c {
+            '<' => '‹',
+            '>' => '›',
+            '&' => '+',
+            c => c,
+        })
+        .collect();
     let cut = if i.name.chars().count() > 24 {
         "…"
     } else {
         ""
     };
-    format!(
-        "{} · tab {} {name}{cut} {}",
-        i.host,
-        i.window,
-        i.kind.word()
-    )
+    let name = if name.is_empty() {
+        String::new()
+    } else {
+        format!(" {name}{cut}")
+    };
+    format!("{} · tab {}{name} {}", i.host, i.window, i.kind.word())
 }
 
 #[cfg(test)]
@@ -728,5 +740,13 @@ mod tests {
             what(&i),
             format!("desk-a-lab · tab 0 {}… asks", "x".repeat(24))
         );
+        i.name = "<b>a&b</b>".into();
+        assert_eq!(
+            what(&i),
+            "desk-a-lab · tab 0 ‹b›a+b‹/b› asks",
+            "no markup from another machine's name"
+        );
+        i.name = String::new();
+        assert_eq!(what(&i), "desk-a-lab · tab 0 asks");
     }
 }

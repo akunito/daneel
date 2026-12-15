@@ -1075,6 +1075,9 @@ fn the_forced_key_never_makes_a_window() {
         "x dirs abc",
         "daneel-agent dirs / abc",
         "daneel-agent new new",
+        // new's dry run is not the forced key's either (audit of the hand-check cut)
+        "x new-check abc",
+        "daneel-agent new-check 0-0 / shell n abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {
