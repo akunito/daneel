@@ -273,7 +273,7 @@ pub fn serve(
         }
         if config.notify.desktop {
             // notify-send and busctl wait on D-Bus: apart from the bar too
-            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log, &toasting));
+            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log, &toasting, &changed));
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
@@ -471,6 +471,7 @@ fn keep_notify(
     runtime: &Path,
     log: &Log,
     toasting: &Toasting,
+    changed: &Changed,
 ) -> std::convert::Infallible {
     use daneel_infra::notify::{Engine, Input, Kind, Settings};
     let n = config.notify;
@@ -488,7 +489,7 @@ fn keep_notify(
         quiet: n.quiet,
         quiet_allow: kinds(n.quiet_allow),
     };
-    let mut desktop = crate::desktop::Desktop::open(runtime);
+    let mut desktop = crate::desktop::Desktop::open(runtime, config.snooze_minutes);
     let mut engine = Engine::default();
     // what the notification listed, and as which kind: a key that stays on it as another kind is told again
     let mut listed: Vec<(String, Kind)> = Vec::new();
@@ -504,6 +505,14 @@ fn keep_notify(
         std::thread::sleep(Duration::from_millis(200));
     }
     loop {
+        for (p, keys) in desktop.pressed() {
+            let said = pressed_in(config, hosts, states, toasting, changed, p, &keys);
+            lock(log).event(
+                Level::Info,
+                "notify.pressed",
+                &[("button", Value::from(said.as_str()))],
+            );
+        }
         let unix = unix_now();
         // nothing waits and nothing is shown: tmux is not asked (audit: a list-clients each second for nothing)
         if !engine.open() && !anything_waits(states) {
@@ -529,7 +538,11 @@ fn keep_notify(
         };
         if let Some(a) = engine.step(&input, &settings) {
             let keys = engine.pending_keys();
-            let (level, ev, v) = match desktop.apply(&a, &keys) {
+            let ask = keys.len() == 1
+                && items
+                    .iter()
+                    .any(|i| i.key == keys[0] && i.kind == Kind::Asks);
+            let (level, ev, v) = match desktop.apply(&a, &keys, ask) {
                 crate::desktop::Done::Shown(id) => {
                     // what the notification lists and did not before is what the person was told of now
                     // or what it listed in another kind (asks → error): one entry a pane, the newer one on top. Keys adopted after a restart have
@@ -566,6 +579,80 @@ fn keep_notify(
             lock(log).event(level, ev, &[("id", v)]);
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// DECISION d5e-buttons: what a button of the desktop notification does, in the service, which knows the clients. The client is the one of this
+/// machine that was used last (`own::active_client`). `keys`: what the notification listed; an item that has left (answered, gone, snoozed)
+/// since is not acted on. Said for the log: what was done, or why not.
+fn pressed_in(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    changed: &Changed,
+    p: daneel_infra::notify::Pressed,
+    keys: &[String],
+) -> String {
+    use daneel_infra::notify::Pressed;
+    let Some(client) = crate::own::active_client(config) else {
+        return "no client".to_owned();
+    };
+    let wire = parse_bytes(panel_text(config, hosts, states, toasting).as_bytes()).ok();
+    let Some(panel::Answer::Hosts(rows)) = wire.as_ref().and_then(panel::from_wire) else {
+        return "no panel".to_owned();
+    };
+    let told = |kind, what: &str| crate::own::tell(config, &client, kind, "notify", what);
+    let done = match p {
+        Pressed::Next => crate::own::next_for(config, &client, &rows).map(|()| "next"),
+        Pressed::Panel => crate::own::panel_for(config, &client).map(|()| "panel"),
+        Pressed::Open | Pressed::Snooze => {
+            let [key] = keys else {
+                return "not one item".to_owned();
+            };
+            let Some((host, server, pane)) = crate::missed::parse_key(key) else {
+                return "no item".to_owned();
+            };
+            // still waiting, here and not snoozed: else it has left, and the press does nothing
+            let waits = rows.iter().any(|h| {
+                h.name == host
+                    && h.server.is_some_and(|s| {
+                        (s.pid, s.start_time) == (i64::from(server.0), server.1 as i64)
+                    })
+                    && h.panes
+                        .iter()
+                        .any(|r| r.pane_id == i64::from(pane) && panel::queued(r))
+            });
+            if !waits {
+                return "item gone".to_owned();
+            }
+            if p == Pressed::Open {
+                let id = panel::ServerId {
+                    pid: i64::from(server.0),
+                    start_time: server.1 as i64,
+                };
+                crate::own::show_for(config, &client, host, id, i64::from(pane)).map(|()| "open")
+            } else {
+                let line = format!(
+                    "{host} {}-{} {pane} {}",
+                    server.0, server.1, config.snooze_minutes
+                );
+                let said = snooze_in(hosts, states, &line);
+                changed.notify();
+                if said == "ok\n" {
+                    Ok("snooze")
+                } else {
+                    Err("it does not ask now: only an ask can be snoozed")
+                }
+            }
+        }
+    };
+    match done {
+        Ok(what) => what.to_owned(),
+        Err(why) => {
+            told(crate::toast::Kind::Failure, why);
+            format!("failed: {why}")
+        }
     }
 }
 

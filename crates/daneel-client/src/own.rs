@@ -53,7 +53,12 @@ fn client(config: &Config) -> Result<Client, &'static str> {
         }
         (None, None) => return Err("DANEEL_CLIENT is not set: whose popup is this?"),
     };
-    let name = name.trim().to_owned();
+    named(config, name.trim())
+}
+
+/// A client of this machine's tmux by its name.
+fn named(config: &Config, name: &str) -> Result<Client, &'static str> {
+    let name = name.to_owned();
     let all = ["list-clients", "-F", "#{session_id} #{client_name}"];
     let all = local_tmux(config, &all, DEADLINE).ok_or(NO_ANSWER)?;
     let mut all = all.lines().filter_map(|l| l.split_once(' '));
@@ -62,8 +67,47 @@ fn client(config: &Config) -> Result<Client, &'static str> {
     Ok(Client { name, session })
 }
 
+/// The client of this machine that was used last (its `client_activity`), for what the service does on its own, as a desktop
+/// notification's button: nobody names a client there. Not a control-mode client (nobody's terminal). Equal times: the first listed.
+pub fn active_client(config: &Config) -> Option<String> {
+    let all = local_tmux(
+        config,
+        &[
+            "list-clients",
+            "-F",
+            "#{client_flags} #{client_activity} #{client_name}",
+        ],
+        DEADLINE,
+    )?;
+    let mut best: Option<(i64, &str)> = None;
+    for l in all.lines() {
+        let mut f = l.splitn(3, ' ');
+        let (Some(flags), Some(at), Some(name)) = (f.next(), f.next(), f.next()) else {
+            continue;
+        };
+        if flags.split(',').any(|f| f == "control-mode") {
+            continue;
+        }
+        let Ok(at) = at.parse::<i64>() else { continue };
+        if best.is_none_or(|b| at > b.0) {
+            best = Some((at, name));
+        }
+    }
+    best.map(|b| b.1.to_owned())
+}
+
 /// Takes the client that the panel is in to the pane. `Err`: why not.
 pub fn open(config: &Config, server: i64, pane: i64) -> Result<(), &'static str> {
+    // the pane is checked before the client is looked for: the panel's messages depend on that order
+    let places = pane_places(config, server, pane)?;
+    go(config, &client(config)?, &places)
+}
+
+fn open_as(config: &Config, client: &Client, server: i64, pane: i64) -> Result<(), &'static str> {
+    go(config, client, &pane_places(config, server, pane)?)
+}
+
+fn pane_places(config: &Config, server: i64, pane: i64) -> Result<Vec<String>, &'static str> {
     let id = format!("%{pane}");
     let pid = local_tmux(config, &["display-message", "-p", "#{pid}"], DEADLINE);
     if pid.and_then(|p| p.trim().parse().ok()) != Some(server) {
@@ -73,7 +117,7 @@ pub fn open(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
     if places.is_empty() {
         return Err("that pane is gone");
     }
-    go(config, &client(config)?, &places)
+    Ok(places)
 }
 
 /// Where a pane is: a session, its window, and itself. Not the sessions that somebody looks in from another machine, which are not ones to be in. A pane by
@@ -103,7 +147,16 @@ fn go(config: &Config, client: &Client, places: &[String]) -> Result<(), &'stati
 /// A pane of another machine, in a tab of the session that the panel's client is in: the one that there is for it, or a new one. `server` is
 /// `<pid>-<start time>`.
 pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(), &'static str> {
-    let client = client(config)?;
+    join_as(config, &client(config)?, host, server, pane)
+}
+
+fn join_as(
+    config: &Config,
+    client: &Client,
+    host: &Host,
+    server: &str,
+    pane: i64,
+) -> Result<(), &'static str> {
     if host.streamed {
         // Its ssh holds the terminal, so the agent cannot come along on stdin (found by the two-host VM test of the dotfiles that use this).
         return Err(
@@ -116,7 +169,7 @@ pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(),
     let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
     let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
     if let Some(tab) = all.lines().next() {
-        return go(config, &client, &places(config, tab));
+        return go(config, client, &places(config, tab));
     }
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
@@ -251,6 +304,48 @@ pub fn prefix(config: &Config) -> Option<Prefix> {
         })
         .collect();
     Some(Prefix { key, keys })
+}
+
+/// tmux's arguments for the panel's popup on `client`, as the bar's click opens it but for a client named: `-c`, since the service has no client
+/// of its own, and DANEEL_CLIENT for what the panel does for it. `None`: a program a shell would misread.
+fn panel_popup(program: &str, client: &str, size: (u8, u8)) -> Option<Vec<String>> {
+    // display-popup expands formats in its command: a # is no part of a path here
+    if !crate::menu::shell_safe(program) || program.contains('#') {
+        return None;
+    }
+    Some(
+        [
+            "display-popup",
+            "-c",
+            client,
+            "-E",
+            "-E",
+            "-b",
+            "rounded",
+            "-w",
+            &format!("{}%", size.0),
+            "-h",
+            &format!("{}%", size.1),
+            "-e",
+            &format!("DANEEL_CLIENT={client}"),
+            &format!("'{program}' panel"),
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    )
+}
+
+/// Opens the panel's popup on the client named: a desktop notification's "Open the panel".
+pub fn panel_for(config: &Config, name: &str) -> Result<(), &'static str> {
+    let client = named(config, name)?;
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    let args = panel_popup(program, &client.name, config.bar.panel_size)
+        .ok_or("daneel has a name a command would misread")?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
 }
 
 /// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its
@@ -500,7 +595,15 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
 /// the oldest), the one after the pane that this client looks at, here or in a tab of another machine's; the first when it looks at none of them.
 /// When nothing waits, the client is told so.
 pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
-    let client = client(config)?;
+    next_as(config, &client(config)?, hosts)
+}
+
+/// `next` for the client named, which the service does for a desktop notification's button.
+pub fn next_for(config: &Config, name: &str, hosts: &[HostPanes]) -> Result<(), &'static str> {
+    next_as(config, &named(config, name)?, hosts)
+}
+
+fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), &'static str> {
     forget_gone(config);
     let mut queue: Vec<(usize, &HostPanes, &PaneRow)> = Vec::new();
     for (i, h) in hosts.iter().enumerate() {
@@ -553,7 +656,7 @@ pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     let Some(s) = h.server else {
         return Err("no tmux server answers there");
     };
-    let shown = show(config, &h.name, s, p.pane_id);
+    let shown = show_as(config, client, &h.name, s, p.pane_id);
     // Also after an error: a tab may have been opened before a later step failed. Only where the client did move.
     if let (Some(m), Ok(Some(after))) = (&me, place(config, &client.name))
         && after.at != m.at
@@ -876,10 +979,35 @@ pub fn show(config: &Config, host: &str, server: ServerId, pane: i64) -> Result<
     if config.self_name.as_deref() == Some(host) {
         return open(config, server.pid, pane);
     }
+    show_as(config, &client(config)?, host, server, pane)
+}
+
+/// `show` for the client named.
+pub fn show_for(
+    config: &Config,
+    name: &str,
+    host: &str,
+    server: ServerId,
+    pane: i64,
+) -> Result<(), &'static str> {
+    show_as(config, &named(config, name)?, host, server, pane)
+}
+
+fn show_as(
+    config: &Config,
+    client: &Client,
+    host: &str,
+    server: ServerId,
+    pane: i64,
+) -> Result<(), &'static str> {
+    if config.self_name.as_deref() == Some(host) {
+        return open_as(config, client, server.pid, pane);
+    }
     let found = config.enabled_hosts().find(|c| c.name == host);
     let found = found.ok_or("that machine is not in this configuration")?;
-    join(
+    join_as(
         config,
+        client,
         found,
         &format!("{}-{}", server.pid, server.start_time),
         pane,
@@ -992,11 +1120,20 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound, hidden_after, hidden_in, in_chain, nothing_next};
+    use super::{bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup};
     use crate::Stale;
     use crate::panel::{Health, HostPanes, PaneRow, ServerId};
     use daneel_core::state::{AgentState, Block};
     use std::time::Duration;
+
+    #[test]
+    fn the_panel_popup_names_its_client() {
+        let a = panel_popup("/bin/daneel", "/dev/pts/3", (66, 68)).expect("safe");
+        assert_eq!(a[..4], ["display-popup", "-c", "/dev/pts/3", "-E"]);
+        assert!(a.contains(&"DANEEL_CLIENT=/dev/pts/3".to_owned()), "{a:?}");
+        assert_eq!(a.last().map(String::as_str), Some("'/bin/daneel' panel"));
+        assert_eq!(panel_popup("/a'b/daneel", "c", (66, 68)), None);
+    }
 
     fn pane(state: Option<AgentState>, snoozed: i64) -> PaneRow {
         PaneRow {

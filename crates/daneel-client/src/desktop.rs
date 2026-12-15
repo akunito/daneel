@@ -1,9 +1,18 @@
 //! Board 47's desktop provider: notify-send shows, replaces (-r) and says the id; busctl closes. Each with a deadline, from the notification
 //! thread only. What is shown is kept in the runtime folder, so a restarted service closes it, and does not send it again.
+//!
+//! The buttons (DECISION d5e-buttons): notify-send runs with `-p -A default=… -A name=…`, which makes it wait (`-A` implies `--wait`). Measured
+//! with notify-send 0.8.8 against a notification server on a private bus: (A) it prints the id on one line, then the invoked action's name on a
+//! line, and exits 0; (B) after `-r ID` replaces a notification, the OLD waiting client keeps waiting for ever and never gets the action, only
+//! the new client prints it; (C) CloseNotification makes the waiting client exit, printing only the id. So there is one child per live
+//! notification, a thread reads its lines, a replace kills the previous child first, and the service's thread takes the presses through
+//! `pressed`.
 
-use daneel_infra::notify::{Action, close, notify_send};
+use daneel_infra::notify::{Action, Pressed, buttons, close, notify_send, pressed};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 /// notify-send waits for the notification server; its D-Bus call gives up after 25 s by default.
@@ -18,6 +27,69 @@ pub struct Desktop {
     pub shown: Vec<String>,
     /// notify-send's last failure, busctl's.
     failed: [Option<Instant>; 2],
+    snooze_minutes: i64,
+    /// The waiting notify-send, until it is reaped; `current` outlives it, so that a press the reader thread has not passed on yet is not lost.
+    child: Option<Child>,
+    /// The generation and the keys of the notification the last child belongs to.
+    current: Option<(u64, Vec<String>)>,
+    generation: u64,
+    rx: Receiver<(u64, Msg)>,
+    tx: Sender<(u64, Msg)>,
+}
+
+/// What a child's reader thread says, with the generation of the child: a message of a killed child is of an older one and is ignored.
+enum Msg {
+    Id(u32),
+    /// The first line, which is not an id.
+    Bad(String),
+    Press(Pressed),
+    /// Its output ended: what it said on stderr.
+    Ended(String),
+}
+
+/// One line of notify-send's output.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    Id(u32),
+    Bad(String),
+    Press(Pressed),
+    /// A name that is none of the buttons of this notification.
+    Other,
+}
+
+/// `first`: the first line, which is the id; the later ones are the invoked action.
+fn classify(first: bool, group: bool, line: &str) -> Line {
+    if first {
+        // measured (0.8.8, no session bus): it prints `0` and fails; no server hands out 0, so it is no id
+        return match line.trim().parse() {
+            Ok(id) if id != 0 => Line::Id(id),
+            _ => Line::Bad(line.trim().to_owned()),
+        };
+    }
+    pressed(group, line).map_or(Line::Other, Line::Press)
+}
+
+fn read_lines(serial: u64, group: bool, out: impl Read, err: impl Read, tx: &Sender<(u64, Msg)>) {
+    let mut first = true;
+    for line in BufReader::new(out).lines() {
+        let Ok(line) = line else { break };
+        let m = match classify(first, group, &line) {
+            Line::Id(id) => Msg::Id(id),
+            Line::Bad(t) => Msg::Bad(t),
+            Line::Press(p) => Msg::Press(p),
+            Line::Other => {
+                first = false;
+                continue;
+            }
+        };
+        first = false;
+        if tx.send((serial, m)).is_err() {
+            return;
+        }
+    }
+    let mut said = String::new();
+    let _ = err.take(4096).read_to_string(&mut said);
+    let _ = tx.send((serial, Msg::Ended(said.trim().to_owned())));
 }
 
 /// What a call did, for the log.
@@ -31,7 +103,7 @@ pub enum Done {
 
 impl Desktop {
     /// What a service before this one showed: `ID` on the first line, then the items' keys.
-    pub fn open(runtime: &Path) -> Desktop {
+    pub fn open(runtime: &Path, snooze_minutes: i64) -> Desktop {
         let file = runtime.join("notify");
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines();
@@ -41,16 +113,111 @@ impl Desktop {
         } else {
             Vec::new()
         };
+        let (tx, rx) = channel();
         Desktop {
             file,
             id,
             shown,
             failed: [None; 2],
+            snooze_minutes,
+            child: None,
+            current: None,
+            generation: 0,
+            rx,
+            tx,
+        }
+    }
+
+    /// What was pressed since the last call, with the keys of the notification it was on; a press on one that was replaced or closed is not
+    /// here. A child that ended by itself (a click, a dismissal) is reaped.
+    pub fn pressed(&mut self) -> Vec<(Pressed, Vec<String>)> {
+        let mut out = Vec::new();
+        while let Ok((g, m)) = self.rx.try_recv() {
+            if let (Msg::Press(p), Some((cur, keys))) = (m, &self.current)
+                && g == *cur
+            {
+                out.push((p, keys.clone()));
+            }
+        }
+        if let Some(c) = &mut self.child
+            && matches!(c.try_wait(), Ok(Some(_)))
+        {
+            self.child = None;
+        }
+        out
+    }
+
+    /// Kills and reaps the waiting child: a replace does it before the new one starts, a close after busctl said so (the child exits by itself
+    /// then, (C); the kill covers a server that does not), and a drop.
+    fn stop(&mut self) {
+        self.current = None;
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    /// Starts notify-send and waits for its id. `keys`: what the notification lists; more than one is a group.
+    fn start(&mut self, args: &[String], keys: &[String]) -> Result<u32, String> {
+        let mut c = Command::new("notify-send");
+        c.args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Linux: SIGTERM to it when this thread ends, so that a service that is killed leaves none behind (the thread lives as long as the
+        // process). Elsewhere only `stop` and the drop remove it.
+        daneel_sys::new_session(&mut c);
+        let mut child = c.spawn().map_err(|e| format!("notify-send: {e}"))?;
+        let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("notify-send: no pipes".to_owned());
+        };
+        self.generation += 1;
+        let (serial, group, tx) = (self.generation, keys.len() > 1, self.tx.clone());
+        let reader = std::thread::Builder::new()
+            .name("notify-lines".to_owned())
+            .spawn(move || read_lines(serial, group, out, err, &tx));
+        if reader.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("notify-send: no thread for its output".to_owned());
+        }
+        let end = Instant::now() + DEADLINE;
+        let said = loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(left) {
+                Ok((g, Msg::Id(id))) if g == serial => break Ok(id),
+                Ok((g, Msg::Bad(t))) if g == serial => {
+                    break Err(format!("notify-send said {t:?}, not an id"));
+                }
+                Ok((g, Msg::Ended(e))) if g == serial => break Err(format!("notify-send: {e}")),
+                Ok(_) => {}
+                Err(_) => break Err("notify-send: no id in time".to_owned()),
+            }
+        };
+        match said {
+            Ok(id) => {
+                // the old one only now: if the new one had failed, the old notification keeps its buttons; it waits harmlessly until
+                // killed (B)
+                if let Some(mut old) = self.child.replace(child) {
+                    let _ = old.kill();
+                    let _ = old.wait();
+                }
+                self.current = Some((serial, keys.to_vec()));
+                Ok(id)
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(e)
+            }
         }
     }
 
     /// Done::Shown and Done::Closed only when it was done: the engine keeps it as done then, and only then (audit D5e).
-    pub fn apply(&mut self, a: &Action, shown: &[String]) -> Done {
+    /// `ask`: the notification is for one item that asks, the only kind that has a Snooze button.
+    pub fn apply(&mut self, a: &Action, shown: &[String], ask: bool) -> Done {
         let which = usize::from(matches!(a, Action::Close));
         if self.failed[which].is_some_and(|t| t.elapsed() < BACKOFF) {
             return Done::Nothing;
@@ -60,22 +227,29 @@ impl Desktop {
                 title,
                 body,
                 critical,
-            } => match run("notify-send", &notify_send(title, body, *critical, self.id)) {
-                Ok(out) => match out.trim().parse::<u32>() {
+            } => {
+                let args = notify_send(
+                    title,
+                    body,
+                    *critical,
+                    self.id,
+                    &buttons(shown.len() > 1, self.snooze_minutes, ask),
+                );
+                match self.start(&args, shown) {
                     Ok(id) => {
                         self.id = Some(id);
                         Done::Shown(id)
                     }
-                    Err(_) => Done::Failed(format!("notify-send said {:?}, not an id", out.trim())),
-                },
-                Err(e) => Done::Failed(e),
-            },
+                    Err(e) => Done::Failed(e),
+                }
+            }
             // the id goes only once it is closed: a later Show replaces it then, instead of a second one beside it (audit D5e)
             Action::Close => match self.id {
                 None => Done::Closed(0),
                 Some(id) => match run("busctl", &close(id)) {
                     Ok(_) => {
                         self.id = None;
+                        self.stop();
                         Done::Closed(id)
                     }
                     Err(e) => Done::Failed(e),
@@ -101,6 +275,12 @@ impl Desktop {
     }
 }
 
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 fn run(program: &str, args: &[String]) -> Result<String, String> {
     let mut c = Command::new(program);
     c.args(args);
@@ -111,5 +291,30 @@ fn run(program: &str, args: &[String]) -> Result<String, String> {
             String::from_utf8_lossy(&f.stderr).trim()
         )),
         Err(e) => Err(format!("{program}: {e:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Line, classify};
+    use daneel_infra::notify::Pressed;
+
+    #[test]
+    fn the_childs_lines() {
+        assert_eq!(classify(true, false, "7\n"), Line::Id(7));
+        assert_eq!(classify(true, false, "0"), Line::Bad("0".to_owned()));
+        assert_eq!(classify(true, false, "oops"), Line::Bad("oops".to_owned()));
+        assert_eq!(
+            classify(false, false, "default"),
+            Line::Press(Pressed::Open)
+        );
+        assert_eq!(
+            classify(false, false, "snooze"),
+            Line::Press(Pressed::Snooze)
+        );
+        assert_eq!(classify(false, true, "default"), Line::Press(Pressed::Next));
+        assert_eq!(classify(false, true, "panel"), Line::Press(Pressed::Panel));
+        assert_eq!(classify(false, true, "snooze"), Line::Other);
+        assert_eq!(classify(false, false, ""), Line::Other);
     }
 }

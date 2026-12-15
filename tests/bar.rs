@@ -1224,7 +1224,7 @@ fn the_desktop_is_told_what_waits() {
     let service = l.service();
     l.set_state("host-a", "ask");
     wait("the ask shown", &|t| {
-        t.contains("notify-send -a daneel -p -u critical -- host-a · tab 0 sh asks")
+        t.contains("-a daneel -p -u critical -- host-a · tab 0 sh asks")
     });
     l.set_state("host-a", "busy");
     wait("closed", &|t| {
@@ -1740,6 +1740,325 @@ fn a_desktop_notification_is_in_the_missed_list() {
             && t.lines()
                 .any(|r| r.contains("! host-a 0 sh") && r.trim_end().ends_with("asks"))
     });
+}
+
+/// Board 47 (D5e cut 2b): a desktop notification's buttons. notify-send is a fake that understands `-A` as the real one does (measured, 0.8.8: it
+/// prints the id, waits, prints the invoked action's name): it makes a fifo named by its pid, prints the id, and prints what the test writes
+/// into the fifo. It dies of SIGTERM as the real one does (`read` is a builtin: nothing is left waiting behind the shell).
+fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBuf)> {
+    let l = Lab::with(test, POLL, &["host-c", "outer"], |h| {
+        format!("{},\"notify\":{{\"delay_s\":1}}", own(true)(h))
+    })?;
+    let said = l.h.path("notified");
+    let calls = l.h.path("calls-fifo");
+    std::fs::create_dir_all(&calls).expect("mkdir");
+    let script = format!(
+        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) mkfifo '{dir}'/$$.fifo ;; esac\necho 7\ncase \" $* \" in *' -A '*) read a <'{dir}'/$$.fifo; echo \"$a\" ;; esac\n",
+        said = said.display(),
+        fail = l.h.path("fail-next").display(),
+        dir = calls.display()
+    );
+    for (name, body) in [("notify-send", script.as_str()), ("busctl", "#!/bin/sh\n")] {
+        let file = l.h.path("guard").join(name);
+        std::fs::write(&file, body).expect("write");
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+    }
+    l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+    l.h.tmux("outer", &["new-window", "-d"]);
+    l.attach();
+    Some((l, said, calls))
+}
+
+/// The pids of the fake notify-send children, as their fifos name them, oldest first.
+fn fakes(calls: &std::path::Path) -> Vec<u32> {
+    let mut pids: Vec<u32> = std::fs::read_dir(calls)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".fifo")?.parse().ok())
+        .collect();
+    pids.sort_unstable();
+    pids
+}
+
+fn alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[track_caller]
+fn wait_said(said: &std::path::Path, what: &str, pred: impl Fn(&str) -> bool) {
+    daneel_lab::until(
+        what,
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let t = std::fs::read_to_string(said).unwrap_or_default();
+            if pred(&t) { Ok(()) } else { Err(t) }
+        },
+    );
+}
+
+/// The one fake that waits, once it is there.
+#[track_caller]
+fn the_fake(calls: &std::path::Path, nth: usize) -> u32 {
+    daneel_lab::until(
+        "the fake notify-send waits",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            fakes(calls)
+                .get(nth)
+                .copied()
+                .ok_or(format!("{:?}", fakes(calls)))
+        },
+    )
+}
+
+fn press(calls: &std::path::Path, pid: u32, name: &str) {
+    std::fs::write(calls.join(format!("{pid}.fifo")), format!("{name}\n")).expect("press");
+}
+
+/// "Open" (and a click on the body, the default action) takes the client to the window of the pane that asks.
+#[test]
+fn the_desktop_buttons_open_the_pane() {
+    let Some((l, said, calls)) = buttons_lab("btn-open") else {
+        return;
+    };
+    // a window that no client shows, on this machine: its ask is sent
+    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:5"]);
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", "main:5", "@claude", "ask"],
+    );
+    let _service = l.service();
+    wait_said(&said, "the ask shown with its buttons", |t| {
+        t.contains(
+            "-A default=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-c · tab 5",
+        )
+    });
+    let pid = the_fake(&calls, 0);
+    let shown = || {
+        l.h.tmux("host-c", &["list-clients", "-F", "#{window_index}"])
+    };
+    assert_eq!(shown().lines().collect::<Vec<_>>(), ["0", "0"]);
+    press(&calls, pid, "default");
+    daneel_lab::until(
+        "every client is at the window",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let s = shown();
+            if s.lines().all(|w| w == "5") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+}
+
+/// "Snooze 15 m" snoozes the item: the counts and the panel's queue say so.
+#[test]
+fn the_desktop_buttons_snooze() {
+    let Some((l, said, calls)) = buttons_lab("btn-snooze") else {
+        return;
+    };
+    let _service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    wait_said(&said, "the ask shown", |t| {
+        t.contains("-- host-a · tab 0 sh asks")
+    });
+    let (_, v) = l.ls();
+    assert_eq!(counts(&v, "blocked"), 1, "{v}");
+    press(&calls, the_fake(&calls, 0), "snooze");
+    l.wait("snoozed: not in the counts, still listed", |v| {
+        counts(v, "blocked") == 0
+            && counts(v, "snoozed") == 1
+            && state(v, "host-a") == Some("blocked")
+    });
+}
+
+fn counts(v: &Value, key: &str) -> i64 {
+    v.get("counts")
+        .and_then(|c| c.get(key))
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
+}
+
+/// A second item replaces the notification: the first notify-send is killed and reaped (none left of it, not even a zombie), and the new one
+/// has the group's buttons. A press on the group's "Open the panel" does not touch the items.
+#[test]
+fn a_replace_kills_the_old_child_and_the_service_the_last() {
+    let Some((l, said, calls)) = buttons_lab("btn-replace") else {
+        return;
+    };
+    let service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    let first = the_fake(&calls, 0);
+    assert!(alive(first));
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the group", |t| {
+        t.contains("-A default=Go to the next -A panel=Open the panel -a daneel -p -u critical -r 7 -- 2 need you")
+    });
+    let second = the_fake(&calls, 1);
+    daneel_lab::until(
+        "the first child is gone, reaped",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if alive(first) {
+                Err(format!("{first} is still there"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(alive(second));
+    // the service ends: its child goes with it
+    drop(service);
+    daneel_lab::until(
+        "the last child is gone",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if alive(second) {
+                Err(format!("{second} is still there"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+}
+
+/// Only an ask has a Snooze button: an error has Open alone.
+#[test]
+fn the_desktop_buttons_of_an_error_are_open_alone() {
+    let Some((l, said, _)) = buttons_lab("btn-error") else {
+        return;
+    };
+    let _service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "error");
+    wait_said(&said, "the error shown with Open alone", |t| {
+        t.contains("notify-send -A default=Open -a daneel -p -u normal -- host-a · tab 0 sh error")
+    });
+}
+
+/// A new child that fails leaves the old one, and its buttons, alone: the old one is killed only once the new one gave its id.
+#[test]
+fn a_failed_replace_keeps_the_old_child() {
+    let Some((l, said, calls)) = buttons_lab("btn-keep") else {
+        return;
+    };
+    let _service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    let first = the_fake(&calls, 0);
+    // the next notify-send logs its call and fails with no id
+    std::fs::write(l.h.path("fail-next"), "").expect("write");
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the group was tried", |t| {
+        t.contains("-- 2 need you")
+    });
+    daneel_lab::until(
+        "the failing call ran",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if l.h.path("fail-next").exists() {
+                Err("not yet".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(
+        alive(first),
+        "the old child was killed by a replace that failed"
+    );
+    assert_eq!(fakes(&calls), [first]);
+}
+
+/// Two asks on this machine in windows that no client shows: one notification, "2 need you", with its fake waiting.
+fn group_up(test: &str) -> Option<(Lab, std::path::PathBuf, u32, Service)> {
+    let (l, said, calls) = buttons_lab(test)?;
+    for w in ["main:5", "main:6"] {
+        l.h.tmux("host-c", &["new-window", "-d", "-t", w]);
+    }
+    let service = l.service();
+    l.wait("both hosts", served);
+    for w in ["main:5", "main:6"] {
+        l.h.tmux("host-c", &["set-option", "-p", "-t", w, "@claude", "ask"]);
+    }
+    wait_said(&said, "the group", |t| {
+        t.contains("-A default=Go to the next -A panel=Open the panel")
+    });
+    let pid = the_fake(&calls, 0);
+    Some((l, calls, pid, service))
+}
+
+/// A group's "Go to the next" (and a click on its body) takes the client to the first of the queue, as prefix a does.
+#[test]
+fn the_group_button_goes_to_the_next() {
+    let Some((l, calls, pid, _service)) = group_up("btn-next") else {
+        return;
+    };
+    let shown = || {
+        l.h.tmux("host-c", &["list-clients", "-F", "#{window_index}"])
+    };
+    assert_eq!(shown().lines().collect::<Vec<_>>(), ["0", "0"]);
+    press(&calls, pid, "default");
+    daneel_lab::until(
+        "every client is at one of the asking windows",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let s = shown();
+            if s.lines().all(|w| w == "5" || w == "6") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+}
+
+/// A group's "Open the panel" opens the panel's popup on a client: its screen shows the panel.
+#[test]
+fn the_group_button_opens_the_panel() {
+    let Some((l, calls, pid, _service)) = group_up("btn-panel") else {
+        return;
+    };
+    // what the popup's program finds its configuration and the service by
+    for (k, v) in [
+        ("XDG_CONFIG_HOME", l.h.path("c")),
+        ("XDG_RUNTIME_DIR", l.h.runtime().to_path_buf()),
+    ] {
+        l.h.tmux(
+            "host-c",
+            &["set-environment", "-g", k, &v.display().to_string()],
+        );
+    }
+    press(&calls, pid, "panel");
+    daneel_lab::until(
+        "a client shows the panel",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let t: String = ["main:0", "main:1"]
+                .iter()
+                .map(|w| l.h.tmux("outer", &["capture-pane", "-p", "-t", w]))
+                .collect();
+            if t.contains("need you ·") || t.contains("filter by host") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.

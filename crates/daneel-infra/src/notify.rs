@@ -303,18 +303,72 @@ impl Engine {
 
 pub use daneel_core::config::quiet_hours;
 
+/// What a button of the desktop notification does. One item: the body and "Open" are `Open`, "Snooze" is `Snooze`; a group ("2 need you"): the
+/// body and "Go to the next" are `Next`, "Open the panel" is `Panel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Open,
+    Snooze,
+    Next,
+    Panel,
+}
+
+/// notify-send's `-A` arguments: the first button is the `default` action, so a click on the body does the same (DECISION d5e-buttons).
+/// `group`: more than one item in the notification; `ask`: the one item asks (Snooze is for an ask only).
+pub fn buttons(group: bool, snooze_minutes: i64, ask: bool) -> Vec<String> {
+    if !group && !ask {
+        // an error or a done item cannot be snoozed (board 47): Open alone
+        return vec!["-A".to_owned(), "default=Open".to_owned()];
+    }
+    let (first, second) = if group {
+        (
+            "default=Go to the next".to_owned(),
+            "panel=Open the panel".to_owned(),
+        )
+    } else {
+        (
+            "default=Open".to_owned(),
+            format!("snooze=Snooze {snooze_minutes} m"),
+        )
+    };
+    ["-A".to_owned(), first, "-A".to_owned(), second].to_vec()
+}
+
+/// What notify-send printed after the id: the invoked action's name on its own line (libnotify 0.8.8, measured against a notification server
+/// on a private bus: `-p -A default=Open -A snooze=…` prints the id, then the name, and exits 0; `-A` implies `--wait`). A close (the
+/// server's CloseNotification, or a dismissal) prints the id only. `None`: not a name of this group's buttons.
+pub fn pressed(group: bool, name: &str) -> Option<Pressed> {
+    match (group, name.trim_end()) {
+        (false, "default") => Some(Pressed::Open),
+        (false, "snooze") => Some(Pressed::Snooze),
+        (true, "default") => Some(Pressed::Next),
+        (true, "panel") => Some(Pressed::Panel),
+        _ => None,
+    }
+}
+
 /// notify-send's argv for an action (libnotify 0.8.8: -p prints the id, -r replaces one; measured); `--` before the text, the body's
-/// markup escaped (what is in it comes from other machines). `replace`: the id shown, if any.
-pub fn notify_send(title: &str, body: &str, critical: bool, replace: Option<u32>) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "-a",
-        "daneel",
-        "-p",
-        "-u",
-        if critical { "critical" } else { "normal" },
-    ]
-    .map(str::to_owned)
-    .to_vec();
+/// markup escaped (what is in it comes from other machines). `replace`: the id shown, if any. `buttons`: `buttons()`'s arguments, put
+/// first so that the rest keeps its place. After a replace the OLD waiting client waits for ever and never gets the action, only the new one
+/// prints it (measured): the provider kills the previous child.
+pub fn notify_send(
+    title: &str,
+    body: &str,
+    critical: bool,
+    replace: Option<u32>,
+    buttons: &[String],
+) -> Vec<String> {
+    let mut a: Vec<String> = buttons.to_vec();
+    a.extend(
+        [
+            "-a",
+            "daneel",
+            "-p",
+            "-u",
+            if critical { "critical" } else { "normal" },
+        ]
+        .map(str::to_owned),
+    );
     if let Some(id) = replace {
         a.push("-r".to_owned());
         a.push(id.to_string());
@@ -618,7 +672,7 @@ mod tests {
     #[test]
     fn what_notify_send_and_busctl_are_given() {
         assert_eq!(
-            notify_send("-oops", "a <b> & c", true, Some(7)),
+            notify_send("-oops", "a <b> & c", true, Some(7), &[]),
             [
                 "-a",
                 "daneel",
@@ -633,10 +687,42 @@ mod tests {
             ]
         );
         assert_eq!(
-            notify_send("t", "", false, None),
+            notify_send("t", "", false, None, &[]),
             ["-a", "daneel", "-p", "-u", "normal", "--", "t"]
         );
+        let one = notify_send("t", "", false, None, &buttons(false, 15, true));
+        assert_eq!(one[..4], ["-A", "default=Open", "-A", "snooze=Snooze 15 m"]);
+        assert_eq!(one[4..], ["-a", "daneel", "-p", "-u", "normal", "--", "t"]);
+        assert_eq!(
+            buttons(false, 15, false),
+            ["-A", "default=Open"],
+            "error or done"
+        );
+        assert_eq!(buttons(false, 15, true).len(), 4, "ask");
+        assert_eq!(buttons(true, 15, false), buttons(true, 15, true), "a group");
+        assert_eq!(
+            notify_send("2 need you", "", true, Some(7), &buttons(true, 15, true))[..6],
+            [
+                "-A",
+                "default=Go to the next",
+                "-A",
+                "panel=Open the panel",
+                "-a",
+                "daneel"
+            ]
+        );
         assert_eq!(close(7).last().map(String::as_str), Some("7"));
+    }
+
+    #[test]
+    fn what_the_child_prints_after_the_id() {
+        assert_eq!(pressed(false, "default"), Some(Pressed::Open));
+        assert_eq!(pressed(false, "snooze\n"), Some(Pressed::Snooze));
+        assert_eq!(pressed(false, "panel"), None);
+        assert_eq!(pressed(true, "default"), Some(Pressed::Next));
+        assert_eq!(pressed(true, "panel"), Some(Pressed::Panel));
+        assert_eq!(pressed(true, "snooze"), None);
+        assert_eq!(pressed(true, ""), None);
     }
 
     /// Audit D5e: an action the provider did not do is worked out again (a held Close is not lost); something new where the person is not
