@@ -2,6 +2,7 @@
 
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
+pub use daneel_transport::new::Checked;
 pub use daneel_transport::new::{Made, PROGRAMS, check};
 use daneel_transport::{Agents, Role};
 use std::path::Path;
@@ -77,6 +78,27 @@ pub fn create(
     first_free(&base, name.is_some(), |n| {
         daneel_transport::new::new_window(config, host, &server, folder, program, n, deadline)
     })
+}
+
+/// new's dry run: the name it would have, and what could be checked on the host (hand check f7200f5).
+pub fn dry(
+    config: &Config,
+    host: &Host,
+    folder: &str,
+    program: &str,
+    name: Option<&str>,
+) -> Result<(String, daneel_transport::new::Checked), Error> {
+    let base = name.map_or_else(|| default_name(folder), str::to_owned);
+    check(folder, program, &base)?;
+    let checked = daneel_transport::new::new_check(
+        config,
+        host,
+        folder,
+        program,
+        &base,
+        Duration::from_secs(15),
+    )?;
+    Ok((base, checked))
 }
 
 #[cfg(test)]

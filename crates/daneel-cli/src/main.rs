@@ -1025,13 +1025,33 @@ fn new_session(a: &Args, folder: &str, program: &str) -> Result<Output, Error> {
         ])
     };
     if a.dry_run {
-        let n = a.name.clone().unwrap_or_else(|| made::default_name(folder));
-        made::check(folder, program, &n)?;
+        // hand check f7200f5: the same checks as the real run, on the host (new-check), nothing made
+        let (n, checked) = made::dry(&c, host, folder, program, a.name.as_deref())?;
+        let (how, word) = match checked {
+            made::Checked::Host => (
+                format!(
+                    "checked on {}: the folder, the home, the program; a name taken is said when it is made",
+                    host.name
+                ),
+                "host",
+            ),
+            made::Checked::Arguments => (
+                format!(
+                    "only the arguments were checked: {}'s agent is older, or this login is the service's key",
+                    host.name
+                ),
+                "arguments",
+            ),
+        };
         let text = format!(
-            "would start {program} in {folder} on {} as {n} (not done: --dry-run)\n",
+            "would start {program} in {folder} on {} as {n} (not done: --dry-run) · {how}\n",
             host.name
         );
-        return Ok(Output::ok(text, plan(&n)));
+        let mut data = plan(&n);
+        if let Value::Object(f) = &mut data {
+            f.push(("checked".to_owned(), Value::from(word)));
+        }
+        return Ok(Output::ok(text, data));
     }
     let (n, m) = made::create(
         &c,

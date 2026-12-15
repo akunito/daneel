@@ -117,6 +117,56 @@ pub fn new_window(
     )
 }
 
+/// What new's dry run could check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// On the host: the folder, the home or a root, the program on its PATH (all new checks before tmux).
+    Host,
+    /// The arguments only: the host's agent does not know new-check (older), or this login is the service's restricted key.
+    Arguments,
+}
+
+/// new's dry run (hand check f7200f5: `--dry-run /etc` said it would start one): the agent's new-check, over the user's own login as new.
+/// Nothing is made; whether the name is taken is tmux's, so not known here.
+pub fn new_check(
+    config: &Config,
+    host: &Host,
+    folder: &str,
+    program: &str,
+    name: &str,
+    deadline: Duration,
+) -> Result<Checked, Error> {
+    check(folder, program, name)?;
+    let nonce = nonce();
+    // a server id of the right shape: new-check asks no server
+    let mut args = vec!["new-check", "0-0", folder, program, name, nonce.as_str()];
+    args.extend(host.new_roots.iter().map(String::as_str));
+    let (mut c, input) = own_login(config, host, &args)?;
+    let f = run_with(&mut c, input, deadline, 1 << 16).map_err(|e| match e {
+        RunError::Timeout => Error::new(
+            Code::HostTimeout,
+            format!("no answer within {} s", deadline.as_secs()),
+        ),
+        RunError::TooLarge => Error::new(Code::AgentProtocol, "more than an answer to new-check"),
+        RunError::Io(e) => Error::new(Code::Spawn, format!("its answer was lost: {e}")),
+        RunError::Spawn(e) => Error::new(Code::Spawn, format!("cannot run ssh: {e}")),
+    })?;
+    let out = String::from_utf8_lossy(&f.stdout);
+    let said = format!("NEWOK {nonce}");
+    let last = out.lines().next_back().unwrap_or_default();
+    match f.status.code() {
+        Some(0) if out.lines().any(|l| l == said) => Ok(Checked::Host),
+        Some(0) => Err(Error::new(
+            Code::AgentProtocol,
+            "the agent's answer to new-check is not understood",
+        )),
+        Some(2) if last == "ERR unknown_verb" => Ok(Checked::Arguments),
+        // its refusals are new's
+        _ => made(&f, &nonce, "0-0", &host.name, (folder, program), host.local)
+            .map(|_| Checked::Host),
+    }
+}
+
 /// The agent with these arguments over the user's own login (as history: a connection of its own, nothing forwarded, never the service's
 /// key), the script on stdin for a host where it is sent along; this machine's own agent here.
 fn own_login(config: &Config, host: &Host, args: &[&str]) -> Result<(Command, Stdio), Error> {

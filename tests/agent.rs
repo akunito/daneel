@@ -729,10 +729,14 @@ fn new_takes_only_its_shapes() {
         (["1-1", "/", "shell", "n"], Some("/tmp"), "outside_home"),
         (["1-1", "/tmp", "shell", "n"], None, "no_home"),
     ] {
-        for shell in shells() {
+        // new-check, new's dry run, refuses the same way (hand check f7200f5)
+        for (shell, verb) in shells()
+            .into_iter()
+            .flat_map(|s| [(s, "new"), (s, "new-check")])
+        {
             let mut c = Command::new(shell);
             c.arg(AGENT)
-                .arg("new")
+                .arg(verb)
                 .args(args)
                 .arg(NONCE)
                 .env_clear()
@@ -749,7 +753,7 @@ fn new_takes_only_its_shapes() {
                     String::from_utf8_lossy(&o.stdout).into_owned()
                 ),
                 (Some(2), format!("ERR {err}\n")),
-                "{shell} {args:?}"
+                "{shell} {verb} {args:?}"
             );
         }
     }
@@ -770,6 +774,52 @@ fn new_takes_only_its_shapes() {
             "{shell}"
         );
     }
+}
+
+/// new-check passes what new would take, asking nothing of tmux (no server here: new itself says 22); the environment cannot make a real
+/// new a check (check_only is the script's own).
+#[test]
+fn new_check_passes_without_tmux() {
+    // a home of its own: / is no home (the agent's rule)
+    let home = std::env::temp_dir().join(format!("daneel-newcheck-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("src")).expect("mkdir");
+    let (home_s, folder) = (
+        home.to_str().expect("UTF-8"),
+        format!("{}/src", home.display()),
+    );
+    for shell in shells() {
+        let run = |verb: &str, env: Option<(&str, &str)>| {
+            let mut c = Command::new(shell);
+            c.arg(AGENT)
+                .args([verb, "1-1", folder.as_str(), "shell", "n", NONCE])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("LC_ALL", "C.UTF-8")
+                .env("HOME", home_s)
+                .env("DANEEL_TMUX_SOCKET", "/nonexistent/none");
+            if let Some((k, v)) = env {
+                c.env(k, v);
+            }
+            let o = c.output().expect("spawn agent");
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned(),
+            )
+        };
+        assert_eq!(
+            run("new-check", None),
+            (Some(0), format!("NEWOK {NONCE}\n")),
+            "{shell}"
+        );
+        let real = run("new", Some(("check_only", "1")));
+        assert_ne!(
+            real.0,
+            Some(0),
+            "{shell}: a real new went to tmux, which is not there: {real:?}"
+        );
+        assert!(!real.1.contains("NEWOK"), "{shell}: {real:?}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// Board 46's `new` on a real server: a window in the folder, named as given (tmux would expand `#{…}` in -n and -c, and end the command at

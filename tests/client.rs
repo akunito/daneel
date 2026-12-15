@@ -830,6 +830,32 @@ fn new_makes_a_session_on_a_host() {
         Some("homedir"),
         "{v}"
     );
+    assert_eq!(
+        v.get("data")
+            .and_then(|d| d.get("checked"))
+            .and_then(Value::as_str),
+        Some("host"),
+        "{v}"
+    );
+    // hand check f7200f5: --dry-run refuses what the real run refuses, on the host, and makes nothing
+    let gone = format!("{folder}/nonexistent");
+    for (args, want) in [
+        (
+            vec!["--dry-run", "new", "--on", "host-a", "/etc", "shell"],
+            "outside_home",
+        ),
+        (
+            vec!["--dry-run", "new", "--on", "host-a", gone.as_str(), "shell"],
+            "folder_missing",
+        ),
+        (
+            vec!["--dry-run", "new", "--on", "host-a", folder, "claude"],
+            "program_missing",
+        ),
+    ] {
+        let (rc, v) = json(&h, &args);
+        assert_eq!((rc, code(&v)), (3, Some(want)), "{args:?}: {v}");
+    }
     assert_eq!(windows(), before, "--dry-run made something");
     let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "shell"]);
     assert_eq!(rc, 0, "{v}");

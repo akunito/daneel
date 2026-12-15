@@ -19,6 +19,9 @@
 #                                     now, 22 no server answers, 1 tmux failed or did not answer in time (the window may be there: never ask again,
 #                                     look). FOLDER must be in the login's home or under a ROOT (hosts.<name>.new_roots), both as their real
 #                                     paths. Over the user's own login only: never on the forced key's list
+#   daneel-agent new-check SERVER FOLDER PROGRAM NAME NONCE [ROOT...]
+#                                     new's dry run: every check new makes before tmux (folder, home or ROOT, program on the PATH), then
+#                                     `NEWOK NONCE` and exit 0; asks nothing of tmux, so a name taken is not known. Over the user's own login only
 #   daneel-agent dirs FOLDER NONCE [ROOT...]
 #                                     board 46's folders and programs, read only (see dirs_verb), under the same rule as new: FOLDER in
 #                                     the login's home or under a ROOT. Over the user's own login only
@@ -460,6 +463,11 @@ new_verb() {
 		program_at "$program"
 		case $? in 0) command=$at ;; 2) fail bad_program_path 2 ;; *) fail not_on_path 2 ;; esac
 	fi
+	# new-check, new's dry run (hand check f7200f5): every check above, nothing asked of tmux. The name's being taken is tmux's to say.
+	if [ "$check_only" = 1 ]; then
+		printf 'NEWOK %s\n' "$nonce"
+		exit 0
+	fi
 	limits
 	NL='
 '
@@ -470,12 +478,18 @@ new_verb() {
 # All at the end and in one piece: streamed, half a script does nothing. And what it runs does not get to read the rest of it.
 main() {
 	verb=${1-}
+	# set here, never from the environment: a real new is never only a check
+	check_only=0
 	if [ "$verb" = view ]; then
 		view "${2-}" "${3-}" <&4
 	fi
 	# Before the forced key's branch, as view: under that key the first word is always `forced`.
 	if [ "$verb" = history ]; then
 		history_verb "${2-}" "${3-}" "${4-}" "${5-}" "${6-}"
+	fi
+	if [ "$verb" = new-check ]; then
+		check_only=1
+		verb=new
 	fi
 	if [ "$verb" = new ]; then
 		shift
