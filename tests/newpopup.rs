@@ -94,11 +94,29 @@ fn it_takes_the_client_to_the_window_it_made_on_this_machine() {
     // shell is the last program: the agent programs are not on the lab's PATH
     l.send(&["Tab"]);
     let s = l.sees("(•) claude");
+    // each Right waits for its redraw: checked before the screen moved, four quick Rights went round to claude again under a loaded run
+    let chosen = |s: &str| {
+        s.split("(•) ")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .unwrap_or("")
+            .to_owned()
+    };
     for _ in 0..4 {
-        if l.screen().contains("(•) shell") {
+        let now = chosen(&l.screen());
+        if now == "shell" {
             break;
         }
         l.send(&["Right"]);
+        until(
+            "Right to move the choice",
+            Duration::from_secs(10),
+            Duration::from_millis(10),
+            || {
+                let s = l.screen();
+                if chosen(&s) != now { Ok(()) } else { Err(s) }
+            },
+        );
     }
     let s2 = l.sees("(•) shell");
     assert!(s2.contains("go to it"), "{s}\n{s2}");
