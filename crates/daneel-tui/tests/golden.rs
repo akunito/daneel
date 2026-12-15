@@ -83,7 +83,7 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 11] = [
+const SETTINGS: [(&str, usize, usize); 13] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
@@ -95,6 +95,8 @@ const SETTINGS: [(&str, usize, usize); 11] = [
     ("settings-keyscheck-100x30", 100, 30),
     ("settings-hosts-140x30", 140, 30),
     ("settings-hosts-ssh-140x30", 140, 30),
+    ("settings-hosts-add-140x30", 140, 30),
+    ("settings-hosts-remove-140x30", 140, 30),
 ];
 
 fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
@@ -215,7 +217,10 @@ fn settings_frames() {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
             "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
             "settings-capture-100x30" | "settings-keyscheck-100x30" => keys_settings(),
-            "settings-hosts-140x30" | "settings-hosts-ssh-140x30" => hosts_settings(),
+            "settings-hosts-140x30"
+            | "settings-hosts-ssh-140x30"
+            | "settings-hosts-add-140x30"
+            | "settings-hosts-remove-140x30" => hosts_settings(),
             _ => settings(Section::Bar, Vec::new()),
         };
         match name {
@@ -266,6 +271,19 @@ fn settings_frames() {
                     s.key(Key::Up);
                     s.key(Key::BackTab);
                 }
+            }
+            "settings-hosts-add-140x30" => {
+                // + tablet, ⏎, then ↓ takes the first offer: step 2 with the name typed and its ssh chosen
+                s.offers = vec!["box-1".to_owned(), "box-2".to_owned()];
+                s.key(Key::Char('+'));
+                type_text(&mut s, "tablet");
+                s.key(Key::Enter);
+                s.key(Key::Down);
+            }
+            "settings-hosts-remove-140x30" => {
+                // X on host-b
+                s.key(Key::Down);
+                s.key(Key::Char('X'));
             }
             _ => {}
         }

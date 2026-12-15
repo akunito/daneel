@@ -27,7 +27,7 @@
                                                                                                                                             |
                                                                                                                                             |
  ↑↓ row ←→ section / search all keys · wake, colour: not built yet                                                                          |
- tab cell · ⏎ edit · space toggle · A apply · U revert all · u revert · esc close                                                           |
+ tab cell · ⏎ edit · + add · D doctor · X remove · A apply · U revert all · u revert · esc close                                            |
 
 .aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb...................................................................................aaaaaaaaaa..bbb.|
 cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........aaaaaaaaaaa...................|
@@ -58,7 +58,7 @@ cccccccccccccccccccc....cccccccccccccccc........................................
 ............................................................................................................................................|
 ............................................................................................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb............................................|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad

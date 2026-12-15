@@ -1,0 +1,67 @@
+ daneel settings › hosts   host-a · files                                                                                               esc |
+ General          0   hosts  2 hosts + 1 being added · order, alias, on, ssh, deliver, wake, colour · every onpending · 0                   |
+ Hosts            9                                                                                                                         |
+ Bar              0     name     alias   on  ssh                    deliver    wake          colour   now     nothing pending               |
+ Mouse & drag     0     host-a   host-a  on  this machine · no ssh  installed  —             —        —       A apply  U revert all         |
+ Keys             0     host-b   hb      on  host-b.example.org     streamed   —             —        —                                     |
+ Theme            0     host-c   host-c  off host-c                 installed  —             —        —                                     |
+ Motion           0   ● +tablet  tablet  off box-1                  installed  —             —        adding                                |
+ Notifications    0     hosts.host-a.alias · what the bar, the panel and the menus show for it; the name sta…                               |
+ Privacy & expo…  0     add host  1 name ✓ tablet › 2 ssh box-1█   ssh from ~/.ssh/config                                                   |
+ Plugins          0     offers  box-1   box-2                                                                                               |
+ Advanced         0                                                                                                                         |
+                        every host             value                                     source      scope                                  |
+ layers, last wins      poll.interval_ms       2000                                      config.toml shared                                 |
+ default                reconnect.max_ms                                                 default     shared                                 |
+ config.toml            ssh.connect_timeout_ms                                           default     shared                                 |
+ config.d/*                                                                                                                                 |
+ machine.host-a                                                                                                                             |
+ local.toml                                                                                                                                 |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+                                                                                                                                            |
+ ↑↓ row ←→ section / search all keys · wake, colour: not built yet                                                                          |
+ ↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel                                                                                      |
+
+.aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb...............................................................................................bbb.|
+cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaa...................|
+dddddddddddddddddddd........................................................................................................................|
+cccccccccccccccccccc....bbbb.....bbbbb...bb..bbb....................bbbbbbb....bbbb..........bbbbbb...bbb.....bbbbbbbbbbbbbbb...............|
+cccccccccccccccccccc..dddddddddddeeeeeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.ccccccccccccccccccccc.........|
+cccccccccccccccccccc....cccccc...cc......bb..cccccccccccccccccc.....cccccccc...b.............b........b.....................................|
+cccccccccccccccccccc....cccccc...bbbbbb..ccc.cccccc.................bbbbbbbbb..b.............b........b.....................................|
+cccccccccccccccccccc..a.aaaaaaa..aaaaaa..aaa.aaaaa..................aaaaaaaaa..b.............b........aaaaaa................................|
+cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
+cccccccccccccccccccc....aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...................................................|
+cccccccccccccccccccc....bbbbbb.ddddddd.ccccccc..............................................................................................|
+cccccccccccccccccccc........................................................................................................................|
+........................bbbbbbbbbb.............bbbbb.....................................bbbbbb......bbbbb..................................|
+.bbbbbbbbbbbbbbbbb......cccccccccccccccc.......cccc......................................bbbbbbbbbbb.bbbbbb.................................|
+.bbbbbbb................cccccccccccccccc.................................................bbbbbbb.....bbbbbb.................................|
+.bbbbbbbbbbb............cccccccccccccccccccccc...........................................bbbbbbb.....bbbbbb.................................|
+.bbbbbbbbbb.................................................................................................................................|
+.bbbbbbbbbbbbbb.............................................................................................................................|
+.bbbbbbbbbb.................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+............................................................................................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................................................................................|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#c9d1dc
+d: fg=#c9d1dc bg=#2a3242
+e: fg=#c9d1dc bg=#2a3242 bold underline
