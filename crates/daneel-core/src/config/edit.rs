@@ -258,6 +258,7 @@ pub fn typed(key: &str, text: &str) -> Value {
             | Kind::Program
             | Kind::Path
             | Kind::Hours
+            | Kind::Colour
             | Kind::Size(..),
         ) => as_text(),
         Some(Kind::Keys) if !text.trim_start().starts_with('[') => as_text(),

@@ -895,6 +895,69 @@ fn keys_check_says_what_moved() {
     );
 }
 
+/// Board 39: `daneel theme check` is green on a preset and says how many tokens are own; a low token is a line each, and rc stays 0.
+#[test]
+fn theme_check_says_what_is_low() {
+    let a = Home::new("theme-check");
+    let run = |a: &Home, args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(["theme", "check"])
+            .args(args)
+            .env_clear()
+            .env("HOME", &a.0)
+            .env("XDG_CONFIG_HOME", a.0.join("c"))
+            .output()
+            .expect("spawn");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    a.put("config.toml", "[theme.tokens]\nactive = \"#ffffff\"\n");
+    let (rc, text) = run(&a, &[]);
+    assert_eq!(rc, Some(0));
+    assert_eq!(
+        text,
+        "✓ every ink is 4.5 or more on its grounds (dark, 1 own token)\n"
+    );
+    a.put("config.toml", "[theme]\nname = \"light\"\n");
+    let (_, text) = run(&a, &[]);
+    assert_eq!(
+        text,
+        "✓ every ink is 4.5 or more on its grounds (light, 0 own tokens)\n"
+    );
+    a.put("config.toml", "[theme.tokens]\ndim = \"#6b7487\"\n");
+    let (rc, text) = run(&a, &[]);
+    assert_eq!(rc, Some(0));
+    assert!(
+        text.contains("⚠ dim on status is 3.5, under 4.5 (theme.tokens.dim)\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("⚠ dim on selected is 2.7, under 4.5 (theme.tokens.dim)\n"),
+        "{text}"
+    );
+    assert!(!text.contains('✓'), "{text}");
+    let (rc, text) = run(&a, &["--json"]);
+    assert_eq!(rc, Some(0));
+    let v = parse(&text).expect("json");
+    let data = v.get("data").expect("data");
+    assert_eq!(data.get("name").and_then(Value::as_str), Some("dark"));
+    assert_eq!(
+        data.get("own").and_then(Value::as_array).map(<[_]>::len),
+        Some(1)
+    );
+    assert!(
+        data.get("low")
+            .and_then(Value::as_array)
+            .is_some_and(|l| l.len() >= 3)
+    );
+    // refuse: the configuration is an error, and so is the check
+    a.put(
+        "config.toml",
+        "[theme]\ncontrast = \"refuse\"\n[theme.tokens]\ndim = \"#6b7487\"\n",
+    );
+    let (rc, _) = run(&a, &[]);
+    assert_ne!(rc, Some(0));
+}
+
 /// Board 38: `--section keys` is the settings popup's Keys section, panel.preset and panel.keys, and nothing else.
 #[test]
 fn export_of_the_keys_section() {

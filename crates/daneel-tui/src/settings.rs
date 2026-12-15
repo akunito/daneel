@@ -2207,18 +2207,16 @@ mod tests {
             .expect(key);
     }
 
-    /// Every key of the registry is in one section; Theme and Plugins have none yet (D6c, board 11).
+    /// Every key of the registry is in one section; Plugins has none yet (board 11).
     #[test]
     fn every_key_has_a_section() {
         for k in keys::ALL {
             let s = Section::of(k.name);
             assert!(Section::ALL.contains(&s), "{}", k.name);
-            assert!(
-                !matches!(s, Section::Theme | Section::Plugins),
-                "{} in {s:?}",
-                k.name
-            );
+            assert!(!matches!(s, Section::Plugins), "{} in {s:?}", k.name);
         }
+        assert_eq!(Section::of("theme.name"), Section::Theme);
+        assert_eq!(Section::of("theme.tokens.dim"), Section::Theme);
         assert_eq!(Section::of("panel.keys.open"), Section::Keys);
         assert_eq!(Section::of("panel.preset"), Section::Keys);
         assert_eq!(Section::of("panel.size"), Section::General);

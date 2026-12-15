@@ -51,26 +51,207 @@ pub const TINT_DONE_LIGHT: u32 = 0xdde8de;
 pub const TINT_ASKS_LIGHT: u32 = 0xefe0d6;
 pub const TINT_ERROR_LIGHT: u32 = 0xf4dcdf;
 
+/// The tokens a person may set (board 39), in the board's order; `Theme` has one field each.
+pub const TOKENS: [&str; 20] = [
+    "ground",
+    "status",
+    "text",
+    "dim",
+    "active",
+    "ui",
+    "host",
+    "asks",
+    "error",
+    "done",
+    "working",
+    "pill",
+    "counts",
+    "host_chip",
+    "host_tag",
+    "title",
+    "panel",
+    "selected",
+    "preview",
+    "line",
+];
+/// The text tokens, checked on `GROUNDS` (board 39: "every text token on its four grounds").
+pub const INKS: [&str; 9] = [
+    "text", "dim", "active", "ui", "host", "asks", "error", "done", "working",
+];
+pub const GROUNDS: [&str; 4] = ["status", "pill", "panel", "selected"];
+/// WCAG 2 AA for text.
+pub const FLOOR: f64 = 4.5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Theme {
+    pub ground: u32,
+    pub status: u32,
+    pub text: u32,
+    pub dim: u32,
+    pub active: u32,
+    pub ui: u32,
+    pub host: u32,
+    pub asks: u32,
+    pub error: u32,
+    pub done: u32,
+    pub working: u32,
+    pub pill: u32,
+    pub counts: u32,
+    pub host_chip: u32,
+    pub host_tag: u32,
+    pub title: u32,
+    pub panel: u32,
+    pub selected: u32,
+    pub preview: u32,
+    pub line: u32,
+}
+
+pub const DARK: Theme = Theme {
+    ground: GROUND,
+    status: STATUS,
+    text: TEXT,
+    dim: DIM,
+    active: ACTIVE,
+    ui: UI,
+    host: HOST,
+    asks: ASKS,
+    error: ERROR,
+    done: DONE,
+    working: WORKING,
+    pill: PILL,
+    counts: COUNTS,
+    host_chip: HOST_CHIP,
+    host_tag: HOST_TAG,
+    title: TITLE,
+    panel: PANEL,
+    selected: SELECTED,
+    preview: PREVIEW,
+    line: LINE,
+};
+
+/// Board 39's light column.
+pub const LIGHT: Theme = Theme {
+    ground: 0xf7f8fa,
+    status: 0xe8ebf0,
+    text: 0x262b35,
+    dim: 0x535c6b,
+    active: 0x2b56c9,
+    ui: 0x7339c4,
+    host: 0x0b666c,
+    asks: 0x9e3f00,
+    error: 0xb8243a,
+    done: 0x2d6e31,
+    working: 0x7d5800,
+    pill: 0xd9dee7,
+    counts: 0xe7dff8,
+    host_chip: 0xd6e4e7,
+    host_tag: 0xcfe6e8,
+    title: 0xebe3fa,
+    panel: 0xffffff,
+    selected: 0xd8e2f8,
+    preview: 0xeef0f4,
+    line: 0xc5ccd6,
+};
+
+impl Theme {
+    pub fn get(&self, token: &str) -> Option<u32> {
+        Some(match token {
+            "ground" => self.ground,
+            "status" => self.status,
+            "text" => self.text,
+            "dim" => self.dim,
+            "active" => self.active,
+            "ui" => self.ui,
+            "host" => self.host,
+            "asks" => self.asks,
+            "error" => self.error,
+            "done" => self.done,
+            "working" => self.working,
+            "pill" => self.pill,
+            "counts" => self.counts,
+            "host_chip" => self.host_chip,
+            "host_tag" => self.host_tag,
+            "title" => self.title,
+            "panel" => self.panel,
+            "selected" => self.selected,
+            "preview" => self.preview,
+            "line" => self.line,
+            _ => return None,
+        })
+    }
+
+    /// False: no such token.
+    pub fn set(&mut self, token: &str, v: u32) -> bool {
+        let slot = match token {
+            "ground" => &mut self.ground,
+            "status" => &mut self.status,
+            "text" => &mut self.text,
+            "dim" => &mut self.dim,
+            "active" => &mut self.active,
+            "ui" => &mut self.ui,
+            "host" => &mut self.host,
+            "asks" => &mut self.asks,
+            "error" => &mut self.error,
+            "done" => &mut self.done,
+            "working" => &mut self.working,
+            "pill" => &mut self.pill,
+            "counts" => &mut self.counts,
+            "host_chip" => &mut self.host_chip,
+            "host_tag" => &mut self.host_tag,
+            "title" => &mut self.title,
+            "panel" => &mut self.panel,
+            "selected" => &mut self.selected,
+            "preview" => &mut self.preview,
+            "line" => &mut self.line,
+            _ => return false,
+        };
+        *slot = v;
+        true
+    }
+
+    /// Every ink on every ground under `FLOOR`, plus host on host_tag: (ink, ground, ratio), in the order of `INKS` then `GROUNDS`.
+    pub fn low(&self) -> Vec<(&'static str, &'static str, f64)> {
+        let mut out = Vec::new();
+        let mut one = |ink: &'static str, ground: &'static str| {
+            if let (Some(i), Some(g)) = (self.get(ink), self.get(ground)) {
+                let r = contrast(i, g);
+                if r < FLOOR {
+                    out.push((ink, ground, r));
+                }
+            }
+        };
+        for ink in INKS {
+            for ground in GROUNDS {
+                one(ink, ground);
+            }
+            if ink == "host" {
+                one(ink, "host_tag");
+            }
+        }
+        out
+    }
+}
+
+/// WCAG 2 contrast ratio of two colours.
+pub fn contrast(a: u32, b: u32) -> f64 {
+    let lum = |c: u32| {
+        let ch = |s: u32| {
+            let v = f64::from((c >> s) & 0xff) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// WCAG 2 contrast ratio of two colours.
-    fn contrast(a: u32, b: u32) -> f64 {
-        let lum = |c: u32| {
-            let ch = |s: u32| {
-                let v = f64::from((c >> s) & 0xff) / 255.0;
-                if v <= 0.040_45 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-        };
-        let (x, y) = (lum(a), lum(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
 
     /// Every state's ink stays readable on every ground it is drawn on (4.5:1, WCAG AA for text): the selected row is the darkest test.
     /// Each blend step is that share of UI over ACTIVE, channel by channel, rounded.
@@ -138,5 +319,58 @@ mod tests {
     fn the_contrast_is_the_one_of_the_standard() {
         assert!((contrast(0xffffff, 0x000000) - 21.0).abs() < 1e-9);
         assert!((contrast(0x777777, 0xffffff) - 4.48).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_presets_have_no_low_pair() {
+        assert_eq!(DARK.low(), []);
+        assert_eq!(LIGHT.low(), []);
+    }
+
+    #[test]
+    fn dark_is_the_constants_and_a_known_pair_has_its_ratio() {
+        assert_eq!(
+            (DARK.ground, DARK.host_chip, DARK.line),
+            (GROUND, HOST_CHIP, LINE)
+        );
+        let r = contrast(DARK.text, DARK.status);
+        assert!((10.6..10.7).contains(&r), "{r}");
+        assert!((contrast(0x6b7487, DARK.status) - 3.48).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_token_by_name() {
+        assert_eq!(TOKENS.len(), 20);
+        let mut t = DARK;
+        for (i, name) in TOKENS.iter().enumerate() {
+            assert!(t.get(name).is_some(), "{name}");
+            assert!(t.set(name, 0x010203 + i as u32), "{name}");
+            assert_eq!(t.get(name), Some(0x010203 + i as u32));
+        }
+        assert_eq!(t.get("nope"), None);
+        assert!(!t.set("nope", 0));
+        assert!(INKS.iter().chain(&GROUNDS).all(|n| TOKENS.contains(n)));
+    }
+
+    #[test]
+    fn a_low_ink_is_named_with_its_ground_and_ratio() {
+        let mut t = DARK;
+        assert!(t.set("dim", 0x6b7487));
+        let low = t.low();
+        assert_eq!(low.len(), 4, "{low:?}");
+        assert_eq!(low[3].1, "selected");
+        assert!((low[3].2 - 2.74).abs() < 0.01, "{low:?}");
+        let (ink, ground, r) = low[0];
+        assert_eq!((ink, ground), ("dim", "status"));
+        assert!(r < FLOOR && r > 2.0, "{r}");
+        assert!(low.iter().all(|(i, _, _)| *i == "dim"));
+        // host on its tag is held too
+        let mut t = DARK;
+        t.set("host_tag", 0x7fd4d9);
+        assert!(
+            t.low()
+                .iter()
+                .any(|(i, g, _)| (*i, *g) == ("host", "host_tag"))
+        );
     }
 }

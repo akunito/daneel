@@ -93,6 +93,30 @@ The same in JSON:
 | `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
 | `away.enabled` | `true` | the line of what happened while you were away |
 | `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |
+| `theme.name` | `dark` | the colour set, `dark` or `light` (board 39); each token below replaces one of its colours. This machine's (`[machine.<name>]`) |
+| `theme.no_color` | `auto` | `auto` follows NO_COLOR, `on`, `off`. Read, not drawn yet (D6c-3). This machine's |
+| `theme.glyphs` | `unicode` | `unicode` or `ascii` marks. Read, not drawn yet (D6c-3). This machine's |
+| `theme.contrast` | `warn` | what a token under 4.5 on its grounds does: `warn` in doctor and `daneel theme check`, `refuse` the configuration, `off`. This machine's |
+| `theme.tokens.ground` | the theme's | `#rrggbb`: terminal ground (dark #14181f, light #f7f8fa). This machine's |
+| `theme.tokens.status` | the theme's | `#rrggbb`: the bar (dark #1b2029, light #e8ebf0). This machine's |
+| `theme.tokens.text` | the theme's | `#rrggbb`: text (dark #c9d1dc, light #262b35). This machine's |
+| `theme.tokens.dim` | the theme's | `#rrggbb`: secondary text (dark #949dad, light #535c6b). This machine's |
+| `theme.tokens.active` | the theme's | `#rrggbb`: selected, this tab (dark #82aaff, light #2b56c9). This machine's |
+| `theme.tokens.ui` | the theme's | `#rrggbb`: daneel's own (dark #c49bff, light #7339c4). This machine's |
+| `theme.tokens.host` | the theme's | `#rrggbb`: host names (dark #7fd4d9, light #0b666c). This machine's |
+| `theme.tokens.asks` | the theme's | `#rrggbb`: asks (dark #ff9e64, light #9e3f00). This machine's |
+| `theme.tokens.error` | the theme's | `#rrggbb`: error (dark #f27a80, light #b8243a). This machine's |
+| `theme.tokens.done` | the theme's | `#rrggbb`: done (dark #8fd18b, light #2d6e31). This machine's |
+| `theme.tokens.working` | the theme's | `#rrggbb`: working (dark #e6c07b, light #7d5800). This machine's |
+| `theme.tokens.pill` | the theme's | `#rrggbb`: a pill (dark #262c37, light #d9dee7). This machine's |
+| `theme.tokens.counts` | the theme's | `#rrggbb`: the counts pill (dark #2b2342, light #e7dff8). This machine's |
+| `theme.tokens.host_chip` | the theme's | `#rrggbb`: hosts-line chip (dark #20262f, light #d6e4e7). This machine's |
+| `theme.tokens.host_tag` | the theme's | `#rrggbb`: host tag in a pill (dark #1f3d44, light #cfe6e8). This machine's |
+| `theme.tokens.title` | the theme's | `#rrggbb`: popup title (dark #211b30, light #ebe3fa). This machine's |
+| `theme.tokens.panel` | the theme's | `#rrggbb`: popup ground (dark #171b23, light #ffffff). This machine's |
+| `theme.tokens.selected` | the theme's | `#rrggbb`: selected row (dark #2a3242, light #d8e2f8). This machine's |
+| `theme.tokens.preview` | the theme's | `#rrggbb`: preview pane (dark #12151c, light #eef0f4). This machine's |
+| `theme.tokens.line` | the theme's | `#rrggbb`: rules (dark #2f3644, light #c5ccd6). This machine's |
 | `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
 | `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
 | `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |

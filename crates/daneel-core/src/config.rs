@@ -12,6 +12,7 @@ pub use layers::{Explained, Layers};
 use crate::error::{Code, Error};
 use crate::keymap::{self, Keymap};
 use crate::log::Level;
+use crate::theme::{self, Theme};
 use daneel_json::Value;
 use daneel_toml::key_text;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,7 @@ pub struct Config {
     pub open: OnOpen,
     pub bar: BarSettings,
     pub notify: NotifySettings,
+    pub theme: ThemeSettings,
     /// Sorted by name.
     pub hosts: Vec<Host>,
 }
@@ -91,6 +93,42 @@ impl Motion {
             Motion::Off => "off",
         }
     }
+}
+
+/// `theme.no_color`: auto follows NO_COLOR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NoColor {
+    Auto,
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Glyphs {
+    Unicode,
+    Ascii,
+}
+
+/// What a token under `theme::FLOOR` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Contrast {
+    Warn,
+    Refuse,
+    Off,
+}
+
+/// `[theme]` (board 39). `no_color` and `glyphs` are read here and not drawn yet (D6c-3).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ThemeSettings {
+    /// `theme.name`: `dark` or `light`.
+    pub name: &'static str,
+    pub no_color: NoColor,
+    pub glyphs: Glyphs,
+    pub contrast: Contrast,
+    /// The tokens set in `theme.tokens`, in the order of `theme::TOKENS`.
+    pub own: Vec<&'static str>,
+    /// The preset `name` says with every own token set.
+    pub colours: Theme,
 }
 
 /// What the bar shows, pushed by the service beside its lines: the tmux side reads them as DANEEL_<NAME> (nix/tmux/bar.nix `pushed`).
@@ -428,6 +466,11 @@ fn build(tree: &Value) -> Result<Config, Error> {
     mt.only(&keys::under("motion"))?;
     let ui = t.table("ui")?;
     ui.only(&keys::under("ui"))?;
+    let th = t.table("theme")?;
+    th.only(&keys::under("theme"))?;
+    let tk = th.table("tokens")?;
+    tk.only(&keys::under("theme.tokens"))?;
+    let theme = theme_settings(&th, &tk)?;
     let aw = t.table("away")?;
     aw.only(&keys::under("away"))?;
     let nf = t.table("notify")?;
@@ -633,6 +676,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         open,
         bar,
         notify,
+        theme,
         hosts,
     })
 }
@@ -702,6 +746,70 @@ fn word(t: &Table, key: &str, on: &str) -> Result<bool, Error> {
         Some("off") => Ok(false),
         Some(_) => Err(invalid(&t.at(key), &format!("must be {on} or off"))),
     }
+}
+
+/// One of `words` (the key's own, from the registry's order), the first when absent.
+fn pick(t: &Table, key: &str, words: &[&'static str]) -> Result<usize, Error> {
+    match t.str(key)? {
+        None => Ok(0),
+        Some(w) => words
+            .iter()
+            .position(|x| *x == w)
+            .ok_or_else(|| invalid(&t.at(key), &format!("must be {}", words.join(", ")))),
+    }
+}
+
+/// `#rrggbb`, either case.
+pub fn colour(s: &str) -> Option<u32> {
+    let h = s.strip_prefix('#')?;
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(h, 16).ok()
+}
+
+fn theme_settings(th: &Table, tk: &Table) -> Result<ThemeSettings, Error> {
+    let name = ["dark", "light"][pick(th, "name", &["dark", "light"])?];
+    let no_color =
+        [NoColor::Auto, NoColor::On, NoColor::Off][pick(th, "no_color", &["auto", "on", "off"])?];
+    let glyphs = [Glyphs::Unicode, Glyphs::Ascii][pick(th, "glyphs", &["unicode", "ascii"])?];
+    let contrast = [Contrast::Warn, Contrast::Refuse, Contrast::Off]
+        [pick(th, "contrast", &["warn", "refuse", "off"])?];
+    let mut colours = if name == "light" {
+        theme::LIGHT
+    } else {
+        theme::DARK
+    };
+    let mut own = Vec::new();
+    for token in theme::TOKENS {
+        let Some(v) = tk.str(token)? else { continue };
+        let c = colour(v).ok_or_else(|| invalid(&tk.at(token), "must be #rrggbb"))?;
+        colours.set(token, c);
+        own.push(token);
+    }
+    let first = colours
+        .low()
+        .first()
+        .copied()
+        .filter(|_| contrast == Contrast::Refuse);
+    if let Some((ink, ground, r)) = first {
+        let at = [ink, ground]
+            .into_iter()
+            .find(|n| own.contains(n))
+            .unwrap_or(ink);
+        return Err(invalid(
+            &tk.at(at),
+            &format!("{ink} on {ground} is {r:.1}, under {}", theme::FLOOR),
+        ));
+    }
+    Ok(ThemeSettings {
+        name,
+        no_color,
+        glyphs,
+        contrast,
+        own,
+        colours,
+    })
 }
 
 /// `W%xH%`, each 30 to 100.

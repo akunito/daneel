@@ -50,6 +50,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor [--host NAME]    check the configuration and every host, or that one (off or not)
   keys check              the panel's keys: none on two actions, none left without, the letter table (board 38)
+  theme check             every ink is 4.5 or more on its grounds, in the theme in use (board 39)
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
   setup [hosts]           board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first;
@@ -419,6 +420,8 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["keys", "check"] => Ok(daneel_client::keys_check(&load(a)?).into()),
+        #[cfg(feature = "client")]
+        ["theme", "check"] => Ok(daneel_client::theme_check(&load(a)?).into()),
         #[cfg(feature = "client")]
         ["ls"] => list(a),
         #[cfg(feature = "client")]
@@ -1010,7 +1013,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
             | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect" | "alias" | "hide" | "show" | "fix" | "new" | "keys",
+            | "connect" | "alias" | "hide" | "show" | "fix" | "new" | "keys" | "theme",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(
@@ -1432,6 +1435,7 @@ fn range(kind: config::keys::Kind) -> String {
         Kind::Size(lo, hi) => format!("W%xH%, each {lo} to {hi} · "),
         Kind::Words(words) => format!("a list of {} · ", words.join(", ")),
         Kind::Hours => "HH:MM-HH:MM, or empty · ".to_owned(),
+        Kind::Colour => "#rrggbb · ".to_owned(),
         _ => String::new(),
     }
 }

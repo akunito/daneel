@@ -28,6 +28,8 @@ pub enum Kind {
     Paths,
     /// A list of these words, each once.
     Words(&'static [&'static str]),
+    /// `#rrggbb`, lower or upper case, as a string.
+    Colour,
     /// `HH:MM-HH:MM`, two different times, or empty.
     Hours,
 }
@@ -116,7 +118,9 @@ const fn key(
 }
 
 use Apply::{Open, Reload, Restart};
-use Kind::{Bool, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Words};
+use Kind::{
+    Bool, Colour, Enum, Hours, Int, Keys, Label, Milli, Name, Path, Paths, Program, Size, Words,
+};
 use Scope::{Local, Machine, Shared};
 
 const PANEL_KEY: &str = "a key of the panel, or a list of them";
@@ -681,6 +685,222 @@ pub const ALL: &[Key] = &[
         Reload,
         "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame",
     ),
+    key(
+        "theme.name",
+        Enum(&["dark", "light"]),
+        Some("\"dark\""),
+        "",
+        Machine,
+        Reload,
+        "the colour set; each token below replaces one of its colours",
+    ),
+    key(
+        "theme.no_color",
+        Enum(&["auto", "on", "off"]),
+        Some("\"auto\""),
+        "",
+        Machine,
+        Reload,
+        "on: no colour, only weight and marks; auto: when NO_COLOR is set. Not drawn yet (D6c-3)",
+    ),
+    key(
+        "theme.glyphs",
+        Enum(&["unicode", "ascii"]),
+        Some("\"unicode\""),
+        "",
+        Machine,
+        Reload,
+        "ascii: plain characters for the marks. Not drawn yet (D6c-3)",
+    ),
+    key(
+        "theme.contrast",
+        Enum(&["warn", "refuse", "off"]),
+        Some("\"warn\""),
+        "",
+        Machine,
+        Reload,
+        "what a token under 4.5 on its grounds does: warn in doctor and `theme check`; refuse the configuration; off: nothing",
+    ),
+    key(
+        "theme.tokens.ground",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "terminal ground",
+    ),
+    key(
+        "theme.tokens.status",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "the bar",
+    ),
+    key(
+        "theme.tokens.text",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "text",
+    ),
+    key(
+        "theme.tokens.dim",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "secondary text",
+    ),
+    key(
+        "theme.tokens.active",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "selected, this tab",
+    ),
+    key(
+        "theme.tokens.ui",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "daneel's own",
+    ),
+    key(
+        "theme.tokens.host",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "host names",
+    ),
+    key(
+        "theme.tokens.asks",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "asks",
+    ),
+    key(
+        "theme.tokens.error",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "error",
+    ),
+    key(
+        "theme.tokens.done",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "done",
+    ),
+    key(
+        "theme.tokens.working",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "working",
+    ),
+    key(
+        "theme.tokens.pill",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "a pill",
+    ),
+    key(
+        "theme.tokens.counts",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "the counts pill",
+    ),
+    key(
+        "theme.tokens.host_chip",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "hosts-line chip",
+    ),
+    key(
+        "theme.tokens.host_tag",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "host tag in a pill",
+    ),
+    key(
+        "theme.tokens.title",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "popup title",
+    ),
+    key(
+        "theme.tokens.panel",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "popup ground",
+    ),
+    key(
+        "theme.tokens.selected",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "selected row",
+    ),
+    key(
+        "theme.tokens.preview",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "preview pane",
+    ),
+    key(
+        "theme.tokens.line",
+        Colour,
+        None,
+        "the theme's",
+        Machine,
+        Reload,
+        "rules",
+    ),
     // board 47: notifications outside tmux (the engine is daneel-infra's notify)
     key(
         "notify.providers",
@@ -919,6 +1139,12 @@ mod tests {
                         && d.ends_with('"')
                         && crate::config::quiet_hours(d.trim_matches('"')).is_ok()
                 }
+                Kind::Colour => {
+                    d.len() == 9
+                        && d.starts_with("\"#")
+                        && d.ends_with('"')
+                        && d[2..8].bytes().all(|b| b.is_ascii_hexdigit())
+                }
                 Kind::Path | Kind::Program | Kind::Name | Kind::Label | Kind::Keys => {
                     d.starts_with('"') && d.ends_with('"') && d.len() > 2
                 }
@@ -950,11 +1176,17 @@ mod tests {
                 "away",
                 "mouse",
                 "ui",
+                "theme",
                 "notify",
                 "motion"
             ]
         );
         assert_eq!(under("poll"), ["interval_ms", "timeout_ms"]);
+        assert_eq!(
+            under("theme"),
+            ["name", "no_color", "glyphs", "contrast", "tokens"]
+        );
+        assert_eq!(under("theme.tokens").len(), 20);
         assert_eq!(
             under("hosts.<name>"),
             ["ssh", "agent", "deliver", "enabled", "alias", "new_roots"]

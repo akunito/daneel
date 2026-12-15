@@ -842,6 +842,16 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     "1".into(),
                 ],
             ),
+            Kind::Colour => (
+                vec!["\"#14181f\"".into(), "\"#ABCDEF\"".into()],
+                vec![
+                    "\"14181f\"".into(),
+                    "\"#fff\"".into(),
+                    "\"#gggggg\"".into(),
+                    "\"#14181f0\"".into(),
+                    "1".into(),
+                ],
+            ),
             _ => continue,
         };
         for v in &good {
@@ -1197,4 +1207,60 @@ fn an_ssh_value_is_a_word_ssh_takes() {
     ] {
         assert!(!ssh_name_ok(bad), "{bad:?}");
     }
+}
+
+/// board 39: `[theme]` as the service reads it: the presets, own tokens over them, a bad colour at its path, and what contrast does with a token
+/// under the floor.
+#[test]
+fn theme_settings() {
+    use daneel_core::config::{Contrast, Glyphs, NoColor};
+    use daneel_core::theme::{DARK, LIGHT};
+    let c = |t: &str| cfg(&format!(r#"{{"hosts":{{"host-a":{{}}}},"theme":{t}}}"#));
+    let d = cfg(r#"{"hosts":{"host-a":{}}}"#).expect("valid").theme;
+    assert_eq!(
+        (d.name, d.no_color, d.glyphs, d.contrast, d.colours),
+        ("dark", NoColor::Auto, Glyphs::Unicode, Contrast::Warn, DARK)
+    );
+    let l = c(r#"{"name":"light","no_color":"on","glyphs":"ascii","contrast":"off"}"#)
+        .expect("valid")
+        .theme;
+    assert_eq!(
+        (l.name, l.no_color, l.glyphs, l.contrast, l.colours),
+        ("light", NoColor::On, Glyphs::Ascii, Contrast::Off, LIGHT)
+    );
+    let own = c(r##"{"tokens":{"active":"#ABCDEF"}}"##)
+        .expect("valid")
+        .theme;
+    assert_eq!(own.colours.active, 0xabcdef);
+    assert_eq!(own.colours.text, DARK.text);
+    assert_eq!(own.own, ["active"]);
+    for bad in [
+        r##"{"tokens":{"active":"fff"}}"##,
+        r##"{"tokens":{"active":1}}"##,
+        r##"{"tokens":{"nope":"#ffffff"}}"##,
+        r#"{"name":"blue"}"#,
+        r#"{"no_color":"maybe"}"#,
+        r#"{"glyphs":"emoji"}"#,
+        r#"{"contrast":"loud"}"#,
+    ] {
+        assert!(c(bad).is_err(), "{bad}");
+    }
+    let e = c(r##"{"tokens":{"active":"fff"}}"##).expect_err("bad");
+    assert_eq!(e.path.as_deref(), Some("theme.tokens.active"));
+    // dim = #6b7487: 3.5 on the bar (2.7 on the selected row, which board 39 shows)
+    let low = r##""tokens":{"dim":"#6b7487"}"##;
+    assert!(c(&format!("{{{low}}}")).is_ok());
+    assert!(c(&format!(r#"{{"contrast":"warn",{low}}}"#)).is_ok());
+    assert!(c(&format!(r#"{{"contrast":"off",{low}}}"#)).is_ok());
+    let e = c(&format!(r#"{{"contrast":"refuse",{low}}}"#)).expect_err("refused");
+    assert_eq!(e.path.as_deref(), Some("theme.tokens.dim"));
+    assert_eq!(e.message, "dim on status is 3.5, under 4.5");
+    // the theme is in the hash: the service draws the bar with it
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let h = |t: &str| {
+        let mut h = DefaultHasher::new();
+        c(t).expect("valid").hash(&mut h);
+        h.finish()
+    };
+    assert_ne!(h("{}"), h(r##"{"tokens":{"active":"#ABCDEF"}}"##));
 }
