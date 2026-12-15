@@ -94,11 +94,16 @@ fn is_this_machine(alias: &str, host_name: &str, me: &str) -> bool {
             .trim_start_matches('[')
             .trim_end_matches(']')
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|a| a.is_loopback());
+            .is_ok_and(|a| match a {
+                std::net::IpAddr::V6(v) => {
+                    v.is_loopback() || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback())
+                }
+                a => a.is_loopback(),
+            });
         if x.eq_ignore_ascii_case(me) || lo {
             return true;
         }
-        if x.eq_ignore_ascii_case("localhost") {
+        if x.eq_ignore_ascii_case("localhost") || x.eq_ignore_ascii_case("localhost.localdomain") {
             return true;
         }
         let (short_x, short_me) = (
@@ -123,9 +128,14 @@ fn git_only(alias: &str, host_name: &str, user: &str) -> bool {
         "git.sr.ht",
     ];
     const PREFIXES: [&str; 4] = ["git.", "gitea.", "gitlab.", "forgejo."];
+    // a name that only looks like a forge's is one where nobody else logs in (a real User, say admin, keeps it)
+    let by_prefix = user.is_empty() || user.eq_ignore_ascii_case("git");
     let forge = |x: &str| {
         let x = x.to_ascii_lowercase();
-        FORGES.contains(&x.as_str()) || PREFIXES.iter().any(|p| x.starts_with(p))
+        FORGES
+            .iter()
+            .any(|f| x == *f || x.strip_suffix(f).is_some_and(|r| r.ends_with('.')))
+            || (by_prefix && PREFIXES.iter().any(|p| x.starts_with(p)))
     };
     user.eq_ignore_ascii_case("git") || forge(alias) || forge(host_name)
 }
@@ -428,6 +438,24 @@ mod tests {
             "",
             "host-a.example.org"
         ));
+    }
+
+    /// Subdomains of a forge, the prefix rule only without a real User, and the loopback forms.
+    #[test]
+    fn forge_and_loopback_forms() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+        let lo4 = Ipv4Addr::LOCALHOST;
+        let mapped = lo4.to_ipv6_mapped();
+        let cfg = format!(
+            "Host a\n HostName ssh.github.com\nHost b\n HostName altssh.gitlab.com\nHost c\n HostName notgithub.com\nHost gitlab.example.org\n User admin\nHost gitea.example.org\nHost d\n HostName {mapped}\nHost e\n HostName {}\nHost f\n HostName localhost.localdomain\nHost g\n HostName {lo4}\nHost h\n HostName {}\n",
+            Ipv6Addr::LOCALHOST,
+            Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()
+        );
+        let f = detect("desk", cfg.as_bytes());
+        let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(kept, ["c", "gitlab-example-org", "h"], "{f:?}");
+        let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(out, ["a", "b", "gitea.example.org", "d", "e", "f", "g"]);
     }
 
     /// Board 42: written where nothing is; never over a file that is there; a Home Manager link says the nix lines instead.

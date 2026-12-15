@@ -60,6 +60,8 @@ pub struct Setup {
     pub hosts: Vec<Offered>,
     /// Names from ~/.ssh/config that are no host's here, and how many included files were not read.
     pub unfit: Vec<String>,
+    /// Hosts left out on purpose (this machine, git-only), with the reason.
+    pub left_out: Vec<(String, &'static str)>,
     pub not_read: usize,
     pub at: usize,
     pub checks: Vec<(String, Checked)>,
@@ -101,6 +103,7 @@ impl Setup {
             aside: Vec::new(),
             hosts,
             unfit: Vec::new(),
+            left_out: Vec::new(),
             not_read: 0,
             at: 0,
             checks: Vec::new(),
@@ -319,6 +322,14 @@ impl Setup {
                     }
                     for u in &self.unfit {
                         line!(5, &format!("· {u} not a host name here · left out"), DIM);
+                    }
+                    if !self.left_out.is_empty() {
+                        let list: Vec<String> = self
+                            .left_out
+                            .iter()
+                            .map(|(n, why)| format!("{n} ({why})"))
+                            .collect();
+                        line!(5, &format!("· left out: {}", list.join(", ")), DIM);
                     }
                     if self.not_read > 0 {
                         let s = if self.not_read == 1 { "" } else { "s" };
@@ -573,8 +584,13 @@ fn nix_name(name: &str) -> String {
 
 /// `~/…` where the file is in HOME.
 fn shown(file: &std::path::Path) -> String {
-    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
-        Some(h) if h.is_absolute() && file.starts_with(&h) => {
+    shown_in(std::env::var_os("HOME").map(std::path::PathBuf::from), file)
+}
+
+/// A HOME of `/` is no home to shorten to: `~/u/dev` would hide where the file is.
+fn shown_in(home: Option<std::path::PathBuf>, file: &std::path::Path) -> String {
+    match home {
+        Some(h) if h.is_absolute() && h.parent().is_some() && file.starts_with(&h) => {
             format!("~/{}", file.strip_prefix(&h).unwrap_or(file).display())
         }
         _ => file.display().to_string(),
@@ -675,6 +691,7 @@ pub fn popup(
     };
     let mut s = Setup::new(name, from, offered, daneel_core::keymap::PRESETS);
     s.unfit = found.unfit;
+    s.left_out = found.left_out;
     s.not_read = found.not_read;
     s.every_s = base.poll_interval.as_secs().max(1);
     s.dir = shown(dir);
@@ -967,6 +984,33 @@ mod tests {
         s.key(Key::Left);
         assert_eq!(s.step, 4);
         assert_eq!(s.key(Key::Esc), Some(Ask::Leave));
+    }
+
+    /// Hosts left out on purpose are named, with why, on the hosts step.
+    #[test]
+    fn left_out_hosts_are_listed() {
+        let mut s = setup();
+        s.left_out = vec![("gh".into(), "git"), ("host-a".into(), "this machine")];
+        s.key(Key::Enter);
+        let t = text(&s.render(100, 24));
+        assert!(
+            t.contains("· left out: gh (git), host-a (this machine)"),
+            "{t}"
+        );
+    }
+
+    /// `~/` only under a HOME that is a directory below the root.
+    #[test]
+    fn shown_shortens_under_home_only() {
+        use std::path::{Path, PathBuf};
+        let f = Path::new("/u/dev/.config/daneel");
+        assert_eq!(shown_in(Some("/u/dev".into()), f), "~/.config/daneel");
+        assert_eq!(
+            shown_in(Some(PathBuf::from("/")), f),
+            "/u/dev/.config/daneel"
+        );
+        assert_eq!(shown_in(Some("/srv".into()), f), "/u/dev/.config/daneel");
+        assert_eq!(shown_in(None, f), "/u/dev/.config/daneel");
     }
 
     /// The header names the directory the popup writes to, not a fixed ~/.config/daneel.
