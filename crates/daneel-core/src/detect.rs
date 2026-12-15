@@ -39,6 +39,8 @@ type Block = (Vec<String>, String, String, bool);
 fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
     let text = String::from_utf8_lossy(&ssh_config[..ssh_config.len().min(MAX_SIZE)]);
     let mut blocks: Vec<Block> = Vec::new();
+    // every word of each Host line, patterns too: ssh takes a keyword's first value from all the blocks that match, in order
+    let mut patterns: Vec<Vec<String>> = Vec::new();
     let mut not_read = 0;
     for line in text.lines() {
         let mut words = words(line).into_iter();
@@ -47,10 +49,15 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
         };
         match keyword.to_ascii_lowercase().as_str() {
             "host" => {
-                let aliases: Vec<String> = words.filter(|w| !w.contains(['*', '?', '!'])).collect();
-                blocks.push((aliases, String::new(), String::new(), false));
+                let all: Vec<String> = words.collect();
+                let aliases = all.iter().filter(|w| !w.contains(['*', '?', '!'])).cloned();
+                blocks.push((aliases.collect(), String::new(), String::new(), false));
+                patterns.push(all);
             }
-            "match" => blocks.push((Vec::new(), String::new(), String::new(), false)),
+            "match" => {
+                blocks.push((Vec::new(), String::new(), String::new(), false));
+                patterns.push(Vec::new());
+            }
             "proxyjump" | "proxycommand" => {
                 if let Some(b) = blocks.last_mut() {
                     b.3 = true;
@@ -75,7 +82,43 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
             _ => {}
         }
     }
+    // a pattern block that sets a jump (`Host *`) applies to every Host it matches
+    let jumps: Vec<usize> = blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.3)
+        .map(|(i, _)| i)
+        .collect();
+    for block in &mut blocks {
+        if !block.3 {
+            block.3 = jumps.iter().any(|&j| {
+                block
+                    .0
+                    .iter()
+                    .any(|alias| matches_host(&patterns[j], alias))
+            });
+        }
+    }
     (blocks, not_read)
+}
+
+/// Whether a Host line's patterns match a name: some pattern does and no `!` one does.
+fn matches_host(patterns: &[String], name: &str) -> bool {
+    let (neg, pos): (Vec<&String>, Vec<&String>) =
+        patterns.iter().partition(|p| p.starts_with('!'));
+    pos.iter().any(|p| glob(p.as_bytes(), name.as_bytes()))
+        && !neg
+            .iter()
+            .any(|p| glob(&p.as_bytes()[1..], name.as_bytes()))
+}
+
+fn glob(p: &[u8], s: &[u8]) -> bool {
+    match p.split_first() {
+        None => s.is_empty(),
+        Some((b'*', rest)) => (0..=s.len()).any(|i| glob(rest, &s[i..])),
+        Some((b'?', rest)) => !s.is_empty() && glob(rest, &s[1..]),
+        Some((c, rest)) => s.first() == Some(c) && glob(rest, &s[1..]),
+    }
 }
 
 /// What a Host is reached at: its HostName, else its own name.
@@ -126,8 +169,10 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
     }
     for (aliases, hostname, user, proxied) in blocks {
         for alias in aliases {
-            let why = if is_this_machine(&alias, &hostname, me)
-                || (!proxied && is_me(target(&alias, &hostname)) != Me::No)
+            // a jump is never this machine: its address is the jump's
+            let why = if !proxied
+                && (is_this_machine(&alias, &hostname, me)
+                    || is_me(target(&alias, &hostname)) != Me::No)
             {
                 Some("this machine")
             } else if git_only(&alias, &hostname, &user) {
@@ -571,6 +616,29 @@ mod tests {
             names_to_resolve(cfg),
             ["x-loop.example.org", "x-mine.example.org"]
         );
+    }
+
+    /// Audit: a later `Host *` that sets a jump applies to the Host too; a jumped Host is never left out as this machine, whatever its name.
+    #[test]
+    fn a_jump_from_a_pattern_block_counts_and_a_jumped_host_is_never_this_machine() {
+        let cfg = b"Host web\n  HostName x-mine.example.org\nHost tunnel\n  HostName localhost\n  ProxyJump bastion\nHost *.lan\n  ProxyCommand nc %h %p\nHost box.lan\n  HostName x-mine.example.org\nHost last\n  HostName x-mine.example.org\nHost *\n  ProxyJump bastion\n";
+        let f = detect("other", cfg, &|n| {
+            if n == "x-mine.example.org" {
+                Me::Mine
+            } else {
+                Me::No
+            }
+        });
+        assert!(f.left_out.is_empty(), "{:?}", f.left_out);
+        assert_eq!(f.self_name.as_deref(), Some("other"));
+        let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(kept, ["web", "tunnel", "box-lan", "last"]);
+        // only the `.lan` pattern: web and last are not matched
+        let f = detect("other", b"Host *.lan\n ProxyJump j\nHost a.lan\n HostName x-mine.example.org\nHost b\n HostName x-mine.example.org\n", &|n| if n == "x-mine.example.org" { Me::Mine } else { Me::No });
+        let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(out, ["b"]);
+        assert!(matches_host(&["*.lan".into(), "!x.lan".into()], "a.lan"));
+        assert!(!matches_host(&["*.lan".into(), "!x.lan".into()], "x.lan"));
     }
 
     /// The names handed to the lookup: a HostName, else the Host's own name, each once.

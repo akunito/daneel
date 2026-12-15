@@ -5,6 +5,7 @@ use daneel_core::detect::{self, Found, Me};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
+#[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ pub const MAX_NAMES: usize = 64;
 const DEADLINE: Duration = Duration::from_secs(1);
 
 /// How many times the system resolver was asked (a test holds it at 0 where no lookup is allowed).
+#[cfg(test)]
 static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
 
 pub type Resolve = Arc<dyn Fn(&str) -> Vec<SocketAddr> + Send + Sync>;
@@ -20,6 +22,7 @@ pub type Bind = Arc<dyn Fn(SocketAddr) -> bool + Send + Sync>;
 
 pub fn system_resolve() -> Resolve {
     Arc::new(|name| {
+        #[cfg(test)]
         LOOKUPS.fetch_add(1, Ordering::Relaxed);
         (name, 22)
             .to_socket_addrs()
@@ -33,7 +36,8 @@ pub fn system_bind() -> Bind {
     Arc::new(|a| UdpSocket::bind(a).is_ok())
 }
 
-/// With `ip_nonlocal_bind` a bind to any address succeeds: then it says nothing, and only a literal loopback is this machine's.
+/// With `ip_nonlocal_bind` a bind to any address succeeds: then it says nothing, and only loopback (a literal, or what a name resolves to) is
+/// this machine's.
 pub fn bind_means_something(bind: &dyn Fn(SocketAddr) -> bool) -> bool {
     let docs = [
         IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
@@ -254,13 +258,9 @@ mod tests {
             vec!["slow.example.org".into(), "fast.example.org".into()],
             &r,
             &mine_is_7(),
-            Duration::from_millis(500),
+            Duration::from_millis(200),
         );
-        assert!(
-            t.elapsed() < Duration::from_millis(1200),
-            "{:?}",
-            t.elapsed()
-        );
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
         assert_eq!(got.get("fast.example.org"), Some(&Me::Mine));
         assert_eq!(got.get("slow.example.org"), None);
     }

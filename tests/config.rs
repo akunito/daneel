@@ -1259,11 +1259,6 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
     assert_eq!(o.status.code(), Some(0));
     let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
     let d = v.get("data").expect("data");
-    assert_ne!(
-        d.get("self").and_then(Value::as_str),
-        Some("localhost-alias"),
-        "a loopback alias never names the machine: {d}"
-    );
     let left: Vec<(&str, &str)> = d
         .get("left_out")
         .and_then(Value::as_array)
@@ -1282,6 +1277,11 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
             ("localhost-alias", "this machine"),
             ("localhost-alias-unlock", "this machine")
         ]
+    );
+    let me = d.get("self").and_then(Value::as_str).expect("self");
+    assert!(
+        left.iter().all(|(n, _)| *n != me),
+        "a loopback alias never names the machine: {d}"
     );
     let hosts = d.get("hosts").and_then(Value::as_array).expect("hosts");
     assert_eq!(hosts.len(), 1, "{d}");
