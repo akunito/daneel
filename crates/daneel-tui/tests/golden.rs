@@ -99,6 +99,7 @@ fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Exp
         value,
         default: None,
         from: from.iter().map(|s| (*s).to_owned()).collect(),
+        machine: vec![false; from.len()],
     }
 }
 
@@ -135,12 +136,11 @@ fn type_text(s: &mut Settings, text: &str) {
 
 fn settings_frames() {
     let nix = || {
+        // what edit::writable says of a config.json Home Manager links
+        let why = "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)";
         vec![
-            (Scope::Shared, "set by a link into the Nix store".to_owned()),
-            (
-                Scope::Machine,
-                "set by a link into the Nix store".to_owned(),
-            ),
+            (Scope::Shared, why.to_owned()),
+            (Scope::Machine, why.to_owned()),
         ]
     };
     for (name, w, h) in SETTINGS {

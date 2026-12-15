@@ -93,7 +93,11 @@ impl Settings {
         f.put(
             1,
             h - 1,
-            "A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close",
+            if !self.reload.is_empty() {
+                "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
+            } else {
+                "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
+            },
             DIM,
             w - 2,
         );
@@ -121,10 +125,15 @@ impl Settings {
             x = x.saturating_sub(columns(&t) + 2);
             f.put(x, 0, &t, HEAD, w - x);
         }
-        let install = if self.locked.is_empty() {
-            "files"
-        } else {
+        // only a link of Home Manager's makes it one (audit D6a 13): a file somebody else writes, or a .json, is read-only all the same
+        let install = if self
+            .locked
+            .iter()
+            .any(|(_, why)| why.contains("Home Manager"))
+        {
             "Home Manager install"
+        } else {
+            "files"
         };
         let install = if self.me.is_empty() {
             install.to_owned()
@@ -163,7 +172,10 @@ impl Settings {
         let layers = [
             "layers, last wins",
             "default",
-            if self.locked(Scope::Shared).is_some() {
+            if self
+                .locked(Scope::Shared)
+                .is_some_and(|why| why.contains("Home Manager"))
+            {
                 "config.json · nix"
             } else {
                 "config.toml"
@@ -185,8 +197,21 @@ impl Settings {
         let shown = self.shown();
         match &self.search {
             Some(q) => {
-                let at = f.put(x, top, &format!("search: {q}█"), HEAD, mw);
-                f.put(at + 2, top, &format!("{} matches", shown.len()), DIM, mw);
+                let cursor = if self.typing { "█" } else { "" };
+                let at = f.put(x, top, &format!("search: {q}{cursor}"), HEAD, mw);
+                let n = shown.len();
+                let found = if self.typing {
+                    format!(
+                        "{n} match{} · ⏎ or ↓ to act on them",
+                        if n == 1 { "" } else { "es" }
+                    )
+                } else {
+                    format!(
+                        "{n} match{} · esc ends the search here",
+                        if n == 1 { "" } else { "es" }
+                    )
+                };
+                f.put(at + 2, top, &found, DIM, mw);
             }
             None => {
                 let at = f.put(x, top, self.section.word(), HEAD, mw);
@@ -291,13 +316,13 @@ impl Settings {
             f.put(vx, y, text, vstyle, vw.saturating_sub(1));
             let dim = if on { SELECTED } else { DIM };
             if with_source {
-                f.put(sx, y, fld.source(), dim, sw.saturating_sub(1));
+                f.put(sx, y, &fld.source(), dim, sw.saturating_sub(1));
             }
             if with_scope {
-                let s = if self.locked(fld.scope).is_some() {
-                    "nix"
-                } else {
-                    scope_word(fld.scope)
+                let s = match self.locked(fld.scope) {
+                    Some(why) if why.contains("Home Manager") => "nix",
+                    Some(_) => "read-only",
+                    None => scope_word(fld.scope),
                 };
                 f.put(cx, y, s, dim, cw);
             }

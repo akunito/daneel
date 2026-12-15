@@ -120,6 +120,8 @@ pub struct Explained {
     /// What an unset key amounts to.
     pub default: Option<&'static str>,
     pub from: Vec<String>,
+    /// For each of `from`: whether it is this machine's `[machine.<self.name>]` table of its file (the settings popup's machine layer).
+    pub machine: Vec<bool>,
 }
 
 impl Layers {
@@ -333,17 +335,21 @@ impl Layers {
                 }
             }
             _ if path.is_empty() => {}
-            _ => out.push(Explained {
-                key: key_text(path),
-                value: Some(v.clone()),
-                default: None,
-                from: self.sources(path, own),
-            }),
+            _ => {
+                let (from, machine) = self.sources(path, own).into_iter().unzip();
+                out.push(Explained {
+                    key: key_text(path),
+                    value: Some(v.clone()),
+                    default: None,
+                    from,
+                    machine,
+                });
+            }
         }
     }
 
     /// Who says it, the winner first.
-    fn sources(&self, path: &[&str], own: Option<&str>) -> Vec<String> {
+    fn sources(&self, path: &[&str], own: Option<&str>) -> Vec<(String, bool)> {
         let all = |local: bool| {
             self.0
                 .iter()
@@ -359,9 +365,9 @@ impl Layers {
             .filter(|_| own.is_some())
             .filter_map(|l| l.says(&machine));
         all(true)
-            .chain(tables)
-            .chain(all(false))
-            .map(|(_, place)| place)
+            .map(|(_, place)| (place, false))
+            .chain(tables.map(|(_, place)| (place, true)))
+            .chain(all(false).map(|(_, place)| (place, false)))
             .collect()
     }
 }
@@ -378,6 +384,7 @@ fn unset(key: String, default: Option<&'static str>) -> Explained {
         value: None,
         default,
         from: Vec::new(),
+        machine: Vec::new(),
     }
 }
 

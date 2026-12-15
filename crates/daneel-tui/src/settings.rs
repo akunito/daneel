@@ -104,12 +104,69 @@ pub struct Field {
     pub value: Option<String>,
     /// The layers that set it, the winner first (config explain); empty: the default.
     pub from: Vec<String>,
-    /// The scope a change goes to by default.
+    /// For each of `from`: whether it is this machine's table.
+    pub machine: Vec<bool>,
+    /// Where a change goes: the layer that wins now when it is local.toml or this machine's table (a change anywhere else would not show),
+    /// else the registry's scope (audit D6a 3).
     pub scope: Scope,
 }
 
+/// What kind of layer a source is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layer {
+    Local,
+    Machine,
+    /// `config.toml` or `config.json`.
+    Config,
+    /// A file of `config.d`, which goes after config.toml.
+    Part,
+}
+
+fn layer_of(source: &str, machine: bool) -> Layer {
+    // a source is `/path/file.toml` or `/path/file.toml:LINE`
+    let path = source
+        .rsplit_once(':')
+        .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(source, |(p, _)| p);
+    let path = Path::new(path);
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    match (machine, name, parent) {
+        (true, ..) => Layer::Machine,
+        (_, "local.toml" | "local.json", _) => Layer::Local,
+        (_, _, "config.d") => Layer::Part,
+        _ => Layer::Config,
+    }
+}
+
 impl Field {
-    /// What the value cell says: the value, or the default, or what an unset key amounts to.
+    fn of(e: Explained) -> Field {
+        let spec = keys::find(&e.key);
+        let registry = spec.map_or(Scope::Shared, |k| k.scope);
+        let first = e
+            .from
+            .first()
+            .map(|s| layer_of(s, e.machine.first() == Some(&true)));
+        let scope = match first {
+            Some(Layer::Local) => Scope::Local,
+            Some(Layer::Machine) if registry != Scope::Local => Scope::Machine,
+            _ => registry,
+        };
+        Field {
+            value: e.value.as_ref().map(text_of),
+            from: e.from,
+            machine: e.machine,
+            key: e.key,
+            spec,
+            scope,
+        }
+    }
+
+    /// What the value cell says: the value, or the default, or what an unset key amounts to (words, not a value).
     pub fn shown(&self) -> String {
         match (&self.value, self.spec) {
             (Some(v), _) => v.clone(),
@@ -120,9 +177,57 @@ impl Field {
         }
     }
 
-    /// The source cell: `default` or the winning layer.
-    pub fn source(&self) -> &str {
-        self.from.first().map_or("default", String::as_str)
+    /// The value as one would type it: the value or the default; empty when there is neither (audit D6a 6: `unset` is prose).
+    pub fn typed(&self) -> String {
+        match (&self.value, self.spec.and_then(|k| k.default)) {
+            (Some(v), _) => v.clone(),
+            (None, Some(d)) => edit::default_text(d),
+            (None, None) => String::new(),
+        }
+    }
+
+    /// The source cell: `default`, `local.toml`, `machine table`, `config.toml` or `config.d/NAME`.
+    pub fn source(&self) -> String {
+        let Some(s) = self.from.first() else {
+            return "default".to_owned();
+        };
+        let path = s
+            .rsplit_once(':')
+            .filter(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(s.as_str(), |(p, _)| p);
+        let name = Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(path);
+        match layer_of(s, self.machine.first() == Some(&true)) {
+            Layer::Machine => "machine table".to_owned(),
+            Layer::Part => format!("config.d/{name}"),
+            _ => name.to_owned(),
+        }
+    }
+
+    /// Whether the layer a scope writes sets this key now (Z unsets only what is there).
+    fn set_in(&self, scope: Scope) -> bool {
+        self.from.iter().enumerate().any(|(i, s)| {
+            let l = layer_of(s, self.machine.get(i) == Some(&true));
+            matches!(
+                (scope, l),
+                (Scope::Local, Layer::Local)
+                    | (Scope::Machine, Layer::Machine)
+                    | (Scope::Shared, Layer::Config)
+            )
+        })
+    }
+
+    /// A file of config.d wins over config.toml: a shared change there would not show.
+    fn hidden(&self) -> Option<String> {
+        let first = self.from.first()?;
+        (self.scope == Scope::Shared && layer_of(first, false) == Layer::Part).then(|| {
+            format!(
+                "{} sets it after config.toml: change it there, or E overrides it here",
+                self.source()
+            )
+        })
     }
 }
 
@@ -159,8 +264,7 @@ pub struct Pending {
     pub wrong: Option<String>,
 }
 
-/// One file's keys and their new texts (`None`: unset).
-pub type Edits = Vec<(String, Option<String>)>;
+pub use daneel_core::config::edit::Edits;
 /// Apply's plan: one change a file.
 pub type Plan = Vec<(Scope, Edits)>;
 
@@ -186,8 +290,10 @@ pub struct Settings {
     pub pending: Vec<Pending>,
     /// The text being typed into the current field (⏎ edit).
     pub edit: Option<String>,
-    /// `/`: what is typed; while there is one, every section's keys that match are shown.
+    /// `/`: the search; while there is one, every section's keys that match are shown.
     pub search: Option<String>,
+    /// The search is being typed: letters go to it. ⏎ or ↓ ends the typing and keeps it, so the keys act on what it found.
+    pub typing: bool,
     /// Scopes whose file is not written here, and why (edit::writable).
     pub locked: Vec<(Scope, String)>,
     /// A line for the footer: what was done, or what waits.
@@ -207,26 +313,17 @@ impl Settings {
         let mut fields: Vec<Field> = explained
             .into_iter()
             .filter(|e| !e.key.contains('<'))
-            .map(|e| {
-                let spec = keys::find(&e.key);
-                Field {
-                    scope: spec.map_or(Scope::Shared, |k| k.scope),
-                    value: e.value.as_ref().map(text_of),
-                    from: e.from,
-                    key: e.key,
-                    spec,
-                }
-            })
+            .map(Field::of)
             .collect();
-        // the registry's order inside a section, which is the catalogue's
-        let rank = |k: &str| {
-            keys::ALL
-                .iter()
-                // by name: ALL is a const, so its entries need not be at one address (ptr::eq found none, measured)
-                .position(|r| keys::find(k).is_some_and(|f| f.name == r.name))
-                .unwrap_or(usize::MAX)
-        };
-        fields.sort_by_cached_key(|f| (Section::of(&f.key) as usize, rank(&f.key), f.key.clone()));
+        // the registry's order inside a section, which is the catalogue's; by name: ALL is a const, so its entries need not be at one address
+        // (ptr::eq found none, measured)
+        fields.sort_by_cached_key(|f| {
+            let rank = f
+                .spec
+                .and_then(|k| keys::ALL.iter().position(|r| r.name == k.name))
+                .unwrap_or(usize::MAX);
+            (Section::of(&f.key) as usize, rank, f.key.clone())
+        });
         Settings {
             fields,
             section,
@@ -234,6 +331,7 @@ impl Settings {
             pending: Vec::new(),
             edit: None,
             search: None,
+            typing: false,
             locked,
             said: None,
             reload: Vec::new(),
@@ -263,6 +361,11 @@ impl Settings {
 
     pub fn current(&self) -> Option<&Field> {
         self.shown().get(self.row).map(|&i| &self.fields[i])
+    }
+
+    /// The row on a field that is there (audit D6a 9).
+    fn clamp(&mut self) {
+        self.row = self.row.min(self.shown().len().saturating_sub(1));
     }
 
     /// How many fields a section has, and how many of them are pending (the left column).
@@ -296,13 +399,53 @@ impl Settings {
         self.pending.iter().filter(|p| p.wrong.is_some()).count()
     }
 
+    /// Where the current field's next change goes: its pending one's scope, else its own (audit D6a 2).
+    fn target(&self, f: &Field) -> Scope {
+        self.pending_of(&f.key).map_or(f.scope, |p| p.scope)
+    }
+
+    /// What the current field's value is now, pending included.
+    fn now(&self, f: &Field) -> String {
+        self.pending_of(&f.key)
+            .and_then(|p| p.to.clone())
+            .unwrap_or_else(|| f.typed())
+    }
+
+    /// Why the current field cannot be changed where its change would go, if it cannot.
+    fn why_not(&self, f: &Field, scope: Scope) -> Option<String> {
+        if f.spec.is_none() {
+            return Some(format!(
+                "{} is not a key: the hosts table (D6d) changes it",
+                f.key
+            ));
+        }
+        if let Some(why) = self.locked(scope) {
+            return Some(format!("{} is read-only here: {why}", f.key));
+        }
+        if scope == Scope::Shared && self.pending_of(&f.key).is_none() {
+            return f.hidden();
+        }
+        None
+    }
+
+    /// Pasted, not typed (audit D6a 5): into the value or the search being typed, up to the first line's end; never a command.
+    pub fn paste(&mut self, text: &str) {
+        let line: String = text.chars().take_while(|c| !c.is_control()).collect();
+        if let Some(t) = &mut self.edit {
+            t.push_str(&line);
+        } else if let (Some(q), true) = (&mut self.search, self.typing) {
+            q.push_str(&line);
+            self.row = 0;
+        }
+    }
+
     pub fn key(&mut self, k: Key) -> Option<Ask> {
         if k != Key::Esc {
             self.leaving = false;
         }
         if let Some(text) = &mut self.edit {
             match k {
-                Key::Char(c) => text.push(c),
+                Key::Char(c) if !c.is_control() => text.push(c),
                 Key::Backspace => {
                     text.pop();
                 }
@@ -315,25 +458,22 @@ impl Settings {
             }
             return None;
         }
-        if let Some(q) = &mut self.search {
+        if self.typing {
+            let q = self.search.get_or_insert_with(String::new);
             match k {
-                Key::Char(c) => {
-                    q.push(c);
-                    self.row = 0;
-                    return None;
-                }
+                Key::Char(c) if !c.is_control() => q.push(c),
                 Key::Backspace => {
                     q.pop();
-                    self.row = 0;
-                    return None;
                 }
+                Key::Enter | Key::Down => self.typing = false,
                 Key::Esc => {
+                    self.typing = false;
                     self.search = None;
-                    self.row = 0;
-                    return None;
                 }
                 _ => {}
             }
+            self.row = 0;
+            return None;
         }
         let rows = self.shown().len();
         match k {
@@ -357,18 +497,29 @@ impl Settings {
             }
             Key::Char('/') => {
                 self.search = Some(String::new());
+                self.typing = true;
                 self.row = 0;
+            }
+            // the search ends where its field is: that field's section, at it
+            Key::Esc if self.search.is_some() => {
+                let at = self.current().map(|f| f.key.clone());
+                self.search = None;
+                if let Some(key) = at {
+                    self.section = Section::of(&key);
+                    self.row = self
+                        .shown()
+                        .iter()
+                        .position(|&i| self.fields[i].key == key)
+                        .unwrap_or(0);
+                }
             }
             Key::Enter => {
                 let f = self.current()?;
-                if self.locked(f.scope).is_some() {
-                    return self.refuse();
+                if let Some(why) = self.why_not(f, self.target(f)) {
+                    self.said = Some(why);
+                    return None;
                 }
-                let start = self
-                    .pending_of(&f.key)
-                    .and_then(|p| p.to.clone())
-                    .unwrap_or_else(|| f.shown());
-                self.edit = Some(start);
+                self.edit = Some(self.now(f));
             }
             Key::Char(' ') => return self.toggle(),
             Key::Char('u') => {
@@ -380,21 +531,48 @@ impl Settings {
                 self.pending.clear();
                 self.said = Some("every change reverted".to_owned());
             }
-            Key::Char('Z') => return self.change(None, None),
+            Key::Char('Z') => {
+                let f = self.current()?;
+                let scope = self.target(f);
+                if f.spec.is_none() {
+                    self.said = self.why_not(f, scope);
+                    return None;
+                }
+                // audit D6a 8: only what that layer sets can be taken out of it
+                if !f.set_in(scope) {
+                    self.said = Some(if f.from.is_empty() {
+                        format!("{} is the default already", f.key)
+                    } else {
+                        format!(
+                            "{} is not set in {}; {} sets it",
+                            f.key,
+                            scope_file(scope),
+                            f.source()
+                        )
+                    });
+                    return None;
+                }
+                return self.change(None, None);
+            }
             Key::Char('E') => {
                 let f = self.current()?;
-                let to = self
-                    .pending_of(&f.key)
-                    .and_then(|p| p.to.clone())
-                    .unwrap_or_else(|| f.shown());
+                let to = self.now(f);
+                if to.is_empty() && f.value.is_none() {
+                    self.said = Some(format!(
+                        "{} has no value to override with: ⏎ types one",
+                        f.key
+                    ));
+                    return None;
+                }
                 return self.change(Some(to), Some(Scope::Local));
             }
             Key::Char('y') => {
                 let f = self.current()?;
-                let v = self
-                    .pending_of(&f.key)
-                    .and_then(|p| p.to.clone())
-                    .unwrap_or_else(|| f.shown());
+                let v = self.now(f);
+                if v.is_empty() && f.value.is_none() {
+                    self.said = Some(format!("{} has no value to copy: ⏎ types one", f.key));
+                    return None;
+                }
                 return Some(Ask::Copy(edit::nix_setting(&f.key, &v)));
             }
             Key::Char('I') => {
@@ -436,10 +614,7 @@ impl Settings {
     /// space: a boolean flips, a word of a list goes to the next one.
     fn toggle(&mut self) -> Option<Ask> {
         let f = self.current()?;
-        let now = self
-            .pending_of(&f.key)
-            .and_then(|p| p.to.clone())
-            .unwrap_or_else(|| f.shown());
+        let now = self.now(f);
         let next = match f.spec.map(|k| k.kind) {
             Some(Kind::Bool) => (now != "true").to_string(),
             Some(Kind::Enum(words)) => {
@@ -451,30 +626,19 @@ impl Settings {
             }
             _ => return None,
         };
-        if self.locked(f.scope).is_some() {
-            return self.refuse();
-        }
         self.change(Some(next), None)
-    }
-
-    fn refuse(&mut self) -> Option<Ask> {
-        let f = self.current()?;
-        let why = self.locked(f.scope).unwrap_or_default().to_owned();
-        self.said = Some(format!("{} is read-only here: {why}", f.key));
-        None
     }
 
     /// A field's change becomes pending (or stops being, when it is what is in effect, in the scope it would go to).
     fn change(&mut self, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
         let f = self.current()?.clone();
-        let scope = scope
-            .or_else(|| self.pending_of(&f.key).map(|p| p.scope))
-            .unwrap_or(f.scope);
-        if self.locked(scope).is_some() {
-            return self.refuse();
+        let scope = scope.unwrap_or_else(|| self.target(&f));
+        if let Some(why) = self.why_not(&f, scope) {
+            self.said = Some(why);
+            return None;
         }
         self.pending.retain(|p| p.key != f.key);
-        let same = scope == f.scope && to.as_deref() == f.value.as_deref() && to.is_some();
+        let same = scope == f.scope && to.is_some() && to.as_deref() == f.value.as_deref();
         if !same {
             self.pending.push(Pending {
                 key: f.key.clone(),
@@ -487,7 +651,7 @@ impl Settings {
         Some(Ask::Check)
     }
 
-    /// Apply's plan: the pending changes by the file they go to, each group one change.
+    /// Apply's plan: the pending changes by the file they go to.
     pub fn plan(&self) -> Plan {
         let mut out: Plan = Vec::new();
         for p in &self.pending {
@@ -500,97 +664,118 @@ impl Settings {
         out
     }
 
-    /// What a dry run of the plan said: the key it is about is wrong, every other one is not.
-    pub fn checked(&mut self, errors: &[(Scope, Error)]) {
+    /// What a dry run of the plan said: the key it is about is wrong; with no key, every pending change is (audit D6a 4), with what to do.
+    pub fn checked(&mut self, error: Option<&Error>) {
         for p in &mut self.pending {
             p.wrong = None;
         }
-        for (scope, e) in errors {
-            let at = self
-                .pending
-                .iter()
-                .position(|p| p.scope == *scope && e.path.as_deref() == Some(p.key.as_str()))
-                .or_else(|| self.pending.iter().position(|p| p.scope == *scope));
-            if let Some(i) = at {
-                self.pending[i].wrong = Some(e.message.clone());
+        let Some(e) = error else { return };
+        let says = match &e.human {
+            Some(h) => format!("{} · {h}", e.message),
+            None => e.message.clone(),
+        };
+        let at = self.pending.iter().position(|p| {
+            e.path
+                .as_deref()
+                .is_some_and(|x| x == p.key || p.key.starts_with(&format!("{x}.")))
+        });
+        match at {
+            Some(i) => self.pending[i].wrong = Some(says),
+            None => {
+                for p in &mut self.pending {
+                    p.wrong = Some(says.clone());
+                }
             }
         }
     }
 
-    /// After Apply: what was written leaves the pending list, its keys show their new value, and what needs a reload says so.
+    /// After Apply: what was written leaves the pending list, its keys show their new value, and what needs a reload says so. `explained`:
+    /// what the files say now, `None` when the configuration no longer loads (the rows stay, the written changes go all the same).
     pub fn applied(
         &mut self,
-        written: &[Scope],
-        failed: Option<&(Scope, Error)>,
-        explained: Vec<Explained>,
+        written: bool,
+        failed: Option<&Error>,
+        explained: Option<Vec<Explained>>,
     ) {
-        let done: Vec<Pending> = self
-            .pending
-            .iter()
-            .filter(|p| written.contains(&p.scope))
-            .cloned()
-            .collect();
-        self.pending.retain(|p| !written.contains(&p.scope));
+        let done = if written {
+            std::mem::take(&mut self.pending)
+        } else {
+            Vec::new()
+        };
         for p in &done {
             let needs = keys::find(&p.key).is_some_and(|k| k.apply != keys::Apply::Open);
             if needs && !self.reload.contains(&p.key) {
                 self.reload.push(p.key.clone());
             }
         }
-        let keep = (self.section, self.row, self.search.take());
-        let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
-        fresh.pending = std::mem::take(&mut self.pending);
-        fresh.reload = std::mem::take(&mut self.reload);
-        fresh.me = std::mem::take(&mut self.me);
-        fresh.row = keep.1;
-        fresh.search = keep.2;
-        *self = fresh;
+        if let Some(explained) = explained {
+            let keep = (self.section, self.row, self.search.take(), self.typing);
+            let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
+            fresh.pending = std::mem::take(&mut self.pending);
+            fresh.reload = std::mem::take(&mut self.reload);
+            fresh.me = std::mem::take(&mut self.me);
+            fresh.row = keep.1;
+            fresh.search = keep.2;
+            fresh.typing = keep.3;
+            *self = fresh;
+            self.clamp();
+        }
         let n = done.len();
         self.said = Some(match failed {
             None if self.reload.is_empty() => {
                 format!("applied {n}: shown the next time a popup opens")
             }
             None => format!("applied {n} · R reloads the service now (about 2 s)"),
-            Some((s, e)) => format!("applied {n}; {} not written: {}", s.name(), e.message),
+            Some(e) if written => format!("written, then: {}", e.message),
+            Some(e) => format!("nothing written: {}", e.message),
         });
-        if let Some((s, e)) = failed {
-            self.checked(&[(*s, e.clone())]);
+        if let (Some(e), false) = (failed, written) {
+            self.checked(Some(e));
         }
     }
 }
 
-/// Every scope's change, dry: what is wrong, by scope.
-pub fn check(dir: &Path, plan: &[(Scope, Edits)]) -> Vec<(Scope, Error)> {
-    plan.iter()
-        .filter_map(|(s, edits)| edit::set_many(dir, *s, edits, true).err().map(|e| (*s, e)))
-        .collect()
+/// The file a scope writes, as the pending list names it.
+pub fn scope_file(s: Scope) -> &'static str {
+    match s {
+        Scope::Local => "local.toml",
+        Scope::Machine => "config.toml [machine]",
+        Scope::Shared => "config.toml",
+    }
 }
 
-/// Apply (DECISION d6-write): every file's change checked first, nothing written unless all of them are right; then file by file, each atomic,
-/// each change dropped before the next (it holds the configuration's lock). The scopes written, and the first that failed.
-pub fn apply(dir: &Path, plan: &[(Scope, Edits)]) -> (Vec<Scope>, Option<(Scope, Error)>) {
-    if let Some(e) = check(dir, plan).into_iter().next() {
-        return (Vec::new(), Some(e));
-    }
-    let mut written = Vec::new();
-    for (s, edits) in plan {
-        let r = edit::set_many(dir, *s, edits, false).and_then(|c| c.write());
-        match r {
-            Ok(()) => written.push(*s),
-            Err(e) => return (written, Some((*s, e))),
-        }
-    }
-    (written, None)
+/// The plan, dry: what is wrong with it as a whole.
+pub fn check(dir: &Path, plan: &[(Scope, Edits)]) -> Option<Error> {
+    edit::set_plan(dir, plan, true).err()
 }
 
-/// The locked scopes of a configuration directory.
+/// Apply (DECISION d6-write, audit D6a 1): every file's new text checked together, nothing written unless all of it is right; then each file
+/// atomically, under one lock. Whether anything was written, and what went wrong.
+pub fn apply(dir: &Path, plan: &[(Scope, Edits)]) -> (bool, Option<Error>) {
+    match edit::set_plan(dir, plan, false) {
+        Err(e) => (false, Some(e)),
+        Ok(p) => match p.write() {
+            Ok(()) => (true, None),
+            // a file after the first may have failed: the first ones are written
+            Err(e) => (true, Some(e)),
+        },
+    }
+}
+
+/// The locked scopes of a configuration directory: someone else's file (edit::writable), and the machine table while this machine has no
+/// name (audit D6a 4).
 pub fn locked(dir: &Path) -> Vec<(Scope, String)> {
+    let named = daneel_core::config::Layers::load(dir)
+        .and_then(|l| l.config())
+        .is_ok_and(|c| c.self_name.is_some());
     [Scope::Shared, Scope::Machine, Scope::Local]
         .into_iter()
-        .filter_map(|s| {
-            edit::writable(dir, s)
-                .err()
-                .map(|e| (s, e.human.unwrap_or(e.message)))
+        .filter_map(|s| match edit::writable(dir, s) {
+            Err(e) => Some((s, e.human.unwrap_or(e.message))),
+            Ok(()) if s == Scope::Machine && !named => {
+                Some((s, "this machine has no name: set self.name (General) first, or E overrides in local.toml".to_owned()))
+            }
+            Ok(()) => None,
         })
         .collect()
 }
@@ -623,9 +808,13 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
             let ask = match e {
                 Event::Quit => return Ok(()),
                 Event::Key(k) => s.key(k),
+                Event::Paste(t) => {
+                    s.paste(&t);
+                    None
+                }
                 Event::Ready => {
                     let _ = woken.read(&mut [0; 16]);
-                    if let Ok(said) = rx.try_recv() {
+                    for said in rx.try_iter() {
                         s.said = Some(said);
                     }
                     None
@@ -636,16 +825,18 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
                 None => {}
                 Some(Ask::Leave) => return Ok(()),
                 Some(Ask::Check) => {
-                    let errors = check(dir, &s.plan());
-                    s.checked(&errors);
+                    let plan = s.plan();
+                    let error = if plan.is_empty() {
+                        None
+                    } else {
+                        check(dir, &plan)
+                    };
+                    s.checked(error.as_ref());
                 }
                 Some(Ask::Apply) => {
                     let (written, failed) = apply(dir, &s.plan());
-                    // what the files say now; a configuration that no longer loads keeps the rows it had (the check said it would)
-                    match explain() {
-                        Ok(now) => s.applied(&written, failed.as_ref(), now),
-                        Err(e) => s.said = Some(format!("written, and now: {}", e.message)),
-                    }
+                    // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
+                    s.applied(written, failed.as_ref(), explain().ok());
                 }
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
@@ -700,31 +891,46 @@ mod tests {
     use super::*;
     use daneel_core::Code;
 
+    /// A source as explain gives it: a path, with a line.
     fn ex(key: &str, value: Option<Json>, from: &[&str]) -> Explained {
         Explained {
             key: key.to_owned(),
             value,
             default: None,
-            from: from.iter().map(|s| (*s).to_owned()).collect(),
+            from: from.iter().map(|s| format!("/c/daneel/{s}:3")).collect(),
+            machine: vec![false; from.len()],
         }
     }
 
     fn sample() -> Settings {
+        // log.level: this machine's table sets it, so Z can take it out of there
+        let mut level = ex(
+            "log.level",
+            Some(Json::Str("warn".into())),
+            &["config.toml"],
+        );
+        level.machine = vec![true];
         Settings::new(
             vec![
                 ex("bar.clock", None, &[]),
                 ex("bar.rows_max", Some(Json::Int(3)), &["config.toml"]),
-                ex(
-                    "log.level",
-                    Some(Json::Str("warn".into())),
-                    &["local.toml", "config.toml"],
-                ),
+                level,
                 ex("panel.preset", None, &[]),
+                ex("tmux.socket", None, &[]),
                 ex("hosts.<name>.ssh", None, &[]),
             ],
             Vec::new(),
             Section::Bar,
         )
+    }
+
+    fn select(s: &mut Settings, key: &str) {
+        s.section = Section::of(key);
+        s.row = s
+            .shown()
+            .iter()
+            .position(|&i| s.fields[i].key == key)
+            .expect(key);
     }
 
     /// Every key of the registry is in one section; Theme and Plugins have none yet (D6c, board 11).
@@ -762,19 +968,11 @@ mod tests {
             ["bar.rows_max", "bar.clock"],
             "the registry's order; a host with <name> is no row"
         );
-        assert_eq!(s.current().map(Field::source), Some("config.toml"));
-        s.key(Key::Char('/'));
-        for c in "level".chars() {
-            s.key(Key::Char(c));
-        }
-        let keys: Vec<&str> = s
-            .shown()
-            .iter()
-            .map(|&i| s.fields[i].key.as_str())
-            .collect();
-        assert_eq!(keys, ["log.level"]);
-        s.key(Key::Esc);
-        assert_eq!(s.shown().len(), 2);
+        assert_eq!(
+            s.current().map(Field::source).as_deref(),
+            Some("config.toml"),
+            "the file's name, not its path"
+        );
         s.key(Key::Right);
         assert_eq!(s.section, Section::Mouse);
         s.key(Key::Left);
@@ -782,14 +980,55 @@ mod tests {
         assert_eq!(s.section, Section::Hosts);
     }
 
+    /// The driven test's bug: a search took every letter, so what it found could not be changed; esc lost it.
+    #[test]
+    fn a_search_finds_and_then_the_keys_act() {
+        let mut s = sample();
+        s.key(Key::Char('/'));
+        for c in "clock".chars() {
+            s.key(Key::Char(c));
+        }
+        assert!(s.typing);
+        assert_eq!(s.current().map(|f| f.key.as_str()), Some("bar.clock"));
+        s.key(Key::Enter);
+        assert!(!s.typing, "⏎ ends the typing, the search stays");
+        assert_eq!(s.search.as_deref(), Some("clock"));
+        assert_eq!(
+            s.key(Key::Char(' ')),
+            Some(Ask::Check),
+            "space acts on the match"
+        );
+        assert_eq!(
+            s.pending_of("bar.clock").and_then(|p| p.to.as_deref()),
+            Some("false")
+        );
+        s.section = Section::General;
+        s.key(Key::Esc);
+        assert_eq!(s.search, None);
+        assert_eq!(
+            (s.section, s.current().map(|f| f.key.clone())),
+            (Section::Bar, Some("bar.clock".into())),
+            "where the match was"
+        );
+        s.key(Key::Char('/'));
+        s.paste("level\nrm -rf");
+        assert_eq!(
+            s.search.as_deref(),
+            Some("level"),
+            "a paste: the first line, and no command"
+        );
+        s.key(Key::Esc);
+        assert_eq!(s.search, None, "esc while typing ends the search");
+    }
+
     #[test]
     fn a_change_is_pending_until_applied() {
         let mut s = sample();
-        // bar.rows_max: ⏎, a new value, ⏎
         assert_eq!(s.key(Key::Enter), None);
         assert_eq!(s.edit.as_deref(), Some("3"));
         s.key(Key::Backspace);
-        s.key(Key::Char('2'));
+        s.paste("2\n");
+        assert_eq!(s.edit.as_deref(), Some("2"));
         assert_eq!(s.key(Key::Enter), Some(Ask::Check));
         assert_eq!(
             s.pending,
@@ -816,15 +1055,108 @@ mod tests {
         );
         s.key(Key::Char('u'));
         assert!(s.pending.is_empty());
-        // Z unsets, E sends it to local.toml
-        s.key(Key::Char('Z'));
-        assert_eq!(s.pending_of("bar.clock").map(|p| p.to.clone()), Some(None));
         s.key(Key::Char('E'));
         let p = s.pending_of("bar.clock").cloned().expect("pending");
-        // after Z, E takes the value shown (a pending unset has none)
-        assert_eq!((p.scope, p.to.as_deref()), (Scope::Local, Some("true")));
+        assert_eq!(
+            (p.scope, p.to.as_deref()),
+            (Scope::Local, Some("true")),
+            "E: the value shown, to local.toml"
+        );
         s.key(Key::Char('U'));
         assert!(s.pending.is_empty());
+    }
+
+    /// Audit D6a 8, 11, 6: Z takes out only what its layer sets; a default is a default; prose is no value.
+    #[test]
+    fn z_e_and_y_need_something_to_work_on() {
+        let mut s = sample();
+        select(&mut s, "bar.clock");
+        assert_eq!(s.key(Key::Char('Z')), None);
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|m| m.contains("default already")),
+            "{:?}",
+            s.said
+        );
+        select(&mut s, "bar.rows_max");
+        assert_eq!(
+            s.key(Key::Char('Z')),
+            None,
+            "machine scope, set in the shared part only"
+        );
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|m| m.contains("not set in config.toml [machine]")),
+            "{:?}",
+            s.said
+        );
+        select(&mut s, "log.level");
+        assert_eq!(s.key(Key::Char('Z')), Some(Ask::Check));
+        assert_eq!(s.pending_of("log.level").map(|p| p.to.clone()), Some(None));
+        select(&mut s, "tmux.socket");
+        assert_eq!(s.key(Key::Enter), None);
+        assert_eq!(
+            s.edit.as_deref(),
+            Some(""),
+            "no default: an empty value, not the registry's words"
+        );
+        s.key(Key::Esc);
+        assert_eq!(s.key(Key::Char('E')), None);
+        assert_eq!(s.key(Key::Char('y')), None);
+        assert!(s.pending_of("tmux.socket").is_none());
+    }
+
+    /// Audit D6a 3: a key that local.toml or this machine's table sets is changed there, or the change would not show.
+    #[test]
+    fn a_change_goes_where_it_wins() {
+        let mut local = ex(
+            "bar.counts_fixed",
+            Some(Json::Bool(true)),
+            &["local.toml", "config.toml"],
+        );
+        local.machine = vec![false, false];
+        let mut table = ex(
+            "log.level",
+            Some(Json::Str("warn".into())),
+            &["config.toml"],
+        );
+        table.machine = vec![true];
+        let part = ex(
+            "poll.interval_ms",
+            Some(Json::Int(900)),
+            &["config.d/team.toml", "config.toml"],
+        );
+        let mut s = Settings::new(vec![local, table, part], Vec::new(), Section::Bar);
+        select(&mut s, "bar.counts_fixed");
+        assert_eq!(
+            s.current().map(|f| (f.scope, f.source())),
+            Some((Scope::Local, "local.toml".into()))
+        );
+        select(&mut s, "log.level");
+        assert_eq!(
+            s.current().map(|f| (f.scope, f.source())),
+            Some((Scope::Machine, "machine table".into()))
+        );
+        select(&mut s, "poll.interval_ms");
+        assert_eq!(
+            s.current().map(Field::source).as_deref(),
+            Some("config.d/team.toml")
+        );
+        assert_eq!(
+            s.key(Key::Enter),
+            None,
+            "config.d wins over config.toml: refused"
+        );
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|m| m.contains("change it there")),
+            "{:?}",
+            s.said
+        );
+        assert_eq!(s.key(Key::Char('E')), Some(Ask::Check), "E still overrides");
     }
 
     #[test]
@@ -834,23 +1166,25 @@ mod tests {
         s.key(Key::Char('9'));
         s.key(Key::Enter);
         let e = Error::new(Code::ConfigInvalid, "must be 1 to 4").at("bar.rows_max");
-        s.checked(&[(Scope::Machine, e)]);
+        s.checked(Some(&e));
         assert_eq!(s.wrong(), 1);
         assert_eq!(s.key(Key::Char('A')), None);
         assert_eq!(s.said.as_deref(), Some("apply waits: 1 field is wrong"));
-        s.checked(&[]);
+        // an error about no key marks every change, with what to do
+        let e = Error::new(Code::ConfigInvalid, "no self.name").human("set it");
+        s.checked(Some(&e));
+        assert_eq!(s.pending[0].wrong.as_deref(), Some("no self.name · set it"));
+        s.checked(None);
         assert_eq!(s.key(Key::Char('A')), Some(Ask::Apply));
         assert_eq!(s.key(Key::Esc), None, "pending: esc asks first");
         assert_eq!(s.key(Key::Esc), Some(Ask::Leave));
     }
 
+    /// Audit D6a 2: after E on a field whose own file is read-only, its value can still be changed (in local.toml).
     #[test]
     fn a_locked_scope_is_read_only_and_e_overrides_locally() {
         let mut s = sample();
-        s.locked = vec![(
-            Scope::Machine,
-            "config.json is a link: Home Manager writes it".into(),
-        )];
+        s.locked = vec![(Scope::Machine, "set it in Home Manager".into())];
         assert_eq!(s.key(Key::Enter), None);
         assert!(s.edit.is_none());
         assert!(
@@ -858,27 +1192,34 @@ mod tests {
             "{:?}",
             s.said
         );
+        assert_eq!(s.key(Key::Char(' ')), None);
         assert_eq!(s.key(Key::Char('E')), Some(Ask::Check));
         assert_eq!(
             s.pending_of("bar.rows_max").map(|p| p.scope),
             Some(Scope::Local)
         );
+        s.key(Key::Enter);
+        assert_eq!(s.edit.as_deref(), Some("3"), "the override can be edited");
+        s.key(Key::Backspace);
+        s.key(Key::Char('2'));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        let p = s.pending_of("bar.rows_max").cloned().expect("pending");
+        assert_eq!((p.scope, p.to.as_deref()), (Scope::Local, Some("2")));
         assert_eq!(
             s.key(Key::Char('y')),
             Some(Ask::Copy(
-                "programs.daneel.settings.bar.rows_max = 3;".into()
+                "programs.daneel.settings.bar.rows_max = 2;".into()
             ))
         );
     }
 
     #[test]
-    fn the_plan_is_one_change_a_file() {
+    fn the_plan_is_one_list_a_file() {
         let mut s = sample();
         s.key(Key::Char('E'));
-        s.key(Key::Down);
+        select(&mut s, "bar.clock");
         s.key(Key::Char(' '));
-        s.section = Section::General;
-        s.row = 0;
+        select(&mut s, "log.level");
         s.key(Key::Char('Z'));
         let plan = s.plan();
         let of = |sc: Scope| -> Vec<&str> {
@@ -887,13 +1228,8 @@ mod tests {
                 .flat_map(|(_, v)| v.iter().map(|(k, _)| k.as_str()))
                 .collect()
         };
-        assert_eq!(plan.len(), 2, "{plan:?}");
         assert_eq!(of(Scope::Local), ["bar.rows_max"], "E: local.toml");
-        assert_eq!(
-            of(Scope::Machine),
-            ["bar.clock", "log.level"],
-            "their own scope: one change"
-        );
+        assert_eq!(of(Scope::Machine), ["bar.clock", "log.level"]);
     }
 
     #[test]
@@ -910,9 +1246,14 @@ mod tests {
             edit::nix_setting("hosts.host-a.alias", "true"),
             "programs.daneel.settings.hosts.host-a.alias = \"true\";"
         );
+        // a list: typed bare, written as Nix writes one (audit D6a 7)
+        assert_eq!(
+            edit::nix_setting("notify.on", "asks, error"),
+            "programs.daneel.settings.notify.on = [ \"asks\" \"error\" ];"
+        );
     }
 
-    /// DECISION d6-write: every file is checked before any is written; two files in one Apply; a wrong one and neither is.
+    /// DECISION d6-write, audit D6a 1: the files are checked together; a wrong one and neither is written; two in one Apply.
     #[test]
     fn apply_writes_every_file_or_none() {
         let d = std::env::temp_dir().join(format!("dt-settings-apply-{}", std::process::id()));
@@ -930,11 +1271,10 @@ mod tests {
             ),
         ];
         let (written, failed) = apply(&d, &wrong);
-        assert!(written.is_empty(), "{written:?}");
-        let (s, e) = failed.expect("refused");
+        assert!(!written);
         assert_eq!(
-            (s, e.path.as_deref()),
-            (Scope::Shared, Some("poll.interval_ms"))
+            failed.expect("refused").path.as_deref(),
+            Some("poll.interval_ms")
         );
         assert!(
             !d.join("local.toml").exists(),
@@ -956,12 +1296,53 @@ mod tests {
         ];
         let (written, failed) = apply(&d, &right);
         assert!(failed.is_none(), "{failed:?}");
-        assert_eq!(written, [Scope::Local, Scope::Shared]);
+        assert!(written);
         let local = std::fs::read_to_string(d.join("local.toml")).expect("read");
         let shared = std::fs::read_to_string(d.join("config.toml")).expect("read");
         assert!(local.contains("level = \"debug\""), "{local}");
         assert!(shared.contains("interval_ms = 3000"), "{shared}");
-        assert!(locked(&d).is_empty());
+        // no self.name: the machine table cannot be written (audit D6a 4)
+        assert_eq!(
+            locked(&d).iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+            [Scope::Machine]
+        );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Audit D6a 9, 10: after Apply the row is on a field, and what was written leaves the list even when the files no longer load.
+    #[test]
+    fn after_apply_the_row_and_the_list_are_right() {
+        let mut s = sample();
+        select(&mut s, "bar.clock");
+        s.key(Key::Char(' '));
+        s.applied(
+            true,
+            None,
+            Some(vec![ex(
+                "bar.rows_max",
+                Some(Json::Int(3)),
+                &["config.toml"],
+            )]),
+        );
+        assert!(s.pending.is_empty());
+        assert_eq!(s.row, 0, "one row left");
+        assert!(s.current().is_some());
+        assert_eq!(s.reload, ["bar.clock"]);
+        s.key(Key::Char(' '));
+        s.applied(true, Some(&Error::new(Code::ConfigInvalid, "x")), None);
+        assert!(s.pending.is_empty(), "written: not pending again");
+    }
+
+    /// A Apply that wrote nothing keeps its changes and says what is wrong.
+    #[test]
+    fn a_refused_apply_keeps_the_changes() {
+        let mut s = sample();
+        select(&mut s, "bar.clock");
+        s.key(Key::Char(' '));
+        let e = Error::new(Code::ConfigInvalid, "no").at("bar.clock");
+        s.applied(false, Some(&e), None);
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.wrong(), 1);
+        assert_eq!(s.said.as_deref(), Some("nothing written: no"));
     }
 }

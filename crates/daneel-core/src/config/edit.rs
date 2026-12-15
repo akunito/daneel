@@ -68,6 +68,124 @@ pub fn set_many(
     change_many(dir, scope, &edits, dry)
 }
 
+/// One file's keys and their new texts (`None`: unset).
+pub type Edits = Vec<(String, Option<String>)>;
+
+/// Changes of several files made as one (the settings popup's Apply, D6): every file's new text, checked together, under one lock.
+#[derive(Debug)]
+pub struct Planned {
+    pub changes: Vec<Change>,
+    /// Held until the plan is dropped: nobody else changes the configuration meanwhile.
+    _lock: Option<File>,
+}
+
+impl Planned {
+    /// Each file in turn, each atomically; an error names the file, and the files before it are written.
+    pub fn write(&self) -> Result<(), Error> {
+        self.changes.iter().try_for_each(Change::write)
+    }
+}
+
+/// Every scope's keys at once (DECISION d6-write): `config.toml` takes the shared and the machine ones in one text, `local.toml` the local
+/// ones; the whole configuration is checked with every new text in place, so changes that are only wrong together are refused, and nothing
+/// is written unless all of it is right. The machine table is the one of the `self.name` this plan sets, if it sets one.
+pub fn set_plan(dir: &Path, plan: &[(Scope, Edits)], dry: bool) -> Result<Planned, Error> {
+    if plan.iter().all(|(_, e)| e.is_empty()) {
+        return Err(Error::new(Code::Usage, "nothing to change"));
+    }
+    let lock = if dry { None } else { Some(lock(dir)?) };
+    let named = plan
+        .iter()
+        .filter(|(s, _)| *s == Scope::Local)
+        .flat_map(|(_, e)| e)
+        .rev()
+        .find(|(k, _)| k == "self.name")
+        .map(|(_, v)| v.clone());
+    let mut files: Vec<(PathBuf, bool, Option<String>, String)> = Vec::new();
+    for (scope, edits) in plan.iter().filter(|(_, e)| !e.is_empty()) {
+        let local = *scope == Scope::Local;
+        let file = dir.join(if local { "local.toml" } else { "config.toml" });
+        let at = match files.iter().position(|(f, ..)| *f == file) {
+            Some(at) => at,
+            None => {
+                let first = &edits[0].0;
+                let nix = || nix_line(&[first.as_str()], None, first);
+                let before = current(dir, &file, &nix).map_err(|e| e.at(first.clone()))?;
+                let text = before.clone().unwrap_or_default();
+                files.push((file.clone(), local, before, text));
+                files.len() - 1
+            }
+        };
+        let prefix: Vec<String> = match (scope, &named) {
+            (Scope::Machine, Some(Some(n))) => vec!["machine".to_owned(), n.clone()],
+            (Scope::Machine, _) => machine_prefix(dir)?,
+            _ => Vec::new(),
+        };
+        let mut text = std::mem::take(&mut files[at].3);
+        for (key, value) in edits {
+            if *scope == Scope::Shared
+                && value.is_some()
+                && super::keys::find(key).is_some_and(|r| r.scope == Scope::Local)
+            {
+                return Err(Error::new(
+                    Code::Usage,
+                    format!("{key} is this machine's: it goes in local.toml, never in the config.toml that machines share"),
+                )
+                .at(key.clone()));
+            }
+            let own = parse_key(key)?;
+            let path: Vec<&str> = prefix
+                .iter()
+                .chain(own.iter())
+                .map(String::as_str)
+                .collect();
+            let value = value.as_deref().map(|t| typed(key, t));
+            let empty = matches!(&value, Some(Value::Table(t)) if t.entries.is_empty());
+            text = match &value {
+                Some(_) if empty && path_in(&text, &path) => Ok(text),
+                Some(v) => daneel_toml::set(&text, &path, v),
+                None => daneel_toml::remove(&text, &path).and_then(|t| emptied(t, &path)),
+            }
+            .map_err(|e| {
+                let m = match (&value, &e) {
+                    (None, EditError::Path(_)) => format!("not set in {}", files[at].0.display()),
+                    _ => e.to_string(),
+                };
+                Error::new(Code::ConfigInvalid, m).at(key.clone())
+            })?;
+        }
+        files[at].3 = text;
+    }
+    let mut layers = Layers::load_any(dir)?;
+    for (file, local, _, text) in &files {
+        with_layer(&mut layers, Layer::parse(file, text.as_bytes(), *local)?);
+    }
+    if let Err(mut e) = layers.config() {
+        // a line of what is not written yet
+        let ours = plan.iter().flat_map(|(_, e)| e).any(|(k, _)| {
+            e.path
+                .as_deref()
+                .is_some_and(|p| k.starts_with(p) || p.starts_with(k.as_str()))
+        });
+        if ours {
+            e.file = None;
+        }
+        return Err(e);
+    }
+    Ok(Planned {
+        changes: files
+            .into_iter()
+            .map(|(file, _, before, text)| Change {
+                file,
+                text,
+                before,
+                _lock: None,
+            })
+            .collect(),
+        _lock: lock,
+    })
+}
+
 /// Whether a scope's file may be written here, as set and Apply would find it: an error that says why not (Home Manager's link, a .json
 /// beside it), with what to do instead. The settings popup marks those fields read-only before anything is typed.
 pub fn writable(dir: &Path, scope: Scope) -> Result<(), Error> {
@@ -89,8 +207,20 @@ pub fn nix_setting(key: &str, text: &str) -> String {
         Value::Int(n) => n.to_string(),
         Value::Float(f) => f.to_string(),
         Value::Bool(b) => b.to_string(),
-        // a list: as TOML writes it, which is close to Nix's but not it
-        _ => format!("{text} /* as a Nix list */"),
+        // Nix's list has no commas (audit D6a 7)
+        Value::Array(a) => {
+            let items: Vec<String> = a
+                .iter()
+                .map(|v| match v {
+                    Value::Str(s) => nix_str(s),
+                    Value::Int(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => "…".to_owned(),
+                })
+                .collect();
+            format!("[ {} ]", items.join(" "))
+        }
+        _ => format!("{text} /* by hand: a table */"),
     };
     format!("programs.daneel.settings.{key} = {v};")
 }
@@ -118,8 +248,17 @@ pub fn typed(key: &str, text: &str) -> Value {
             | Kind::Hours
             | Kind::Size(..),
         ) => as_text(),
-        Some(Kind::Keys | Kind::Paths | Kind::Words(_)) if !text.trim_start().starts_with('[') => {
-            as_text()
+        Some(Kind::Keys) if !text.trim_start().starts_with('[') => as_text(),
+        // a list typed bare (audit D6a 7): words by commas or spaces, folders by commas only (a folder may have a space in its name)
+        Some(Kind::Words(_) | Kind::Paths) if !text.trim_start().starts_with('[') => {
+            let paths = matches!(super::keys::find(key).map(|k| k.kind), Some(Kind::Paths));
+            let items = text
+                .split(|c: char| c == ',' || (!paths && c.is_whitespace()))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::Str(s.to_owned()))
+                .collect();
+            Value::Array(items)
         }
         _ => toml(),
     }

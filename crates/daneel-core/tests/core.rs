@@ -1091,3 +1091,69 @@ fn what_settings_may_write() {
         Code::ManagedFile
     );
 }
+
+/// Audit D6a 1: Apply's files are one change. A machine key goes to the table of the self.name the same plan sets; shared and machine keys
+/// make one text of config.toml.
+#[test]
+fn a_plan_is_one_change_of_every_file() {
+    use daneel_core::config::edit::set_plan;
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("plan-one");
+    d.put("config.toml", "[hosts.host-a]\n");
+    d.put("local.toml", "[self]\nname = \"host-b\"\n");
+    let plan = vec![
+        (
+            Scope::Machine,
+            vec![("bar.clock".to_owned(), Some("false".to_owned()))],
+        ),
+        (
+            Scope::Shared,
+            vec![("poll.interval_ms".to_owned(), Some("3000".to_owned()))],
+        ),
+        (
+            Scope::Local,
+            vec![("self.name".to_owned(), Some("host-c".to_owned()))],
+        ),
+    ];
+    let p = set_plan(&d.0, &plan, false).expect("valid");
+    assert_eq!(p.changes.len(), 2, "config.toml once, local.toml once");
+    p.write().expect("written");
+    drop(p);
+    let text = std::fs::read_to_string(d.0.join("config.toml")).expect("read");
+    assert!(
+        text.contains("[machine.host-c.bar]"),
+        "the new name's table: {text}"
+    );
+    assert!(!text.contains("host-b"), "{text}");
+    assert!(text.contains("interval_ms = 3000"), "{text}");
+    assert_eq!(
+        load_dir(&d.0).expect("valid").self_name.as_deref(),
+        Some("host-c")
+    );
+}
+
+/// Audit D6a 1: two changes that are right alone and wrong together (one key for two actions of the panel) write neither file.
+#[test]
+fn a_plan_is_checked_as_a_whole() {
+    use daneel_core::config::edit::{set_many, set_plan};
+    use daneel_core::config::keys::Scope;
+    let d = Dir::new("plan-whole");
+    let config = "[hosts.host-a]\n";
+    d.put("config.toml", config);
+    d.put("local.toml", "[self]\nname = \"host-b\"\n");
+    let local = ("panel.keys.seen".to_owned(), Some("w".to_owned()));
+    let machine = ("panel.keys.snooze".to_owned(), Some("w".to_owned()));
+    set_many(&d.0, Scope::Local, std::slice::from_ref(&local), true).expect("right alone");
+    set_many(&d.0, Scope::Machine, std::slice::from_ref(&machine), true).expect("right alone");
+    let plan = vec![(Scope::Local, vec![local]), (Scope::Machine, vec![machine])];
+    let e = set_plan(&d.0, &plan, false).expect_err("wrong together");
+    assert_eq!(e.code, Code::ConfigInvalid, "{e:?}");
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("config.toml")).expect("read"),
+        config
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("local.toml")).expect("read"),
+        "[self]\nname = \"host-b\"\n"
+    );
+}

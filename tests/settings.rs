@@ -163,8 +163,9 @@ fn it_reads_a_linked_file_only_and_overrides_in_local() {
     });
     let target = target.into_inner();
     let before = std::fs::read_to_string(&target).unwrap();
-    let s = p.sees("Home Manager install");
-    assert!(s.contains("host-b"), "{s}");
+    // a link that is not into /nix/store is somebody else's, not Home Manager's: read-only all the same (audit D6a 13)
+    let s = p.sees("read-only");
+    assert!(s.contains("host-b · files"), "{s}");
     goto(&p, "poll.interval_ms");
     p.send(&["Enter"]);
     p.sees("read-only");
