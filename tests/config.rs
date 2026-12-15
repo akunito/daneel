@@ -866,6 +866,31 @@ fn set_in_the_file_of_a_scope() {
     );
 }
 
+/// Board 38: `--section keys` is the settings popup's Keys section, panel.preset and panel.keys, and nothing else.
+#[test]
+fn export_of_the_keys_section() {
+    let a = Home::new("export-keys");
+    a.put("config.toml", "[panel]\npreset = \"vim\"\npreview_lines = 3\n[panel.keys]\nopen = \"o\"\n[log]\nlevel = \"debug\"\n");
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .args(["config", "export", "--section", "keys"])
+        .env_clear()
+        .env("HOME", &a.0)
+        .env("XDG_CONFIG_HOME", a.0.join("c"))
+        .output()
+        .expect("spawn");
+    assert_eq!(o.status.code(), Some(0));
+    let text = String::from_utf8(o.stdout).expect("utf-8");
+    assert!(text.starts_with("# daneel keys · exported from "), "{text}");
+    assert!(
+        !text.contains("level") && !text.contains("preview"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("[panel]\npreset = \"vim\"\n\n[panel.keys]\nopen = \"o\"\n"),
+        "{text}"
+    );
+}
+
 /// `config export` and `config import` (board 41): what one machine sets goes to another in one checked change, all of it or nothing.
 #[test]
 fn export_and_import_carry_the_settings() {

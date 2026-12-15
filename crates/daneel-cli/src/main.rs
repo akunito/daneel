@@ -59,7 +59,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
   config list             every key: --section S, --changed (what a file sets), --all
-  config export           what the configuration sets, as TOML (--section S; local keys are left out)
+  config export           what the configuration sets, as TOML (--section S, keys: the settings' Keys; local keys are left out)
   config import FILE      every key of FILE into local.toml, or the file of --scope; --dry-run shows what changes
   config diff             what is configured against what the running service runs
   config set KEY VALUE    set a key in local.toml; --scope shared: config.toml, machine: its [machine.SELF] table

@@ -409,7 +409,16 @@ pub fn import(
 pub fn export(layers: &Layers, section: Option<&str>) -> Result<(String, Json), Error> {
     let mut text = String::new();
     let mut tree = Json::Object(Vec::new());
-    for e in layers.explain(section)? {
+    // board 38: `keys`, not a key of the configuration, is the settings popup's Keys section (DECISION d6b-section)
+    let explained = match section {
+        Some("keys") => {
+            let mut all = layers.explain(Some("panel.preset"))?;
+            all.extend(layers.explain(Some("panel.keys"))?);
+            all
+        }
+        s => layers.explain(s)?,
+    };
+    for e in explained {
         let Some(v) = &e.value else { continue };
         // A host with nothing set is a key-less table, which goes too (audit M1); anything else is a key of the registry.
         let empty = v.as_object().is_some_and(<[_]>::is_empty);
