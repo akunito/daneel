@@ -167,7 +167,7 @@ impl Settings {
                     1 => "⏎ next · esc cancel",
                     2 => "↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel",
                     _ => {
-                        "space or ↑↓ deliver · ⏎ add, off for now · esc cancel · joins off until the doctor passes"
+                        "space or ↑↓ deliver · ⏎ add, off for now · joins off until the doctor passes · esc cancel"
                     }
                 }
             } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {

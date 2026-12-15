@@ -4822,6 +4822,24 @@ pub(crate) mod tests {
                     );
                 }
             }
+            // the add flow's steps: esc stays (re-review: step 3's note was kept and esc dropped)
+            for w in [64, 80] {
+                for step in 1..=3 {
+                    let mut s = table();
+                    s.adding = Some(Adding {
+                        step,
+                        name: "host-n".to_owned(),
+                        ssh: "host-n".to_owned(),
+                        deliver: 0,
+                        offer: usize::MAX,
+                    });
+                    let rows = last_rows(&s, w);
+                    assert!(
+                        rows.iter().any(|r| r.contains("esc cancel")),
+                        "{ascii} {w} step {step}: {rows:?}"
+                    );
+                }
+            }
             let mut s = sample();
             s.said = Some("diff a ↑ b ⏎".to_owned());
             let rows = last_rows(&s, 80);
