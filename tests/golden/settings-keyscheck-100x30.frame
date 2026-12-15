@@ -1,0 +1,66 @@
+ daneel settings › keys   host-a · files                                                        esc |
+ General          0   keys  4 fields  preset vim + 1 own key          pending · 0                   |
+ Hosts            0                                                                                 |
+ Bar              0     key             value    source      scope    nothing pending               |
+ Mouse & drag     0     prefix keys · set in the Nix module           A apply  U revert all         |
+ Keys             4     panel.preset    vim      config.toml machine                                |
+ Theme            0     panel.keys.open Enter    default     machine                                |
+ Motion           0     a key of the panel, or a list of them · defa…                               |
+ Notifications    0     keys check                                                                  |
+ Privacy & expo…  0     ✓ no key on two actions                                                     |
+ Plugins          0     ✓ every action has a key                                                    |
+ Advanced         0     ✓ letter table: every letter means one thing                                |
+                        ✓ C-i C-m C-h are refused: a terminal sends …                               |
+ layers, last wins      panel.keys.down ["n"]    local.toml  local                                  |
+ default                panel.keys.up   Up k     default     machine                                |
+ config.toml                                                                                        |
+ config.d/*                                                                                         |
+ machine.host-a                                                                                     |
+ local.toml                                                                                         |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+                                                                                                    |
+ ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
+ K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close       |
+
+.aaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb........................................................bbb.|
+cccccccccccccccccccc..aaaa..bbbbbbbb..bbbbbbbbbbbbbbbbbbbbbb..........aaaaaaaaaaa...................|
+cccccccccccccccccccc................................................................................|
+cccccccccccccccccccc....bbb.............bbbbb....bbbbbb......bbbbb....bbbbbbbbbbbbbbb...............|
+cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........ccccccccccccccccccccc.........|
+dddddddddddddddddddd....cccccccccccc....ccc......bbbbbbbbbbb.bbbbbbb................................|
+cccccccccccccccccccc..ddddddddddddddddddddddddddddddddddddddddddddddd...............................|
+cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
+cccccccccccccccccccc....aaaaaaaaaa..................................................................|
+cccccccccccccccccccc....ccccccccccccccccccccccc.....................................................|
+cccccccccccccccccccc....cccccccccccccccccccccccc....................................................|
+cccccccccccccccccccc....cccccccccccccccccccccccccccccccccccccccccccc................................|
+........................ccccccccccccccccccccccccccccccccccccccccccccc...............................|
+.bbbbbbbbbbbbbbbbb......ccccccccccccccc.ccccc....bbbbbbbbbb..bbbbb..................................|
+.bbbbbbb................ccccccccccccc...bbbb.....bbbbbbb.....bbbbbbb................................|
+.bbbbbbbbbbb........................................................................................|
+.bbbbbbbbbb.........................................................................................|
+.bbbbbbbbbbbbbb.....................................................................................|
+.bbbbbbbbbb.........................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+....................................................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#c9d1dc
+d: fg=#c9d1dc bg=#2a3242

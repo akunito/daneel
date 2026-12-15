@@ -83,7 +83,7 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 8] = [
+const SETTINGS: [(&str, usize, usize); 9] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
@@ -92,6 +92,7 @@ const SETTINGS: [(&str, usize, usize); 8] = [
     ("settings-64x24", 64, 24),
     ("settings-50x20", 50, 20),
     ("settings-capture-100x30", 100, 30),
+    ("settings-keyscheck-100x30", 100, 30),
 ];
 
 fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
@@ -169,7 +170,7 @@ fn settings_frames() {
         let mut s = match name {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
             "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
-            "settings-capture-100x30" => keys_settings(),
+            "settings-capture-100x30" | "settings-keyscheck-100x30" => keys_settings(),
             _ => settings(Section::Bar, Vec::new()),
         };
         match name {
@@ -203,6 +204,10 @@ fn settings_frames() {
                 s.key(Key::Down);
                 s.key(Key::Enter);
                 s.key(Key::Char('n'));
+            }
+            "settings-keyscheck-100x30" => {
+                s.key(Key::Down);
+                s.key(Key::Char('K'));
             }
             _ => {}
         }
