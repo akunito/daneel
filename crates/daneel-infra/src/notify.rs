@@ -42,6 +42,8 @@ pub struct Item {
     pub host: String,
     /// The window's index, as the bar shows it.
     pub window: i64,
+    /// Its name, control characters already replaced (the wire's).
+    pub name: String,
     pub kind: Kind,
     /// Not sent while so (board 47): a done item whose window a client shows; an ask or error in this machine's window while somebody types
     /// in it. The service decides which.
@@ -256,25 +258,14 @@ impl Engine {
             self.pending = Some((Vec::new(), false, Default::default(), Vec::new()));
             return Some(Action::Close);
         }
-        let line = |i: &Item| {
-            format!(
-                "{} {} {} {}",
-                i.kind.glyph(),
-                i.host,
-                i.window,
-                i.kind.word()
-            )
-        };
+        let line = |i: &Item| format!("{} {}", i.kind.glyph(), what(i));
         let listed: Vec<&Item> = show
             .iter()
             .filter(|i| !backed.iter().any(|(_, ks)| ks.contains(&i.key)))
             .copied()
             .collect();
         let (title, body) = match (listed.as_slice(), backs.len()) {
-            ([one], 0) => (
-                format!("{} {} {}", one.host, one.window, one.kind.word()),
-                String::new(),
-            ),
+            ([one], 0) => (what(one), String::new()),
             ([], 1) => (backs[0].clone(), String::new()),
             _ => {
                 let n = listed.len();
@@ -368,6 +359,23 @@ fn markup(s: &str) -> String {
     out
 }
 
+/// One item as a notification says it (board 47, hand check f7200f5: "desk-a-lab 0 asks" read as a count): the host, the tab and its
+/// name, what it does. A long name is cut, as the bar cuts it.
+fn what(i: &Item) -> String {
+    let name: String = i.name.chars().take(24).collect();
+    let cut = if i.name.chars().count() > 24 {
+        "…"
+    } else {
+        ""
+    };
+    format!(
+        "{} · tab {} {name}{cut} {}",
+        i.host,
+        i.window,
+        i.kind.word()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,6 +385,7 @@ mod tests {
             key: key.into(),
             host: host.into(),
             window,
+            name: "mobile".into(),
             kind,
             watched: false,
             snoozed: false,
@@ -454,7 +463,7 @@ mod tests {
         );
         assert_eq!(
             shown(go(&mut e, &at(std::slice::from_ref(&a), 16), &s)),
-            ("laptop 4 asks".into(), String::new())
+            ("laptop · tab 4 mobile asks".into(), String::new())
         );
         assert_eq!(
             go(&mut e, &at(std::slice::from_ref(&a), 17), &s),
@@ -469,11 +478,11 @@ mod tests {
             (title.as_str(), body.as_str()),
             (
                 "3 need you",
-                "! laptop 4 asks\n✗ server 1 error\n✓ desk 2 done"
+                "! laptop · tab 4 mobile asks\n✗ server · tab 1 mobile error\n✓ desk · tab 2 mobile done"
             )
         );
         let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&d), 31), &s));
-        assert_eq!(title, "desk 2 done");
+        assert_eq!(title, "desk · tab 2 mobile done");
         assert_eq!(go(&mut e, &at(&[], 32), &s), Some(Action::Close));
         assert_eq!(go(&mut e, &at(&[], 33), &s), None);
     }
@@ -525,7 +534,7 @@ mod tests {
         );
         assert_eq!(
             shown(go(&mut e, &at(&[a.clone(), x.clone()], 21), &s)).0,
-            "laptop 4 asks",
+            "laptop · tab 4 mobile asks",
             "an error is not in notify.on"
         );
         assert_eq!(
@@ -569,7 +578,7 @@ mod tests {
                 &s
             ))
             .0,
-            "laptop 4 asks",
+            "laptop · tab 4 mobile asks",
             "asks are allowed"
         );
         let morning = Input {
@@ -652,7 +661,7 @@ mod tests {
                 &s
             ))
             .0,
-            "laptop 5 asks",
+            "laptop · tab 5 mobile asks",
             "a went, c waits"
         );
         // b asks, then errs: on the screen, it stays and is said as it is now
@@ -660,7 +669,7 @@ mod tests {
         b2.kind = Kind::Error;
         assert_eq!(
             shown(go(&mut e, &at(&[b2.clone()], 42), &s)).0,
-            "laptop 5 error"
+            "laptop · tab 5 mobile error"
         );
         // a host back: what is snoozed is not counted
         let (mut e, stale) = (Engine::default(), ["server".to_owned()]);
@@ -693,7 +702,7 @@ mod tests {
         );
         assert_eq!(
             shown(go(&mut e, &at(std::slice::from_ref(&x), 2), &s)).0,
-            "server 1 error"
+            "server · tab 1 mobile error"
         );
     }
 
@@ -706,5 +715,18 @@ mod tests {
         assert_eq!(go(&mut e, &at(std::slice::from_ref(&a), 100), &s), None);
         assert_eq!(go(&mut e, &at(&[a], 200), &s), None);
         assert_eq!(go(&mut e, &at(&[], 201), &s), Some(Action::Close));
+    }
+
+    /// Hand check f7200f5: the tab's number with its name, so it never reads as a count; a long name is cut.
+    #[test]
+    fn an_item_says_its_tab() {
+        let mut i = item("k", "desk-a-lab", 0, Kind::Asks);
+        i.name = "zsh".into();
+        assert_eq!(what(&i), "desk-a-lab · tab 0 zsh asks");
+        i.name = "x".repeat(30);
+        assert_eq!(
+            what(&i),
+            format!("desk-a-lab · tab 0 {}… asks", "x".repeat(24))
+        );
     }
 }

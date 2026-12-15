@@ -590,6 +590,7 @@ fn waiting(
                 key,
                 host: label.clone(),
                 window: i64::from(p.window_index),
+                name: p.window_name.clone(),
                 kind,
                 watched: shown && (kind == Kind::Done || own && typing),
                 snoozed: s

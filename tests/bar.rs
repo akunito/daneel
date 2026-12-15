@@ -1217,7 +1217,7 @@ fn the_desktop_is_told_what_waits() {
     let service = l.service();
     l.set_state("host-a", "ask");
     wait("the ask shown", &|t| {
-        t.contains("notify-send -a daneel -p -u critical -- host-a 0 asks")
+        t.contains("notify-send -a daneel -p -u critical -- host-a · tab 0 sh asks")
     });
     l.set_state("host-a", "busy");
     wait("closed", &|t| {
@@ -1225,7 +1225,7 @@ fn the_desktop_is_told_what_waits() {
     });
     l.set_state("host-a", "error");
     wait("the error shown", &|t| {
-        t.contains("-u normal -- host-a 0 error")
+        t.contains("-u normal -- host-a · tab 0 sh error")
     });
     // a close that fails keeps the id: what comes next replaces it (-r), not a second one beside it
     std::fs::write(&fail, "").expect("write");
@@ -1235,7 +1235,7 @@ fn the_desktop_is_told_what_waits() {
     });
     l.set_state("host-a", "ask");
     wait("the ask in its place", &|t| {
-        t.contains("-r 7 -- host-a 0 asks")
+        t.contains("-r 7 -- host-a · tab 0 sh asks")
     });
     // a restart: what was shown is adopted, not sent again, and closed when it goes
     drop(service);
