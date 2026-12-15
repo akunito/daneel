@@ -4,12 +4,12 @@
  Bar              0     key             value    source      scope    nothing pending               |
  Mouse & drag     0     prefix keys · set in the Nix module           A apply  U revert all         |
  Keys             4     panel.preset    vim      config.toml machine                                |
- Theme            0     panel.keys.open the pre… default     machine                                |
+ Theme            0     panel.keys.open Enter    default     machine                                |
  Motion           0     open  n                                                                     |
  Notifications    0     ⚠ takes it from down                                                        |
  Privacy & expo…  0       down is left with no key                                                  |
  Plugins          0     panel.keys.down ["n"]    local.toml  local                                  |
- Advanced         0     panel.keys.up   the pre… default     machine                                |
+ Advanced         0     panel.keys.up   Up k     default     machine                                |
                                                                                                     |
  layers, last wins                                                                                  |
  default                                                                                            |
@@ -40,7 +40,7 @@ cccccccccccccccccccc....aaaaaaa.................................................
 cccccccccccccccccccc....aaaaaaaaaaaaaaaaaaaa........................................................|
 cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbb..................................................|
 cccccccccccccccccccc....ccccccccccccccc.ccccc....bbbbbbbbbb..bbbbb..................................|
-cccccccccccccccccccc....ccccccccccccc...cccccccc.bbbbbbb.....bbbbbbb................................|
+cccccccccccccccccccc....ccccccccccccc...bbbb.....bbbbbbb.....bbbbbbb................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbb..................................................................................|
 .bbbbbbb............................................................................................|
