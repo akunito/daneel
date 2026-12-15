@@ -83,7 +83,7 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 9] = [
+const SETTINGS: [(&str, usize, usize); 11] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
@@ -93,6 +93,8 @@ const SETTINGS: [(&str, usize, usize); 9] = [
     ("settings-50x20", 50, 20),
     ("settings-capture-100x30", 100, 30),
     ("settings-keyscheck-100x30", 100, 30),
+    ("settings-hosts-140x30", 140, 30),
+    ("settings-hosts-ssh-140x30", 140, 30),
 ];
 
 fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
@@ -151,6 +153,48 @@ fn keys_settings() -> Settings {
     s
 }
 
+/// Board 40: three hosts, host-a this machine, host-b with an alias, host-c off with a change pending.
+fn hosts_settings() -> Settings {
+    use daneel_json::Value::{Bool, Int, Str};
+    let mut s = Settings::new(
+        vec![
+            explained(
+                "hosts.host-a.ssh",
+                Some(Str("host-a".into())),
+                &["config.toml"],
+            ),
+            explained(
+                "hosts.host-b.ssh",
+                Some(Str("host-b.example.org".into())),
+                &["config.toml"],
+            ),
+            explained(
+                "hosts.host-b.alias",
+                Some(Str("hb".into())),
+                &["config.toml"],
+            ),
+            explained(
+                "hosts.host-b.deliver",
+                Some(Str("streamed".into())),
+                &["config.toml"],
+            ),
+            explained(
+                "hosts.host-c.ssh",
+                Some(Str("host-c".into())),
+                &["config.toml"],
+            ),
+            explained("hosts.host-c.enabled", Some(Bool(false)), &["config.toml"]),
+            explained("poll.interval_ms", Some(Int(2000)), &["config.toml"]),
+            explained("ssh.connect_timeout_ms", None, &[]),
+            explained("reconnect.max_ms", None, &[]),
+        ],
+        Vec::new(),
+        Section::Hosts,
+    );
+    s.me = "host-a".to_owned();
+    s
+}
+
 fn type_text(s: &mut Settings, text: &str) {
     for c in text.chars() {
         s.key(Key::Char(c));
@@ -171,6 +215,7 @@ fn settings_frames() {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
             "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
             "settings-capture-100x30" | "settings-keyscheck-100x30" => keys_settings(),
+            "settings-hosts-140x30" | "settings-hosts-ssh-140x30" => hosts_settings(),
             _ => settings(Section::Bar, Vec::new()),
         };
         match name {
@@ -208,6 +253,19 @@ fn settings_frames() {
             "settings-keyscheck-100x30" => {
                 s.key(Key::Down);
                 s.key(Key::Char('K'));
+            }
+            "settings-hosts-140x30" | "settings-hosts-ssh-140x30" => {
+                // host-c's on toggled back on (pending); the cursor on host-b's alias, or on host-c's ssh
+                s.key(Key::Down);
+                s.key(Key::Down);
+                s.key(Key::Tab);
+                s.key(Key::Char(' '));
+                if name == "settings-hosts-ssh-140x30" {
+                    s.key(Key::Tab);
+                } else {
+                    s.key(Key::Up);
+                    s.key(Key::BackTab);
+                }
             }
             _ => {}
         }
