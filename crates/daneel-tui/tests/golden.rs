@@ -39,6 +39,9 @@ const PALETTES: [(&str, usize, usize, &str); 4] = [
     ("palette-small-40x8", 40, 8, "host"),
 ];
 
+/// Drawn by tests/golden_light.rs, in a process of its own.
+const LIGHT_FRAMES: [&str; 2] = ["palette-light-120x30", "rename-light-120"];
+
 /// One used today, often; the bar's keys as the dotfiles bind them.
 fn palette() -> daneel_tui::Palette {
     let uses = daneel_tui::Uses::parse("panel.show 9 1799999000\n");
@@ -351,6 +354,7 @@ fn every_scene_is_drawn_as_it_should() {
         .chain(ONLY_HOST.iter().map(|r| r.0))
         .chain(PALETTES.iter().map(|r| r.0))
         .chain(SETTINGS.iter().map(|r| r.0))
+        .chain(LIGHT_FRAMES)
         .collect();
     check_goldens(&names);
 }
