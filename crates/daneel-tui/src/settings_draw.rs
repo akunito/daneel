@@ -25,6 +25,18 @@ fn cell_style() -> Style {
         ..selected_style()
     }
 }
+/// Every cell has the theme's ground, the blank ones too (a put keeps the bg under it): else the terminal's own shows through.
+fn paint_ground(f: &mut Frame, h: usize) {
+    let ground = Style {
+        fg: rgb(theme::text()),
+        bg: rgb(theme::panel()),
+        attrs: 0,
+    };
+    for y in 0..h {
+        f.paint(y, ground);
+    }
+}
+
 const SPACES: &str = "                                                                                                                                ";
 
 fn fill(f: &mut Frame, x: usize, y: usize, n: usize, style: Style) {
@@ -76,6 +88,7 @@ impl Settings {
             return small(w, h);
         }
         let mut f = Frame::new(w, h);
+        paint_ground(&mut f, h);
         let wrong = self.wrong();
         self.header(&mut f, w, wrong);
         let wide = w >= 80;
@@ -152,6 +165,8 @@ impl Settings {
                 "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
             } else if self.section == Section::Keys && self.search.is_none() {
                 "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
+            } else if self.edit.is_some() && self.token_at().is_some() {
+                "type a colour, #rrggbb · ⏎ take it · esc cancels"
             } else if self.theme_table() && self.reload.is_empty() {
                 "A apply · u revert · Z default · y copy as Nix · I explain"
             } else if self.table() && self.reload.is_empty() {
@@ -666,6 +681,15 @@ impl Settings {
                     if !plain {
                         f.put(vx, y, " ", Style { bg: rgb(c), ..base }, 1);
                     }
+                    // the edit goes where the colour in use is written (the token table skipped `edit`: ⏎ typed blind)
+                    let typed;
+                    let text = match (&self.edit, on && used && self.prompt.is_none()) {
+                        (Some(e), true) => {
+                            typed = format!("{e}█");
+                            typed.as_str()
+                        }
+                        _ => text,
+                    };
                     f.put(vx + 2, y, text, if used { base } else { faint }, w_val - 2);
                 }
                 f.put(ux, y, row.doc, base, cx.saturating_sub(ux + 1));
@@ -1234,6 +1258,7 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
         return small(w, h);
     }
     let mut f = Frame::new(w, h);
+    paint_ground(&mut f, h);
     f.put(
         1,
         0,

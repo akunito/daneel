@@ -66,6 +66,23 @@ pub fn remove(text: &str, path: &[&str]) -> Result<String, EditError> {
         .map(|(from, to)| (text[..from].rfind('\n').map_or(0, |i| i + 1), line_end(to)))
         .collect();
     gone.sort_unstable();
+    // A table between two blank lines leaves two of them; one goes with it (at the end of the file, the one before).
+    if e.span.is_none()
+        && let (Some(&(first, _)), Some(&(_, last))) = (gone.first(), gone.last())
+        && (first == 0 || text[..first].ends_with("\n\n"))
+    {
+        let rest = &text[last..];
+        if rest.starts_with('\n') {
+            if let Some(g) = gone.last_mut() {
+                g.1 += 1;
+            }
+        } else if rest.is_empty()
+            && first > 0
+            && let Some(g) = gone.first_mut()
+        {
+            g.0 -= 1;
+        }
+    }
     let mut new = String::with_capacity(text.len());
     let mut at = 0;
     for (from, to) in gone {

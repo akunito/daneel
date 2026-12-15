@@ -382,3 +382,25 @@ fn damaged_files_do_not_panic() {
         }
     }
 }
+
+/// A table between blank lines leaves one blank line, not two (settings › hosts, X and Apply left an extra one).
+#[test]
+fn a_removed_table_takes_one_blank_line_with_it() {
+    for (text, path, want) in [
+        (
+            "a = 1\n\n[hosts.x]\nssh = \"x\"\n\n[hosts.y]\nssh = \"y\"\n",
+            &["hosts", "x"][..],
+            "a = 1\n\n[hosts.y]\nssh = \"y\"\n",
+        ),
+        (
+            "a = 1\n\n[hosts.x]\nssh = \"x\"\n\n[hosts.y]\nssh = \"y\"\n",
+            &["hosts", "y"],
+            "a = 1\n\n[hosts.x]\nssh = \"x\"\n",
+        ),
+        ("[h.a]\nx = 1\n\n[h.b]\n", &["h", "a"], "[h.b]\n"),
+        // a value is not a table: its blank lines stay
+        ("x = 1\n\ny = 2\n\nz = 3\n", &["y"], "x = 1\n\n\nz = 3\n"),
+    ] {
+        assert_eq!(remove(text, path).as_deref(), Ok(want), "{text:?}");
+    }
+}

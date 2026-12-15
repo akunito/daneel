@@ -4742,7 +4742,11 @@ mod tests {
         theme::install(&theme::DARK, "dark", true, false);
         let plain = swatch(&s);
         theme::install(&theme::DARK, "dark", false, false);
-        assert_eq!(plain, 0);
+        assert_eq!(
+            plain,
+            daneel_term::rgb(theme::panel()),
+            "a blank on the ground, not a swatch"
+        );
     }
 
     /// In ascii the doctor's text is shown with the table's marks: its ✓ and ⚠ are not in a font that has none of them.
@@ -4850,5 +4854,101 @@ mod tests {
             assert!(t.contains("for you to do: fix that line"), "{t}");
             assert!(!t.contains('…'), "{t}");
         }
+    }
+
+    /// Every surface paints the theme's ground: with LIGHT installed every cell of the popup has a bg of its own (the terminal's dark one showed through the
+    /// blank cells and the dark inks of LIGHT were nearly unreadable); the others are a selection or a swatch.
+    #[test]
+    fn every_cell_has_the_themes_ground_in_light() {
+        if !alone("settings::tests::every_cell_has_the_themes_ground_in_light") {
+            return;
+        }
+        use daneel_core::theme;
+        theme::install(&theme::LIGHT, "light", false, false);
+        let mut allowed = vec![
+            daneel_term::rgb(theme::panel()),
+            daneel_term::rgb(theme::selected()),
+        ];
+        for t in theme::TOKENS {
+            allowed.extend(
+                [theme::DARK.get(t), theme::LIGHT.get(t)]
+                    .into_iter()
+                    .flatten()
+                    .map(daneel_term::rgb),
+            );
+        }
+        let mut frames = vec![
+            sample().render(100, 30),
+            sample().render(64, 24),
+            theme_sample(Vec::new()).render(120, 30),
+            keyed().render(100, 30),
+            broken_frame(
+                &Error::new(Code::ConfigSyntax, "bad").from_file("/c/daneel/config.toml:1"),
+                100,
+                30,
+            ),
+        ];
+        let mut on_token = theme_sample(Vec::new());
+        for _ in 0..4 {
+            on_token.key(Key::Down);
+        }
+        frames.push(on_token.render(120, 30));
+        let ground = daneel_term::rgb(theme::panel());
+        let mut grounded = 0;
+        for (n, f) in frames.iter().enumerate() {
+            for y in 0..f.height() {
+                for (x, c) in f.row(y).iter().enumerate() {
+                    assert!(
+                        allowed.contains(&c.style.bg),
+                        "frame {n} cell {x},{y} has bg {:#x}",
+                        c.style.bg
+                    );
+                    grounded += usize::from(c.style.bg == ground);
+                }
+            }
+        }
+        theme::install(&theme::DARK, "dark", false, false);
+        assert!(
+            grounded > 10_000,
+            "the blank cells are the ground: {grounded}"
+        );
+    }
+
+    /// ⏎ on a token row drew nothing (the token table never read `edit`): the edit line and its hint are on the screen.
+    #[test]
+    fn enter_on_a_token_shows_the_edit_and_its_hint() {
+        let mut s = theme_sample(Vec::new());
+        for _ in 0..4 {
+            s.key(Key::Down);
+        }
+        let before = frame_rows(&s.render(120, 30));
+        assert!(!before.contains("█"));
+        s.key(Key::Enter);
+        s.key(Key::Backspace);
+        s.key(Key::Char('7'));
+        let t = frame_rows(&s.render(120, 30));
+        assert!(
+            t.contains("#141817█"),
+            "the typed text with its cursor: {t}"
+        );
+        assert!(
+            t.contains("type a colour, #rrggbb · ⏎ take it · esc cancels"),
+            "{t}"
+        );
+    }
+
+    /// `w` is `wake`'s in the default preset: the capture says so, and says wake is left with no key.
+    #[test]
+    fn a_key_held_by_a_presets_default_is_named_in_the_capture() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('w'));
+        assert_eq!(s.claim(), Some((Claim::Takes("wake"), Some("wake"))));
+        for (w, h) in [(140, 45), (100, 30), (64, 24)] {
+            let t = screen_at(&s, w, h);
+            assert!(t.contains("takes it from wake"), "{w}x{h}: {t}");
+        }
+        let t = screen_at(&s, 140, 45);
+        assert!(t.contains("wake is left with no key"), "{t}");
     }
 }

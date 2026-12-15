@@ -505,3 +505,19 @@ fn it_shows_a_configuration_that_does_not_load_until_r_reads_it_fixed() {
     assert!(s.contains("bar.clock"), "{s}");
     assert!(!s.contains("does not load"), "{s}");
 }
+
+/// Hand check: `w` is `wake`'s in the default preset; the capture says so while it is captured, not only the keys check afterwards.
+#[test]
+fn the_capture_names_the_action_whose_default_key_it_takes() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setkeytake", "keys", plain);
+    p.sees("daneel settings › keys");
+    p.send(&["End"]);
+    p.send(&["Enter"]);
+    p.sees("capturing · press the new key");
+    p.text("w");
+    let s = p.sees("takes it from wake");
+    assert!(s.contains("wake is left with no key"), "{s}");
+}
