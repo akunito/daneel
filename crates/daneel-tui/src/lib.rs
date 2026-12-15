@@ -13,6 +13,7 @@ mod recent;
 mod rename;
 mod rowmenu;
 mod run;
+pub mod settings;
 mod setup;
 mod tab;
 mod view;

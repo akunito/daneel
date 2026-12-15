@@ -82,6 +82,27 @@ pub fn writable(dir: &Path, scope: Scope) -> Result<(), Error> {
     current(dir, &dir.join(format!("{name}.toml")), &nix).map(|_| ())
 }
 
+/// The line Home Manager needs for a key set to a text (the settings popup's y, D6): `programs.daneel.settings.KEY = VALUE;`, typed by kind.
+pub fn nix_setting(key: &str, text: &str) -> String {
+    let v = match typed(key, text) {
+        Value::Str(s) => nix_str(&s),
+        Value::Int(n) => n.to_string(),
+        Value::Float(f) => f.to_string(),
+        Value::Bool(b) => b.to_string(),
+        // a list: as TOML writes it, which is close to Nix's but not it
+        _ => format!("{text} /* as a Nix list */"),
+    };
+    format!("programs.daneel.settings.{key} = {v};")
+}
+
+/// A registry default as a file writes it (`"ssh"`) to what a person types (`ssh`).
+pub fn default_text(written: &str) -> String {
+    match daneel_toml::parse_value(written) {
+        Ok(Value::Str(s)) => s,
+        _ => written.to_owned(),
+    }
+}
+
 /// A text as a key of its kind wants it: what can only be text stays text (an alias `true`, a level `debug`); numbers and booleans as TOML reads
 /// them; a list only when written as one. Text when it is not TOML: the check then says what is wrong with it.
 pub fn typed(key: &str, text: &str) -> Value {
