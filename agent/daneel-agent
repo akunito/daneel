@@ -131,6 +131,10 @@ view_on() {
 	window=${found%% *}
 	from=${found#* }
 	view=_dnl_$$
+	# A hangup (its terminal or ssh goes) reaches this shell with the client: tmux's client takes it as it takes TERM (client.c, 3.7b and 3.8: MSG_EXITING,
+	# exit 1), when client-detached often finds no session; the rename below is then what closes the view, so this shell must live through it. tmux
+	# sets its own handler (libevent's signal_add), so the client still goes. Without it a view stayed now and then (tests/view.rs, the HUP way).
+	trap '' HUP
 	TERM=xterm-256color tmux -N -u "$1" "$2" \
 		new-session -d -E -s "$view" sleep 5 \; \
 		link-window -k -s "$window" -t "=$view:^" \; \

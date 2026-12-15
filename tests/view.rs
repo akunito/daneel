@@ -254,6 +254,29 @@ fn hooks(test: &str, script: &str) -> String {
     ran
 }
 
+/// A hangup takes the agent's shell with the client, and the client's hook alone does not always close the view (tmux's client takes a HUP as a
+/// TERM, and then client-detached often finds no session): with that hook doing nothing the shell's rename must still close it, every time.
+#[test]
+fn a_hangup_closes_it_without_the_client_hook() {
+    if !tmux_present() {
+        return;
+    }
+    let own = "set-hook -t \"=$view:\" client-detached \"kill-session -t '=$view:'\"";
+    assert_eq!(AGENT.matches(own).count(), 1);
+    let t = Two::new(
+        "vhup",
+        &AGENT.replace(own, "set-hook -t \"=$view:\" client-detached ''"),
+    );
+    for _ in 0..3 {
+        t.open("lab:1");
+        t.sees("SECOND");
+        t.there.ok(&["run-shell", "sleep 0.3"]);
+        t.here
+            .ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+        t.no_view("HUP, no client hook");
+    }
+}
+
 #[test]
 fn closing_it_runs_no_hook_of_the_user() {
     if tmux_present() {
@@ -263,12 +286,13 @@ fn closing_it_runs_no_hook_of_the_user() {
     }
 }
 
-/// The user's hooks that ran, beyond the one tmux itself runs for a client detached by somebody.
+/// The user's hooks that ran, beyond the one tmux itself runs for a client detached by somebody. A hangup is one of those: tmux's client takes a
+/// HUP as it takes TERM (client.c, 3.7b and 3.8: MSG_EXITING, exit 1), and then, as for TERM, the server tells everybody's client-detached now
+/// and then (checks.test-tmux-alt, 3.8a, 2026-12-15, once the view no longer stayed: HUP's two lines and nothing else). A client killed outright
+/// is lost by the server with its session, so only the view's own hook runs.
 fn foreign(all: &str) -> Vec<&str> {
     all.lines()
-        .filter(|l| {
-            !l.ends_with(": client-detached") || l.starts_with("HUP") || l.starts_with("KILL")
-        })
+        .filter(|l| !l.ends_with(": client-detached") || l.starts_with("KILL"))
         .collect()
 }
 
