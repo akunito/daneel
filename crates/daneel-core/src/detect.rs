@@ -22,7 +22,17 @@ pub struct Found {
     pub not_read: usize,
 }
 
-type Block = (Vec<String>, String, String);
+/// What a lookup says of a name. Only `Mine` names this machine: a loopback address is any machine's own, and says nothing of what this one is
+/// called elsewhere (`Host localhost`, a port-forward alias).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Me {
+    No,
+    Loopback,
+    Mine,
+}
+
+/// Aliases, HostName, User, and whether the block goes through another host (ProxyJump, ProxyCommand: its address is relative to that one).
+type Block = (Vec<String>, String, String, bool);
 
 /// One entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line); and how many
 /// included files there are.
@@ -38,9 +48,14 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
         match keyword.to_ascii_lowercase().as_str() {
             "host" => {
                 let aliases: Vec<String> = words.filter(|w| !w.contains(['*', '?', '!'])).collect();
-                blocks.push((aliases, String::new(), String::new()));
+                blocks.push((aliases, String::new(), String::new(), false));
             }
-            "match" => blocks.push((Vec::new(), String::new(), String::new())),
+            "match" => blocks.push((Vec::new(), String::new(), String::new(), false)),
+            "proxyjump" | "proxycommand" => {
+                if let Some(b) = blocks.last_mut() {
+                    b.3 = true;
+                }
+            }
             // ssh takes the first value given
             "hostname" => {
                 if let Some(b) = blocks.last_mut()
@@ -75,7 +90,10 @@ fn target<'a>(alias: &'a str, host_name: &'a str) -> &'a str {
 /// The names `detect` asks `is_me` about, once each, so that the caller can look them all up at once.
 pub fn names_to_resolve(ssh_config: &[u8]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (aliases, host_name, _) in blocks(ssh_config).0 {
+    for (aliases, host_name, _, proxied) in blocks(ssh_config).0 {
+        if proxied {
+            continue;
+        }
         for alias in aliases {
             let t = target(&alias, &host_name);
             if !out.iter().any(|o| o == t) {
@@ -86,9 +104,9 @@ pub fn names_to_resolve(ssh_config: &[u8]) -> Vec<String> {
     out
 }
 
-/// `ssh_config`: the text of ~/.ssh/config. `is_me`: whether a name (a HostName, or a Host's own name where it has none) resolves to an address
-/// this machine has; the caller looks that up, so that this stays pure.
-pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> bool) -> Found {
+/// `ssh_config`: the text of ~/.ssh/config. `is_me`: whether a name (a HostName, or a Host's own name where it has none) is an address this machine
+/// has, or resolves to one; the caller looks that up, so that this stays pure.
+pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> Found {
     let me = hostname;
     let mut found = Found {
         self_name: name(hostname.trim().split('.').next().unwrap_or("")),
@@ -99,15 +117,17 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> bool) -
     // an ssh name that reaches this machine is the name it is known by elsewhere (board 42): the first one, in the file's order
     let alias_of_me = blocks
         .iter()
-        .flat_map(|(aliases, host_name, _)| aliases.iter().map(move |a| (a, host_name)))
-        .filter(|(a, h)| is_me(target(a, h)))
+        .filter(|b| !b.3)
+        .flat_map(|(aliases, host_name, _, _)| aliases.iter().map(move |a| (a, host_name)))
+        .filter(|(a, h)| is_me(target(a, h)) == Me::Mine)
         .find_map(|(a, _)| name(a));
     if alias_of_me.is_some() {
         found.self_name = alias_of_me;
     }
-    for (aliases, hostname, user) in blocks {
+    for (aliases, hostname, user, proxied) in blocks {
         for alias in aliases {
-            let why = if is_this_machine(&alias, &hostname, me) || is_me(target(&alias, &hostname))
+            let why = if is_this_machine(&alias, &hostname, me)
+                || (!proxied && is_me(target(&alias, &hostname)) != Me::No)
             {
                 Some("this machine")
             } else if git_only(&alias, &hostname, &user) {
@@ -441,7 +461,7 @@ mod tests {
         detect(
             "desk.example.org",
             b"Host laptop\nHost server.lan\nHost 1box\n",
-            &|_| false,
+            &|_| Me::No,
         )
     }
 
@@ -453,7 +473,7 @@ mod tests {
     /// The proposal for a config with this machine, loopback, forges and two real hosts: the two, and the rest named with a reason.
     #[test]
     fn leaves_out_this_machine_and_git() {
-        let f = detect("Host-A", &fixture(), &|_| false);
+        let f = detect("Host-A", &fixture(), &|_| Me::No);
         assert_eq!(
             f.hosts,
             vec![("web".into(), "web".into()), ("db".into(), "db".into())]
@@ -495,7 +515,7 @@ mod tests {
             Ipv6Addr::LOCALHOST,
             Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()
         );
-        let f = detect("desk", cfg.as_bytes(), &|_| false);
+        let f = detect("desk", cfg.as_bytes(), &|_| Me::No);
         let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(kept, ["c", "gitlab-example-org", "h"], "{f:?}");
         let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
@@ -506,7 +526,10 @@ mod tests {
     #[test]
     fn a_host_that_resolves_to_this_machine_is_left_out_and_names_it() {
         let cfg = b"Host web\n  HostName web.example.org\nHost desk-ts\n  HostName desk.tail.example.org\nHost desk-unlock\n  HostName desk.tail.example.org\nHost desk-unlock2\n";
-        let is_me = |n: &str| n == "desk.tail.example.org" || n == "desk-unlock2";
+        let is_me = |n: &str| match n {
+            "desk.tail.example.org" | "desk-unlock2" => Me::Mine,
+            _ => Me::No,
+        };
         let f = detect("other", cfg, &is_me);
         assert_eq!(f.hosts, vec![("web".into(), "web".into())]);
         let out: Vec<(&str, &str)> = f.left_out.iter().map(|(a, b)| (a.as_str(), *b)).collect();
@@ -524,9 +547,30 @@ mod tests {
             "the first alias in file order"
         );
         // without the lookup the same file proposes all of them
-        let f = detect("other", cfg, &|_| false);
+        let f = detect("other", cfg, &|_| Me::No);
         assert_eq!(f.hosts.len(), 4);
         assert_eq!(f.self_name.as_deref(), Some("other"));
+    }
+
+    /// Audit: a loopback address leaves a Host out and never names the machine; nor does a Host that goes through another one.
+    #[test]
+    fn only_an_address_of_this_machine_names_it_and_a_jump_is_never_it() {
+        let cfg = b"Host fwd\n  HostName x-loop.example.org\nHost hop\n  HostName x-mine.example.org\n  ProxyJump bastion\nHost real\n  HostName x-mine.example.org\n";
+        let is_me = |n: &str| match n {
+            "x-loop.example.org" => Me::Loopback,
+            "x-mine.example.org" => Me::Mine,
+            _ => Me::No,
+        };
+        let f = detect("other", cfg, &is_me);
+        assert_eq!(f.self_name.as_deref(), Some("real"));
+        let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(out, ["fwd", "real"]);
+        let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(kept, ["hop"], "its address is the jump's: not looked up");
+        assert_eq!(
+            names_to_resolve(cfg),
+            ["x-loop.example.org", "x-mine.example.org"]
+        );
     }
 
     /// The names handed to the lookup: a HostName, else the Host's own name, each once.

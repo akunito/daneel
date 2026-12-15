@@ -1233,17 +1233,18 @@ fn a_pane_may_be_written_as_tmux_writes_it() {
     }
 }
 
-/// Hand check: a Host whose HostName is this machine's address is this machine, whatever its name; the first such alias names it.
+/// Hand check: a Host whose HostName is a loopback address is left out as this machine and never names it; no name is looked up (documentation addresses only).
 #[test]
 fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
     let h = Home::new("detectme");
     std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
     // the repository holds no address literals: the address is made here
     let me = std::net::Ipv4Addr::LOCALHOST;
+    let doc = std::net::Ipv4Addr::new(192, 0, 2, 7);
     std::fs::write(
         h.0.join(".ssh/config"),
         format!(
-            "Host web\n  HostName web.example.org\nHost localhost-alias\n  HostName {me}\nHost localhost-alias-unlock\n  HostName {me}\n"
+            "Host web\n  HostName {doc}\nHost localhost-alias\n  HostName {me}\nHost localhost-alias-unlock\n  HostName {me}\n"
         ),
     )
     .expect("write");
@@ -1258,10 +1259,10 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
     assert_eq!(o.status.code(), Some(0));
     let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
     let d = v.get("data").expect("data");
-    assert_eq!(
+    assert_ne!(
         d.get("self").and_then(Value::as_str),
         Some("localhost-alias"),
-        "{d}"
+        "a loopback alias never names the machine: {d}"
     );
     let left: Vec<(&str, &str)> = d
         .get("left_out")
@@ -1284,4 +1285,42 @@ fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
     );
     let hosts = d.get("hosts").and_then(Value::as_array).expect("hosts");
     assert_eq!(hosts.len(), 1, "{d}");
+}
+
+/// Audit: warnings come from what is in effect after the write; TOML reads the list; unset warns; --json keeps them out of stderr.
+#[test]
+fn key_warnings_follow_the_effect_not_the_scope() {
+    let h = Home::new("keyfx");
+    h.put("local.toml", "self.name = 'host-a'\n");
+    let bin = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn");
+        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        (
+            String::from_utf8(o.stdout).unwrap(),
+            String::from_utf8(o.stderr).unwrap(),
+        )
+    };
+    // a single-quoted list, which only TOML reads
+    let (_, err) = bin(&["config", "set", "panel.keys.open", "['x', 'y']"]);
+    assert!(err.contains("takes it from seen"), "{err}");
+    // under --json: in data.warnings, not on stderr
+    let (out, err) = bin(&["--json", "config", "set", "panel.keys.down", "z"]);
+    assert_eq!(err, "");
+    assert!(out.contains("takes it from snooze"), "{out}");
+    // a layer above the one written: nothing changes, so nothing is said
+    let (_, err) = bin(&["config", "set", "panel.keys.up", "p"]);
+    assert_eq!(err, "");
+    let (_, err) = bin(&["config", "set", "panel.keys.up", "q", "--scope", "shared"]);
+    assert_eq!(err, "", "local.toml's p wins over config.toml's q");
+    // unset: open goes back to Enter, which down holds now, and is left with nothing
+    bin(&["config", "set", "panel.keys.open", "o"]);
+    bin(&["config", "set", "panel.keys.down", "Enter"]);
+    let (_, err) = bin(&["config", "unset", "panel.keys.open"]);
+    assert!(err.contains("open is left with no key"), "{err}");
 }

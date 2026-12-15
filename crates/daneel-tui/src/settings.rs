@@ -1059,7 +1059,12 @@ impl Settings {
     /// ⏎ on a captured key: this field gets `got + [it]`, and the field that had it as its own key loses it.
     /// The other panel keys' own values without `given`, for the fields not in `skip`: what each becomes ([] when nothing is left). Refused as a
     /// whole, with why, when one of them cannot be changed: none of the change is made then.
-    fn without(&self, skip: &[&str], given: &[String]) -> Result<Vec<(String, String)>, String> {
+    fn without(
+        &self,
+        skip: &[&str],
+        given: &[String],
+        into: Option<Scope>,
+    ) -> Result<Vec<(String, String, Option<Scope>)>, String> {
         let mut others = Vec::new();
         for f in &self.fields {
             if skip.contains(&f.key.as_str()) || !f.key.starts_with(KEYS_PREFIX) {
@@ -1073,10 +1078,13 @@ impl Settings {
             if had.len() == before {
                 continue;
             }
-            if let Some(why) = self.why_not(f, self.target(f)) {
+            // a capture into local.toml (its own file is locked): the other action that has the key in a locked file loses it there too
+            let at = self.target(f);
+            let scope = into.filter(|_| self.locked(at).is_some());
+            if let Some(why) = self.why_not(f, scope.unwrap_or(at)) {
                 return Err(why);
             }
-            others.push((f.key.clone(), keys_text(&had)));
+            others.push((f.key.clone(), keys_text(&had), scope));
         }
         Ok(others)
     }
@@ -1096,7 +1104,7 @@ impl Settings {
         // every key given (those kept with tab too, audit D6b 2) leaves the other actions that have it as their own: two own keys on one key
         // are an error of the configuration. What is left is written, [] when nothing is: an unset would bring the preset's keys back, and
         // fails where the value is in the shared file under a machine-scoped key (audit D6b 1, measured: "not set in config.toml").
-        let others = match self.without(&[c.field.as_str()], &mine) {
+        let others = match self.without(&[c.field.as_str()], &mine, c.scope) {
             Ok(o) => o,
             Err(why) => {
                 self.said = Some(why);
@@ -1105,8 +1113,8 @@ impl Settings {
         };
         self.capture = None;
         let mut ask = self.change_key(&c.field, Some(keys_text(&mine)), c.scope);
-        for (key, to) in others {
-            ask = self.change_key(&key, Some(to), None).or(ask);
+        for (key, to, scope) in others {
+            ask = self.change_key(&key, Some(to), scope).or(ask);
         }
         ask
     }
@@ -1783,7 +1791,7 @@ impl Settings {
                 return;
             }
         }
-        let others = match self.without(&skip, &given) {
+        let others = match self.without(&skip, &given, None) {
             Ok(o) => o,
             Err(why) => {
                 self.said = Some(format!("nothing imported: {why}"));
@@ -1792,7 +1800,11 @@ impl Settings {
         };
         let from_file = changes.len();
         let (mut done, mut moved) = (0, 0);
-        for (n, (key, text)) in changes.into_iter().chain(others).enumerate() {
+        for (n, (key, text)) in changes
+            .into_iter()
+            .chain(others.into_iter().map(|(k, t, _)| (k, t)))
+            .enumerate()
+        {
             // what is in effect already, as keys and not as text ("n" is ["n"]), is no change
             let now = self.fields.iter().find(|f| f.key == key).and_then(|f| {
                 match self.pending_of(&f.key) {
@@ -3393,6 +3405,40 @@ mod tests {
         assert!(s.said.is_some());
     }
 
+    /// Audit: on a linked config.toml where `seen` has W as its own value, capturing W for `snooze` writes both into local.toml.
+    #[test]
+    fn a_capture_into_local_takes_the_key_from_a_locked_other_there_too() {
+        let mut s = Settings::new(
+            vec![
+                ex("panel.preset", None, &[]),
+                ex("panel.keys.snooze", None, &[]),
+                ex(
+                    "panel.keys.seen",
+                    Some(Json::Str("W".into())),
+                    &["config.toml"],
+                ),
+            ],
+            Vec::new(),
+            Section::Keys,
+        );
+        s.locked = vec![
+            (Scope::Shared, "linked".to_owned()),
+            (Scope::Machine, "linked".to_owned()),
+        ];
+        capture_on(&mut s, "panel.keys.snooze");
+        s.key(Key::Char('W'));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check), "{:?}", s.said);
+        let of = |k: &str| s.pending_of(k).map(|p| (p.scope, p.to.clone()));
+        assert_eq!(
+            of("panel.keys.snooze"),
+            Some((Scope::Local, Some("W".into())))
+        );
+        assert_eq!(
+            of("panel.keys.seen"),
+            Some((Scope::Local, Some("[]".into())))
+        );
+    }
+
     /// Audit D6b 4: a key `[` alone, read from a file, is that key, not an empty list.
     #[test]
     fn a_bracket_key_is_read_as_itself() {
@@ -3431,17 +3477,7 @@ mod tests {
         assert!(e.is_none(), "{e:?}");
     }
     fn screen(s: &Settings) -> String {
-        let f = s.render(120, 30);
-        (0..f.height())
-            .map(|y| {
-                f.row(y)
-                    .iter()
-                    .filter(|c| c.ch != '\0')
-                    .map(|c| c.ch)
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        screen_at(s, 120, 30)
     }
 
     fn tmp(name: &str) -> PathBuf {

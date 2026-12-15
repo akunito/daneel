@@ -13,6 +13,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod here;
+
 // Marker text the release guard searches for in the binary (scripts/check-release-guard).
 #[cfg(feature = "testkit")]
 const BUILD: &str = " DANEEL_TESTKIT_BUILD";
@@ -30,7 +32,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   panel [STATE]           look through the panes of every host, from the running service;
                           STATE: only those that are asks, error, done or working;
                           --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys
-  open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START
+  open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
@@ -407,8 +409,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["config", "explain", key] => explain(a, Some(key)),
         ["config", "set", key, value] => {
             let scope = a.scope.unwrap_or(config::keys::Scope::Local);
-            let warnings = key_warnings(a, key, value);
-            change(a, key, Some(&warnings), |dir| {
+            change(a, key, Some(value), |dir| {
                 config::edit::set_in(dir, scope, key, value, a.dry_run)
             })
         }
@@ -1993,45 +1994,42 @@ fn config_list(a: &Args) -> Result<Output, Error> {
     Ok(Output::ok(text, Value::Array(json)))
 }
 
-/// What a `panel.keys.*` value would do to the other actions, the popup's words (board 38): the keys it takes, and who is left with none.
-fn key_warnings(a: &Args, key: &str, value: &str) -> Vec<String> {
-    use daneel_core::keymap::{Claim, key_list};
-    let Some(name) = key.strip_prefix("panel.keys.") else {
-        return Vec::new();
-    };
-    let Ok(c) = layers(a).and_then(|l| l.config()) else {
-        return Vec::new();
-    };
-    let mine = key_list(value);
-    let mut out = Vec::new();
-    let mut km = c.keys.clone();
-    let mut left = Vec::new();
-    for k in &mine {
-        if let Claim::Takes(other) = km.claim(name, k) {
-            let line = format!("{} takes it from {other}", daneel_core::theme::glyph("⚠"));
-            if !out.contains(&line) {
-                out.push(line);
-            }
-            if !left.contains(&other) {
-                left.push(other);
+/// What a change of `panel.keys.NAME` did to the other actions, in the popup's words (board 38): the keys it took, and who was left with none.
+/// From the keymaps in effect before and after, so a layer above the one written (which changes nothing) says nothing.
+fn key_warnings(
+    before: &daneel_core::keymap::Keymap,
+    after: &daneel_core::keymap::Keymap,
+    name: &str,
+) -> Vec<String> {
+    use daneel_core::keymap::name as action;
+    let mut out: Vec<String> = Vec::new();
+    let mut left: Vec<&str> = Vec::new();
+    for (n, keys) in after.all().filter(|(n, _)| *n == name) {
+        for k in keys {
+            if let Some(d) = before.find(k).map(action).filter(|d| *d != n) {
+                let line = format!("{} takes it from {d}", daneel_core::theme::glyph("⚠"));
+                if !out.contains(&line) {
+                    out.push(line);
+                }
             }
         }
     }
-    let before = c.keys.clone();
-    km.set(name, mine);
-    for other in left {
-        let had = before.all().any(|(m, keys)| m == other && !keys.is_empty());
-        if had && km.keyless().any(|n| n == other) {
-            out.push(format!("  {other} is left with no key"));
+    for n in after.keyless() {
+        if before.all().any(|(m, keys)| m == n && !keys.is_empty()) {
+            left.push(n);
         }
     }
+    out.extend(
+        left.into_iter()
+            .map(|n| format!("  {n} is left with no key")),
+    );
     out
 }
 
 fn change(
     a: &Args,
     key: &str,
-    warnings: Option<&[String]>,
+    set: Option<&str>,
     make: impl Fn(&Path) -> Result<Change, Error>,
 ) -> Result<Output, Error> {
     if a.config.is_some() {
@@ -2039,14 +2037,34 @@ fn change(
             "--config is one file; a change goes to a file of the configuration directory",
         ));
     }
+    let name = key.strip_prefix("panel.keys.");
+    let before = name.and_then(|_| layers(a).and_then(|l| l.config()).ok().map(|c| c.keys));
     let c = make(&dir()?)?;
-    for w in warnings.unwrap_or_default() {
-        // Nothing is left to report a failure to.
-        let _ = std::io::stderr().write_all(format!("{w}\n").as_bytes());
-    }
     let write = !a.dry_run && c.is_new();
     if write {
         c.write()?;
+    }
+    let warnings = match (name, &before) {
+        (Some(n), Some(before)) if write => layers(a)
+            .and_then(|l| l.config())
+            .map(|c| key_warnings(before, &c.keys, n))
+            .unwrap_or_default(),
+        // a dry run writes nothing: what the keys would be, for a set
+        (Some(n), Some(before)) => match set {
+            Some(value) => {
+                let mut after = before.clone();
+                after.set(n, config::edit::key_values(key, value));
+                key_warnings(before, &after, n)
+            }
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    if !a.json {
+        for w in &warnings {
+            // Nothing is left to report a failure to.
+            let _ = std::io::stderr().write_all(format!("{w}\n").as_bytes());
+        }
     }
     let file = file_of(&c.file.to_string_lossy());
     let text = if a.dry_run {
@@ -2078,12 +2096,10 @@ fn change(
     ]
     .map(|(k, v)| (k.to_owned(), v))
     .into();
-    if let Some(w) = warnings {
-        data.push((
-            "warnings".to_owned(),
-            Value::Array(w.iter().map(|t| Value::from(t.as_str())).collect()),
-        ));
-    }
+    data.push((
+        "warnings".to_owned(),
+        Value::Array(warnings.iter().map(|t| Value::from(t.as_str())).collect()),
+    ));
     Ok(Output::ok(text, Value::Object(data)))
 }
 
@@ -2224,7 +2240,7 @@ fn ssh_offers(dir: &Path) -> (Vec<String>, usize) {
         None => home.map(|h| h.join(".ssh/config")),
     };
     let ssh = file.and_then(|f| ssh_names(&f).ok()).unwrap_or_default();
-    let found = detect_here(&daneel_sys::hostname(), &ssh);
+    let found = here::detect_literals(&daneel_sys::hostname(), &ssh);
     let me = c.as_ref().and_then(|c| c.self_name.clone());
     let known: Vec<&str> = c
         .iter()
@@ -2263,7 +2279,7 @@ fn setup(step: usize) -> Result<Output, Error> {
         .map(|h| PathBuf::from(h).join(".ssh/config"))
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
-    let found = detect_here(&daneel_sys::hostname(), &ssh);
+    let found = here::detect_resolving(&daneel_sys::hostname(), &ssh);
     let dir = dir()?;
     // a machine that is configured draws with its theme; one that is not (or whose file does not load) with DARK
     if let Ok(c) = config::Layers::load(&dir).and_then(|l| l.config()) {
@@ -2279,7 +2295,7 @@ fn init_write() -> Result<Output, Error> {
         .map(|h| PathBuf::from(h).join(".ssh/config"))
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
-    let found = detect_here(&daneel_sys::hostname(), &ssh);
+    let found = here::detect_resolving(&daneel_sys::hostname(), &ssh);
     let file = daneel_core::detect::write(&dir()?, &found)?;
     let shown = match std::env::var_os("HOME").map(PathBuf::from) {
         Some(h) if h.is_absolute() && file.starts_with(&h) => {
@@ -2312,39 +2328,6 @@ fn init_write() -> Result<Output, Error> {
     ))
 }
 
-/// The names of a Host list that resolve to an address of this machine. Each name is looked up on a thread of its own and given up on after
-/// about a second, so a dead DNS cannot hold `init` (the threads are left to die with the process). An address is this machine's when a UDP
-/// socket can be bound to it: nothing is sent, and every interface counts, a VPN's too (loopback also).
-fn this_machine(names: Vec<String>) -> std::collections::HashSet<String> {
-    use std::net::{ToSocketAddrs, UdpSocket};
-    // a hostile ~/.ssh/config cannot make this a thread bomb
-    const MAX_NAMES: usize = 64;
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    for name in names.into_iter().take(MAX_NAMES) {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            let mine = (name.as_str(), 22)
-                .to_socket_addrs()
-                .is_ok_and(|mut a| a.any(|a| UdpSocket::bind((a.ip(), 0)).is_ok()));
-            if mine {
-                let _ = tx.send(name);
-            }
-        });
-    }
-    drop(tx);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    let mut out = std::collections::HashSet::new();
-    while let Ok(n) = rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
-        out.insert(n);
-    }
-    out
-}
-
-fn detect_here(hostname: &str, ssh: &[u8]) -> daneel_core::detect::Found {
-    let mine = this_machine(daneel_core::detect::names_to_resolve(ssh));
-    daneel_core::detect::detect(hostname, ssh, &|n| mine.contains(n))
-}
-
 /// What cannot be read is as good as not there.
 fn detect() -> Output {
     let ssh = std::env::var_os("HOME")
@@ -2352,7 +2335,7 @@ fn detect() -> Output {
         .and_then(|f| ssh_names(&f).ok())
         .unwrap_or_default();
     let host = daneel_sys::hostname();
-    let found = detect_here(&host, &ssh);
+    let found = here::detect_resolving(&host, &ssh);
     let toml = found.to_toml();
     let list = |v: Vec<String>| Value::Array(v.into_iter().map(Value::from).collect());
     let hosts = found.hosts.into_iter().map(|(name, alias)| {

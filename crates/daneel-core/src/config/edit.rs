@@ -277,6 +277,22 @@ pub fn typed(key: &str, text: &str) -> Value {
     }
 }
 
+/// The keys a `panel.keys.*` text says, read as TOML reads it: a bare word is one key, `['a', \"b\"]` a list.
+pub fn key_values(key: &str, text: &str) -> Vec<String> {
+    match typed(key, text) {
+        Value::Str(s) if s.is_empty() => Vec::new(),
+        Value::Str(s) => vec![s],
+        Value::Array(a) => a
+            .into_iter()
+            .filter_map(|v| match v {
+                Value::Str(s) => Some(s),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `key = "text"`: text whatever it looks like (an alias may be `[x]` or `true`).
 pub fn set_text_in(
     dir: &Path,

@@ -440,3 +440,34 @@ fn it_shows_the_keys_check_on_k_after_an_apply() {
     let s = p.sees("keys check\n");
     assert!(s.contains("no key on two actions"), "{s}");
 }
+
+/// Audit: the other action holds W in the linked config.toml; capturing W for snooze writes both into local.toml.
+#[test]
+fn it_takes_a_key_from_an_action_of_a_linked_file_in_local() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setlinktake", "keys", |d| {
+        let store = d.parent().unwrap().join("nix/store");
+        std::fs::create_dir_all(&store).unwrap();
+        let t = store.join("config.toml");
+        std::fs::write(&t, format!("{SHARED}[panel.keys]\nseen = \"W\"\n")).unwrap();
+        std::os::unix::fs::symlink(&t, d.join("config.toml")).unwrap();
+        std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+    });
+    p.sees("daneel settings › keys");
+    goto(&p, "panel.keys.snooze");
+    p.send(&["Enter"]);
+    p.sees("capturing · press the new key");
+    p.text("W");
+    p.sees("takes it from seen");
+    p.send(&["Enter"]);
+    p.sees("●2 pending");
+    p.send(&["A"]);
+    p.sees("applied 2");
+    let l = p.file("local.toml");
+    assert!(
+        l.contains("snooze = \"W\"") && l.contains("seen = []"),
+        "{l}"
+    );
+}
