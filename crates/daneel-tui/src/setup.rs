@@ -73,6 +73,8 @@ pub struct Setup {
     pub error: Option<String>,
     /// Seconds between two polls of a host that is on (poll.interval_ms).
     pub every_s: u64,
+    /// The configuration directory the popup writes to, as shown (`~/…` under HOME).
+    pub dir: String,
 }
 
 const STEPS: [&str; 5] = [
@@ -108,6 +110,7 @@ impl Setup {
             plan: None,
             error: None,
             every_s: 2,
+            dir: "~/.config/daneel".into(),
         }
     }
 
@@ -291,7 +294,7 @@ impl Setup {
                 ),
                 3 => format!("{title} daneel doctor on what you ticked"),
                 4 => format!("{title} ▸ {}", self.presets.join(" ")),
-                _ => format!("{title} ~/.config/daneel · the change first"),
+                _ => format!("{title} {} · the change first", self.dir),
             };
             line!(1, &format!("{mark} {n} {what}"), style);
             if n != self.step {
@@ -674,6 +677,7 @@ pub fn popup(
     s.unfit = found.unfit;
     s.not_read = found.not_read;
     s.every_s = base.poll_interval.as_secs().max(1);
+    s.dir = shown(dir);
     // at the hosts (board 43 B's "+ add a host") only with a name for this machine
     if step == 2 && daneel_core::config::valid_name(&s.name) {
         s.set_aside();
@@ -963,6 +967,21 @@ mod tests {
         s.key(Key::Left);
         assert_eq!(s.step, 4);
         assert_eq!(s.key(Key::Esc), Some(Ask::Leave));
+    }
+
+    /// The header names the directory the popup writes to, not a fixed ~/.config/daneel.
+    #[test]
+    fn the_header_shows_the_real_directory() {
+        let mut s = setup();
+        s.step = 5;
+        assert!(text(&s.render(100, 24)).contains("write ~/.config/daneel · the change first"));
+        s.dir = "/srv/xdg/daneel".into();
+        let t = text(&s.render(100, 24));
+        assert!(
+            t.contains("write /srv/xdg/daneel · the change first"),
+            "{t}"
+        );
+        assert!(!t.contains("~/.config/daneel"), "{t}");
     }
 
     /// r changes the name, which must be one Daneel takes; a run under way waits, except for esc.
