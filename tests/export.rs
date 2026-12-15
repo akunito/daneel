@@ -214,7 +214,9 @@ fn what_it_refuses() {
         (format!("{pid}-1"), h.pane.clone(), (1, "pane_gone")),
         (h.server.clone(), "999".to_owned(), (1, "pane_gone")),
         ("1;x".to_owned(), h.pane.clone(), (2, "usage")),
-        (h.server.clone(), "%1".to_owned(), (2, "usage")),
+        // tmux's %N is a pane number (hand check); a bare % or %x is none
+        (h.server.clone(), "%".to_owned(), (2, "usage")),
+        (h.server.clone(), "%x".to_owned(), (2, "usage")),
         (h.server.clone(), "-e".to_owned(), (2, "usage")),
         ("$(id)".to_owned(), h.pane.clone(), (2, "usage")),
     ] {

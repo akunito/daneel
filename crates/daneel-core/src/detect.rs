@@ -58,8 +58,11 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
                 blocks.push((Vec::new(), String::new(), String::new(), false));
                 patterns.push(Vec::new());
             }
+            // `none` turns a jump off. A jump is the block's, not each alias's, and Match blocks are not read: both err towards offering the Host.
             "proxyjump" | "proxycommand" => {
-                if let Some(b) = blocks.last_mut() {
+                if let Some(b) = blocks.last_mut()
+                    && !words.next().is_some_and(|w| w.eq_ignore_ascii_case("none"))
+                {
                     b.3 = true;
                 }
             }
@@ -112,13 +115,27 @@ fn matches_host(patterns: &[String], name: &str) -> bool {
             .any(|p| glob(&p.as_bytes()[1..], name.as_bytes()))
 }
 
+/// ssh's match: `*` any run, `?` one byte, case-blind. Iterative, back to the last `*` only: a recursive one is exponential on a pattern
+/// such as `*a*a*a…b` (audit), and the settings popup reads the config on every open.
 fn glob(p: &[u8], s: &[u8]) -> bool {
-    match p.split_first() {
-        None => s.is_empty(),
-        Some((b'*', rest)) => (0..=s.len()).any(|i| glob(rest, &s[i..])),
-        Some((b'?', rest)) => !s.is_empty() && glob(rest, &s[1..]),
-        Some((c, rest)) => s.first() == Some(c) && glob(rest, &s[1..]),
+    let (mut pi, mut si, mut star, mut mark) = (0, 0, None, 0);
+    while si < s.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            mark = si;
+            pi += 1;
+        } else if pi < p.len() && (p[pi] == b'?' || p[pi].eq_ignore_ascii_case(&s[si])) {
+            pi += 1;
+            si += 1;
+        } else if let Some(st) = star {
+            pi = st + 1;
+            mark += 1;
+            si = mark;
+        } else {
+            return false;
+        }
     }
+    p[pi..].iter().all(|&c| c == b'*')
 }
 
 /// What a Host is reached at: its HostName, else its own name.
@@ -501,6 +518,32 @@ impl Found {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ssh's patterns: `*`, `?`, case-blind; a pattern made to backtrack (a config is read on every settings open) stays linear.
+    #[test]
+    fn a_pattern_matches_as_ssh_matches_and_in_linear_time() {
+        assert!(glob(b"*.lan", b"box.LAN"));
+        assert!(glob(b"w?b", b"web") && !glob(b"w?b", b"wb"));
+        assert!(glob(b"*", b"") && glob(b"a*", b"a") && !glob(b"a*b", b"ac"));
+        assert!(glob(b"*a*b", b"xxaxxb") && !glob(b"*a*b", b"xxaxx"));
+        let hostile = [b"*a".repeat(30), b"b".to_vec()].concat();
+        let long = b"a".repeat(60);
+        let t = std::time::Instant::now();
+        assert!(!glob(&hostile, &long));
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(200),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    /// `ProxyJump none` turns a jump off (ssh), so the Host is looked at as any other.
+    #[test]
+    fn a_jump_of_none_is_no_jump() {
+        let cfg = b"Host here\n  HostName here.example.org\n  ProxyJump none\n";
+        let (blocks, _) = blocks(cfg);
+        assert!(!blocks[0].3, "{blocks:?}");
+    }
 
     fn found() -> Found {
         detect(
