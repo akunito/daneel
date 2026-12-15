@@ -1,10 +1,10 @@
  daneel settings › bar   host-a · files                                                                             esc |
- General          1   search: ctx█  2 matches                                             pending · 0                   |
+ General          1   search: ctx█  2 matches · ⏎ or ↓ to act on them                     pending · 0                   |
  Hosts            0                                                                                                     |
  Bar              6     key              value                       source      scope    nothing pending               |
  Mouse & drag     1     bar.ctx.show     true                        default     shared   A apply  U revert all         |
  Keys             1     the current tab shows how much context its agent has used · defa…                               |
- Theme            0     bar.ctx.warn_pct 80                          local.toml  shared                                 |
+ Theme            0     bar.ctx.warn_pct 80                          local.toml  local                                  |
  Motion           0                                                                                                     |
  Notifications    0                                                                                                     |
  Privacy & expo…  0                                                                                                     |
@@ -27,15 +27,15 @@
                                                                                                                         |
                                                                                                                         |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
- A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close                      |
+ A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close       |
 
 .aaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.............................................................................bbb.|
-cccccccccccccccccccc..aaaaaaaaaaaa..bbbbbbbbb.............................................aaaaaaaaaaa...................|
+cccccccccccccccccccc..aaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....................aaaaaaaaaaa...................|
 cccccccccccccccccccc....................................................................................................|
 dddddddddddddddddddd....bbb..............bbbbb.......................bbbbbb......bbbbb....bbbbbbbbbbbbbbb...............|
 cccccccccccccccccccc..ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.ccccccccccccccccccccc.........|
 cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
-cccccccccccccccccccc....cccccccccccccccc.cc..........................bbbbbbbbbb..bbbbbb.................................|
+cccccccccccccccccccc....cccccccccccccccc.cc..........................bbbbbbbbbb..bbbbb..................................|
 cccccccccccccccccccc....................................................................................................|
 cccccccccccccccccccc....................................................................................................|
 cccccccccccccccccccc....................................................................................................|
@@ -58,7 +58,7 @@ cccccccccccccccccccc............................................................
 ........................................................................................................................|
 ........................................................................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad

@@ -3,13 +3,13 @@
  Hosts            0                                                                                 |
  Bar              6     key              value   source      scope    nothing pending               |
  Mouse & drag     1     bar.rows_max     3       config.toml nix      A apply  U revert all         |
- Keys             1     bar.counts_fixed true    local.toml  nix                                    |
+ Keys             1     bar.counts_fixed true    local.toml  local                                  |
  Theme            0     the counts take their 15 columns always, so …                               |
- Motion           0     set in Nix · read-only here · E override in …                               |
- Notifications    0     bar.key_strip    true    default     nix                                    |
- Privacy & expo…  0     bar.clock        true    default     nix                                    |
- Plugins          0     bar.ctx.show     true    default     nix                                    |
- Advanced         0     bar.ctx.warn_pct 80      local.toml  nix                                    |
+ Motion           0     bar.key_strip    true    default     nix                                    |
+ Notifications    0     bar.clock        true    default     nix                                    |
+ Privacy & expo…  0     bar.ctx.show     true    default     nix                                    |
+ Plugins          0     bar.ctx.warn_pct 80      local.toml  local                                  |
+ Advanced         0                                                                                 |
                                                                                                     |
  layers, last wins                                                                                  |
  default                                                                                            |
@@ -27,7 +27,7 @@
                                                                                                     |
                                                                                                     |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
- A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close  |
+ A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I expl… |
 
 .aaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................bbb.|
 cccccccccccccccccccc..aaa..bbbbbbbb...................................aaaaaaaaaaa...................|
@@ -36,11 +36,11 @@ dddddddddddddddddddd....bbb..............bbbbb...bbbbbb......bbbbb....bbbbbbbbbb
 cccccccccccccccccccc....cccccccccccc.....c.......bbbbbbbbbbb.bbb......ccccccccccccccccccccc.........|
 cccccccccccccccccccc..ddddddddddddddddddddddddddddddddddddddddddddddd...............................|
 cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
-cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
 cccccccccccccccccccc....ccccccccccccc....cccc....bbbbbbb.....bbb....................................|
 cccccccccccccccccccc....ccccccccc........cccc....bbbbbbb.....bbb....................................|
 cccccccccccccccccccc....cccccccccccc.....cccc....bbbbbbb.....bbb....................................|
-cccccccccccccccccccc....cccccccccccccccc.cc......bbbbbbbbbb..bbb....................................|
+cccccccccccccccccccc....cccccccccccccccc.cc......bbbbbbbbbb..bbbbb..................................|
+cccccccccccccccccccc................................................................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbb..................................................................................|
 .bbbbbbb............................................................................................|
@@ -58,7 +58,7 @@ cccccccccccccccccccc....cccccccccccccccc.cc......bbbbbbbbbb..bbb................
 ....................................................................................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad

@@ -6,18 +6,18 @@
  ✗ bar.rows_max     bogus    config.toml machine  |
    how many lines of tabs the bar may take; the … |
    ✗ not a number · Apply waits until it is       |
- ● bar.counts_fixed false    local.toml  machine  |
+ ● bar.counts_fixed false    local.toml  local    |
    bar.key_strip    true     default     machine  |
    bar.clock        true     default     machine  |
    bar.ctx.show     true     default     shared   |
-   bar.ctx.warn_pct 80       local.toml  shared   |
+   bar.ctx.warn_pct 80       local.toml  local    |
                                                   |
                                                   |
                                                   |
                                                   |
                                                   |
  ↑↓ field ←→ section ⏎ edit space toggle / searc… |
- A apply · u revert field · Z default · E overri… |
+ A apply · U revert all · u revert field · Z def… |
 
 .aaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaa..bbbbbbbb..ccc.|
 .aaaaaaa..........................................|
@@ -27,11 +27,11 @@
 .deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.|
 ...cccccccccccccccccccccccccccccccccccccccccccccc.|
 ...bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
-.a.ffffffffffffffff.aaaaa....cccccccccc..ccccccc..|
+.a.ffffffffffffffff.aaaaa....cccccccccc..ccccc....|
 ...fffffffffffff....ffff.....ccccccc.....ccccccc..|
 ...fffffffff........ffff.....ccccccc.....ccccccc..|
 ...ffffffffffff.....ffff.....ccccccc.....cccccc...|
-...ffffffffffffffff.ff.......cccccccccc..cccccc...|
+...ffffffffffffffff.ff.......cccccccccc..ccccc....|
 ..................................................|
 ..................................................|
 ..................................................|

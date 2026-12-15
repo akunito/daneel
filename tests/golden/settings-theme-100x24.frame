@@ -21,7 +21,7 @@
                                                                                                     |
                                                                                                     |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
- A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close  |
+ A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I expl… |
 
 .aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.......................................................bbb.|
 cccccccccccccccccccc..aaaaa..bbbbbbbb.................................aaaaaaaaaaa...................|
@@ -46,7 +46,7 @@ cccccccccccccccccccc............................................................
 ....................................................................................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad

@@ -3,12 +3,12 @@
  Hosts            0                                                                                 |
  Bar              6     key              value   source      scope    nothing pending               |
  Mouse & drag     1     bar.rows_max     3       config.toml machine  A apply  U revert all         |
- Keys             1     bar.counts_fixed false█  local.toml  machine                                |
+ Keys             1     bar.counts_fixed false█  local.toml  local                                  |
  Theme            0     the counts take their 15 columns always, so …                               |
  Motion           0     bar.key_strip    true    default     machine                                |
  Notifications    0     bar.clock        true    default     machine                                |
  Privacy & expo…  0     bar.ctx.show     true    default     shared                                 |
- Plugins          0     bar.ctx.warn_pct 80      local.toml  shared                                 |
+ Plugins          0     bar.ctx.warn_pct 80      local.toml  local                                  |
  Advanced         0                                                                                 |
                                                                                                     |
  layers, last wins                                                                                  |
@@ -27,7 +27,7 @@
                                                                                                     |
                                                                                                     |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
- A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close  |
+ A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I expl… |
 
 .aaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.........................................................bbb.|
 cccccccccccccccccccc..aaa..bbbbbbbb...................................aaaaaaaaaaa...................|
@@ -39,7 +39,7 @@ cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........
 cccccccccccccccccccc....ccccccccccccc....cccc....bbbbbbb.....bbbbbbb................................|
 cccccccccccccccccccc....ccccccccc........cccc....bbbbbbb.....bbbbbbb................................|
 cccccccccccccccccccc....cccccccccccc.....cccc....bbbbbbb.....bbbbbb.................................|
-cccccccccccccccccccc....cccccccccccccccc.cc......bbbbbbbbbb..bbbbbb.................................|
+cccccccccccccccccccc....cccccccccccccccc.cc......bbbbbbbbbb..bbbbb..................................|
 cccccccccccccccccccc................................................................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbb..................................................................................|
@@ -58,7 +58,7 @@ cccccccccccccccccccc............................................................
 ....................................................................................................|
 ....................................................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad
