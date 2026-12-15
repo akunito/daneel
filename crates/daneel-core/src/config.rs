@@ -520,7 +520,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         h.only(&keys::under("hosts.<name>"))?;
         let ssh = h.str("ssh")?.unwrap_or(name);
         // It goes on ssh's command line, where a leading dash would be an option.
-        if bad_word(ssh) || ssh.contains(char::is_whitespace) || ssh.contains("@-") {
+        if !ssh_name_ok(ssh) {
             return Err(invalid(
                 &format!("{path}.ssh"),
                 "must be a host name or an ssh alias",
@@ -755,6 +755,11 @@ fn check_name(name: &str, path: &str) -> Result<(), Error> {
 }
 
 /// Not fit to be an argument of a program: empty, an option, or with control characters.
+/// What `hosts.<name>.ssh` may be: a host name or an ssh alias that is safe on ssh's command line.
+pub fn ssh_name_ok(ssh: &str) -> bool {
+    !(bad_word(ssh) || ssh.contains(char::is_whitespace) || ssh.contains("@-"))
+}
+
 fn bad_word(s: &str) -> bool {
     s.is_empty() || s.starts_with('-') || s.contains(char::is_control)
 }

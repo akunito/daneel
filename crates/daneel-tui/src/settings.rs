@@ -318,6 +318,8 @@ pub struct Adding {
 /// The last doctor run of a host: the report's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doctored {
+    /// Which run: a report of an older one (esc, then D again) is not this one's.
+    pub run: u64,
     pub host: String,
     pub text: String,
     /// False while the run is on its thread: nothing to show but the footer's "doctor of …".
@@ -464,6 +466,10 @@ pub struct Settings {
     pub offers: Vec<String>,
     /// D: the report shown under the table.
     pub doctor: Option<Doctored>,
+    doctor_runs: u64,
+    /// `scan_hosts`, kept: every key event and frame asks for it many times. Recomputed by `rehost` wherever fields, pending changes or the
+    /// order change (new, key, paste, import, applied, set_order); `hosts` checks it in debug builds.
+    host_list: Vec<String>,
     /// esc with changes pending asks once.
     leaving: bool,
 }
@@ -494,7 +500,7 @@ impl Settings {
             }
             (Section::of(&f.key) as usize, rank, f.key.clone())
         });
-        Settings {
+        let mut s = Settings {
             fields,
             section,
             row: 0,
@@ -515,8 +521,12 @@ impl Settings {
             adding: None,
             offers: Vec::new(),
             doctor: None,
+            doctor_runs: 0,
+            host_list: Vec::new(),
             leaving: false,
-        }
+        };
+        s.rehost();
+        s
     }
 
     /// Whether the hosts table is drawn: the Hosts section, not searching.
@@ -534,6 +544,28 @@ impl Settings {
     /// The hosts in the order of `order` (the files'); the others (those the configuration does not
     /// know yet: pending adds) come last. A `<name>` template is none.
     pub fn hosts(&self) -> Vec<&str> {
+        debug_assert!(
+            self.host_list
+                .iter()
+                .map(String::as_str)
+                .eq(self.scan_hosts()),
+            "the host list is stale: rehost()"
+        );
+        self.host_list.iter().map(String::as_str).collect()
+    }
+
+    /// The host list again, after fields, pending changes or the order changed.
+    pub fn rehost(&mut self) {
+        self.host_list = self.scan_hosts().into_iter().map(str::to_owned).collect();
+    }
+
+    /// The files' order of the hosts, from `Layers::host_order`.
+    pub fn set_order(&mut self, order: Vec<String>) {
+        self.order = order;
+        self.rehost();
+    }
+
+    fn scan_hosts(&self) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         // a cell built for a host that is only pending has no file behind it
         for f in self.fields.iter().filter(|f| !f.from.is_empty()) {
@@ -783,6 +815,11 @@ impl Settings {
 
     /// Pasted, not typed (audit D6a 5): into the value or the search being typed, up to the first line's end; never a command.
     pub fn paste(&mut self, text: &str) {
+        self.paste_in(text);
+        self.rehost();
+    }
+
+    fn paste_in(&mut self, text: &str) {
         let line: String = text.chars().take_while(|c| !c.is_control()).collect();
         if let Some(a) = self.adding.as_mut().filter(|a| a.step < 4) {
             match a.step {
@@ -959,6 +996,12 @@ impl Settings {
     }
 
     pub fn key(&mut self, k: Key) -> Option<Ask> {
+        let ask = self.key_in(k);
+        self.rehost();
+        ask
+    }
+
+    fn key_in(&mut self, k: Key) -> Option<Ask> {
         if k != Key::Esc {
             self.leaving = false;
         }
@@ -1052,7 +1095,9 @@ impl Settings {
                     return None;
                 }
                 self.said = Some(format!("doctor of {h}…"));
+                self.doctor_runs += 1;
                 self.doctor = Some(Doctored {
+                    run: self.doctor_runs,
                     host: h.clone(),
                     text: String::new(),
                     done: false,
@@ -1142,6 +1187,7 @@ impl Settings {
             Key::Char('U') => {
                 self.pending.clear();
                 self.adding = None;
+                self.rehost();
                 self.clamp();
                 self.said = Some("every change reverted".to_owned());
             }
@@ -1248,28 +1294,24 @@ impl Settings {
     /// The ssh names to offer: the caller's, minus the hosts there are now (pending ones too) and the names their ssh already connects to.
     pub fn offers_now(&self) -> Vec<&str> {
         let hosts = self.hosts();
-        let used = |o: &str| {
-            let pending = |k: &str| {
-                self.pending
+        // the ssh each host connects to, once: pending over the file's
+        let mut used: Vec<&str> = Vec::with_capacity(hosts.len());
+        for h in &hosts {
+            let key = format!("{HOSTS_PREFIX}{h}.ssh");
+            let ssh = match self.pending.iter().find(|p| p.key == key) {
+                Some(p) => p.to.as_deref(),
+                None => self
+                    .fields
                     .iter()
-                    .find(|p| p.key == k)
-                    .map(|p| p.to.as_deref())
+                    .find(|f| f.key == key)
+                    .and_then(|f| f.value.as_deref()),
             };
-            hosts.iter().any(|h| {
-                let key = format!("{HOSTS_PREFIX}{h}.ssh");
-                match pending(&key) {
-                    Some(to) => to == Some(o),
-                    None => self
-                        .fields
-                        .iter()
-                        .any(|f| f.key == key && f.value.as_deref() == Some(o)),
-                }
-            })
-        };
+            used.extend(ssh);
+        }
         self.offers
             .iter()
             .map(String::as_str)
-            .filter(|o| !hosts.contains(o) && !used(o))
+            .filter(|o| !hosts.contains(o) && !used.contains(o))
             .collect()
     }
 
@@ -1325,6 +1367,7 @@ impl Settings {
             self.pending.retain(|p| !p.key.starts_with(&own));
         }
         self.said = Some(format!("adding {} cancelled", a.name));
+        self.rehost();
         self.clamp();
         Some(Ask::Check)
     }
@@ -1344,8 +1387,8 @@ impl Settings {
     }
 
     /// The doctor's report arrived: shown unless esc dropped the run meanwhile.
-    pub fn doctored(&mut self, host: &str, text: String) {
-        if let Some(d) = self.doctor.as_mut().filter(|d| !d.done && d.host == host) {
+    pub fn doctored(&mut self, run: u64, text: String) {
+        if let Some(d) = self.doctor.as_mut().filter(|d| !d.done && d.run == run) {
             d.text = text;
             d.done = true;
             self.said = None;
@@ -1418,6 +1461,7 @@ impl Settings {
                     self.pushed(format!("{own}.deliver"), (*w).to_owned());
                 }
                 self.pushed(format!("{own}.enabled"), "false".to_owned());
+                self.rehost();
                 if let Some(i) = self.hosts().iter().position(|h| *h == a.name) {
                     self.row = i;
                     self.cell = 0;
@@ -1442,6 +1486,7 @@ impl Settings {
             if self.adding.as_ref().is_some_and(|a| a.name == h) {
                 self.adding = None;
             }
+            self.rehost();
             self.clamp();
             self.said = Some(format!(
                 "{h} was not written: its pending changes are dropped"
@@ -1538,6 +1583,11 @@ impl Settings {
 
     /// P's file, read: what it says of the preset and of `panel.keys.*` becomes pending, as typed values do; the rest is counted, not read.
     pub fn import(&mut self, tree: &Json) {
+        self.import_in(tree);
+        self.rehost();
+    }
+
+    fn import_in(&mut self, tree: &Json) {
         let (changes, left) = import_changes(tree);
         // a key the file gives leaves the other actions' own values, as a captured one does (audit D6b2 1): two own keys on one key would
         // stop Apply; refused as a whole when one of those cannot be changed
@@ -1650,6 +1700,16 @@ impl Settings {
         failed: Option<&Error>,
         explained: Option<Vec<Explained>>,
     ) {
+        self.applied_in(written, failed, explained);
+        self.rehost();
+    }
+
+    fn applied_in(
+        &mut self,
+        written: &[Scope],
+        failed: Option<&Error>,
+        explained: Option<Vec<Explained>>,
+    ) {
         let (done, kept): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|p| written.contains(&p.scope));
@@ -1677,6 +1737,7 @@ impl Settings {
             fresh.search = keep.2;
             fresh.typing = keep.3;
             *self = fresh;
+            self.rehost();
             self.clamp();
         }
         // step 4 waited for the host to be written
@@ -1902,7 +1963,7 @@ pub fn popup(
     s.me = name(dir);
     s.offers = offers;
     s.offers_unread = offers_unread;
-    s.order = host_order(dir);
+    s.set_order(host_order(dir));
     let dry = |s: &mut Settings| {
         let plan = s.plan();
         let error = if plan.is_empty() {
@@ -1916,14 +1977,16 @@ pub fn popup(
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();
     let mut terminal = Terminal::open().map_err(io)?;
-    loop {
+    // leaving waits for these: a doctor closes its ssh connection when it ends, and one cut off leaves it up to ControlPersist
+    let mut doctors: Vec<(String, std::thread::JoinHandle<()>)> = Vec::new();
+    'ui: loop {
         let (w, h) = terminal.size();
         if terminal.show(s.render(w, h)).is_err() {
-            return Ok(());
+            break;
         }
         for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
             let ask = match e {
-                Event::Quit => return Ok(()),
+                Event::Quit => break 'ui,
                 Event::Key(k) => s.key(k),
                 Event::Paste(t) => {
                     s.paste(&t);
@@ -1934,7 +1997,7 @@ pub fn popup(
                     for heard in rx.try_iter() {
                         match heard {
                             Heard::Said(said) => s.said = Some(said),
-                            Heard::Doctor(host, text) => s.doctored(&host, text),
+                            Heard::Doctor(run, text) => s.doctored(run, text),
                         }
                     }
                     None
@@ -1943,7 +2006,7 @@ pub fn popup(
             };
             match ask {
                 None => {}
-                Some(Ask::Leave) => return Ok(()),
+                Some(Ask::Leave) => break 'ui,
                 Some(Ask::Check) => dry(&mut s),
                 Some(Ask::Export(path)) => {
                     s.said = Some(export_keys(dir, &path, !s.pending.is_empty()));
@@ -1959,7 +2022,7 @@ pub fn popup(
                     s.me = name(dir);
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
                     s.applied(&written, failed.as_ref(), explain().ok());
-                    s.order = host_order(dir);
+                    s.set_order(host_order(dir));
                 }
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
@@ -1974,11 +2037,15 @@ pub fn popup(
                 Some(Ask::Doctor(host)) => {
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
                     let (dir, runtime) = (dir.to_path_buf(), runtime.map(Path::to_path_buf));
-                    std::thread::spawn(move || {
+                    let run = s.doctor.as_ref().map_or(0, |d| d.run);
+                    let name = host.clone();
+                    let handle = std::thread::spawn(move || {
                         let text = doctor_text(&dir, &host, runtime.as_deref());
-                        let _ = tx.send(Heard::Doctor(host, text));
+                        let _ = tx.send(Heard::Doctor(run, text));
                         let _ = wake.write_all(&[1]);
                     });
+                    doctors.retain(|(_, h)| !h.is_finished());
+                    doctors.push((name, handle));
                 }
                 Some(Ask::Reload) => {
                     s.said = Some("reloading the service… (about 2 s)".to_owned());
@@ -1993,12 +2060,40 @@ pub fn popup(
             }
         }
     }
+    join_doctors(&mut s, &mut doctors, &mut |s| {
+        let (w, h) = terminal.size();
+        let _ = terminal.show(s.render(w, h));
+    });
+    Ok(())
+}
+
+/// Leaving: a doctor thread still running is waited for, so that it closes its ssh connection (else it stays up to ControlPersist).
+fn join_doctors(
+    s: &mut Settings,
+    handles: &mut Vec<(String, std::thread::JoinHandle<()>)>,
+    show: &mut dyn FnMut(&Settings),
+) {
+    let running: Vec<&str> = handles
+        .iter()
+        .filter(|(_, h)| !h.is_finished())
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if !running.is_empty() {
+        s.said = Some(format!(
+            "waiting for the doctor of {} to close its connection…",
+            running.join(", ")
+        ));
+        show(s);
+    }
+    for (_, h) in handles.drain(..) {
+        let _ = h.join();
+    }
 }
 
 /// What a thread of the popup tells its loop.
 enum Heard {
     Said(String),
-    Doctor(String, String),
+    Doctor(u64, String),
 }
 
 /// The hosts in the files' order (the configuration's own list is sorted by name); empty when it does not load.
@@ -3813,7 +3908,7 @@ mod tests {
 
     fn explained_of(d: &Path) -> Settings {
         let mut s = on_disk(d);
-        s.order = host_order(d);
+        s.set_order(host_order(d));
         s
     }
 
@@ -3828,7 +3923,7 @@ mod tests {
         .expect("write");
         let mut s = explained_of(&d);
         assert_eq!(s.hosts(), ["zeta", "mid", "alpha"]);
-        s.order.clear();
+        s.set_order(Vec::new());
         assert_eq!(
             s.hosts(),
             ["alpha", "mid", "zeta"],
@@ -3942,7 +4037,7 @@ mod tests {
         );
         assert_eq!(s.said.as_deref(), Some("doctor of host-a…"));
         assert_eq!(s.key(Key::Char('D')), None, "one at a time");
-        s.doctored("host-a", "ok    host-a: agent 1, tmux 3.7b\n".to_owned());
+        s.doctored(1, "ok    host-a: agent 1, tmux 3.7b\n".to_owned());
         assert!(s.said.is_none());
         let text = screen(&s);
         assert!(
@@ -3954,7 +4049,7 @@ mod tests {
         s.key(Key::Char('D'));
         s.key(Key::Esc);
         assert!(s.doctor.is_none() && s.said.is_none());
-        s.doctored("host-a", "ok    host-a\n".to_owned());
+        s.doctored(1, "ok    host-a\n".to_owned());
         assert!(s.doctor.is_none(), "the result of a dropped run is dropped");
     }
 
@@ -3992,5 +4087,107 @@ mod tests {
         )]);
         s.me = "host-a".to_owned();
         assert!(!screen(&s).contains("no ssh"));
+    }
+
+    /// Re-review 1: leaving waits for a running doctor, after saying so on the frame; a finished one is not waited for.
+    #[test]
+    fn leaving_waits_for_a_running_doctor() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = closed.clone();
+        let running = std::thread::spawn(move || {
+            let _ = wait.recv();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let done = std::thread::spawn(|| {});
+        while !done.is_finished() {
+            std::thread::yield_now();
+        }
+        let mut s = table();
+        let mut handles = vec![("host-b".to_owned(), done), ("host-a".to_owned(), running)];
+        let mut said = Vec::new();
+        // the frame is shown before the wait; showing it lets the thread finish, so the join returns only after it closed
+        join_doctors(&mut s, &mut handles, &mut |s| {
+            said.push(s.said.clone());
+            let _ = go.send(());
+        });
+        assert!(closed.load(std::sync::atomic::Ordering::SeqCst), "joined");
+        assert!(handles.is_empty());
+        assert_eq!(said.len(), 1, "one frame");
+        assert!(
+            said[0].as_deref() == Some("waiting for the doctor of host-a to close its connection…"),
+            "{said:?}"
+        );
+        // none running: no frame
+        let mut handles = vec![("host-a".to_owned(), std::thread::spawn(|| {}))];
+        let mut frames = 0;
+        // a thread that ended is waited for without a frame
+        while !handles[0].1.is_finished() {
+            std::thread::yield_now();
+        }
+        join_doctors(&mut s, &mut handles, &mut |_| frames += 1);
+        assert_eq!(frames, 0);
+    }
+
+    /// Re-review 2: after esc and D again, the first run's report is not the second's.
+    #[test]
+    fn an_older_runs_report_is_not_the_new_ones() {
+        let mut s = table();
+        s.row = 1;
+        s.key(Key::Char('D'));
+        let first = s.doctor.as_ref().map(|d| d.run).expect("run");
+        s.key(Key::Esc);
+        s.key(Key::Char('D'));
+        let second = s.doctor.as_ref().map(|d| d.run).expect("run");
+        assert_ne!(first, second);
+        s.doctored(first, "ok    host-a: old\n".to_owned());
+        assert!(s.doctor.as_ref().is_some_and(|d| !d.done), "still running");
+        assert_eq!(s.said.as_deref(), Some("doctor of host-a…"));
+        s.doctored(second, "ok    host-a: new\n".to_owned());
+        assert!(
+            s.doctor
+                .as_ref()
+                .is_some_and(|d| d.done && d.text.contains("new"))
+        );
+    }
+
+    /// Re-review 5: the kept host list follows adds, cancels, removals, the order and Apply.
+    #[test]
+    fn the_host_list_follows_every_change() {
+        let mut s = table();
+        let same = |s: &Settings| assert_eq!(s.hosts(), s.scan_hosts());
+        s.key(Key::Char('+'));
+        type_in(&mut s, "tablet");
+        for _ in 0..3 {
+            s.key(Key::Enter);
+        }
+        same(&s);
+        assert_eq!(s.hosts(), ["host-b", "host-a", "host-c", "tablet"]);
+        s.set_order(vec!["tablet".to_owned(), "host-c".to_owned()]);
+        same(&s);
+        assert_eq!(s.hosts(), ["tablet", "host-c", "host-b", "host-a"]);
+        s.key(Key::Esc);
+        assert_eq!(s.hosts(), ["host-c", "host-b", "host-a"]);
+        s.key(Key::Char('X'));
+        same(&s);
+        s.key(Key::Char('U'));
+        same(&s);
+        s.applied(&[], None, None);
+        same(&s);
+    }
+
+    /// A list changed behind the cache's back is caught in debug builds, which tests are.
+    #[test]
+    #[should_panic(expected = "host list is stale")]
+    fn a_stale_host_list_is_caught() {
+        let mut s = table();
+        s.pending.push(Pending {
+            key: "hosts.zed.ssh".to_owned(),
+            to: Some("z".to_owned()),
+            was: String::new(),
+            scope: Scope::Shared,
+            wrong: None,
+        });
+        let _ = s.hosts();
     }
 }

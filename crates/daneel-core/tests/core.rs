@@ -1177,3 +1177,23 @@ fn a_plan_without_a_name_has_no_machine_table() {
     assert_eq!(e.code, Code::Usage, "{e:?}");
     assert!(e.human.is_some());
 }
+
+/// Re-review 3: what the settings popup offers as an ssh value is what the configuration accepts as one.
+#[test]
+fn an_ssh_value_is_a_word_ssh_takes() {
+    use daneel_core::config::ssh_name_ok;
+    for ok in ["host-a", "user@host-a", "host-a.example.org"] {
+        assert!(ssh_name_ok(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "-x",
+        "a b",
+        "a\tb",
+        "user@-host",
+        "a\u{7}b",
+        "\u{fffd} x",
+    ] {
+        assert!(!ssh_name_ok(bad), "{bad:?}");
+    }
+}

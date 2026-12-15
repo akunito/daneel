@@ -2155,11 +2155,9 @@ fn ssh_names(file: &Path) -> std::io::Result<Vec<u8>> {
 fn ssh_offers(dir: &Path) -> (Vec<String>, usize) {
     let c = config::Layers::load(dir).and_then(|l| l.config()).ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
+    // ssh.config is an absolute path (the configuration refuses any other)
     let file = match c.as_ref().and_then(|c| c.ssh_config.as_deref()) {
-        Some(f) => match (f.strip_prefix("~/"), &home) {
-            (Some(rest), Some(h)) => Some(h.join(rest)),
-            _ => Some(PathBuf::from(f)),
-        },
+        Some(f) => Some(PathBuf::from(f)),
         None => home.map(|h| h.join(".ssh/config")),
     };
     let ssh = file.and_then(|f| ssh_names(&f).ok()).unwrap_or_default();
@@ -2179,11 +2177,12 @@ fn ssh_offers(dir: &Path) -> (Vec<String>, usize) {
         })
         .map(|(_, alias)| alias.clone())
         .collect();
+    // detect's unfit names are cleaned text: only those the configuration would accept as an ssh value
     out.extend(
         found
             .unfit
             .iter()
-            .filter(|u| me.as_deref() != Some(u.as_str()))
+            .filter(|u| me.as_deref() != Some(u.as_str()) && config::ssh_name_ok(u))
             .cloned(),
     );
     (out, found.not_read)
