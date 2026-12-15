@@ -117,6 +117,9 @@ impl Settings {
                 "⏎ take it  tab another  ⌫ none  esc keep"
             } else if self.capture.is_some() {
                 "any key is taken, esc and ⏎ too · ctrl-c cancels"
+            } else if self.section == Section::Keys && self.search.is_none() && !self.reload.is_empty() {
+                // R stays while a reload waits (audit D6b2 6)
+                "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
             } else if self.section == Section::Keys && self.search.is_none() {
                 "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
             } else if !self.reload.is_empty() {

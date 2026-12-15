@@ -160,10 +160,19 @@ impl Keymap {
         if let Some(p) = Keymap::preset(preset) {
             for (name, keys) in self.all() {
                 for k in keys {
-                    if let Some(d) = p.find(k).filter(|d| self::name(*d) != name) {
+                    let what = if NAMED.contains(&k.as_str()) {
+                        "key"
+                    } else {
+                        "letter"
+                    };
+                    let whose = p
+                        .find(k)
+                        .map(self::name)
+                        .or_else(|| ELSEWHERE.iter().find(|(l, _)| l == k).map(|(_, w)| *w))
+                        .filter(|w| *w != name);
+                    if let Some(w) = whose {
                         moved.push(format!(
-                            "{k} is {}'s in the letter table, {name}'s here",
-                            self::name(d)
+                            "{k} is {w}'s in the letter table, {name}'s here ({what})"
                         ));
                     }
                 }
@@ -203,6 +212,9 @@ pub enum Claim {
     Takes(&'static str),
     Free,
 }
+
+/// Letters of the table that mean something on other surfaces, not the panel's own: a panel key on one of them would mean two things.
+const ELSEWHERE: &[(&str, &str)] = &[("s", "swap")];
 
 /// Keys by name; the others are one character, or `C-` and a letter.
 const NAMED: &[&str] = &[
@@ -313,7 +325,22 @@ mod tests {
             bad,
             [
                 "no key: seen",
-                "x is seen's in the letter table, open's here"
+                "x is seen's in the letter table, open's here (letter)"
+            ]
+        );
+        // audit D6b2 5: a named key says key; s is swap's on other surfaces
+        let mut k = Keymap::preset("default").expect("default");
+        k.set("open", vec!["Tab".into(), "s".into()]);
+        let bad: Vec<String> = k
+            .check("default")
+            .into_iter()
+            .filter(|(ok, _)| !ok)
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(
+            bad,
+            [
+                "Tab is next_group's in the letter table, open's here (key); s is swap's in the letter table, open's here (letter)"
             ]
         );
     }

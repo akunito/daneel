@@ -650,6 +650,30 @@ impl Settings {
     }
 
     /// ⏎ on a captured key: this field gets `got + [it]`, and the field that had it as its own key loses it.
+    /// The other panel keys' own values without `given`, for the fields not in `skip`: what each becomes ([] when nothing is left). Refused as a
+    /// whole, with why, when one of them cannot be changed: none of the change is made then.
+    fn without(&self, skip: &[&str], given: &[String]) -> Result<Vec<(String, String)>, String> {
+        let mut others = Vec::new();
+        for f in &self.fields {
+            if skip.contains(&f.key.as_str()) || !f.key.starts_with(KEYS_PREFIX) {
+                continue;
+            }
+            let Some(mut had) = self.own_keys(f) else {
+                continue;
+            };
+            let before = had.len();
+            had.retain(|x| !given.contains(x));
+            if had.len() == before {
+                continue;
+            }
+            if let Some(why) = self.why_not(f, self.target(f)) {
+                return Err(why);
+            }
+            others.push((f.key.clone(), keys_text(&had)));
+        }
+        Ok(others)
+    }
+
     fn take(&mut self) -> Option<Ask> {
         let (claim, _) = self.claim()?;
         let c = self.capture.clone()?;
@@ -665,26 +689,13 @@ impl Settings {
         // every key given (those kept with tab too, audit D6b 2) leaves the other actions that have it as their own: two own keys on one key
         // are an error of the configuration. What is left is written, [] when nothing is: an unset would bring the preset's keys back, and
         // fails where the value is in the shared file under a machine-scoped key (audit D6b 1, measured: "not set in config.toml").
-        let mut others: Vec<(String, String)> = Vec::new();
-        for f in &self.fields {
-            if f.key == c.field || !f.key.starts_with(KEYS_PREFIX) {
-                continue;
-            }
-            let Some(mut had) = self.own_keys(f) else {
-                continue;
-            };
-            let before = had.len();
-            had.retain(|x| !mine.contains(x));
-            if had.len() == before {
-                continue;
-            }
-            // refused as a whole: this field must not change when another cannot
-            if let Some(why) = self.why_not(f, self.target(f)) {
+        let others = match self.without(&[c.field.as_str()], &mine) {
+            Ok(o) => o,
+            Err(why) => {
                 self.said = Some(why);
                 return None;
             }
-            others.push((f.key.clone(), keys_text(&had)));
-        }
+        };
         self.capture = None;
         let mut ask = self.change_key(&c.field, Some(keys_text(&mine)));
         for (key, to) in others {
@@ -946,12 +957,44 @@ impl Settings {
     /// P's file, read: what it says of the preset and of `panel.keys.*` becomes pending, as typed values do; the rest is counted, not read.
     pub fn import(&mut self, tree: &Json) {
         let (changes, left) = import_changes(tree);
+        // a key the file gives leaves the other actions' own values, as a captured one does (audit D6b2 1): two own keys on one key would
+        // stop Apply; refused as a whole when one of those cannot be changed
+        let skip: Vec<&str> = changes.iter().map(|(k, _)| k.as_str()).collect();
+        let given: Vec<String> = changes
+            .iter()
+            .filter(|(k, _)| k.starts_with(KEYS_PREFIX))
+            .flat_map(|(_, t)| key_list(t))
+            .collect();
+        let others = match self.without(&skip, &given) {
+            Ok(o) => o,
+            Err(why) => {
+                self.said = Some(format!("nothing imported: {why}"));
+                return;
+            }
+        };
         let (mut done, mut refused) = (0, 0);
-        for (key, text) in changes {
-            if self.change_key(&key, Some(text)).is_some() {
-                done += 1;
-            } else {
+        for (key, text) in changes.into_iter().chain(others) {
+            // what is in effect already, as keys and not as text ("n" is ["n"]), is no change
+            let now = self.fields.iter().find(|f| f.key == key).and_then(|f| {
+                match self.pending_of(&f.key) {
+                    Some(p) => p.to.clone(),
+                    None => f.value.clone(),
+                }
+            });
+            let same_keys = key.starts_with(KEYS_PREFIX)
+                && now.as_deref().map(key_list) == Some(key_list(&text));
+            if same_keys || now.as_deref() == Some(text.as_str()) {
+                continue;
+            }
+            let was = self.pending.len();
+            let same = self.pending_of(&key).map(|p| p.to.clone());
+            if self.change_key(&key, Some(text)).is_none() {
                 refused += 1;
+            } else if self.pending.len() != was
+                || self.pending_of(&key).map(|p| p.to.clone()) != same
+            {
+                // only what changes something counts (audit D6b2 4)
+                done += 1;
             }
         }
         let why = self.said.take().filter(|_| refused > 0);
@@ -1067,6 +1110,8 @@ fn named(p: Prompt, text: &str) -> Option<Ask> {
         return None;
     }
     let path = expand_home(t, std::env::var_os("HOME").as_deref());
+    // a relative name would be the popup's folder, which nobody sees: made whole, and said so (audit D6b2 2)
+    let path = std::path::absolute(&path).unwrap_or(path);
     Some(match p {
         Prompt::Export => Ask::Export(path),
         Prompt::Import => Ask::Import(path),
@@ -1145,7 +1190,13 @@ pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
         .write(true)
         .create_new(true)
         .open(path);
-    match file.and_then(|mut f| f.write_all(text.as_bytes())) {
+    let wrote = file.and_then(|mut f| {
+        f.write_all(text.as_bytes()).inspect_err(|_| {
+            // a half file would refuse every later export to that name (audit D6b2 3)
+            let _ = std::fs::remove_file(path);
+        })
+    });
+    match wrote {
         Ok(()) => format!(
             "keys written to {}{}",
             path.display(),
@@ -2240,7 +2291,10 @@ mod tests {
         s.paste("l\nignored");
         assert_eq!(
             s.key(Key::Enter),
-            Some(Ask::Export(PathBuf::from("a/b.toml")))
+            Some(Ask::Export(
+                std::path::absolute("a/b.toml").expect("absolute")
+            )),
+            "a relative name is made whole (audit D6b2 2)"
         );
         assert_eq!((s.prompt, s.edit.as_deref()), (None, None));
         s.key(Key::Char('P'));
@@ -2248,7 +2302,9 @@ mod tests {
         type_in(&mut s, "in.toml");
         assert_eq!(
             s.key(Key::Enter),
-            Some(Ask::Import(PathBuf::from("in.toml")))
+            Some(Ask::Import(
+                std::path::absolute("in.toml").expect("absolute")
+            ))
         );
         // empty: nothing; esc: nothing, and the field's edit is not touched
         s.key(Key::Char('e'));
@@ -2386,5 +2442,71 @@ mod tests {
         assert!(t.pending.is_empty() && t.said.is_some());
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&e);
+    }
+
+    /// Audit D6b2 1, 3, 4: an imported key leaves the other actions' own values (checks clean on disk); a locked one refuses the whole
+    /// import; what changes nothing is not counted; an export over a dangling link is refused and makes nothing there.
+    #[test]
+    fn an_import_leaves_the_others_and_counts_what_changes() {
+        let d = tmp("import-others");
+        std::fs::write(d.join("config.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
+        std::fs::write(d.join("local.toml"), "[self]\nname = \"host-a\"\n").expect("write");
+        std::fs::write(d.join("in.toml"), "[panel.keys]\nopen = \"n\"\n").expect("write");
+        let load = |d: &Path| {
+            let e = daneel_core::config::Layers::load(d)
+                .and_then(|l| l.explain(None))
+                .expect("explain");
+            Settings::new(e, locked(d), Section::Keys)
+        };
+        let tree = daneel_core::config::read_tree(&d.join("in.toml")).expect("read");
+        let mut s = load(&d);
+        s.import(&tree);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("n"));
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[]"), "n was down's own");
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.starts_with("imported 2 keys")),
+            "{:?}",
+            s.said
+        );
+        let e = check(&d, &s.plan());
+        assert!(e.is_none(), "{e:?}");
+        // a locked other: nothing at all
+        let mut s = load(&d);
+        s.locked = vec![
+            (Scope::Machine, "read-only".to_owned()),
+            (Scope::Shared, "read-only".to_owned()),
+        ];
+        s.import(&tree);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.starts_with("nothing imported")),
+            "{:?}",
+            s.said
+        );
+        // the value in effect already: nothing counted
+        std::fs::write(d.join("same.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
+        let mut s = load(&d);
+        s.import(&daneel_core::config::read_tree(&d.join("same.toml")).expect("read"));
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.starts_with("imported 0 keys")),
+            "{:?}",
+            s.said
+        );
+        // a dangling link is a file that is there
+        let link = d.join("link.toml");
+        std::os::unix::fs::symlink(d.join("nowhere.toml"), &link).expect("symlink");
+        let said = export_keys(&d, &link, false);
+        assert!(
+            said.ends_with("is there already: nothing written"),
+            "{said}"
+        );
+        assert!(!d.join("nowhere.toml").exists());
+        std::fs::remove_dir_all(&d).expect("rm");
     }
 }
