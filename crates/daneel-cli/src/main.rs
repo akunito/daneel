@@ -53,6 +53,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   init --detect --write   write it, every host off; never over a configuration that is there
   setup [hosts]           board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first;
                           hosts: at the hosts (the bar's + add a host)
+  settings [SECTION]      boards 37-40: every key, where it comes from, pending changes and Apply; SECTION: general hosts bar
+                          mouse keys theme motion notifications privacy plugins advanced
   config validate [FILE]  check the configuration
   config explain [KEY]    say what is configured, and where
   config get KEY          one key: its value, default, file, scope and what applies it
@@ -462,6 +464,27 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["setup", ..] => Err(usage(
             "setup is for people, and writes where the configuration is looked for: no --json, no --config",
+        )),
+        // Boards 37-40 (D6): the settings popup, at a section; it writes where the configuration is looked for, as setup does.
+        #[cfg(feature = "client")]
+        ["settings", rest @ ..] if !a.json && a.config.is_none() && rest.len() <= 1 => {
+            let section = match rest.first() {
+                None => daneel_tui::settings::Section::General,
+                Some(w) => daneel_tui::settings::Section::parse(w).ok_or_else(|| {
+                    usage(format!(
+                        "no settings section {w:?}: {}",
+                        daneel_tui::settings::Section::ALL
+                            .map(|s| s.word())
+                            .join(", ")
+                    ))
+                })?,
+            };
+            daneel_tui::settings::popup(&dir()?, section)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
+        #[cfg(feature = "client")]
+        ["settings", ..] => Err(usage(
+            "settings is for people, and writes where the configuration is looked for: no --json, no --config; at most one section",
         )),
         // `prefix a`: from a key binding, so what goes wrong is said to the client too, where somebody sees it.
         #[cfg(feature = "client")]

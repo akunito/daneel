@@ -591,6 +591,101 @@ pub fn locked(dir: &Path) -> Vec<(Scope, String)> {
         .collect()
 }
 
+/// The popup (`daneel settings [SECTION]`), in this terminal: the panel's popup, or a shell's.
+pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
+    use daneel_core::Code;
+    use daneel_core::config::Layers;
+    use daneel_term::{Event, Terminal};
+    use std::io::{Read, Write};
+    use std::os::fd::AsFd;
+    use std::time::Duration;
+    let explain = || Layers::load(dir).and_then(|l| l.explain(None));
+    let mut s = Settings::new(explain()?, locked(dir), section);
+    let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
+    let (mut woken, wake) = std::io::pipe().map_err(io)?;
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let mut terminal = Terminal::open().map_err(io)?;
+    loop {
+        let (w, h) = terminal.size();
+        if terminal.show(s.render(w, h)).is_err() {
+            return Ok(());
+        }
+        for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
+            let ask = match e {
+                Event::Quit => return Ok(()),
+                Event::Key(k) => s.key(k),
+                Event::Ready => {
+                    let _ = woken.read(&mut [0; 16]);
+                    if let Ok(said) = rx.try_recv() {
+                        s.said = Some(said);
+                    }
+                    None
+                }
+                _ => None,
+            };
+            match ask {
+                None => {}
+                Some(Ask::Leave) => return Ok(()),
+                Some(Ask::Check) => {
+                    let errors = check(dir, &s.plan());
+                    s.checked(&errors);
+                }
+                Some(Ask::Apply) => {
+                    let (written, failed) = apply(dir, &s.plan());
+                    // what the files say now; a configuration that no longer loads keeps the rows it had (the check said it would)
+                    match explain() {
+                        Ok(now) => s.applied(&written, failed.as_ref(), now),
+                        Err(e) => s.said = Some(format!("written, and now: {}", e.message)),
+                    }
+                }
+                Some(Ask::Copy(line)) => {
+                    let told = Layers::load(dir)
+                        .and_then(|l| l.config())
+                        .map_err(|e| e.message)
+                        .and_then(|c| daneel_client::own::copy(&c, &line).map_err(str::to_owned));
+                    s.said = Some(match told {
+                        Ok(()) => format!("copied: {line}"),
+                        Err(why) => format!("not copied ({why}): {line}"),
+                    });
+                }
+                Some(Ask::Reload) => {
+                    s.said = Some("reloading the service… (about 2 s)".to_owned());
+                    let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
+                    std::thread::spawn(move || {
+                        let said = reload();
+                        let _ = tx.send(said);
+                        let _ = wake.write_all(&[1]);
+                    });
+                    s.reload.clear();
+                }
+            }
+        }
+    }
+}
+
+/// `daneel client reload`, this daneel's own, and what it said.
+fn reload() -> String {
+    let Ok(me) = std::env::current_exe() else {
+        return "not reloaded: this daneel cannot be found; run daneel client reload".to_owned();
+    };
+    match std::process::Command::new(me)
+        .args(["client", "reload"])
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        Ok(o) if o.status.success() => "the service read the configuration again".to_owned(),
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let line = err
+                .lines()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("it failed");
+            format!("not reloaded: {}", line.trim())
+        }
+        Err(e) => format!("not reloaded: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
