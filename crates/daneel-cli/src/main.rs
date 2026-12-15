@@ -2203,6 +2203,21 @@ fn detect() -> Output {
         ("self", found.self_name.map_or(Value::Null, Value::from)),
         ("hosts", Value::Array(hosts.collect())),
         ("unfit", list(found.unfit)),
+        (
+            "left_out",
+            Value::Array(
+                found
+                    .left_out
+                    .iter()
+                    .map(|(n, why)| {
+                        Value::object([
+                            ("name", Value::from(n.as_str())),
+                            ("why", Value::from(*why)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("not_read", Value::Int(found.not_read as i64)),
         ("toml", Value::from(toml.as_str())),
     ]);

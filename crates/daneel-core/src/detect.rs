@@ -17,17 +17,22 @@ pub struct Found {
     pub hosts: Vec<(String, String)>,
     /// Names no host can have here, or that would be the same as another's.
     pub unfit: Vec<String>,
+    /// Hosts left out on purpose: the ssh name and why ("this machine", "git").
+    pub left_out: Vec<(String, &'static str)>,
     /// The files that the ssh configuration includes and that may hold more hosts. Only how many: their names can be anybody's business.
     pub not_read: usize,
 }
 
 /// `ssh_config`: the text of ~/.ssh/config.
 pub fn detect(hostname: &str, ssh_config: &[u8]) -> Found {
+    let me = hostname;
     let mut found = Found {
         self_name: name(hostname.trim().split('.').next().unwrap_or("")),
         ..Found::default()
     };
     let text = String::from_utf8_lossy(&ssh_config[..ssh_config.len().min(MAX_SIZE)]);
+    // one entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line)
+    let mut blocks: Vec<(Vec<String>, String, String)> = Vec::new();
     for line in text.lines() {
         let mut words = words(line).into_iter();
         let Some(keyword) = words.next() else {
@@ -35,15 +40,94 @@ pub fn detect(hostname: &str, ssh_config: &[u8]) -> Found {
         };
         match keyword.to_ascii_lowercase().as_str() {
             "host" => {
-                for alias in words.filter(|w| !w.contains(['*', '?', '!'])) {
-                    found.host(alias);
+                let aliases: Vec<String> = words.filter(|w| !w.contains(['*', '?', '!'])).collect();
+                blocks.push((aliases, String::new(), String::new()));
+            }
+            "match" => blocks.push((Vec::new(), String::new(), String::new())),
+            // ssh takes the first value given
+            "hostname" => {
+                if let Some(b) = blocks.last_mut()
+                    && b.1.is_empty()
+                {
+                    b.1 = words.next().unwrap_or_default();
+                }
+            }
+            "user" => {
+                if let Some(b) = blocks.last_mut()
+                    && b.2.is_empty()
+                {
+                    b.2 = words.next().unwrap_or_default();
                 }
             }
             "include" => found.not_read += words.count(),
             _ => {}
         }
     }
+    for (aliases, hostname, user) in blocks {
+        for alias in aliases {
+            let why = if is_this_machine(&alias, &hostname, me) {
+                Some("this machine")
+            } else if git_only(&alias, &hostname, &user) {
+                Some("git")
+            } else {
+                None
+            };
+            match why {
+                Some(w) => found.left_out.push((clean(&alias), w)),
+                None => found.host(alias),
+            }
+        }
+    }
     found
+}
+
+/// The ssh name or its HostName is this machine's: the same name, a short one against a full one, or a loopback address.
+fn is_this_machine(alias: &str, host_name: &str, me: &str) -> bool {
+    let me = me.trim();
+    let same = |x: &str| {
+        let x = x.trim_end_matches('.');
+        if x.is_empty() {
+            return false;
+        }
+        // an address is parsed, not spelled: any loopback one (and the repository holds no address literals)
+        let lo = x
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|a| a.is_loopback());
+        if x.eq_ignore_ascii_case(me) || lo {
+            return true;
+        }
+        if x.eq_ignore_ascii_case("localhost") {
+            return true;
+        }
+        let (short_x, short_me) = (
+            x.split('.').next().unwrap_or(x),
+            me.split('.').next().unwrap_or(me),
+        );
+        (!x.contains('.') || !me.contains('.'))
+            && short_x.eq_ignore_ascii_case(short_me)
+            && !me.is_empty()
+    };
+    same(alias) || same(host_name)
+}
+
+/// A forge's host or a login for git alone: nothing to poll.
+fn git_only(alias: &str, host_name: &str, user: &str) -> bool {
+    const FORGES: [&str; 6] = [
+        "github.com",
+        "gitlab.com",
+        "codeberg.org",
+        "bitbucket.org",
+        "sr.ht",
+        "git.sr.ht",
+    ];
+    const PREFIXES: [&str; 4] = ["git.", "gitea.", "gitlab.", "forgejo."];
+    let forge = |x: &str| {
+        let x = x.to_ascii_lowercase();
+        FORGES.contains(&x.as_str()) || PREFIXES.iter().any(|p| x.starts_with(p))
+    };
+    user.eq_ignore_ascii_case("git") || forge(alias) || forge(host_name)
 }
 
 impl Found {
@@ -63,9 +147,36 @@ impl Found {
         }
     }
 
-    /// As a configuration file: this machine's part (local.toml), then the shared one (config.toml).
+    /// The proposal as printed (board 42): each part marked with the file it goes to. `write` writes `local_toml` and `shared_toml`
+    /// as they are, without the markers.
     pub fn to_toml(&self) -> String {
-        self.local_toml() + &self.shared_toml()
+        let mut t = String::new();
+        let local = self.local_toml();
+        if !local.is_empty() {
+            t.push_str("# → local.toml\n");
+            t.push_str(&local);
+        }
+        let shared = self.shared_toml();
+        if !shared.is_empty() || !self.left_out.is_empty() {
+            t.push_str("# → config.toml\n");
+            t.push_str(&shared);
+        }
+        if !self.left_out.is_empty() {
+            let _ = writeln!(t, "# {}", self.left_out_text());
+        }
+        t
+    }
+
+    /// `left out: github.com (git), host-a (this machine)`
+    pub fn left_out_text(&self) -> String {
+        let mut t = String::from("left out: ");
+        for (i, (n, why)) in self.left_out.iter().enumerate() {
+            if i > 0 {
+                t.push_str(", ");
+            }
+            let _ = write!(t, "{n} ({why})");
+        }
+        t
     }
 
     /// This machine's name: a key of local.toml, never of a config.toml that other machines share (ANSWER d5d-self-name).
@@ -278,6 +389,45 @@ mod tests {
             "desk.example.org",
             b"Host laptop\nHost server.lan\nHost 1box\n",
         )
+    }
+
+    fn fixture() -> Vec<u8> {
+        let lo = std::net::Ipv4Addr::LOCALHOST;
+        format!("Host host-a\n  HostName host-a.example.org\nHost local\n  HostName {lo}\nHost localhost\nHost gh\n  HostName github.com\n  User git\nHost forge\n  HostName forge.example.org\n  User git\nHost gitea.example.org\nHost web\n  HostName web.example.org\nHost db\n  User admin\n").into_bytes()
+    }
+
+    /// The proposal for a config with this machine, loopback, forges and two real hosts: the two, and the rest named with a reason.
+    #[test]
+    fn leaves_out_this_machine_and_git() {
+        let f = detect("Host-A", &fixture());
+        assert_eq!(
+            f.hosts,
+            vec![("web".into(), "web".into()), ("db".into(), "db".into())]
+        );
+        let out: Vec<(&str, &str)> = f.left_out.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        assert_eq!(
+            out,
+            [
+                ("host-a", "this machine"),
+                ("local", "this machine"),
+                ("localhost", "this machine"),
+                ("gh", "git"),
+                ("forge", "git"),
+                ("gitea.example.org", "git"),
+            ]
+        );
+        assert_eq!(
+            f.to_toml(),
+            "# → local.toml\n[self]\nname = \"host-a\"\n\n# → config.toml\n# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n[hosts.web]\nenabled = false\n\n[hosts.db]\nenabled = false\n\n# left out: host-a (this machine), local (this machine), localhost (this machine), gh (git), forge (git), gitea.example.org (git)\n"
+        );
+        assert!(!f.shared_toml().contains("→") && !f.local_toml().contains("→"));
+        // a short name against a full one, either way
+        assert!(is_this_machine("host-a.example.org", "", "host-a"));
+        assert!(!is_this_machine(
+            "host-a.other.org",
+            "",
+            "host-a.example.org"
+        ));
     }
 
     /// Board 42: written where nothing is; never over a file that is there; a Home Manager link says the nix lines instead.

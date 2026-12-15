@@ -545,8 +545,13 @@ fn a_first_configuration() {
         ),
         "{said}"
     );
-    // the same text, this machine's name in local.toml and the hosts in config.toml (ANSWER d5d-self-name)
-    assert_eq!(h.get("local.toml") + &h.get("config.toml"), text);
+    // the same text without the printed markers, this machine's name in local.toml and the hosts in config.toml (ANSWER d5d-self-name)
+    assert!(text.starts_with("# → local.toml\n[self]") && text.contains("\n# → config.toml\n"));
+    assert_eq!(
+        h.get("local.toml") + &h.get("config.toml"),
+        text.replace("# → local.toml\n", "")
+            .replace("# → config.toml\n", "")
+    );
     assert!(!h.get("config.toml").contains("[self]"));
     // a key of one machine is never written to the shared file
     let (rc, _) = run(&["config", "set", "self.name", "host-x", "--scope", "shared"]);
