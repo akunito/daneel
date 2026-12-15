@@ -554,6 +554,16 @@ impl Panel {
                         self.brief("the selected pane is back in sight: do it there".to_owned());
                         Then::Stay
                     }
+                    // the list of missed ones is under the help: ⏎ goes to its entry, and the queue's keys are not for it
+                    Some(d) if self.missed_open => {
+                        self.close_help();
+                        if d == Do::Open {
+                            self.missed_go()
+                        } else {
+                            self.brief("back to the queue first".to_owned());
+                            Then::Stay
+                        }
+                    }
                     Some(d) => {
                         self.close_help();
                         self.list_do(d, false)

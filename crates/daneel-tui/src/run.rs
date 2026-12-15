@@ -139,233 +139,236 @@ pub fn run(
         }
     });
     let mut shown_theme = mine.theme;
-    loop {
-        // board 31: tmux's prefix table, read once when the help opens
-        if panel.help && !panel.help_state.looked {
-            panel.help_state.prefix = own::prefix(&mine);
-            panel.help_state.looked = true;
-        }
-        // the menu has just opened: which views are here, once (Close view is dim on a pane that has none)
-        if panel.menu.is_some() && !panel.looked {
-            panel.views = own::views(&mine);
-            panel.looked = true;
-        }
-        let (w, h) = terminal.size();
-        // Gone, and nobody left to tell.
-        if terminal.show(panel.render(w, h)).is_err() {
-            return Ok(());
-        }
-        // Nothing is captured while the preview is hidden (under 80 columns): the worker would keep asking for it on every selection.
-        let look = if panel.preview_drawn(w, h) {
-            panel.local()
-        } else {
-            None
-        };
-        let mut now = lock(&wanted.0);
-        if *now != look {
-            *now = look;
-            wanted.1.notify_one();
-        }
-        drop(now);
-        for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
-            match e {
-                Event::Quit => {
-                    leave(&mine, &service, &panel);
-                    return Ok(());
-                }
-                Event::Key(_) | Event::Mouse(_) => match match e {
-                    Event::Mouse(m) => panel.mouse(m),
-                    Event::Key(k) => panel.key(k),
-                    _ => Then::Stay,
-                } {
-                    Then::Stay => {}
-                    Then::Close => {
-                        leave(&mine, &service, &panel);
+    // one exit for every way out: what the list of missed ones showed is seen, whichever key or menu ended the panel (board 47)
+    let result = (|| -> Result<(), Error> {
+        loop {
+            // board 31: tmux's prefix table, read once when the help opens
+            if panel.help && !panel.help_state.looked {
+                panel.help_state.prefix = own::prefix(&mine);
+                panel.help_state.looked = true;
+            }
+            // the menu has just opened: which views are here, once (Close view is dim on a pane that has none)
+            if panel.menu.is_some() && !panel.looked {
+                panel.views = own::views(&mine);
+                panel.looked = true;
+            }
+            let (w, h) = terminal.size();
+            // Gone, and nobody left to tell.
+            if terminal.show(panel.render(w, h)).is_err() {
+                return Ok(());
+            }
+            // Nothing is captured while the preview is hidden (under 80 columns): the worker would keep asking for it on every selection.
+            let look = if panel.preview_drawn(w, h) {
+                panel.local()
+            } else {
+                None
+            };
+            let mut now = lock(&wanted.0);
+            if *now != look {
+                *now = look;
+                wanted.1.notify_one();
+            }
+            drop(now);
+            for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
+                match e {
+                    Event::Quit => {
                         return Ok(());
                     }
-                    Then::Open { server, pane } => match own::open(&mine, server, pane) {
-                        Ok(()) => {
-                            leave(&mine, &service, &panel);
+                    Event::Key(_) | Event::Mouse(_) => match match e {
+                        Event::Mouse(m) => panel.mouse(m),
+                        Event::Key(k) => panel.key(k),
+                        _ => Then::Stay,
+                    } {
+                        Then::Stay => {}
+                        Then::Close => {
                             return Ok(());
                         }
-                        Err(why) => panel.say(why),
-                    },
-                    Then::MissedDone(ids) => {
-                        // not told: the list goes on at the next start of the service, which forgets it anyway
-                        let _ = daneel_client::missed_clear(&mine, &service, &ids);
-                    }
-                    Then::Join { host, server, pane } => {
-                        let found = mine.enabled_hosts().find(|h| h.name == host);
-                        let server = format!("{}-{}", server.pid, server.start_time);
-                        match found.map(|h| own::join(&mine, h, &server, pane)) {
-                            Some(Ok(())) => {
-                                leave(&mine, &service, &panel);
+                        Then::Open { server, pane } => match own::open(&mine, server, pane) {
+                            Ok(()) => {
                                 return Ok(());
                             }
-                            Some(Err(why)) => panel.say(why),
-                            None => panel.say("that machine is not in this configuration"),
+                            Err(why) => panel.say(why),
+                        },
+                        Then::MissedDone(ids) => {
+                            // not told: the list goes on at the next start of the service, which forgets it anyway
+                            let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
-                    }
-                    Then::Snooze {
-                        host,
-                        server,
-                        pane,
-                        on,
-                    } => {
-                        let minutes = if on { mine.snooze_minutes } else { 0 };
-                        let id = format!("{}-{}", server.pid, server.start_time);
-                        let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-                        panel.say(
-                            match daneel_client::snooze(&mine, &service, &host, &id, pane, minutes)
-                            {
-                                Ok(()) if on => format!(
-                                    "snoozed for {minutes} minutes: off the queue, still shown"
-                                )
-                                .into(),
-                                Ok(()) => Cow::Borrowed("back in the queue"),
-                                Err(e) if e.message.contains("not snoozed") => {
-                                    Cow::Borrowed("it is not snoozed any more")
+                        Then::Join { host, server, pane } => {
+                            let found = mine.enabled_hosts().find(|h| h.name == host);
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            match found.map(|h| own::join(&mine, h, &server, pane)) {
+                                Some(Ok(())) => {
+                                    return Ok(());
                                 }
-                                Err(e) if e.message.contains("does not ask") => {
-                                    Cow::Borrowed("it no longer asks")
-                                }
-                                Err(e) if e.message.starts_with("restart") => {
-                                    Cow::Borrowed("restart the service: it does not know snooze")
-                                }
-                                Err(e) if e.code == Code::NoService => {
-                                    Cow::Borrowed("no service is running: daneel client run")
-                                }
-                                Err(_) => Cow::Borrowed("the service did not take it"),
-                            },
-                        )
-                    }
-                    Then::Seen { server, pane } => {
-                        panel.say(match own::seen(&mine, server, pane) {
-                            Ok(()) => "seen: it no longer waits",
-                            Err(why) => why,
-                        })
-                    }
-                    Then::Rename { server, pane, name } => {
-                        panel.say(match own::rename(&mine, server, pane, &name) {
-                            Ok(()) => "renamed",
-                            Err(why) => why,
-                        })
-                    }
-                    Then::Copy(id) => match own::copy(&mine, &id) {
-                        Ok(()) => panel.say(format!("copied: {id}")),
-                        Err(why) => panel.say(why),
-                    },
-                    Then::Export {
-                        host,
-                        server,
-                        pane,
-                        format,
-                    } => {
-                        use daneel_client::export::{Format, save};
-                        let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                            panel.say("that machine is not in this configuration");
-                            continue;
-                        };
-                        let server = format!("{}-{}", server.pid, server.start_time);
-                        let format = Format::parse(format).unwrap_or(Format::Txt);
-                        // it blocks (ssh for another machine's): say so first (audit D4c)
-                        panel.say("exporting…");
-                        let (cols, rows) = terminal.size();
-                        let _ = terminal.show(panel.render(cols, rows));
-                        let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-                        panel.say(
-                            match save(&mine, h, &server, pane, format, mine.open.redact_export) {
-                                Ok((path, e)) => {
-                                    format!("saved to {} ({})", path.display(), e.summary())
-                                }
-                                Err(e) => format!("export failed: {}", e.message),
-                            },
-                        )
-                    }
-                    Then::Connect(host) => {
-                        panel.say(match daneel_client::connect_now(&mine, &service, &host) {
-                            Ok(()) => format!("trying {host} now"),
-                            Err(e) => e.message,
-                        })
-                    }
-                    // board 46: the dialog in the panel's popup, in its place
-                    Then::New(host) => {
-                        drop(terminal);
-                        return crate::newsession::popup(&mine, Some(&host), "~/", Some(&here));
-                    }
-                    Then::Doctor => match own::doctor_later(&mine) {
-                        Ok(()) => return Ok(()),
-                        Err(why) => panel.say(why),
-                    },
-                    // a name of this configuration only: it goes into a tmux command
-                    Then::Alias(host) => {
-                        let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
-                            panel.say("that machine is not in this configuration");
-                            continue;
-                        };
-                        match own::alias_later(&mine, &h.name, h.label()) {
+                                Some(Err(why)) => panel.say(why),
+                                None => panel.say("that machine is not in this configuration"),
+                            }
+                        }
+                        Then::Snooze {
+                            host,
+                            server,
+                            pane,
+                            on,
+                        } => {
+                            let minutes = if on { mine.snooze_minutes } else { 0 };
+                            let id = format!("{}-{}", server.pid, server.start_time);
+                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                            panel.say(
+                                match daneel_client::snooze(
+                                    &mine, &service, &host, &id, pane, minutes,
+                                ) {
+                                    Ok(()) if on => format!(
+                                        "snoozed for {minutes} minutes: off the queue, still shown"
+                                    )
+                                    .into(),
+                                    Ok(()) => Cow::Borrowed("back in the queue"),
+                                    Err(e) if e.message.contains("not snoozed") => {
+                                        Cow::Borrowed("it is not snoozed any more")
+                                    }
+                                    Err(e) if e.message.contains("does not ask") => {
+                                        Cow::Borrowed("it no longer asks")
+                                    }
+                                    Err(e) if e.message.starts_with("restart") => Cow::Borrowed(
+                                        "restart the service: it does not know snooze",
+                                    ),
+                                    Err(e) if e.code == Code::NoService => {
+                                        Cow::Borrowed("no service is running: daneel client run")
+                                    }
+                                    Err(_) => Cow::Borrowed("the service did not take it"),
+                                },
+                            )
+                        }
+                        Then::Seen { server, pane } => {
+                            panel.say(match own::seen(&mine, server, pane) {
+                                Ok(()) => "seen: it no longer waits",
+                                Err(why) => why,
+                            })
+                        }
+                        Then::Rename { server, pane, name } => {
+                            panel.say(match own::rename(&mine, server, pane, &name) {
+                                Ok(()) => "renamed",
+                                Err(why) => why,
+                            })
+                        }
+                        Then::Copy(id) => match own::copy(&mine, &id) {
+                            Ok(()) => panel.say(format!("copied: {id}")),
+                            Err(why) => panel.say(why),
+                        },
+                        Then::Export {
+                            host,
+                            server,
+                            pane,
+                            format,
+                        } => {
+                            use daneel_client::export::{Format, save};
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            let format = Format::parse(format).unwrap_or(Format::Txt);
+                            // it blocks (ssh for another machine's): say so first (audit D4c)
+                            panel.say("exporting…");
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                            panel.say(
+                                match save(&mine, h, &server, pane, format, mine.open.redact_export)
+                                {
+                                    Ok((path, e)) => {
+                                        format!("saved to {} ({})", path.display(), e.summary())
+                                    }
+                                    Err(e) => format!("export failed: {}", e.message),
+                                },
+                            )
+                        }
+                        Then::Connect(host) => {
+                            panel.say(match daneel_client::connect_now(&mine, &service, &host) {
+                                Ok(()) => format!("trying {host} now"),
+                                Err(e) => e.message,
+                            })
+                        }
+                        // board 46: the dialog in the panel's popup, in its place
+                        Then::New(host) => {
+                            drop(terminal);
+                            return crate::newsession::popup(&mine, Some(&host), "~/", Some(&here));
+                        }
+                        Then::Doctor => match own::doctor_later(&mine) {
                             Ok(()) => return Ok(()),
                             Err(why) => panel.say(why),
-                        }
-                    }
-                    Then::Hide(host, on) => {
-                        let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
-                            panel.say("that machine is not in this configuration");
-                            continue;
-                        };
-                        match own::hide(&mine, &h.name, on) {
-                            Ok(()) => {
-                                panel.hidden.retain(|x| *x != h.name);
-                                if on {
-                                    panel.hidden.push(h.name.clone());
-                                }
-                                panel.say(if on {
-                                    "hidden from this bar"
-                                } else {
-                                    "shown in this bar"
-                                });
+                        },
+                        // a name of this configuration only: it goes into a tmux command
+                        Then::Alias(host) => {
+                            let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            match own::alias_later(&mine, &h.name, h.label()) {
+                                Ok(()) => return Ok(()),
+                                Err(why) => panel.say(why),
                             }
-                            Err(why) => panel.say(why),
                         }
-                    }
-                    // the host as this configuration names it, as for a view (join): nothing the service says goes into a tmux format
-                    Then::CloseView { host, server, pane } => {
-                        let server = format!("{}-{}", server.pid, server.start_time);
-                        let Some(host) = mine.enabled_hosts().find(|h| h.name == host) else {
-                            panel.say("that machine is not in this configuration");
-                            continue;
-                        };
-                        panel.say(match own::close_view(&mine, &host.name, &server, pane) {
-                            Ok(()) => "the view is closed",
-                            Err(why) => why,
-                        })
-                    }
-                },
-                Event::Paste(t) => panel.paste(&t),
-                Event::Resize => {}
-                Event::Ready => {
-                    // The end of it: whoever asks the service is gone.
-                    if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
-                        return Err(Error::new(Code::Unknown, "internal error"));
-                    }
-                    let new = std::mem::take(&mut *lock(&news));
-                    if let Some(t) = new.theme {
-                        daneel_client::install_theme(&t);
-                        if daneel_client::needs_full_redraw(&shown_theme, &t) {
-                            terminal.redraw();
+                        Then::Hide(host, on) => {
+                            let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            match own::hide(&mine, &h.name, on) {
+                                Ok(()) => {
+                                    panel.hidden.retain(|x| *x != h.name);
+                                    if on {
+                                        panel.hidden.push(h.name.clone());
+                                    }
+                                    panel.say(if on {
+                                        "hidden from this bar"
+                                    } else {
+                                        "shown in this bar"
+                                    });
+                                }
+                                Err(why) => panel.say(why),
+                            }
                         }
-                        shown_theme = t;
-                    }
-                    if let Some(a) = new.answer {
-                        panel.news(a, unix_now());
-                    }
-                    if let Some((server, pane, text)) = new.look {
-                        panel.look(server, pane, &text);
+                        // the host as this configuration names it, as for a view (join): nothing the service says goes into a tmux format
+                        Then::CloseView { host, server, pane } => {
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            let Some(host) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            panel.say(match own::close_view(&mine, &host.name, &server, pane) {
+                                Ok(()) => "the view is closed",
+                                Err(why) => why,
+                            })
+                        }
+                    },
+                    Event::Paste(t) => panel.paste(&t),
+                    Event::Resize => {}
+                    Event::Ready => {
+                        // The end of it: whoever asks the service is gone.
+                        if !matches!(woken.read(&mut [0; 16]), Ok(1..)) {
+                            return Err(Error::new(Code::Unknown, "internal error"));
+                        }
+                        let new = std::mem::take(&mut *lock(&news));
+                        if let Some(t) = new.theme {
+                            daneel_client::install_theme(&t);
+                            if daneel_client::needs_full_redraw(&shown_theme, &t) {
+                                terminal.redraw();
+                            }
+                            shown_theme = t;
+                        }
+                        if let Some(a) = new.answer {
+                            panel.news(a, unix_now());
+                        }
+                        if let Some((server, pane, text)) = new.look {
+                            panel.look(server, pane, &text);
+                        }
                     }
                 }
             }
         }
-    }
+    })();
+    leave(&mine, &service, &panel);
+    result
 }
 
 /// The panel ends: what its list of missed ones showed is seen too (board 47: cleared when the panel is closed after `N` showed it).

@@ -711,9 +711,13 @@ impl Panel {
             return;
         }
         let tall = if w < 56 { 2 } else { 1 };
-        let room = (body / tall).max(1);
+        let room = body / tall;
+        if room == 0 {
+            return;
+        }
         let at = self.missed_at.min(n - 1);
-        self.page = room * tall;
+        // a page is entries, as `missed_key` steps them
+        self.page = room;
         self.missed_top = self.missed_top.min(at).max((at + 1).saturating_sub(room));
         self.missed_top = self.missed_top.min(n.saturating_sub(room));
         for (row, &(h, m)) in self
@@ -725,6 +729,10 @@ impl Panel {
         {
             let y = above + (row - self.missed_top) * tall;
             let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
+            // drawn is shown: only these are cleared when the list is left
+            if !self.missed_seen.contains(&e.id) {
+                self.missed_seen.push(e.id);
+            }
             let sel = row == at;
             if sel {
                 for r in 0..tall {
@@ -1296,9 +1304,25 @@ impl Panel {
             return;
         }
         if self.missed_open {
-            for (k, label) in [("⏎", "go to it"), ("↑↓", "choose"), ("esc", "back")] {
-                if x + columns(k) + 1 + label.len() < w {
-                    x = hint(f, x, y, k, label);
+            // the keys as this panel has them (a preset, panel.keys): ⏎ and ↑↓ as the queue's footer writes them, esc where it closes
+            let (up, down) = (self.key_of("up"), self.key_of("down"));
+            let arrows = if up == "Up" && down == "Down" {
+                "↑↓".to_owned()
+            } else {
+                format!("{up}{down}")
+            };
+            let back = if self.has_key("close", "Esc") {
+                "esc".to_owned()
+            } else {
+                self.key_of("missed")
+            };
+            for (k, label) in [
+                (self.key_of("open"), "go to it"),
+                (arrows, "choose"),
+                (back, "back"),
+            ] {
+                if !k.is_empty() && x + columns(&k) + 1 + label.len() < w {
+                    x = hint(f, x, y, &k, label);
                 }
             }
             return;
@@ -1376,6 +1400,12 @@ impl Panel {
         if !preview.is_empty() {
             f.put(x, y, preview, faint_style(), w);
         }
+    }
+
+    fn has_key(&self, name: &str, key: &str) -> bool {
+        self.keys
+            .all()
+            .any(|(n, k)| n == name && k.iter().any(|x| x == key))
     }
 
     /// The key of something, as it is shown; empty: it has none.
@@ -2054,6 +2084,7 @@ mod tests {
         for back in [Key::Esc, Key::Char('N')] {
             let mut p = missed_panel();
             p.key(Key::Char('N'));
+            let _ = text(&mut p, 120, 30);
             let Then::MissedDone(mut ids) = p.key(back) else {
                 panic!("the clear");
             };
@@ -2061,27 +2092,24 @@ mod tests {
             assert_eq!(ids, [5, 6, 7, 8, 9], "{back:?}");
             assert!(!p.missed_open);
             assert!(p.missed_shown().is_empty());
+            // gone here at once, and the queue's footer with it
+            assert_eq!(p.missed_count(), 0);
+            assert!(!text(&mut p, 120, 30).contains("missed"));
         }
         let mut p = missed_panel();
         p.key(Key::Char('N'));
+        let _ = text(&mut p, 120, 30);
         let more = MISSED.replacen(
             r#""missed": ["#,
             r#""missed": [{"id":10,"host":"host-b","server":{"pid":11,"start_time":101},"pane":1,"window":1,"name":"vim","kind":"error","at":1800031400,"now":"error"},"#,
             1,
         );
-        let more = if more == MISSED {
-            MISSED.replacen(
-                r#""missed":["#,
-                r#""missed":[{"id":10,"host":"host-b","server":{"pid":11,"start_time":101},"pane":1,"window":1,"name":"vim","kind":"error","at":1800031400,"now":"error"},"#,
-                1,
-            )
-        } else {
-            more
-        };
+        assert_ne!(more, MISSED, "the fixture has the field as written here");
         p.news(
             from_wire(&daneel_json::parse(&more).expect("JSON")).expect("an answer"),
             0,
         );
+        let _ = text(&mut p, 120, 30);
         let Then::MissedDone(ids) = p.key(Key::Esc) else {
             panic!("the clear");
         };
@@ -2089,6 +2117,7 @@ mod tests {
         // after it is closed an entry that comes is not what was shown
         let mut q = missed_panel();
         q.key(Key::Char('N'));
+        let _ = text(&mut q, 120, 30);
         q.key(Key::Esc);
         q.news(
             from_wire(&daneel_json::parse(&more).expect("JSON")).expect("an answer"),
@@ -2188,5 +2217,133 @@ mod tests {
         p.key(Key::Char('?'));
         let t = text(&mut p, 150, 40);
         assert!(t.contains("missed notifications"), "{t}");
+    }
+
+    /// `answer` with `n` missed entries of host-a's pane 1 (one each), newest first.
+    fn many_missed(n: usize) -> Panel {
+        let base = include_str!("../../../tests/fixtures/panel.json");
+        let entries: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"id":{},"host":"host-a","server":{{"pid":10,"start_time":100}},"pane":1,"window":1,"name":"editor","kind":"asks","at":{},"now":"working"}}"#,
+                    100 + i,
+                    1_800_031_000 - 60 * i
+                )
+            })
+            .collect();
+        let text = base.trim_end().strip_suffix('}').expect("an object");
+        with(&format!("{text},\"missed\":[{}]}}", entries.join(",")))
+    }
+
+    /// Shown means drawn: a list longer than the screen clears only the rows that were on it, and scrolling shows more.
+    #[test]
+    fn only_the_drawn_rows_are_cleared() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let mut p = many_missed(30);
+        p.key(Key::Char('N'));
+        let t = text(&mut p, 64, 12);
+        let drawn = t.lines().filter(|l| l.contains("editor")).count();
+        assert!(drawn > 0 && drawn < 30, "{t}");
+        assert_eq!(p.missed_shown().len(), drawn);
+        // down past the screen: the rows that come into view are shown too
+        for _ in 0..12 {
+            p.key(Key::Down);
+        }
+        let _ = text(&mut p, 64, 12);
+        assert!(p.missed_shown().len() > drawn);
+        let Then::MissedDone(ids) = p.key(Key::Esc) else {
+            panic!("the clear");
+        };
+        assert!(ids.len() < 30, "{}", ids.len());
+        // what was not drawn is still listed
+        assert_eq!(p.missed_count(), 30 - ids.len());
+    }
+
+    /// A page is as many entries as the screen holds, also where an entry is two rows (under 56 columns): not two pages.
+    #[test]
+    fn a_page_of_the_list_is_one_screen() {
+        use daneel_term::Key;
+        let mut p = many_missed(30);
+        p.key(Key::Char('N'));
+        let t = text(&mut p, 45, 20);
+        // the entries on the screen, counted off it (each is two rows here)
+        let room = t.lines().filter(|l| l.contains("editor")).count();
+        assert!(room > 1 && room < 30, "{t}");
+        assert_eq!(p.page, room);
+        p.key(Key::PageDown);
+        assert_eq!(p.missed_at, room - 1);
+        let _ = text(&mut p, 45, 20);
+        // it is still in sight
+        assert!(p.missed_at >= p.missed_top && p.missed_at < p.missed_top + room);
+    }
+
+    /// With no room for even one entry nothing is drawn, so nothing lands in the rows under it (the footer's).
+    #[test]
+    fn no_room_draws_no_entry() {
+        use daneel_term::Key;
+        let mut p = many_missed(3);
+        p.key(Key::Char('N'));
+        let mut f = daneel_term::Frame::new(45, 8);
+        p.missed_list(&mut f, 3, 1);
+        for y in 3..8 {
+            assert!(f.row(y).iter().all(|c| c.ch == ' '), "row {y}");
+        }
+        assert!(p.missed_shown().is_empty());
+    }
+
+    /// `?` over the list: its ⏎ goes to the list's entry, never to the queue's hidden selection; anything else says to go back first.
+    #[test]
+    fn help_over_the_list_acts_on_the_list() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let find = |p: &mut Panel, what: &str| {
+            p.key(Key::Char('?'));
+            p.key(Key::Char('/'));
+            for c in what.chars() {
+                p.key(Key::Char(c));
+            }
+            p.key(Key::Enter);
+        };
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        find(&mut p, "open here");
+        // the first entry is host-b's pane 0
+        assert!(matches!(
+            p.key(Key::Enter),
+            Then::Join { ref host, pane: 0, .. } if host == "host-b"
+        ));
+        assert!(!p.help);
+        assert!(p.missed_open);
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        find(&mut p, "snooze");
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some("back to the queue first"));
+        assert!(p.missed_open);
+    }
+
+    /// The list's footer has the panel's own keys.
+    #[test]
+    fn the_list_footer_follows_the_keys() {
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        let foot = |p: &mut Panel| text(p, 120, 30).lines().last().expect("footer").to_owned();
+        let f = foot(&mut p);
+        assert!(
+            f.contains("⏎ go to it") && f.contains("↑↓ choose") && f.contains("esc back"),
+            "{f}"
+        );
+        p.keys.set("open", vec!["o".into()]);
+        p.keys.set("close", vec!["q".into()]);
+        p.keys.set("down", vec!["j".into()]);
+        p.keys.set("up", vec!["k".into()]);
+        let f = foot(&mut p);
+        assert!(
+            f.contains("o go to it") && f.contains("kj choose") && f.contains("N back"),
+            "{f}"
+        );
+        assert!(!f.contains('⏎') && !f.contains("esc"), "{f}");
     }
 }

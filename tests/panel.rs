@@ -17,7 +17,11 @@ use support::*;
 const PANE: &str = "lab:0";
 
 /// Stands for the service: it says whatever it is told to; a snooze it keeps, and takes.
-struct Fake(Arc<Mutex<String>>, Arc<Mutex<Vec<String>>>);
+struct Fake(
+    Arc<Mutex<String>>,
+    Arc<Mutex<Vec<String>>>,
+    Arc<Mutex<Vec<String>>>,
+);
 
 impl Fake {
     fn start(runtime: &Path, answer: &str) -> Self {
@@ -28,6 +32,8 @@ impl Fake {
         let says = answer.clone();
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let keep = asked.clone();
+        let cleared: Arc<Mutex<Vec<String>>> = Arc::default();
+        let clears = cleared.clone();
         // Ends with the test.
         std::thread::spawn(move || {
             for peer in l.incoming() {
@@ -41,6 +47,7 @@ impl Fake {
                 }
                 // what the list of missed ones showed, once it is left: the panel must tell, the answer is nothing to look at here
                 if line.starts_with("missed ") {
+                    clears.lock().expect("lock").push(line);
                     let _ = peer.write_all(b"ok\n");
                     continue;
                 }
@@ -49,12 +56,20 @@ impl Fake {
                 let _ = peer.write_all(text.as_bytes());
             }
         });
-        Fake(answer, asked)
+        Fake(answer, asked, cleared)
     }
 
     /// The snoozes it was asked for, without the configuration's hash.
     fn snoozes(&self) -> Vec<String> {
         let all = self.1.lock().expect("lock");
+        all.iter()
+            .map(|l| l.trim_end().splitn(3, ' ').nth(2).unwrap_or("").to_owned())
+            .collect()
+    }
+
+    /// The clears of the missed list it was sent, as `IDS` (the hash of the configuration left out).
+    fn clears(&self) -> Vec<String> {
+        let all = self.2.lock().expect("lock");
         all.iter()
             .map(|l| l.trim_end().splitn(3, ' ').nth(2).unwrap_or("").to_owned())
             .collect()
@@ -155,6 +170,65 @@ fn tmux_shows_the_golden_frames() {
             },
         );
     }
+}
+
+/// Board 47: `N` shows the list; leaving it by esc, by `N`, or by closing the panel sends the ids that were shown, once each time.
+#[test]
+fn leaving_the_missed_list_tells_the_service() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("missed", 120, 30, CONFIG);
+    let runtime = s.root().join("r");
+    let fake = Fake::start(&runtime, scenes::MISSED);
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| t.contains("N missed 5"));
+    let press = |k: &str| {
+        s.ok(&["send-keys", "-t", PANE, k]);
+    };
+    let ids = |f: &Fake| -> Vec<Vec<u64>> {
+        f.clears()
+            .iter()
+            .map(|l| {
+                let mut v: Vec<u64> = l.split(',').filter_map(|i| i.parse().ok()).collect();
+                v.sort_unstable();
+                v
+            })
+            .collect()
+    };
+    press("N");
+    wait_for(&s, |t| t.contains("missed · 5"));
+    press("Escape");
+    daneel_lab::until(
+        "the clear after esc",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let got = ids(&fake);
+            if got == [vec![5, 6, 7, 8, 9]] {
+                Ok(())
+            } else {
+                Err(format!("{:?}", fake.clears()))
+            }
+        },
+    );
+    // the fake keeps saying five: N again, and the panel closed with q while the list is up
+    press("N");
+    wait_for(&s, |t| t.contains("missed · 5"));
+    press("q");
+    daneel_lab::until(
+        "the clear after q",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let got = ids(&fake);
+            if got == [vec![5, 6, 7, 8, 9], vec![5, 6, 7, 8, 9]] {
+                Ok(())
+            } else {
+                Err(format!("{:?}", fake.clears()))
+            }
+        },
+    );
 }
 
 /// The list changes under whoever is looking at it: what is selected stays so.

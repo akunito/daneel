@@ -23,7 +23,6 @@ pub struct Entry {
     pub at: i64,
 }
 
-#[derive(Default)]
 pub struct List {
     next: u64,
     /// Newest first.
@@ -67,7 +66,25 @@ pub fn parse_key(key: &str) -> Option<(&str, (u32, u64), u32)> {
     ))
 }
 
+impl Default for List {
+    fn default() -> Self {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        Self::seeded(ms)
+    }
+}
+
 impl List {
+    /// Ids start from the service's start time in milliseconds: a panel left open over a restart sends the old ids, and they must not hit the
+    /// new entries (they are about 13 digits long).
+    pub fn seeded(ms: u64) -> Self {
+        List {
+            next: ms,
+            items: Vec::new(),
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -117,6 +134,18 @@ impl List {
                 .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
             let unmarked = e.kind == Kind::Done && state_word(&p.state) == "idle";
             !(shown || unmarked)
+        });
+    }
+
+    /// A client shows a view tab of the item's pane (its `@daneel_target`, `HOST/PID-START/PANE`): another machine's pane that a person
+    /// looks at is seen, though that machine's snapshot says nobody does.
+    pub fn seen_by_target(&mut self, targets: &[&str]) {
+        if targets.is_empty() {
+            return;
+        }
+        self.items.retain(|e| {
+            let t = format!("{}/{}-{}/{}", e.host, e.server.0, e.server.1, e.pane);
+            !targets.contains(&t.as_str())
         });
     }
 
@@ -328,6 +357,39 @@ mod tests {
         l.clear(&shown);
         let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
         assert_eq!(left, [1, 3]);
+    }
+
+    #[test]
+    fn a_view_tab_of_the_pane_is_seen() {
+        let mut l = List::default();
+        l.add(entry("host-b", 1, Kind::Asks, 10));
+        l.add(entry("host-b", 2, Kind::Asks, 11));
+        l.seen_by_target(&[]);
+        l.seen_by_target(&["host-b/7-99/1", "host-a/7-100/2", "host-b/7-100/3"]);
+        assert_eq!(l.len(), 2, "another server, another host, another pane");
+        l.seen_by_target(&["host-a/7-100/2", "host-b/7-100/1"]);
+        let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
+        assert_eq!(left, [2]);
+    }
+
+    #[test]
+    fn ids_of_a_later_service_are_above_those_of_an_earlier_one() {
+        let mut old = List::seeded(1_800_000_000_000);
+        for p in 0..50 {
+            old.add(entry("host-a", p, Kind::Asks, 1));
+        }
+        let top = old.entries().iter().map(|e| e.id).max().expect("some");
+        // restarted a second later: the old panel's clear hits nothing
+        let mut new = List::seeded(1_800_000_001_000);
+        new.add(entry("host-a", 1, Kind::Asks, 2));
+        assert!(new.entries()[0].id > top);
+        // and a list that starts now is past any of an earlier run, which had a smaller clock reading
+        let mut now = List::default();
+        now.add(entry("host-a", 1, Kind::Asks, 3));
+        assert!(now.entries()[0].id > 1_700_000_000_000);
+        let old_ids: Vec<u64> = old.entries().iter().map(|e| e.id).collect();
+        new.clear(&old_ids);
+        assert_eq!(new.len(), 1);
     }
 
     #[test]

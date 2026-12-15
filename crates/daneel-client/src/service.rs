@@ -37,6 +37,8 @@ fn request(verb: &str, config: &Config) -> String {
 /// Longer than any request: a snooze line is about 105 bytes with a host name of 32 bytes (`check_name`'s limit); a toast's text is at most
 /// 48 cells (4 bytes each at most) and a subject, after the verb, its hash, a client and a kind.
 const MAX_REQUEST: u64 = 512;
+/// A clear line: `missed`, a space, 16 hex digits, a space and at most 20 ids of about 13 digits and a comma each (20 × 14 + 25 = 305).
+const _: () = assert!(20 * 21 + 25 < MAX_REQUEST as usize);
 /// What a toast request may carry after its header, at most.
 const TOAST_BYTES: usize = 384;
 
@@ -318,6 +320,7 @@ fn keep_bar(
         if !news.is_empty() {
             tell_news(config, toasting, &news);
         }
+        see_views(config, toasting);
         let ms = toasting.ms();
         let (toasts, recheck) = {
             let mut q = lock(&toasting.queue);
@@ -483,6 +486,8 @@ fn keep_notify(
     };
     let mut desktop = crate::desktop::Desktop::open(runtime);
     let mut engine = Engine::default();
+    // what the notification listed, and as which kind: a key that stays on it as another kind is told again
+    let mut listed: Vec<(String, Kind)> = Vec::new();
     engine.adopt(desktop.shown.clone(), desktop.id.is_some());
     // not before every host was asked once, where a service before left one shown: an empty start would close it, and send it again
     // (lab test)
@@ -523,17 +528,30 @@ fn keep_notify(
             let (level, ev, v) = match desktop.apply(&a, &keys) {
                 crate::desktop::Done::Shown(id) => {
                     // what the notification lists and did not before is what the person was told of now
-                    let fresh = keys.iter().filter(|k| !engine.shown().contains(k));
+                    // or what it listed in another kind (asks → error): one entry a pane, the newer one on top. Keys adopted after a restart have
+                    // no kind: they were told already
+                    let fresh = keys.iter().filter_map(|k| {
+                        let i = items.iter().find(|i| i.key == *k)?;
+                        match listed.iter().find(|(l, _)| l == k) {
+                            Some((_, kind)) => (*kind != i.kind).then_some(i),
+                            None => (!engine.shown().contains(k)).then_some(i),
+                        }
+                    });
                     let mut missed = lock(&toasting.missed);
-                    for i in fresh.filter_map(|k| items.iter().find(|i| i.key == *k)) {
+                    for i in fresh {
                         missed.add_all(entry_of_item(i, unix));
                     }
                     drop(missed);
+                    listed = keys
+                        .iter()
+                        .filter_map(|k| Some((k.clone(), items.iter().find(|i| i.key == *k)?.kind)))
+                        .collect();
                     engine.applied();
                     (Level::Info, "notify.shown", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Closed(id) => {
                     engine.applied();
+                    listed.clear();
                     (Level::Info, "notify.closed", Value::Int(i64::from(id)))
                 }
                 crate::desktop::Done::Nothing => (Level::Debug, "notify.held", Value::Null),
@@ -1208,14 +1226,7 @@ fn answer(
         g if g.ends_with('\n')
             && g.starts_with(&format!("{} ", request("missed", config).trim_end())) =>
         {
-            let ids: Vec<u64> = g
-                .trim_end()
-                .splitn(3, ' ')
-                .nth(2)
-                .unwrap_or("")
-                .split(',')
-                .filter_map(|i| i.parse().ok())
-                .collect();
+            let ids = clear_ids(g.trim_end().splitn(3, ' ').nth(2).unwrap_or(""));
             lock(&toasting.missed).clear(&ids);
             return peer.write_all(b"ok\n");
         }
@@ -1421,6 +1432,29 @@ fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
         kind,
         at: unix,
     }
+}
+
+/// A client that shows a view tab of another machine's pane has seen what was missed there (`List::seen`, from that machine's snapshot, cannot
+/// know). tmux is asked only while something is listed.
+fn see_views(config: &Config, toasting: &Toasting) {
+    if lock(&toasting.missed).is_empty() {
+        return;
+    }
+    let Some(looking) = crate::bar::looking(config) else {
+        return;
+    };
+    let showing: Vec<u32> = lock(&toasting.queue)
+        .1
+        .iter()
+        .filter(|c| c.shows)
+        .map(|c| c.pid)
+        .collect();
+    let targets: Vec<&str> = looking
+        .iter()
+        .filter(|(p, _, t)| !t.is_empty() && showing.contains(p))
+        .map(|(_, _, t)| t.as_str())
+        .collect();
+    lock(&toasting.missed).seen_by_target(&targets);
 }
 
 /// The same for an item that a desktop notification listed; none for a key that does not parse.
@@ -1715,16 +1749,27 @@ pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
     }
 }
 
-/// The panel's list of missed ones was shown and closed: those entries go. A few ids a request (the line is short), none that the panel did not
-/// show.
+/// `ID,ID,…` as the clear line has it: what is not a number is left out.
+fn clear_ids(list: &str) -> Vec<u64> {
+    list.split(',').filter_map(|i| i.parse().ok()).collect()
+}
+
+/// The panel's list of missed ones was shown and closed: those entries go. `CLEAR_IDS` ids a request (the line is short), none that the panel did
+/// not show.
+const CLEAR_IDS: usize = 20;
+
+/// The lines of a clear, each within MAX_REQUEST.
+fn clear_lines(header: &str, ids: &[u64]) -> Vec<String> {
+    ids.chunks(CLEAR_IDS)
+        .map(|chunk| {
+            let list: Vec<String> = chunk.iter().map(u64::to_string).collect();
+            format!("{header} {}\n", list.join(","))
+        })
+        .collect()
+}
+
 pub fn missed_clear(config: &Config, runtime: &Path, ids: &[u64]) -> Result<(), Error> {
-    for chunk in ids.chunks(30) {
-        let list: Vec<String> = chunk.iter().map(u64::to_string).collect();
-        let line = format!(
-            "{} {}\n",
-            request("missed", config).trim_end(),
-            list.join(",")
-        );
+    for line in clear_lines(request("missed", config).trim_end(), ids) {
         match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
             Ok(b) if b.starts_with(b"ok") => {}
             Ok(_) => {
@@ -2187,6 +2232,89 @@ mod tests {
     }
 
     /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.
+    /// A clear never makes a line the socket would cut (MAX_REQUEST), with ids of 13 digits and the longest header.
+    #[test]
+    fn a_clear_line_fits_the_request() {
+        let ids: Vec<u64> = (0..50).map(|i| 1_800_000_000_000 + i).collect();
+        let lines = clear_lines("missed 0123456789abcdef", &ids);
+        assert_eq!(lines.len(), 3);
+        for l in &lines {
+            assert!(l.len() < MAX_REQUEST as usize, "{}", l.len());
+            assert!(l.ends_with('\n'));
+        }
+        assert!(clear_lines("missed 0123456789abcdef", &[]).is_empty());
+    }
+
+    /// What the socket makes of a clear: junk ids are left out, an empty list clears nothing, a line that is cut (no newline within the
+    /// limit) is not taken at all.
+    #[test]
+    fn the_socket_takes_a_clear_as_it_is_written() {
+        use std::os::unix::net::UnixStream;
+        let (config, host) = missed_config();
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+        };
+        let item = |pane: u32| daneel_infra::notify::Item {
+            key: crate::missed::item_key("host-a", (42, 99), pane),
+            host: "host-a".into(),
+            window: 3,
+            name: "w".into(),
+            kind: daneel_infra::notify::Kind::Asks,
+            watched: false,
+            snoozed: false,
+        };
+        for p in 1..=3 {
+            lock(&toasting.missed).add_all(entry_of_item(&item(p), 1));
+        }
+        let ids: Vec<u64> = lock(&toasting.missed)
+            .entries()
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let states = [Mutex::new(State::default())];
+        let said = |line: &str| {
+            let (a, b) = UnixStream::pair().expect("pair");
+            (&a).write_all(line.as_bytes()).expect("write");
+            a.shutdown(std::net::Shutdown::Write).expect("shutdown");
+            answer(
+                b,
+                &config,
+                "",
+                &[&host],
+                &states,
+                &Changed::default(),
+                &toasting,
+            )
+            .expect("answered");
+            let mut out = String::new();
+            let mut a = a;
+            // a line that is cut leaves bytes unread: the close then resets, as an older service did for snooze (audit)
+            let _ = a.read_to_string(&mut out);
+            out
+        };
+        let head = request("missed", &config);
+        let head = head.trim_end();
+        let left = || lock(&toasting.missed).len();
+        // junk between the numbers: only the numbers count
+        let line = format!("{head} {},x,,-1,{},9z\n", ids[0], ids[2]);
+        assert_eq!(said(&line), "ok\n");
+        assert_eq!(left(), 1);
+        // nothing after the header
+        assert_eq!(said(&format!("{head} \n")), "ok\n");
+        assert_eq!(said(&format!("{head}\n")), "");
+        assert_eq!(left(), 1);
+        // too long: the limit cuts it before its newline, and nothing is cleared
+        let long = format!("{head} {}{}\n", ids[1], ",1".repeat(300));
+        assert!(long.len() > MAX_REQUEST as usize);
+        assert_eq!(said(&long), "");
+        assert_eq!(left(), 1);
+        assert_eq!(said(&format!("{head} {}\n", ids[1])), "ok\n");
+        assert_eq!(left(), 0);
+    }
+
     #[test]
     fn the_panel_report_lists_what_was_missed_and_its_state_now() {
         let (config, host) = missed_config();

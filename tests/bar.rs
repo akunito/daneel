@@ -1587,17 +1587,7 @@ fn what_was_toasted_is_in_the_missed_list_until_it_is_seen() {
     l.wait("both hosts", served);
     start_panel(&l);
     let panel = || l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:2"]);
-    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| {
-        daneel_lab::until(
-            what,
-            Duration::from_secs(15),
-            Duration::from_millis(10),
-            || {
-                let t = panel();
-                if pred(&t) { Ok(()) } else { Err(t) }
-            },
-        );
-    };
+    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| panel_wait(&l, what, pred);
     let press = |k: &str| {
         l.h.tmux("outer", &["send-keys", "-t", "main:2", k]);
     };
@@ -1653,6 +1643,41 @@ fn what_was_toasted_is_in_the_missed_list_until_it_is_seen() {
     wait("host-c's ask is missed", &|t| t.contains("N missed 1"));
     l.h.tmux("host-c", &["select-window", "-t", "main:1"]);
     wait("seen: it goes by itself", &|t| !t.contains("N missed"));
+    // another machine's pane that a client shows in a view tab (its @daneel_target) is seen, though that machine's snapshot says nobody looks
+    let server =
+        l.h.tmux("host-a", &["display-message", "-p", "#{pid}-#{start_time}"]);
+    let pane = l.h.tmux(
+        "host-a",
+        &["display-message", "-p", "-t", "main:0", "#{pane_id}"],
+    );
+    l.set_state("host-a", "busy");
+    // the service must have seen it work, or the ask that follows is no news
+    wait("it works", &|t| t.contains("1 needs you"));
+    l.set_state("host-a", "ask");
+    wait("host-a's ask is missed again", &|t| {
+        t.contains("N missed 1")
+    });
+    let target = format!(
+        "host-a/{}/{}",
+        server.trim(),
+        pane.trim().trim_start_matches('%')
+    );
+    // the window the client that is not on `side` shows
+    l.h.tmux("host-c", &["select-window", "-t", "main:0"]);
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-w",
+            "-t",
+            "main:0",
+            "@daneel_target",
+            &target,
+        ],
+    );
+    wait("seen in a view tab: it goes by itself", &|t| {
+        !t.contains("N missed")
+    });
 }
 
 /// Board 47: a desktop notification makes its entry too. A done one is never a toast (only asks and errors are), so only the notify path
@@ -1707,6 +1732,13 @@ fn a_desktop_notification_is_in_the_missed_list() {
         t.contains("missed · 1")
             && t.lines()
                 .any(|r| r.contains("✓ host-a 0 sh") && r.contains("done"))
+    });
+    // the same pane asks now: the notification is replaced, and the entry with it (one a pane, as what it is now)
+    l.set_state("host-a", "ask");
+    panel_wait(&l, "the entry is an ask now", &|t| {
+        t.contains("missed · 1")
+            && t.lines()
+                .any(|r| r.contains("! host-a 0 sh") && r.trim_end().ends_with("asks"))
     });
 }
 

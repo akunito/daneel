@@ -186,7 +186,8 @@ pub struct Panel {
     pub(crate) w: usize,
     /// Board 47's `N`: the list of missed notifications is shown in place of the queue.
     pub(crate) missed_open: bool,
-    /// Every entry id the list has shown since it opened: what a clear sends, so that an entry made meanwhile stays.
+    /// Every entry id the list has drawn since it opened (`missed_list`): what a clear sends, so that an entry made meanwhile or never in sight
+    /// stays.
     pub(crate) missed_seen: Vec<u64>,
     /// The listed entries, newest first: host and entry, as indexes into `hosts`.
     pub(crate) missed_rows: Vec<(usize, usize)>,
@@ -829,12 +830,6 @@ impl Panel {
             std::cmp::Reverse((e.at, e.id))
         });
         if self.missed_open {
-            for &(h, m) in &self.missed_rows {
-                let id = hosts[h].missed[m].id;
-                if !self.missed_seen.contains(&id) {
-                    self.missed_seen.push(id);
-                }
-            }
             self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
         }
     }
@@ -864,10 +859,14 @@ impl Panel {
         let ids = std::mem::take(&mut self.missed_seen);
         self.missed_open = false;
         if ids.is_empty() {
-            Then::Stay
-        } else {
-            Then::MissedDone(ids)
+            return Then::Stay;
         }
+        // gone here at once: the footer's count does not wait for the service's next answer
+        for h in &mut self.hosts {
+            h.missed.retain(|e| !ids.contains(&e.id));
+        }
+        self.missed_arrange();
+        Then::MissedDone(ids)
     }
 
     fn missed_key(&mut self, k: Key) -> Then {
@@ -911,7 +910,7 @@ impl Panel {
     }
 
     /// ⏎ on an entry: to its pane as the queue's ⏎ does, if it is still there.
-    fn missed_go(&mut self) -> Then {
+    pub(crate) fn missed_go(&mut self) -> Then {
         let Some(&(h, m)) = self.missed_rows.get(self.missed_at) else {
             return Then::Stay;
         };
