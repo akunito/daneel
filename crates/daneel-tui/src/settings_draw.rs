@@ -337,6 +337,11 @@ impl Settings {
         }
         // the selected row and its notes stay in sight
         let skip = (row + 1 + notes.len()).saturating_sub(room).min(row);
+        // board 38: a panel key with no own value shows the preset's keys, dim (once a frame, and only where there are such rows)
+        let km = shown
+            .iter()
+            .any(|&i| self.fields[i].key.starts_with("panel.keys."))
+            .then(|| self.keymap());
         let mut y = first;
         for (n, &i) in shown.iter().enumerate().skip(skip) {
             if y >= end {
@@ -362,10 +367,24 @@ impl Settings {
                     (own.as_str(), base)
                 }
                 (_, Some(p)) => (to_of(p), if on { SELECTED } else { HEAD }),
-                _ => {
-                    own = fld.shown();
-                    (own.as_str(), base)
-                }
+                _ => match (
+                    &km,
+                    fld.value.is_none(),
+                    fld.key.strip_prefix("panel.keys."),
+                ) {
+                    (Some(km), true, Some(name)) => {
+                        own = km
+                            .all()
+                            .find(|(n, _)| *n == name)
+                            .map(|(_, k)| k.join(" "))
+                            .unwrap_or_default();
+                        (own.as_str(), if on { SELECTED } else { DIM })
+                    }
+                    _ => {
+                        own = fld.shown();
+                        (own.as_str(), base)
+                    }
+                },
             };
             f.put(vx, y, text, vstyle, vw.saturating_sub(1));
             let dim = if on { SELECTED } else { DIM };

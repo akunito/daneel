@@ -161,7 +161,11 @@ impl Field {
             _ => registry,
         };
         Field {
-            value: e.value.as_ref().map(text_of),
+            // a key `[` alone, written bare, would read as a list (audit D6b 4)
+            value: e.value.as_ref().map(|v| match (v, spec.map(|k| k.kind)) {
+                (Json::Str(one), Some(keys::Kind::Keys)) => keys_text(std::slice::from_ref(one)),
+                _ => text_of(v),
+            }),
             from: e.from,
             machine: e.machine,
             key: e.key,
@@ -641,36 +645,35 @@ impl Settings {
         let k = c.last?;
         let mut mine = c.got;
         if !mine.contains(&k) {
-            mine.push(k.clone());
+            mine.push(k);
         }
-        let other = match claim {
-            Claim::Takes(o) => {
-                let key = format!("{KEYS_PREFIX}{o}");
-                let f = self.fields.iter().find(|f| f.key == key);
-                match f.and_then(|f| self.own_keys(f).map(|k| (f, k))) {
-                    Some((f, mut had)) if had.contains(&k) => {
-                        had.retain(|x| *x != k);
-                        let to = if had.is_empty() {
-                            None
-                        } else {
-                            Some(keys_text(&had))
-                        };
-                        // refused as a whole: this field must not change when the other cannot
-                        if let Some(why) = self.why_not(f, self.target(f)) {
-                            self.said = Some(why);
-                            return None;
-                        }
-                        Some((key, to))
-                    }
-                    _ => None,
-                }
+        // every key given (those kept with tab too, audit D6b 2) leaves the other actions that have it as their own: two own keys on one key
+        // are an error of the configuration. What is left is written, [] when nothing is: an unset would bring the preset's keys back, and
+        // fails where the value is in the shared file under a machine-scoped key (audit D6b 1, measured: "not set in config.toml").
+        let mut others: Vec<(String, String)> = Vec::new();
+        for f in &self.fields {
+            if f.key == c.field || !f.key.starts_with(KEYS_PREFIX) {
+                continue;
             }
-            _ => None,
-        };
+            let Some(mut had) = self.own_keys(f) else {
+                continue;
+            };
+            let before = had.len();
+            had.retain(|x| !mine.contains(x));
+            if had.len() == before {
+                continue;
+            }
+            // refused as a whole: this field must not change when another cannot
+            if let Some(why) = self.why_not(f, self.target(f)) {
+                self.said = Some(why);
+                return None;
+            }
+            others.push((f.key.clone(), keys_text(&had)));
+        }
         self.capture = None;
         let mut ask = self.change_key(&c.field, Some(keys_text(&mine)));
-        if let Some((key, to)) = other {
-            ask = self.change_key(&key, to).or(ask);
+        for (key, to) in others {
+            ask = self.change_key(&key, Some(to)).or(ask);
         }
         ask
     }
@@ -1790,8 +1793,11 @@ mod tests {
         assert_eq!(s.claim(), Some((Claim::Takes("down"), Some("down"))));
         s.key(Key::Enter);
         assert_eq!(pend(&s, "panel.keys.open"), Some("n"));
-        let down = s.pending_of("panel.keys.down").expect("the other loses it");
-        assert_eq!(down.to.as_deref(), None, "nothing is left: unset");
+        assert_eq!(
+            pend(&s, "panel.keys.down"),
+            Some("[]"),
+            "nothing is left: none, not unset (the preset's would come back; audit D6b 1)"
+        );
         // with a second key left, the list stays
         let mut s = keyed();
         s.fields[2].value = Some("[\"n\", \"m\"]".to_owned());
@@ -1915,5 +1921,57 @@ mod tests {
 
     fn frame_rows(f: &daneel_term::Frame) -> String {
         daneel_lab::frame_text((0..f.height()).map(|y| f.row(y)))
+    }
+
+    /// Audit D6b 2: a key kept with tab leaves the other action's own keys too; and a locked other refuses the whole take (audit D6b 3).
+    #[test]
+    fn every_key_taken_leaves_the_others_and_a_locked_other_refuses_all() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        s.key(Key::Tab);
+        s.key(Key::Char('o'));
+        assert_eq!(s.claim(), Some((Claim::Free, None)));
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"n\", \"o\"]"));
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[]"), "n was down's own");
+        let mut s = keyed();
+        s.locked = vec![(Scope::Local, "read-only".to_owned())];
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        s.key(Key::Enter);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
+        assert!(s.said.is_some());
+    }
+
+    /// Audit D6b 4: a key `[` alone, read from a file, is that key, not an empty list.
+    #[test]
+    fn a_bracket_key_is_read_as_itself() {
+        let f = Field::of(ex(
+            "panel.keys.filter",
+            Some(Json::Str("[".into())),
+            &["local.toml"],
+        ));
+        assert_eq!(key_list(f.value.as_deref().unwrap_or_default()), ["["]);
+    }
+
+    /// Audit D6b 1, on disk: down = ["n"] in the shared file under the machine-scoped key; taking n from it checks clean.
+    #[test]
+    fn taking_a_shared_own_key_checks_clean() {
+        let d = std::env::temp_dir().join(format!("dt-settings-take-{}", std::process::id()));
+        std::fs::create_dir_all(&d).expect("mkdir");
+        std::fs::write(d.join("config.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
+        std::fs::write(d.join("local.toml"), "[self]\nname = \"host-a\"\n").expect("write");
+        let explained = daneel_core::config::Layers::load(&d)
+            .and_then(|l| l.explain(None))
+            .expect("explain");
+        let mut s = Settings::new(explained, locked(&d), Section::Keys);
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[]"));
+        let e = check(&d, &s.plan());
+        std::fs::remove_dir_all(&d).expect("rm");
+        assert!(e.is_none(), "{e:?}");
     }
 }

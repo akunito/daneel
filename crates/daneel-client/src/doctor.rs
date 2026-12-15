@@ -71,7 +71,7 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
     for n in &keyless {
         let _ = writeln!(
             text,
-            "warn  keys: panel.keys.{n} has no key left (another action took the preset's); give it one in daneel settings keys"
+            "warn  keys: panel.keys.{n} has no key, so the panel cannot do it from the keyboard; give it one in daneel settings keys"
         );
     }
     let data = Value::object([

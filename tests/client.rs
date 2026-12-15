@@ -115,7 +115,7 @@ fn doctor_is_green_on_healthy_hosts() {
     assert_eq!(keyless.as_deref(), Some(r#"["seen"]"#), "{v}");
     let o = daneel(&h, &["doctor"]);
     assert!(
-        String::from_utf8_lossy(&o.stdout).contains("warn  keys: panel.keys.seen has no key left"),
+        String::from_utf8_lossy(&o.stdout).contains("warn  keys: panel.keys.seen has no key,"),
         "{}",
         String::from_utf8_lossy(&o.stdout)
     );

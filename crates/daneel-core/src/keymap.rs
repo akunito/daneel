@@ -137,13 +137,9 @@ impl Keymap {
         }
         match self.find(key) {
             None => Claim::Free,
-            Some(d) if self.name_of(d) == name => Claim::Already,
-            Some(d) => Claim::Takes(self.name_of(d)),
+            Some(d) if self::name(d) == name => Claim::Already,
+            Some(d) => Claim::Takes(self::name(d)),
         }
-    }
-
-    fn name_of(&self, d: Do) -> &'static str {
-        name(d)
     }
 
     /// `daneel keys check` and doctor: what has no key at all, the preset's keys taken by others having left it none.
@@ -169,11 +165,6 @@ pub enum Claim {
     /// Another's, which loses it.
     Takes(&'static str),
     Free,
-}
-
-/// `None`: fit to be a key. Otherwise why not.
-pub fn fit(key: &str) -> Option<&'static str> {
-    unfit(key)
 }
 
 /// Keys by name; the others are one character, or `C-` and a letter.
