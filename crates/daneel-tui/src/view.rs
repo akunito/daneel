@@ -145,6 +145,8 @@ impl Panel {
         self.page = body;
         if self.help {
             self.help_text(&mut f, head, body);
+        } else if self.missed_open {
+            self.missed_list(&mut f, head, body);
         } else {
             self.list(&mut f, head, body);
         }
@@ -153,7 +155,7 @@ impl Panel {
         }
         if self.help {
             self.rows.fill(None);
-        } else {
+        } else if !self.missed_open {
             self.row_menu(&mut f, head);
         }
         if foot > 0 {
@@ -174,7 +176,11 @@ impl Panel {
     /// Whether the preview is drawn: some lines asked for, 80 columns or more, tall enough for them, and not the help. One predicate for
     /// `render` and run.rs, which must not capture what is not drawn.
     pub(crate) fn preview_drawn(&self, w: usize, h: usize) -> bool {
-        self.preview_lines > 0 && w >= 80 && h >= 16 + self.preview_lines && !self.help
+        self.preview_lines > 0
+            && w >= 80
+            && h >= 16 + self.preview_lines
+            && !self.help
+            && !self.missed_open
     }
 
     /// Board 29: the selected pane's menu, a box over the list under its row, or above it where there is no room below. Where neither has
@@ -386,6 +392,13 @@ impl Panel {
             f.put(ex, 0, "esc ", text_style(), 4);
             return;
         }
+        if self.missed_open {
+            let n = self.missed_rows.len();
+            f.put(x, 0, &format!("missed · {n}"), text_style(), f.width());
+            let ex = f.width().saturating_sub(5);
+            f.put(ex, 0, "esc ", text_style(), 4);
+            return;
+        }
         let all = || self.hosts.iter().filter(|h| h.counts());
         // Snoozed: off the queue (board Panel counts it out of "need you", and shows it).
         let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
@@ -434,6 +447,10 @@ impl Panel {
 
     fn search(&self, f: &mut Frame, y: usize) {
         let w = f.width();
+        // the filter does not reach the list of missed ones: its row stays empty
+        if self.missed_open && !self.help {
+            return;
+        }
         if self.help {
             // board 31: the same line finds a key or what it does
             f.put(1, y, "/", bold(own_style()), 1);
@@ -681,6 +698,66 @@ impl Panel {
                     }
                     self.rows[y] = Some(self.at);
                 }
+            }
+        }
+    }
+
+    /// Board 47: the list of missed notifications in the queue's place: `16:41  ! laptop 4 mobile  asks · now working`, newest first. Under 56
+    /// columns an entry is two rows, as a queue row is: where it was, and what it said, dim.
+    fn missed_list(&mut self, f: &mut Frame, above: usize, body: usize) {
+        let (w, n) = (f.width(), self.missed_rows.len());
+        if n == 0 {
+            f.put(1, above, "nothing missed", faint_style(), w);
+            return;
+        }
+        let tall = if w < 56 { 2 } else { 1 };
+        let room = (body / tall).max(1);
+        let at = self.missed_at.min(n - 1);
+        self.page = room * tall;
+        self.missed_top = self.missed_top.min(at).max((at + 1).saturating_sub(room));
+        self.missed_top = self.missed_top.min(n.saturating_sub(room));
+        for (row, &(h, m)) in self
+            .missed_rows
+            .iter()
+            .enumerate()
+            .skip(self.missed_top)
+            .take(room)
+        {
+            let y = above + (row - self.missed_top) * tall;
+            let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
+            let sel = row == at;
+            if sel {
+                for r in 0..tall {
+                    f.paint(y + r, on(text_style(), theme::selected()));
+                }
+                f.put(0, y, theme::glyph("◆"), own_style(), 1);
+            }
+            let secs = (e.at + self.utc_offset).rem_euclid(86_400);
+            let time = format!("{:02}:{:02}", secs / 3600, secs / 60 % 60);
+            f.put(2, y, &time, faint_style(), 5);
+            let (glyph, style) = match e.kind.as_str() {
+                "asks" => marks()[0],
+                "error" => marks()[1],
+                _ => marks()[2],
+            };
+            f.put(9, y, glyph, style, 1);
+            let name = if e.now == "gone" {
+                faint_style()
+            } else {
+                head_style()
+            };
+            let place = format!("{} {} {}", self.label(&host.name), e.window, e.name);
+            let words = match e.now.as_str() {
+                "gone" => format!("{} · gone", e.kind),
+                now if now == e.kind => e.kind.clone(),
+                now => format!("{} · now {now}", e.kind),
+            };
+            if w < 56 {
+                f.put(11, y, &place, name, w.saturating_sub(11));
+                f.put(11, y + 1, &words, faint_style(), w.saturating_sub(11));
+            } else {
+                let x = f.put(11, y, &place, name, w.saturating_sub(11));
+                f.put(x + 2, y, &words, faint_style(), w.saturating_sub(x + 2));
             }
         }
     }
@@ -1218,6 +1295,14 @@ impl Panel {
             }
             return;
         }
+        if self.missed_open {
+            for (k, label) in [("⏎", "go to it"), ("↑↓", "choose"), ("esc", "back")] {
+                if x + columns(k) + 1 + label.len() < w {
+                    x = hint(f, x, y, k, label);
+                }
+            }
+            return;
+        }
         // A very narrow panel: only open and keys; the keys hint always, open only where its key is bound.
         if w < 45 {
             let mut x = 1;
@@ -1269,6 +1354,15 @@ impl Panel {
         }
         if !help.is_empty() {
             x = hint(f, x, y, &help, "keys");
+        }
+        // board 47: what was missed; after the keys, which it never displaces
+        let missed = self.key_of("missed");
+        let n = self.missed_count();
+        if n > 0 && !missed.is_empty() {
+            let label = format!("missed {n}");
+            if x + width(&missed, &label) + before < w {
+                x = hint(f, x, y, &missed, &label);
+            }
         }
         let hosts = self.key_of("next_group");
         // board 43 B: one host, nowhere to go
@@ -1907,5 +2001,192 @@ mod tests {
             press: true,
         });
         assert_eq!(q.at, 1, "a click on the second line selects the row");
+    }
+
+    const MISSED: &str = include_str!("../../../tests/fixtures/panel-missed.json");
+
+    fn missed_panel() -> Panel {
+        with(MISSED)
+    }
+
+    /// Board 47: `N` shows the list in the queue's place, newest first, with the state each item has now.
+    #[test]
+    fn n_lists_what_was_missed_newest_first() {
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        let queue = text(&mut p, 120, 30);
+        assert!(queue.contains("N missed 5"), "the footer says so:\n{queue}");
+        assert_eq!(p.key(Key::Char('N')), crate::model::Then::Stay);
+        let t = text(&mut p, 120, 30);
+        let words = |t: &str| {
+            t.lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+        };
+        let lines = words(&t);
+        assert!(lines[0].contains("missed · 5"), "{t}");
+        let rows: Vec<&str> = lines
+            .iter()
+            .map(String::as_str)
+            .map(|l| l.trim_start_matches('◆').trim_start())
+            .filter(|l| l.starts_with(char::is_numeric))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "16:41 ! host-b 0 agent asks",
+                "16:32 ! host-a 1 editor asks · now working",
+                "16:20 ✗ host-a 4 evil error",
+                "15:58 ✓ host-e 0 agent done",
+                "15:10 ! host-a 7 deploy asks · gone",
+            ],
+            "{t}"
+        );
+        assert!(!t.contains("NEED YOU"), "the queue is not shown:\n{t}");
+    }
+
+    /// Esc and N go back to the queue and send what was shown; nothing shown, nothing sent; an entry that comes while it is open is shown, so
+    /// it is sent, and one that comes after is not.
+    #[test]
+    fn esc_and_n_go_back_and_clear_what_was_shown() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        for back in [Key::Esc, Key::Char('N')] {
+            let mut p = missed_panel();
+            p.key(Key::Char('N'));
+            let Then::MissedDone(mut ids) = p.key(back) else {
+                panic!("the clear");
+            };
+            ids.sort_unstable();
+            assert_eq!(ids, [5, 6, 7, 8, 9], "{back:?}");
+            assert!(!p.missed_open);
+            assert!(p.missed_shown().is_empty());
+        }
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        let more = MISSED.replacen(
+            r#""missed": ["#,
+            r#""missed": [{"id":10,"host":"host-b","server":{"pid":11,"start_time":101},"pane":1,"window":1,"name":"vim","kind":"error","at":1800031400,"now":"error"},"#,
+            1,
+        );
+        let more = if more == MISSED {
+            MISSED.replacen(
+                r#""missed":["#,
+                r#""missed":[{"id":10,"host":"host-b","server":{"pid":11,"start_time":101},"pane":1,"window":1,"name":"vim","kind":"error","at":1800031400,"now":"error"},"#,
+                1,
+            )
+        } else {
+            more
+        };
+        p.news(
+            from_wire(&daneel_json::parse(&more).expect("JSON")).expect("an answer"),
+            0,
+        );
+        let Then::MissedDone(ids) = p.key(Key::Esc) else {
+            panic!("the clear");
+        };
+        assert!(ids.contains(&10), "{ids:?}");
+        // after it is closed an entry that comes is not what was shown
+        let mut q = missed_panel();
+        q.key(Key::Char('N'));
+        q.key(Key::Esc);
+        q.news(
+            from_wire(&daneel_json::parse(&more).expect("JSON")).expect("an answer"),
+            0,
+        );
+        assert!(q.missed_shown().is_empty());
+        // an empty list has nothing to send
+        let mut e = with(include_str!("../../../tests/fixtures/panel.json"));
+        assert_eq!(e.key(Key::Char('N')), Then::Stay);
+        assert_eq!(e.key(Key::Esc), Then::Stay);
+        assert!(!e.missed_open);
+    }
+
+    /// ⏎ goes to the pane as the queue's ⏎ does (here: a tab; another machine's: a view), and says so when the pane is gone.
+    #[test]
+    fn enter_goes_to_the_pane_if_it_is_still_there() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        // the first: host-b's pane 0
+        assert!(matches!(p.key(Key::Enter), Then::Join { pane: 0, .. }));
+        // the second: this machine's pane 1
+        p.key(Key::Down);
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Open {
+                server: 10,
+                pane: 1
+            }
+        );
+        // the last: gone
+        p.key(Key::End);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some("that pane is gone"));
+        assert!(p.missed_open, "it stays");
+        // q closes the panel
+        assert_eq!(p.key(Key::Char('q')), Then::Close);
+    }
+
+    /// An empty list says so, and the queue's footer has no `N missed`.
+    #[test]
+    fn nothing_missed_says_so() {
+        use daneel_term::Key;
+        let mut p = with(include_str!("../../../tests/fixtures/panel.json"));
+        assert!(!text(&mut p, 120, 30).contains("missed"));
+        p.key(Key::Char('N'));
+        let t = text(&mut p, 64, 24);
+        assert!(t.contains("nothing missed"), "{t}");
+        assert!(
+            t.lines().next().is_some_and(|l| l.contains("missed · 0")),
+            "{t}"
+        );
+    }
+
+    /// Board 48's narrow rules hold: under 45 columns the footer is open and keys only; the hint comes after the keys, never in their place;
+    /// an entry is two rows under 56, as a queue row is.
+    #[test]
+    fn the_missed_hint_and_list_keep_the_narrow_rules() {
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        let t40 = text(&mut p, 40, 20);
+        assert_eq!(
+            t40.lines().last().expect("the footer").trim(),
+            "⏎ open · ? keys",
+            "{t40}"
+        );
+        for w in [45, 56, 64, 80, 120] {
+            let t = text(&mut p, w, 24);
+            let foot = t.lines().last().expect("the footer");
+            assert!(foot.contains("? keys"), "{w}: {foot}");
+            if foot.contains("missed") {
+                assert!(foot.find("? keys") < foot.find("N missed"), "{w}: {foot}");
+            }
+        }
+        p.key(Key::Char('N'));
+        let t = text(&mut p, 45, 24);
+        let rows: Vec<&str> = t.lines().filter(|l| l.contains("host-")).collect();
+        assert_eq!(rows.len(), 5, "{t}");
+        assert!(t.contains("asks · now working"), "{t}");
+        let first = t.lines().position(|l| l.contains("16:41")).expect("a row");
+        assert!(
+            t.lines().nth(first + 1).expect("below").contains("asks"),
+            "{t}"
+        );
+        // no room: nothing breaks
+        for (w, h) in [(24, 6), (30, 8), (45, 7)] {
+            let _ = text(&mut p, w, h);
+        }
+    }
+
+    /// The help lists N, as built.
+    #[test]
+    fn the_help_lists_n() {
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        p.key(Key::Char('?'));
+        let t = text(&mut p, 150, 40);
+        assert!(t.contains("missed notifications"), "{t}");
     }
 }

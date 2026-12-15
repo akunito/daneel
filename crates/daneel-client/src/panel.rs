@@ -35,6 +35,25 @@ pub struct HostPanes {
     pub stale: Stale,
     /// Since when it is down (unix seconds), as the bar's ◐ m:ss counts it: board 44's panel row "reconnecting 0:42".
     pub down: Option<i64>,
+    /// Board 47: what the service showed as a toast or sent to the desktop for this host's panes and the person may have missed, newest
+    /// first (the service's order).
+    pub missed: Vec<Missed>,
+}
+
+/// One entry of the service's missed list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub id: u64,
+    pub server: ServerId,
+    pub pane: i64,
+    pub window: i64,
+    pub name: String,
+    /// What it was when it was shown: `asks`, `error` or `done`.
+    pub kind: String,
+    /// Unix time.
+    pub at: i64,
+    /// Its state today (`asks`, `error`, `done`, `working`, `idle`), or `gone`.
+    pub now: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,7 +237,41 @@ pub fn from_wire(v: &Value) -> Option<Answer> {
         stale.counts = c;
     }
     let hosts = v.get("hosts")?.as_array()?.iter().map(|h| host(h, stale));
-    hosts.collect::<Option<_>>().map(Answer::Hosts)
+    let mut hosts: Vec<HostPanes> = hosts.collect::<Option<_>>()?;
+    // A service from before the list sends none; an entry that does not make sense is left out, as a pane is not.
+    for m in v
+        .get("missed")
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+    {
+        if let Some((host, m)) = missed(m)
+            && let Some(h) = hosts.iter_mut().find(|h| h.name == host)
+        {
+            h.missed.push(m);
+        }
+    }
+    Some(Answer::Hosts(hosts))
+}
+
+fn missed(v: &Value) -> Option<(String, Missed)> {
+    let int = |k| v.get(k).and_then(Value::as_i64);
+    let server = v.get("server")?;
+    Some((
+        text(v, "host")?,
+        Missed {
+            id: u64::try_from(int("id")?).ok()?,
+            server: ServerId {
+                pid: server.get("pid")?.as_i64()?,
+                start_time: server.get("start_time")?.as_i64()?,
+            },
+            pane: int("pane")?,
+            window: int("window")?,
+            name: text(v, "name")?,
+            kind: text(v, "kind")?,
+            at: int("at")?,
+            now: text(v, "now")?,
+        },
+    ))
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -266,6 +319,7 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         rejected: int(v, "rejected").map_or(0, |n| n as usize),
         stale,
         down: int(v, "down_at"),
+        missed: Vec::new(),
     })
 }
 

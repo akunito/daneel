@@ -47,6 +47,9 @@ struct Toasting {
     /// What the hosts' threads found newly asking or erred, for the bar's thread to tell: it asks tmux who looks at what, and a frozen
     /// tmux server holds up only that thread (a host's polls waited for it: the frozen-server test found it).
     news: Mutex<Vec<News>>,
+    /// Board 47's list of what was shown as a toast or sent to the desktop, for the panel's `N`. A leaf lock: taken under a host's state, never
+    /// the other way round.
+    missed: Mutex<crate::missed::List>,
 }
 
 impl Toasting {
@@ -259,6 +262,7 @@ pub fn serve(
             Vec::new(),
         )),
         news: Mutex::new(Vec::new()),
+        missed: Mutex::new(crate::missed::List::default()),
     };
     std::thread::scope(|s| {
         if config.tmux_push {
@@ -267,7 +271,7 @@ pub fn serve(
         }
         if config.notify.desktop {
             // notify-send and busctl wait on D-Bus: apart from the bar too
-            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log));
+            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log, &toasting));
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
@@ -459,6 +463,7 @@ fn keep_notify(
     states: &[Mutex<State>],
     runtime: &Path,
     log: &Log,
+    toasting: &Toasting,
 ) -> std::convert::Infallible {
     use daneel_infra::notify::{Engine, Input, Kind, Settings};
     let n = config.notify;
@@ -517,6 +522,13 @@ fn keep_notify(
             let keys = engine.pending_keys();
             let (level, ev, v) = match desktop.apply(&a, &keys) {
                 crate::desktop::Done::Shown(id) => {
+                    // what the notification lists and did not before is what the person was told of now
+                    let fresh = keys.iter().filter(|k| !engine.shown().contains(k));
+                    let mut missed = lock(&toasting.missed);
+                    for i in fresh.filter_map(|k| items.iter().find(|i| i.key == *k)) {
+                        missed.add_all(entry_of_item(i, unix));
+                    }
+                    drop(missed);
                     engine.applied();
                     (Level::Info, "notify.shown", Value::Int(i64::from(id)))
                 }
@@ -580,7 +592,7 @@ fn waiting(
                 Some(AgentState::Done) => Kind::Done,
                 _ => continue,
             };
-            let key = format!("{} {}.{} %{}", h.name, server.0, server.1, p.pane_id);
+            let key = crate::missed::item_key(&h.name, server, p.pane_id);
             if items.iter().any(|i| i.key == key) {
                 continue;
             }
@@ -722,6 +734,7 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
+                lock(&toasting.missed).seen(&host.name, &r);
                 // ANSWER d5e (2): an ask or error that is new since the answer before is a toast; only when that answer is the one just
                 // before (audit: after an error, a park, a suspend it can be hours old, and every ask since would be replayed)
                 let news = if notify.tmux && fresh_before(&held, came_back, resumed) {
@@ -1126,7 +1139,7 @@ fn answer(
             return peer.write_all(status_now(config, hosts, states).0.as_bytes());
         }
         g if g == request("panel", config) => {
-            let text = panel_text(config, hosts, states);
+            let text = panel_text(config, hosts, states, toasting);
             return peer.write_all(text.as_bytes());
         }
         g if g.ends_with('\n')
@@ -1190,6 +1203,21 @@ fn answer(
             drop(q);
             changed.notify();
             return peer.write_all(if gone { b"ok\n" } else { b"ERR none\n" });
+        }
+        // `ID,ID,…`: what the panel showed in its list of missed ones, now seen
+        g if g.ends_with('\n')
+            && g.starts_with(&format!("{} ", request("missed", config).trim_end())) =>
+        {
+            let ids: Vec<u64> = g
+                .trim_end()
+                .splitn(3, ' ')
+                .nth(2)
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|i| i.parse().ok())
+                .collect();
+            lock(&toasting.missed).clear(&ids);
+            return peer.write_all(b"ok\n");
         }
         g if g.starts_with("panel ") => {
             return peer.write_all(panel::other_config().to_string().as_bytes());
@@ -1260,6 +1288,15 @@ struct News {
     local: bool,
     window: u32,
     target: String,
+    /// For the missed list: the host's name, its server, the pane, the window's index and name, and what it asks.
+    item: (
+        String,
+        (u32, u64),
+        u32,
+        i64,
+        String,
+        daneel_infra::notify::Kind,
+    ),
 }
 
 /// ANSWER d5e (2), board 47: "! laptop 4 mobile asks permission · prefix a goes there" for what newly asks or erred; not for a snoozed
@@ -1315,6 +1352,17 @@ fn agent_news(
             local: host.local,
             window: p.window_id,
             target: format!("{}/{}-{}/{}", host.name, server.0, server.1, p.pane_id),
+            item: (
+                host.name.clone(),
+                server,
+                p.pane_id,
+                i64::from(p.window_index),
+                p.window_name.clone(),
+                match state {
+                    Some(AgentState::Error) => daneel_infra::notify::Kind::Error,
+                    _ => daneel_infra::notify::Kind::Asks,
+                },
+            ),
         });
     }
     out
@@ -1333,16 +1381,61 @@ fn tell_news(config: &Config, toasting: &Toasting, news: &[News]) {
             .filter(|c| c.shows && !c.held)
             .map(|c| c.pid)
             .collect();
+    let ms = toasting.ms();
+    let mut told = Vec::new();
     for n in news {
+        let mut any = false;
         for pid in &to {
             let sees = looking.iter().any(|(p, window, target)| {
                 p == pid && (*target == n.target || (n.local && *window == n.window))
             });
             if !sees {
-                q.0.push(toasting.ms(), Some(*pid), &n.toast);
+                q.0.push(ms, Some(*pid), &n.toast);
+                any = true;
             }
         }
+        if any {
+            told.push(n);
+        }
     }
+    drop(q);
+    if told.is_empty() {
+        return;
+    }
+    let (unix, mut missed) = (unix_now(), lock(&toasting.missed));
+    for n in told {
+        missed.add(entry_of_news(n, unix));
+    }
+}
+
+/// The missed list's entry for a toast that was shown.
+fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
+    let (host, server, pane, window, name, kind) = n.item.clone();
+    crate::missed::Entry {
+        id: 0,
+        host,
+        server,
+        pane,
+        window,
+        name,
+        kind,
+        at: unix,
+    }
+}
+
+/// The same for an item that a desktop notification listed; none for a key that does not parse.
+fn entry_of_item(i: &daneel_infra::notify::Item, unix: i64) -> Option<crate::missed::Entry> {
+    let (host, server, pane) = crate::missed::parse_key(&i.key)?;
+    Some(crate::missed::Entry {
+        id: 0,
+        host: host.to_owned(),
+        server,
+        pane,
+        window: i.window,
+        name: i.name.clone(),
+        kind: i.kind,
+        at: unix,
+    })
 }
 
 /// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
@@ -1536,7 +1629,12 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
     }
 }
 
-fn panel_text(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> String {
+fn panel_text(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+) -> String {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
     let at = unix_now();
@@ -1554,7 +1652,15 @@ fn panel_text(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> Stri
             .collect();
         (row(h, s, now), s.is_current(now, limit), snoozed, s.down)
     });
-    panel::to_wire(rows, crate::Stale::of(config)).to_string()
+    let mut wire = panel::to_wire(rows, crate::Stale::of(config));
+    let missed = lock(&toasting.missed).to_json(|name| {
+        let i = hosts.iter().position(|h| h.name == name)?;
+        held[i].last.as_ref().map(|(r, _)| r)
+    });
+    if let Value::Object(o) = &mut wire {
+        o.push(("missed".to_owned(), missed));
+    }
+    wire.to_string()
 }
 
 fn ask(verb: &str, config: &Config, runtime: &Path, limit: Duration) -> std::io::Result<Vec<u8>> {
@@ -1607,6 +1713,35 @@ pub fn panel_now(config: &Config, runtime: &Path) -> panel::Answer {
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => panel::Answer::NoService,
         Err(_) => panel::Answer::Silent,
     }
+}
+
+/// The panel's list of missed ones was shown and closed: those entries go. A few ids a request (the line is short), none that the panel did not
+/// show.
+pub fn missed_clear(config: &Config, runtime: &Path, ids: &[u64]) -> Result<(), Error> {
+    for chunk in ids.chunks(30) {
+        let list: Vec<String> = chunk.iter().map(u64::to_string).collect();
+        let line = format!(
+            "{} {}\n",
+            request("missed", config).trim_end(),
+            list.join(",")
+        );
+        match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
+            Ok(b) if b.starts_with(b"ok") => {}
+            Ok(_) => {
+                return Err(Error::new(
+                    Code::NoService,
+                    "the service does not take it: restart it (it is older, or its configuration changed)",
+                ));
+            }
+            Err(e) => {
+                return Err(Error::new(
+                    Code::NoService,
+                    format!("no service answers: {e}"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Board 27's "Connect now": the running service tries that host at once, its backoff from the start.
@@ -1955,6 +2090,152 @@ mod tests {
             w[0].kind, None,
             "an inactive pane's ask is not what the tab shows"
         );
+    }
+
+    fn missed_config() -> (Config, Host) {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let host = Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: true,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        (config, host)
+    }
+
+    /// Board 47 (d5e-missed): a toast that is shown makes an entry, with where the pane is and what it asked then.
+    #[test]
+    fn a_toast_makes_an_entry() {
+        let (config, host) = missed_config();
+        let mut notify = config.notify;
+        notify.on = 3;
+        let news = agent_news(
+            notify,
+            "host-a",
+            &host,
+            Some(&reply(42, 99, "busy")),
+            &reply(42, 99, "blocked:permission"),
+            &[],
+        );
+        let e = entry_of_news(&news[0], 500);
+        assert_eq!(
+            (
+                e.host.as_str(),
+                e.server,
+                e.pane,
+                e.window,
+                e.name.as_str(),
+                e.kind,
+                e.at
+            ),
+            (
+                "host-a",
+                (42, 99),
+                5,
+                3,
+                "w",
+                daneel_infra::notify::Kind::Asks,
+                500
+            )
+        );
+        let err = agent_news(
+            notify,
+            "host-a",
+            &host,
+            Some(&reply(42, 99, "busy")),
+            &reply(42, 99, "error"),
+            &[],
+        );
+        assert_eq!(
+            entry_of_news(&err[0], 1).kind,
+            daneel_infra::notify::Kind::Error
+        );
+    }
+
+    /// The same for an item a desktop notification lists, done ones too.
+    #[test]
+    fn a_desktop_notification_makes_an_entry() {
+        let (config, host) = missed_config();
+        let states = [Mutex::new(State {
+            last: Some((reply(42, 99, "done"), since_boot())),
+            ..State::default()
+        })];
+        let (items, _) = waiting(&config, &[&host], &states, 600, false);
+        assert_eq!(items.len(), 1);
+        let e = entry_of_item(&items[0], 600).expect("a key that parses");
+        assert_eq!(
+            (e.host.as_str(), e.server, e.pane, e.window, e.kind, e.at),
+            (
+                "host-a",
+                (42, 99),
+                5,
+                3,
+                daneel_infra::notify::Kind::Done,
+                600
+            )
+        );
+        let mut odd = items[0].clone();
+        odd.key = "no key".into();
+        assert!(entry_of_item(&odd, 1).is_none());
+    }
+
+    /// The panel's report carries the list: `now` follows the pane's state, then "gone", and a clear by ids keeps what came meanwhile.
+    #[test]
+    fn the_panel_report_lists_what_was_missed_and_its_state_now() {
+        let (config, host) = missed_config();
+        let toasting = Toasting {
+            start: Instant::now(),
+            queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
+            news: Mutex::new(Vec::new()),
+            missed: Mutex::new(crate::missed::List::default()),
+        };
+        let states = [Mutex::new(State {
+            last: Some((reply(42, 99, "blocked:permission"), since_boot())),
+            ..State::default()
+        })];
+        let item = |pane: u32| daneel_infra::notify::Item {
+            key: crate::missed::item_key("host-a", (42, 99), pane),
+            host: "host-a".into(),
+            window: 3,
+            name: "w".into(),
+            kind: daneel_infra::notify::Kind::Asks,
+            watched: false,
+            snoozed: false,
+        };
+        let missed_of = |text: &str| {
+            let v = daneel_json::parse(text).expect("JSON");
+            let Some(panel::Answer::Hosts(h)) = panel::from_wire(&v) else {
+                panic!("{text}");
+            };
+            h[0].missed.clone()
+        };
+        lock(&toasting.missed).add_all(entry_of_item(&item(5), 700));
+        lock(&toasting.missed).add_all(entry_of_item(&item(6), 710));
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        // newest first; pane 5 still asks, pane 6 is not there
+        assert_eq!(
+            m.iter()
+                .map(|m| (m.pane, m.now.as_str(), m.at))
+                .collect::<Vec<_>>(),
+            [(6, "gone", 710), (5, "asks", 700)]
+        );
+        // answered: it stays, with its state now
+        lock(&states[0]).last = Some((reply(42, 99, "busy"), since_boot()));
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        assert_eq!(m[1].now, "working");
+        // the panel showed these two; a third was made meanwhile
+        let shown: Vec<u64> = m.iter().map(|m| m.id).collect();
+        lock(&toasting.missed).add_all(entry_of_item(&item(7), 720));
+        lock(&toasting.missed).clear(&shown);
+        let m = missed_of(&panel_text(&config, &[&host], &states, &toasting));
+        assert_eq!(m.iter().map(|m| m.pane).collect::<Vec<_>>(), [7]);
     }
 
     /// A snooze holds while its pane asks the same kind of thing on the same server, before its time; it ends with any of those, and the

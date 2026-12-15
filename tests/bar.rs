@@ -1510,6 +1510,206 @@ fn a_new_ask_is_a_toast() {
     drop(service);
 }
 
+/// The panel in a window of the outer server (main:2), 120x30, as a person would have it open.
+fn start_panel(l: &Lab) {
+    let env: Vec<String> = l
+        .daneel(&[])
+        .get_envs()
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                k.to_str().expect("UTF-8"),
+                v.and_then(|v| v.to_str()).expect("UTF-8")
+            )
+        })
+        .collect();
+    let cmd = format!(
+        "exec env {} TZ=UTC {} panel",
+        env.iter()
+            .map(|e| format!("'{e}'"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    l.h.tmux("outer", &["new-window", "-d", "-t", "main:2", &cmd]);
+    l.h.tmux(
+        "outer",
+        &["resize-window", "-t", "main:2", "-x", "120", "-y", "30"],
+    );
+}
+
+/// Waits until the panel's screen satisfies `pred`.
+#[track_caller]
+fn panel_wait(l: &Lab, what: &str, pred: &dyn Fn(&str) -> bool) {
+    daneel_lab::until(
+        what,
+        Duration::from_secs(15),
+        Duration::from_millis(10),
+        || {
+            let t = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:2"]);
+            if pred(&t) { Ok(()) } else { Err(t) }
+        },
+    );
+}
+
+/// Board 47 (d5e-missed): an ask that was toasted is in the panel's list `N`, newest first, and leaving the list clears it.
+#[test]
+fn what_was_toasted_is_in_the_missed_list_until_it_is_seen() {
+    let Some(l) = Lab::bar("agmissed", POLL, true) else {
+        return;
+    };
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "status-right-length", "200"],
+    );
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-g",
+            "status-right",
+            &format!("[{BAR_HOSTS}]"),
+        ],
+    );
+    // the second client looks at another session, so host-a's pane is not what it looks at: it is toasted
+    let clients = l.h.tmux(
+        "host-c",
+        &["list-clients", "-F", "#{client_pid} #{client_name}"],
+    );
+    let (b, b_name) = clients
+        .lines()
+        .nth(1)
+        .and_then(|x| x.split_once(' '))
+        .expect("b");
+    l.h.tmux("host-c", &["new-session", "-d", "-s", "side"]);
+    l.h.tmux("host-c", &["switch-client", "-c", b_name, "-t", "side"]);
+    let _service = l.service();
+    l.wait("both hosts", served);
+    start_panel(&l);
+    let panel = || l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:2"]);
+    let wait = |what: &str, pred: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            Duration::from_secs(15),
+            Duration::from_millis(10),
+            || {
+                let t = panel();
+                if pred(&t) { Ok(()) } else { Err(t) }
+            },
+        );
+    };
+    let press = |k: &str| {
+        l.h.tmux("outer", &["send-keys", "-t", "main:2", k]);
+    };
+    wait("the queue", &|t| {
+        t.contains("host-a") && t.contains("host-b")
+    });
+    assert!(
+        !panel().contains("missed"),
+        "nothing was missed yet:\n{}",
+        panel()
+    );
+    l.set_state("host-a", "ask");
+    // a toast for b, whose bar has the hosts line
+    daneel_lab::until(
+        "b toasted",
+        Duration::from_secs(10),
+        Duration::from_millis(10),
+        || {
+            let t =
+                l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"]);
+            if t.contains(b) && t.contains("asks · prefix a goes there") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    wait("the footer counts it", &|t| t.contains("N missed 1"));
+    press("N");
+    wait("the list", &|t| {
+        t.contains("missed · 1")
+            && t.lines()
+                .any(|r| r.contains("! host-a 0 sh") && r.contains("asks"))
+    });
+    // leaving it clears what it showed
+    press("Escape");
+    wait("the queue again, nothing missed", &|t| {
+        t.contains("NEED YOU") && !t.contains("N missed")
+    });
+    press("N");
+    wait("an empty list", &|t| {
+        t.contains("missed · 0") && t.contains("nothing missed")
+    });
+    press("N");
+    wait("the queue", &|t| t.contains("NEED YOU"));
+    // seen: this machine's window that neither client shows asks (a toast for both, so an entry); a client then shows it, and the
+    // entry goes without anybody leaving a list
+    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:1"]);
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
+    );
+    wait("host-c's ask is missed", &|t| t.contains("N missed 1"));
+    l.h.tmux("host-c", &["select-window", "-t", "main:1"]);
+    wait("seen: it goes by itself", &|t| !t.contains("N missed"));
+}
+
+/// Board 47: a desktop notification makes its entry too. A done one is never a toast (only asks and errors are), so only the notify path
+/// can make this entry.
+#[test]
+fn a_desktop_notification_is_in_the_missed_list() {
+    let Some(l) = Lab::with("agmissed2", POLL, &["host-c", "outer"], |h| {
+        format!("{},\"notify\":{{\"delay_s\":1}}", own(true)(h))
+    }) else {
+        return;
+    };
+    let said = l.h.path("notified");
+    for (name, out) in [("notify-send", "echo 7"), ("busctl", "true")] {
+        let file = l.h.path("guard").join(name);
+        std::fs::write(
+            &file,
+            format!(
+                "#!/bin/sh\necho \"{name} $*\" >>'{}'\n{out}\n",
+                said.display()
+            ),
+        )
+        .expect("write");
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+    }
+    l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+    l.h.tmux("outer", &["new-window", "-d"]);
+    l.attach();
+    let _service = l.service();
+    l.wait("both hosts", served);
+    start_panel(&l);
+    panel_wait(&l, "the queue", &|t| {
+        t.contains("host-a") && !t.contains("missed")
+    });
+    l.set_state("host-a", "done");
+    daneel_lab::until(
+        "the desktop is told",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let t = std::fs::read_to_string(&said).unwrap_or_default();
+            if t.contains("host-a · tab 0 sh done") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    panel_wait(&l, "the footer counts it", &|t| t.contains("N missed 1"));
+    l.h.tmux("outer", &["send-keys", "-t", "main:2", "N"]);
+    panel_wait(&l, "the list", &|t| {
+        t.contains("missed · 1")
+            && t.lines()
+                .any(|r| r.contains("✓ host-a 0 sh") && r.contains("done"))
+    });
+}
+
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
 #[test]
 fn a_toast_is_for_its_client() {

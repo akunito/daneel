@@ -32,6 +32,8 @@ pub enum Do {
     Host,
     Wake,
     CloseView,
+    /// Board 47: the notifications that were missed, in place of the queue.
+    Missed,
 }
 
 /// What it does, its name under `panel.keys` (and, after `panel.`, in the action registry), its keys, and the ones it has besides in `vim`.
@@ -71,6 +73,7 @@ const ALL: &[Entry] = &[
     (Do::Host, "host", &["@"], &[]),
     (Do::Wake, "wake", &["w"], &[]),
     (Do::CloseView, "close_view", &["X"], &[]),
+    (Do::Missed, "missed", &["N"], &[]),
 ];
 
 pub const PRESETS: &[&str] = &["default", "vim"];
@@ -309,6 +312,7 @@ mod tests {
                 ("@", Do::Host),
                 ("w", Do::Wake),
                 ("X", Do::CloseView),
+                ("N", Do::Missed),
             ] {
                 assert_eq!(k.find(key), Some(d), "{preset} {key}");
             }

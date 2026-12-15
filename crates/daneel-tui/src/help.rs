@@ -50,7 +50,7 @@ pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
             e(D(Do::State), "asks → errors → done → working → all", true),
             e(T("a"), "next that needs you (prefix a)", false),
             e(T("b"), "back where it began (prefix b)", false),
-            e(T("N"), "notifications", false),
+            e(D(Do::Missed), "missed notifications", true),
             e(T("u"), "undo the last move, snooze, seen", false),
         ],
     ),
@@ -879,7 +879,7 @@ mod tests {
     fn a_dim_one_is_not_done() {
         let mut p = panel();
         p.key(Key::Char('?'));
-        typed(&mut p, "/notif");
+        typed(&mut p, "/swap with");
         p.key(Key::Enter);
         assert!(matches!(p.key(Key::Enter), Then::Stay));
         assert!(p.help, "still the help");

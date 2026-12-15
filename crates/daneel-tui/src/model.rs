@@ -62,6 +62,8 @@ pub enum Then {
     Alias(String),
     /// The host menu's Hide from bar (true) or Show in bar (false), for this client.
     Hide(String, bool),
+    /// Board 47: the list of missed ones was shown and is left; the service drops those entries (by id).
+    MissedDone(Vec<u64>),
 }
 
 /// This machine.
@@ -182,6 +184,14 @@ pub struct Panel {
     pub(crate) page: usize,
     /// The width of the last drawing: a page under 56 columns steps by rows (a queue row is two), not panes.
     pub(crate) w: usize,
+    /// Board 47's `N`: the list of missed notifications is shown in place of the queue.
+    pub(crate) missed_open: bool,
+    /// Every entry id the list has shown since it opened: what a clear sends, so that an entry made meanwhile stays.
+    pub(crate) missed_seen: Vec<u64>,
+    /// The listed entries, newest first: host and entry, as indexes into `hosts`.
+    pub(crate) missed_rows: Vec<(usize, usize)>,
+    pub(crate) missed_at: usize,
+    pub(crate) missed_top: usize,
 }
 
 const MAX_FILTER: usize = 100;
@@ -233,6 +243,11 @@ impl Panel {
             beyond: false,
             page: 1,
             w: 80,
+            missed_open: false,
+            missed_seen: Vec::new(),
+            missed_rows: Vec::new(),
+            missed_at: 0,
+            missed_top: 0,
         }
     }
 
@@ -276,6 +291,7 @@ impl Panel {
                 let hay = |h: &HostPanes| h.panes.iter().map(|p| text(h, p)).collect();
                 self.hay = hosts.iter().map(hay).collect();
                 self.hosts = hosts;
+                self.missed_arrange();
                 None
             }
             Answer::NoService => Some("no service is running: daneel client run"),
@@ -355,6 +371,9 @@ impl Panel {
         if self.menu.is_some() {
             return self.menu_key(k);
         }
+        if self.missed_open {
+            return self.missed_key(k);
+        }
         if self.typing {
             let before = self.filter.clone();
             match k {
@@ -419,6 +438,7 @@ impl Panel {
             }
             Do::Filter => self.typing = true,
             Do::Help => self.help = true,
+            Do::Missed => self.missed_show(),
             Do::Down => self.step(1),
             Do::Up => self.step(-1),
             Do::PageDown => self.page_step(true),
@@ -441,6 +461,9 @@ impl Panel {
         self.until = None;
         if self.help {
             self.close_help();
+            return Then::Stay;
+        }
+        if self.missed_open {
             return Then::Stay;
         }
         let (x, y) = (usize::from(m.x), usize::from(m.y));
@@ -784,6 +807,132 @@ impl Panel {
             self.at = at;
         }
         self.menu_still_holds();
+    }
+}
+
+impl Panel {
+    /// How many entries the service lists, whatever is shown.
+    pub(crate) fn missed_count(&self) -> usize {
+        self.hosts.iter().map(|h| h.missed.len()).sum()
+    }
+
+    /// The entries of every host, newest first (the service's order inside a host; across hosts by time, then by id).
+    fn missed_arrange(&mut self) {
+        self.missed_rows.clear();
+        for (h, host) in self.hosts.iter().enumerate() {
+            self.missed_rows
+                .extend((0..host.missed.len()).map(|m| (h, m)));
+        }
+        let hosts = &self.hosts;
+        self.missed_rows.sort_by_key(|&(h, m)| {
+            let e = &hosts[h].missed[m];
+            std::cmp::Reverse((e.at, e.id))
+        });
+        if self.missed_open {
+            for &(h, m) in &self.missed_rows {
+                let id = hosts[h].missed[m].id;
+                if !self.missed_seen.contains(&id) {
+                    self.missed_seen.push(id);
+                }
+            }
+            self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
+        }
+    }
+
+    fn missed_show(&mut self) {
+        if self.missed_open {
+            return;
+        }
+        self.missed_open = true;
+        self.missed_seen.clear();
+        self.missed_at = 0;
+        self.missed_top = 0;
+        self.missed_arrange();
+    }
+
+    /// What the list showed since it opened, once, for the service; empty when it was not open or showed nothing. It does not close it.
+    pub fn missed_shown(&self) -> Vec<u64> {
+        if self.missed_open {
+            self.missed_seen.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Back to the queue, and the service is told what was seen.
+    fn missed_back(&mut self) -> Then {
+        let ids = std::mem::take(&mut self.missed_seen);
+        self.missed_open = false;
+        if ids.is_empty() {
+            Then::Stay
+        } else {
+            Then::MissedDone(ids)
+        }
+    }
+
+    fn missed_key(&mut self, k: Key) -> Then {
+        let last = self.missed_rows.len().saturating_sub(1);
+        let page = self.page.saturating_sub(1).max(1);
+        match with_name(k, |n| self.keys.find(n)) {
+            Some(Do::Close) if k == Key::Esc => self.missed_back(),
+            Some(Do::Close) => Then::Close,
+            Some(Do::Missed) => self.missed_back(),
+            Some(Do::Help) => {
+                self.help = true;
+                Then::Stay
+            }
+            Some(Do::Down) => {
+                self.missed_at = (self.missed_at + 1).min(last);
+                Then::Stay
+            }
+            Some(Do::Up) => {
+                self.missed_at = self.missed_at.saturating_sub(1);
+                Then::Stay
+            }
+            Some(Do::PageDown) => {
+                self.missed_at = (self.missed_at + page).min(last);
+                Then::Stay
+            }
+            Some(Do::PageUp) => {
+                self.missed_at = self.missed_at.saturating_sub(page);
+                Then::Stay
+            }
+            Some(Do::First) => {
+                self.missed_at = 0;
+                Then::Stay
+            }
+            Some(Do::Last) => {
+                self.missed_at = last;
+                Then::Stay
+            }
+            Some(Do::Open) => self.missed_go(),
+            _ => Then::Stay,
+        }
+    }
+
+    /// ⏎ on an entry: to its pane as the queue's ⏎ does, if it is still there.
+    fn missed_go(&mut self) -> Then {
+        let Some(&(h, m)) = self.missed_rows.get(self.missed_at) else {
+            return Then::Stay;
+        };
+        let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
+        if e.now == "gone" || host.server != Some(e.server) {
+            self.say("that pane is gone");
+            return Then::Stay;
+        }
+        let own = self.own.name.as_deref() == Some(&host.name) && host.health == Health::Ok;
+        if own {
+            Then::Open {
+                server: e.server.pid,
+                pane: e.pane,
+            }
+        } else {
+            Then::Join {
+                host: host.name.clone(),
+                server: e.server,
+                pane: e.pane,
+            }
+        }
     }
 }
 

@@ -8,6 +8,7 @@ pub mod export;
 pub mod fix;
 mod list;
 pub mod menu;
+pub mod missed;
 pub mod new;
 pub mod own;
 pub mod panel;
@@ -21,8 +22,8 @@ pub use clock::utc_offset;
 pub use doctor::{doctor, doctor_host, keys_check, theme_check};
 pub use list::{list, picker};
 pub use service::{
-    Running, alias_now, cached, connect_now, dismiss_toast, panel_now, running, serve, snooze,
-    status_line, toast as send_toast,
+    Running, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now, running,
+    serve, snooze, status_line, toast as send_toast,
 };
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 

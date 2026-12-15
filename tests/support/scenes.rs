@@ -14,6 +14,7 @@ pub struct Scene {
 }
 
 pub const HOSTS: &str = include_str!("../fixtures/panel.json");
+pub const MISSED: &str = include_str!("../fixtures/panel-missed.json");
 const OTHER: &str = r#"{"other_config":true}"#;
 
 const fn scene(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
@@ -66,6 +67,15 @@ pub const SCENES: &[Scene] = &[
     scene("menu-45x12", 45, 12, &["Down", ".", "Down"]),
     // board 30: a ▸ item's submenu in the box's place
     scene("export-64x24", 64, 24, &["e"]),
+    // Board 47: `N` lists what was missed in the queue's place, and says so when nothing was
+    Scene {
+        name: "panel-missed-120x30",
+        w: 120,
+        h: 30,
+        answer: MISSED,
+        keys: &["N"],
+    },
+    scene("panel-missed-empty-64x24", 64, 24, &["N"]),
     Scene {
         name: "other-45x20",
         w: 45,

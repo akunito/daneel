@@ -1,0 +1,345 @@
+//! Board 47's "missed" list: what the service showed as a toast or sent to the desktop, newest first, for the panel's `N`. In the service's
+//! memory only: a restart forgets it (DECISION d5e-missed).
+
+use daneel_core::state::AgentState;
+use daneel_infra::notify::Kind;
+use daneel_json::Value;
+use daneel_proto::Reply;
+
+/// The oldest go past this.
+pub const MAX: usize = 50;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// For the panel's clear: an entry made while the list was open has another one.
+    pub id: u64,
+    pub host: String,
+    pub server: (u32, u64),
+    pub pane: u32,
+    pub window: i64,
+    pub name: String,
+    pub kind: Kind,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+#[derive(Default)]
+pub struct List {
+    next: u64,
+    /// Newest first.
+    items: Vec<Entry>,
+}
+
+pub fn kind_word(k: Kind) -> &'static str {
+    match k {
+        Kind::Asks => "asks",
+        Kind::Error => "error",
+        Kind::Done => "done",
+    }
+}
+
+/// What a pane's state is called in `now`; an agent that has no mark is idle.
+fn state_word(state: &str) -> &'static str {
+    match AgentState::from_wire(state) {
+        Some(AgentState::Blocked(_)) => "asks",
+        Some(AgentState::Error) => "error",
+        Some(AgentState::Done) => "done",
+        Some(AgentState::Working) => "working",
+        Some(AgentState::Idle) | None => "idle",
+    }
+}
+
+/// The key the notification engine knows an item by, and the parts of it back.
+pub fn item_key(host: &str, server: (u32, u64), pane: u32) -> String {
+    format!("{host} {}.{} %{pane}", server.0, server.1)
+}
+
+pub fn parse_key(key: &str) -> Option<(&str, (u32, u64), u32)> {
+    let mut f = key.split(' ');
+    let (host, server, pane, None) = (f.next()?, f.next()?, f.next()?, f.next()) else {
+        return None;
+    };
+    let (pid, start) = server.split_once('.')?;
+    Some((
+        host,
+        (pid.parse().ok()?, start.parse().ok()?),
+        pane.strip_prefix('%')?.parse().ok()?,
+    ))
+}
+
+impl List {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.items
+    }
+
+    /// One entry per item: a newer one for the same host, server and pane takes the older one's place, at the top.
+    pub fn add(&mut self, mut e: Entry) {
+        self.next += 1;
+        e.id = self.next;
+        self.items
+            .retain(|o| !(o.host == e.host && o.server == e.server && o.pane == e.pane));
+        self.items.insert(0, e);
+        self.items.truncate(MAX);
+    }
+
+    pub fn add_all(&mut self, e: Option<Entry>) {
+        if let Some(e) = e {
+            self.add(e);
+        }
+    }
+
+    /// The rule of "seen", as the service already has it: a client shows the item's window; or a done one that no longer is (the panel's `x`,
+    /// a client that showed it, took its mark). One that was answered (an ask now working) stays, with its state now, as does one whose pane
+    /// is gone.
+    pub fn seen(&mut self, host: &str, r: &Reply) {
+        if self.items.is_empty() {
+            return;
+        }
+        let server = r.server.as_ref().map(|s| (s.pid, s.start_time));
+        self.items.retain(|e| {
+            if e.host != host || Some(e.server) != server {
+                return true;
+            }
+            let Some(p) = r.panes.iter().find(|p| p.pane_id == e.pane) else {
+                return true;
+            };
+            let shown = r
+                .panes
+                .iter()
+                .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
+            let unmarked = e.kind == Kind::Done && state_word(&p.state) == "idle";
+            !(shown || unmarked)
+        });
+    }
+
+    /// The entries the panel showed, by id.
+    pub fn clear(&mut self, ids: &[u64]) {
+        self.items.retain(|e| !ids.contains(&e.id));
+    }
+
+    /// The item's state today, or "gone": its host not answering with the same server, or the pane not in it.
+    pub fn now_in(e: &Entry, r: Option<&Reply>) -> &'static str {
+        let Some(r) = r else { return "gone" };
+        if r.server.as_ref().map(|s| (s.pid, s.start_time)) != Some(e.server) {
+            return "gone";
+        }
+        r.panes
+            .iter()
+            .find(|p| p.pane_id == e.pane)
+            .map_or("gone", |p| state_word(&p.state))
+    }
+
+    /// The panel's `missed`: `reply_of` gives the last answer of a host by its name.
+    pub fn to_json<'a>(&self, reply_of: impl Fn(&str) -> Option<&'a Reply>) -> Value {
+        Value::Array(
+            self.items
+                .iter()
+                .map(|e| {
+                    Value::object([
+                        ("id", Value::Int(e.id as i64)),
+                        ("host", Value::from(e.host.as_str())),
+                        (
+                            "server",
+                            Value::object([
+                                ("pid", Value::Int(i64::from(e.server.0))),
+                                ("start_time", Value::Int(e.server.1 as i64)),
+                            ]),
+                        ),
+                        ("pane", Value::Int(i64::from(e.pane))),
+                        ("window", Value::Int(e.window)),
+                        ("name", Value::from(e.name.as_str())),
+                        ("kind", Value::from(kind_word(e.kind))),
+                        ("at", Value::Int(e.at)),
+                        ("now", Value::from(Self::now_in(e, reply_of(&e.host)))),
+                    ])
+                })
+                .collect(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daneel_proto::{Agent, Pane, Server};
+
+    pub(crate) fn pane(id: u32, window: u32, state: &str, shown: bool) -> Pane {
+        Pane {
+            session: "s".into(),
+            window_index: window,
+            window_id: window,
+            pane_id: id,
+            window_name: "mobile".into(),
+            command: "claude".into(),
+            state: state.into(),
+            claude_session: String::new(),
+            opencode_session: String::new(),
+            window_active: shown,
+            pane_active: true,
+            attached: u32::from(shown),
+            activity: 0,
+            path: "/tmp".into(),
+            title: String::new(),
+        }
+    }
+
+    pub(crate) fn reply(start: u64, panes: Vec<Pane>) -> Reply {
+        Reply {
+            agent: Agent {
+                version: "t".into(),
+                capabilities: Vec::new(),
+            },
+            server: Some(Server {
+                pid: 7,
+                start_time: start,
+                version: "3.7b".into(),
+            }),
+            panes,
+            rejected: 0,
+        }
+    }
+
+    fn entry(host: &str, pane: u32, kind: Kind, at: i64) -> Entry {
+        Entry {
+            id: 0,
+            host: host.into(),
+            server: (7, 100),
+            pane,
+            window: 4,
+            name: "mobile".into(),
+            kind,
+            at,
+        }
+    }
+
+    #[test]
+    fn keys_go_there_and_back() {
+        let k = item_key("host-a", (7, 100), 12);
+        assert_eq!(parse_key(&k), Some(("host-a", (7, 100), 12)));
+        assert_eq!(parse_key("host-a 7.100"), None);
+        assert_eq!(parse_key("host-a 7.100 12"), None);
+    }
+
+    #[test]
+    fn a_newer_entry_for_the_item_replaces_and_rises() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Error, 20));
+        l.add(entry("host-b", 1, Kind::Asks, 30));
+        l.add(entry("host-a", 1, Kind::Done, 40));
+        let got: Vec<_> = l
+            .entries()
+            .iter()
+            .map(|e| (&*e.host, e.pane, e.kind, e.at))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("host-a", 1, Kind::Done, 40),
+                ("host-b", 1, Kind::Asks, 30),
+                ("host-a", 2, Kind::Error, 20),
+            ]
+        );
+    }
+
+    #[test]
+    fn at_most_fifty_and_the_oldest_go() {
+        let mut l = List::default();
+        for p in 0..60 {
+            l.add(entry("host-a", p, Kind::Asks, i64::from(p)));
+        }
+        assert_eq!(l.len(), MAX);
+        assert_eq!(l.entries()[0].pane, 59);
+        assert_eq!(l.entries()[MAX - 1].pane, 10);
+    }
+
+    #[test]
+    fn seen_when_a_client_shows_the_window() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Asks, 11));
+        // pane 1 asks, nobody looks; pane 2's window is shown
+        l.seen(
+            "host-a",
+            &reply(
+                100,
+                vec![pane(1, 4, "blocked", false), pane(2, 5, "blocked", true)],
+            ),
+        );
+        let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
+        assert_eq!(left, [1]);
+        // another host's answer touches nothing
+        l.seen("host-b", &reply(100, vec![pane(1, 4, "blocked", true)]));
+        assert_eq!(l.len(), 1);
+    }
+
+    #[test]
+    fn a_done_one_is_seen_when_its_mark_goes_not_when_it_works() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Done, 10));
+        l.add(entry("host-a", 2, Kind::Done, 11));
+        l.seen(
+            "host-a",
+            &reply(100, vec![pane(1, 4, "", false), pane(2, 5, "busy", false)]),
+        );
+        let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
+        assert_eq!(left, [2]);
+    }
+
+    #[test]
+    fn an_answered_ask_stays_with_its_state_now_and_gone_is_gone() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Asks, 11));
+        let r = reply(100, vec![pane(1, 4, "busy", false)]);
+        l.seen("host-a", &r);
+        assert_eq!(l.len(), 2);
+        let now: Vec<_> = l
+            .entries()
+            .iter()
+            .map(|e| List::now_in(e, Some(&r)))
+            .collect();
+        assert_eq!(now, ["gone", "working"]);
+        // another tmux server: every pane number is another pane
+        let other = reply(200, vec![pane(1, 4, "blocked", true)]);
+        l.seen("host-a", &other);
+        assert_eq!(l.len(), 2);
+        assert_eq!(List::now_in(&l.entries()[1], Some(&other)), "gone");
+        assert_eq!(List::now_in(&l.entries()[1], None), "gone");
+    }
+
+    #[test]
+    fn cleared_by_ids_an_entry_made_meanwhile_stays() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Asks, 11));
+        let shown: Vec<u64> = l.entries().iter().map(|e| e.id).collect();
+        l.add(entry("host-a", 3, Kind::Error, 12));
+        // the same item again while the list was open: a new id, so it is not lost either
+        l.add(entry("host-a", 1, Kind::Asks, 13));
+        l.clear(&shown);
+        let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
+        assert_eq!(left, [1, 3]);
+    }
+
+    #[test]
+    fn the_json_has_what_the_panel_reads() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        let r = reply(100, vec![pane(1, 4, "busy", false)]);
+        let v = l.to_json(|h| (h == "host-a").then_some(&r));
+        let e = &v.as_array().expect("array")[0];
+        assert_eq!(e.get("now").and_then(Value::as_str), Some("working"));
+        assert_eq!(e.get("kind").and_then(Value::as_str), Some("asks"));
+        assert_eq!(e.get("at").and_then(Value::as_i64), Some(10));
+        assert_eq!(e.get("window").and_then(Value::as_i64), Some(4));
+    }
+}

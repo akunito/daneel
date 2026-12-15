@@ -39,6 +39,11 @@ impl Fake {
                     let _ = peer.write_all(b"ok\n");
                     continue;
                 }
+                // what the list of missed ones showed, once it is left: the panel must tell, the answer is nothing to look at here
+                if line.starts_with("missed ") {
+                    let _ = peer.write_all(b"ok\n");
+                    continue;
+                }
                 assert!(line.starts_with("panel "), "{line:?}");
                 let text = says.lock().expect("lock").clone();
                 let _ = peer.write_all(text.as_bytes());
@@ -87,7 +92,7 @@ fn resize(s: &Server, w: usize, h: usize) {
 
 fn run(s: &Server, root: &Path, runtime: &Path) {
     let cmd = format!(
-        "cd /; HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
+        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
         root.display(),
         runtime.display(),
         env!("CARGO_BIN_EXE_daneel")

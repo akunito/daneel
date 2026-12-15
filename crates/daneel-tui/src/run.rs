@@ -169,23 +169,39 @@ pub fn run(
         drop(now);
         for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
             match e {
-                Event::Quit => return Ok(()),
+                Event::Quit => {
+                    leave(&mine, &service, &panel);
+                    return Ok(());
+                }
                 Event::Key(_) | Event::Mouse(_) => match match e {
                     Event::Mouse(m) => panel.mouse(m),
                     Event::Key(k) => panel.key(k),
                     _ => Then::Stay,
                 } {
                     Then::Stay => {}
-                    Then::Close => return Ok(()),
+                    Then::Close => {
+                        leave(&mine, &service, &panel);
+                        return Ok(());
+                    }
                     Then::Open { server, pane } => match own::open(&mine, server, pane) {
-                        Ok(()) => return Ok(()),
+                        Ok(()) => {
+                            leave(&mine, &service, &panel);
+                            return Ok(());
+                        }
                         Err(why) => panel.say(why),
                     },
+                    Then::MissedDone(ids) => {
+                        // not told: the list goes on at the next start of the service, which forgets it anyway
+                        let _ = daneel_client::missed_clear(&mine, &service, &ids);
+                    }
                     Then::Join { host, server, pane } => {
                         let found = mine.enabled_hosts().find(|h| h.name == host);
                         let server = format!("{}-{}", server.pid, server.start_time);
                         match found.map(|h| own::join(&mine, h, &server, pane)) {
-                            Some(Ok(())) => return Ok(()),
+                            Some(Ok(())) => {
+                                leave(&mine, &service, &panel);
+                                return Ok(());
+                            }
                             Some(Err(why)) => panel.say(why),
                             None => panel.say("that machine is not in this configuration"),
                         }
@@ -349,6 +365,14 @@ pub fn run(
                 }
             }
         }
+    }
+}
+
+/// The panel ends: what its list of missed ones showed is seen too (board 47: cleared when the panel is closed after `N` showed it).
+fn leave(config: &Config, service: &Path, panel: &Panel) {
+    let ids = panel.missed_shown();
+    if !ids.is_empty() {
+        let _ = daneel_client::missed_clear(config, service, &ids);
     }
 }
 

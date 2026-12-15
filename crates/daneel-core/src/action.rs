@@ -244,6 +244,13 @@ pub static ACTIONS: &[Action] = &[
         panel: true,
     },
     Action {
+        id: "panel.missed",
+        args: &[],
+        risk: Risk::None,
+        summary: "the notifications that were missed, in place of the queue",
+        panel: true,
+    },
+    Action {
         id: "panel.move",
         args: &[],
         risk: Risk::None,
