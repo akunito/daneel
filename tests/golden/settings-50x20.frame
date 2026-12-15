@@ -16,8 +16,8 @@
                                                   |
                                                   |
                                                   |
- ↑↓ field ←→ section ⏎ edit space toggle / searc… |
- A apply · U revert all · u revert field · Z def… |
+ ↑↓ field ←→ section ⏎ edit / search all keys     |
+ A apply · U revert all · esc close               |
 
 abbbbbbbbbbbbbbbbbbbbbaabbbbbbbbbbaaccccccccaaddda|
 abbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
@@ -37,8 +37,8 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-adddddddddddddddddddddddddddddddddddddddddddddddda|
-adddddddddddddddddddddddddddddddddddddddddddddddda|
+addddddddddddddddddddddddddddddddddddddddddddaaaaa|
+addddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaa|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c9d1dc bg=#171b23 bold

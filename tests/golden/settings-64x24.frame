@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys      |
- A apply · U revert all · u revert field · Z default · E overr… |
+ A apply · U revert all · u revert field · esc close            |
 
 abbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaabbbbbbbbbbaaccccccccaaddda|
 aaaaaaaaaaaaaaaaaaaaaabbbaaddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
@@ -46,7 +46,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 adddddddddddddddddddddddddddddddddddddddddddddddddddddddddaaaaaa|
-adddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddda|
+adddddddddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaa|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c9d1dc bg=#171b23 bold
