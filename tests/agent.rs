@@ -806,6 +806,35 @@ fn new_check_passes_without_tmux() {
                 String::from_utf8_lossy(&o.stdout).into_owned(),
             )
         };
+        // no tmux on the PATH (wc only, which the name's check needs): new-check says so (re-review)
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).expect("mkdir");
+        let wc = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join("wc"))
+            .find(|p| p.exists())
+            .expect("wc");
+        let _ = std::os::unix::fs::symlink(&wc, bin.join("wc"));
+        // the shell by its path: Command looks a bare name up in the child's PATH, which has no shell (measured: NotFound)
+        let sh = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join(shell))
+            .find(|p| p.exists())
+            .expect("the shell");
+        let o = Command::new(&sh)
+            .arg(AGENT)
+            .args(["new-check", "1-1", folder.as_str(), "shell", "n", NONCE])
+            .env_clear()
+            .env("PATH", &bin)
+            .env("HOME", home_s)
+            .output()
+            .expect("spawn agent");
+        assert_eq!(
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            ),
+            (Some(1), "ERR no_tmux\n".to_owned()),
+            "{shell}"
+        );
         assert_eq!(
             run("new-check", None),
             (Some(0), format!("NEWOK {NONCE}\n")),

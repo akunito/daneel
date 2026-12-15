@@ -181,7 +181,11 @@ fn checked(
         Some(2) if last == "ERR unknown_verb" => Ok(Checked::Arguments),
         // its refusals, no tmux, a missing agent and ssh's failures say what new's say; nothing of new's "may be there": a check makes
         // nothing (audit 4)
-        Some(2 | 126 | 127 | 255) => {
+        Some(2 | 126 | 127) => {
+            made(f, nonce, "0-0", host, (folder, program), local).map(|_| Checked::Host)
+        }
+        // ssh's own failure; a local sh that ends 255 is the check's (re-review: new's words say the window may be there)
+        Some(255) if !local => {
             made(f, nonce, "0-0", host, (folder, program), local).map(|_| Checked::Host)
         }
         Some(1) if last == "ERR no_tmux" => {
@@ -521,6 +525,10 @@ mod tests {
             let e = ask(code, out).expect_err("refused");
             assert!(!e.message.contains("may be there"), "{code}: {}", e.message);
         }
+        // this machine's sh ending 255 is the check's, not ssh's
+        let e =
+            checked(&done(255, ""), "n1", "host-a", ("/srv", "shell"), true).expect_err("refused");
+        assert!(!e.message.contains("may be there"), "{}", e.message);
     }
 
     /// The agent's answers to new, as the client takes them: only the NEW line of its nonce, on the server asked for; a hook's line is not it;
