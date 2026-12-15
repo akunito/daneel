@@ -71,8 +71,10 @@ mains() {
 			reached="$reached $(shown "$u")"
 		elif [ -n "$r" ]; then
 			missed="$missed $(shown "$u") (main $r)"
-		else
+		elif [ -s "$tmp/ls" ]; then
 			missed="$missed $(shown "$u") (no answer: $(tail -n 1 "$tmp/ls"))"
+		else
+			missed="$missed $(shown "$u") (no main)"
 		fi
 	done <<EOF
 $push_urls
@@ -82,7 +84,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM HUP
 # streamed as it comes (the pre-push hook runs the gate's record check for minutes) and kept for the reason of a refusal
-{ git push origin HEAD:main 2>&1 || echo $? >"$tmp/rc"; } | tee "$tmp/push" >&2
+# tee dying early sends git SIGPIPE, which the rc file records; tee's own status must not stop a push that landed
+{ git push --progress origin HEAD:main 2>&1 || echo $? >"$tmp/rc"; } | tee "$tmp/push" >&2 || :
 if [ -s "$tmp/rc" ]; then
 	# git's own reason: a hook that declined, a non-fast-forward, the network
 	grep -v -e '^To ' -e 'failed to push some refs' "$tmp/push" | tail -n 6 | sed 's/^/land: git: /' >&2
@@ -108,7 +111,9 @@ if [ -n "$missed" ]; then
 	exit 1
 fi
 while IFS= read -r u; do
-	[ -n "$u" ] && echo "land: $(shown "$u") main is $sha"
+	if [ -n "$u" ]; then
+		echo "land: $(shown "$u") main is $sha"
+	fi
 done <<EOF
 $push_urls
 EOF
