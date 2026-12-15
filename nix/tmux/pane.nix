@@ -53,7 +53,10 @@ let
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
   # pane gave it a title row; measured on 3.7b and 3.8a)
-  titled = "#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}";
+  # A view tab (a window with @daneel_host) always has the row, one pane or not: its header is the view's line (board 45, ANSWER d5b-header (a)).
+  titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
+  # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
+  viewHeader = lib.removeSuffix "\n" (builtins.readFile ../view-header.txt);
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
@@ -102,8 +105,11 @@ in
 {
   lines = [
     ''set-hook -g 'window-layout-changed[12]' 'set -wF pane-border-status "${titled}"' ''
+    # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
+    # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
+    ''set-hook -g 'window-linked[12]' 'set -wF pane-border-status "${titled}"' ''
     ''run-shell -C "#{S:#{W:set -w -t #{window_id} pane-border-status ${titled} ; }}"''
-    ''set -g pane-border-format "${title}"''
+    ''set -g pane-border-format "#{?#{@daneel_host},${viewHeader},${title}}"''
     # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
     ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
     "bind -n MouseDown3Control3 { ${unpressed} ; set-environment -gu DPD_A ; ${menu} }"
@@ -115,6 +121,7 @@ in
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
+    "set-hook -gu 'window-linked[12]'"
     ''run-shell -C "#{S:#{W:set -uw -t #{window_id} pane-border-status ; }}"''
     # and the menu's switch, which is the pane's (audit: it stayed)
     ''run-shell -C "#{S:#{W:#{P:set -pu -t #{pane_id} @daneel_noclicks ; }}}"''

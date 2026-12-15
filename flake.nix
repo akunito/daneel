@@ -758,6 +758,19 @@
                 [ "$fp" = "3,2 20x5" ] || { echo "$t: a shadow made at 3,2 20x5 is $fp" >&2; exit 1; }
                 n=$(grep -o 'new-pane [^ ]* [^ ]*' ${on} | wc -l); b=$(grep -oF 'new-pane -d ${bar.borderless}' ${on} | wc -l)
                 [ "$n" -gt 0 ] && [ "$n" = "$b" ] || { echo "$t: $((n - b)) of $n new-pane in on.conf without borderless" >&2; exit 1; }
+                # A view tab, made the way own.rs makes it (new-window, then set-option -w @daneel_host in the same list, current): its row on
+                # with one pane, and its line the view header (board 45), while a window of here keeps its title; red with no window-linked hook
+                view() { tm new-window -t main: -n v /bin/sh \; set-option -w -t main: @daneel_host hostb; }
+                view; sleep 0.2; vb=$(bs main:v); vh=$(tm display -p -t main:v '#{E:pane-border-format}'); lh=$(tm display -p -t main:0 '#{E:pane-border-format}')
+                tm kill-window -t main:v; tm select-window -t main:0
+                [ "$vb" = top ] || { echo "$t: a view tab of one pane has no title row ($vb)" >&2; exit 1; }
+                # (ASCII only: the sandbox has no UTF-8 locale, and display -p prints › as _)
+                printf '%s' "$vh" | grep -q 'bold\]hostb#\[nobold\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }
+                ! printf '%s' "$lh" | grep -q 'connecting' && printf '%s' "$lh" | grep -qF 'range=control|3' || { echo "$t: a window of here lost its title: $lh" >&2; exit 1; }
+                [ "$(tm show-hooks -g | grep -c 'window-linked\[12\]')" = 1 ] || { echo "$t: no view tab hook" >&2; exit 1; }
+                tm set-hook -gu 'window-linked[12]'; view; sleep 0.2; vb=$(bs main:v); tm kill-window -t main:v; tm select-window -t main:0
+                [ "$vb" != top ] || { echo "$t: with no window-linked hook a view tab still had its row: the check sees nothing" >&2; exit 1; }
+                tm source-file ${on}
                 # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
                 grep -qF 'respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' ${tabMenu} || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
                 tm split-window -d -t main:0 /bin/sh
@@ -771,6 +784,10 @@
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
                 [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
+                [ "$(tm show-hooks -g | grep -c 'window-linked\[12\]')" = 0 ] || { echo "$t: the undo left the view tab hook" >&2; exit 1; }
+                tm set-hook -g 'window-linked[12]' 'display-message x'
+                [ "$(tm show-hooks -g | grep -c 'window-linked\[12\]')" = 1 ] || { echo "$t: a view tab hook left behind passed the check" >&2; exit 1; }
+                tm set-hook -gu 'window-linked[12]'
                 ! tm list-keys -T root | grep -qE ' Mouse(Down|Up|Drag|DragEnd)[13]Control3 ' || { echo "$t: the undo left a title's binding" >&2; exit 1; }
                 # the pane drag's (board 21): its table, its detach hook, its variables
                 [ "$(tm list-keys -T daneel-pane-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the pane drag table" >&2; exit 1; }
