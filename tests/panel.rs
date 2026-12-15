@@ -346,7 +346,7 @@ fn errors_are_errors() {
             CONFIG,
             &["ls", "--host", "host-a"],
             2,
-            "--host goes with panel",
+            "--host goes with panel and doctor",
         ),
         (CONFIG, &["panel", "--host"], 2, "--host needs a name"),
         (r#"{"hosts":{}}"#, &["panel"], 1, "no enabled hosts"),

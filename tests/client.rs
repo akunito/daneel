@@ -121,6 +121,30 @@ fn doctor_is_green_on_healthy_hosts() {
     );
 }
 
+/// Board 40's D and add host: `doctor --host NAME` checks that host only, an off one too (a host being added joins off until it passes); a
+/// name that is not a host is refused.
+#[test]
+fn doctor_checks_one_host_off_or_not() {
+    let Some(h) = hosts("doc1") else { return };
+    let text = format!(
+        r#"{{"hosts":{{"host-a":{{}},"host-b":{{"enabled":false}}}},"ssh":{{"config":"{}"}}}}"#,
+        h.ssh_config().display()
+    );
+    std::fs::write(h.path("config.json"), text).expect("write config");
+    let (rc, v) = json(&h, &["doctor", "--host", "host-b"]);
+    assert_eq!(rc, 0, "{v}");
+    assert!(is_ok(host(&v, "host-b")), "{v}");
+    let hosts = v
+        .get("data")
+        .and_then(|d| d.get("hosts"))
+        .and_then(Value::as_array)
+        .map(<[_]>::len);
+    assert_eq!(hosts, Some(1), "that host only: {v}");
+    let o = daneel(&h, &["doctor", "--host", "nope"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("no host \"nope\" in the configuration"));
+}
+
 /// D21: every fault turns doctor non-green, with that fault's own code, on that host only.
 #[test]
 fn doctor_reports_every_fault_as_itself() {

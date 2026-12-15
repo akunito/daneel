@@ -48,7 +48,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
-  doctor                  check the configuration and every host
+  doctor [--host NAME]    check the configuration and every host, or that one (off or not)
   keys check              the panel's keys: none on two actions, none left without, the letter table (board 38)
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
@@ -295,8 +295,8 @@ fn word(arg: OsString) -> Result<String, Error> {
 
 fn run(a: &Args) -> Result<Output, Error> {
     let words: Vec<&str> = a.words.iter().map(String::as_str).collect();
-    if a.host.is_some() && words.first() != Some(&"panel") {
-        return Err(usage("--host goes with panel"));
+    if a.host.is_some() && !matches!(words.first(), Some(&"panel" | &"doctor")) {
+        return Err(usage("--host goes with panel and doctor"));
     }
     let exporting = words.first() == Some(&"export");
     match a.format.as_deref() {
@@ -409,7 +409,18 @@ fn run(a: &Args) -> Result<Output, Error> {
             })
         }
         #[cfg(feature = "client")]
-        ["doctor"] => Ok(daneel_client::doctor(&load(a)?, runtime().as_deref())?.into()),
+        ["doctor"] => {
+            let mut c = load(a)?;
+            // board 40's D and add host: one host, off ones too (a host being added joins off until this passes)
+            if let Some(h) = &a.host {
+                c.hosts.retain(|x| x.name == *h);
+                let Some(one) = c.hosts.first_mut() else {
+                    return Err(usage(format!("no host {h:?} in the configuration")));
+                };
+                one.enabled = true;
+            }
+            Ok(daneel_client::doctor(&c, runtime().as_deref())?.into())
+        }
         #[cfg(feature = "client")]
         ["keys", "check"] => Ok(daneel_client::keys_check(&load(a)?).into()),
         #[cfg(feature = "client")]
