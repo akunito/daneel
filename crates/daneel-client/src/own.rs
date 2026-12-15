@@ -2,8 +2,9 @@
 
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
+use daneel_core::theme;
 use daneel_proto::MIRROR_OPTION;
-use daneel_transport::local_tmux;
+use daneel_transport::{local_tmux, local_tmux_opened};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -68,7 +69,8 @@ fn named(config: &Config, name: &str) -> Result<Client, &'static str> {
 }
 
 /// The client of this machine that was used last (its `client_activity`), for what the service does on its own, as a desktop
-/// notification's button: nobody names a client there. Not a control-mode client (nobody's terminal). Equal times: the first listed.
+/// notification's button: nobody names a client there. Not a control-mode client (nobody's terminal). Equal times: the one listed last
+/// (tmux lists by creation, so the newest).
 pub fn active_client(config: &Config) -> Option<String> {
     let all = local_tmux(
         config,
@@ -79,8 +81,12 @@ pub fn active_client(config: &Config) -> Option<String> {
         ],
         DEADLINE,
     )?;
+    active_of(&all).map(str::to_owned)
+}
+
+fn active_of(listed: &str) -> Option<&str> {
     let mut best: Option<(i64, &str)> = None;
-    for l in all.lines() {
+    for l in listed.lines() {
         let mut f = l.splitn(3, ' ');
         let (Some(flags), Some(at), Some(name)) = (f.next(), f.next(), f.next()) else {
             continue;
@@ -89,11 +95,11 @@ pub fn active_client(config: &Config) -> Option<String> {
             continue;
         }
         let Ok(at) = at.parse::<i64>() else { continue };
-        if best.is_none_or(|b| at > b.0) {
+        if best.is_none_or(|b| at >= b.0) {
             best = Some((at, name));
         }
     }
-    best.map(|b| b.1.to_owned())
+    best.map(|b| b.1)
 }
 
 /// Takes the client that the panel is in to the pane. `Err`: why not.
@@ -306,13 +312,17 @@ pub fn prefix(config: &Config) -> Option<Prefix> {
     Some(Prefix { key, keys })
 }
 
-/// tmux's arguments for the panel's popup on `client`, as the bar's click opens it but for a client named: `-c`, since the service has no client
-/// of its own, and DANEEL_CLIENT for what the panel does for it. `None`: a program a shell would misread.
-fn panel_popup(program: &str, client: &str, size: (u8, u8)) -> Option<Vec<String>> {
+/// tmux's arguments for the panel's popup on `client`: the bar's (nix/tmux/bar.nix `popup`, which exists only there) with its colours (the
+/// theme's, as menu.rs's popups have them) and its sizes, narrow client (`width` < 140): 96% × 90%; else `panel.size`. Not its `-y`, which is a
+/// format for the client's own popup height. `-c`, since the service has no client of its own, and DANEEL_CLIENT for what the panel does
+/// for it. `None`: a program a shell would misread.
+fn panel_popup(program: &str, client: &str, width: u32, size: (u8, u8)) -> Option<Vec<String>> {
     // display-popup expands formats in its command: a # is no part of a path here
     if !crate::menu::shell_safe(program) || program.contains('#') {
         return None;
     }
+    let (w, h) = if width < 140 { (96, 90) } else { size };
+    let c = |v: u32| format!("#{v:06x}");
     Some(
         [
             "display-popup",
@@ -322,10 +332,14 @@ fn panel_popup(program: &str, client: &str, size: (u8, u8)) -> Option<Vec<String
             "-E",
             "-b",
             "rounded",
+            "-S",
+            &format!("fg={},bg={}", c(theme::UI), c(theme::PANEL)),
+            "-s",
+            &format!("bg={},fg={}", c(theme::PANEL), c(theme::TEXT)),
             "-w",
-            &format!("{}%", size.0),
+            &format!("{w}%"),
             "-h",
-            &format!("{}%", size.1),
+            &format!("{h}%"),
             "-e",
             &format!("DANEEL_CLIENT={client}"),
             &format!("'{program}' panel"),
@@ -335,17 +349,29 @@ fn panel_popup(program: &str, client: &str, size: (u8, u8)) -> Option<Vec<String
     )
 }
 
-/// Opens the panel's popup on the client named: a desktop notification's "Open the panel".
+/// Opens the panel's popup on the client named: a desktop notification's "Open the panel". display-popup run from outside tmux waits until
+/// its popup closes (measured on 3.7b, as menu.rs's display-menu): `local_tmux_opened` starts it and watches it only for `SETTLE`.
 pub fn panel_for(config: &Config, name: &str) -> Result<(), &'static str> {
     let client = named(config, name)?;
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    let args = panel_popup(program, &client.name, config.bar.panel_size)
+    let width = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-c",
+            &client.name,
+            "-p",
+            "#{client_width}",
+        ],
+        DEADLINE,
+    )
+    .and_then(|w| w.trim().parse().ok())
+    .unwrap_or(0);
+    let args = panel_popup(program, &client.name, width, config.bar.panel_size)
         .ok_or("daneel has a name a command would misread")?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or("tmux did not take it")
+    local_tmux_opened(config, &args, Duration::from_millis(300)).map_err(|_| "tmux did not take it")
 }
 
 /// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its
@@ -979,7 +1005,15 @@ pub fn show(config: &Config, host: &str, server: ServerId, pane: i64) -> Result<
     if config.self_name.as_deref() == Some(host) {
         return open(config, server.pid, pane);
     }
-    show_as(config, &client(config)?, host, server, pane)
+    // the host before the client: an unknown one is said so, outside of tmux too
+    let found = config.enabled_hosts().find(|c| c.name == host);
+    let found = found.ok_or("that machine is not in this configuration")?;
+    join(
+        config,
+        found,
+        &format!("{}-{}", server.pid, server.start_time),
+        pane,
+    )
 }
 
 /// `show` for the client named.
@@ -1120,7 +1154,7 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup};
+    use super::{active_of, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup};
     use crate::Stale;
     use crate::panel::{Health, HostPanes, PaneRow, ServerId};
     use daneel_core::state::{AgentState, Block};
@@ -1128,11 +1162,58 @@ mod tests {
 
     #[test]
     fn the_panel_popup_names_its_client() {
-        let a = panel_popup("/bin/daneel", "/dev/pts/3", (66, 68)).expect("safe");
+        let a = panel_popup("/bin/daneel", "/dev/pts/3", 200, (66, 68)).expect("safe");
         assert_eq!(a[..4], ["display-popup", "-c", "/dev/pts/3", "-E"]);
         assert!(a.contains(&"DANEEL_CLIENT=/dev/pts/3".to_owned()), "{a:?}");
         assert_eq!(a.last().map(String::as_str), Some("'/bin/daneel' panel"));
-        assert_eq!(panel_popup("/a'b/daneel", "c", (66, 68)), None);
+        assert_eq!(panel_popup("/a'b/daneel", "c", 200, (66, 68)), None);
+    }
+
+    #[test]
+    fn the_panel_popup_is_the_bars_size() {
+        let at = |w| panel_popup("/bin/daneel", "c", w, (66, 68)).expect("safe");
+        let has = |a: &[String], w: &str, h: &str| {
+            a.windows(4)
+                .any(|x| x[0] == "-w" && x[1] == w && x[2] == "-h" && x[3] == h)
+        };
+        assert!(has(&at(139), "96%", "90%"));
+        assert!(has(&at(140), "66%", "68%"));
+        assert!(at(200).contains(&"-S".to_owned()) && at(200).contains(&"-s".to_owned()));
+    }
+
+    /// The machine is looked for before the client: an unknown one is said so where there is no tmux client at all.
+    #[test]
+    fn an_unknown_machine_is_said_before_the_client() {
+        let tree = daneel_json::parse(
+            r#"{"hosts":{"host-a":{}},"tmux":{"socket":"/nonexistent/daneel-test.sock"}}"#,
+        )
+        .expect("json");
+        let config = daneel_core::config::from_value(tree).expect("config");
+        let server = ServerId {
+            pid: 1,
+            start_time: 2,
+        };
+        assert_eq!(
+            super::show(&config, "host-z", server, 3),
+            Err("that machine is not in this configuration")
+        );
+    }
+
+    /// The client used last, not a control-mode one; on a tie the one listed last (the newest).
+    #[test]
+    fn the_client_used_last() {
+        let listed = "attached,focused 100 /dev/pts/1\nattached 100 /dev/pts/2\ncontrol-mode,attached 900 ctl\nattached 50 /dev/pts/3\n";
+        assert_eq!(active_of(listed), Some("/dev/pts/2"));
+        assert_eq!(
+            active_of("attached 7 /dev/pts/1\nattached 9 /dev/pts/4\n"),
+            Some("/dev/pts/4")
+        );
+        assert_eq!(active_of("control-mode 5 ctl\nbad line\n"), None);
+        assert_eq!(active_of(""), None);
+        assert_eq!(
+            active_of("attached 1 name with spaces\n"),
+            Some("name with spaces")
+        );
     }
 
     fn pane(state: Option<AgentState>, snoozed: i64) -> PaneRow {

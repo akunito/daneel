@@ -613,16 +613,8 @@ fn pressed_in(
             let Some((host, server, pane)) = crate::missed::parse_key(key) else {
                 return "no item".to_owned();
             };
-            // still waiting, here and not snoozed: else it has left, and the press does nothing
-            let waits = rows.iter().any(|h| {
-                h.name == host
-                    && h.server.is_some_and(|s| {
-                        (s.pid, s.start_time) == (i64::from(server.0), server.1 as i64)
-                    })
-                    && h.panes
-                        .iter()
-                        .any(|r| r.pane_id == i64::from(pane) && panel::queued(r))
-            });
+            // still waiting and not snoozed: else it has left, and the press does nothing
+            let waits = still_waits(&rows, host, server, pane);
             if !waits {
                 return "item gone".to_owned();
             }
@@ -654,6 +646,18 @@ fn pressed_in(
             format!("failed: {why}")
         }
     }
+}
+
+/// Whether the item is still queued: its host answered with the same server, and the pane waits and is not snoozed.
+fn still_waits(rows: &[panel::HostPanes], host: &str, server: (u32, u64), pane: u32) -> bool {
+    rows.iter().any(|h| {
+        h.name == host
+            && h.server
+                .is_some_and(|s| (s.pid, s.start_time) == (i64::from(server.0), server.1 as i64))
+            && h.panes
+                .iter()
+                .any(|r| r.pane_id == i64::from(pane) && panel::queued(r))
+    })
 }
 
 /// Whether any host's last answer has a pane that asks, erred or is done: else the notification thread asks tmux nothing.
@@ -2019,6 +2023,52 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A press on a button of a notification whose item has left (answered, snoozed, another server, another host) finds it so.
+    #[test]
+    fn an_item_that_has_left_is_not_waiting() {
+        use crate::panel::{Health, HostPanes, PaneRow, ServerId};
+        let pane = |state: Option<AgentState>, snoozed| PaneRow {
+            session: "s".into(),
+            window: 1,
+            pane_id: 4,
+            window_name: "w".into(),
+            command: "claude".into(),
+            state,
+            path: "/".into(),
+            title: String::new(),
+            activity: 0,
+            snoozed,
+        };
+        let host = |state, snoozed| HostPanes {
+            name: "host-a".into(),
+            health: Health::Ok,
+            age: Some(Duration::ZERO),
+            server: Some(ServerId {
+                pid: 10,
+                start_time: 20,
+            }),
+            panes: vec![pane(state, snoozed)],
+            rejected: 0,
+            stale: crate::Stale::DEFAULT,
+            down: None,
+            missed: Vec::new(),
+        };
+        let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));
+        let here = [host(asks, 0)];
+        assert!(still_waits(&here, "host-a", (10, 20), 4));
+        assert!(!still_waits(&here, "host-b", (10, 20), 4), "another host");
+        assert!(!still_waits(&here, "host-a", (11, 20), 4), "another server");
+        assert!(!still_waits(&here, "host-a", (10, 20), 5), "another pane");
+        assert!(
+            !still_waits(&[host(None, 0)], "host-a", (10, 20), 4),
+            "answered"
+        );
+        assert!(
+            !still_waits(&[host(asks, 99)], "host-a", (10, 20), 4),
+            "snoozed"
+        );
+    }
 
     /// Board 44 + ANSWER d5a-park (b): parked once the same trouble for a person has lasted 30 s; another code starts over; a fault a retry
     /// may mend never parks.

@@ -1753,7 +1753,7 @@ fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBu
     let calls = l.h.path("calls-fifo");
     std::fs::create_dir_all(&calls).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) mkfifo '{dir}'/$$.fifo ;; esac\necho 7\ncase \" $* \" in *' -A '*) read a <'{dir}'/$$.fifo; echo \"$a\" ;; esac\n",
+        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\necho 7\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
         said = said.display(),
         fail = l.h.path("fail-next").display(),
         dir = calls.display()
@@ -1770,20 +1770,32 @@ fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBu
     Some((l, said, calls))
 }
 
-/// The pids of the fake notify-send children, as their fifos name them, oldest first.
+/// The pids of the fake notify-send children, as their fifos name them (`SEQUENCE-PID.fifo`), in the order they were started.
 fn fakes(calls: &std::path::Path) -> Vec<u32> {
-    let mut pids: Vec<u32> = std::fs::read_dir(calls)
+    let mut names: Vec<String> = std::fs::read_dir(calls)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".fifo")?.parse().ok())
+        .filter_map(|e| {
+            e.file_name()
+                .to_str()?
+                .strip_suffix(".fifo")
+                .map(str::to_owned)
+        })
         .collect();
-    pids.sort_unstable();
-    pids
+    names.sort_unstable();
+    names
+        .iter()
+        .filter_map(|n| n.split_once('-')?.1.parse().ok())
+        .collect()
 }
 
+/// `kill -0`, as a program with an argv: whether the process is there (a zombie is: a child that is not reaped counts as alive).
 fn alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
+    std::process::Command::new("sh")
+        .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", &pid.to_string()])
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[track_caller]
@@ -1816,7 +1828,13 @@ fn the_fake(calls: &std::path::Path, nth: usize) -> u32 {
 }
 
 fn press(calls: &std::path::Path, pid: u32, name: &str) {
-    std::fs::write(calls.join(format!("{pid}.fifo")), format!("{name}\n")).expect("press");
+    let suffix = format!("-{pid}.fifo");
+    let fifo = std::fs::read_dir(calls)
+        .expect("read")
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().ends_with(&suffix))
+        .expect("the fifo of that fake");
+    std::fs::write(fifo.path(), format!("{name}\n")).expect("press");
 }
 
 /// "Open" (and a click on the body, the default action) takes the client to the window of the pane that asks.
@@ -2043,6 +2061,28 @@ fn the_group_button_opens_the_panel() {
         );
     }
     press(&calls, pid, "panel");
+    // display-popup run from outside tmux waits until its popup closes (measured): the press must not wait for it, fail, or toast a failure
+    let log = l.h.path("service.log");
+    daneel_lab::until(
+        "the press is logged",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let t = std::fs::read_to_string(&log).unwrap_or_default();
+            if t.contains("notify.pressed") {
+                Ok(())
+            } else {
+                Err(t)
+            }
+        },
+    );
+    let t = std::fs::read_to_string(&log).unwrap_or_default();
+    let said = t
+        .lines()
+        .find(|l| l.contains("notify.pressed"))
+        .unwrap_or("");
+    assert!(said.contains("\"panel\""), "{said}");
+    assert!(!said.contains("failed"), "{said}");
     daneel_lab::until(
         "a client shows the panel",
         Duration::from_secs(15),
@@ -2052,13 +2092,16 @@ fn the_group_button_opens_the_panel() {
                 .iter()
                 .map(|w| l.h.tmux("outer", &["capture-pane", "-p", "-t", w]))
                 .collect();
-            if t.contains("need you ·") || t.contains("filter by host") {
+            if t.contains("filter by host") {
                 Ok(())
             } else {
                 Err(t)
             }
         },
     );
+    let toast =
+        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"]);
+    assert!(!toast.contains("tmux did not take it"), "{toast}");
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.

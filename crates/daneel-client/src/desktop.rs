@@ -32,6 +32,8 @@ pub struct Desktop {
     child: Option<Child>,
     /// The generation and the keys of the notification the last child belongs to.
     current: Option<(u64, Vec<String>)>,
+    /// Presses of `current` that came while a replace waited for its new child's id: `pressed` hands them out first.
+    held: Vec<(Pressed, Vec<String>)>,
     generation: u64,
     rx: Receiver<(u64, Msg)>,
     tx: Sender<(u64, Msg)>,
@@ -67,6 +69,37 @@ fn classify(first: bool, group: bool, line: &str) -> Line {
         };
     }
     pressed(group, line).map_or(Line::Other, Line::Press)
+}
+
+/// Waits for the id of the child of generation `serial`. A press of `current`, the notification that is on the screen, is kept in `held`: a
+/// click during a replace is not lost, even when the replace fails. Anything else of another generation is dropped.
+fn wait_id(
+    rx: &Receiver<(u64, Msg)>,
+    serial: u64,
+    current: Option<&(u64, Vec<String>)>,
+    held: &mut Vec<(Pressed, Vec<String>)>,
+    limit: Duration,
+) -> Result<u32, String> {
+    let end = Instant::now() + limit;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok((g, Msg::Id(id))) if g == serial => return Ok(id),
+            Ok((g, Msg::Bad(t))) if g == serial => {
+                return Err(format!("notify-send said {t:?}, not an id"));
+            }
+            Ok((g, Msg::Ended(e))) if g == serial => return Err(format!("notify-send: {e}")),
+            Ok((g, Msg::Press(p))) => {
+                if let Some((cur, keys)) = current
+                    && g == *cur
+                {
+                    held.push((p, keys.clone()));
+                }
+            }
+            Ok(_) => {}
+            Err(_) => return Err("notify-send: no id in time".to_owned()),
+        }
+    }
 }
 
 fn read_lines(serial: u64, group: bool, out: impl Read, err: impl Read, tx: &Sender<(u64, Msg)>) {
@@ -122,6 +155,7 @@ impl Desktop {
             snooze_minutes,
             child: None,
             current: None,
+            held: Vec::new(),
             generation: 0,
             rx,
             tx,
@@ -131,7 +165,7 @@ impl Desktop {
     /// What was pressed since the last call, with the keys of the notification it was on; a press on one that was replaced or closed is not
     /// here. A child that ended by itself (a click, a dismissal) is reaped.
     pub fn pressed(&mut self) -> Vec<(Pressed, Vec<String>)> {
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.held);
         while let Ok((g, m)) = self.rx.try_recv() {
             if let (Msg::Press(p), Some((cur, keys))) = (m, &self.current)
                 && g == *cur
@@ -148,7 +182,7 @@ impl Desktop {
     }
 
     /// Kills and reaps the waiting child: a replace does it before the new one starts, a close after busctl said so (the child exits by itself
-    /// then, (C); the kill covers a server that does not), and a drop.
+    /// then, (C); the kill covers a server that does not), and `Drop`.
     fn stop(&mut self) {
         self.current = None;
         if let Some(mut c) = self.child.take() {
@@ -165,7 +199,8 @@ impl Desktop {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Linux: SIGTERM to it when this thread ends, so that a service that is killed leaves none behind (the thread lives as long as the
-        // process). Elsewhere only `stop` and the drop remove it.
+        // process). Not on macOS, which has no such call: a service that is stopped there leaves notify-send waiting until the notification is
+        // dismissed (a known limit; the service ends by a signal, so `Drop` does not run either).
         daneel_sys::new_session(&mut c);
         let mut child = c.spawn().map_err(|e| format!("notify-send: {e}"))?;
         let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
@@ -183,19 +218,13 @@ impl Desktop {
             let _ = child.wait();
             return Err("notify-send: no thread for its output".to_owned());
         }
-        let end = Instant::now() + DEADLINE;
-        let said = loop {
-            let left = end.saturating_duration_since(Instant::now());
-            match self.rx.recv_timeout(left) {
-                Ok((g, Msg::Id(id))) if g == serial => break Ok(id),
-                Ok((g, Msg::Bad(t))) if g == serial => {
-                    break Err(format!("notify-send said {t:?}, not an id"));
-                }
-                Ok((g, Msg::Ended(e))) if g == serial => break Err(format!("notify-send: {e}")),
-                Ok(_) => {}
-                Err(_) => break Err("notify-send: no id in time".to_owned()),
-            }
-        };
+        let said = wait_id(
+            &self.rx,
+            serial,
+            self.current.as_ref(),
+            &mut self.held,
+            DEADLINE,
+        );
         match said {
             Ok(id) => {
                 // the old one only now: if the new one had failed, the old notification keeps its buttons; it waits harmlessly until
@@ -296,8 +325,10 @@ fn run(program: &str, args: &[String]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, classify};
+    use super::{Line, Msg, classify, wait_id};
     use daneel_infra::notify::Pressed;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     #[test]
     fn the_childs_lines() {
@@ -316,5 +347,43 @@ mod tests {
         assert_eq!(classify(false, true, "panel"), Line::Press(Pressed::Panel));
         assert_eq!(classify(false, true, "snooze"), Line::Other);
         assert_eq!(classify(false, false, ""), Line::Other);
+    }
+
+    /// A press of the notification on the screen that comes while the replacement waits for its id is kept; a line of a generation that is
+    /// neither is ignored.
+    #[test]
+    fn a_press_during_a_replace_is_kept() {
+        let (tx, rx) = channel();
+        let current = (1, vec!["k".to_owned()]);
+        tx.send((1, Msg::Press(Pressed::Open))).expect("send");
+        tx.send((0, Msg::Press(Pressed::Snooze))).expect("send");
+        tx.send((0, Msg::Id(5))).expect("send");
+        tx.send((2, Msg::Id(9))).expect("send");
+        let mut held = Vec::new();
+        let got = wait_id(
+            &rx,
+            2,
+            Some(&current),
+            &mut held,
+            Duration::from_millis(200),
+        );
+        assert_eq!(got, Ok(9), "the stale generation's id is no answer");
+        assert_eq!(held, [(Pressed::Open, vec!["k".to_owned()])]);
+        // a failed replace keeps it too
+        tx.send((1, Msg::Press(Pressed::Snooze))).expect("send");
+        tx.send((3, Msg::Ended("no".to_owned()))).expect("send");
+        let got = wait_id(
+            &rx,
+            3,
+            Some(&current),
+            &mut held,
+            Duration::from_millis(200),
+        );
+        assert_eq!(got, Err("notify-send: no".to_owned()));
+        assert_eq!(held.len(), 2);
+        assert_eq!(
+            wait_id(&rx, 4, None, &mut held, Duration::from_millis(20)),
+            Err("notify-send: no id in time".to_owned())
+        );
     }
 }
