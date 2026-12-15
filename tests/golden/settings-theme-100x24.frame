@@ -1,54 +1,76 @@
  daneel settings › theme   host-a · files                                                       esc |
- General          1   theme  0 fields                                 pending · 0                   |
+ General          0   theme  24 fields · 20 tokens, no colour, glyph… pending · 0                   |
  Hosts            0                                                                                 |
- Bar              6   nothing here yet                                nothing pending               |
- Mouse & drag     1   theme tokens come with D6c: today they are      A apply  U revert all         |
- Keys             1   built in                                                                      |
- Theme            0                                                                                 |
- Motion           0                                                                                 |
- Notifications    0                                                                                 |
+ Bar              0     key            value     source      scope    nothing pending               |
+ Mouse & drag     0     theme.name     dark      config.toml machine  A apply  U revert all         |
+ Keys             0     the colour set; each token below replaces on…                               |
+ Theme            4     theme.no_color auto      default     machine                                |
+ Motion           0     theme.glyphs   unicode   default     machine                                |
+ Notifications    0     theme.contrast warn      default     machine                                |
  Privacy & expo…  0                                                                                 |
- Plugins          0                                                                                 |
- Advanced         0                                                                                 |
-                                                                                                    |
- layers, last wins                                                                                  |
- default                                                                                            |
- config.toml                                                                                        |
- config.d/*                                                                                         |
- machine.host-a                                                                                     |
- local.toml                                                                                         |
-                                                                                                    |
-                                                                                                    |
-                                                                                                    |
+ Plugins          0     token       dark      light   us… contrast                                  |
+ Advanced         0     ground      #14181f   #f7f8fa te… ground                                    |
+                        status      #1b2029   #e8ebf0 th… ground                                    |
+ layers, last wins      text        #c9d1dc   #262b35 te… 8.3 · 10.5                                |
+ default                dim         #949dad   #535c6b se… 4.7 · 4.9                                 |
+ config.toml            active      #82aaff   #2b56c9 se… 5.5 · 4.7                                 |
+ config.d/*             ui          #c49bff   #7339c4 da… 5.8 · 4.9                                 |
+ machine.host-a         host        #7fd4d9   #0b666c ho… 6.8 · 4.9                                 |
+ local.toml             asks        #ff9e64   #9e3f00 as… 6.3 · 4.9                                 |
+                        error       #f27a80   #b8243a er… 4.8 · 4.6                                 |
+                        done        #8fd18b   #2d6e31 do… 7.1 · 4.5                                 |
+                        working     #e6c07b   #7d5800 wo… 7.4 · 4.7                                 |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                          |
- A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I expl… |
+ A apply · u revert · Z default · y copy as Nix · I explain                                         |
 
 .aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.......................................................bbb.|
-cccccccccccccccccccc..aaaaa..bbbbbbbb.................................aaaaaaaaaaa...................|
+cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.aaaaaaaaaaa...................|
 cccccccccccccccccccc................................................................................|
-cccccccccccccccccccc..cccccccccccccccc................................bbbbbbbbbbbbbbb...............|
-cccccccccccccccccccc..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......ccccccccccccccccccccc.........|
-cccccccccccccccccccc..bbbbbbbb......................................................................|
-dddddddddddddddddddd................................................................................|
+cccccccccccccccccccc....bbb............bbbbb.....bbbbbb......bbbbb....bbbbbbbbbbbbbbb...............|
+cccccccccccccccccccc..ddddddddddddddddddddddddddddddddddddddddddddddd.ccccccccccccccccccccc.........|
+cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
+dddddddddddddddddddd....cccccccccccccc.cccc......bbbbbbb.....bbbbbbb................................|
+cccccccccccccccccccc....cccccccccccc...ccccccc...bbbbbbb.....bbbbbbb................................|
+cccccccccccccccccccc....cccccccccccccc.cccc......bbbbbbb.....bbbbbbb................................|
 cccccccccccccccccccc................................................................................|
-cccccccccccccccccccc................................................................................|
-cccccccccccccccccccc................................................................................|
-cccccccccccccccccccc................................................................................|
-cccccccccccccccccccc................................................................................|
-....................................................................................................|
-.bbbbbbbbbbbbbbbbb..................................................................................|
-.bbbbbbb............................................................................................|
-.bbbbbbbbbbb........................................................................................|
-.bbbbbbbbbb.........................................................................................|
-.bbbbbbbbbbbbbb.....................................................................................|
-.bbbbbbbbbb.........................................................................................|
-....................................................................................................|
-....................................................................................................|
-....................................................................................................|
+cccccccccccccccccccc....bbbbb.......bbbb......bbbbb...bbb.bbbbbbbb..................................|
+cccccccccccccccccccc....cccccc....e.ccccccc.f.bbbbbbb.ccc.bbbbbb....................................|
+........................cccccc....g.ccccccc.h.bbbbbbb.ccc.bbbbbb....................................|
+.bbbbbbbbbbbbbbbbb......cccc......i.ccccccc.j.bbbbbbb.ccc.bbbbbbbbbb................................|
+.bbbbbbb................ccc.......k.ccccccc.l.bbbbbbb.ccc.bbbbbbbbb.................................|
+.bbbbbbbbbbb............cccccc....m.ccccccc.n.bbbbbbb.ccc.bbbbbbbbb.................................|
+.bbbbbbbbbb.............cc........o.ccccccc.p.bbbbbbb.ccc.bbbbbbbbb.................................|
+.bbbbbbbbbbbbbb.........cccc......q.ccccccc.r.bbbbbbb.ccc.bbbbbbbbb.................................|
+.bbbbbbbbbb.............cccc......s.ccccccc.t.bbbbbbb.ccc.bbbbbbbbb.................................|
+........................ccccc.....u.ccccccc.v.bbbbbbb.ccc.bbbbbbbbb.................................|
+........................cccc......w.ccccccc.x.bbbbbbb.ccc.bbbbbbbbb.................................|
+........................ccccccc...y.ccccccc.z.bbbbbbb.ccc.bbbbbbbbb.................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.........................................|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad
 c: fg=#c9d1dc
 d: fg=#c9d1dc bg=#2a3242
+e: fg=#c9d1dc bg=#14181f
+f: fg=#c9d1dc bg=#f7f8fa
+g: fg=#c9d1dc bg=#1b2029
+h: fg=#c9d1dc bg=#e8ebf0
+i: fg=#c9d1dc bg=#c9d1dc
+j: fg=#c9d1dc bg=#262b35
+k: fg=#c9d1dc bg=#949dad
+l: fg=#c9d1dc bg=#535c6b
+m: fg=#c9d1dc bg=#82aaff
+n: fg=#c9d1dc bg=#2b56c9
+o: fg=#c9d1dc bg=#c49bff
+p: fg=#c9d1dc bg=#7339c4
+q: fg=#c9d1dc bg=#7fd4d9
+r: fg=#c9d1dc bg=#0b666c
+s: fg=#c9d1dc bg=#ff9e64
+t: fg=#c9d1dc bg=#9e3f00
+u: fg=#c9d1dc bg=#f27a80
+v: fg=#c9d1dc bg=#b8243a
+w: fg=#c9d1dc bg=#8fd18b
+x: fg=#c9d1dc bg=#2d6e31
+y: fg=#c9d1dc bg=#e6c07b
+z: fg=#c9d1dc bg=#7d5800
