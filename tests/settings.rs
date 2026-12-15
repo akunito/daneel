@@ -33,6 +33,21 @@ impl Pop {
         self.t.ok(&["capture-pane", "-p", "-t", "lab:0"])
     }
 
+    /// A file once it says `want`: after a second Apply the screen still says the first one's "applied 1", so the screen cannot tell that
+    /// the second was written (found flaky, 1 in 6).
+    #[track_caller]
+    fn file_says(&self, name: &str, want: &str) {
+        until(
+            &format!("{name} to say {want:?}"),
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                let f = self.file(name);
+                if f == want { Ok(()) } else { Err(f) }
+            },
+        )
+    }
+
     #[track_caller]
     fn sees(&self, what: &str) -> String {
         until(
@@ -238,9 +253,8 @@ fn naming_the_machine_opens_its_table() {
     p.send(&["Space"]);
     p.sees("●1 pending");
     p.send(&["A"]);
-    p.sees("applied 1");
-    assert_eq!(
-        p.file("config.toml"),
-        format!("{SHARED}\n[machine.host-c.bar]\nclock = false\n")
+    p.file_says(
+        "config.toml",
+        &format!("{SHARED}\n[machine.host-c.bar]\nclock = false\n"),
     );
 }
