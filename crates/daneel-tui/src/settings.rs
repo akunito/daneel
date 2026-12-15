@@ -965,6 +965,16 @@ impl Settings {
             .filter(|(k, _)| k.starts_with(KEYS_PREFIX))
             .flat_map(|(_, t)| key_list(t))
             .collect();
+        // all or nothing: the file's own fields first, then the others (re-review D6b2 1: a locked imported field after the others had
+        // changed left a key taken from one and given to none)
+        for (key, _) in &changes {
+            if let Some(f) = self.fields.iter().find(|f| f.key == *key)
+                && let Some(why) = self.why_not(f, self.target(f))
+            {
+                self.said = Some(format!("nothing imported: {why}"));
+                return;
+            }
+        }
         let others = match self.without(&skip, &given) {
             Ok(o) => o,
             Err(why) => {
@@ -972,8 +982,9 @@ impl Settings {
                 return;
             }
         };
-        let (mut done, mut refused) = (0, 0);
-        for (key, text) in changes.into_iter().chain(others) {
+        let from_file = changes.len();
+        let (mut done, mut moved) = (0, 0);
+        for (n, (key, text)) in changes.into_iter().chain(others).enumerate() {
             // what is in effect already, as keys and not as text ("n" is ["n"]), is no change
             let now = self.fields.iter().find(|f| f.key == key).and_then(|f| {
                 match self.pending_of(&f.key) {
@@ -986,26 +997,28 @@ impl Settings {
             if same_keys || now.as_deref() == Some(text.as_str()) {
                 continue;
             }
-            let was = self.pending.len();
-            let same = self.pending_of(&key).map(|p| p.to.clone());
-            if self.change_key(&key, Some(text)).is_none() {
-                refused += 1;
-            } else if self.pending.len() != was
-                || self.pending_of(&key).map(|p| p.to.clone()) != same
-            {
-                // only what changes something counts (audit D6b2 4)
-                done += 1;
+            if self.change_key(&key, Some(text)).is_some() {
+                // only what changes something counts (audit D6b2 4); the others apart (re-review D6b2 2)
+                if n < from_file {
+                    done += 1;
+                } else {
+                    moved += 1;
+                }
             }
         }
-        let why = self.said.take().filter(|_| refused > 0);
-        let mut said = format!(
-            "imported {done} key{} · {left} other{} left out (config import takes those)",
-            if done == 1 { "" } else { "s" },
-            if left == 1 { "" } else { "s" }
-        );
-        if let Some(why) = why {
-            said.push_str(&format!(" · {refused} refused: {why}"));
+        let mut said = format!("imported {done} key{}", if done == 1 { "" } else { "s" });
+        if moved > 0 {
+            let one = moved == 1;
+            said.push_str(&format!(
+                " · {moved} other action{} lose{} a key",
+                if one { "" } else { "s" },
+                if one { "s" } else { "" }
+            ));
         }
+        said.push_str(&format!(
+            " · {left} other setting{} left out (config import takes those)",
+            if left == 1 { "" } else { "s" }
+        ));
         self.said = Some(said);
     }
 
@@ -2363,7 +2376,7 @@ mod tests {
         assert_eq!(pend(&s, "panel.keys.down"), Some("[\"n\", \"[\"]"));
         assert_eq!(
             s.said.as_deref(),
-            Some("imported 3 keys · 5 others left out (config import takes those)")
+            Some("imported 3 keys · 5 other settings left out (config import takes those)")
         );
         assert_eq!(import_changes(&Json::Int(1)), (Vec::new(), 1));
     }
@@ -2416,7 +2429,7 @@ mod tests {
         assert!(
             s.said
                 .as_deref()
-                .is_some_and(|m| m.starts_with("imported 3 keys · 0 others")),
+                .is_some_and(|m| m.starts_with("imported 3 keys · 0 other settings")),
             "{:?}",
             s.said
         );
@@ -2466,7 +2479,7 @@ mod tests {
         assert!(
             s.said
                 .as_deref()
-                .is_some_and(|t| t.starts_with("imported 2 keys")),
+                .is_some_and(|t| t.starts_with("imported 1 key · 1 other action loses a key ·")),
             "{:?}",
             s.said
         );
@@ -2487,6 +2500,20 @@ mod tests {
             "{:?}",
             s.said
         );
+        // an imported field that cannot change (no self.name: no machine table) changes nothing at all, the others neither
+        let e = tmp("import-locked");
+        std::fs::write(e.join("local.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
+        let mut s = load(&e);
+        s.import(&tree);
+        assert!(s.pending.is_empty(), "{:?}", s.pending);
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.starts_with("nothing imported")),
+            "{:?}",
+            s.said
+        );
+        std::fs::remove_dir_all(&e).expect("rm");
         // the value in effect already: nothing counted
         std::fs::write(d.join("same.toml"), "[panel.keys]\ndown = [\"n\"]\n").expect("write");
         let mut s = load(&d);

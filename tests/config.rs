@@ -890,7 +890,7 @@ fn keys_check_says_what_moved() {
     assert_eq!(rc, Some(0));
     assert!(text.contains("⚠ no key: seen\n"), "{text}");
     assert!(
-        text.contains("⚠ x is seen's in the letter table, open's here (letter)\n"),
+        text.contains("⚠ x is seen's in the letter table, open's here\n"),
         "{text}"
     );
 }

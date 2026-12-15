@@ -160,7 +160,7 @@ impl Keymap {
         if let Some(p) = Keymap::preset(preset) {
             for (name, keys) in self.all() {
                 for k in keys {
-                    let what = if NAMED.contains(&k.as_str()) {
+                    let table = if NAMED.contains(&k.as_str()) {
                         "key"
                     } else {
                         "letter"
@@ -171,9 +171,7 @@ impl Keymap {
                         .or_else(|| ELSEWHERE.iter().find(|(l, _)| l == k).map(|(_, w)| *w))
                         .filter(|w| *w != name);
                     if let Some(w) = whose {
-                        moved.push(format!(
-                            "{k} is {w}'s in the letter table, {name}'s here ({what})"
-                        ));
+                        moved.push(format!("{k} is {w}'s in the {table} table, {name}'s here"));
                     }
                 }
             }
@@ -325,7 +323,7 @@ mod tests {
             bad,
             [
                 "no key: seen",
-                "x is seen's in the letter table, open's here (letter)"
+                "x is seen's in the letter table, open's here"
             ]
         );
         // audit D6b2 5: a named key says key; s is swap's on other surfaces
@@ -340,7 +338,7 @@ mod tests {
         assert_eq!(
             bad,
             [
-                "Tab is next_group's in the letter table, open's here (key); s is swap's in the letter table, open's here (letter)"
+                "Tab is next_group's in the key table, open's here; s is swap's in the letter table, open's here"
             ]
         );
     }
