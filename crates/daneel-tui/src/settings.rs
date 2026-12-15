@@ -2161,6 +2161,8 @@ pub fn popup(
     let rows = loop {
         match loads(dir) {
             Ok(rows) => break rows,
+            // no configuration at all is not a broken file: the CLI says it, and setup is the way in
+            Err(e) if e.code == Code::ConfigMissing => return Err(e),
             Err(e) => {
                 if !broken_screen(&mut terminal, &e) {
                     return Ok(());
@@ -2307,7 +2309,9 @@ fn broken_screen(terminal: &mut daneel_term::Terminal, e: &Error) -> bool {
         }
         for ev in terminal.wait(None, Duration::from_secs(60)) {
             match ev {
-                Event::Quit | Event::Key(Key::Esc) => return false,
+                Event::Quit | Event::Key(Key::Esc | Key::Char('q') | Key::Ctrl('c')) => {
+                    return false;
+                }
                 Event::Key(Key::Char('R' | 'r')) => return true,
                 _ => {}
             }
@@ -4950,5 +4954,32 @@ mod tests {
         }
         let t = screen_at(&s, 140, 45);
         assert!(t.contains("wake is left with no key"), "{t}");
+    }
+
+    /// A narrow screen keeps the title's cut whole (no `esc` over it), and an error taller than the screen ends with a line that says so.
+    #[test]
+    fn the_broken_screen_does_not_overwrite_the_title_or_cut_silently() {
+        let e =
+            Error::new(Code::ConfigSyntax, "x".repeat(2000)).from_file("/c/daneel/config.toml:1");
+        let t = frame_rows(&broken_frame(&e, 40, 24));
+        let first = t.lines().next().unwrap_or_default();
+        assert!(first.contains('…') && !first.contains("esc"), "{first}");
+        let flat: String = t
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '|')
+            .collect();
+        assert!(flat.contains("…(daneelconfigvalidateshowsallofit)"), "{t}");
+        let e = Error::new(Code::ConfigSyntax, "x".repeat(5000));
+        let t = frame_rows(&broken_frame(&e, 100, 30));
+        assert!(
+            t.contains("… (daneel config validate shows all of it)"),
+            "{t}"
+        );
+        let t = frame_rows(&broken_frame(
+            &Error::new(Code::ConfigSyntax, "short"),
+            100,
+            30,
+        ));
+        assert!(!t.contains("validate shows all of it"), "{t}");
     }
 }

@@ -180,6 +180,13 @@ impl Frame {
         }
     }
 
+    /// Gives every cell a style, in one pass.
+    pub fn paint_all(&mut self, style: Style) {
+        for c in &mut self.cells {
+            c.style = style;
+        }
+    }
+
     /// Gives a whole row a style.
     pub fn paint(&mut self, y: usize, style: Style) {
         if y < self.h {

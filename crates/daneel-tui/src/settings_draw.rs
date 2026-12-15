@@ -26,15 +26,13 @@ fn cell_style() -> Style {
     }
 }
 /// Every cell has the theme's ground, the blank ones too (a put keeps the bg under it): else the terminal's own shows through.
-fn paint_ground(f: &mut Frame, h: usize) {
+fn paint_ground(f: &mut Frame) {
     let ground = Style {
         fg: rgb(theme::text()),
         bg: rgb(theme::panel()),
         attrs: 0,
     };
-    for y in 0..h {
-        f.paint(y, ground);
-    }
+    f.paint_all(ground);
 }
 
 const SPACES: &str = "                                                                                                                                ";
@@ -88,7 +86,7 @@ impl Settings {
             return small(w, h);
         }
         let mut f = Frame::new(w, h);
-        paint_ground(&mut f, h);
+        paint_ground(&mut f);
         let wrong = self.wrong();
         self.header(&mut f, w, wrong);
         let wide = w >= 80;
@@ -1258,7 +1256,7 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
         return small(w, h);
     }
     let mut f = Frame::new(w, h);
-    paint_ground(&mut f, h);
+    paint_ground(&mut f);
     f.put(
         1,
         0,
@@ -1266,23 +1264,36 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
         head_style(),
         w - 2,
     );
-    f.put(w - 4, 0, "esc", dim_style(), 3);
+    // `esc` only where the title leaves a gap: else it would overwrite the title's cut
+    if w >= 52 {
+        f.put(w - 4, 0, "esc", dim_style(), 3);
+    }
     let mut text = e.to_string();
     if let Some(human) = &e.human {
         text.push_str("\nfor you to do: ");
         text.push_str(human);
     }
-    let mut y = 2;
-    'all: for para in text.split('\n') {
+    let mut lines: Vec<&str> = Vec::new();
+    for para in text.split('\n') {
         if para.is_empty() {
-            y += 1;
+            lines.push("");
         }
-        for line in lines_of(para, w - 2) {
-            if y >= h - 2 {
-                break 'all;
-            }
-            f.put(1, y, line, trouble_style(), w - 2);
-            y += 1;
+        lines.extend(lines_of(para, w - 2));
+    }
+    let room = h - 4;
+    let note: Vec<&str> = lines_of("… (daneel config validate shows all of it)", w - 2).collect();
+    let cut = lines.len() > room;
+    let shown = if cut {
+        room - note.len().min(room - 1)
+    } else {
+        room
+    };
+    for (i, line) in lines.iter().take(shown).enumerate() {
+        f.put(1, 2 + i, line, trouble_style(), w - 2);
+    }
+    if cut {
+        for (i, line) in note.iter().take(room - shown).enumerate() {
+            f.put(1, 2 + shown + i, line, dim_style(), w - 2);
         }
     }
     f.put(

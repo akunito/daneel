@@ -521,3 +521,28 @@ fn the_capture_names_the_action_whose_default_key_it_takes() {
     let s = p.sees("takes it from wake");
     assert!(s.contains("wake is left with no key"), "{s}");
 }
+
+/// DECISION d6a-broken: no configuration at all is not a broken file: the CLI says so and exits, as before (setup is the way in).
+#[test]
+fn it_does_not_open_on_a_missing_configuration() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setmissing", "bar", |_| {});
+    let s = p.sees("rc 1");
+    assert!(!s.contains("does not load"), "{s}");
+}
+
+/// q closes the error screen, as esc does.
+#[test]
+fn q_closes_the_screen_of_a_configuration_that_does_not_load() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setbrokenq", "bar", |d| {
+        std::fs::write(d.join("config.toml"), "[hosts.host-a\n").unwrap();
+    });
+    p.sees("the configuration does not load");
+    p.send(&["q"]);
+    p.sees("rc 0");
+}

@@ -404,3 +404,28 @@ fn a_removed_table_takes_one_blank_line_with_it() {
         assert_eq!(remove(text, path).as_deref(), Ok(want), "{text:?}");
     }
 }
+
+/// Blank lines inside the removed table go too, with one of the two around it; CRLF counts as a line end; blanks at the end of the file go.
+#[test]
+fn a_removed_table_takes_its_inner_blank_lines_and_crlf_counts() {
+    for (text, path, want) in [
+        (
+            "z=0\n\n[x]\na=1\n\nb=2\n\n[y]\n",
+            &["x"][..],
+            "z=0\n\n[y]\n",
+        ),
+        (
+            "z=0\r\n\r\n[x]\r\na=1\r\n\r\nb=2\r\n\r\n[y]\r\n",
+            &["x"],
+            "z=0\r\n\r\n[y]\r\n",
+        ),
+        // the end: the blank before it goes (and any after)
+        ("z=0\n\n[x]\na=1\n", &["x"], "z=0\n"),
+        ("z=0\r\n\r\n[x]\r\na=1\r\n", &["x"], "z=0\r\n"),
+        ("z=0\n\n[x]\na=1\n\n", &["x"], "z=0\n"),
+        // a comment may belong to the table written after it: it stays
+        ("[x]\na=1\n# c\n\nb=2\n[y]\n", &["x"], "# c\n\n[y]\n"),
+    ] {
+        assert_eq!(remove(text, path).as_deref(), Ok(want), "{text:?}");
+    }
+}

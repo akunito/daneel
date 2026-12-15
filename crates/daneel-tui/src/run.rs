@@ -36,7 +36,8 @@ fn unix_now() -> i64 {
     t.map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0))
 }
 
-/// What the panel takes from the configuration: at the start, and again when the poller has read it anew.
+/// What the panel takes from the configuration: at the start, and again when the poller has read it anew. Not `hidden`: that is this tmux client's
+/// state (asked of tmux once, in `run`), not configuration, and a reload must not reach tmux.
 fn configure(panel: &mut Panel, config: &Config) {
     panel.keys = config.keys.clone();
     panel.keys_preset = config.keys_preset.0;
@@ -45,7 +46,6 @@ fn configure(panel: &mut Panel, config: &Config) {
         .iter()
         .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
         .collect();
-    panel.hidden = own::hidden(config).unwrap_or_default();
     panel.snooze_minutes = config.snooze_minutes;
     panel.preview_lines = usize::from(config.open.preview_lines);
     panel.show_shells(config.open.show_shells);
@@ -63,12 +63,11 @@ fn configure(panel: &mut Panel, config: &Config) {
     );
 }
 
-/// What the main loop does with what came in: a configuration read again replaces `mine` and reaches the panel (theme, keys, labels…), then the
-/// answer and the look. True: the theme changed enough for a full redraw.
+/// What the main loop does with what came in: a configuration read again replaces `mine` and reaches the panel (keys, labels…), then the answer and
+/// the look. True: the theme changed enough for a full redraw (the caller has installed it: that is process-wide, and this is tested).
 fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
     let mut redraw = false;
     if let Some(c) = news.config {
-        daneel_client::install_theme(&c.theme);
         redraw = daneel_client::needs_full_redraw(&mine.theme, &c.theme);
         configure(panel, &c);
         *mine = c;
@@ -103,6 +102,7 @@ pub fn run(
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
     configure(&mut panel, config);
+    panel.hidden = own::hidden(config).unwrap_or_default();
     if let Some(s) = state {
         panel.only(s);
     }
@@ -124,11 +124,14 @@ pub fn run(
         wanted.clone(),
         waker.try_clone().map_err(failed)?,
     );
-    let here = config.clone();
+    // the configuration the preview asks tmux with: the poller replaces it on a reload (an Arc, so each capture takes it without a copy)
+    let current = Arc::new(Mutex::new(Arc::new(config.clone())));
+    let for_preview = current.clone();
     std::thread::spawn(move || {
         loop {
             let now = *lock(&want.0);
             if let Some((server, pane)) = now {
+                let here = lock(&for_preview).clone();
                 let text = own::capture(&here, server, pane).unwrap_or_default();
                 lock(&slot).look = Some((server, pane, text));
                 if wake.write_all(&[0]).is_err() {
@@ -149,6 +152,7 @@ pub fn run(
             if answer == Answer::OtherConfig
                 && let Some(c) = reload().filter(|c| *c != config)
             {
+                *lock(&current) = Arc::new(c.clone());
                 lock(&slot).config = Some(c.clone());
                 if waker.write_all(&[0]).is_err() {
                     return;
@@ -373,6 +377,9 @@ pub fn run(
                             return Err(Error::new(Code::Unknown, "internal error"));
                         }
                         let new = std::mem::take(&mut *lock(&news));
+                        if let Some(c) = &new.config {
+                            daneel_client::install_theme(&c.theme);
+                        }
                         if take(new, &mut mine, &mut panel, unix_now()) {
                             terminal.redraw();
                         }
@@ -524,9 +531,16 @@ mod tests {
         let c = |t: &str| {
             daneel_core::config::from_value(daneel_json::parse(t).expect("JSON")).expect("valid")
         };
-        let mut mine = c(r#"{"hosts":{"host-a":{}}}"#);
-        let after =
-            c(r#"{"hosts":{"host-a":{"alias":"alpha"}},"panel":{"keys":{"filter":["F"]}}}"#);
+        // A socket under the lab root that nothing listens on: should any code here reach tmux, it reaches the lab's none and never the live server.
+        let socket = daneel_lab::LabRoot::place("run-take").join("none");
+        let mut mine = c(&format!(
+            r#"{{"hosts":{{"host-a":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+            socket.display()
+        ));
+        let after = c(&format!(
+            r#"{{"hosts":{{"host-a":{{"alias":"alpha"}}}},"panel":{{"keys":{{"filter":["F"]}}}},"tmux":{{"socket":"{}"}}}}"#,
+            socket.display()
+        ));
         let mut panel = super::Panel::new(
             mine.keys.clone(),
             super::Own {
@@ -535,6 +549,7 @@ mod tests {
             },
         );
         super::configure(&mut panel, &mine);
+        panel.hidden = vec!["host-z".to_owned()];
         assert_eq!(panel.keys.claim("filter", "F"), Claim::Free);
         let news = super::News {
             config: Some(after.clone()),
@@ -552,6 +567,12 @@ mod tests {
             panel.labels,
             vec![("host-a".to_owned(), "alpha".to_owned())]
         );
+        assert_eq!(
+            panel.hidden,
+            ["host-z"],
+            "hidden is this client's tmux state: a reload does not ask tmux again"
+        );
+        assert!(!socket.exists(), "no tmux was started");
         // news without a configuration leaves them alone
         super::take(super::News::default(), &mut mine, &mut panel, 0);
         assert_eq!(mine, after);

@@ -66,21 +66,52 @@ pub fn remove(text: &str, path: &[&str]) -> Result<String, EditError> {
         .map(|(from, to)| (text[..from].rfind('\n').map_or(0, |i| i + 1), line_end(to)))
         .collect();
     gone.sort_unstable();
-    // A table between two blank lines leaves two of them; one goes with it (at the end of the file, the one before).
-    if e.span.is_none()
-        && let (Some(&(first, _)), Some(&(_, last))) = (gone.first(), gone.last())
-        && (first == 0 || text[..first].ends_with("\n\n"))
-    {
-        let rest = &text[last..];
-        if rest.starts_with('\n') {
-            if let Some(g) = gone.last_mut() {
-                g.1 += 1;
+    // A table that goes takes its blank lines with it, but one: those between its own lines, and one of the two around it. Comments stay (a
+    // comment between the lines of a table may lead another table that is written in between, as a file may interleave them: it cannot be told).
+    if e.span.is_none() {
+        let blank = |t: &str| {
+            t.split_inclusive('\n')
+                .all(|l| l.trim_end_matches(['\r', '\n']).trim().is_empty())
+        };
+        for i in 1..gone.len() {
+            let (end, next) = (gone[i - 1].1, gone[i].0);
+            if end < next && blank(&text[end..next]) {
+                gone[i - 1].1 = next;
             }
-        } else if rest.is_empty()
-            && first > 0
-            && let Some(g) = gone.first_mut()
-        {
-            g.0 -= 1;
+        }
+        if let (Some(&(first, _)), Some(&(_, last))) = (gone.first(), gone.last()) {
+            let before = &text[..first];
+            let blank_before = before
+                .strip_suffix('\n')
+                .map(|b| b.strip_suffix('\r').unwrap_or(b))
+                .and_then(|b| b.strip_suffix('\n'))
+                .is_some();
+            let rest = &text[last..];
+            if first == 0 || blank_before {
+                if !rest.is_empty() && blank(rest) {
+                    // only blank lines follow: the end of the file is where the table was
+                    if let Some(g) = gone.last_mut() {
+                        g.1 = text.len();
+                    }
+                    if first > 0
+                        && let Some(g) = gone.first_mut()
+                    {
+                        g.0 -= if before.ends_with("\r\n") { 2 } else { 1 };
+                    }
+                } else if let Some(n) = rest
+                    .strip_prefix("\r\n")
+                    .map(|_| 2)
+                    .or_else(|| rest.strip_prefix('\n').map(|_| 1))
+                    && let Some(g) = gone.last_mut()
+                {
+                    g.1 += n;
+                } else if rest.is_empty()
+                    && first > 0
+                    && let Some(g) = gone.first_mut()
+                {
+                    g.0 -= if before.ends_with("\r\n") { 2 } else { 1 };
+                }
+            }
         }
     }
     let mut new = String::with_capacity(text.len());
