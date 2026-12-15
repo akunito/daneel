@@ -350,6 +350,24 @@ pub(crate) fn fix_popup(program: &str, at: usize) -> String {
     )
 }
 
+/// Boards 37-40's settings popup (80% × 84%, board 37), at a section or the first. As fix_popup.
+pub(crate) fn settings_popup(program: &str, section: &str) -> String {
+    let c = |v: u32| format!("#{v:06x}");
+    let at = if section.is_empty() {
+        String::new()
+    } else {
+        format!(" {section}")
+    };
+    format!(
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 84% -T ' settings ' -e DANEEL_CLIENT=#{{client_name}} '{} settings{at}'\"",
+        c(theme::UI),
+        c(theme::PANEL),
+        c(theme::PANEL),
+        c(theme::TEXT),
+        hash(program)
+    )
+}
+
 /// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast. As fix_popup.
 pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
     let c = |v: u32| format!("#{v:06x}");
@@ -464,7 +482,12 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
             item("Hide from bar", "H", r.run(&format!("hide @{at}")))
         });
     }
-    entries.push(grey(format!("Settings for {n}… · not built yet"), ","));
+    // the hosts section; the host's own row comes with D6d's table
+    entries.push(item(
+        format!("Settings for {n}…"),
+        ",",
+        settings_popup(r.program, "hosts"),
+    ));
     Menu { title, entries }
 }
 
@@ -483,7 +506,7 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         item("New session on…", "n", new_popup(r.program, None)),
         Entry::Line,
         item("Keys and help", "?", r.panel(" --keys")),
-        grey("Settings… · not built yet", ","),
+        item("Settings…", ",", settings_popup(r.program, "")),
     ];
     Menu { title, entries }
 }
@@ -679,7 +702,7 @@ mod tests {
             if s != HostState::Here {
                 expect.push(("H", false));
             }
-            expect.push((",", true));
+            expect.push((",", false));
             assert_eq!(got, expect, "{name}");
         }
     }

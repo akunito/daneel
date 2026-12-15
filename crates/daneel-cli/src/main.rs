@@ -533,6 +533,11 @@ fn run(a: &Args) -> Result<Output, Error> {
                     daneel_tui::new_popup(&c, None, "~/", Some(&runtime))?;
                     return Ok(Output::ok(String::new(), Value::Null));
                 }
+                // boards 37-40: the settings popup in the palette's place
+                Some(daneel_tui::Run::Settings) => {
+                    daneel_tui::settings::popup(&dir()?, daneel_tui::settings::Section::General)?;
+                    return Ok(Output::ok(String::new(), Value::Null));
+                }
                 _ => return Ok(Output::ok(String::new(), Value::Null)),
             };
             use std::os::unix::process::CommandExt;

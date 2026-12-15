@@ -194,6 +194,8 @@ pub struct Settings {
     pub said: Option<String>,
     /// Keys applied that need the service to read again (R).
     pub reload: Vec<String>,
+    /// This machine's name (self.name), for the header and the layers; empty when there is none.
+    pub me: String,
     /// esc with changes pending asks once.
     leaving: bool,
 }
@@ -235,6 +237,7 @@ impl Settings {
             locked,
             said: None,
             reload: Vec::new(),
+            me: String::new(),
             leaving: false,
         }
     }
@@ -538,6 +541,7 @@ impl Settings {
         let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
         fresh.pending = std::mem::take(&mut self.pending);
         fresh.reload = std::mem::take(&mut self.reload);
+        fresh.me = std::mem::take(&mut self.me);
         fresh.row = keep.1;
         fresh.search = keep.2;
         *self = fresh;
@@ -601,6 +605,11 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
     use std::time::Duration;
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
+    s.me = Layers::load(dir)
+        .and_then(|l| l.config())
+        .ok()
+        .and_then(|c| c.self_name)
+        .unwrap_or_default();
     let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<String>();

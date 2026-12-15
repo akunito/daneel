@@ -3,9 +3,12 @@
 mod scenes;
 
 use daneel_client::panel::from_wire;
+use daneel_core::config::Explained;
+use daneel_core::config::keys::Scope;
 use daneel_core::keymap::Keymap;
 use daneel_lab::{check_golden, check_goldens, frame_text};
 use daneel_term::Key;
+use daneel_tui::settings::{Section, Settings};
 use daneel_tui::{Own, Panel};
 use scenes::{BARS, SCENES};
 
@@ -79,10 +82,112 @@ fn rename_frames() {
     }
 }
 
+/// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
+const SETTINGS: [(&str, usize, usize); 7] = [
+    ("settings-bar-120x30", 120, 30),
+    ("settings-search-120x30", 120, 30),
+    ("settings-edit-100x30", 100, 30),
+    ("settings-locked-100x30", 100, 30),
+    ("settings-theme-100x24", 100, 24),
+    ("settings-64x24", 64, 24),
+    ("settings-50x20", 50, 20),
+];
+
+fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
+    Explained {
+        key: key.to_owned(),
+        value,
+        default: None,
+        from: from.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}
+
+fn settings(section: Section, locked: Vec<(Scope, String)>) -> Settings {
+    use daneel_json::Value::{Bool, Int, Str};
+    let mut s = Settings::new(
+        vec![
+            explained("bar.clock", None, &[]),
+            explained("bar.rows_max", Some(Int(3)), &["config.toml"]),
+            explained(
+                "bar.counts_fixed",
+                Some(Bool(true)),
+                &["local.toml", "config.toml"],
+            ),
+            explained("bar.key_strip", None, &[]),
+            explained("bar.ctx.show", None, &[]),
+            explained("bar.ctx.warn_pct", Some(Int(80)), &["local.toml"]),
+            explained("log.level", Some(Str("warn".into())), &["config.toml"]),
+            explained("mouse.counts_click", None, &[]),
+            explained("panel.preset", None, &[]),
+        ],
+        locked,
+        section,
+    );
+    s.me = "host-a".to_owned();
+    s
+}
+
+fn type_text(s: &mut Settings, text: &str) {
+    for c in text.chars() {
+        s.key(Key::Char(c));
+    }
+}
+
+fn settings_frames() {
+    let nix = || {
+        vec![
+            (Scope::Shared, "set by a link into the Nix store".to_owned()),
+            (
+                Scope::Machine,
+                "set by a link into the Nix store".to_owned(),
+            ),
+        ]
+    };
+    for (name, w, h) in SETTINGS {
+        let mut s = match name {
+            "settings-locked-100x30" => settings(Section::Bar, nix()),
+            "settings-theme-100x24" => settings(Section::Theme, Vec::new()),
+            _ => settings(Section::Bar, Vec::new()),
+        };
+        match name {
+            "settings-bar-120x30" | "settings-64x24" | "settings-50x20" => {
+                // bar.rows_max typed over with "bogus" (checked wrong), bar.counts_fixed toggled
+                s.key(Key::Enter);
+                s.key(Key::Backspace);
+                type_text(&mut s, "bogus");
+                s.key(Key::Enter);
+                s.key(Key::Down);
+                s.key(Key::Char(' '));
+                s.pending[0].wrong = Some("not a number".to_owned());
+                s.key(Key::Up);
+            }
+            "settings-search-120x30" => {
+                s.key(Key::Char('/'));
+                type_text(&mut s, "ctx");
+            }
+            "settings-edit-100x30" => {
+                s.key(Key::Down);
+                s.key(Key::Enter);
+                for _ in 0..4 {
+                    s.key(Key::Backspace);
+                }
+                type_text(&mut s, "false");
+            }
+            "settings-locked-100x30" => {
+                s.key(Key::Down);
+            }
+            _ => {}
+        }
+        let f = s.render(w, h);
+        check_golden(name, &frame_text((0..f.height()).map(|y| f.row(y))));
+    }
+}
+
 #[test]
 fn every_scene_is_drawn_as_it_should() {
     rename_frames();
     palette_frames();
+    settings_frames();
     for s in SCENES {
         let mut p = Panel::new(
             Keymap::preset("default").expect("there is one"),
@@ -136,6 +241,7 @@ fn every_scene_is_drawn_as_it_should() {
         .chain(RENAMES.iter().map(|r| r.0))
         .chain(ONLY_HOST.iter().map(|r| r.0))
         .chain(PALETTES.iter().map(|r| r.0))
+        .chain(SETTINGS.iter().map(|r| r.0))
         .collect();
     check_goldens(&names);
 }

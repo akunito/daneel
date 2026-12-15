@@ -1,12 +1,396 @@
-//! Boards 37–40's settings popup: its frame (D6a). The model is settings.rs.
+//! Boards 37–40's settings popup: its frame (D6a). The model is settings.rs. Narrow (DECISION d6-narrow): under 80 columns no layers block and no
+//! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
-use crate::settings::Settings;
-use daneel_term::Frame;
+use crate::settings::{Pending, Section, Settings};
+use crate::view::{DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small};
+use daneel_core::config::edit;
+use daneel_core::config::keys::{self, Apply, Scope};
+use daneel_core::theme;
+use daneel_term::{Frame, Style, columns, rgb};
+
+const LEFT: usize = 20;
+const RIGHT: usize = 30;
+const SELECTED: Style = Style {
+    fg: rgb(theme::TEXT),
+    bg: rgb(theme::SELECTED),
+    attrs: 0,
+};
+const SPACES: &str = "                                                                                                                                ";
+
+fn fill(f: &mut Frame, x: usize, y: usize, n: usize, style: Style) {
+    let mut left = n;
+    while left > 0 {
+        let k = left.min(SPACES.len());
+        f.put(x + n - left, y, &SPACES[..k], style, k);
+        left -= k;
+    }
+}
+
+fn file_of(s: Scope) -> &'static str {
+    match s {
+        Scope::Local => "local.toml",
+        Scope::Shared => "config.toml",
+        Scope::Machine => "config.toml [machine]",
+    }
+}
+
+fn scope_word(s: Scope) -> &'static str {
+    match s {
+        Scope::Local => "local",
+        Scope::Shared => "shared",
+        Scope::Machine => "machine",
+    }
+}
+
+fn apply_word(a: Apply) -> &'static str {
+    match a {
+        Apply::Open => "open",
+        Apply::Reload => "reload",
+        Apply::Restart => "restart",
+    }
+}
+
+fn to_of(p: &Pending) -> &str {
+    p.to.as_deref().unwrap_or("(default)")
+}
 
 impl Settings {
     /// The popup at this size.
     pub fn render(&self, w: usize, h: usize) -> Frame {
-        let _ = self;
-        Frame::new(w, h)
+        if too_small(w, h) {
+            return small(w, h);
+        }
+        let mut f = Frame::new(w, h);
+        let wrong = self.wrong();
+        self.header(&mut f, w, wrong);
+        let wide = w >= 80;
+        let rail = w >= 56;
+        let mut top = 1;
+        if !rail {
+            f.put(1, 1, &format!("‹ {} ›", self.section.title()), HEAD, w - 2);
+            top = 2;
+        }
+        let end = h - 2;
+        if rail {
+            self.sections(&mut f, top, end, wide);
+        }
+        let x0 = if rail { LEFT + 2 } else { 1 };
+        let x1 = if wide { w - RIGHT - 1 } else { w - 1 };
+        self.main(&mut f, x0, x1 - x0, top, end);
+        if wide {
+            self.pending_col(&mut f, w - RIGHT, RIGHT - 1, top, end, wrong);
+        }
+        match &self.said {
+            Some(s) => f.put(1, h - 2, s, WORDS, w - 2),
+            None => f.put(
+                1,
+                h - 2,
+                "↑↓ field ←→ section ⏎ edit space toggle / search all keys",
+                DIM,
+                w - 2,
+            ),
+        };
+        f.put(
+            1,
+            h - 1,
+            "A apply · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close",
+            DIM,
+            w - 2,
+        );
+        f
+    }
+
+    fn header(&self, f: &mut Frame, w: usize, wrong: usize) {
+        let left = f.put(
+            1,
+            0,
+            &format!("daneel settings › {}", self.section.word()),
+            HEAD,
+            w - 2,
+        );
+        // right to left: esc, then what is wrong, then what is pending
+        let mut x = w - 4;
+        f.put(x, 0, "esc", DIM, 3);
+        if wrong > 0 {
+            let t = format!("✗{wrong} wrong");
+            x = x.saturating_sub(columns(&t) + 2);
+            f.put(x, 0, &t, TROUBLE, w - x);
+        }
+        if !self.pending.is_empty() {
+            let t = format!("●{} pending", self.pending.len());
+            x = x.saturating_sub(columns(&t) + 2);
+            f.put(x, 0, &t, HEAD, w - x);
+        }
+        let install = if self.locked.is_empty() {
+            "files"
+        } else {
+            "Home Manager install"
+        };
+        let install = if self.me.is_empty() {
+            install.to_owned()
+        } else {
+            format!("{} · {install}", self.me)
+        };
+        if left + 3 + columns(&install) < x {
+            f.put(left + 3, 0, &install, DIM, x - left - 4);
+        }
+    }
+
+    fn sections(&self, f: &mut Frame, top: usize, end: usize, wide: bool) {
+        for (i, s) in Section::ALL.iter().enumerate() {
+            let y = top + i;
+            if y >= end {
+                return;
+            }
+            let (n, p) = self.counts(*s);
+            let style = if *s == self.section { SELECTED } else { WORDS };
+            fill(f, 0, y, LEFT, style);
+            let x = f.put(1, y, s.title(), style, LEFT - 5);
+            if p > 0 {
+                f.put(x + 1, y, &format!("●{p}"), style, LEFT - 2 - x);
+            }
+            let n = n.to_string();
+            f.put(LEFT - 1 - columns(&n), y, &n, style, 3);
+        }
+        if !wide {
+            return;
+        }
+        let machine = if self.me.is_empty() {
+            "machine.<self>".to_owned()
+        } else {
+            format!("machine.{}", self.me)
+        };
+        let layers = [
+            "layers, last wins",
+            "default",
+            if self.locked(Scope::Shared).is_some() {
+                "config.json · nix"
+            } else {
+                "config.toml"
+            },
+            "config.d/*",
+            &machine,
+            "local.toml",
+        ];
+        for (i, l) in layers.iter().enumerate() {
+            let y = top + Section::ALL.len() + 1 + i;
+            if y >= end {
+                return;
+            }
+            f.put(1, y, l, DIM, LEFT - 2);
+        }
+    }
+
+    fn main(&self, f: &mut Frame, x: usize, mw: usize, top: usize, end: usize) {
+        let shown = self.shown();
+        match &self.search {
+            Some(q) => {
+                let at = f.put(x, top, &format!("search: {q}█"), HEAD, mw);
+                f.put(at + 2, top, &format!("{} matches", shown.len()), DIM, mw);
+            }
+            None => {
+                let at = f.put(x, top, self.section.word(), HEAD, mw);
+                f.put(at + 2, top, &format!("{} fields", shown.len()), DIM, mw);
+            }
+        }
+        if shown.is_empty() {
+            let why = match (&self.search, self.section) {
+                (Some(_), _) => "no key matches: / again to change the search",
+                (_, Section::Theme) => "theme tokens come with D6c: today they are built in",
+                (_, Section::Plugins) => "no plugins yet",
+                _ => "no key of this section is known",
+            };
+            let say = if self.search.is_some() {
+                "no match"
+            } else {
+                "nothing here yet"
+            };
+            f.put(x, top + 2, say, WORDS, mw);
+            for (i, l) in lines_of(why, mw).take(2).enumerate() {
+                f.put(x, top + 3 + i, l, DIM, mw);
+            }
+            return;
+        }
+        // columns: mark 2, key, value, source, scope; the right ones go first where it is narrow
+        let with_scope = mw >= 44;
+        let with_source = mw >= 34;
+        let (sw, cw) = (usize::from(with_source) * 12, usize::from(with_scope) * 8);
+        let longest = shown
+            .iter()
+            .map(|&i| self.fields[i].key.len())
+            .max()
+            .unwrap_or(0);
+        let rest = mw.saturating_sub(2 + sw + cw);
+        let kw = (longest + 1).min((rest * 55 / 100).max(rest.saturating_sub(8)));
+        let vw = rest - kw;
+        let (kx, vx, sx, cx) = (x + 2, x + 2 + kw, x + 2 + kw + vw, x + 2 + kw + vw + sw);
+        let head = top + 2;
+        f.put(kx, head, "key", DIM, kw);
+        f.put(vx, head, "value", DIM, vw);
+        if with_source {
+            f.put(sx, head, "source", DIM, sw);
+        }
+        if with_scope {
+            f.put(cx, head, "scope", DIM, cw);
+        }
+        let first = head + 1;
+        let room = end.saturating_sub(first);
+        let row = self.row.min(shown.len() - 1);
+        let sel = &self.fields[shown[row]];
+        let mut notes: Vec<(String, Style)> = Vec::with_capacity(2);
+        if let Some(k) = sel.spec {
+            let d = k
+                .default
+                .map_or_else(|| k.unset.to_owned(), edit::default_text);
+            notes.push((
+                format!("{} · default {d} · apply: {}", k.doc, apply_word(k.apply)),
+                DIM,
+            ));
+        }
+        let p = self.pending_of(&sel.key);
+        if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
+            notes.push((format!("✗ {m} · Apply waits until it is"), TROUBLE));
+        } else if self.locked(sel.scope).is_some() {
+            notes.push((
+                "set in Nix · read-only here · E override in local.toml · y copy as Nix".to_owned(),
+                DIM,
+            ));
+        }
+        // the selected row and its notes stay in sight
+        let skip = (row + 1 + notes.len()).saturating_sub(room).min(row);
+        let mut y = first;
+        for (n, &i) in shown.iter().enumerate().skip(skip) {
+            if y >= end {
+                break;
+            }
+            let fld = &self.fields[i];
+            let pend = self.pending_of(&fld.key);
+            let on = n == row;
+            let base = if on { SELECTED } else { WORDS };
+            if on {
+                fill(f, x, y, mw, SELECTED);
+            }
+            match pend {
+                Some(p) if p.wrong.is_some() => f.put(x, y, "✗", trouble_on(on), 1),
+                Some(_) => f.put(x, y, "●", if on { SELECTED } else { HEAD }, 1),
+                None => x,
+            };
+            f.put(kx, y, &fld.key, base, kw.saturating_sub(1));
+            let own;
+            let (text, vstyle) = match (&self.edit, pend) {
+                (Some(t), _) if on => {
+                    own = format!("{t}█");
+                    (own.as_str(), base)
+                }
+                (_, Some(p)) => (to_of(p), if on { SELECTED } else { HEAD }),
+                _ => {
+                    own = fld.shown();
+                    (own.as_str(), base)
+                }
+            };
+            f.put(vx, y, text, vstyle, vw.saturating_sub(1));
+            let dim = if on { SELECTED } else { DIM };
+            if with_source {
+                f.put(sx, y, fld.source(), dim, sw.saturating_sub(1));
+            }
+            if with_scope {
+                let s = if self.locked(fld.scope).is_some() {
+                    "nix"
+                } else {
+                    scope_word(fld.scope)
+                };
+                f.put(cx, y, s, dim, cw);
+            }
+            y += 1;
+            if on {
+                for (t, st) in &notes {
+                    if y < end {
+                        f.put(kx, y, t, *st, mw - 2);
+                    }
+                    y += 1;
+                }
+            }
+        }
+    }
+
+    fn pending_col(
+        &self,
+        f: &mut Frame,
+        x: usize,
+        rw: usize,
+        top: usize,
+        end: usize,
+        wrong: usize,
+    ) {
+        let mut y = top;
+        macro_rules! line {
+            ($x:expr, $t:expr, $s:expr) => {
+                if y < end {
+                    f.put($x, y, $t, $s, rw.saturating_sub($x - x));
+                }
+                y += 1;
+            };
+        }
+        line!(x, &format!("pending · {}", self.pending.len()), HEAD);
+        y += 1;
+        if self.pending.is_empty() {
+            line!(x, "nothing pending", DIM);
+        }
+        for scope in [Scope::Local, Scope::Shared, Scope::Machine] {
+            let mut any = false;
+            for p in self.pending.iter().filter(|p| p.scope == scope) {
+                if !any {
+                    any = true;
+                    line!(x, &format!("→ {}", file_of(scope)), HEAD);
+                }
+                let (mark, st) = if p.wrong.is_some() {
+                    ("✗", TROUBLE)
+                } else {
+                    ("●", WORDS)
+                };
+                line!(
+                    x,
+                    &format!("{mark} {}  {} → {}", p.key, p.was, to_of(p)),
+                    st
+                );
+                if let Some(m) = &p.wrong {
+                    line!(x + 2, m, DIM);
+                }
+            }
+            if any {
+                y += 1;
+            }
+        }
+        line!(x, "A apply  U revert all", WORDS);
+        if wrong > 0 {
+            line!(
+                x,
+                &format!(
+                    "apply waits: {wrong} field{} wrong",
+                    if wrong == 1 { " is" } else { "s are" }
+                ),
+                TROUBLE
+            );
+        } else if self
+            .pending
+            .iter()
+            .any(|p| keys::find(&p.key).is_some_and(|k| k.apply != Apply::Open))
+        {
+            line!(x, "reload service after apply", DIM);
+        }
+        if !self.reload.is_empty() && y < end {
+            f.put(x, y, "R reload the service now", WORDS, rw);
+        }
+    }
+}
+
+fn trouble_on(on: bool) -> Style {
+    if on {
+        Style {
+            bg: rgb(theme::SELECTED),
+            ..TROUBLE
+        }
+    } else {
+        TROUBLE
     }
 }

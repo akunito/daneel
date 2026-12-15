@@ -390,7 +390,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                     Then::Close => return Ok(None),
                     Then::Run(run, id) => {
                         let done = match &run {
-                            Run::Panel { .. } | Run::New => {
+                            Run::Panel { .. } | Run::New | Run::Settings => {
                                 save(&mut p, &id);
                                 return Ok(Some(run));
                             }

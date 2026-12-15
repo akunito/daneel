@@ -40,6 +40,8 @@ pub enum Run {
     Back,
     /// Board 46's dialog, in the place of the palette.
     New,
+    /// Boards 37-40's settings popup, in the place of the palette.
+    Settings,
     /// `daneel panel [STATE] [--host NAME]`, in the place of the palette.
     Panel {
         state: Option<&'static str>,
@@ -60,11 +62,12 @@ pub enum Then {
 }
 
 /// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
-const ACTIONS: [(&str, &str, &str); 8] = [
+const ACTIONS: [(&str, &str, &str); 9] = [
     ("client.next", "Next that needs you", ""),
     ("client.back", "Back to the previous place", ""),
     ("panel.show", "Daneel panel", ""),
     ("session.new", "New session on…", ""),
+    ("settings.show", "Settings…", ""),
     ("panel.state", "Panel: only what asks", "asks"),
     ("panel.state", "Panel: only what failed", "error"),
     ("panel.state", "Panel: only what is done", "done"),
@@ -194,6 +197,7 @@ impl Palette {
                 "client.next" => (Run::Next, id.to_owned()),
                 "client.back" => (Run::Back, id.to_owned()),
                 "session.new" => (Run::New, id.to_owned()),
+                "settings.show" => (Run::Settings, id.to_owned()),
                 _ if state.is_empty() => (
                     Run::Panel {
                         state: None,
