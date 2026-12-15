@@ -899,7 +899,7 @@ pub const ALL: &[Key] = &[
         "the theme's",
         Machine,
         Reload,
-        "rules",
+        "rules; not contrast-checked, it is no ground for text",
     ),
     // board 47: notifications outside tmux (the engine is daneel-infra's notify)
     key(
@@ -1139,6 +1139,7 @@ mod tests {
                         && d.ends_with('"')
                         && crate::config::quiet_hours(d.trim_matches('"')).is_ok()
                 }
+                // no key of this kind has a default today; this holds one that gets it to the same shape
                 Kind::Colour => {
                     d.len() == 9
                         && d.starts_with("\"#")

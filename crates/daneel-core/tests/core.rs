@@ -849,6 +849,9 @@ fn the_registry_ranges_are_what_validation_keeps() {
                     "\"#fff\"".into(),
                     "\"#gggggg\"".into(),
                     "\"#14181f0\"".into(),
+                    "\" #14181f\"".into(),
+                    "\"#14181f \"".into(),
+                    "\"#1418éf\"".into(),
                     "1".into(),
                 ],
             ),
@@ -1233,7 +1236,7 @@ fn theme_settings() {
         .theme;
     assert_eq!(own.colours.active, 0xabcdef);
     assert_eq!(own.colours.text, DARK.text);
-    assert_eq!(own.own, ["active"]);
+    assert_eq!(own.own, 1 << 4);
     for bad in [
         r##"{"tokens":{"active":"fff"}}"##,
         r##"{"tokens":{"active":1}}"##,
@@ -1254,7 +1257,7 @@ fn theme_settings() {
     assert!(c(&format!(r#"{{"contrast":"off",{low}}}"#)).is_ok());
     let e = c(&format!(r#"{{"contrast":"refuse",{low}}}"#)).expect_err("refused");
     assert_eq!(e.path.as_deref(), Some("theme.tokens.dim"));
-    assert_eq!(e.message, "dim on status is 3.5, under 4.5");
+    assert_eq!(e.message, "dim on status is 3.4, under 4.5");
     // the theme is in the hash: the service draws the bar with it
     use std::hash::{DefaultHasher, Hash, Hasher};
     let h = |t: &str| {
@@ -1263,4 +1266,55 @@ fn theme_settings() {
         h.finish()
     };
     assert_ne!(h("{}"), h(r##"{"tokens":{"active":"#ABCDEF"}}"##));
+}
+
+/// Audit D6c-1: a ratio just under 4.5 reads under 4.5; refuse is for this machine's configuration only (another machine's table gets the parse
+/// checks); an own token equal to the preset's value is not a change of the hash.
+#[test]
+fn theme_refuse_hash_and_rounding() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let c = |t: &str| {
+        cfg(&format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},{t}}}"#
+        ))
+    };
+    let e =
+        c(r##""theme":{"contrast":"refuse","tokens":{"error":"#f07178"}}"##).expect_err("refused");
+    assert_eq!(e.message, "error on selected is 4.4, under 4.5");
+    // another machine's table
+    let low = r##""tokens":{"dim":"#6b7487"}"##;
+    assert!(
+        c(&format!(
+            r#""theme":{{"contrast":"refuse"}},"machine":{{"host-b":{{"theme":{{{low}}}}}}}"#
+        ))
+        .is_ok()
+    );
+    let e = c(&format!(
+        r#""theme":{{"contrast":"refuse"}},"machine":{{"host-a":{{"theme":{{{low}}}}}}}"#
+    ))
+    .expect_err("this machine's own");
+    assert_eq!(e.path.as_deref(), Some("machine.host-a.theme.tokens.dim"));
+    assert_eq!(e.message, "dim on status is 3.4, under 4.5");
+    // a machine table that mends what shared breaks
+    assert!(
+        c(&format!(
+            r##""theme":{{"contrast":"refuse",{low}}},"machine":{{"host-a":{{"theme":{{"tokens":{{"dim":"#949dad"}}}}}}}}"##
+        ))
+        .is_ok()
+    );
+    // another machine's table still gets the parse checks
+    assert!(c(r##""machine":{"host-b":{"theme":{"tokens":{"dim":"nope"}}}}"##).is_err());
+    let h = |t: &str| {
+        let mut h = DefaultHasher::new();
+        c(t).expect("valid").hash(&mut h);
+        h.finish()
+    };
+    assert_eq!(
+        h(r#""theme":{}"#),
+        h(r##""theme":{"tokens":{"dim":"#949dad"}}"##)
+    );
+    assert_ne!(
+        h(r#""theme":{}"#),
+        h(r##""theme":{"tokens":{"dim":"#949dae"}}"##)
+    );
 }

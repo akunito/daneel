@@ -121,6 +121,30 @@ fn doctor_is_green_on_healthy_hosts() {
     );
 }
 
+/// Board 39: a token under 4.5 is a `warn  theme:` line (one parenthesis, rc 0); `theme.contrast = "off"` says nothing.
+#[test]
+fn doctor_warns_of_a_low_token_unless_contrast_is_off() {
+    let Some(h) = hosts("doc-theme") else { return };
+    configure(&h, r##","theme":{"tokens":{"error":"#f07178"}}"##);
+    let o = daneel(&h, &["doctor"]);
+    assert_eq!(o.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.contains("warn  theme: error on selected is 4.4, under 4.5 · theme.tokens.error · daneel theme check\n"),
+        "{text}"
+    );
+    configure(
+        &h,
+        r##","theme":{"contrast":"off","tokens":{"error":"#f07178"}}"##,
+    );
+    let o = daneel(&h, &["doctor"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  theme"));
+    configure(&h, "");
+    let o = daneel(&h, &["doctor"]);
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  theme"));
+}
+
 /// Board 40's D and add host: `doctor --host NAME` checks that host only, an off one too (a host being added joins off until it passes); a
 /// name that is not a host is refused.
 #[test]

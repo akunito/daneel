@@ -93,6 +93,9 @@ The same in JSON:
 | `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
 | `away.enabled` | `true` | the line of what happened while you were away |
 | `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |
+| `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
+| `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
+| `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
 | `theme.name` | `dark` | the colour set, `dark` or `light` (board 39); each token below replaces one of its colours. This machine's (`[machine.<name>]`) |
 | `theme.no_color` | `auto` | `auto` follows NO_COLOR, `on`, `off`. Read, not drawn yet (D6c-3). This machine's |
 | `theme.glyphs` | `unicode` | `unicode` or `ascii` marks. Read, not drawn yet (D6c-3). This machine's |
@@ -116,10 +119,7 @@ The same in JSON:
 | `theme.tokens.panel` | the theme's | `#rrggbb`: popup ground (dark #171b23, light #ffffff). This machine's |
 | `theme.tokens.selected` | the theme's | `#rrggbb`: selected row (dark #2a3242, light #d8e2f8). This machine's |
 | `theme.tokens.preview` | the theme's | `#rrggbb`: preview pane (dark #12151c, light #eef0f4). This machine's |
-| `theme.tokens.line` | the theme's | `#rrggbb`: rules (dark #2f3644, light #c5ccd6). This machine's |
-| `mouse.drag.threshold_cells` | `2` | how many cells a press on a tab moves before it is a drag (1 to 4) |
-| `mouse.drag.edge_pct` | `25` | the outer share of a pane, in percent, where a dropped tab splits it at that edge; the middle swaps (10 to 40) |
-| `mouse.drag.dwell_ms` | `350` | how long a dragged tab rests on another before a drop is for that one (150 to 1000) |
+| `theme.tokens.line` | the theme's | `#rrggbb`: rules, not contrast-checked (dark #2f3644, light #c5ccd6). This machine's |
 | `notify.providers` | `["tmux", "desktop"]` | where what waits for you is said: `tmux` the toast on the hosts line, `desktop` the desktop's notification (`notify-send`; closed through `busctl`); `["none"]` neither. This machine's (`[machine.<name>]`) |
 | `notify.on` | `["asks", "error", "done"]` | what is said outside tmux; done only when no client shows that window. Never a snoozed item, a stale host's, a sub-agent's |
 | `notify.delay_s` | `10` | how long something waits before it is said; read again then, so an answer inside it sends nothing (1 to 300; checked at each poll, so up to one poll.interval_ms later) |

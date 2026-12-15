@@ -927,7 +927,7 @@ fn theme_check_says_what_is_low() {
     let (rc, text) = run(&a, &[]);
     assert_eq!(rc, Some(0));
     assert!(
-        text.contains("⚠ dim on status is 3.5, under 4.5 (theme.tokens.dim)\n"),
+        text.contains("⚠ dim on status is 3.4, under 4.5 (theme.tokens.dim)\n"),
         "{text}"
     );
     assert!(

@@ -100,10 +100,12 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     }
     // board 39: a token under the floor is a warning unless theme.contrast is off
     if config.theme.contrast != Contrast::Off {
-        for line in theme_lines(config) {
+        for l in &theme_low(config) {
             let _ = writeln!(
                 text,
-                "warn  theme: {line} (daneel theme check, daneel settings theme)"
+                "warn  theme: {} · {} · daneel theme check",
+                theme_said(l),
+                l.3
             );
         }
     }
@@ -139,33 +141,41 @@ pub fn keys_check(config: &Config) -> Report {
     Report::new(text, data, None)
 }
 
-/// `dim on status is 3.5, under 4.5 (theme.tokens.dim)`, one per low pair.
-fn theme_lines(config: &Config) -> Vec<String> {
+/// The low pairs, once: (ink, ground, ratio, the token to change), the ratio cut as `theme::shown` says.
+fn theme_low(config: &Config) -> Vec<(&'static str, &'static str, f64, String)> {
     let t = &config.theme;
     t.colours
         .low()
         .into_iter()
         .map(|(ink, ground, r)| {
-            let at = [ink, ground].into_iter().find(|n| t.own.contains(n));
+            let at = [ink, ground].into_iter().find(|n| t.is_own(n));
             let at = at.map_or_else(
                 || format!("theme.name = {}", t.name),
                 |n| format!("theme.tokens.{n}"),
             );
-            format!(
-                "{ink} on {ground} is {r:.1}, under {} ({at})",
-                daneel_core::theme::FLOOR
-            )
+            (ink, ground, daneel_core::theme::shown(r), at)
         })
         .collect()
+}
+
+/// `dim on status is 3.4, under 4.5`.
+fn theme_said(low: &(&str, &str, f64, String)) -> String {
+    format!(
+        "{} on {} is {:.1}, under {}",
+        low.0,
+        low.1,
+        low.2,
+        daneel_core::theme::FLOOR
+    )
 }
 
 /// `daneel theme check` (board 39): every ink against its grounds. Warnings leave it green, as `keys check`.
 pub fn theme_check(config: &Config) -> Report {
     let t = &config.theme;
-    let lines = theme_lines(config);
+    let low = theme_low(config);
     let mut text = String::new();
-    if lines.is_empty() {
-        let n = t.own.len();
+    if low.is_empty() {
+        let n = t.own.count_ones();
         let _ = writeln!(
             text,
             "✓ every ink is {} or more on its grounds ({}, {n} own token{})",
@@ -174,28 +184,29 @@ pub fn theme_check(config: &Config) -> Report {
             if n == 1 { "" } else { "s" }
         );
     }
-    for l in &lines {
-        let _ = writeln!(text, "⚠ {l}");
+    for l in &low {
+        let _ = writeln!(text, "⚠ {} ({})", theme_said(l), l.3);
     }
-    let low = t
-        .colours
-        .low()
-        .into_iter()
-        .map(|(ink, ground, r)| {
+    let rows = low
+        .iter()
+        .map(|(ink, ground, r, at)| {
             Value::object([
-                ("ink", Value::from(ink)),
-                ("ground", Value::from(ground)),
-                ("ratio", Value::Float((r * 10.0).round() / 10.0)),
+                ("ink", Value::from(*ink)),
+                ("ground", Value::from(*ground)),
+                ("ratio", Value::Float(*r)),
+                ("token", Value::from(at.as_str())),
             ])
         })
         .collect();
+    let own = daneel_core::theme::TOKENS
+        .iter()
+        .filter(|n| t.is_own(n))
+        .map(|n| Value::from(*n))
+        .collect();
     let data = Value::object([
         ("name", Value::from(t.name)),
-        (
-            "own",
-            Value::Array(t.own.iter().map(|n| Value::from(*n)).collect()),
-        ),
-        ("low", Value::Array(low)),
+        ("own", Value::Array(own)),
+        ("low", Value::Array(rows)),
     ]);
     Report::new(text, data, None)
 }

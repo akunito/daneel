@@ -214,7 +214,8 @@ impl Layers {
         m
     }
 
-    /// The configuration, and the tree it was built from.
+    /// The configuration, and the tree it was built from. `theme.contrast = "refuse"` applies to the configuration of this machine only
+    /// (audit D6c-1): the checks of the others' tables, and of the base before the machine's own table, are of syntax.
     fn resolve(&self) -> Result<(Config, Value), Error> {
         let Merged {
             shared,
@@ -226,7 +227,7 @@ impl Layers {
         // First without the machine tables, or its own errors would be blamed on the first of them.
         let base = build(&tree)?;
         let Some(m) = machine else {
-            return Ok((base, tree));
+            return refused(base, None).map(|c| (c, tree));
         };
         let tables = m
             .as_object()
@@ -255,13 +256,17 @@ impl Layers {
                 e
             })?;
         }
-        let Some(t) = base.self_name.as_ref().and_then(|n| m.get(n)) else {
-            return Ok((base, tree));
+        let Some((n, t)) = base
+            .self_name
+            .as_ref()
+            .and_then(|n| m.get(n).map(|t| (n, t)))
+        else {
+            return refused(base, None).map(|c| (c, tree));
         };
         let mut tree = shared;
         merge(&mut tree, t.clone());
         merge(&mut tree, local);
-        Ok((build(&tree)?, tree))
+        refused(build(&tree)?, Some((n, t))).map(|c| (c, tree))
     }
 
     /// The names of the hosts the files set, in the order the files give them (the `Config`'s `hosts` are sorted by name).
@@ -437,4 +442,19 @@ pub(super) fn with_layer(layers: &mut Layers, layer: Layer) {
     } else {
         layers.0.insert(0, layer);
     }
+}
+
+/// `theme.contrast = "refuse"`: the first low token is an error, at the machine's table when that is where it is set (so that the file
+/// that says it is found).
+fn refused(c: Config, own: Option<(&String, &Value)>) -> Result<Config, Error> {
+    let Some(mut e) = c.theme.refusal() else {
+        return Ok(c);
+    };
+    if let (Some((name, t)), Some(p)) = (own, e.path.clone()) {
+        let set = p.split('.').try_fold(t, |v, k| v.get(k)).is_some();
+        if set {
+            e.path = Some(format!("{}.{p}", key_text(&["machine", name])));
+        }
+    }
+    Err(e)
 }

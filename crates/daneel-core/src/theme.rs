@@ -45,8 +45,8 @@ pub const BLEND_LEAST: u32 = 0x93a6ff;
 pub const TINT_DONE: u32 = 0x2a4a31;
 pub const TINT_ASKS: u32 = 0x4d3421;
 pub const TINT_ERROR: u32 = 0x3d2328;
-/// The same tints for the light preset (board 39, "effect tints · light theme": the state colour 16 % over white). No light token set exists
-/// yet (only dark values are drawn until a light board is built, coordinator (f)); they wait here for it. The back chip is TINT_DONE_LIGHT.
+/// The same tints for the light preset (board 39, "effect tints · light theme": the state colour 16 % over white). `LIGHT` has no field for
+/// them, so nothing draws them until the drawing switches to `Theme` (D6c-2). The back chip is TINT_DONE_LIGHT.
 pub const TINT_DONE_LIGHT: u32 = 0xdde8de;
 pub const TINT_ASKS_LIGHT: u32 = 0xefe0d6;
 pub const TINT_ERROR_LIGHT: u32 = 0xf4dcdf;
@@ -79,6 +79,21 @@ pub const INKS: [&str; 9] = [
     "text", "dim", "active", "ui", "host", "asks", "error", "done", "working",
 ];
 pub const GROUNDS: [&str; 4] = ["status", "pill", "panel", "selected"];
+/// Further (ink, ground) pairs of what is drawn: the title row, the counts pill, a host chip, the preview, the terminal ground. `line` is a
+/// rule, not a ground for text: it is not contrast-checked.
+const EXTRA: [(&str, &str); 11] = [
+    ("text", "title"),
+    ("ui", "title"),
+    ("asks", "counts"),
+    ("error", "counts"),
+    ("done", "counts"),
+    ("working", "counts"),
+    ("host", "host_chip"),
+    ("text", "preview"),
+    ("dim", "preview"),
+    ("text", "ground"),
+    ("dim", "ground"),
+];
 /// WCAG 2 AA for text.
 pub const FLOOR: f64 = 4.5;
 
@@ -209,7 +224,8 @@ impl Theme {
         true
     }
 
-    /// Every ink on every ground under `FLOOR`, plus host on host_tag: (ink, ground, ratio), in the order of `INKS` then `GROUNDS`.
+    /// Every ink on every ground under `FLOOR`, plus host on host_tag and the pairs of `EXTRA`: (ink, ground, ratio), in the order of `INKS`
+    /// then `GROUNDS`, then `EXTRA`.
     pub fn low(&self) -> Vec<(&'static str, &'static str, f64)> {
         let mut out = Vec::new();
         let mut one = |ink: &'static str, ground: &'static str| {
@@ -228,8 +244,16 @@ impl Theme {
                 one(ink, "host_tag");
             }
         }
+        for (ink, ground) in EXTRA {
+            one(ink, ground);
+        }
         out
     }
+}
+
+/// A ratio as said to a person, one decimal, cut and not rounded: 4.49 is never "4.5, under 4.5".
+pub fn shown(r: f64) -> f64 {
+    (r * 10.0).floor() / 10.0
 }
 
 /// WCAG 2 contrast ratio of two colours.
@@ -357,8 +381,9 @@ mod tests {
         let mut t = DARK;
         assert!(t.set("dim", 0x6b7487));
         let low = t.low();
-        assert_eq!(low.len(), 4, "{low:?}");
+        assert_eq!(low.len(), 6, "{low:?}");
         assert_eq!(low[3].1, "selected");
+        assert_eq!((low[4].1, low[5].1), ("preview", "ground"));
         assert!((low[3].2 - 2.74).abs() < 0.01, "{low:?}");
         let (ink, ground, r) = low[0];
         assert_eq!((ink, ground), ("dim", "status"));
@@ -372,5 +397,54 @@ mod tests {
                 .iter()
                 .any(|(i, g, _)| (*i, *g) == ("host", "host_tag"))
         );
+    }
+
+    /// 4.49 is not "4.5, under 4.5": the shown ratio is cut, never rounded up (audit D6c-1).
+    #[test]
+    fn a_ratio_under_the_floor_is_shown_under_it() {
+        let mut t = DARK;
+        t.set("error", 0xf07178);
+        let low = t.low();
+        assert_eq!(low.len(), 1, "{low:?}");
+        assert_eq!((low[0].0, low[0].1), ("error", "selected"));
+        assert!(low[0].2 < FLOOR);
+        assert!(shown(low[0].2) < FLOOR, "{}", shown(low[0].2));
+        assert_eq!(format!("{:.1}", shown(low[0].2)), "4.4");
+        assert_eq!(format!("{:.1}", shown(2.74)), "2.7");
+        assert_eq!(format!("{:.1}", shown(10.0)), "10.0");
+    }
+
+    /// Every settable ground has its inks checked, and `line` (a rule) is not one.
+    #[test]
+    fn every_ground_has_its_inks_checked() {
+        let pairs =
+            |t: &Theme| -> Vec<(&str, &str)> { t.low().iter().map(|(i, g, _)| (*i, *g)).collect() };
+        for (ground, inks) in [
+            ("title", &["text", "ui"][..]),
+            ("counts", &["asks", "error", "done", "working"]),
+            ("host_chip", &["host"]),
+            ("preview", &["text", "dim"]),
+            ("ground", &["text", "dim"]),
+            ("host_tag", &["host"]),
+        ] {
+            let mut t = DARK;
+            for ink in inks {
+                let mut one = DARK;
+                one.set(ground, one.get(ink).expect("ink"));
+                assert!(
+                    pairs(&one).contains(&(*ink, ground)),
+                    "{ink} on {ground}: {:?}",
+                    one.low()
+                );
+                t.set(ground, t.get(ink).expect("ink"));
+            }
+        }
+        let mut t = DARK;
+        t.set("line", TEXT);
+        t.set("title", t.text);
+        assert!(pairs(&t).contains(&("text", "title")));
+        let mut t = LIGHT;
+        t.set("line", 0x000000);
+        assert_eq!(t.low(), []);
     }
 }

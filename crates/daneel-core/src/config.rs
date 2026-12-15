@@ -118,17 +118,61 @@ pub enum Contrast {
 }
 
 /// `[theme]` (board 39). `no_color` and `glyphs` are read here and not drawn yet (D6c-3).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeSettings {
     /// `theme.name`: `dark` or `light`.
     pub name: &'static str,
     pub no_color: NoColor,
     pub glyphs: Glyphs,
     pub contrast: Contrast,
-    /// The tokens set in `theme.tokens`, in the order of `theme::TOKENS`.
-    pub own: Vec<&'static str>,
+    /// The tokens set in `theme.tokens`, one bit each (the index in `theme::TOKENS`). Not in the hash: what is drawn does not depend on it.
+    pub own: u32,
     /// The preset `name` says with every own token set.
     pub colours: Theme,
+}
+
+impl std::hash::Hash for ThemeSettings {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        (
+            self.name,
+            self.no_color,
+            self.glyphs,
+            self.contrast,
+            self.colours,
+        )
+            .hash(h);
+    }
+}
+
+impl ThemeSettings {
+    pub fn is_own(&self, token: &str) -> bool {
+        theme::TOKENS
+            .iter()
+            .position(|t| *t == token)
+            .is_some_and(|i| self.own >> i & 1 == 1)
+    }
+
+    /// With `theme.contrast = "refuse"`: the first pair under the floor, at the token the person set (the ink's, else the ground's).
+    pub fn refusal(&self) -> Option<Error> {
+        let (ink, ground, r) = self
+            .colours
+            .low()
+            .first()
+            .copied()
+            .filter(|_| self.contrast == Contrast::Refuse)?;
+        let at = [ink, ground]
+            .into_iter()
+            .find(|n| self.is_own(n))
+            .unwrap_or(ink);
+        Some(invalid(
+            &format!("theme.tokens.{at}"),
+            &format!(
+                "{ink} on {ground} is {:.1}, under {}",
+                theme::shown(r),
+                theme::FLOOR
+            ),
+        ))
+    }
 }
 
 /// What the bar shows, pushed by the service beside its lines: the tmux side reads them as DANEEL_<NAME> (nix/tmux/bar.nix `pushed`).
@@ -780,27 +824,12 @@ fn theme_settings(th: &Table, tk: &Table) -> Result<ThemeSettings, Error> {
     } else {
         theme::DARK
     };
-    let mut own = Vec::new();
-    for token in theme::TOKENS {
+    let mut own = 0u32;
+    for (i, token) in theme::TOKENS.iter().enumerate() {
         let Some(v) = tk.str(token)? else { continue };
         let c = colour(v).ok_or_else(|| invalid(&tk.at(token), "must be #rrggbb"))?;
         colours.set(token, c);
-        own.push(token);
-    }
-    let first = colours
-        .low()
-        .first()
-        .copied()
-        .filter(|_| contrast == Contrast::Refuse);
-    if let Some((ink, ground, r)) = first {
-        let at = [ink, ground]
-            .into_iter()
-            .find(|n| own.contains(n))
-            .unwrap_or(ink);
-        return Err(invalid(
-            &tk.at(at),
-            &format!("{ink} on {ground} is {r:.1}, under {}", theme::FLOOR),
-        ));
+        own |= 1 << i;
     }
     Ok(ThemeSettings {
         name,
