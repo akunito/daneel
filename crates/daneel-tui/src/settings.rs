@@ -7,7 +7,7 @@ use daneel_core::config::{Explained, edit};
 use daneel_core::keymap::{Claim, Keymap};
 use daneel_json::Value as Json;
 use daneel_term::Key;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The board's left column, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +294,10 @@ pub enum Ask {
     Reload,
     /// Put this in a tmux buffer (y, copy as Nix).
     Copy(String),
+    /// e: write the Keys section to a file that is not there yet (board 38).
+    Export(PathBuf),
+    /// P: read a file; what it says of the keys becomes pending changes (board 38).
+    Import(PathBuf),
     Leave,
 }
 
@@ -305,6 +309,13 @@ pub struct Capture {
     pub got: Vec<String>,
     /// The key just pressed, waiting for ⏎, Tab, ⌫ or esc; `None`: the next key is the one.
     pub last: Option<String>,
+}
+
+/// What the text-edit line is asking a file name for (board 38); `None` there: a field's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    Export,
+    Import,
 }
 
 const KEYS_PREFIX: &str = "panel.keys.";
@@ -384,6 +395,10 @@ pub struct Settings {
     pub pending: Vec<Pending>,
     /// The text being typed into the current field (⏎ edit).
     pub edit: Option<String>,
+    /// `edit` is a file name for e or P, not a value.
+    pub prompt: Option<Prompt>,
+    /// K: the keys check block is shown in the notes.
+    pub keys_check: bool,
     /// ⏎ on a `panel.keys.*` row: the next key is the new one (board 38).
     pub capture: Option<Capture>,
     /// `/`: the search; while there is one, every section's keys that match are shown.
@@ -426,6 +441,8 @@ impl Settings {
             row: 0,
             pending: Vec::new(),
             edit: None,
+            prompt: None,
+            keys_check: false,
             capture: None,
             search: None,
             typing: false,
@@ -695,10 +712,16 @@ impl Settings {
                 Key::Backspace => {
                     text.pop();
                 }
-                Key::Esc => self.edit = None,
+                Key::Esc => {
+                    self.edit = None;
+                    self.prompt = None;
+                }
                 Key::Enter => {
                     let text = self.edit.take().unwrap_or_default();
-                    return self.change(Some(text), None);
+                    return match self.prompt.take() {
+                        Some(p) => named(p, &text),
+                        None => self.change(Some(text), None),
+                    };
                 }
                 _ => {}
             }
@@ -746,6 +769,17 @@ impl Settings {
                 self.typing = true;
                 self.row = 0;
             }
+            Key::Char('K') => self.keys_check = !self.keys_check,
+            Key::Char(c @ ('e' | 'P')) if self.section == Section::Keys => {
+                self.prompt = Some(if c == 'e' {
+                    Prompt::Export
+                } else {
+                    Prompt::Import
+                });
+                self.edit = Some(String::new());
+                self.said = None;
+            }
+            Key::Esc if self.keys_check => self.keys_check = false,
             // the search ends where its field is: that field's section, at it
             Key::Esc if self.search.is_some() => {
                 let at = self.current().map(|f| f.key.clone());
@@ -909,6 +943,29 @@ impl Settings {
         Some(Ask::Check)
     }
 
+    /// P's file, read: what it says of the preset and of `panel.keys.*` becomes pending, as typed values do; the rest is counted, not read.
+    pub fn import(&mut self, tree: &Json) {
+        let (changes, left) = import_changes(tree);
+        let (mut done, mut refused) = (0, 0);
+        for (key, text) in changes {
+            if self.change_key(&key, Some(text)).is_some() {
+                done += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        let why = self.said.take().filter(|_| refused > 0);
+        let mut said = format!(
+            "imported {done} key{} · {left} other{} left out (config import takes those)",
+            if done == 1 { "" } else { "s" },
+            if left == 1 { "" } else { "s" }
+        );
+        if let Some(why) = why {
+            said.push_str(&format!(" · {refused} refused: {why}"));
+        }
+        self.said = Some(said);
+    }
+
     /// Apply's plan: the pending changes by the file they go to.
     pub fn plan(&self) -> Plan {
         let mut out: Plan = Vec::new();
@@ -972,6 +1029,7 @@ impl Settings {
             fresh.pending = std::mem::take(&mut self.pending);
             fresh.reload = std::mem::take(&mut self.reload);
             fresh.me = std::mem::take(&mut self.me);
+            fresh.keys_check = self.keys_check;
             fresh.row = keep.1;
             fresh.search = keep.2;
             fresh.typing = keep.3;
@@ -991,6 +1049,124 @@ impl Settings {
         if let Some(e) = failed {
             self.checked(Some(e));
         }
+    }
+}
+
+/// A file name typed after e or P: `~/` is the home directory when there is one.
+fn expand_home(name: &str, home: Option<&std::ffi::OsStr>) -> PathBuf {
+    match (name.strip_prefix("~/"), home) {
+        (Some(rest), Some(h)) => Path::new(h).join(rest),
+        _ => PathBuf::from(name),
+    }
+}
+
+/// ⏎ on the file name: nothing for an empty one.
+fn named(p: Prompt, text: &str) -> Option<Ask> {
+    let t = text.trim();
+    if t.is_empty() {
+        return None;
+    }
+    let path = expand_home(t, std::env::var_os("HOME").as_deref());
+    Some(match p {
+        Prompt::Export => Ask::Export(path),
+        Prompt::Import => Ask::Import(path),
+    })
+}
+
+/// How many values a tree holds (an empty table none).
+fn leaves(v: &Json) -> usize {
+    match v {
+        Json::Object(o) => o.iter().map(|(_, x)| leaves(x)).sum(),
+        _ => 1,
+    }
+}
+
+/// What an import takes of a file's tree: `(key, text as typed)` for `panel.preset` and each known `panel.keys.*` with a word or a list of
+/// words, and how many values it leaves out.
+pub fn import_changes(tree: &Json) -> (Vec<(String, String)>, usize) {
+    let (mut out, mut left) = (Vec::new(), 0);
+    let Json::Object(top) = tree else {
+        return (out, leaves(tree));
+    };
+    for (k, v) in top {
+        let (Json::Object(panel), "panel") = (v, k.as_str()) else {
+            left += leaves(v);
+            continue;
+        };
+        for (pk, pv) in panel {
+            match (pk.as_str(), pv) {
+                ("preset", Json::Str(s)) => out.push(("panel.preset".to_owned(), s.clone())),
+                ("keys", Json::Object(keys)) => {
+                    for (name, kv) in keys {
+                        let key = format!("{KEYS_PREFIX}{name}");
+                        let words: Option<Vec<String>> = match kv {
+                            Json::Str(s) => Some(vec![s.clone()]),
+                            Json::Array(a) => a
+                                .iter()
+                                .map(|x| match x {
+                                    Json::Str(s) => Some(s.clone()),
+                                    _ => None,
+                                })
+                                .collect(),
+                            _ => None,
+                        };
+                        match words {
+                            Some(w) if keys::find(&key).is_some() => out.push((key, keys_text(&w))),
+                            _ => left += leaves(kv),
+                        }
+                    }
+                }
+                _ => left += leaves(pv),
+            }
+        }
+    }
+    (out, left)
+}
+
+/// e: the Keys section as the files say it (applied, not pending), in a file that is not there yet. What to say.
+pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
+    use std::io::Write;
+    let made = daneel_core::config::Layers::load(dir).and_then(|l| {
+        let me = l
+            .config()
+            .ok()
+            .and_then(|c| c.self_name)
+            .unwrap_or_else(|| "this machine".to_owned());
+        let (toml, _) = edit::export(&l, Some("keys"))?;
+        Ok(format!(
+            "# daneel keys · exported from {me} · import with daneel config import\n{toml}"
+        ))
+    });
+    let text = match made {
+        Ok(t) => t,
+        Err(e) => return e.message,
+    };
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path);
+    match file.and_then(|mut f| f.write_all(text.as_bytes())) {
+        Ok(()) => format!(
+            "keys written to {}{}",
+            path.display(),
+            if pending {
+                " (pending changes are not in it: A applies them)"
+            } else {
+                ""
+            }
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            format!("{} is there already: nothing written", path.display())
+        }
+        Err(e) => format!("{}: not written: {e}", path.display()),
+    }
+}
+
+/// P: a file's keys as pending changes; one that does not read says why and changes nothing.
+pub fn import_keys(s: &mut Settings, path: &Path) {
+    match daneel_core::config::read_tree(path) {
+        Ok(tree) => s.import(&tree),
+        Err(e) => s.said = Some(e.message),
     }
 }
 
@@ -1061,6 +1237,15 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
     let mut s = Settings::new(explain()?, locked(dir), section);
     s.me = name(dir);
+    let dry = |s: &mut Settings| {
+        let plan = s.plan();
+        let error = if plan.is_empty() {
+            None
+        } else {
+            check(dir, &plan)
+        };
+        s.checked(error.as_ref());
+    };
     let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -1090,14 +1275,13 @@ pub fn popup(dir: &Path, section: Section) -> Result<(), Error> {
             match ask {
                 None => {}
                 Some(Ask::Leave) => return Ok(()),
-                Some(Ask::Check) => {
-                    let plan = s.plan();
-                    let error = if plan.is_empty() {
-                        None
-                    } else {
-                        check(dir, &plan)
-                    };
-                    s.checked(error.as_ref());
+                Some(Ask::Check) => dry(&mut s),
+                Some(Ask::Export(path)) => {
+                    s.said = Some(export_keys(dir, &path, !s.pending.is_empty()));
+                }
+                Some(Ask::Import(path)) => {
+                    import_keys(&mut s, &path);
+                    dry(&mut s);
                 }
                 Some(Ask::Apply) => {
                     let (written, failed) = apply(dir, &s.plan());
@@ -1982,5 +2166,225 @@ mod tests {
         assert_eq!(pend(&s, "panel.keys.down"), Some("[]"));
         let e = check(&d, &s.plan());
         assert!(e.is_none(), "{e:?}");
+    }
+    fn screen(s: &Settings) -> String {
+        let f = s.render(120, 30);
+        (0..f.height())
+            .map(|y| {
+                f.row(y)
+                    .iter()
+                    .filter(|c| c.ch != '\0')
+                    .map(|c| c.ch)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("dt-settings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("mkdir");
+        d
+    }
+
+    fn type_in(s: &mut Settings, text: &str) {
+        for c in text.chars() {
+            s.key(Key::Char(c));
+        }
+    }
+
+    /// Board 38 K: a block in the notes, in any section; esc hides it and does not leave.
+    #[test]
+    fn k_shows_the_keys_check_and_esc_hides_it() {
+        let mut s = keyed();
+        assert!(!screen(&s).contains("keys check\n"));
+        s.key(Key::Char('K'));
+        let t = screen(&s);
+        assert!(t.contains("keys check"), "{t}");
+        assert!(t.contains("✓ no key on two actions"), "{t}");
+        assert_eq!(s.key(Key::Esc), None, "esc with the block shown hides it");
+        assert!(!s.keys_check);
+        s.key(Key::Char('K'));
+        s.key(Key::Char('K'));
+        assert!(!s.keys_check, "K again hides it");
+        s.section = Section::Bar;
+        s.key(Key::Char('K'));
+        assert!(s.keys_check, "any section");
+        assert_eq!(s.key(Key::Esc), None);
+        assert_eq!(s.key(Key::Esc), Some(Ask::Leave));
+    }
+
+    /// The block is about the pending keymap: an action left without a key is a warning.
+    #[test]
+    fn the_keys_check_follows_what_is_pending() {
+        let mut s = keyed();
+        s.key(Key::Char('K'));
+        capture_on(&mut s, "panel.keys.down");
+        s.key(Key::Char('z'));
+        s.key(Key::Backspace);
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[]"));
+        let t = screen(&s);
+        assert!(t.contains("⚠ no key: down"), "{t}");
+    }
+
+    #[test]
+    fn e_and_p_ask_for_a_file_name() {
+        let mut s = keyed();
+        s.key(Key::Char('e'));
+        assert_eq!(s.prompt, Some(Prompt::Export));
+        assert_eq!(s.edit.as_deref(), Some(""), "it starts empty");
+        assert!(screen(&s).contains("export keys to"));
+        type_in(&mut s, "a/b.toml");
+        s.key(Key::Backspace);
+        s.paste("l\nignored");
+        assert_eq!(
+            s.key(Key::Enter),
+            Some(Ask::Export(PathBuf::from("a/b.toml")))
+        );
+        assert_eq!((s.prompt, s.edit.as_deref()), (None, None));
+        s.key(Key::Char('P'));
+        assert_eq!(s.prompt, Some(Prompt::Import));
+        type_in(&mut s, "in.toml");
+        assert_eq!(
+            s.key(Key::Enter),
+            Some(Ask::Import(PathBuf::from("in.toml")))
+        );
+        // empty: nothing; esc: nothing, and the field's edit is not touched
+        s.key(Key::Char('e'));
+        assert_eq!(s.key(Key::Enter), None);
+        assert_eq!((s.prompt, s.edit.as_deref()), (None, None));
+        s.key(Key::Char('e'));
+        type_in(&mut s, "x");
+        assert_eq!(s.key(Key::Esc), None);
+        assert_eq!((s.prompt, s.edit.as_deref()), (None, None));
+        assert!(s.pending.is_empty());
+    }
+
+    #[test]
+    fn a_tilde_is_the_home_directory() {
+        use std::ffi::OsStr;
+        let home = Some(OsStr::new("/h"));
+        assert_eq!(expand_home("~/k.toml", home), PathBuf::from("/h/k.toml"));
+        assert_eq!(expand_home("~/k.toml", None), PathBuf::from("~/k.toml"));
+        assert_eq!(expand_home("~k.toml", home), PathBuf::from("~k.toml"));
+        assert_eq!(expand_home("/a/k.toml", home), PathBuf::from("/a/k.toml"));
+    }
+
+    #[test]
+    fn e_and_p_do_nothing_outside_keys() {
+        let mut s = sample();
+        for c in ['e', 'P'] {
+            assert_eq!(s.key(Key::Char(c)), None);
+            assert_eq!((s.prompt, s.edit.as_deref()), (None, None));
+        }
+        // ⏎ on a field still edits it
+        s.key(Key::Enter);
+        assert!(s.edit.is_some() && s.prompt.is_none());
+    }
+
+    #[test]
+    fn an_import_takes_the_preset_and_the_keys_and_counts_the_rest() {
+        let tree = daneel_json::parse(
+            r#"{"panel":{"preset":"vim","keys":{"open":"o","down":["n","["],"nope":"z","up":[1]},"size":"big"},"log":{"level":"warn","x":{"y":1}},"hosts":{"h":{}}}"#,
+        )
+        .expect("JSON");
+        let (changes, left) = import_changes(&tree);
+        assert_eq!(
+            changes,
+            [
+                ("panel.preset".to_owned(), "vim".to_owned()),
+                ("panel.keys.open".to_owned(), "o".to_owned()),
+                ("panel.keys.down".to_owned(), "[\"n\", \"[\"]".to_owned()),
+            ]
+        );
+        // nope (not a key), up (not words), size, log.level, log.x.y
+        assert_eq!(left, 5);
+        let mut s = keyed();
+        s.import(&tree);
+        assert_eq!(pend(&s, "panel.preset"), Some("vim"));
+        assert_eq!(pend(&s, "panel.keys.open"), Some("o"));
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[\"n\", \"[\"]"));
+        assert_eq!(
+            s.said.as_deref(),
+            Some("imported 3 keys · 5 others left out (config import takes those)")
+        );
+        assert_eq!(import_changes(&Json::Int(1)), (Vec::new(), 1));
+    }
+
+    /// The popup loop's two: export writes a header and the TOML and never over a file; import of that file gives the same pending values.
+    #[test]
+    fn an_export_is_refused_over_a_file_and_an_import_reads_it_back() {
+        let d = tmp("export");
+        std::fs::write(
+            d.join("config.toml"),
+            "[panel]\npreset = \"vim\"\n[panel.keys]\nopen = \"o\"\ndown = [\"n\", \"j\"]\n",
+        )
+        .expect("write");
+        std::fs::write(d.join("local.toml"), "[self]\nname = \"host-a\"\n").expect("write");
+        let out = d.join("out.toml");
+        let said = export_keys(&d, &out, true);
+        assert_eq!(
+            said,
+            format!(
+                "keys written to {} (pending changes are not in it: A applies them)",
+                out.display()
+            )
+        );
+        let text = std::fs::read_to_string(&out).expect("read");
+        assert!(
+            text.starts_with(
+                "# daneel keys · exported from host-a · import with daneel config import\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("preset = \"vim\"") && text.contains("down = [\"n\", \"j\"]"));
+        let said = export_keys(&d, &out, false);
+        assert_eq!(
+            said,
+            format!("{} is there already: nothing written", out.display())
+        );
+        assert_eq!(std::fs::read_to_string(&out).expect("read"), text);
+
+        // into an empty configuration: the same values pending
+        let e = tmp("import");
+        std::fs::write(e.join("local.toml"), "[self]\nname = \"host-b\"\n").expect("write");
+        let explained = daneel_core::config::Layers::load(&e)
+            .and_then(|l| l.explain(None))
+            .expect("explain");
+        let mut s = Settings::new(explained, locked(&e), Section::Keys);
+        import_keys(&mut s, &out);
+        assert_eq!(pend(&s, "panel.preset"), Some("vim"), "{:?}", s.said);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("o"));
+        assert_eq!(pend(&s, "panel.keys.down"), Some("[\"n\", \"j\"]"));
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|m| m.starts_with("imported 3 keys · 0 others")),
+            "{:?}",
+            s.said
+        );
+        assert_eq!(check(&e, &s.plan()).map(|e| e.message), None);
+        assert_eq!(
+            std::fs::read_to_string(e.join("config.toml")).unwrap_or_default(),
+            ""
+        );
+
+        // a file that does not parse: its error, nothing pending
+        let bad = e.join("bad.toml");
+        std::fs::write(&bad, "[panel\n").expect("write");
+        let mut t = Settings::new(
+            daneel_core::config::Layers::load(&e)
+                .and_then(|l| l.explain(None))
+                .expect("explain"),
+            Vec::new(),
+            Section::Keys,
+        );
+        import_keys(&mut t, &bad);
+        assert!(t.pending.is_empty() && t.said.is_some(), "{:?}", t.said);
+        import_keys(&mut t, &e.join("missing.toml"));
+        assert!(t.pending.is_empty() && t.said.is_some());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&e);
     }
 }

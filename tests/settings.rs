@@ -283,3 +283,31 @@ fn it_captures_a_key_and_applies_it() {
     );
     assert_eq!(p.file("local.toml"), LOCAL);
 }
+
+/// Board 38 e: a file name typed in the popup, ⏎, and the Keys section is in that file; a second export to it is refused.
+#[test]
+fn it_exports_the_keys_to_a_file() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setexport", "keys", plain);
+    p.sees("daneel settings › keys");
+    let out = p.t.root().join("keys-out.toml");
+    p.send(&["e"]);
+    p.sees("export keys to");
+    p.text(out.to_str().unwrap());
+    p.send(&["Enter"]);
+    p.sees("keys written to");
+    let text = std::fs::read_to_string(&out).expect("the file");
+    assert!(
+        text.starts_with(
+            "# daneel keys · exported from host-b · import with daneel config import\n"
+        ),
+        "{text}"
+    );
+    p.send(&["e"]);
+    p.text(out.to_str().unwrap());
+    p.send(&["Enter"]);
+    p.sees("is there already: nothing written");
+    assert_eq!(std::fs::read_to_string(&out).expect("the file"), text);
+}

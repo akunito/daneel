@@ -1,7 +1,7 @@
 //! Boards 37–40's settings popup: its frame (D6a). The model is settings.rs. Narrow (DECISION d6-narrow): under 80 columns no layers block and no
 //! pending column (the count is in the header, `said` in the footer); under 56 the left column is one row, `‹ Bar ›`.
 
-use crate::settings::{Pending, Section, Settings};
+use crate::settings::{Pending, Prompt, Section, Settings};
 use crate::view::{DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
@@ -81,9 +81,26 @@ impl Settings {
         if wide {
             self.pending_col(&mut f, w - RIGHT, RIGHT - 1, top, end, wrong);
         }
-        match &self.said {
-            Some(s) => f.put(1, h - 2, s, WORDS, w - 2),
-            None => f.put(
+        let asking = match self.prompt {
+            Some(Prompt::Export) => {
+                Some("export keys to (a file that is not there yet; ~/ is home): ")
+            }
+            Some(Prompt::Import) => Some("import keys from (a file; ~/ is home): "),
+            None => None,
+        };
+        match (&self.said, asking, &self.edit) {
+            (_, Some(ask), Some(t)) => {
+                let at = f.put(1, h - 2, ask, DIM, w - 2);
+                f.put(
+                    1 + at,
+                    h - 2,
+                    &format!("{t}█"),
+                    WORDS,
+                    w.saturating_sub(3 + at),
+                )
+            }
+            (Some(s), ..) => f.put(1, h - 2, s, WORDS, w - 2),
+            _ => f.put(
                 1,
                 h - 2,
                 "↑↓ field ←→ section ⏎ edit space toggle / search all keys",
@@ -94,10 +111,14 @@ impl Settings {
         f.put(
             1,
             h - 1,
-            if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
+            if self.prompt.is_some() {
+                "⏎ go · esc cancels"
+            } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
                 "⏎ take it  tab another  ⌫ none  esc keep"
             } else if self.capture.is_some() {
                 "any key is taken, esc and ⏎ too · ctrl-c cancels"
+            } else if self.section == Section::Keys && self.search.is_none() {
+                "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
             } else if !self.reload.is_empty() {
                 "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
             } else {
@@ -248,6 +269,13 @@ impl Settings {
             for (i, l) in lines_of(why, mw).take(2).enumerate() {
                 f.put(x, top + 3 + i, l, DIM, mw);
             }
+            if self.keys_check {
+                for (i, (t, st)) in self.check_block().iter().enumerate() {
+                    if top + 6 + i < end {
+                        f.put(x, top + 6 + i, t, *st, mw);
+                    }
+                }
+            }
             return;
         }
         // columns: mark 2, key, value, source, scope; the right ones go first where it is narrow
@@ -335,6 +363,9 @@ impl Settings {
                 DIM,
             ));
         }
+        if self.keys_check {
+            notes.extend(self.check_block());
+        }
         // the selected row and its notes stay in sight
         let skip = (row + 1 + notes.len()).saturating_sub(room).min(row);
         // board 38: a panel key with no own value shows the preset's keys, dim (once a frame, and only where there are such rows)
@@ -362,7 +393,7 @@ impl Settings {
             f.put(kx, y, &fld.key, base, kw.saturating_sub(1));
             let own;
             let (text, vstyle) = match (&self.edit, pend) {
-                (Some(t), _) if on => {
+                (Some(t), _) if on && self.prompt.is_none() => {
                     own = format!("{t}█");
                     (own.as_str(), base)
                 }
@@ -411,6 +442,19 @@ impl Settings {
                 }
             }
         }
+    }
+
+    /// K: the keys check of the keymap Apply would give, under a title.
+    fn check_block(&self) -> Vec<(String, Style)> {
+        let mut out = vec![("keys check".to_owned(), HEAD)];
+        for (ok, text) in self.keymap().check(&self.preset_name()) {
+            out.push(if ok {
+                (format!("✓ {text}"), WORDS)
+            } else {
+                (format!("⚠ {text}"), HEAD)
+            });
+        }
+        out
     }
 
     fn pending_col(
