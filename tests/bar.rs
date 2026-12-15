@@ -2099,9 +2099,53 @@ fn the_group_button_opens_the_panel() {
             }
         },
     );
-    let toast =
-        l.h.tmux("host-c", &["display-message", "-p", "#{DANEEL_TOAST}"]);
-    assert!(!toast.contains("tmux did not take it"), "{toast}");
+    // Closing the popup ends its tmux client. The service must reap it: no zombie child of the service stays (`ps -A -o ppid=,stat=,comm=`).
+    let service = _service.0.id().to_string();
+    let children = || {
+        let out = std::process::Command::new("ps")
+            .args(["-A", "-o", "ppid=,stat=,comm="])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split_whitespace();
+                let (ppid, stat, comm) = (f.next()?, f.next()?, f.next()?);
+                (ppid == service).then(|| (stat.to_owned(), comm.to_owned()))
+            })
+            .collect::<Vec<(String, String)>>()
+    };
+    for w in ["main:0", "main:1"] {
+        l.h.tmux("outer", &["send-keys", "-t", w, "q"]);
+    }
+    daneel_lab::until(
+        "the popup's tmux client has ended",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let c = children();
+            if c.iter()
+                .any(|(st, comm)| comm == "tmux" && !st.starts_with('Z'))
+            {
+                Err(format!("{c:?}"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    daneel_lab::until(
+        "no zombie child of the service",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let c = children();
+            if c.iter().any(|(st, _)| st.starts_with('Z')) {
+                Err(format!("{c:?}"))
+            } else {
+                Ok(())
+            }
+        },
+    );
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.

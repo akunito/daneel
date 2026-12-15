@@ -504,9 +504,22 @@ fn keep_notify(
     {
         std::thread::sleep(Duration::from_millis(200));
     }
+    // tmux clients of popups that are still open: reaped when they end (a dropped Child is a zombie once its popup closes)
+    let mut popups: Vec<std::process::Child> = Vec::new();
     loop {
+        if !popups.is_empty() {
+            popups.retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        }
         for (p, keys) in desktop.pressed() {
-            let said = pressed_in(config, hosts, states, toasting, changed, p, &keys);
+            let said = pressed_in(
+                config,
+                hosts,
+                states,
+                toasting,
+                changed,
+                (p, &keys),
+                &mut popups,
+            );
             lock(log).event(
                 Level::Info,
                 "notify.pressed",
@@ -591,8 +604,8 @@ fn pressed_in(
     states: &[Mutex<State>],
     toasting: &Toasting,
     changed: &Changed,
-    p: daneel_infra::notify::Pressed,
-    keys: &[String],
+    (p, keys): (daneel_infra::notify::Pressed, &[String]),
+    popups: &mut Vec<std::process::Child>,
 ) -> String {
     use daneel_infra::notify::Pressed;
     let Some(client) = crate::own::active_client(config) else {
@@ -605,7 +618,10 @@ fn pressed_in(
     let told = |kind, what: &str| crate::own::tell(config, &client, kind, "notify", what);
     let done = match p {
         Pressed::Next => crate::own::next_for(config, &client, &rows).map(|()| "next"),
-        Pressed::Panel => crate::own::panel_for(config, &client).map(|()| "panel"),
+        Pressed::Panel => crate::own::panel_for(config, &client).map(|open| {
+            popups.extend(open);
+            "panel"
+        }),
         Pressed::Open | Pressed::Snooze => {
             let [key] = keys else {
                 return "not one item".to_owned();

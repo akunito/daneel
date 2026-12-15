@@ -163,7 +163,9 @@ impl Desktop {
     }
 
     /// What was pressed since the last call, with the keys of the notification it was on; a press on one that was replaced or closed is not
-    /// here. A child that ended by itself (a click, a dismissal) is reaped.
+    /// here. A press that came while a replace waited for its id is handed out after a successful replace too, with the keys of the
+    /// notification it was on: the service acts on those, and `still_waits` makes it harmless when they have left. A child that ended by itself
+    /// (a click, a dismissal) is reaped.
     pub fn pressed(&mut self) -> Vec<(Pressed, Vec<String>)> {
         let mut out = std::mem::take(&mut self.held);
         while let Ok((g, m)) = self.rx.try_recv() {
@@ -185,6 +187,7 @@ impl Desktop {
     /// then, (C); the kill covers a server that does not), and `Drop`.
     fn stop(&mut self) {
         self.current = None;
+        self.held.clear();
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();

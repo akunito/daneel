@@ -4,7 +4,7 @@ use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
 use daneel_core::theme;
 use daneel_proto::MIRROR_OPTION;
-use daneel_transport::{local_tmux, local_tmux_opened};
+use daneel_transport::{local_tmux, local_tmux_opened_child};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -350,8 +350,9 @@ fn panel_popup(program: &str, client: &str, width: u32, size: (u8, u8)) -> Optio
 }
 
 /// Opens the panel's popup on the client named: a desktop notification's "Open the panel". display-popup run from outside tmux waits until
-/// its popup closes (measured on 3.7b, as menu.rs's display-menu): `local_tmux_opened` starts it and watches it only for `SETTLE`.
-pub fn panel_for(config: &Config, name: &str) -> Result<(), &'static str> {
+/// its popup closes (measured on 3.7b, as menu.rs's display-menu): it is started and watched for 300 ms only. The tmux client that stays is
+/// returned, for the caller to reap once the popup is closed.
+pub fn panel_for(config: &Config, name: &str) -> Result<Option<std::process::Child>, &'static str> {
     let client = named(config, name)?;
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
@@ -371,7 +372,8 @@ pub fn panel_for(config: &Config, name: &str) -> Result<(), &'static str> {
     let args = panel_popup(program, &client.name, width, config.bar.panel_size)
         .ok_or("daneel has a name a command would misread")?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    local_tmux_opened(config, &args, Duration::from_millis(300)).map_err(|_| "tmux did not take it")
+    local_tmux_opened_child(config, &args, Duration::from_millis(300))
+        .map_err(|_| "tmux did not take it")
 }
 
 /// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its

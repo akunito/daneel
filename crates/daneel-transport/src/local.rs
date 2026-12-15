@@ -130,6 +130,16 @@ pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String
 /// (measured on 3.7b, D4a: a 1 s deadline took an open menu for a failure). Started, and watched for `settle`: an error by then is
 /// returned with what tmux said; still running, it is open, and left to its user.
 pub fn tmux_opened(config: &Config, args: &[&str], settle: Duration) -> Result<(), String> {
+    tmux_opened_child(config, args, settle).map(drop)
+}
+
+/// `tmux_opened` for a process that lives on: the child that is still running after `settle`, which the caller must `try_wait` until it has
+/// ended (dropped, it becomes a zombie when the popup closes). `None`: it ended within `settle`, successfully.
+pub fn tmux_opened_child(
+    config: &Config,
+    args: &[&str],
+    settle: Duration,
+) -> Result<Option<std::process::Child>, String> {
     use std::process::Stdio;
     let mut c = Command::new("tmux");
     c.args(["-N", "-u", "-S"])
@@ -143,7 +153,7 @@ pub fn tmux_opened(config: &Config, args: &[&str], settle: Duration) -> Result<(
     let end = std::time::Instant::now() + settle;
     loop {
         match child.try_wait() {
-            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(s)) if s.success() => return Ok(None),
             Ok(Some(_)) => {
                 let mut said = String::new();
                 if let Some(mut e) = child.stderr.take() {
@@ -152,7 +162,7 @@ pub fn tmux_opened(config: &Config, args: &[&str], settle: Duration) -> Result<(
                 }
                 return Err(said.trim().to_owned());
             }
-            Ok(None) if std::time::Instant::now() >= end => return Ok(()),
+            Ok(None) if std::time::Instant::now() >= end => return Ok(Some(child)),
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => return Err(e.to_string()),
         }
