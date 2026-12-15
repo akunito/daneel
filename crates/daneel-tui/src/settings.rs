@@ -2357,6 +2357,27 @@ fn reload() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test that installs the running theme runs again alone, in a child of this test binary: the theme is the process's, and a test
+    /// drawing beside it saw ascii or no colour (measured: 4 failures in 60 runs of this binary). True in the child, where the test goes on.
+    fn alone(name: &str) -> bool {
+        if std::env::var_os("DANEEL_TEST_ALONE").is_some() {
+            return true;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--test-threads=1"])
+            .env("DANEEL_TEST_ALONE", "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        // a name that matches no test would pass with nothing run
+        assert!(
+            out.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        false
+    }
     use daneel_core::Code;
 
     /// A source as explain gives it: a path, with a line.
@@ -4525,6 +4546,9 @@ mod tests {
     /// Without colour a swatch is a plain blank: a swatch whose colour is one of the reversed backgrounds would look like a selection.
     #[test]
     fn no_swatch_without_colour() {
+        if !alone("settings::tests::no_swatch_without_colour") {
+            return;
+        }
         use daneel_core::theme;
         let s = theme_sample(Vec::new());
         let swatch = |s: &Settings| {
@@ -4549,6 +4573,9 @@ mod tests {
     /// In ascii the doctor's text is shown with the table's marks: its ✓ and ⚠ are not in a font that has none of them.
     #[test]
     fn the_doctors_marks_are_ascii_when_ascii_is_installed() {
+        if !alone("settings::tests::the_doctors_marks_are_ascii_when_ascii_is_installed") {
+            return;
+        }
         use daneel_core::theme;
         let mut s = table();
         s.doctor = Some(Doctored {
