@@ -29,39 +29,39 @@
  ↑↓ row ←→ section / search all keys · wake, colour: not built yet                                                                          |
  ↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel                                                                                      |
 
-.aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb...............................................................................................bbb.|
-cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........aaaaaaaaaaa...................|
-dddddddddddddddddddd........................................................................................................................|
-cccccccccccccccccccc....bbbb.....bbbbb...bb..bbb.................bbbbbbb....bbbb..........bbbbbb...bbb........bbbbbbbbbbbbbbb...............|
-cccccccccccccccccccc..dddddddddddeeeeeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.ccccccccccccccccccccc.........|
-cccccccccccccccccccc....cccccc...cc......bb..cccccccccccccccccc..cccccccc...b.............b........b........................................|
-cccccccccccccccccccc....cccccc...bbbbbb..ccc.cccccc..............bbbbbbbbb..b.............b........b........................................|
-cccccccccccccccccccc..a.aaaaaaa..aaaaaa..aaa.aaaaa...............aaaaaaaaa..b.............b........aaaaaa...................................|
-cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
-cccccccccccccccccccc....aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...................................................|
-cccccccccccccccccccc....bbbbbb.ddddddd.ccccccc..............................................................................................|
-cccccccccccccccccccc........................................................................................................................|
-........................bbbbbbbbbb.............bbbbb.....................................bbbbbb......bbbbb..................................|
-.bbbbbbbbbbbbbbbbb......cccccccccccccccc.......cccc......................................bbbbbbbbbbb.bbbbbb.................................|
-.bbbbbbb................cccccccccccccccc.................................................bbbbbbb.....bbbbbb.................................|
-.bbbbbbbbbbb............cccccccccccccccccccccc...........................................bbbbbbb.....bbbbbb.................................|
-.bbbbbbbbbb.................................................................................................................................|
-.bbbbbbbbbbbbbb.............................................................................................................................|
-.bbbbbbbbbb.................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-............................................................................................................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................................................................................|
+abbbbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccca|
+aaaaaaaaaaaaaaaaaaaaaabbbbbaaccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaabbbbbbbbbbbaaaaaaaaaaaaaaaaaaa|
+ddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccaaaccaacccaaaaaaaaaaaaaaaaacccccccaaaaccccaaaaaaaaaaccccccaaacccaaaaaaaacccccccccccccccaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaadddddddddddeeeeeeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaaaaaaaaaacaaaaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaacaaaaaaaaaaaaacaaaaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaababbbbbbbaabbbbbbaabbbabbbbbaaaaaaaaaaaaaaabbbbbbbbbaacaaaaaaaaaaaaacaaaaaaaabbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaccccccadddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 
-a: fg=#c9d1dc bold
-b: fg=#949dad
-c: fg=#c9d1dc
+a: fg=#c9d1dc bg=#171b23
+b: fg=#c9d1dc bg=#171b23 bold
+c: fg=#949dad bg=#171b23
 d: fg=#c9d1dc bg=#2a3242
 e: fg=#c9d1dc bg=#2a3242 bold underline

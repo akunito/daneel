@@ -29,40 +29,40 @@
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
  A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close       |
 
-.aaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb.......................................................aaaaaaaaaa..cccccccc..bbb.|
-dddddddddddddddddddd..aaa..bbbbbbbb.......................................................aaaaaaaaaaa...................|
-dddddddddddddddddddd....................................................................................................|
-eeeeeeeeeeeeeeeeeeee....bbb..............bbbbb.......................bbbbbb......bbbbb....aaaaaaaaaaaa..................|
-dddddddddddddddddddd..feeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.ddddddddddddddddddddddddddddd.|
-dddddddddddddddddddd....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
-dddddddddddddddddddd....cccccccccccccccccccccccccccccccccccccccc..........................aaaaaaaaaaaaaaaaaaaaaaa.......|
-dddddddddddddddddddd..a.dddddddddddddddd.aaaaa.......................bbbbbbbbbb..bbbbb....ccccccccccccccccccccccccc.....|
-dddddddddddddddddddd....ddddddddddddd....dddd........................bbbbbbb.....bbbbbbb....bbbbbbbbbbbb................|
-dddddddddddddddddddd....ddddddddd........dddd........................bbbbbbb.....bbbbbbb................................|
-dddddddddddddddddddd....dddddddddddd.....dddd........................bbbbbbb.....bbbbbb...ddddddddddddddddddddd.........|
-dddddddddddddddddddd....dddddddddddddddd.dd..........................bbbbbbbbbb..bbbbb....ccccccccccccccccccccccccccccc.|
-........................................................................................................................|
-.bbbbbbbbbbbbbbbbb......................................................................................................|
-.bbbbbbb................................................................................................................|
-.bbbbbbbbbbb............................................................................................................|
-.bbbbbbbbbb.............................................................................................................|
-.bbbbbbbbbbbbbb.........................................................................................................|
-.bbbbbbbbbb.............................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-........................................................................................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
+abbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbaaddddddddaaccca|
+aaaaaaaaaaaaaaaaaaaaaabbbaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+eeeeeeeeeeeeeeeeeeeeaaaacccaaaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaabbbbbbbbbbbbaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaafeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaadddddddddddddddddddddddddaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaccccccccccccaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaaddddddddddddddddddddddddddddda|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaa|
 
-a: fg=#c9d1dc bold
-b: fg=#949dad
-c: fg=#f27a80
-d: fg=#c9d1dc
+a: fg=#c9d1dc bg=#171b23
+b: fg=#c9d1dc bg=#171b23 bold
+c: fg=#949dad bg=#171b23
+d: fg=#f27a80 bg=#171b23
 e: fg=#c9d1dc bg=#2a3242
 f: fg=#f27a80 bg=#2a3242

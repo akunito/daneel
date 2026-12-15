@@ -29,40 +29,40 @@
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
  A apply · u revert · Z default · y copy as Nix · I explain                                                             |
 
-.aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb...........................................................................bbb.|
-cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..aaaaaaaaaaa...................|
-cccccccccccccccccccc....................................................................................................|
-cccccccccccccccccccc....bbb............bbbbb.........................bbbbbb......bbbbb....bbbbbbbbbbbbbbb...............|
-cccccccccccccccccccc....cccccccccc.....cccc..........................bbbbbbbbbbb.bbbbbbb..ccccccccccccccccccccc.........|
-cccccccccccccccccccc....cccccccccccccc.cccc..........................bbbbbbb.....bbbbbbb................................|
-dddddddddddddddddddd....cccccccccccc...ccccccc.......................bbbbbbb.....bbbbbbb................................|
-cccccccccccccccccccc....cccccccccccccc.cccc..........................bbbbbbb.....bbbbbbb................................|
-cccccccccccccccccccc....................................................................................................|
-cccccccccccccccccccc....bbbbb.......bbbb......bbbbb...bbbbbbbb................bbbbbbbb..................................|
-cccccccccccccccccccc....cccccc....e.ccccccc.f.bbbbbbb.ccccccccccccccc.........bbbbbb....................................|
-cccccccccccccccccccc....cccccc....g.ccccccc.h.bbbbbbb.ccccccc.................bbbbbb....................................|
-........................cccc......i.ccccccc.j.bbbbbbb.cccc....................bbbbbbbbbb................................|
-.bbbbbbbbbbbbbbbbb....ddddddddddddkdddddddddldddddddddddddddddddddddddddddddddddddddddddd...............................|
-.bbbbbbb................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.........................................................|
-.bbbbbbbbbbb............cccccc....n.ccccccc.o.bbbbbbb.cccccccccccccccccc......bbbbbbbbb.................................|
-.bbbbbbbbbb.............cc........p.ccccccc.q.bbbbbbb.cccccccccccc............bbbbbbbbb.................................|
-.bbbbbbbbbbbbbb.........cccc......r.ccccccc.s.bbbbbbb.cccccccccc..............bbbbbbbbb.................................|
-.bbbbbbbbbb.............cccc......t.ccccccc.u.bbbbbbb.cccc....................bbbbbbbbb.................................|
-........................ccccc.....v.ccccccc.w.bbbbbbb.ccccc...................bbbbbbbbb.................................|
-........................cccc......x.ccccccc.y.bbbbbbb.cccc....................bbbbbbbbb.................................|
-........................ccccccc...z.ccccccc.A.bbbbbbb.ccccccc.................bbbbbbbbb.................................|
-........................cccc......B.ccccccc.C.bbbbbbb.cccccc..................bbbbbb....................................|
-........................cccccc....D.ccccccc.E.bbbbbbb.ccccccccccccccc.........bbbbbb....................................|
-........................ccccccccc.F.ccccccc.G.bbbbbbb.ccccccccccccccc.........bbbbbb....................................|
-........................cccccccc..H.ccccccc.I.bbbbbbb.cccccccccccccccccc......bbbbbb....................................|
-........................ccccc.....J.ccccccc.K.bbbbbbb.ccccccccccc.............bbbbbb....................................|
-........................ccccc.....L.ccccccc.M.bbbbbbb.cccccccccccc............bbbbbb....................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.............................................................|
+abbbbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccca|
+aaaaaaaaaaaaaaaaaaaaaabbbbbaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaabbbbbbbbbbbaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaacccccccccccccccaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccaaaaaaaccccaaaaaacccccaaaccccccccaaaaaaaaaaaaaaaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeaaaaaaaaafacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaagaaaaaaaaahacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaiaaaaaaaaajacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccaaaaddddddddddddkdddddddddlddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccaaaaaaaaaaaaaaaammmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaanaaaaaaaaaoacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaapaaaaaaaaaqacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaaraaaaaaaaasacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaataaaaaaaaauacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaavaaaaaaaaawacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxaaaaaaaaayacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaazaaaaaaaaaAacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaBaaaaaaaaaCacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaDaaaaaaaaaEacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaFaaaaaaaaaGacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHaaaaaaaaaIacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaJaaaaaaaaaKacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaLacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 
-a: fg=#c9d1dc bold
-b: fg=#949dad
-c: fg=#c9d1dc
+a: fg=#c9d1dc bg=#171b23
+b: fg=#c9d1dc bg=#171b23 bold
+c: fg=#949dad bg=#171b23
 d: fg=#c9d1dc bg=#2a3242
 e: fg=#c9d1dc bg=#14181f
 f: fg=#c9d1dc bg=#f7f8fa
@@ -72,7 +72,7 @@ i: fg=#c9d1dc bg=#c9d1dc
 j: fg=#c9d1dc bg=#262b35
 k: fg=#c9d1dc bg=#949dad
 l: fg=#c9d1dc bg=#535c6b
-m: fg=#f27a80
+m: fg=#f27a80 bg=#171b23
 n: fg=#c9d1dc bg=#82aaff
 o: fg=#c9d1dc bg=#2b56c9
 p: fg=#c9d1dc bg=#c49bff
@@ -97,5 +97,4 @@ H: fg=#c9d1dc bg=#1f3d44
 I: fg=#c9d1dc bg=#cfe6e8
 J: fg=#c9d1dc bg=#211b30
 K: fg=#c9d1dc bg=#ebe3fa
-L: fg=#c9d1dc bg=#171b23
-M: fg=#c9d1dc bg=#ffffff
+L: fg=#c9d1dc bg=#ffffff
