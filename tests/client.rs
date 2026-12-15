@@ -103,6 +103,22 @@ fn doctor_is_green_on_healthy_hosts() {
             .count(),
         2
     );
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  keys"));
+    // board 38: the keys check is doctor's too; a key taken from the preset's only one leaves that action none: a warning, still green
+    configure(&h, r#","panel":{"keys":{"open":"x"}}"#);
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    let keyless = v
+        .get("data")
+        .and_then(|d| d.get("keyless"))
+        .map(Value::to_string);
+    assert_eq!(keyless.as_deref(), Some(r#"["seen"]"#), "{v}");
+    let o = daneel(&h, &["doctor"]);
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("warn  keys: panel.keys.seen has no key left"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
 }
 
 /// D21: every fault turns doctor non-green, with that fault's own code, on that host only.

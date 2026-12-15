@@ -114,7 +114,7 @@ impl Keymap {
     }
 
     /// The keys of one thing instead of those it has, and of whatever else had them. A preset that gets a new key one day must not spoil a configuration.
-    pub(crate) fn set(&mut self, name: &str, keys: Vec<String>) {
+    pub fn set(&mut self, name: &str, keys: Vec<String>) {
         for (_, had) in &mut self.0 {
             had.retain(|k| !keys.contains(k));
         }
@@ -130,6 +130,27 @@ impl Keymap {
             .map(|(d, _)| *d)
     }
 
+    /// Board 38's check while a key is captured for `name`: whether it can be one, and whose it would take.
+    pub fn claim(&self, name: &str, key: &str) -> Claim {
+        if let Some(why) = unfit(key) {
+            return Claim::Unfit(why);
+        }
+        match self.find(key) {
+            None => Claim::Free,
+            Some(d) if self.name_of(d) == name => Claim::Already,
+            Some(d) => Claim::Takes(self.name_of(d)),
+        }
+    }
+
+    fn name_of(&self, d: Do) -> &'static str {
+        name(d)
+    }
+
+    /// `daneel keys check` and doctor: what has no key at all, the preset's keys taken by others having left it none.
+    pub fn keyless(&self) -> impl Iterator<Item = &'static str> {
+        self.all().filter(|(_, k)| k.is_empty()).map(|(n, _)| n)
+    }
+
     /// Everything there is to do, with its name and its keys.
     pub fn all(&self) -> impl Iterator<Item = (&'static str, &[String])> {
         self.0
@@ -137,6 +158,22 @@ impl Keymap {
             .zip(ALL)
             .map(|((_, keys), e)| (e.1, keys.as_slice()))
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Claim {
+    /// It cannot be a key, and why.
+    Unfit(&'static str),
+    /// It is this one's already.
+    Already,
+    /// Another's, which loses it.
+    Takes(&'static str),
+    Free,
+}
+
+/// `None`: fit to be a key. Otherwise why not.
+pub fn fit(key: &str) -> Option<&'static str> {
+    unfit(key)
 }
 
 /// Keys by name; the others are one character, or `C-` and a letter.
@@ -208,5 +245,22 @@ mod tests {
             }
         }
         assert_eq!(unfit("!"), None);
+    }
+
+    /// Board 38: a key captured for one action is unfit, its own, free, or another's that it takes; taking the only key leaves that one none.
+    #[test]
+    fn a_captured_key_says_what_it_does() {
+        let mut k = Keymap::preset("default").expect("default");
+        assert_eq!(
+            k.claim("open", "C-c"),
+            Claim::Unfit("C-c always closes the panel")
+        );
+        assert_eq!(k.claim("open", "Enter"), Claim::Already);
+        assert_eq!(k.claim("open", "o"), Claim::Free);
+        assert_eq!(k.claim("open", "x"), Claim::Takes("seen"));
+        assert_eq!(k.keyless().count(), 0);
+        k.set("open", vec!["x".into()]);
+        assert_eq!(k.keyless().collect::<Vec<_>>(), ["seen"]);
+        assert_eq!(k.claim("seen", "x"), Claim::Takes("open"));
     }
 }

@@ -66,7 +66,21 @@ pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> 
             }
         }
     }
-    let data = Value::object([("hosts", Value::Array(checks))]);
+    // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
+    let keyless: Vec<&str> = config.keys.keyless().collect();
+    for n in &keyless {
+        let _ = writeln!(
+            text,
+            "warn  keys: panel.keys.{n} has no key left (another action took the preset's); give it one in daneel settings keys"
+        );
+    }
+    let data = Value::object([
+        ("hosts", Value::Array(checks)),
+        (
+            "keyless",
+            Value::Array(keyless.iter().map(|n| Value::from(*n)).collect()),
+        ),
+    ]);
     Ok(Report::new(
         text,
         data,
