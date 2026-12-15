@@ -94,7 +94,7 @@ echo "check-land: DANEEL_BUILDERS in NIX_CONFIG, dry run ok"
 scripts/land >"$t/green.out" 2>&1 || { cat "$t/green.out"; fail "green land"; }
 sha=$(git rev-parse HEAD)
 has "land: pushed $sha" "$t/green.out"
-has "land: origin main is $sha" "$t/green.out"
+has "land: $t/origin.git main is $sha" "$t/green.out"
 [ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$sha" ] || fail "origin not at $sha"
 echo "check-land: green check pushes and confirms the SHA ok"
 
@@ -120,10 +120,28 @@ chmod +x "$t/origin.git/hooks/pre-receive"
 echo refused >>f
 git commit -qam refused
 scripts/land >"$t/refused.out" 2>&1 && fail "a refused push landed"
-has 'land: push refused (another landing? run land again)' "$t/refused.out"
+has 'land: push refused by every push URL' "$t/refused.out"
+has 'land: git: .*pre-receive hook declined' "$t/refused.out"
 rm "$t/origin.git/hooks/pre-receive"
+echo "check-land: a refused push says so, with git's reason, and fails ok"
+
+# two push URLs, the second refuses: the land says which one has the commit and which not
+git clone -q --bare "$t/origin.git" "$t/second.git"
+mkdir -p "$t/second.git/hooks"
+printf '#!/bin/sh\nexit 1\n' >"$t/second.git/hooks/pre-receive"
+chmod +x "$t/second.git/hooks/pre-receive"
+git remote set-url --push origin "$t/origin.git"
+git remote set-url --add --push origin "$t/second.git"
+scripts/land >"$t/partial.out" 2>&1 && fail "a partial push landed"
+sha=$(git rev-parse HEAD)
+has "land: push partial: $sha reached $t/origin.git; not $t/second.git (main " "$t/partial.out"
+rm "$t/second.git/hooks/pre-receive"
+scripts/land >"$t/both.out" 2>&1 || { cat "$t/both.out"; fail "the second land after a partial one"; }
+has "land: $t/origin.git main is $sha" "$t/both.out"
+has "land: $t/second.git main is $sha" "$t/both.out"
+git config --unset-all remote.origin.pushurl
 git reset -q --hard origin/main
-echo "check-land: a refused push says so and fails ok"
+echo "check-land: a partial push names where it went and where not, and land again finishes it ok"
 
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; do
 	sleep 1 # sleep: log names carry the unix second, so each run needs its own
