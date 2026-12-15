@@ -2035,7 +2035,15 @@ pub fn popup(
                     });
                 }
                 Some(Ask::Doctor(host)) => {
-                    let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
+                    // no early return here: a doctor still running is joined on the way out (final re-review)
+                    let mut wake = match wake.try_clone() {
+                        Ok(w) => w,
+                        Err(e) => {
+                            s.said = Some(format!("no doctor: {e}"));
+                            continue;
+                        }
+                    };
+                    let tx = tx.clone();
                     let (dir, runtime) = (dir.to_path_buf(), runtime.map(Path::to_path_buf));
                     let run = s.doctor.as_ref().map_or(0, |d| d.run);
                     let name = host.clone();
@@ -2048,8 +2056,15 @@ pub fn popup(
                     doctors.push((name, handle));
                 }
                 Some(Ask::Reload) => {
+                    let mut wake = match wake.try_clone() {
+                        Ok(w) => w,
+                        Err(e) => {
+                            s.said = Some(format!("not reloaded: {e}"));
+                            continue;
+                        }
+                    };
                     s.said = Some("reloading the service… (about 2 s)".to_owned());
-                    let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
+                    let tx = tx.clone();
                     std::thread::spawn(move || {
                         let said = reload();
                         let _ = tx.send(Heard::Said(said));

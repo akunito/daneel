@@ -1193,6 +1193,7 @@ fn an_ssh_value_is_a_word_ssh_takes() {
         "user@-host",
         "a\u{7}b",
         "\u{fffd} x",
+        "a\u{fffd}b",
     ] {
         assert!(!ssh_name_ok(bad), "{bad:?}");
     }

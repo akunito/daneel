@@ -757,7 +757,11 @@ fn check_name(name: &str, path: &str) -> Result<(), Error> {
 /// Not fit to be an argument of a program: empty, an option, or with control characters.
 /// What `hosts.<name>.ssh` may be: a host name or an ssh alias that is safe on ssh's command line.
 pub fn ssh_name_ok(ssh: &str) -> bool {
-    !(bad_word(ssh) || ssh.contains(char::is_whitespace) || ssh.contains("@-"))
+    // U+FFFD: text cleaned of what it held, never the name it was (final re-review)
+    !(bad_word(ssh)
+        || ssh.contains(char::is_whitespace)
+        || ssh.contains("@-")
+        || ssh.contains('\u{fffd}'))
 }
 
 fn bad_word(s: &str) -> bool {
