@@ -7,7 +7,7 @@
 //!
 //! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
 //! yet"): never a key that silently does nothing.
-//! Colours here are the DARK constants, never the running theme: bar.nix draws a dark status line, so a light theme would make the bar two-tone until the module follows theme.name.
+//! Colours here are the running theme's (what `theme::install` set from the configuration), the same theme.name the tmux configuration picks its palette by, so the pushed parts and the bar agree.
 
 use crate::panel::{Health, HostPanes};
 use daneel_core::config::Config;
@@ -343,10 +343,10 @@ pub(crate) fn fix_popup(program: &str, at: usize) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
         "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 60% -T ' what to do ' -e DANEEL_CLIENT=#{{client_name}} '{} fix --popup @{at}'\"",
-        c(theme::UI),
-        c(theme::PANEL),
-        c(theme::PANEL),
-        c(theme::TEXT),
+        c(theme::ui()),
+        c(theme::panel()),
+        c(theme::panel()),
+        c(theme::text()),
         hash(program)
     )
 }
@@ -361,10 +361,10 @@ pub(crate) fn settings_popup(program: &str, section: &str) -> String {
     };
     format!(
         "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 84% -T ' settings ' -e DANEEL_CLIENT=#{{client_name}} '{} settings{at}'\"",
-        c(theme::UI),
-        c(theme::PANEL),
-        c(theme::PANEL),
-        c(theme::TEXT),
+        c(theme::ui()),
+        c(theme::panel()),
+        c(theme::panel()),
+        c(theme::text()),
         hash(program)
     )
 }
@@ -375,10 +375,10 @@ pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
     let on = at.map_or(String::new(), |at| format!(" --on @{at}"));
     format!(
         "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' new session ' -e DANEEL_CLIENT=#{{client_name}} '{} new --popup{on}'\"",
-        c(theme::UI),
-        c(theme::PANEL),
-        c(theme::PANEL),
-        c(theme::TEXT),
+        c(theme::ui()),
+        c(theme::panel()),
+        c(theme::panel()),
+        c(theme::text()),
         hash(program)
     )
 }
@@ -387,10 +387,10 @@ pub(crate) fn doctor_popup(program: &str) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
         "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
-        c(theme::UI),
-        c(theme::PANEL),
-        c(theme::PANEL),
-        c(theme::TEXT),
+        c(theme::ui()),
+        c(theme::panel()),
+        c(theme::panel()),
+        c(theme::text()),
         hash(program)
     )
 }
@@ -530,11 +530,11 @@ impl Menu {
             "-b",
             "rounded",
             "-S",
-            &format!("fg={},bg={}", c(theme::UI), c(theme::STATUS)),
+            &format!("fg={},bg={}", c(theme::ui()), c(theme::status())),
             "-s",
-            &format!("bg={},fg={}", c(theme::STATUS), c(theme::TEXT)),
+            &format!("bg={},fg={}", c(theme::status()), c(theme::text())),
             "-H",
-            &format!("bg={},fg={},bold", c(theme::ACTIVE), c(theme::GROUND)),
+            &format!("bg={},fg={},bold", c(theme::active()), c(theme::ground())),
             "-c",
             client,
             "-t",
@@ -549,7 +549,7 @@ impl Menu {
         .map(|s| (*s).to_owned())
         .collect();
         let mut t = String::new();
-        let _ = write!(t, "#[fg={}]#[bold]{}", c(theme::UI), self.title);
+        let _ = write!(t, "#[fg={}]#[bold]{}", c(theme::ui()), self.title);
         a.push(t);
         for e in &self.entries {
             match e {
