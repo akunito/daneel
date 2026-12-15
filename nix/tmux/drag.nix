@@ -12,7 +12,7 @@
 { lib, pkgs, bar, rows, save }:
 # save: a program run after a move (a session saver), or null
 let
-  inherit (bar) ui ground status text active slot dim lifted;
+  inherit (bar) ui ground status text active slot dim lifted bright;
   table = "daneel-drag";
   var = n: "#{DND_${n}}";
   set = n: v: ''set-environment -ghF DND_${n} "${v}"'';
@@ -133,7 +133,7 @@ let
     esac
     # without control characters: a name must not write to this terminal
     n=$(${pkgs.tmux}/bin/tmux display -p -t "$1" '#{window_index} #{window_name}' 2>/dev/null | ${pkgs.coreutils}/bin/tr -d '[:cntrl:]')
-    printf '\033[?25l\n  \033[48;2;196;155;255m\033[38;2;20;24;31m\033[1m %s \033[0m\n\n  \033[38;2;238;242;247m%s %s\033[0m' "$m" "$n" "$w"
+    printf '\033[?25l\n  \033[48;2;${bar.rgb ui}m\033[38;2;${bar.rgb ground}m\033[1m %s \033[0m\n\n  \033[38;2;${bar.rgb bright}m%s %s\033[0m' "$m" "$n" "$w"
     exec ${pkgs.coreutils}/bin/sleep 10
   '';
   # c after a setting's milliseconds (`name` pushed, `key` its default). run-shell -d takes no format (3.7b and 3.8a: "invalid delay time:
@@ -364,7 +364,7 @@ let
       above) m='◓ split above' w="pane $1 goes above pane $2" ;; below) m='◒ split below' w="pane $1 goes under pane $2" ;;
       *) m='⇄ swap' w="pane $1 and pane $2 trade places" ;;
     esac
-    printf '\033[?25l\n  \033[48;2;196;155;255m\033[38;2;20;24;31m\033[1m %s \033[0m\n\n  \033[38;2;238;242;247m%s\033[0m' "$m" "$w"
+    printf '\033[?25l\n  \033[48;2;${bar.rgb ui}m\033[38;2;${bar.rgb ground}m\033[1m %s \033[0m\n\n  \033[38;2;${bar.rgb bright}m%s\033[0m' "$m" "$w"
     exec ${pkgs.coreutils}/bin/sleep 1
   '';
   pFlash = lib.concatStringsSep " ; " [

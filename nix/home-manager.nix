@@ -105,9 +105,17 @@ in
       type = lib.types.raw;
       readOnly = true;
       internal = true;
-      default = { save ? null }: import ./tmux/bar.nix { inherit lib pkgs save; daneel = cfg; };
-      defaultText = lib.literalMD "a function `{ save ? null }` returning the bar's tmux lines (nix/tmux/bar.nix)";
-      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null.";
+      # Its colours are theme.rs's (nix/tmux/palette.nix), with the settings' theme.tokens; a configuration that follows theme.name builds
+      # both and picks one when tmux reads it (tmux has no format in menu and popup styles, measured: they cannot follow it at run time).
+      default =
+        { save ? null, theme ? cfg.settings.theme.name or "dark" }:
+        import ./tmux/bar.nix {
+          inherit lib pkgs save;
+          daneel = cfg;
+          palette = let p = import ./tmux/palette.nix { inherit lib; tokens = cfg.settings.theme.tokens or { }; }; in p.${theme} // { inherit (p) rgb; };
+        };
+      defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\" }` returning the bar's tmux lines (nix/tmux/bar.nix)";
+      description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light.";
     };
   };
 

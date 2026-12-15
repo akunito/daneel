@@ -2,7 +2,7 @@
 # the counts and the tabs, then a line with every machine. Over the bar of the tmux configuration that imports it: programs.daneel.tmux.bar of nix/home-manager.nix.
 # The undo of its lines is not here: a configuration with Daneel off must not need this flake (see tmux.bar there).
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
-{ lib, pkgs, daneel, save ? null }:
+{ lib, pkgs, daneel, palette, save ? null }:
 let
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
@@ -16,38 +16,14 @@ let
   # panel.size, W%xH%: the service pushes each number (PANEL_W, PANEL_H); the default is the registry's string, taken apart here
   pushedSize = name: i: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${lib.removeSuffix "%" (lib.elemAt (lib.splitString "x" defaults."panel.size") i)}}";
   pushed = name: key: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${word defaults.${key}}}";
-  ground = "#14181f";
-  status = "#1b2029";
-  text = "#c9d1dc";
-  dim = "#949dad";
-  active = "#82aaff";
-  # theme.rs BLEND_*: the dropped tab from ui to active after its flash, ui.motion full
-  blend = [ "#b49fff" "#a3a3ff" "#93a6ff" ];
-  ui = "#c49bff";
-  asks = "#ff9e64";
-  done = "#8fd18b";
-  error = "#f27a80";
-  working = "#e6c07b";
-  host = "#7fd4d9";
-  bright = "#eef2f7";
-  hostTag = "#1f3d44";
-  # the ctx chip on a pane's title row (board 21)
-  ctxChip = "#3a3320";
+  # Every colour is the theme's (palette.nix reads theme.rs): blend is the dropped tab from ui to active after its flash (ui.motion full), ctxChip
+  # the ctx chip of a pane's title row (board 21), selection and lifted a pane being dragged, the tints board 24's pulse.
+  inherit (palette) ground status text dim active blend ui asks done error working host bright hostTag ctxChip pill panel slot selection lifted tintDone tintAsks tintError;
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
   # this machine's, the same way (hand check D4, round 3: the tab menu's title said the name, not the alias)
   selfLabel = "#{?#{m/r:␞#{DANEEL_SELF}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{DANEEL_SELF}␟//:DANEEL_ALIASES}},#{DANEEL_SELF}}";
-  pill = "#262c37";
-  panel = "#171b23";
-  slot = "#2b2342";
-  # board 21: the index of a pane being dragged, and its ground
-  selection = "#3a2f55";
-  lifted = "#12151b";
-  # board 24's pulse: a tab that just became done, asks or error, for a moment (pulse.rs)
-  tintDone = "#2a4a31";
-  tintAsks = "#4d3421";
-  tintError = "#3d2328";
 
   # An agent: its program is in the foreground, or it has said its state (@claude, which its hooks clear when its session ends). The program
   # alone lost the mark: Claude is started by a wrapper, `zsh -c "…claude…; exec zsh"`, which leads the pane's foreground process group, so
@@ -130,7 +106,7 @@ let
 
   drag = import ./drag.nix {
     inherit lib pkgs rows save;
-    bar = { inherit ui ground status text active slot dim lifted left right machine tab resting current menuStyle pushed; name = named; inherit (daneel.bar) hosts; };
+    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed; inherit (palette) rgb; name = named; inherit (daneel.bar) hosts; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -262,7 +238,7 @@ let
     else if n == 4 then machines
     else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
-  awayPaper = "#211b30";
+  awayPaper = palette.title;
   # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for away.show_s (8 s, board Main). A newer line is never
   # cleared by an older timer (@away_gen). What goes into @away is made here of numbers and a time only: the bar draws it as it is.
   away = pkgs.writeShellScript "daneel-away" ''
@@ -307,7 +283,7 @@ let
   arrowText = side: "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
     + "#{s/^.*_ask_.*z$/#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}]/;s/^.*_error_.*z$/#[fg=${error}]✗/;s/^.*_done_.*z$/#[fg=${done}]#[bold]✓#[nobold]/;s/^.*_busy_.*z$/#[fg=${working}]⧗/;s/^.*z$/ /:#{W:#{?#{==:#{@row},h${side}},_${state}_,}}z}"
     + "#[fg=${bright}]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
-  arrowPaper = "#20262f";
+  arrowPaper = palette.hostChip;
   scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
 
   program = lib.getExe daneel.package;

@@ -133,6 +133,8 @@ The same in JSON:
 | `motion.drop_flash_ms` | `200` | how long a dropped tab stays in the drag's colour; 0: not at all (0 to 1000) |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`; the service logs JSON lines to stderr |
 
+The tmux bar, its menus, the pane titles and what the service pushes into them have the colours of `theme.name` too. The Nix module builds the bar in both palettes from `crates/daneel-core/src/theme.rs`, and a tmux configuration picks one when tmux reads it (tmux takes no format in menu and popup styles, so it cannot switch them while it runs): a change of `theme.name` shows on the bar at the next reload of the tmux configuration. Of `theme.tokens`, the bar takes those set in `programs.daneel.settings`; one set only in another file changes daneel's own drawing.
+
 Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`, and the key is not used to log in to a `ProxyJump` host.
 
 One file can serve every machine, with `self.name` in the `local.toml` of each. `hosts.<name>.ssh` and `hosts.<name>.agent` are for the others: a machine reads itself with the agent built into `daneel`. To leave it out of its own list and of nobody else's, set `machine.<name>.hosts.<name>.enabled` to `false`.

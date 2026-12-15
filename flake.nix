@@ -144,10 +144,14 @@
               ];
             }).config;
           bar = hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; };
-          onText = lib.concatLines (bar.lines ++ [ bar.bind bar.next bar.back bar.palette bar.menu bar.tabMenu bar.doubleClick bar.scrollHook ] ++ bar.drag ++ bar.awayLines ++ bar.paneLines);
+          textOf = b: lib.concatLines (b.lines ++ [ b.bind b.next b.back b.palette b.menu b.tabMenu b.doubleClick b.scrollHook ] ++ b.drag ++ b.awayLines ++ b.paneLines);
+          onText = textOf bar;
           on = pkgs.writeText "on.conf" onText;
+          # the same bar in theme.rs's light palette (a configuration builds both and picks one by theme.name)
+          onLightText = textOf (hm.programs.daneel.tmux.bar { save = "/bin/daneel-save-probe"; theme = "light"; });
+          onLight = pkgs.writeText "on-light.conf" onLightText;
         in
-        { inherit hm bar onText on; };
+        { inherit hm bar onText on onLightText onLight; };
 
       stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" "exit 0";
 
@@ -538,7 +542,10 @@
           # line tmux refuses.
           tmux-bar =
             let
-              inherit (barConf) hm bar onText on;
+              inherit (barConf) hm bar onText on onLight;
+              # the contrast check's negative: the light bar with its text in its status colour
+              lightPalette = (import ./nix/tmux/palette.nix { inherit lib; }).light;
+              onLightLow = pkgs.writeText "on-light-low.conf" (lib.replaceStrings [ lightPalette.text ] [ lightPalette.status ] barConf.onLightText);
               # what the tmux configuration of a user reads (it was written for one in another repository)
               read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
               missing = names: builtins.filter (k: !(bar ? ${k})) names;
@@ -1211,6 +1218,52 @@
                 tq set-environment -gh DANEEL_PULSE ""
                 ! tab "$w1" | grep -qF '#4d3421' || { echo "$t: an empty DANEEL_PULSE tints a tab" >&2; exit 1; }
                 tq kill-server; rm -f "$pa"
+                # What the bar draws is readable in both palettes (theme.rs's dark and light, board 39): every run of text with a letter or digit
+                # in it is at least 4.5:1 on its ground (WCAG 2 AA), as the tmux client draws it (capture-pane -e of a client with RGB, so the
+                # colours are the theme's and not the 256 nearest). A run with the terminal's own colours (the pane's shell) is not the bar's.
+                # Red on the light palette with its text made its status colour.
+                drawn() {
+                  ci=$TMPDIR/ci co=$TMPDIR/co; tc() { "$t" -S "$ci" "$@"; }
+                  tc -f /dev/null new-session -d -s main -n one -x 140 -y 10 /bin/sh; tc set -g default-shell /bin/sh
+                  tc set -as terminal-features 'xterm-256color:RGB'; tc source-file "$1"
+                  for w in two three; do tc new-window -d -t main -n "$w" /bin/sh; done
+                  printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/co.conf
+                  "$t" -S "$co" -f $TMPDIR/co.conf new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ci attach -t main"
+                  for _ in $(seq 100); do "$t" -S "$co" capture-pane -p -t lab | grep -q ' two' && break; sleep 0.05; done; sleep 0.3
+                  "$t" -S "$co" capture-pane -e -p -t lab >$TMPDIR/drawn
+                  "$t" -S "$co" kill-server; tc kill-server; rm -f "$ci" "$co"
+                  awk '
+                    function lin(c) { c = c / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+                    function lum(rgb,  p) { split(rgb, p, ";"); return 0.2126 * lin(p[1]) + 0.7152 * lin(p[2]) + 0.0722 * lin(p[3]) }
+                    function ratio(a, b,  x, y) { x = lum(a) + 0.05; y = lum(b) + 0.05; return x > y ? x / y : y / x }
+                    function flush() { if (run ~ /[A-Za-z0-9]/ && fg != "" && bg != "") { n++; r = ratio(fg, bg); if (r < 4.5) { bad++; printf "%.2f:1 \"%s\" fg %s bg %s\n", r, run, fg, bg } } run = "" }
+                    { fg = ""; bg = ""; run = ""; line = $0
+                      while (length(line) > 0) {
+                        if (substr(line, 1, 2) == "\033[" && match(line, /^\033\[[0-9;]*m/)) {
+                          flush(); np = split(substr(line, 3, RLENGTH - 3), q, ";")
+                          for (i = 1; i <= np; i++) {
+                            v = q[i] + 0
+                            if (q[i] == "" || v == 0) { fg = ""; bg = "" }
+                            else if (v == 38 && q[i + 1] == 2) { fg = q[i + 2] ";" q[i + 3] ";" q[i + 4]; i += 4 }
+                            else if (v == 48 && q[i + 1] == 2) { bg = q[i + 2] ";" q[i + 3] ";" q[i + 4]; i += 4 }
+                            else if (v == 38 || v == 48) { if (v == 38) fg = ""; else bg = ""; i += 2 }
+                            else if (v == 39 || (v >= 30 && v <= 37) || (v >= 90 && v <= 97)) fg = ""
+                            else if (v == 49 || (v >= 40 && v <= 47) || (v >= 100 && v <= 107)) bg = ""
+                            else if (v == 7) { fg = ""; bg = "" }
+                          }
+                          line = substr(line, RLENGTH + 1)
+                        } else { run = run substr(line, 1, 1); line = substr(line, 2) }
+                      }
+                      flush() }
+                    END { printf "runs %d low %d\n", n, bad }' $TMPDIR/drawn
+                }
+                for conf in ${on} ${onLight}; do
+                  seen=$(drawn "$conf")
+                  printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low 0$' || { echo "$t: the bar of $conf is hard to read where it draws text:" >&2; printf '%s\n' "$seen" >&2; exit 1; }
+                  echo "$t: $conf: $(printf '%s\n' "$seen" | tail -1)"
+                done
+                seen=$(drawn ${onLightLow})
+                printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low [1-9]' || { echo "$t: a light bar with its text in the status colour passed the contrast check: $seen" >&2; exit 1; }
                 # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
                 # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
                 # its own, a window as high as the menu (3.7b opens no menu taller than the terminal, measured).
@@ -1288,8 +1341,9 @@
           theme = mkCheck "theme" [ ] ''
             mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
             scripts/check-theme
-            for case in 'nix/tmux/bar.nix|s/^  error = "#f27a80";/  error = "#f07178";/' 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' \
-              'nix/tmux/drag.nix|s/48;2;196;155;255m/48;2;196;155;254m/' 'crates/daneel-tui/src/rename.rs|$a const X: u32 = 0x123456;'; do
+            # a literal in a style, one equal to the theme's value (a copy is refused too), a terminal sequence's R;G;B, a TUI literal
+            for case in 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' 'nix/tmux/bar.nix|s/^  awayPaper = palette.title;/  awayPaper = "#211b30";/' \
+              'nix/tmux/drag.nix|s/48;2;[$]{bar.rgb ui}m/48;2;196;155;255m/' 'crates/daneel-tui/src/rename.rs|$a const X: u32 = 0x123456;'; do
               file=''${case%%|*} bad=''${case#*|}
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
               sed -i "$bad" "$TMPDIR/m/$file"
