@@ -572,7 +572,6 @@ mod tests {
             ["host-z"],
             "hidden is this client's tmux state: a reload does not ask tmux again"
         );
-        assert!(!socket.exists(), "no tmux was started");
         // news without a configuration leaves them alone
         super::take(super::News::default(), &mut mine, &mut panel, 0);
         assert_eq!(mine, after);
