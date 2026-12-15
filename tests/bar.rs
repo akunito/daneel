@@ -333,7 +333,7 @@ fn the_bar_menus_open_on_their_client() {
             "Daneel panel",
             "Command palette",
             "Keys and help",
-            "Settings… · not built yet",
+            "Settings…",
         ],
     );
     key("?");
