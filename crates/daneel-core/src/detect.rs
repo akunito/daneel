@@ -1,7 +1,6 @@
 //! A first configuration, from what is on this machine.
 //!
-//! It only proposes: the result is printed, and every host in it is switched off, since one that is on is logged in to every two seconds. Nothing is run and
-//! nothing is looked up: `ssh -G` would run the commands of `Match exec`. From ~/.ssh/config it takes the names in `Host` lines and nothing else.
+//! It only proposes: the result is printed, and every host in it is switched off, since one that is on is logged in to every two seconds. Nothing is run: `ssh -G` would run the commands of `Match exec`. Only names are looked up, by the caller (which of them are this machine's). From ~/.ssh/config it takes the names in `Host` lines and nothing else.
 
 use crate::config::valid_name;
 use daneel_proto::clean;
@@ -23,16 +22,14 @@ pub struct Found {
     pub not_read: usize,
 }
 
-/// `ssh_config`: the text of ~/.ssh/config.
-pub fn detect(hostname: &str, ssh_config: &[u8]) -> Found {
-    let me = hostname;
-    let mut found = Found {
-        self_name: name(hostname.trim().split('.').next().unwrap_or("")),
-        ..Found::default()
-    };
+type Block = (Vec<String>, String, String);
+
+/// One entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line); and how many
+/// included files there are.
+fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
     let text = String::from_utf8_lossy(&ssh_config[..ssh_config.len().min(MAX_SIZE)]);
-    // one entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line)
-    let mut blocks: Vec<(Vec<String>, String, String)> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut not_read = 0;
     for line in text.lines() {
         let mut words = words(line).into_iter();
         let Some(keyword) = words.next() else {
@@ -59,13 +56,59 @@ pub fn detect(hostname: &str, ssh_config: &[u8]) -> Found {
                     b.2 = words.next().unwrap_or_default();
                 }
             }
-            "include" => found.not_read += words.count(),
+            "include" => not_read += words.count(),
             _ => {}
         }
     }
+    (blocks, not_read)
+}
+
+/// What a Host is reached at: its HostName, else its own name.
+fn target<'a>(alias: &'a str, host_name: &'a str) -> &'a str {
+    if host_name.is_empty() {
+        alias
+    } else {
+        host_name
+    }
+}
+
+/// The names `detect` asks `is_me` about, once each, so that the caller can look them all up at once.
+pub fn names_to_resolve(ssh_config: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (aliases, host_name, _) in blocks(ssh_config).0 {
+        for alias in aliases {
+            let t = target(&alias, &host_name);
+            if !out.iter().any(|o| o == t) {
+                out.push(t.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// `ssh_config`: the text of ~/.ssh/config. `is_me`: whether a name (a HostName, or a Host's own name where it has none) resolves to an address
+/// this machine has; the caller looks that up, so that this stays pure.
+pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> bool) -> Found {
+    let me = hostname;
+    let mut found = Found {
+        self_name: name(hostname.trim().split('.').next().unwrap_or("")),
+        ..Found::default()
+    };
+    let (blocks, not_read) = blocks(ssh_config);
+    found.not_read = not_read;
+    // an ssh name that reaches this machine is the name it is known by elsewhere (board 42): the first one, in the file's order
+    let alias_of_me = blocks
+        .iter()
+        .flat_map(|(aliases, host_name, _)| aliases.iter().map(move |a| (a, host_name)))
+        .filter(|(a, h)| is_me(target(a, h)))
+        .find_map(|(a, _)| name(a));
+    if alias_of_me.is_some() {
+        found.self_name = alias_of_me;
+    }
     for (aliases, hostname, user) in blocks {
         for alias in aliases {
-            let why = if is_this_machine(&alias, &hostname, me) {
+            let why = if is_this_machine(&alias, &hostname, me) || is_me(target(&alias, &hostname))
+            {
                 Some("this machine")
             } else if git_only(&alias, &hostname, &user) {
                 Some("git")
@@ -398,6 +441,7 @@ mod tests {
         detect(
             "desk.example.org",
             b"Host laptop\nHost server.lan\nHost 1box\n",
+            &|_| false,
         )
     }
 
@@ -409,7 +453,7 @@ mod tests {
     /// The proposal for a config with this machine, loopback, forges and two real hosts: the two, and the rest named with a reason.
     #[test]
     fn leaves_out_this_machine_and_git() {
-        let f = detect("Host-A", &fixture());
+        let f = detect("Host-A", &fixture(), &|_| false);
         assert_eq!(
             f.hosts,
             vec![("web".into(), "web".into()), ("db".into(), "db".into())]
@@ -451,11 +495,45 @@ mod tests {
             Ipv6Addr::LOCALHOST,
             Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()
         );
-        let f = detect("desk", cfg.as_bytes());
+        let f = detect("desk", cfg.as_bytes(), &|_| false);
         let kept: Vec<&str> = f.hosts.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(kept, ["c", "gitlab-example-org", "h"], "{f:?}");
         let out: Vec<&str> = f.left_out.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(out, ["a", "b", "gitea.example.org", "d", "e", "f", "g"]);
+    }
+
+    /// Hand check: a Host named differently, whose HostName is this machine's tailnet address, and two more for its initrd unlock.
+    #[test]
+    fn a_host_that_resolves_to_this_machine_is_left_out_and_names_it() {
+        let cfg = b"Host web\n  HostName web.example.org\nHost desk-ts\n  HostName desk.tail.example.org\nHost desk-unlock\n  HostName desk.tail.example.org\nHost desk-unlock2\n";
+        let is_me = |n: &str| n == "desk.tail.example.org" || n == "desk-unlock2";
+        let f = detect("other", cfg, &is_me);
+        assert_eq!(f.hosts, vec![("web".into(), "web".into())]);
+        let out: Vec<(&str, &str)> = f.left_out.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+        assert_eq!(
+            out,
+            [
+                ("desk-ts", "this machine"),
+                ("desk-unlock", "this machine"),
+                ("desk-unlock2", "this machine"),
+            ]
+        );
+        assert_eq!(
+            f.self_name.as_deref(),
+            Some("desk-ts"),
+            "the first alias in file order"
+        );
+        // without the lookup the same file proposes all of them
+        let f = detect("other", cfg, &|_| false);
+        assert_eq!(f.hosts.len(), 4);
+        assert_eq!(f.self_name.as_deref(), Some("other"));
+    }
+
+    /// The names handed to the lookup: a HostName, else the Host's own name, each once.
+    #[test]
+    fn the_names_to_look_up_are_the_targets() {
+        let cfg = b"Host a b\n  HostName x.example.org\nHost c\nHost d\n  HostName x.example.org\nHost *.wild\n";
+        assert_eq!(names_to_resolve(cfg), ["x.example.org", "c"]);
     }
 
     /// Board 42: written where nothing is; never over a file that is there; a Home Manager link says the nix lines instead.

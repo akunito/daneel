@@ -182,7 +182,8 @@ fn it_reads_a_linked_file_only_and_overrides_in_local() {
     assert!(s.contains("host-b · files"), "{s}");
     goto(&p, "poll.interval_ms");
     p.send(&["Enter"]);
-    p.sees("read-only");
+    p.sees("2000█");
+    p.send(&["Escape"]);
     assert_eq!(p.file("local.toml"), LOCAL);
     p.send(&["E"]);
     p.sees("●1 pending");
@@ -357,4 +358,55 @@ fn it_adds_a_host_off_until_the_doctor_passes() {
     assert!(shared.contains("enabled = false"), "{shared}");
     assert!(!shared.contains("deliver"), "{shared}");
     assert_eq!(p.file("local.toml"), LOCAL);
+}
+
+/// Hand check: K in the real popup (140x45, the Keys section, the cursor near the bottom) shows board 38's keys check.
+#[test]
+fn it_shows_the_keys_check_on_k() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setkcheck", "keys", |d| {
+        let store = d.parent().unwrap().join("nix/store");
+        std::fs::create_dir_all(&store).unwrap();
+        let t = store.join("config.toml");
+        std::fs::write(&t, SHARED).unwrap();
+        std::os::unix::fs::symlink(&t, d.join("config.toml")).unwrap();
+        std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+    });
+    p.t.ok(&["resize-window", "-t", "lab:0", "-x", "140", "-y", "45"]);
+    p.sees("daneel settings › keys");
+    goto(&p, "panel.keys.snooze");
+    p.text("K");
+    let s = p.sees("keys check\n");
+    assert!(s.contains("no key on two actions"), "{s}");
+}
+
+/// Hand check: on a linked config.toml a default panel key is captured (⏎, and E likewise) and written to local.toml.
+#[test]
+fn it_captures_a_default_key_on_a_linked_config_into_local() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setlinkkey", "keys", |d| {
+        let store = d.parent().unwrap().join("nix/store");
+        std::fs::create_dir_all(&store).unwrap();
+        let t = store.join("config.toml");
+        std::fs::write(&t, SHARED).unwrap();
+        std::os::unix::fs::symlink(&t, d.join("config.toml")).unwrap();
+        std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+    });
+    p.sees("daneel settings › keys");
+    goto(&p, "panel.keys.snooze");
+    p.sees("set in Nix · ⏎ or E writes local.toml · y copy as Nix");
+    p.send(&["Enter"]);
+    p.sees("capturing · press the new key");
+    p.text("W");
+    p.sees("no other panel action has W");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    let l = p.file("local.toml");
+    assert!(l.starts_with(LOCAL) && l.contains("snooze = \"W\""), "{l}");
 }

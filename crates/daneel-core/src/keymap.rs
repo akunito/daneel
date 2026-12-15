@@ -80,6 +80,37 @@ pub fn name(d: Do) -> &'static str {
     ALL.iter().find(|e| e.0 == d).map_or("", |e| e.1)
 }
 
+/// The keys a `panel.keys.*` text says: a bare word is one key, `["a", "b"]` a list.
+pub fn key_list(text: &str) -> Vec<String> {
+    let t = text.trim();
+    let Some(inner) = t.strip_prefix('[') else {
+        return if t.is_empty() {
+            Vec::new()
+        } else {
+            vec![t.to_owned()]
+        };
+    };
+    let inner = inner.strip_suffix(']').unwrap_or(inner);
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    let (mut quoted, mut escaped) = (false, false);
+    for c in inner.chars() {
+        if !quoted {
+            quoted = c == '"';
+        } else if escaped {
+            cur.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = false;
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    out
+}
+
 /// The names of everything that has a key.
 pub fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|e| e.1)

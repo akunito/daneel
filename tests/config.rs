@@ -1145,3 +1145,143 @@ fn a_change_says_when_it_shows() {
         "{size}"
     );
 }
+
+/// Hand check: `config set panel.keys.X KEY` took a key from another action without a word.
+#[test]
+fn set_of_a_key_another_action_holds_warns_and_still_writes() {
+    let h = Home::new("keytakes");
+    h.put("local.toml", "self.name = 'host-a'\n");
+    let bin = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn")
+    };
+    // x is `seen`'s only key in the default preset
+    let o = bin(&["config", "set", "panel.keys.open", "x"]);
+    assert_eq!(o.status.code(), Some(0));
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(err.contains("takes it from seen"), "{err}");
+    assert!(err.contains("seen is left with no key"), "{err}");
+    assert!(h.get("local.toml").contains("open = \"x\""));
+    // a free key: no warning
+    let o = bin(&["config", "set", "panel.keys.up", "p"]);
+    assert_eq!(o.status.code(), Some(0));
+    assert_eq!(String::from_utf8(o.stderr).unwrap(), "");
+    let o = bin(&["--json", "config", "set", "panel.keys.down", "z"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
+    let w = v
+        .get("data")
+        .and_then(|d| d.get("warnings"))
+        .expect("warnings");
+    let w: Vec<&str> = w
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        w.iter().any(|t| t.contains("takes it from snooze")),
+        "{w:?}"
+    );
+    let o = bin(&["--json", "config", "set", "panel.keys.page_up", "q"]);
+    let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
+    assert!(
+        v.get("data")
+            .and_then(|d| d.get("warnings"))
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|t| t
+                .as_str()
+                .is_some_and(|t| t.contains("takes it from close")))),
+        "{v}"
+    );
+}
+
+/// Hand check: `daneel open HOST ID %0` refused "PANE is a number"; tmux writes a pane id with a leading %.
+#[test]
+fn a_pane_may_be_written_as_tmux_writes_it() {
+    let h = Home::new("panepct");
+    h.put("local.toml", "self.name = 'host-a'\n").put(
+        "config.toml",
+        "[hosts.host-b]\nssh = 'host-b'\nenabled = false\n",
+    );
+    let words = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .output()
+            .expect("spawn");
+        String::from_utf8(o.stderr).unwrap()
+    };
+    for verb in ["open", "export", "snooze", "unsnooze"] {
+        assert!(
+            words(&[verb, "host-b", "1-2", "x0"]).contains("PANE is a number"),
+            "{verb}"
+        );
+        assert!(
+            words(&[verb, "host-b", "1-2", "%"]).contains("PANE is a number"),
+            "{verb}"
+        );
+        let said = words(&[verb, "host-b", "1-2", "%0"]);
+        assert!(!said.contains("PANE is a number"), "{verb}: {said}");
+    }
+}
+
+/// Hand check: a Host whose HostName is this machine's address is this machine, whatever its name; the first such alias names it.
+#[test]
+fn init_detect_leaves_out_a_host_that_resolves_to_this_machine() {
+    let h = Home::new("detectme");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    // the repository holds no address literals: the address is made here
+    let me = std::net::Ipv4Addr::LOCALHOST;
+    std::fs::write(
+        h.0.join(".ssh/config"),
+        format!(
+            "Host web\n  HostName web.example.org\nHost localhost-alias\n  HostName {me}\nHost localhost-alias-unlock\n  HostName {me}\n"
+        ),
+    )
+    .expect("write");
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .args(["--json", "init", "--detect"])
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("XDG_CONFIG_HOME", h.0.join("c"))
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .output()
+        .expect("spawn");
+    assert_eq!(o.status.code(), Some(0));
+    let v = parse(String::from_utf8(o.stdout).unwrap().trim_end()).unwrap();
+    let d = v.get("data").expect("data");
+    assert_eq!(
+        d.get("self").and_then(Value::as_str),
+        Some("localhost-alias"),
+        "{d}"
+    );
+    let left: Vec<(&str, &str)> = d
+        .get("left_out")
+        .and_then(Value::as_array)
+        .expect("left_out")
+        .iter()
+        .map(|e| {
+            (
+                e.get("name").and_then(Value::as_str).unwrap(),
+                e.get("why").and_then(Value::as_str).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        left,
+        [
+            ("localhost-alias", "this machine"),
+            ("localhost-alias-unlock", "this machine")
+        ]
+    );
+    let hosts = d.get("hosts").and_then(Value::as_array).expect("hosts");
+    assert_eq!(hosts.len(), 1, "{d}");
+}

@@ -470,7 +470,12 @@ impl Settings {
             ));
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
             notes.push((
-                "set in Nix · read-only here · E override in local.toml · y copy as Nix".to_owned(),
+                if self.locked(Scope::Local).is_none() {
+                    "set in Nix · ⏎ or E writes local.toml · y copy as Nix"
+                } else {
+                    "set in Nix · read-only here · y copy as Nix"
+                }
+                .to_owned(),
                 dim_style(),
             ));
         }

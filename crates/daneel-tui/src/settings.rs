@@ -4,7 +4,7 @@
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
-use daneel_core::keymap::{Claim, Keymap};
+use daneel_core::keymap::{Claim, Keymap, key_list};
 use daneel_json::Value as Json;
 use daneel_term::Key;
 use std::path::{Path, PathBuf};
@@ -347,6 +347,8 @@ pub struct Capture {
     pub got: Vec<String>,
     /// The key just pressed, waiting for ⏎, Tab, ⌫ or esc; `None`: the next key is the one.
     pub last: Option<String>,
+    /// Where the change goes when it is not the field's own scope (its file is locked: local.toml).
+    pub scope: Option<Scope>,
 }
 
 /// What the text-edit line is asking a file name for (board 38); `None` there: a field's value.
@@ -393,37 +395,6 @@ fn key_name(k: Key) -> String {
     }
 }
 
-/// The keys a `panel.keys.*` text says: a bare word is one key, `["a", "b"]` a list.
-fn key_list(text: &str) -> Vec<String> {
-    let t = text.trim();
-    let Some(inner) = t.strip_prefix('[') else {
-        return if t.is_empty() {
-            Vec::new()
-        } else {
-            vec![t.to_owned()]
-        };
-    };
-    let inner = inner.strip_suffix(']').unwrap_or(inner);
-    let (mut out, mut cur) = (Vec::new(), String::new());
-    let (mut quoted, mut escaped) = (false, false);
-    for c in inner.chars() {
-        if !quoted {
-            quoted = c == '"';
-        } else if escaped {
-            cur.push(c);
-            escaped = false;
-        } else if c == '\\' {
-            escaped = true;
-        } else if c == '"' {
-            quoted = false;
-            out.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(c);
-        }
-    }
-    out
-}
-
 /// The text of keys: one is bare, several a TOML list. A lone `[` is a list too: bare, `edit::typed` would read it as the start of one.
 fn keys_text(keys: &[String]) -> String {
     if let [one] = keys
@@ -450,6 +421,8 @@ pub struct Settings {
     pub prompt: Option<Prompt>,
     /// K: the keys check block is shown in the notes.
     pub keys_check: bool,
+    /// Where the edit being typed goes when its field's file is locked (local.toml).
+    edit_scope: Option<Scope>,
     /// ⏎ on a `panel.keys.*` row: the next key is the new one (board 38).
     pub capture: Option<Capture>,
     /// `/`: the search; while there is one, every section's keys that match are shown.
@@ -518,6 +491,7 @@ impl Settings {
             edit: None,
             prompt: None,
             keys_check: false,
+            edit_scope: None,
             capture: None,
             search: None,
             typing: false,
@@ -1073,8 +1047,8 @@ impl Settings {
                 }
             }
             Key::Backspace => {
-                let field = self.capture.take()?.field;
-                return self.change_key(&field, Some("[]".to_owned()));
+                let Capture { field, scope, .. } = self.capture.take()?;
+                return self.change_key(&field, Some("[]".to_owned()), scope);
             }
             Key::Esc | Key::Ctrl('c') => self.capture = None,
             _ => {}
@@ -1130,17 +1104,51 @@ impl Settings {
             }
         };
         self.capture = None;
-        let mut ask = self.change_key(&c.field, Some(keys_text(&mine)));
+        let mut ask = self.change_key(&c.field, Some(keys_text(&mine)), c.scope);
         for (key, to) in others {
-            ask = self.change_key(&key, Some(to)).or(ask);
+            ask = self.change_key(&key, Some(to), None).or(ask);
         }
         ask
     }
 
+    /// ⏎ (or E on a field with no value): a capture for a panel key, else a text edit. Where the field's file is locked and local.toml is not,
+    /// the change goes to local.toml.
+    fn start(&mut self, over: bool) -> Option<Ask> {
+        let f = self.current()?;
+        let own = self.target(f);
+        let scope = if over || (self.locked(own).is_some() && f.spec.is_some()) {
+            Scope::Local
+        } else {
+            own
+        };
+        if let Some(why) = self.why_not(f, scope) {
+            self.said = Some(match self.locked(own) {
+                Some(first) if scope != own => {
+                    format!("{} is read-only here: {first}; {why}", f.key)
+                }
+                _ => why,
+            });
+            return None;
+        }
+        let into = (scope != own).then_some(scope);
+        if f.key.starts_with(KEYS_PREFIX) {
+            self.capture = Some(Capture {
+                field: f.key.clone(),
+                scope: into,
+                ..Capture::default()
+            });
+        } else {
+            self.edit = Some(self.now(f));
+            self.edit_scope = into;
+        }
+        self.said = None;
+        None
+    }
+
     /// `change` for the field of that key, selected or not.
-    fn change_key(&mut self, key: &str, to: Option<String>) -> Option<Ask> {
+    fn change_key(&mut self, key: &str, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
         let f = self.fields.iter().find(|f| f.key == key)?.clone();
-        self.change_field(&f, to, None)
+        self.change_field(&f, to, scope)
     }
 
     pub fn key(&mut self, k: Key) -> Option<Ask> {
@@ -1167,13 +1175,17 @@ impl Settings {
                 }
                 Key::Esc => {
                     self.edit = None;
+                    self.edit_scope = None;
                     self.prompt = None;
                 }
                 Key::Enter => {
                     let text = self.edit.take().unwrap_or_default();
                     return match self.prompt.take() {
                         Some(p) => named(p, &text),
-                        None => self.change(Some(text), None),
+                        None => {
+                            let scope = self.edit_scope.take();
+                            self.change(Some(text), scope)
+                        }
                     };
                 }
                 _ => {}
@@ -1325,22 +1337,7 @@ impl Settings {
                     own
                 });
             }
-            Key::Enter => {
-                let f = self.current()?;
-                if let Some(why) = self.why_not(f, self.target(f)) {
-                    self.said = Some(why);
-                    return None;
-                }
-                if f.key.starts_with(KEYS_PREFIX) {
-                    self.capture = Some(Capture {
-                        field: f.key.clone(),
-                        ..Capture::default()
-                    });
-                    self.said = None;
-                } else {
-                    self.edit = Some(self.now(f));
-                }
-            }
+            Key::Enter => return self.start(false),
             Key::Char(' ') => return self.toggle(),
             Key::Char('u') if self.host_at().is_some_and(|h| self.removing(h)) => {
                 let key = format!("{HOSTS_PREFIX}{}", self.host_at()?);
@@ -1386,11 +1383,7 @@ impl Settings {
                 let f = self.current()?;
                 let to = self.now(f);
                 if to.is_empty() && f.value.is_none() {
-                    self.said = Some(format!(
-                        "{} has no value to override with: ⏎ types one",
-                        f.key
-                    ));
-                    return None;
+                    return self.start(true);
                 }
                 return self.change(Some(to), Some(Scope::Local));
             }
@@ -1812,7 +1805,7 @@ impl Settings {
             if same_keys || now.as_deref() == Some(text.as_str()) {
                 continue;
             }
-            if self.change_key(&key, Some(text)).is_some() {
+            if self.change_key(&key, Some(text), None).is_some() {
                 // only what changes something counts (audit D6b2 4); the others apart (re-review D6b2 2)
                 if n < from_file {
                     done += 1;
@@ -2857,12 +2850,9 @@ mod tests {
         let mut s = sample();
         s.locked = vec![(Scope::Machine, "set it in Home Manager".into())];
         assert_eq!(s.key(Key::Enter), None);
-        assert!(s.edit.is_none());
-        assert!(
-            s.said.as_deref().is_some_and(|m| m.contains("read-only")),
-            "{:?}",
-            s.said
-        );
+        assert_eq!(s.edit.as_deref(), Some("3"), "⏎ edits into local.toml");
+        s.key(Key::Esc);
+        assert!(s.edit.is_none() && s.pending.is_empty());
         assert_eq!(s.key(Key::Char(' ')), None);
         assert_eq!(s.key(Key::Char('E')), Some(Ask::Check));
         assert_eq!(
@@ -3142,11 +3132,75 @@ mod tests {
     #[test]
     fn a_locked_or_hidden_field_does_not_start_a_capture() {
         let mut s = keyed();
-        s.locked = vec![(Scope::Machine, "set in Nix".to_owned())];
+        s.locked = vec![
+            (Scope::Machine, "set in Nix".to_owned()),
+            (Scope::Local, "set in Nix".to_owned()),
+        ];
         select(&mut s, "panel.keys.open");
         s.key(Key::Enter);
         assert!(s.capture.is_none());
         assert!(s.said.as_deref().is_some_and(|w| w.contains("read-only")));
+    }
+
+    /// Hand check: a default panel key on a linked config.toml could not be captured (⏎ said E, E said ⏎).
+    #[test]
+    fn a_locked_scope_with_a_writable_local_captures_and_edits_into_local() {
+        {
+            let scope = Scope::Machine;
+            for via in [Key::Enter, Key::Char('E')] {
+                let mut s = keyed();
+                s.locked = vec![(scope, "set in Nix".to_owned())];
+                select(&mut s, "panel.keys.up");
+                s.key(via);
+                assert!(s.capture.is_some(), "{scope:?} {via:?}: {:?}", s.said);
+                s.key(Key::Char('p'));
+                assert_eq!(s.key(Key::Enter), Some(Ask::Check), "{:?}", s.said);
+                let p = s.pending_of("panel.keys.up").cloned().expect("pending");
+                assert_eq!((p.scope, p.to.as_deref()), (Scope::Local, Some("p")));
+            }
+        }
+        let mut s = sample();
+        s.locked = vec![(Scope::Machine, "set in Nix".to_owned())];
+        select(&mut s, "bar.rows_max");
+        s.key(Key::Enter);
+        assert_eq!(s.edit.as_deref(), Some("3"), "{:?}", s.said);
+        s.key(Key::Char('4'));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        let p = s.pending_of("bar.rows_max").cloned().expect("pending");
+        assert_eq!((p.scope, p.to.as_deref()), (Scope::Local, Some("34")));
+    }
+
+    #[test]
+    fn both_locked_refuse_with_the_why() {
+        let mut s = keyed();
+        s.locked = vec![
+            (Scope::Machine, "set in Nix".to_owned()),
+            (Scope::Local, "local is linked".to_owned()),
+        ];
+        for via in [Key::Enter, Key::Char('E')] {
+            select(&mut s, "panel.keys.up");
+            s.key(via);
+            assert!(s.capture.is_none() && s.edit.is_none());
+            assert!(
+                s.said
+                    .as_deref()
+                    .is_some_and(|w| w.contains("local is linked")),
+                "{via:?} {:?}",
+                s.said
+            );
+        }
+    }
+
+    #[test]
+    fn the_note_of_a_locked_row_says_what_writes_local() {
+        let mut s = keyed();
+        s.locked = vec![(Scope::Machine, "set in Nix".to_owned())];
+        select(&mut s, "panel.keys.up");
+        let t = screen_at(&s, 140, 45);
+        assert!(
+            t.contains("set in Nix · ⏎ or E writes local.toml · y copy as Nix"),
+            "{t}"
+        );
     }
 
     #[test]
@@ -3401,6 +3455,57 @@ mod tests {
         for c in text.chars() {
             s.key(Key::Char(c));
         }
+    }
+
+    fn screen_at(s: &Settings, w: usize, h: usize) -> String {
+        let f = s.render(w, h);
+        (0..f.height())
+            .map(|y| {
+                f.row(y)
+                    .iter()
+                    .filter(|c| c.ch != '\0')
+                    .map(|c| c.ch)
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Hand check: K in the real popup showed nothing, with every key of the section listed.
+    #[test]
+    fn k_shows_the_keys_check_at_a_real_size_on_every_row() {
+        let d = tmp("k-real");
+        std::fs::write(d.join("local.toml"), "[self]\nname = \"host-a\"\n").expect("write");
+        let mut s = Settings::new(
+            daneel_core::config::Layers::load(&d)
+                .and_then(|l| l.explain(None))
+                .expect("explain"),
+            Vec::new(),
+            Section::Keys,
+        );
+        let n = s.shown().len();
+        assert!(n >= 16, "{n}");
+        s.locked = vec![(Scope::Machine, "set in Home Manager".to_owned())];
+        for (w, h) in [
+            (140, 45),
+            (100, 30),
+            (120, 24),
+            (80, 24),
+            (70, 20),
+            (60, 18),
+        ] {
+            for row in 0..n {
+                s.row = row;
+                s.keys_check = true;
+                let t = screen_at(&s, w, h);
+                assert!(t.contains("keys check"), "{w}x{h} row {row}\n{t}");
+                assert!(
+                    t.contains("no key on two actions"),
+                    "{w}x{h} row {row}\n{t}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Board 38 K: a block in the notes, in any section; esc hides it and does not leave.
