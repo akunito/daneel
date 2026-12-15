@@ -55,36 +55,45 @@ if [ "$dry" -eq 1 ]; then
 	git log --oneline origin/main..HEAD
 	exit 0
 fi
-# origin may have several push URLs (one fetch URL): a push can reach one and not another, so each is asked (ls-remote origin asks the fetch URL only)
+# origin may have several push URLs (one fetch URL): a push can reach one and not another, so each is asked (ls-remote origin asks the fetch URL only).
+# Measured (git 2.54): the pre-push hook runs once per push URL.
 push_urls=$(git remote get-url --push --all origin)
-# "reached" and "missed" lists, each URL with the main it has
+# a URL as printed: no user:token@ (an https URL may carry one)
+shown() { printf '%s' "$1" | sed 's#//[^/@]*@#//#'; }
+# "reached" and "missed" lists, each URL with the main it has; a URL that does not answer says so, with ls-remote's last line
 mains() {
 	reached=
 	missed=
-	for u in $push_urls; do
-		r=$(git ls-remote "$u" refs/heads/main 2>/dev/null | cut -f1)
+	while IFS= read -r u; do
+		[ -n "$u" ] || continue
+		r=$(git ls-remote "$u" refs/heads/main 2>"$tmp/ls" | cut -f1)
 		if [ "$r" = "$sha" ]; then
-			reached="$reached $u"
+			reached="$reached $(shown "$u")"
+		elif [ -n "$r" ]; then
+			missed="$missed $(shown "$u") (main $r)"
 		else
-			missed="$missed $u (main ${r:-unknown})"
+			missed="$missed $(shown "$u") (no answer: $(tail -n 1 "$tmp/ls"))"
 		fi
-	done
+	done <<EOF
+$push_urls
+EOF
 }
-err=$(mktemp)
-if ! git push origin HEAD:main 2>"$err"; then
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM HUP
+# streamed as it comes (the pre-push hook runs the gate's record check for minutes) and kept for the reason of a refusal
+{ git push origin HEAD:main 2>&1 || echo $? >"$tmp/rc"; } | tee "$tmp/push" >&2
+if [ -s "$tmp/rc" ]; then
 	# git's own reason: a hook that declined, a non-fast-forward, the network
-	tail -n 6 "$err" | sed 's/^/land: git: /' >&2
-	rm -f "$err"
+	grep -v -e '^To ' -e 'failed to push some refs' "$tmp/push" | tail -n 6 | sed 's/^/land: git: /' >&2
 	mains
 	if [ -n "$reached" ]; then
 		echo "land: push partial: $sha reached$reached; not$missed: run land again (a push already there is a no-op)" >&2
 	else
-		echo "land: push refused by every push URL:$missed" >&2
+		echo "land: push refused by every push URL, or not reached:$missed" >&2
 	fi
 	exit 1
 fi
-cat "$err" >&2
-rm -f "$err"
 echo "land: pushed $sha"
 tries=0
 missed=x
@@ -98,6 +107,8 @@ if [ -n "$missed" ]; then
 	echo "land: after $tries tries,$missed; at $sha:${reached:- none}" >&2
 	exit 1
 fi
-for u in $push_urls; do
-	echo "land: $u main is $sha"
-done
+while IFS= read -r u; do
+	[ -n "$u" ] && echo "land: $(shown "$u") main is $sha"
+done <<EOF
+$push_urls
+EOF

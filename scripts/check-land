@@ -120,7 +120,7 @@ chmod +x "$t/origin.git/hooks/pre-receive"
 echo refused >>f
 git commit -qam refused
 scripts/land >"$t/refused.out" 2>&1 && fail "a refused push landed"
-has 'land: push refused by every push URL' "$t/refused.out"
+has 'land: push refused by every push URL, or not reached' "$t/refused.out"
 has 'land: git: .*pre-receive hook declined' "$t/refused.out"
 rm "$t/origin.git/hooks/pre-receive"
 echo "check-land: a refused push says so, with git's reason, and fails ok"
@@ -139,9 +139,28 @@ rm "$t/second.git/hooks/pre-receive"
 scripts/land >"$t/both.out" 2>&1 || { cat "$t/both.out"; fail "the second land after a partial one"; }
 has "land: $t/origin.git main is $sha" "$t/both.out"
 has "land: $t/second.git main is $sha" "$t/both.out"
-git config --unset-all remote.origin.pushurl
-git reset -q --hard origin/main
 echo "check-land: a partial push names where it went and where not, and land again finishes it ok"
+
+# a push that git calls good but one URL's main is not the SHA after it: the confirmation must catch it, not trust the push
+old2=$(git --git-dir="$t/second.git" rev-parse main)
+printf '#!/bin/sh\ngit update-ref refs/heads/main %s\n' "$old2" >"$t/second.git/hooks/post-receive"
+chmod +x "$t/second.git/hooks/post-receive"
+echo moved >>f
+git commit -qam moved
+scripts/land >"$t/moved.out" 2>&1 && fail "a land whose push did not stay confirmed"
+has "land: after 5 tries, $t/second.git (main $old2)" "$t/moved.out"
+rm "$t/second.git/hooks/post-receive"
+echo "check-land: a URL whose main is not the SHA after the push fails the land ok"
+
+# a token in an https-like URL is not printed: the push URL as land shows it
+git remote set-url --add --push origin "file://user:secret@$t/none.git"
+scripts/land >"$t/token.out" 2>&1 && fail "a land with an unreachable URL"
+grep -q secret "$t/token.out" && { cat "$t/token.out"; fail "the token was printed"; }
+has "file://$t/none.git (no answer: " "$t/token.out"
+git config --unset-all remote.origin.pushurl
+git fetch -q origin
+git reset -q --hard origin/main
+echo "check-land: a URL's user:token is not printed, and a URL that does not answer says so ok"
 
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; do
 	sleep 1 # sleep: log names carry the unix second, so each run needs its own
