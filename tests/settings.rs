@@ -311,3 +311,21 @@ fn it_exports_the_keys_to_a_file() {
     p.sees("is there already: nothing written");
     assert_eq!(std::fs::read_to_string(&out).expect("the file"), text);
 }
+
+/// Board 40: ⏎ on a host's alias cell edits `hosts.<name>.alias`, a key the file did not have, and Apply writes it under the host's table.
+#[test]
+fn it_edits_a_hosts_alias_in_the_table() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("sethostalias", "hosts", plain);
+    p.sees("host-a");
+    p.send(&["Enter"]);
+    p.text("ha");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    p.file_says("config.toml", &format!("{SHARED}alias = \"ha\"\n"));
+    assert_eq!(p.file("local.toml"), LOCAL);
+}

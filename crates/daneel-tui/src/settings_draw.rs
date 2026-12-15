@@ -7,7 +7,7 @@ use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
 use daneel_core::keymap::Claim;
 use daneel_core::theme;
-use daneel_term::{Frame, Style, columns, rgb};
+use daneel_term::{BOLD, Frame, Style, UNDERLINE, columns, rgb};
 
 const LEFT: usize = 20;
 const RIGHT: usize = 30;
@@ -15,6 +15,11 @@ const SELECTED: Style = Style {
     fg: rgb(theme::TEXT),
     bg: rgb(theme::SELECTED),
     attrs: 0,
+};
+/// The hosts table's cell under the cursor, in the highlighted row.
+const CELL: Style = Style {
+    attrs: BOLD | UNDERLINE,
+    ..SELECTED
 };
 const SPACES: &str = "                                                                                                                                ";
 
@@ -103,7 +108,11 @@ impl Settings {
             _ => f.put(
                 1,
                 h - 2,
-                "↑↓ field ←→ section ⏎ edit space toggle / search all keys",
+                if self.table() {
+                    "↑↓ row ←→ section / search all keys · wake, colour: not built yet"
+                } else {
+                    "↑↓ field ←→ section ⏎ edit space toggle / search all keys"
+                },
                 DIM,
                 w - 2,
             ),
@@ -122,6 +131,10 @@ impl Settings {
                 "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
             } else if self.section == Section::Keys && self.search.is_none() {
                 "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
+            } else if self.table() && self.reload.is_empty() {
+                "tab cell · ⏎ edit · space toggle · A apply · U revert all · u revert · esc close"
+            } else if self.table() {
+                "R reload · tab cell · ⏎ edit · space toggle · A apply · U revert all · u revert · esc close"
             } else if !self.reload.is_empty() {
                 "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
             } else {
@@ -242,6 +255,15 @@ impl Settings {
                 };
                 f.put(at + 2, top, &found, DIM, mw);
             }
+            None if self.table() => {
+                let n = self.hosts().len();
+                let at = f.put(x, top, "hosts", HEAD, mw);
+                let t = format!(
+                    "{n} host{} · order, alias, on, ssh, deliver, wake, colour · every one shared",
+                    if n == 1 { "" } else { "s" }
+                );
+                f.put(at + 2, top, &t, DIM, mw);
+            }
             None => {
                 let at = f.put(x, top, self.section.word(), HEAD, mw);
                 let at = f.put(at + 2, top, &format!("{} fields", shown.len()), DIM, mw);
@@ -256,7 +278,8 @@ impl Settings {
                 }
             }
         }
-        if shown.is_empty() {
+        let hr = if self.table() { self.hosts().len() } else { 0 };
+        if shown.is_empty() && hr == 0 {
             let why = match (&self.search, self.section) {
                 (Some(_), _) => "no key matches: / again to change the search",
                 (_, Section::Theme) => "theme tokens come with D6c: today they are built in",
@@ -294,8 +317,14 @@ impl Settings {
         let kw = (longest + 1).min((rest * 55 / 100).max(rest.saturating_sub(8)));
         let vw = rest - kw;
         let (kx, vx, sx, cx) = (x + 2, x + 2 + kw, x + 2 + kw + vw, x + 2 + kw + vw + sw);
-        let head = top + 2;
-        f.put(kx, head, "key", DIM, kw);
+        let mut head = top + 2;
+        if hr > 0 {
+            let after = self.hosts_table(f, x, mw, head, end);
+            head = after + 1;
+            f.put(kx, head, "every host", DIM, kw);
+        } else {
+            f.put(kx, head, "key", DIM, kw);
+        }
         f.put(vx, head, "value", DIM, vw);
         if with_source {
             f.put(sx, head, "source", DIM, sw);
@@ -315,10 +344,17 @@ impl Settings {
         }
         let first = head + 1 + usize::from(prefix);
         let room = end.saturating_sub(first);
-        let row = self.row.min(shown.len() - 1);
-        let sel = &self.fields[shown[row]];
+        let on_host = self.row < hr;
+        let row = self
+            .row
+            .saturating_sub(hr)
+            .min(shown.len().saturating_sub(1));
         let mut notes: Vec<(String, Style)> = Vec::with_capacity(2);
-        if let Some(k) = sel.spec {
+        let sel = shown
+            .get(row)
+            .map(|&i| &self.fields[i])
+            .filter(|_| !on_host);
+        if let Some(k) = sel.and_then(|s| s.spec) {
             let d = k
                 .default
                 .map_or_else(|| k.unset.to_owned(), edit::default_text);
@@ -327,7 +363,7 @@ impl Settings {
                 DIM,
             ));
         }
-        let p = self.pending_of(&sel.key);
+        let p = sel.and_then(|s| self.pending_of(&s.key));
         if let Some(c) = &self.capture {
             notes.clear();
             let name = c.field.strip_prefix("panel.keys.").unwrap_or(&c.field);
@@ -360,7 +396,7 @@ impl Settings {
             }
         } else if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
             notes.push((format!("✗ {m} · Apply waits until it is"), TROUBLE));
-        } else if self.locked(sel.scope).is_some() {
+        } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
             notes.push((
                 "set in Nix · read-only here · E override in local.toml · y copy as Nix".to_owned(),
                 DIM,
@@ -370,7 +406,11 @@ impl Settings {
             notes.extend(self.check_block());
         }
         // the selected row and its notes stay in sight
-        let skip = (row + 1 + notes.len()).saturating_sub(room).min(row);
+        let skip = if on_host {
+            0
+        } else {
+            (row + 1 + notes.len()).saturating_sub(room).min(row)
+        };
         // board 38: a panel key with no own value shows the preset's keys, dim (once a frame, and only where there are such rows)
         let km = shown
             .iter()
@@ -383,7 +423,7 @@ impl Settings {
             }
             let fld = &self.fields[i];
             let pend = self.pending_of(&fld.key);
-            let on = n == row;
+            let on = !on_host && n == row;
             let base = if on { SELECTED } else { WORDS };
             if on {
                 fill(f, x, y, mw, SELECTED);
@@ -445,6 +485,152 @@ impl Settings {
                 }
             }
         }
+    }
+
+    /// The hosts table (board 40): a header and a row a host; the cursor's cell has its own style, and the line under the rows says what the cell is.
+    /// Columns that do not fit are left out, from the right. The line after the last row.
+    fn hosts_table(&self, f: &mut Frame, x: usize, mw: usize, head: usize, end: usize) -> usize {
+        let hosts = self.hosts();
+        let text = |h: &str, k: &str| -> (String, Cellular) {
+            let key = format!("hosts.{h}.{k}");
+            if let Some(p) = self.pending_of(&key) {
+                let t = match (k, p.to.as_deref()) {
+                    ("enabled", Some("true") | None) => "on",
+                    ("enabled", Some("false")) => "off",
+                    _ => to_of(p),
+                };
+                return (t.to_owned(), Cellular::Pending);
+            }
+            let set = self
+                .fields
+                .iter()
+                .find(|f| f.key == key)
+                .and_then(|f| f.value.as_deref());
+            match (k, set) {
+                ("ssh", _) if h == self.me => ("this machine · no ssh".to_owned(), Cellular::Dim),
+                ("enabled", Some("false")) => ("off".to_owned(), Cellular::Plain),
+                ("enabled", Some(_)) => ("on".to_owned(), Cellular::Plain),
+                ("enabled", None) => ("on".to_owned(), Cellular::Dim),
+                (_, Some(v)) => (v.to_owned(), Cellular::Plain),
+                ("alias" | "ssh", None) => (h.to_owned(), Cellular::Dim),
+                (_, None) => (
+                    keys::find(&key)
+                        .and_then(|k| k.default)
+                        .map_or_else(String::new, edit::default_text),
+                    Cellular::Dim,
+                ),
+            }
+        };
+        let cells: Vec<[(String, Cellular); 4]> = hosts
+            .iter()
+            .map(|h| {
+                let t = |k: &str| text(h, k);
+                [t("alias"), t("enabled"), t("ssh"), t("deliver")]
+            })
+            .collect();
+        let widest = |i: usize, least: usize, most: usize| {
+            let n = cells.iter().map(|c| columns(&c[i].0)).max().unwrap_or(0);
+            (n.max(least) + 2).min(most)
+        };
+        let nw = hosts.iter().map(|h| columns(h)).max().unwrap_or(0).max(4) + 2;
+        // name, alias, on, ssh, deliver, wake, colour, now
+        let widths = [nw, widest(0, 5, 24), 4, widest(2, 3, 30), 11, 14, 9, 4];
+        let heads = [
+            "name", "alias", "on", "ssh", "deliver", "wake", "colour", "now",
+        ];
+        let mut at = [0usize; 8];
+        let mut used = 2;
+        let mut shown = 0;
+        for (i, w) in widths.iter().enumerate() {
+            if used + w - 2 > mw {
+                break;
+            }
+            at[i] = x + used;
+            used += w;
+            shown = i + 1;
+        }
+        for i in 0..shown {
+            f.put(at[i], head, heads[i], DIM, widths[i].saturating_sub(1));
+        }
+        for (n, h) in hosts.iter().enumerate() {
+            let y = head + 1 + n;
+            if y >= end {
+                break;
+            }
+            let on = self.row == n;
+            let base = if on { SELECTED } else { WORDS };
+            if on {
+                fill(f, x, y, mw, SELECTED);
+            }
+            let own = format!("hosts.{h}.");
+            let (pending, wrong) = self
+                .pending
+                .iter()
+                .filter(|p| p.key.starts_with(&own))
+                .fold((false, false), |(_, b), p| (true, b || p.wrong.is_some()));
+            if wrong {
+                f.put(x, y, "✗", trouble_on(on), 1);
+            } else if pending {
+                f.put(x, y, "●", if on { SELECTED } else { HEAD }, 1);
+            }
+            f.put(at[0], y, h, base, widths[0].saturating_sub(1));
+            for (c, (t, kind)) in cells[n].iter().enumerate() {
+                let col = c + 1;
+                if col >= shown {
+                    break;
+                }
+                let editing = on && self.cell == c && self.prompt.is_none();
+                let own;
+                let (t, style) = match (&self.edit, editing) {
+                    (Some(e), true) => {
+                        own = format!("{e}█");
+                        (own.as_str(), CELL)
+                    }
+                    _ if editing => (t.as_str(), CELL),
+                    _ => (
+                        t.as_str(),
+                        match (kind, on) {
+                            (Cellular::Pending, false) => HEAD,
+                            (Cellular::Dim, false) => DIM,
+                            _ => base,
+                        },
+                    ),
+                };
+                f.put(at[col], y, t, style, widths[col].saturating_sub(1));
+            }
+            for &cx in at.iter().take(shown).skip(5) {
+                f.put(cx, y, "—", if on { SELECTED } else { DIM }, 1);
+            }
+        }
+        let below = head + 1 + hosts.len();
+        if below < end
+            && let Some(key) = self.cell_key()
+        {
+            let spec = keys::find(&key);
+            let field = self.fields.iter().find(|f| f.key == key);
+            let scope = field.map(|f| f.scope).or(spec.map(|k| k.scope));
+            let wrong = self.pending_of(&key).and_then(|p| p.wrong.as_ref());
+            let (t, st) = match (wrong, scope.and_then(|s| self.locked(s)), spec) {
+                (Some(m), ..) => (format!("✗ {m} · Apply waits until it is"), TROUBLE),
+                (_, Some(_), _) => ("set in Nix · read-only here".to_owned(), DIM),
+                (_, _, Some(k)) => {
+                    let d = k
+                        .default
+                        .map_or_else(|| k.unset.to_owned(), edit::default_text);
+                    (
+                        format!(
+                            "{key} · {} · default {d} · apply: {}",
+                            k.doc,
+                            apply_word(k.apply)
+                        ),
+                        DIM,
+                    )
+                }
+                _ => (key, DIM),
+            };
+            f.put(x + 2, below, &t, st, mw.saturating_sub(2));
+        }
+        below + 1
     }
 
     /// K: the keys check of the keymap Apply would give, under a title.
@@ -529,6 +715,14 @@ impl Settings {
             f.put(x, y, "R reload the service now", WORDS, rw);
         }
     }
+}
+
+/// How a table cell's text is inked: its own value, the default or the name that stands for it, a change not applied.
+#[derive(Clone, Copy)]
+enum Cellular {
+    Plain,
+    Dim,
+    Pending,
 }
 
 fn trouble_on(on: bool) -> Style {

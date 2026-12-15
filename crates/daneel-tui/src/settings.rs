@@ -319,6 +319,9 @@ pub enum Prompt {
 }
 
 const KEYS_PREFIX: &str = "panel.keys.";
+const HOSTS_PREFIX: &str = "hosts.";
+/// The hosts table's cells the cursor visits: `hosts.<h>.<this>`.
+pub const CELLS: [&str; 4] = ["alias", "enabled", "ssh", "deliver"];
 
 /// A terminal key as keymap names it.
 fn key_name(k: Key) -> String {
@@ -413,6 +416,8 @@ pub struct Settings {
     pub reload: Vec<String>,
     /// This machine's name (self.name), for the header and the layers; empty when there is none.
     pub me: String,
+    /// The hosts table's cursor: an index of `CELLS`.
+    pub cell: usize,
     /// esc with changes pending asks once.
     leaving: bool,
 }
@@ -428,11 +433,19 @@ impl Settings {
             .collect();
         // the registry's order inside a section, which is the catalogue's; by name: ALL is a const, so its entries need not be at one address
         // (ptr::eq found none, measured)
+        // a host's keys all rank alike and sort by nothing else: the stable sort keeps the file's order, which is the table's
         fields.sort_by_cached_key(|f| {
             let rank = f
                 .spec
                 .and_then(|k| keys::ALL.iter().position(|r| r.name == k.name))
                 .unwrap_or(usize::MAX);
+            if f.key.starts_with(HOSTS_PREFIX) {
+                let first = keys::ALL
+                    .iter()
+                    .position(|r| r.name.starts_with(HOSTS_PREFIX))
+                    .unwrap_or(0);
+                return (Section::of(&f.key) as usize, first, String::new());
+            }
             (Section::of(&f.key) as usize, rank, f.key.clone())
         });
         Settings {
@@ -450,11 +463,61 @@ impl Settings {
             said: None,
             reload: Vec::new(),
             me: String::new(),
+            cell: 0,
             leaving: false,
         }
     }
 
-    /// The fields the table shows: the section's, or every match of the search.
+    /// Whether the hosts table is drawn: the Hosts section, not searching.
+    pub fn table(&self) -> bool {
+        self.section == Section::Hosts && self.search.is_none()
+    }
+
+    /// The hosts, in the order their keys first appear in the file; a `<name>` template is none.
+    pub fn hosts(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for f in &self.fields {
+            let Some(rest) = f.key.strip_prefix(HOSTS_PREFIX) else {
+                continue;
+            };
+            if let Some((h, _)) = rest.rsplit_once('.')
+                && !h.starts_with('<')
+                && !out.contains(&h)
+            {
+                out.push(h);
+            }
+        }
+        out
+    }
+
+    /// How many rows of the table come before the fields.
+    fn host_rows(&self) -> usize {
+        if self.table() { self.hosts().len() } else { 0 }
+    }
+
+    /// The host the cursor is on, when it is on the table.
+    pub fn host_at(&self) -> Option<&str> {
+        if !self.table() {
+            return None;
+        }
+        self.hosts().get(self.row).copied()
+    }
+
+    /// The key of the cell the cursor is on.
+    pub fn cell_key(&self) -> Option<String> {
+        Some(format!(
+            "{HOSTS_PREFIX}{}.{}",
+            self.host_at()?,
+            CELLS[self.cell]
+        ))
+    }
+
+    /// Rows in all: the table's, then the fields'.
+    fn rows(&self) -> usize {
+        self.host_rows() + self.shown().len()
+    }
+
+    /// The fields the table shows: the section's, or every match of the search. The hosts table has the hosts' keys.
     pub fn shown(&self) -> Vec<usize> {
         match &self.search {
             Some(q) if !q.is_empty() => {
@@ -467,19 +530,58 @@ impl Settings {
                     })
                     .collect()
             }
-            _ => (0..self.fields.len())
-                .filter(|&i| Section::of(&self.fields[i].key) == self.section)
-                .collect(),
+            _ => {
+                let table = self.table();
+                (0..self.fields.len())
+                    .filter(|&i| {
+                        let k = &self.fields[i].key;
+                        Section::of(k) == self.section && !(table && k.starts_with(HOSTS_PREFIX))
+                    })
+                    .collect()
+            }
         }
     }
 
+    /// The field the row is on; on a host row, the cell's, when it has one.
     pub fn current(&self) -> Option<&Field> {
-        self.shown().get(self.row).map(|&i| &self.fields[i])
+        let h = self.host_rows();
+        if self.row < h {
+            let key = self.cell_key()?;
+            return self.fields.iter().find(|f| f.key == key);
+        }
+        self.shown().get(self.row - h).map(|&i| &self.fields[i])
     }
 
     /// The row on a field that is there (audit D6a 9).
     fn clamp(&mut self) {
-        self.row = self.row.min(self.shown().len().saturating_sub(1));
+        self.row = self.row.min(self.rows().saturating_sub(1));
+    }
+
+    /// The cursor's cell as a field: the one there is, or one built from the registry's `<name>` key (not set anywhere, Shared) and added after
+    /// its host's others. `None`, with why in `said`, when it cannot be changed.
+    fn host_cell(&mut self) -> Option<Field> {
+        let key = self.cell_key()?;
+        let at = self.fields.iter().position(|f| f.key == key);
+        let f = match at {
+            Some(i) => self.fields[i].clone(),
+            None => Field::of(Explained {
+                default: keys::find(&key).and_then(|k| k.default),
+                key: key.clone(),
+                value: None,
+                from: Vec::new(),
+                machine: Vec::new(),
+            }),
+        };
+        if let Some(why) = self.why_not(&f, self.target(&f)) {
+            self.said = Some(why);
+            return None;
+        }
+        if at.is_none() {
+            let own = format!("{HOSTS_PREFIX}{}.", self.host_at()?);
+            let last = self.fields.iter().rposition(|f| f.key.starts_with(&own))?;
+            self.fields.insert(last + 1, f.clone());
+        }
+        Some(f)
     }
 
     /// How many fields a section has, and how many of them are pending (the left column).
@@ -755,8 +857,16 @@ impl Settings {
             self.row = 0;
             return None;
         }
-        let rows = self.shown().len();
+        let rows = self.rows();
         match k {
+            Key::Tab | Key::BackTab if self.host_at().is_some() => {
+                let n = CELLS.len();
+                self.cell = if k == Key::Tab {
+                    (self.cell + 1) % n
+                } else {
+                    (self.cell + n - 1) % n
+                };
+            }
             Key::Up => self.row = self.row.saturating_sub(1),
             Key::Down => self.row = (self.row + 1).min(rows.saturating_sub(1)),
             Key::Home => self.row = 0,
@@ -797,12 +907,34 @@ impl Settings {
                 self.search = None;
                 if let Some(key) = at {
                     self.section = Section::of(&key);
-                    self.row = self
-                        .shown()
-                        .iter()
-                        .position(|&i| self.fields[i].key == key)
-                        .unwrap_or(0);
+                    // a host's key is a cell of the table now
+                    let host = key
+                        .strip_prefix(HOSTS_PREFIX)
+                        .and_then(|r| r.rsplit_once('.'));
+                    self.row = match host {
+                        Some((h, part)) if self.table() => {
+                            if let Some(c) = CELLS.iter().position(|c| *c == part) {
+                                self.cell = c;
+                            }
+                            self.hosts().iter().position(|x| *x == h).unwrap_or(0)
+                        }
+                        _ => {
+                            self.host_rows()
+                                + self
+                                    .shown()
+                                    .iter()
+                                    .position(|&i| self.fields[i].key == key)
+                                    .unwrap_or(0)
+                        }
+                    };
                 }
+            }
+            Key::Enter if self.host_at().is_some() => {
+                let f = self.host_cell()?;
+                if matches!(f.spec.map(|k| k.kind), Some(Kind::Bool | Kind::Enum(_))) {
+                    return self.toggle();
+                }
+                self.edit = Some(self.now(&f));
             }
             Key::Enter => {
                 let f = self.current()?;
@@ -912,6 +1044,12 @@ impl Settings {
 
     /// space: a boolean flips, a word of a list goes to the next one.
     fn toggle(&mut self) -> Option<Ask> {
+        if self.host_at().is_some() {
+            if !matches!(CELLS[self.cell], "enabled" | "deliver") {
+                return None;
+            }
+            self.host_cell()?;
+        }
         let f = self.current()?;
         let now = self.now(f);
         let next = match f.spec.map(|k| k.kind) {
@@ -1504,6 +1642,191 @@ mod tests {
         s.key(Key::Left);
         s.key(Key::Left);
         assert_eq!(s.section, Section::Hosts);
+    }
+
+    /// Board 40: three hosts in the file's order; host-a is this machine.
+    fn table() -> Settings {
+        let mut s = Settings::new(
+            vec![
+                ex(
+                    "hosts.host-b.ssh",
+                    Some(Json::Str("host-b.example.org".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-a.ssh",
+                    Some(Json::Str("host-a".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-b.enabled",
+                    Some(Json::Bool(false)),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-c.deliver",
+                    Some(Json::Str("streamed".into())),
+                    &["config.toml"],
+                ),
+                ex("hosts.<name>.alias", None, &[]),
+                ex("poll.interval_ms", Some(Json::Int(2000)), &["config.toml"]),
+                ex("ssh.connect_timeout_ms", None, &[]),
+            ],
+            Vec::new(),
+            Section::Hosts,
+        );
+        s.me = "host-a".to_owned();
+        s
+    }
+
+    #[test]
+    fn hosts_are_listed_in_the_files_order() {
+        let s = table();
+        assert_eq!(s.hosts(), ["host-b", "host-a", "host-c"], "no <name>");
+        let keys: Vec<&str> = s
+            .shown()
+            .iter()
+            .map(|&i| s.fields[i].key.as_str())
+            .collect();
+        assert_eq!(keys, ["poll.interval_ms", "ssh.connect_timeout_ms"]);
+        assert!(keys.iter().all(|k| !k.starts_with("hosts.")), "{keys:?}");
+        let f = s.render(140, 30);
+        let text: String = (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("this machine · no ssh"), "{text}");
+        assert!(text.contains("host-b.example.org"), "{text}");
+        assert!(text.contains("3 hosts"), "{text}");
+    }
+
+    #[test]
+    fn tab_and_backtab_move_the_cell() {
+        let mut s = table();
+        assert_eq!(CELLS[s.cell], "alias");
+        s.key(Key::Tab);
+        assert_eq!(CELLS[s.cell], "enabled");
+        s.key(Key::Tab);
+        s.key(Key::Tab);
+        assert_eq!(CELLS[s.cell], "deliver");
+        s.key(Key::Tab);
+        assert_eq!(CELLS[s.cell], "alias", "round");
+        s.key(Key::BackTab);
+        assert_eq!(CELLS[s.cell], "deliver");
+        s.key(Key::Down);
+        s.key(Key::Down);
+        s.key(Key::Down);
+        s.key(Key::Tab);
+        assert_eq!(
+            CELLS[s.cell], "deliver",
+            "tab on a field row does not move it"
+        );
+    }
+
+    #[test]
+    fn enter_on_alias_edits_a_key_that_had_no_field() {
+        let mut s = table();
+        s.key(Key::Down);
+        assert_eq!(s.host_at(), Some("host-a"));
+        assert!(s.fields.iter().all(|f| f.key != "hosts.host-a.alias"));
+        s.key(Key::Enter);
+        assert_eq!(s.edit.as_deref(), Some(""));
+        for c in "ha".chars() {
+            s.key(Key::Char(c));
+        }
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        let p = s.pending_of("hosts.host-a.alias").expect("pending");
+        assert_eq!((p.to.as_deref(), p.scope), (Some("ha"), Scope::Shared));
+        let f = s.fields.iter().find(|f| f.key == "hosts.host-a.alias");
+        assert!(
+            f.is_some_and(|f| f.spec.is_some()),
+            "built from the template"
+        );
+        assert_eq!(s.hosts(), ["host-b", "host-a", "host-c"]);
+        // a field of its own: the same edit again starts from the pending text
+        s.key(Key::Enter);
+        assert_eq!(s.edit.as_deref(), Some("ha"));
+    }
+
+    #[test]
+    fn on_toggles_and_deliver_cycles() {
+        let mut s = table();
+        s.key(Key::Tab);
+        assert_eq!(s.key(Key::Char(' ')), Some(Ask::Check));
+        let p = s.pending_of("hosts.host-b.enabled").expect("pending");
+        assert_eq!(p.to.as_deref(), Some("true"), "host-b was off");
+        s.key(Key::Enter);
+        assert!(
+            s.pending_of("hosts.host-b.enabled").is_none(),
+            "back to what it is: no change"
+        );
+        s.key(Key::Down);
+        s.key(Key::Char(' '));
+        assert_eq!(
+            s.pending_of("hosts.host-a.enabled")
+                .and_then(|p| p.to.clone())
+                .as_deref(),
+            Some("false"),
+            "no field before: the default is on"
+        );
+        s.key(Key::Tab);
+        s.key(Key::Tab);
+        s.key(Key::Char(' '));
+        assert_eq!(
+            s.pending_of("hosts.host-a.deliver")
+                .and_then(|p| p.to.clone())
+                .as_deref(),
+            Some("streamed")
+        );
+        s.key(Key::Enter);
+        assert_eq!(
+            s.pending_of("hosts.host-a.deliver")
+                .and_then(|p| p.to.clone())
+                .as_deref(),
+            Some("installed")
+        );
+        s.cell = 0;
+        assert_eq!(s.key(Key::Char(' ')), None, "space on alias does nothing");
+    }
+
+    #[test]
+    fn down_from_the_last_host_goes_to_the_first_field() {
+        let mut s = table();
+        for _ in 0..2 {
+            s.key(Key::Down);
+        }
+        assert_eq!(s.host_at(), Some("host-c"));
+        assert!(s.current().is_none() || s.current().is_some_and(|f| f.key.starts_with("hosts.")));
+        s.key(Key::Down);
+        assert_eq!(s.host_at(), None);
+        assert_eq!(
+            s.current().map(|f| f.key.as_str()),
+            s.shown().first().map(|&i| s.fields[i].key.as_str())
+        );
+        s.key(Key::End);
+        assert_eq!(s.row, 3 + s.shown().len() - 1);
+        s.key(Key::Home);
+        assert_eq!(s.host_at(), Some("host-b"));
+    }
+
+    #[test]
+    fn a_locked_scope_refuses_a_cell() {
+        let mut s = table();
+        s.locked = vec![(Scope::Shared, "set it in Home Manager".to_owned())];
+        s.key(Key::Down);
+        assert_eq!(s.key(Key::Enter), None);
+        assert!(s.edit.is_none());
+        assert_eq!(
+            s.said.as_deref(),
+            Some("hosts.host-a.alias is read-only here: set it in Home Manager")
+        );
+        assert!(
+            s.fields.iter().all(|f| f.key != "hosts.host-a.alias"),
+            "no field for a refused cell"
+        );
+        s.key(Key::Tab);
+        assert_eq!(s.key(Key::Char(' ')), None);
+        assert!(s.pending.is_empty());
     }
 
     /// The driven test's bug: a search took every letter, so what it found could not be changed; esc lost it.
