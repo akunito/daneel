@@ -1,10 +1,10 @@
  daneel settings › hosts   host-a · files                                                                                   ●1 pending  esc |
- General          0   hosts  3 hosts · order, alias, on, ssh, deliver, wake, colour · every one shared        pending · 1                   |
+ General          0   hosts  3 hosts · order, alias, on, ssh, deliver, wake, colour                           pending · 1                   |
  Hosts ●1         9                                                                                                                         |
- Bar              0     name    alias   on  ssh                    deliver    wake          colour   now      → config.toml                 |
- Mouse & drag     0     host-a  host-a  on  this machine · no ssh  installed  —             —        —        ● hosts.host-c.enabled  fals… |
- Keys             0     host-b  hb      on  host-b.example.org     streamed   —             —        —                                      |
- Theme            0   ● host-c  host-c  on  host-c                 installed  —             —        —        A apply  U revert all         |
+ Bar              0     name    alias   on  ssh                 deliver    wake          colour   now         → config.toml                 |
+ Mouse & drag     0     host-a  host-a  on  host-a              installed  —             —        —           ● hosts.host-c.enabled  fals… |
+ Keys             0     host-b  hb      on  host-b.example.org  streamed   —             —        —                                         |
+ Theme            0   ● host-c  host-c  on  host-c              installed  —             —        —           A apply  U revert all         |
  Motion           0     hosts.host-c.ssh · what ssh connects to: an alias of the ssh configuration or user@h… reload service after apply    |
  Notifications    0                                                                                                                         |
  Privacy & expo…  0     every host             value                                     source      scope                                  |
@@ -30,11 +30,11 @@
  tab cell · ⏎ edit · + add · D doctor · X remove · A apply · U revert all · u revert · esc close                                            |
 
 .aaaaaaaaaaaaaaaaaaaaaaa...bbbbbbbbbbbbbb...................................................................................aaaaaaaaaa..bbb.|
-cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........aaaaaaaaaaa...................|
+cccccccccccccccccccc..aaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........................aaaaaaaaaaa...................|
 dddddddddddddddddddd........................................................................................................................|
-cccccccccccccccccccc....bbbb....bbbbb...bb..bbb....................bbbbbbb....bbbb..........bbbbbb...bbb......aaaaaaaaaaaaa.................|
-cccccccccccccccccccc....cccccc..bbbbbb..bb..bbbbbbbbbbbbbbbbbbbbb..bbbbbbbbb..b.............b........b........ccccccccccccccccccccccccccccc.|
-cccccccccccccccccccc....cccccc..cc......bb..cccccccccccccccccc.....cccccccc...b.............b........b......................................|
+cccccccccccccccccccc....bbbb....bbbbb...bb..bbb.................bbbbbbb....bbbb..........bbbbbb...bbb.........aaaaaaaaaaaaa.................|
+cccccccccccccccccccc....cccccc..bbbbbb..bb..cccccc..............bbbbbbbbb..b.............b........b...........ccccccccccccccccccccccccccccc.|
+cccccccccccccccccccc....cccccc..cc......bb..cccccccccccccccccc..cccccccc...b.............b........b.........................................|
 cccccccccccccccccccc..ddddddddddddddddddddddeeeeeeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.ccccccccccccccccccccc.........|
 cccccccccccccccccccc....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbb....|
 cccccccccccccccccccc........................................................................................................................|
