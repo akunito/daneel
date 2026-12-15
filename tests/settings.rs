@@ -1,0 +1,211 @@
+//! `daneel settings`, driven: the real binary in a pane of a lab tmux, keys sent, the screen read, the files looked at.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+
+use daneel_lab::{Server, tmux_present, until};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const SHARED: &str = "[hosts.host-a]\nssh = \"host-a\"\n";
+const LOCAL: &str = "[self]\nname = \"host-b\"\n";
+
+struct Pop {
+    t: Server,
+    dir: PathBuf,
+}
+
+impl Pop {
+    /// A lab tmux, a configuration directory in its XDG_CONFIG_HOME, and `daneel settings ARGS` in the pane.
+    fn new(test: &str, args: &str, files: impl FnOnce(&Path)) -> Self {
+        let t = Server::start(test);
+        let dir = t.root().join("home/.config/daneel");
+        std::fs::create_dir_all(&dir).expect("config dir");
+        files(&dir);
+        t.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "30"]);
+        let line = format!(
+            "{} settings {args}; echo rc $?; exec sleep 1000",
+            env!("CARGO_BIN_EXE_daneel")
+        );
+        t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+        Pop { t, dir }
+    }
+
+    fn screen(&self) -> String {
+        self.t.ok(&["capture-pane", "-p", "-t", "lab:0"])
+    }
+
+    #[track_caller]
+    fn sees(&self, what: &str) -> String {
+        until(
+            &format!("the screen to say {what:?}"),
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                let s = self.screen();
+                if s.contains(what) { Ok(s) } else { Err(s) }
+            },
+        )
+    }
+
+    /// tmux key names, one send-keys each.
+    fn send(&self, keys: &[&str]) {
+        for k in keys {
+            self.t.ok(&["send-keys", "-t", "lab:0", k]);
+        }
+    }
+
+    fn text(&self, s: &str) {
+        self.t.ok(&["send-keys", "-t", "lab:0", "-l", s]);
+    }
+
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
+    }
+}
+
+fn plain(d: &Path) {
+    std::fs::write(d.join("config.toml"), SHARED).unwrap();
+    std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+}
+
+/// The selected row is the one that has the selection background (measured: `capture-pane -e` puts `48;2;42;50;66m` before the row's two spaces and
+/// its key; the section list's selected name has the same background and a different text). Down until the key is selected; a search is no way
+/// to it: while one is open space and A are typed into it, and esc clears it and the row with it.
+fn goto(p: &Pop, key: &str) {
+    let mark = format!("48;2;42;50;66m  {key} ");
+    let selected = || {
+        let s = p.t.ok(&["capture-pane", "-p", "-e", "-t", "lab:0"]);
+        if s.contains(&mark) { Ok(()) } else { Err(s) }
+    };
+    for _ in 0..40 {
+        if selected().is_ok() {
+            return;
+        }
+        p.send(&["Down"]);
+    }
+    until(
+        "the key's row selected",
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        selected,
+    );
+}
+
+#[test]
+fn it_applies_a_toggle_to_the_machine_table_and_nothing_else() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setclock", "bar", plain);
+    let s = p.sees("daneel settings › bar");
+    assert!(s.contains("host-b"), "{s}");
+    goto(&p, "bar.clock");
+    p.send(&["Space"]);
+    let s = p.sees("●1 pending");
+    assert!(s.contains("bar.clock"), "{s}");
+    assert_eq!(p.file("config.toml"), SHARED, "written before A");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    assert_eq!(
+        p.file("config.toml"),
+        format!("{SHARED}\n[machine.host-b.bar]\nclock = false\n"),
+        "config.toml"
+    );
+    assert_eq!(p.file("local.toml"), LOCAL, "local.toml");
+}
+
+#[test]
+fn it_holds_apply_while_a_value_is_wrong() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setwrong", "hosts", plain);
+    p.sees("daneel settings › hosts");
+    goto(&p, "poll.interval_ms");
+    p.send(&["Enter"]);
+    p.send(&["BSpace", "BSpace", "BSpace", "BSpace", "BSpace", "BSpace"]);
+    p.text("5");
+    p.send(&["Enter"]);
+    let s = p.sees("Apply waits");
+    assert!(s.contains('✗'), "{s}");
+    p.send(&["A"]);
+    p.sees("apply waits: 1 field is wrong");
+    assert_eq!(p.file("config.toml"), SHARED, "written while wrong");
+    p.send(&["Enter", "BSpace", "BSpace"]);
+    p.text("3000");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    let c = p.file("config.toml");
+    assert!(
+        c.starts_with(SHARED) && c.contains("[poll]\ninterval_ms = 3000"),
+        "{c}"
+    );
+    assert!(!c.contains("= 5\n"), "{c}");
+    assert_eq!(p.file("local.toml"), LOCAL);
+}
+
+#[test]
+fn it_reads_a_linked_file_only_and_overrides_in_local() {
+    if !tmux_present() {
+        return;
+    }
+    let target = std::cell::RefCell::new(PathBuf::new());
+    let p = Pop::new("setlink", "hosts", |d| {
+        // writable() calls it Home Manager's only for a target under /nix/store; a lab cannot make one, so this is "something else writes it".
+        let store = d.parent().unwrap().join("nix/store");
+        std::fs::create_dir_all(&store).unwrap();
+        let t = store.join("config.json");
+        std::fs::write(&t, "{\"hosts\":{\"host-a\":{\"ssh\":\"host-a\"}}}\n").unwrap();
+        std::os::unix::fs::symlink(&t, d.join("config.json")).unwrap();
+        std::fs::write(d.join("local.toml"), LOCAL).unwrap();
+        *target.borrow_mut() = t;
+    });
+    let target = target.into_inner();
+    let before = std::fs::read_to_string(&target).unwrap();
+    let s = p.sees("Home Manager install");
+    assert!(s.contains("host-b"), "{s}");
+    goto(&p, "poll.interval_ms");
+    p.send(&["Enter"]);
+    p.sees("read-only");
+    assert_eq!(p.file("local.toml"), LOCAL);
+    p.send(&["E"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    let l = p.file("local.toml");
+    assert!(
+        l.starts_with(LOCAL) && l.contains("[poll]\ninterval_ms = 2000"),
+        "{l}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        before,
+        "the linked file"
+    );
+    assert!(
+        std::fs::symlink_metadata(p.dir.join("config.json"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert!(!p.dir.join("config.toml").exists());
+}
+
+#[test]
+fn it_asks_once_before_leaving_with_changes_pending() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setesc", "bar", plain);
+    p.sees("daneel settings › bar");
+    goto(&p, "bar.clock");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["Escape"]);
+    p.sees("1 pending, not applied: esc again leaves them");
+    assert!(!p.screen().contains("rc "), "left at the first esc");
+    p.send(&["Escape"]);
+    p.sees("rc 0");
+    assert_eq!(p.file("config.toml"), SHARED);
+    assert_eq!(p.file("local.toml"), LOCAL);
+}
