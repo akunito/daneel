@@ -258,3 +258,28 @@ fn naming_the_machine_opens_its_table() {
         &format!("{SHARED}\n[machine.host-c.bar]\nclock = false\n"),
     );
 }
+
+/// Board 38: ⏎ on a panel key captures the next key; ⏎ takes it, A writes it into this machine's table.
+#[test]
+fn it_captures_a_key_and_applies_it() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setkey", "keys", plain);
+    p.sees("daneel settings › keys");
+    goto(&p, "panel.keys.open");
+    p.send(&["Enter"]);
+    p.sees("capturing · press the new key");
+    p.text("o");
+    p.sees("no other panel action has o");
+    p.send(&["Enter"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("applied 1");
+    let c = p.file("config.toml");
+    assert!(
+        c.starts_with(SHARED) && c.contains("[machine.host-b.panel.keys]\nopen = \"o\"\n"),
+        "{c}"
+    );
+    assert_eq!(p.file("local.toml"), LOCAL);
+}

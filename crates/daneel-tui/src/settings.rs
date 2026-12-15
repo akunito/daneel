@@ -4,6 +4,7 @@
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
+use daneel_core::keymap::{Claim, Keymap};
 use daneel_json::Value as Json;
 use daneel_term::Key;
 use std::path::Path;
@@ -292,6 +293,85 @@ pub enum Ask {
     Leave,
 }
 
+/// Board 38: a key being captured for one `panel.keys.*` field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Capture {
+    pub field: String,
+    /// Keys already taken with Tab.
+    pub got: Vec<String>,
+    /// The key just pressed, waiting for ⏎, Tab, ⌫ or esc; `None`: the next key is the one.
+    pub last: Option<String>,
+}
+
+const KEYS_PREFIX: &str = "panel.keys.";
+
+/// A terminal key as keymap names it.
+fn key_name(k: Key) -> String {
+    match k {
+        Key::Char(' ') => "Space".to_owned(),
+        Key::Char(c) => c.to_string(),
+        Key::Ctrl(c) => format!("C-{c}"),
+        Key::Enter => "Enter".to_owned(),
+        Key::Tab => "Tab".to_owned(),
+        Key::BackTab => "BackTab".to_owned(),
+        Key::Backspace => "Backspace".to_owned(),
+        Key::Esc => "Esc".to_owned(),
+        Key::Up => "Up".to_owned(),
+        Key::Down => "Down".to_owned(),
+        Key::Left => "Left".to_owned(),
+        Key::Right => "Right".to_owned(),
+        Key::Home => "Home".to_owned(),
+        Key::End => "End".to_owned(),
+        Key::PageUp => "PageUp".to_owned(),
+        Key::PageDown => "PageDown".to_owned(),
+    }
+}
+
+/// The keys a `panel.keys.*` text says: a bare word is one key, `["a", "b"]` a list.
+fn key_list(text: &str) -> Vec<String> {
+    let t = text.trim();
+    let Some(inner) = t.strip_prefix('[') else {
+        return if t.is_empty() {
+            Vec::new()
+        } else {
+            vec![t.to_owned()]
+        };
+    };
+    let inner = inner.strip_suffix(']').unwrap_or(inner);
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    let (mut quoted, mut escaped) = (false, false);
+    for c in inner.chars() {
+        if !quoted {
+            quoted = c == '"';
+        } else if escaped {
+            cur.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = false;
+            out.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    out
+}
+
+/// The text of keys: one is bare, several a TOML list. A lone `[` is a list too: bare, `edit::typed` would read it as the start of one.
+fn keys_text(keys: &[String]) -> String {
+    if let [one] = keys
+        && !one.starts_with('[')
+    {
+        return one.clone();
+    }
+    let items: Vec<String> = keys
+        .iter()
+        .map(|k| format!("\"{}\"", k.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
 pub struct Settings {
     pub fields: Vec<Field>,
     pub section: Section,
@@ -300,6 +380,8 @@ pub struct Settings {
     pub pending: Vec<Pending>,
     /// The text being typed into the current field (⏎ edit).
     pub edit: Option<String>,
+    /// ⏎ on a `panel.keys.*` row: the next key is the new one (board 38).
+    pub capture: Option<Capture>,
     /// `/`: the search; while there is one, every section's keys that match are shown.
     pub search: Option<String>,
     /// The search is being typed: letters go to it. ⏎ or ↓ ends the typing and keeps it, so the keys act on what it found.
@@ -340,6 +422,7 @@ impl Settings {
             row: 0,
             pending: Vec::new(),
             edit: None,
+            capture: None,
             search: None,
             typing: false,
             locked,
@@ -449,9 +532,161 @@ impl Settings {
         }
     }
 
+    /// The keys of a `panel.keys.*` field now, pending included; `None`: it has no value (the preset's keys stand).
+    fn own_keys(&self, f: &Field) -> Option<Vec<String>> {
+        let text = match self.pending_of(&f.key) {
+            Some(p) => p.to.clone(),
+            None => f.value.clone(),
+        };
+        text.map(|t| key_list(&t))
+    }
+
+    /// The preset in effect, pending included.
+    pub fn preset_name(&self) -> String {
+        let f = self.fields.iter().find(|f| f.key == "panel.preset");
+        let name = f.and_then(|f| match self.pending_of(&f.key) {
+            Some(p) => p.to.clone(),
+            None => f.value.clone(),
+        });
+        name.filter(|n| Keymap::preset(n).is_some())
+            .unwrap_or_else(|| "default".to_owned())
+    }
+
+    /// How many `panel.keys.*` have a value of their own, pending included.
+    pub fn own_key_count(&self) -> usize {
+        self.fields
+            .iter()
+            .filter(|f| f.key.starts_with(KEYS_PREFIX) && self.own_keys(f).is_some())
+            .count()
+    }
+
+    /// The keymap in effect: the preset, then each own value, pending included (what the panel would load).
+    pub fn keymap(&self) -> Keymap {
+        let mut km = Keymap::preset(&self.preset_name()).unwrap_or_else(|| {
+            Keymap::preset("default").unwrap_or_else(|| unreachable!("default is a preset"))
+        });
+        for f in &self.fields {
+            if let (Some(name), Some(keys)) = (f.key.strip_prefix(KEYS_PREFIX), self.own_keys(f)) {
+                km.set(name, keys);
+            }
+        }
+        km
+    }
+
+    /// What the captured key would do, and which action it would leave with no key. `None`: nothing is captured yet.
+    pub fn claim(&self) -> Option<(Claim, Option<&'static str>)> {
+        let c = self.capture.as_ref()?;
+        let k = c.last.as_deref()?;
+        let name = c.field.strip_prefix(KEYS_PREFIX)?;
+        let mut km = self.keymap();
+        if !c.got.is_empty() {
+            km.set(name, c.got.clone());
+        }
+        let claim = km.claim(name, k);
+        let left = match claim {
+            Claim::Takes(other) => {
+                let mut after = km.clone();
+                let mut mine = c.got.clone();
+                mine.push(k.to_owned());
+                after.set(name, mine);
+                after.keyless().find(|n| *n == other)
+            }
+            _ => None,
+        };
+        Some((claim, left))
+    }
+
+    fn capturing(&mut self, k: Key) -> Option<Ask> {
+        let c = self.capture.as_mut()?;
+        let Some(last) = c.last.clone() else {
+            if k == Key::Ctrl('c') {
+                self.capture = None;
+            } else {
+                c.last = Some(key_name(k));
+            }
+            return None;
+        };
+        match k {
+            Key::Enter => return self.take(),
+            Key::Tab => {
+                if let Some((Claim::Unfit(why), _)) = self.claim() {
+                    self.said = Some(why.to_owned());
+                    return None;
+                }
+                if let Some(c) = &mut self.capture {
+                    if !c.got.contains(&last) {
+                        c.got.push(last);
+                    }
+                    c.last = None;
+                }
+            }
+            Key::Backspace => {
+                let field = self.capture.take()?.field;
+                return self.change_key(&field, Some("[]".to_owned()));
+            }
+            Key::Esc | Key::Ctrl('c') => self.capture = None,
+            _ => {}
+        }
+        None
+    }
+
+    /// ⏎ on a captured key: this field gets `got + [it]`, and the field that had it as its own key loses it.
+    fn take(&mut self) -> Option<Ask> {
+        let (claim, _) = self.claim()?;
+        let c = self.capture.clone()?;
+        if let Claim::Unfit(why) = claim {
+            self.said = Some(why.to_owned());
+            return None;
+        }
+        let k = c.last?;
+        let mut mine = c.got;
+        if !mine.contains(&k) {
+            mine.push(k.clone());
+        }
+        let other = match claim {
+            Claim::Takes(o) => {
+                let key = format!("{KEYS_PREFIX}{o}");
+                let f = self.fields.iter().find(|f| f.key == key);
+                match f.and_then(|f| self.own_keys(f).map(|k| (f, k))) {
+                    Some((f, mut had)) if had.contains(&k) => {
+                        had.retain(|x| *x != k);
+                        let to = if had.is_empty() {
+                            None
+                        } else {
+                            Some(keys_text(&had))
+                        };
+                        // refused as a whole: this field must not change when the other cannot
+                        if let Some(why) = self.why_not(f, self.target(f)) {
+                            self.said = Some(why);
+                            return None;
+                        }
+                        Some((key, to))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        self.capture = None;
+        let mut ask = self.change_key(&c.field, Some(keys_text(&mine)));
+        if let Some((key, to)) = other {
+            ask = self.change_key(&key, to).or(ask);
+        }
+        ask
+    }
+
+    /// `change` for the field of that key, selected or not.
+    fn change_key(&mut self, key: &str, to: Option<String>) -> Option<Ask> {
+        let f = self.fields.iter().find(|f| f.key == key)?.clone();
+        self.change_field(&f, to, None)
+    }
+
     pub fn key(&mut self, k: Key) -> Option<Ask> {
         if k != Key::Esc {
             self.leaving = false;
+        }
+        if self.capture.is_some() {
+            return self.capturing(k);
         }
         if let Some(text) = &mut self.edit {
             match k {
@@ -529,7 +764,15 @@ impl Settings {
                     self.said = Some(why);
                     return None;
                 }
-                self.edit = Some(self.now(f));
+                if f.key.starts_with(KEYS_PREFIX) {
+                    self.capture = Some(Capture {
+                        field: f.key.clone(),
+                        ..Capture::default()
+                    });
+                    self.said = None;
+                } else {
+                    self.edit = Some(self.now(f));
+                }
             }
             Key::Char(' ') => return self.toggle(),
             Key::Char('u') => {
@@ -642,8 +885,12 @@ impl Settings {
     /// A field's change becomes pending (or stops being, when it is what is in effect, in the scope it would go to).
     fn change(&mut self, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
         let f = self.current()?.clone();
-        let scope = scope.unwrap_or_else(|| self.target(&f));
-        if let Some(why) = self.why_not(&f, scope) {
+        self.change_field(&f, to, scope)
+    }
+
+    fn change_field(&mut self, f: &Field, to: Option<String>, scope: Option<Scope>) -> Option<Ask> {
+        let scope = scope.unwrap_or_else(|| self.target(f));
+        if let Some(why) = self.why_not(f, scope) {
             self.said = Some(why);
             return None;
         }
@@ -1431,5 +1678,242 @@ mod tests {
         assert_eq!(s.pending.len(), 1);
         assert_eq!(s.wrong(), 1);
         assert_eq!(s.said.as_deref(), Some("nothing written: no"));
+    }
+
+    /// panel.keys.open is `Enter` in the default preset; `down` has its own `["n"]`; `up` has no value.
+    fn keyed() -> Settings {
+        Settings::new(
+            vec![
+                ex("panel.preset", None, &[]),
+                ex("panel.keys.open", None, &[]),
+                ex(
+                    "panel.keys.down",
+                    Some(Json::Array(vec![Json::Str("n".into())])),
+                    &["local.toml"],
+                ),
+                ex("panel.keys.up", None, &[]),
+                ex("panel.keys.seen", None, &[]),
+            ],
+            Vec::new(),
+            Section::Keys,
+        )
+    }
+
+    fn capture_on(s: &mut Settings, key: &str) {
+        select(s, key);
+        s.key(Key::Enter);
+        assert!(s.capture.is_some(), "{:?}", s.said);
+        assert!(s.edit.is_none());
+    }
+
+    fn pend<'a>(s: &'a Settings, key: &str) -> Option<&'a str> {
+        s.pending_of(key).and_then(|p| p.to.as_deref())
+    }
+
+    #[test]
+    fn a_capture_takes_esc_and_enter_as_the_key_and_ctrl_c_cancels() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.paste("zzz");
+        assert_eq!(
+            s.capture.as_ref().unwrap().last,
+            None,
+            "a paste is not a key"
+        );
+        s.key(Key::Esc);
+        assert_eq!(s.capture.as_ref().unwrap().last.as_deref(), Some("Esc"));
+        s.key(Key::Esc);
+        assert!(s.capture.is_none(), "esc keeps the old keys once captured");
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Enter);
+        assert_eq!(s.capture.as_ref().unwrap().last.as_deref(), Some("Enter"));
+        s.key(Key::Esc);
+        capture_on(&mut s, "panel.keys.open");
+        assert_eq!(
+            s.key(Key::Ctrl('c')),
+            None,
+            "ctrl-c cancels, it does not leave"
+        );
+        assert!(s.capture.is_none() && s.pending.is_empty());
+        for (k, name) in [
+            (Key::Char(' '), "Space"),
+            (Key::Ctrl('d'), "C-d"),
+            (Key::BackTab, "BackTab"),
+            (Key::Char('é'), "é"),
+        ] {
+            assert_eq!(key_name(k), name);
+        }
+    }
+
+    #[test]
+    fn a_locked_or_hidden_field_does_not_start_a_capture() {
+        let mut s = keyed();
+        s.locked = vec![(Scope::Machine, "set in Nix".to_owned())];
+        select(&mut s, "panel.keys.open");
+        s.key(Key::Enter);
+        assert!(s.capture.is_none());
+        assert!(s.said.as_deref().is_some_and(|w| w.contains("read-only")));
+    }
+
+    #[test]
+    fn a_free_key_is_taken() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('o'));
+        assert_eq!(s.claim(), Some((Claim::Free, None)));
+        assert_eq!(s.key(Key::Enter), Some(Ask::Check));
+        assert!(s.capture.is_none());
+        assert_eq!(pend(&s, "panel.keys.open"), Some("o"));
+        assert_eq!(s.pending.len(), 1);
+    }
+
+    #[test]
+    fn a_key_of_the_preset_is_taken_from_it_with_one_change() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('/'));
+        assert_eq!(s.claim(), Some((Claim::Takes("filter"), Some("filter"))));
+        s.key(Key::Enter);
+        assert_eq!(
+            s.pending.len(),
+            1,
+            "filter has no value of its own to change"
+        );
+        assert_eq!(pend(&s, "panel.keys.open"), Some("/"));
+    }
+
+    #[test]
+    fn a_key_of_an_own_value_is_taken_from_it_with_a_second_change() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        assert_eq!(s.claim(), Some((Claim::Takes("down"), Some("down"))));
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("n"));
+        let down = s.pending_of("panel.keys.down").expect("the other loses it");
+        assert_eq!(down.to.as_deref(), None, "nothing is left: unset");
+        // with a second key left, the list stays
+        let mut s = keyed();
+        s.fields[2].value = Some("[\"n\", \"m\"]".to_owned());
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        assert_eq!(s.claim(), Some((Claim::Takes("down"), None)));
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "panel.keys.down"), Some("m"));
+        assert_eq!(
+            s.keymap().find("m").map(daneel_core::keymap::name),
+            Some("down")
+        );
+        assert_eq!(
+            s.keymap().find("n").map(daneel_core::keymap::name),
+            Some("open")
+        );
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_one_is_refused() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Ctrl('h'));
+        assert!(
+            matches!(s.claim(), Some((Claim::Unfit(_), _))),
+            "{:?}",
+            s.claim()
+        );
+        assert_eq!(s.key(Key::Enter), None);
+        assert!(s.pending.is_empty() && s.capture.is_some());
+        assert!(s.said.is_some());
+        s.key(Key::Tab);
+        assert_eq!(
+            s.capture.as_ref().unwrap().got.len(),
+            0,
+            "tab does not keep it either"
+        );
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Enter);
+        assert_eq!(s.claim(), Some((Claim::Already, None)));
+    }
+
+    #[test]
+    fn tab_keeps_a_key_and_waits_for_another() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('o'));
+        s.key(Key::Tab);
+        assert_eq!(s.capture.as_ref().unwrap().got, ["o"]);
+        assert_eq!(s.capture.as_ref().unwrap().last, None);
+        s.key(Key::Char('O'));
+        assert_eq!(s.claim(), Some((Claim::Free, None)));
+        s.key(Key::Enter);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("[\"o\", \"O\"]"));
+        assert_eq!(
+            s.keymap().find("o").map(daneel_core::keymap::name),
+            Some("open")
+        );
+    }
+
+    #[test]
+    fn backspace_gives_no_key_and_esc_keeps() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('o'));
+        s.key(Key::Backspace);
+        assert_eq!(pend(&s, "panel.keys.open"), Some("[]"));
+        assert!(s.capture.is_none());
+        assert_eq!(s.keymap().keyless().collect::<Vec<_>>(), ["open"]);
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('o'));
+        s.key(Key::Esc);
+        assert!(s.capture.is_none() && s.pending.is_empty());
+    }
+
+    #[test]
+    fn the_header_counts_own_keys_pending_included() {
+        let mut s = keyed();
+        assert_eq!(s.own_key_count(), 1);
+        assert_eq!(s.preset_name(), "default");
+        capture_on(&mut s, "panel.keys.up");
+        s.key(Key::Char('K'));
+        s.key(Key::Enter);
+        assert_eq!(s.own_key_count(), 2);
+        select(&mut s, "panel.preset");
+        s.key(Key::Enter);
+        for _ in 0.."default".len() {
+            s.key(Key::Backspace);
+        }
+        for c in "vim".chars() {
+            s.key(Key::Char(c));
+        }
+        s.key(Key::Enter);
+        assert_eq!(s.preset_name(), "vim");
+        let text = frame_rows(&s.render(120, 30));
+        assert!(text.contains("preset vim + 2 own keys"), "{text}");
+        assert!(
+            text.contains("prefix keys · set in the Nix module"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn keys_as_text_and_back() {
+        for keys in [
+            vec!["a"],
+            vec!["a", "b"],
+            vec!["["],
+            vec!["\""],
+            vec!["\\", "\"x"],
+            vec![],
+        ] {
+            let keys: Vec<String> = keys.into_iter().map(str::to_owned).collect();
+            assert_eq!(key_list(&keys_text(&keys)), keys, "{}", keys_text(&keys));
+        }
+        assert_eq!(keys_text(&["a".to_owned()]), "a");
+        assert_eq!(keys_text(&["[".to_owned()]), "[\"[\"]");
+    }
+
+    fn frame_rows(f: &daneel_term::Frame) -> String {
+        daneel_lab::frame_text((0..f.height()).map(|y| f.row(y)))
     }
 }

@@ -5,6 +5,7 @@ use crate::settings::{Pending, Section, Settings};
 use crate::view::{DIM, HEAD, TROUBLE, WORDS, lines_of, small, too_small};
 use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
+use daneel_core::keymap::Claim;
 use daneel_core::theme;
 use daneel_term::{Frame, Style, columns, rgb};
 
@@ -93,7 +94,11 @@ impl Settings {
         f.put(
             1,
             h - 1,
-            if !self.reload.is_empty() {
+            if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
+                "⏎ take it  tab another  ⌫ none  esc keep"
+            } else if self.capture.is_some() {
+                "any key is taken, esc and ⏎ too · ctrl-c cancels"
+            } else if !self.reload.is_empty() {
                 "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
             } else {
                 "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
@@ -215,7 +220,16 @@ impl Settings {
             }
             None => {
                 let at = f.put(x, top, self.section.word(), HEAD, mw);
-                f.put(at + 2, top, &format!("{} fields", shown.len()), DIM, mw);
+                let at = f.put(at + 2, top, &format!("{} fields", shown.len()), DIM, mw);
+                if self.section == Section::Keys {
+                    let n = self.own_key_count();
+                    let t = format!(
+                        "preset {} + {n} own key{}",
+                        self.preset_name(),
+                        if n == 1 { "" } else { "s" }
+                    );
+                    f.put(at + 2, top, &t, DIM, mw);
+                }
             }
         }
         if shown.is_empty() {
@@ -258,7 +272,17 @@ impl Settings {
         if with_scope {
             f.put(cx, head, "scope", DIM, cw);
         }
-        let first = head + 1;
+        let prefix = self.section == Section::Keys && self.search.is_none();
+        if prefix {
+            f.put(
+                kx,
+                head + 1,
+                "prefix keys · set in the Nix module",
+                DIM,
+                mw - 2,
+            );
+        }
+        let first = head + 1 + usize::from(prefix);
         let room = end.saturating_sub(first);
         let row = self.row.min(shown.len() - 1);
         let sel = &self.fields[shown[row]];
@@ -273,7 +297,37 @@ impl Settings {
             ));
         }
         let p = self.pending_of(&sel.key);
-        if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
+        if let Some(c) = &self.capture {
+            notes.clear();
+            let name = c.field.strip_prefix("panel.keys.").unwrap_or(&c.field);
+            let mut mine = c.got.clone();
+            mine.extend(c.last.clone());
+            let keys = mine.join(" ");
+            match (&c.last, self.claim()) {
+                (None, _) => notes.push((
+                    format!("{name}  {keys}█  capturing · press the new key"),
+                    HEAD,
+                )),
+                (Some(_), Some((claim, left))) => {
+                    notes.push((format!("{name}  {keys}"), HEAD));
+                    let k = c.last.as_deref().unwrap_or("");
+                    match claim {
+                        Claim::Unfit(why) => notes.push((format!("✗ {why}"), TROUBLE)),
+                        Claim::Already => notes.push(("✓ already its key".to_owned(), WORDS)),
+                        Claim::Takes(other) => {
+                            notes.push((format!("⚠ takes it from {other}"), HEAD));
+                            if left.is_some() {
+                                notes.push((format!("  {other} is left with no key"), DIM));
+                            }
+                        }
+                        Claim::Free => {
+                            notes.push((format!("✓ no other panel action has {k}"), WORDS))
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
             notes.push((format!("✗ {m} · Apply waits until it is"), TROUBLE));
         } else if self.locked(sel.scope).is_some() {
             notes.push((
