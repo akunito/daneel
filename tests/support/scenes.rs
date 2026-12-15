@@ -15,7 +15,7 @@ pub struct Scene {
 
 pub const HOSTS: &str = include_str!("../fixtures/panel.json");
 pub const MISSED: &str = include_str!("../fixtures/panel-missed.json");
-const OTHER: &str = r#"{"other_config":true}"#;
+pub const OTHER: &str = r#"{"other_config":true}"#;
 
 const fn scene(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
     Scene {

@@ -1313,3 +1313,38 @@ fn first_run_opens_the_setup() {
     let t = wait_for(&s, |t| !t.trim().is_empty());
     assert!(!t.contains("first run on"), "{t}");
 }
+
+/// A key changed in the configuration works after the service has said "another configuration" and the panel has read it again, without reopening.
+#[test]
+fn a_key_changed_in_the_configuration_works_after_the_reload() {
+    if !tmux_present() {
+        return;
+    }
+    let before = r#"{"hosts":{"host-a":{}},"panel":{"keys":{"close":"x"}}}"#;
+    let s = server("rekey", 120, 30, before);
+    let runtime = s.root().join("r");
+    let fake = Fake::start(&runtime, HOSTS);
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| t.contains("? keys"));
+    std::fs::write(
+        s.root().join("c/daneel/config.json"),
+        r#"{"hosts":{"host-a":{}},"panel":{"keys":{"close":"y"}}}"#,
+    )
+    .expect("write");
+    fake.says(scenes::OTHER);
+    // the configuration reaches the loop before the answer that came after it
+    wait_for(&s, |t| t.contains("restart the service"));
+    fake.says(HOSTS);
+    wait_for(&s, |t| !t.contains("restart the service"));
+    let press = |k: &str| {
+        s.ok(&["send-keys", "-t", PANE, k]);
+    };
+    press("x");
+    press("?");
+    let t = wait_for(&s, |t| t.contains("find a key or what it does"));
+    assert!(!t.contains("rc "), "x no longer closes: {t}");
+    press("Escape");
+    wait_for(&s, |t| t.contains("? keys"));
+    press("y");
+    wait_for(&s, |t| t.contains("rc 0"));
+}

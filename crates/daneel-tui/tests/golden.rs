@@ -88,7 +88,7 @@ fn rename_frames() {
 }
 
 /// Board 37 "daneel settings": the Bar section with one wrong change, a search, an edit, Nix-locked scopes, the empty Theme, narrow and very narrow.
-const SETTINGS: [(&str, usize, usize); 14] = [
+const SETTINGS: [(&str, usize, usize); 15] = [
     ("settings-bar-120x30", 120, 30),
     ("settings-search-120x30", 120, 30),
     ("settings-edit-100x30", 100, 30),
@@ -103,6 +103,7 @@ const SETTINGS: [(&str, usize, usize); 14] = [
     ("settings-hosts-ssh-140x30", 140, 30),
     ("settings-hosts-add-140x30", 140, 30),
     ("settings-hosts-remove-140x30", 140, 30),
+    ("settings-broken-100x30", 100, 30),
 ];
 
 fn explained(key: &str, value: Option<daneel_json::Value>, from: &[&str]) -> Explained {
@@ -240,6 +241,17 @@ fn settings_frames() {
         ]
     };
     for (name, w, h) in SETTINGS {
+        if name == "settings-broken-100x30" {
+            // what `daneel config validate` says of a table left open
+            let e = daneel_core::Error::new(
+                daneel_core::Code::ConfigSyntax,
+                "expected `]` to close the table name",
+            )
+            .from_file("/c/daneel/config.toml:12");
+            let f = daneel_tui::settings::broken_frame(&e, w, h);
+            check_golden(name, &frame_text((0..f.height()).map(|y| f.row(y))));
+            continue;
+        }
         let mut s = match name {
             "settings-locked-100x30" => settings(Section::Bar, nix()),
             "settings-theme-100x24" => theme_settings(false),

@@ -471,3 +471,37 @@ fn it_takes_a_key_from_an_action_of_a_linked_file_in_local() {
         "{l}"
     );
 }
+
+/// DECISION d6a-broken: a configuration that does not load opens the popup on the error, R reads the files again, and the screen is the normal one.
+#[test]
+fn it_shows_a_configuration_that_does_not_load_until_r_reads_it_fixed() {
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setbroken", "bar", |d| {
+        plain(d);
+        std::fs::write(d.join("config.toml"), "[hosts.host-a\nssh = \"host-a\"\n").unwrap();
+    });
+    let s = p.sees("the configuration does not load");
+    assert!(s.contains("config.toml:1"), "the file and line: {s}");
+    assert!(s.contains("R reads it again · esc close"), "{s}");
+    assert!(!s.contains("rc "), "the popup stays open: {s}");
+    assert!(
+        !s.contains("bar.clock"),
+        "no fields while it does not load: {s}"
+    );
+    // still broken: R shows the error again, now of the new file
+    std::fs::write(
+        p.dir.join("config.toml"),
+        "[hosts.host-a]\nssh = 1\nbogus = 2\n",
+    )
+    .unwrap();
+    p.send(&["R"]);
+    let s = p.sees("config.toml");
+    assert!(s.contains("the configuration does not load"), "{s}");
+    std::fs::write(p.dir.join("config.toml"), SHARED).unwrap();
+    p.send(&["r"]);
+    let s = p.sees("daneel settings › bar");
+    assert!(s.contains("bar.clock"), "{s}");
+    assert!(!s.contains("does not load"), "{s}");
+}

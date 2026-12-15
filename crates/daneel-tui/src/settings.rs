@@ -1,6 +1,7 @@
 //! Boards 37–40's settings popup (D6): the model. The registry's keys in the board's sections, each one's value and where it comes from
 //! (config explain), what is pending, and Apply. The frame is draw's; what needs the disk (a check, Apply, a reload) is the popup loop's (Ask).
 
+pub use crate::settings_draw::broken_frame;
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
@@ -2153,12 +2154,21 @@ pub fn popup(
     use std::io::{Read, Write};
     use std::os::fd::AsFd;
     use std::time::Duration;
-    // A configuration that does not load draws DARK; the popup is how one repairs it.
-    if let Ok(c) = Layers::load(dir).and_then(|l| l.config()) {
-        daneel_client::install_theme(&c.theme);
-    }
     let explain = || Layers::load(dir).and_then(|l| l.explain(None));
-    let mut s = Settings::new(explain()?, locked(dir), section);
+    let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
+    let mut terminal = Terminal::open().map_err(io)?;
+    // DECISION d6a-broken: a configuration that does not load opens the popup on the error (DARK, the default theme), not a flash and exit.
+    let rows = loop {
+        match loads(dir) {
+            Ok(rows) => break rows,
+            Err(e) => {
+                if !broken_screen(&mut terminal, &e) {
+                    return Ok(());
+                }
+            }
+        }
+    };
+    let mut s = Settings::new(rows, locked(dir), section);
     s.me = name(dir);
     s.offers = offers;
     s.offers_unread = offers_unread;
@@ -2172,10 +2182,8 @@ pub fn popup(
         };
         s.checked(error.as_ref());
     };
-    let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();
-    let mut terminal = Terminal::open().map_err(io)?;
     // leaving waits for these: a doctor closes its ssh connection when it ends, and one cut off leaves it up to ControlPersist
     let mut doctors: Vec<(String, std::thread::JoinHandle<()>)> = Vec::new();
     'ui: loop {
@@ -2279,6 +2287,32 @@ pub fn popup(
         let _ = terminal.show(s.render(w, h));
     });
     Ok(())
+}
+
+/// What the files say, once the configuration loads as a whole (the theme it sets is installed); else what `daneel config validate` says.
+fn loads(dir: &Path) -> Result<Vec<Explained>, Error> {
+    let layers = daneel_core::config::Layers::load(dir)?;
+    daneel_client::install_theme(&layers.config()?.theme);
+    layers.explain(None)
+}
+
+/// The error screen until R reads the files again (true: read them now) or the popup is left (false).
+fn broken_screen(terminal: &mut daneel_term::Terminal, e: &Error) -> bool {
+    use daneel_term::{Event, Key};
+    use std::time::Duration;
+    loop {
+        let (w, h) = terminal.size();
+        if terminal.show(broken_frame(e, w, h)).is_err() {
+            return false;
+        }
+        for ev in terminal.wait(None, Duration::from_secs(60)) {
+            match ev {
+                Event::Quit | Event::Key(Key::Esc) => return false,
+                Event::Key(Key::Char('R' | 'r')) => return true,
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Leaving: a doctor thread still running is waited for, so that it closes its ssh connection (else it stays up to ControlPersist).
@@ -4780,5 +4814,41 @@ mod tests {
         }
         s.key(Key::Enter);
         assert!(s.pending.is_empty(), "{:?}", s.pending);
+    }
+
+    /// DECISION d6a-broken: the error screen wraps long messages and never cuts one, at 100x30 and 64x24.
+    #[test]
+    fn the_broken_screen_wraps_the_error() {
+        let long = "x".repeat(150);
+        let e = Error::new(
+            Code::ConfigSyntax,
+            format!("expected a number, found {long}"),
+        )
+        .from_file("/c/daneel/config.toml:7")
+        .human("fix that line");
+        for (w, h) in [(100, 30), (64, 24)] {
+            let f = broken_frame(&e, w, h);
+            let t = frame_rows(&f);
+            // frame_text ends each row with a bar
+            let flat: String = t
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '|')
+                .collect();
+            assert!(
+                t.contains("daneel settings · the configuration does not load"),
+                "{t}"
+            );
+            assert!(
+                t.contains("fix the file, then R reads it again · esc close"),
+                "{t}"
+            );
+            assert!(
+                t.contains("/c/daneel/config.toml:7: expected a number"),
+                "{t}"
+            );
+            assert!(flat.contains(&long), "{w}x{h}: the message is whole: {t}");
+            assert!(t.contains("for you to do: fix that line"), "{t}");
+            assert!(!t.contains('…'), "{t}");
+        }
     }
 }

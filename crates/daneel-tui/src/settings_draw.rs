@@ -1227,3 +1227,45 @@ fn token_rows() -> &'static [TokenRow] {
 fn edit_colour(v: &str) -> Option<u32> {
     daneel_core::config::colour(v)
 }
+
+/// DECISION d6a-broken: the popup on a configuration that does not load. The error as `daneel config validate` says it, wrapped.
+pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
+    if too_small(w, h) {
+        return small(w, h);
+    }
+    let mut f = Frame::new(w, h);
+    f.put(
+        1,
+        0,
+        "daneel settings · the configuration does not load",
+        head_style(),
+        w - 2,
+    );
+    f.put(w - 4, 0, "esc", dim_style(), 3);
+    let mut text = e.to_string();
+    if let Some(human) = &e.human {
+        text.push_str("\nfor you to do: ");
+        text.push_str(human);
+    }
+    let mut y = 2;
+    'all: for para in text.split('\n') {
+        if para.is_empty() {
+            y += 1;
+        }
+        for line in lines_of(para, w - 2) {
+            if y >= h - 2 {
+                break 'all;
+            }
+            f.put(1, y, line, trouble_style(), w - 2);
+            y += 1;
+        }
+    }
+    f.put(
+        1,
+        h - 1,
+        "fix the file, then R reads it again · esc close",
+        dim_style(),
+        w - 2,
+    );
+    f
+}

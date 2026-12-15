@@ -20,8 +20,8 @@ struct News {
     answer: Option<Answer>,
     /// Of a server, a pane, what it shows.
     look: Option<(i64, i64, String)>,
-    /// A configuration read again, for the main loop to install between frames.
-    theme: Option<daneel_core::config::ThemeSettings>,
+    /// A configuration read again, for the main loop to take between frames: its theme, its keys, and `mine` for everything the loop asks of it.
+    config: Option<Config>,
 }
 
 /// The pane to look at, a server and its number.
@@ -34,6 +34,52 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn unix_now() -> i64 {
     let t = SystemTime::now().duration_since(UNIX_EPOCH);
     t.map_or(0, |t| i64::try_from(t.as_secs()).unwrap_or(0))
+}
+
+/// What the panel takes from the configuration: at the start, and again when the poller has read it anew.
+fn configure(panel: &mut Panel, config: &Config) {
+    panel.keys = config.keys.clone();
+    panel.keys_preset = config.keys_preset.0;
+    panel.labels = config
+        .hosts
+        .iter()
+        .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
+        .collect();
+    panel.hidden = own::hidden(config).unwrap_or_default();
+    panel.snooze_minutes = config.snooze_minutes;
+    panel.preview_lines = usize::from(config.open.preview_lines);
+    panel.show_shells(config.open.show_shells);
+    panel.streamed(
+        config
+            .hosts
+            .iter()
+            .filter(|h| h.streamed)
+            .map(|h| h.name.clone())
+            .collect(),
+    );
+    // what the export menu says: "saved to ~/…" (not made until something is saved)
+    panel.export_dir(
+        daneel_client::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default(),
+    );
+}
+
+/// What the main loop does with what came in: a configuration read again replaces `mine` and reaches the panel (theme, keys, labels…), then the
+/// answer and the look. True: the theme changed enough for a full redraw.
+fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
+    let mut redraw = false;
+    if let Some(c) = news.config {
+        daneel_client::install_theme(&c.theme);
+        redraw = daneel_client::needs_full_redraw(&mine.theme, &c.theme);
+        configure(panel, &c);
+        *mine = c;
+    }
+    if let Some(a) = news.answer {
+        panel.news(a, now);
+    }
+    if let Some((server, pane, text)) = news.look {
+        panel.look(server, pane, &text);
+    }
+    redraw
 }
 
 /// Until somebody closes it. `reload`: the configuration as it is by then.
@@ -56,24 +102,7 @@ pub fn run(
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
     let name = config.self_name.clone();
     let mut panel = Panel::new(config.keys.clone(), Own { name, home });
-    panel.keys_preset = config.keys_preset.0;
-    panel.labels = config
-        .hosts
-        .iter()
-        .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
-        .collect();
-    panel.hidden = own::hidden(config).unwrap_or_default();
-    panel.snooze_minutes = config.snooze_minutes;
-    panel.preview_lines = usize::from(config.open.preview_lines);
-    panel.show_shells(config.open.show_shells);
-    panel.streamed(
-        config
-            .hosts
-            .iter()
-            .filter(|h| h.streamed)
-            .map(|h| h.name.clone())
-            .collect(),
-    );
+    configure(&mut panel, config);
     if let Some(s) = state {
         panel.only(s);
     }
@@ -83,10 +112,6 @@ pub fn run(
     // `panel --keys`: the bar menu's "Keys and help" (board 28)
     panel.help = keys;
     panel.utc_offset(daneel_client::utc_offset());
-    // what the export menu says: "saved to ~/…" (not made until something is saved)
-    if let Some(dir) = daneel_client::export::place_shown(config.open.export_dir.as_deref()) {
-        panel.export_dir(dir);
-    }
     let service = runtime.to_owned();
     let mut terminal = Terminal::open().map_err(failed)?;
     // board 29: a right click on a row opens its menu (a popup passes the mouse only once asked); without it the keys still do all
@@ -116,7 +141,7 @@ pub fn run(
     });
     let here = runtime.to_owned();
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
-    let mine = config.clone();
+    let mut mine = config.clone();
     std::thread::spawn(move || {
         loop {
             let mut answer = panel_now(&config, &runtime);
@@ -124,7 +149,7 @@ pub fn run(
             if answer == Answer::OtherConfig
                 && let Some(c) = reload().filter(|c| *c != config)
             {
-                lock(&slot).theme = Some(c.theme);
+                lock(&slot).config = Some(c.clone());
                 if waker.write_all(&[0]).is_err() {
                     return;
                 }
@@ -138,7 +163,6 @@ pub fn run(
             std::thread::sleep(EVERY);
         }
     });
-    let mut shown_theme = mine.theme;
     // one exit for every way out: what the list of missed ones showed is seen, whichever key or menu ended the panel (board 47)
     let result = (|| -> Result<(), Error> {
         loop {
@@ -349,18 +373,8 @@ pub fn run(
                             return Err(Error::new(Code::Unknown, "internal error"));
                         }
                         let new = std::mem::take(&mut *lock(&news));
-                        if let Some(t) = new.theme {
-                            daneel_client::install_theme(&t);
-                            if daneel_client::needs_full_redraw(&shown_theme, &t) {
-                                terminal.redraw();
-                            }
-                            shown_theme = t;
-                        }
-                        if let Some(a) = new.answer {
-                            panel.news(a, unix_now());
-                        }
-                        if let Some((server, pane, text)) = new.look {
-                            panel.look(server, pane, &text);
+                        if take(new, &mut mine, &mut panel, unix_now()) {
+                            terminal.redraw();
                         }
                     }
                 }
@@ -501,5 +515,45 @@ mod tests {
         let off = c(r#"{"hosts":{"host-a":{}},"privacy":{"palette_history":false}}"#);
         assert_eq!(super::history_file(&on), crate::recent::path());
         assert_eq!(super::history_file(&off), None);
+    }
+
+    /// D6c's News carries the whole configuration: after a reload `mine` is the new one and a key changed in it works (found: it stayed the start one).
+    #[test]
+    fn a_configuration_read_again_replaces_mine_and_the_keys() {
+        use daneel_core::keymap::Claim;
+        let c = |t: &str| {
+            daneel_core::config::from_value(daneel_json::parse(t).expect("JSON")).expect("valid")
+        };
+        let mut mine = c(r#"{"hosts":{"host-a":{}}}"#);
+        let after =
+            c(r#"{"hosts":{"host-a":{"alias":"alpha"}},"panel":{"keys":{"filter":["F"]}}}"#);
+        let mut panel = super::Panel::new(
+            mine.keys.clone(),
+            super::Own {
+                name: None,
+                home: None,
+            },
+        );
+        super::configure(&mut panel, &mine);
+        assert_eq!(panel.keys.claim("filter", "F"), Claim::Free);
+        let news = super::News {
+            config: Some(after.clone()),
+            ..super::News::default()
+        };
+        assert!(!super::take(news, &mut mine, &mut panel, 0), "same theme");
+        assert_eq!(mine, after);
+        assert_eq!(panel.keys.claim("filter", "F"), Claim::Already);
+        assert_eq!(
+            panel.keys.claim("filter", "/"),
+            Claim::Free,
+            "the old key is gone"
+        );
+        assert_eq!(
+            panel.labels,
+            vec![("host-a".to_owned(), "alpha".to_owned())]
+        );
+        // news without a configuration leaves them alone
+        super::take(super::News::default(), &mut mine, &mut panel, 0);
+        assert_eq!(mine, after);
     }
 }
