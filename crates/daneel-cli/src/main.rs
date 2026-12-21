@@ -602,8 +602,8 @@ fn run(a: &Args) -> Result<Output, Error> {
             let (state, host) = match daneel_tui::palette(&c, &runtime)? {
                 Some(daneel_tui::Run::Panel { state, host }) => (state, host),
                 // board 46: the dialog in the palette's place
-                Some(daneel_tui::Run::New) => {
-                    daneel_tui::new_popup(&c, None, "~/", Some(&runtime))?;
+                Some(daneel_tui::Run::New(host)) => {
+                    daneel_tui::new_popup(&c, host.as_deref(), "~/", Some(&runtime))?;
                     return Ok(Output::ok(String::new(), Value::Null));
                 }
                 // boards 37-40: the settings popup in the palette's place

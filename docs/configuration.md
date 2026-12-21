@@ -124,6 +124,7 @@ The same in JSON:
 | `notify.on` | `["asks", "error", "done"]` | what is said outside tmux; done only when no client shows that window. Never a snoozed item, a stale host's, a sub-agent's |
 | `notify.delay_s` | `10` | how long something waits before it is said; read again then, so an answer inside it sends nothing (1 to 300; checked at each poll, so up to one poll.interval_ms later) |
 | `notify.away_s` | `300` | the desktop of a machine is told while one of its clients is attached and its terminal lost focus, or was used within this long (30 to 3600). Each machine decides for itself: two machines in use both show it, until the hub phase makes it one |
+| `notify.group_s` | `30` | for this long after a desktop notification was shown, a new item replaces it (one notification with everything that waits); after it, a new item is shown as a new notification (0 to 3600; 0: always new). Shared by every provider |
 | `notify.quiet_hours` | `""` | `HH:MM-HH:MM` of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end |
 | `notify.quiet_allow` | `[]` | what is said through quiet hours anyway (`asks`, `error`, `done`) |
 | `notify.toast.failure_s` | `4` | how long a toast is shown on the hosts line: your action failed, or a host needs a person (0.5 to 10 seconds) |

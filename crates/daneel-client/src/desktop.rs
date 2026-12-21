@@ -268,7 +268,14 @@ impl Desktop {
                 title,
                 body,
                 critical,
+                replace,
             } => {
+                // notify.group_s is over: a new notification, so the old one goes (its buttons are of the child that ends with it); where
+                // busctl cannot close it, it stays on the screen without its buttons
+                if !replace && let Some(id) = self.id.take() {
+                    let _ = run("busctl", &close(id));
+                    self.stop();
+                }
                 let args = notify_send(
                     title,
                     body,

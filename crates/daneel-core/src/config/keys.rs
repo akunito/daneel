@@ -939,6 +939,15 @@ pub const ALL: &[Key] = &[
         "a machine's desktop is told while one of its clients is attached and its terminal lost focus, or was used within this long",
     ),
     key(
+        "notify.group_s",
+        Int(0, 3600),
+        Some("30"),
+        "",
+        Shared,
+        Reload,
+        "how long a notification takes in new items by replacing itself: after it, a new item is shown as a new notification (0: always new)",
+    ),
+    key(
         "notify.quiet_hours",
         Hours,
         Some("\"\""),

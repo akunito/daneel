@@ -569,7 +569,7 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     let entries = vec![
         item("Daneel panel", "", r.panel("")),
         item("Command palette", ":", hash(r.palette)),
-        item("New session on…", "n", new_popup(r.program, None)),
+        item("New session…", "n", new_popup(r.program, None)),
         Entry::Line,
         item("Keys and help", "?", r.panel(" --keys")),
         item("Settings…", ",", settings_popup(r.program, "")),
@@ -968,6 +968,7 @@ mod tests {
         let ok = host("host-b", Health::Ok, Some(1), vec![]);
         let b = bar(&[ok], Some("host-a"), &R).argv("c", "1", "%3");
         assert!(b.contains(&String::new()), "a line");
+        assert!(b.iter().any(|s| s == "New session…"), "board 46: {b:?}");
         assert!(b.iter().any(|s| s == "PANEL --keys ##{x}"), "{b:?}");
         assert!(
             b.iter()

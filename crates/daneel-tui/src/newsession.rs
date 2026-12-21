@@ -5,7 +5,8 @@
 use crate::view::{
     dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
 };
-use daneel_term::{Frame, Key};
+use daneel_core::theme;
+use daneel_term::{BOLD, Frame, Key, Style, rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -31,6 +32,63 @@ pub struct Offer {
     pub name: String,
     pub label: String,
     pub why: Option<String>,
+    /// The window names in use on it: a name typed or made from the folder that is among them is said to be taken.
+    pub taken: Vec<String>,
+}
+
+/// Board 46's host row: the hosts that can take a session first, in the configuration's order, then the reconnecting ones (greyed, with
+/// their reason); an off host is not offered. `panes`: what the service says now; empty (no service): every host is offered as it is.
+pub fn offers(
+    names: &[&str],
+    own: Option<&str>,
+    panes: &[daneel_client::panel::HostPanes],
+) -> Vec<Offer> {
+    use daneel_client::menu::{HostState, state_of};
+    let mut ready: Vec<Offer> = Vec::with_capacity(names.len());
+    let mut later: Vec<Offer> = Vec::new();
+    for n in names {
+        let known = panes.iter().find(|h| h.name == *n);
+        let state = known.map_or(HostState::Online, |h| state_of(h, own));
+        let why = match state {
+            HostState::Here | HostState::Online => None,
+            HostState::Reconnecting => Some(format!("{n} is reconnecting")),
+            HostState::Auth => Some(format!("{n} needs you to fix its connection")),
+            HostState::Off => continue,
+        };
+        let o = Offer {
+            name: (*n).to_owned(),
+            label: (*n).to_owned(),
+            taken: known.map_or_else(Vec::new, |h| {
+                h.panes.iter().map(|p| p.window_name.clone()).collect()
+            }),
+            why,
+        };
+        if o.why.is_none() {
+            ready.push(o);
+        } else {
+            later.push(o);
+        }
+    }
+    ready.extend(later);
+    ready
+}
+
+/// What a failure of the host says when a person is to act: the code and its exit number follow it, as `daneel` prints them.
+fn said(e: &daneel_core::Error) -> String {
+    match &e.human {
+        Some(h) => format!(
+            "{} · for you to do: {h} ({}, {})",
+            e.message,
+            e.code.name(),
+            e.code.exit() as u8
+        ),
+        None => e.message.clone(),
+    }
+}
+
+/// Board 46's last progress line, with the time since ⏎.
+fn timed(line: &str, took: std::time::Duration) -> String {
+    format!("{line} {:.1} s", took.as_secs_f64())
 }
 
 /// What a host said for the dialog (its agent's dirs) about folder `at`: the programs on its PATH, the folders in `at`, its recent ones.
@@ -157,8 +215,8 @@ impl Dialog {
             .then(|| format!("not on {}'s PATH", self.label()))
     }
 
-    /// The folders ↑↓ pick from: those in the folder listed, when it is still the one typed up to its last /, that begin with what follows
-    /// it (hidden ones only when a . is typed); then the recent ones.
+    /// The folders ↑↓ pick from (board 46): the host's recent ones, those that begin with what is typed; then those in the folder listed,
+    /// when it is still the one typed up to its last /, that begin with what follows it (hidden ones only when a . is typed).
     pub fn suggestions(&self) -> Vec<String> {
         let Some(seen) = &self.seen else {
             return Vec::new();
@@ -166,20 +224,32 @@ impl Dialog {
         let b = base(&self.folder);
         let part = &self.folder[b.len()..];
         let mut out: Vec<String> = Vec::new();
+        for r in &seen.recent {
+            if part.is_empty() || r.starts_with(self.folder.as_str()) {
+                out.push(r.clone());
+            }
+        }
         if seen.at == b {
             for d in &seen.dirs {
                 if d.starts_with(part) && (part.starts_with('.') || !d.starts_with('.')) {
-                    out.push(format!("{b}{d}"));
+                    let full = format!("{b}{d}");
+                    if !out.contains(&full) {
+                        out.push(full);
+                    }
                 }
-            }
-        }
-        for r in &seen.recent {
-            if !out.contains(r) {
-                out.push(r.clone());
             }
         }
         out.truncate(8);
         out
+    }
+
+    /// The name the session would get when it is already a window's on the host: board 46's name hint.
+    fn taken(&self) -> Option<String> {
+        let n = self.name();
+        self.hosts
+            .get(self.host)
+            .is_some_and(|h| h.taken.contains(&n))
+            .then_some(n)
     }
 
     /// Why ⏎ does nothing yet, if it does not.
@@ -400,16 +470,25 @@ impl Dialog {
         let mut x = col;
         for (i, o) in self.hosts.iter().enumerate() {
             let style = if i == self.host {
-                head_style()
+                Style {
+                    fg: rgb(theme::text()),
+                    bg: rgb(theme::selected()),
+                    attrs: BOLD,
+                }
             } else if o.why.is_some() {
                 dim_style()
             } else {
                 words_style()
             };
-            let shown = if i == self.host {
-                format!("[{}]", o.label)
+            let mark = if o.why.is_some() {
+                format!("{} {} {}", o.label, theme::glyph("◐"), "not now")
             } else {
                 o.label.clone()
+            };
+            let shown = if i == self.host {
+                format!(" {mark} ")
+            } else {
+                mark
             };
             if y < last {
                 x = f.put(x, y, &shown, style, w) + 2;
@@ -431,10 +510,17 @@ impl Dialog {
         y += 1;
         label(&mut f, y, Field::Folder, "folder");
         if y < last {
-            let x = f.put(col, y, &self.folder, words_style(), w);
+            let mut x = f.put(col, y, &self.folder, words_style(), w);
             if self.at == Field::Folder {
-                f.put(x, y, "█", dim_style(), w);
+                x = f.put(x, y, "█", dim_style(), w);
             }
+            f.put(
+                x + 2,
+                y,
+                &format!("tab completes, on {}", self.label()),
+                dim_style(),
+                w,
+            );
         }
         y += 1;
         if let Some(m) = on(Field::Folder) {
@@ -446,7 +532,8 @@ impl Dialog {
             y += 1;
         }
         if self.at == Field::Folder {
-            for (i, s) in self.suggestions().iter().enumerate() {
+            let list = self.suggestions();
+            for (i, s) in list.iter().enumerate() {
                 line!(
                     col,
                     s,
@@ -458,13 +545,37 @@ impl Dialog {
                 );
                 y += 1;
             }
+            if self.seen.is_some() && !list.is_empty() {
+                let (h, dir) = (self.label(), base(&self.folder).trim_end_matches('/'));
+                let then = if dir.is_empty() {
+                    String::new()
+                } else {
+                    format!(", then {h}'s {dir}")
+                };
+                line!(
+                    col,
+                    &format!("recent on {h} first{then}; read over your ssh"),
+                    dim_style()
+                );
+                y += 1;
+            }
         }
         y += 1;
         label(&mut f, y, Field::Program, "program");
         let mut x = col;
+        // board 46: the reason beside the program; where that pushes shell off the line (audit), the chosen one's alone below it
+        let whys: Vec<Option<String>> = (0..PROGRAMS.len()).map(|i| self.program_why(i)).collect();
+        let wide = col
+            + PROGRAMS
+                .iter()
+                .zip(&whys)
+                .map(|(p, why)| {
+                    5 + p.chars().count() + why.as_ref().map_or(0, |w| 4 + w.chars().count())
+                })
+                .sum::<usize>()
+            < w;
         for (i, p) in PROGRAMS.iter().enumerate() {
-            let why = self.program_why(i);
-            let style = if why.is_some() {
+            let style = if whys[i].is_some() {
                 dim_style()
             } else {
                 words_style()
@@ -477,14 +588,18 @@ impl Dialog {
                     style,
                     w,
                 );
-                x = f.put(x, y, p, style, w) + 1;
+                x = f.put(x, y, p, style, w);
+                if wide && let Some(why) = &whys[i] {
+                    x = f.put(x, y, &format!(" · {why}"), trouble_style(), w);
+                }
+                x += 1;
             }
         }
         y += 1;
-        // the reason for the chosen one only: one for each would push shell off the line (audit)
-        if let Some(why) = self
-            .program_why(self.program)
+        let beside = wide && whys[self.program].is_some();
+        if let Some(why) = whys[self.program]
             .as_deref()
+            .filter(|_| !beside)
             .or(on(Field::Program))
         {
             line!(
@@ -508,8 +623,24 @@ impl Dialog {
                 },
                 w,
             );
-            if self.at == Field::Name {
-                f.put(x, y, "█", dim_style(), w);
+            let x = if self.at == Field::Name {
+                f.put(x, y, "█", dim_style(), w)
+            } else {
+                x
+            };
+            if let Some(n) = self.taken() {
+                let (lead, style) = if self.name.is_none() {
+                    ("the folder's name; ", dim_style())
+                } else {
+                    ("", trouble_style())
+                };
+                f.put(
+                    x + 2,
+                    y,
+                    &format!("{lead}\"{n}\" is taken on {}", self.label()),
+                    style,
+                    w,
+                );
             }
         }
         y += 1;
@@ -545,7 +676,11 @@ impl Dialog {
             line!(col, &there, words_style());
         }
         y += 2;
-        line!(col, "[ ] in a new git worktree · later", dim_style());
+        line!(
+            col,
+            "[ ] in a new git worktree · later: it writes to the repository",
+            dim_style()
+        );
         y += 2;
         for p in progress {
             line!(1, p, words_style());
@@ -578,14 +713,14 @@ pub fn popup(
     use daneel_core::{Code, Error};
     use daneel_term::{Event, Terminal};
     use std::time::Duration;
-    let offers = config
-        .enabled_hosts()
-        .map(|h| Offer {
-            name: h.name.clone(),
-            label: h.name.clone(),
-            why: None,
-        })
-        .collect();
+    // the service's word on each host: greyed or left out by their state; no service, every host as it is
+    let panes = match runtime.map(|r| daneel_client::panel_now(config, r)) {
+        Some(daneel_client::panel::Answer::Hosts(h)) => h,
+        _ => Vec::new(),
+    };
+    let names: Vec<&str> = config.enabled_hosts().map(|h| h.name.as_str()).collect();
+    let own = config.self_name.as_deref();
+    let offers = offers(&names, own, &panes);
     let here = config
         .enabled_hosts()
         .find(|h| h.local)
@@ -664,6 +799,7 @@ pub fn popup(
                     let Some(h) = config.enabled_hosts().find(|x| x.name == host) else {
                         continue;
                     };
+                    let began = std::time::Instant::now();
                     progress = vec![format!("creating on {host}")];
                     show(
                         &mut terminal,
@@ -688,14 +824,17 @@ pub fn popup(
                             }
                             let mut said = format!("{made} · created on {host}");
                             if open_here {
-                                progress.push(format!(
-                                    "{} {}",
-                                    daneel_core::theme::glyph("⧗"),
-                                    if h.local {
-                                        "going there…"
-                                    } else {
-                                        "opening the view tab…"
-                                    }
+                                progress.push(timed(
+                                    &format!(
+                                        "{} {}",
+                                        daneel_core::theme::glyph("⧗"),
+                                        if h.local {
+                                            "going there…"
+                                        } else {
+                                            "opening the view tab…"
+                                        }
+                                    ),
+                                    began.elapsed(),
                                 ));
                                 show(&mut terminal, &d, &progress, None);
                                 drop(terminal);
@@ -727,10 +866,7 @@ pub fn popup(
                         }
                         Err(e) => {
                             progress.clear();
-                            let said = match &e.human {
-                                Some(h) => format!("{} · for you to do: {h}", e.message),
-                                None => e.message.clone(),
-                            };
+                            let said = said(&e);
                             // it may be there: not asked for again from here (the panel shows it, if it is)
                             if said.contains("may be there") {
                                 d.maybe = Some(format!("{said} · esc closes"));
@@ -761,16 +897,19 @@ mod tests {
                 name: "laptop".into(),
                 label: "laptop".into(),
                 why: None,
+                taken: vec!["mobile".into()],
             },
             Offer {
                 name: "desk".into(),
                 label: "desk".into(),
                 why: None,
+                taken: Vec::new(),
             },
             Offer {
                 name: "server".into(),
                 label: "server".into(),
                 why: Some("server is reconnecting".into()),
+                taken: Vec::new(),
             },
         ]
     }
@@ -845,7 +984,8 @@ mod tests {
         typed(&mut d, "mob");
         assert_eq!(
             d.suggestions(),
-            ["~/src/mobile", "~/src/mobile-api", "~/src/web"]
+            ["~/src/mobile", "~/src/mobile-api"],
+            "what is typed narrows the recent ones too"
         );
         d.key(Key::Down);
         assert_eq!(
@@ -972,7 +1112,7 @@ mod tests {
         let t = text(&d.render(&[], None, 100, 30));
         for want in [
             "new session",
-            "[laptop]",
+            " laptop ",
             "~/src/mobilee",
             "daneel never creates folders",
             "(•) claude",
@@ -1022,6 +1162,129 @@ mod tests {
                 "{w}x{h}:\n{t}"
             );
         }
+    }
+
+    /// Board 46: the folders offered are the host's recent ones first, then those of the folder typed; the note says so, and the hint says
+    /// what tab does.
+    #[test]
+    fn folders_recent_first_with_the_note_and_the_hint() {
+        let mut d = Dialog::new(offers(), Some("laptop"), None, "~/src/", true);
+        d.seen = Some(seen("~/src/"));
+        assert_eq!(
+            d.suggestions(),
+            ["~/src/web", "~/src/mobile", "~/src/mobile-api"],
+            "recent, then the folder's, each once"
+        );
+        let t = text(&d.render(&[], None, 100, 40));
+        assert!(t.contains("tab completes, on laptop"), "{t}");
+        assert!(
+            t.contains("recent on laptop first, then laptop's ~/src; read over your ssh"),
+            "{t}"
+        );
+    }
+
+    /// Board 46: the host row, the program's reason, the name hint, the worktree line.
+    #[test]
+    fn rows_as_the_board_words_them() {
+        let mut d = Dialog::new(offers(), Some("laptop"), None, "~/src/mobile", true);
+        d.seen = Some(Seen {
+            at: "~/src/".into(),
+            programs: vec!["claude".into(), "opencode".into()],
+            ..Seen::default()
+        });
+        let t = text(&d.render(&[], None, 120, 40));
+        assert!(t.contains("laptop   desk  server ◐ not now"), "{t}");
+        assert!(!t.contains("[laptop]"), "no brackets: {t}");
+        assert!(
+            t.contains("( ) codex · not on laptop's PATH ( ) shell"),
+            "the reason beside it, shell still there: {t}"
+        );
+        assert!(
+            t.contains("mobile█") || t.contains("mobile  "),
+            "the name is there: {t}"
+        );
+        assert!(
+            t.contains("the folder's name; \"mobile\" is taken on laptop"),
+            "{t}"
+        );
+        assert!(
+            t.contains("[ ] in a new git worktree · later: it writes to the repository"),
+            "{t}"
+        );
+        d.name = Some("mobile".into());
+        let t = text(&d.render(&[], None, 120, 40));
+        assert!(
+            t.contains("\"mobile\" is taken on laptop") && !t.contains("the folder's name;"),
+            "{t}"
+        );
+        // narrow: the reason goes below, shell stays on the line
+        d.program = 2;
+        let t = text(&d.render(&[], None, 54, 40));
+        assert!(
+            t.contains("shell") && t.contains("codex · not on laptop's PATH"),
+            "{t}"
+        );
+        assert!(!t.contains("( ) codex · not"), "{t}");
+    }
+
+    /// Board 46: online hosts first in the configuration's order, a reconnecting one after them with its reason, an off one not offered; the
+    /// window names in use are kept for the name hint.
+    #[test]
+    fn the_host_row_from_the_service() {
+        use daneel_client::panel::{Answer, from_wire};
+        let host = |name: &str, ok: bool, age_ms: u64| {
+            format!(
+                r#"{{"host":"{name}","ok":{ok},"current":{ok},"age_ms":{age_ms},"server":{{"pid":7,"start_time":9}},"panes":[{{"session":"s","window":1,"pane_id":1,"window_name":"mobile","command":"claude","state":"working","path":"/h","title":"t","activity":5}}]}}"#
+            )
+        };
+        let all = format!(
+            r#"{{"hosts":[{},{},{},{}]}}"#,
+            host("host-a", true, 1),
+            host("host-b", false, 1),
+            host("host-c", true, 1),
+            host("host-d", false, 100_000_000)
+        );
+        let Some(Answer::Hosts(mut h)) = from_wire(&daneel_json::parse(&all).expect("JSON")) else {
+            panic!("no hosts")
+        };
+        h[3].health = daneel_client::panel::Health::Failed("down".into());
+        h[3].age = Some(std::time::Duration::from_secs(100_000));
+        let o = super::offers(&["host-a", "host-b", "host-c", "host-d"], None, &h);
+        let names: Vec<(&str, bool)> = o
+            .iter()
+            .map(|o| (o.name.as_str(), o.why.is_some()))
+            .collect();
+        assert_eq!(
+            names,
+            [("host-a", false), ("host-c", false), ("host-b", true)]
+        );
+        assert_eq!(o[0].taken, ["mobile"]);
+        assert_eq!(o[2].why.as_deref(), Some("host-b is reconnecting"));
+        // no service: every host as it is
+        assert_eq!(super::offers(&["host-a", "host-d"], None, &[]).len(), 2);
+    }
+
+    /// Board 46: a failure a person is to act on says its code and exit number; the last progress line says how long it took.
+    #[test]
+    fn errors_name_their_code_and_progress_its_time() {
+        let e = daneel_core::Error::new(
+            daneel_core::Code::TmuxDown,
+            "no tmux server is running on laptop",
+        )
+        .human("start tmux on laptop");
+        assert_eq!(
+            said(&e),
+            "no tmux server is running on laptop · for you to do: start tmux on laptop (tmux_down, 3)"
+        );
+        let plain = daneel_core::Error::new(daneel_core::Code::NameTaken, "that name is taken");
+        assert_eq!(said(&plain), "that name is taken");
+        assert_eq!(
+            timed(
+                "⧗ opening the view tab…",
+                std::time::Duration::from_millis(640)
+            ),
+            "⧗ opening the view tab… 0.6 s"
+        );
     }
 
     /// Hand check f7200f5: on this machine "then" goes to the window; on another it opens a view tab of it.

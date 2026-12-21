@@ -1898,8 +1898,17 @@ fn a_desktop_notification_is_in_the_missed_list() {
 /// prints the id, waits, prints the invoked action's name): it makes a fifo named by its pid, prints the id, and prints what the test writes
 /// into the fifo. It dies of SIGTERM as the real one does (`read` is a builtin: nothing is left waiting behind the shell).
 fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBuf)> {
-    let l = Lab::with(test, POLL, &["host-c", "outer"], |h| {
-        format!("{},\"notify\":{{\"delay_s\":1}}", own(true)(h))
+    buttons_lab_with(test, "\"delay_s\":1")
+}
+
+/// `buttons_lab` with other notify settings (the inside of the `notify` object).
+fn buttons_lab_with(
+    test: &str,
+    notify: &str,
+) -> Option<(Lab, std::path::PathBuf, std::path::PathBuf)> {
+    let notify = notify.to_owned();
+    let l = Lab::with(test, POLL, &["host-c", "outer"], move |h| {
+        format!("{},\"notify\":{{{notify}}}", own(true)(h))
     })?;
     let said = l.h.path("notified");
     let calls = l.h.path("calls-fifo");
@@ -2112,6 +2121,36 @@ fn a_replace_kills_the_old_child_and_the_service_the_last() {
                 Ok(())
             }
         },
+    );
+}
+
+/// Board 47 (notify.group_s): the group's body is one line, the items two spaces apart; with group_s 0 a second item is a new notification
+/// (no `-r`), where the default 30 s replaces it (`-r 7`, the test above).
+#[test]
+fn after_group_s_a_new_item_is_a_new_notification_on_one_line() {
+    let Some((l, said, _)) = buttons_lab_with("btn-groups", "\"delay_s\":1,\"group_s\":0") else {
+        return;
+    };
+    let _service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    wait_said(&said, "the first", |t| {
+        t.contains("-- host-a · tab 0 sh asks")
+    });
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the group", |t| t.contains("-- 2 need you"));
+    let t = std::fs::read_to_string(&said).unwrap_or_default();
+    let call = t
+        .lines()
+        .find(|l| l.contains("-- 2 need you"))
+        .unwrap_or("");
+    assert!(
+        !call.contains(" -r "),
+        "a new notification, not a replace: {call}"
+    );
+    assert!(
+        t.contains("2 need you ! host-a · tab 0 sh asks  ! host-b · tab 0 sh asks"),
+        "one line, two spaces apart: {t}"
     );
 }
 

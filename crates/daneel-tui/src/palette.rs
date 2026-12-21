@@ -3,6 +3,7 @@
 
 use crate::fuzzy::score;
 use crate::recent::Uses;
+use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{Health, HostPanes, ServerId, order, queued, rank, says};
 use daneel_core::place::Spot;
 use daneel_core::state::AgentState;
@@ -39,8 +40,8 @@ impl Kind {
 pub enum Run {
     Next,
     Back,
-    /// Board 46's dialog, in the place of the palette.
-    New,
+    /// Board 46's dialog, in the place of the palette: for that host (`@laptop › new`), else this machine's.
+    New(Option<String>),
     /// Boards 37-40's settings popup, in the place of the palette.
     Settings,
     /// `daneel panel [STATE] [--host NAME]`, in the place of the palette.
@@ -68,7 +69,7 @@ const ACTIONS: [(&str, &str, &str); 9] = [
     ("client.next", "Next that needs you", ""),
     ("client.back", "Back to the previous place", ""),
     ("panel.show", "Daneel panel", ""),
-    ("session.new", "New session on…", ""),
+    ("session.new", "New session…", ""),
     ("settings.show", "Settings…", ""),
     ("panel.state", "Panel: only what asks", "asks"),
     ("panel.state", "Panel: only what failed", "error"),
@@ -220,7 +221,7 @@ impl Palette {
             let (run, full) = match id {
                 "client.next" => (Run::Next, id.to_owned()),
                 "client.back" => (Run::Back, id.to_owned()),
-                "session.new" => (Run::New, id.to_owned()),
+                "session.new" => (Run::New(None), id.to_owned()),
                 "settings.show" => (Run::Settings, id.to_owned()),
                 _ if state.is_empty() => (
                     Run::Panel {
@@ -344,6 +345,32 @@ impl Palette {
                     state: None,
                     host: Some(host.name.clone()),
                 },
+                key: None,
+                weight: 0,
+                lately: false,
+                why_not: None,
+            });
+        }
+        // board 46: `@laptop › new`, for a host that can take a session
+        for host in hosts {
+            if !matches!(
+                state_of(host, self.own.as_deref()),
+                HostState::Here | HostState::Online
+            ) {
+                continue;
+            }
+            let label = format!("{} › new", host.name);
+            self.items.push(Item {
+                kind: Kind::Host,
+                id: format!("hostnew:{}", host.name),
+                about: (
+                    "session.new".to_owned(),
+                    format!("New session on {}", host.name),
+                ),
+                completes: label.clone(),
+                label,
+                state_at: None,
+                run: Run::New(Some(host.name.clone())),
                 key: None,
                 weight: 0,
                 lately: false,
@@ -594,10 +621,11 @@ impl Palette {
         // board 43 D: @ with only this machine behind it
         let hosts_only = self.needle.starts_with('@') && self.needle[1..].trim().is_empty();
         if hosts_only
-            && !self
-                .items
-                .iter()
-                .any(|i| i.kind == Kind::Host && Some(&i.label) != self.own.as_ref())
+            && !self.items.iter().any(|i| {
+                i.kind == Kind::Host
+                    && !i.id.starts_with("hostnew:")
+                    && Some(&i.label) != self.own.as_ref()
+            })
         {
             let at = y + self.shown.len().min(rows) + 1;
             if at + foot < h {
@@ -919,8 +947,28 @@ mod tests {
     fn new_session_from_the_palette() {
         let mut p = palette("", r#""ask""#);
         typed(&mut p, ">new session");
-        assert_eq!(labels(&p).first(), Some(&"New session on…"));
-        assert!(matches!(p.key(Key::Enter), Then::Run(Run::New, ref id) if id == "session.new"));
+        assert_eq!(labels(&p).first(), Some(&"New session…"));
+        assert!(
+            matches!(p.key(Key::Enter), Then::Run(Run::New(None), ref id) if id == "session.new")
+        );
+    }
+
+    /// Board 46: `@host-b › new` opens the dialog for that host; a host that cannot take one has no such line.
+    #[test]
+    fn new_session_for_a_host_from_the_palette() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "@host-b › new");
+        assert_eq!(labels(&p).first(), Some(&"host-b › new"));
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::New(Some(ref h)), _) if h == "host-b"));
+        let mut p = palette("", r#""ask""#);
+        p.news(&{
+            let mut h = hosts(r#""ask""#);
+            h[1].health = Health::Failed("down".to_owned());
+            h[1].age = Some(std::time::Duration::from_secs(10_000));
+            h
+        });
+        typed(&mut p, "@host-b › new");
+        assert!(!labels(&p).contains(&"host-b › new"), "{:?}", labels(&p));
     }
 
     /// Board 43 D: nothing matches. It says so and offers the closest (at most 2 typos away), never runs it: ↓ selects it, then ⏎. ⏎ on
@@ -981,7 +1029,7 @@ mod tests {
         assert!(p.shown.iter().all(|s| p.items[s.1].kind == Kind::Session) && p.shown.len() == 2);
         p.key(Key::Ctrl('u'));
         typed(&mut p, "@host-b");
-        assert_eq!(labels(&p), ["host-b"]);
+        assert_eq!(labels(&p), ["host-b", "host-b › new"]);
         p.key(Key::Ctrl('u'));
         typed(&mut p, "> back");
         assert_eq!(labels(&p), ["Back to the previous place"]);

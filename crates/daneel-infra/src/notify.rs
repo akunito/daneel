@@ -66,6 +66,8 @@ pub struct Settings {
     pub quiet: Option<(u16, u16)>,
     /// notify.quiet_allow: kinds that go through quiet hours.
     pub quiet_allow: Vec<Kind>,
+    /// notify.group_s: for this long after a notification was shown, a new item replaces it; after it, a new item is a new notification.
+    pub group_s: i64,
 }
 
 /// What the service tells the engine each poll.
@@ -90,6 +92,8 @@ pub enum Action {
         title: String,
         body: String,
         critical: bool,
+        /// In the place of the one shown (notify.group_s not over, or nothing new in it); else a new notification, the old one closed.
+        replace: bool,
     },
     Close,
 }
@@ -99,6 +103,7 @@ type Pending = (
     bool,
     (String, String),
     Vec<(String, Vec<String>)>,
+    Option<i64>,
 );
 
 #[derive(Default)]
@@ -120,6 +125,8 @@ pub struct Engine {
     stale: Vec<String>,
     /// Adopted after a restart: due at once, in whatever state they are found.
     adopted: Vec<String>,
+    /// When the notification on the screen was shown as a new one; `None`: not known (adopted after a restart), so old.
+    opened: Option<i64>,
 }
 
 impl Engine {
@@ -150,7 +157,8 @@ impl Engine {
 
     /// The provider did the last action step returned.
     pub fn applied(&mut self) {
-        if let Some((keys, open, said, backed)) = self.pending.take() {
+        if let Some((keys, open, said, backed, opened)) = self.pending.take() {
+            self.opened = opened;
             self.shown = keys;
             self.open = open;
             self.said = said;
@@ -255,13 +263,13 @@ impl Engine {
         }
         let backs: Vec<String> = backed
             .iter()
-            .map(|(h, ks)| format!("{h} is back · {} waiting", ks.len()))
+            .map(|(h, ks)| back_line(h, ks, input.items))
             .collect();
         if keys.is_empty() && backs.is_empty() {
             if !self.open {
                 return None;
             }
-            self.pending = Some((Vec::new(), false, Default::default(), Vec::new()));
+            self.pending = Some((Vec::new(), false, Default::default(), Vec::new(), None));
             return Some(Action::Close);
         }
         let line = |i: &Item| format!("{} {}", i.kind.glyph(), what(i));
@@ -282,7 +290,8 @@ impl Engine {
                 };
                 let mut lines: Vec<String> = listed.iter().map(|i| line(i)).collect();
                 lines.extend(backs.iter().cloned());
-                (title, lines.join("\n"))
+                // board 47: one line, the items two spaces apart
+                (title, lines.join("  "))
             }
         };
         let critical = show.iter().any(|i| i.kind == Kind::Asks);
@@ -298,11 +307,21 @@ impl Engine {
         {
             return None;
         }
-        self.pending = Some((keys, true, (title.clone(), body.clone()), backed));
+        // a new notification only for an item that was not on the screen, once group_s has passed since the last one was shown as new
+        let fresh = keys.iter().any(|k| !self.shown.contains(k));
+        let replace =
+            self.open && !(fresh && self.opened.is_none_or(|t| input.now - t >= s.group_s));
+        let opened = if replace {
+            self.opened
+        } else {
+            Some(input.now)
+        };
+        self.pending = Some((keys, true, (title.clone(), body.clone()), backed, opened));
         Some(Action::Show {
             title,
             body,
             critical,
+            replace,
         })
     }
 }
@@ -411,6 +430,24 @@ pub fn close(id: u32) -> Vec<String> {
     .collect()
 }
 
+/// Board 47: `server is back · 1 error`, by kind in the queue's order.
+fn back_line(host: &str, keys: &[String], items: &[Item]) -> String {
+    let mut line = format!("{host} is back");
+    let mut sep = " · ";
+    for kind in [Kind::Asks, Kind::Error, Kind::Done] {
+        let n = items
+            .iter()
+            .filter(|i| i.kind == kind && keys.contains(&i.key))
+            .count();
+        if n > 0 {
+            line.push_str(sep);
+            line.push_str(&format!("{n} {}", kind.word()));
+            sep = ", ";
+        }
+    }
+    line
+}
+
 /// A notification body is markup for most daemons.
 fn markup(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -499,6 +536,7 @@ mod tests {
             delay_s: 10,
             quiet: None,
             quiet_allow: Vec::new(),
+            group_s: 30,
         }
     }
 
@@ -570,13 +608,50 @@ mod tests {
             (title.as_str(), body.as_str()),
             (
                 "3 need you",
-                "! laptop · tab 4 mobile asks\n✗ server · tab 1 mobile error\n✓ desk · tab 2 mobile done"
+                "! laptop · tab 4 mobile asks  ✗ server · tab 1 mobile error  ✓ desk · tab 2 mobile done"
             )
         );
         let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&d), 31), &s));
         assert_eq!(title, "desk · tab 2 mobile done");
         assert_eq!(go(&mut e, &at(&[], 32), &s), Some(Action::Close));
         assert_eq!(go(&mut e, &at(&[], 33), &s), None);
+    }
+
+    /// Board 47 (notify.group_s): within it a new item replaces the notification shown; after it a new one is shown as a new notification; an
+    /// item that goes, or the same ones again, always replace.
+    #[test]
+    fn group_s_decides_between_replace_and_new() {
+        let (mut e, s) = (Engine::default(), settings());
+        let (a, b, c) = (
+            item("a", "laptop", 4, Kind::Asks),
+            item("b", "laptop", 5, Kind::Asks),
+            item("c", "laptop", 6, Kind::Asks),
+        );
+        let replace = |a: Option<Action>| match a {
+            Some(Action::Show { replace, .. }) => replace,
+            other => panic!("{other:?}"),
+        };
+        go(&mut e, &at(std::slice::from_ref(&a), 0), &s);
+        assert!(
+            !replace(go(&mut e, &at(std::slice::from_ref(&a), 10), &s)),
+            "nothing was shown: a new one"
+        );
+        let two = [a.clone(), b.clone()];
+        go(&mut e, &at(&two, 15), &s);
+        assert!(
+            replace(go(&mut e, &at(&two, 25), &s)),
+            "15 s after the first: inside group_s, it replaces"
+        );
+        let three = [a.clone(), b.clone(), c.clone()];
+        go(&mut e, &at(&three, 35), &s);
+        assert!(
+            !replace(go(&mut e, &at(&three, 45), &s)),
+            "35 s after it: after group_s, a new one"
+        );
+        assert!(
+            replace(go(&mut e, &at(&two, 50), &s)),
+            "an item gone: replaces"
+        );
     }
 
     /// Never: a done window a client shows, a snoozed item, a kind not in notify.on, a stale host's; a host back is one line; nothing new
@@ -605,7 +680,7 @@ mod tests {
         );
         // server answers again: not a replay, one line
         let (title, _) = shown(go(&mut e, &at(std::slice::from_ref(&x), 21), &s));
-        assert_eq!(title, "server is back · 1 waiting");
+        assert_eq!(title, "server is back · 1 error");
         assert_eq!(
             go(&mut e, &at(std::slice::from_ref(&x), 40), &s),
             None,
@@ -823,7 +898,7 @@ mod tests {
         );
         assert_eq!(
             shown(go(&mut e, &at(&[x.clone(), z.clone()], 1), &s)).0,
-            "server is back · 1 waiting"
+            "server is back · 1 error"
         );
         // back where the person is not away: nothing; the item is shown when they are
         let mut e = Engine::default();

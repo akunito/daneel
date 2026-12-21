@@ -524,6 +524,7 @@ fn keep_notify(
         delay_s: i64::from(n.delay_s),
         quiet: n.quiet,
         quiet_allow: kinds(n.quiet_allow),
+        group_s: i64::from(n.group_s),
     };
     let mut desktop = crate::desktop::Desktop::open(runtime, config.snooze_minutes);
     let mut engine = Engine::default();

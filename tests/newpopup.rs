@@ -91,6 +91,10 @@ fn it_takes_the_client_to_the_window_it_made_on_this_machine() {
     l.me.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
     let s = l.sees("go to it");
     assert!(s.contains("host-b"), "{s}");
+    assert!(
+        s.contains("tab completes, on host-b") && !s.contains("[host-b]"),
+        "board 46: the folder's hint, the host chosen without brackets: {s}"
+    );
     // shell is the last program: the agent programs are not on the lab's PATH
     l.send(&["Tab"]);
     let s = l.sees("(•) claude");

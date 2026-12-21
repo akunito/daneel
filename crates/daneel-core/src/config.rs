@@ -255,6 +255,8 @@ pub struct NotifySettings {
     pub quiet_allow: u8,
     pub delay_s: u16,
     pub away_s: u16,
+    /// `notify.group_s`: how long a shown notification takes in new items by replacing itself.
+    pub group_s: u16,
     /// `notify.quiet_hours` as minutes of the day, start and end.
     pub quiet: Option<(u16, u16)>,
 }
@@ -574,6 +576,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         quiet_allow: bits("quiet_allow", 0)?,
         delay_s: nf.int("delay_s", 1, 300)?.unwrap_or(10) as u16,
         away_s: nf.int("away_s", 30, 3600)?.unwrap_or(300) as u16,
+        group_s: nf.int("group_s", 0, 3600)?.unwrap_or(30) as u16,
         quiet: match nf.str("quiet_hours")? {
             None => None,
             Some(t) => quiet_hours(t).map_err(|why| invalid(&nf.at("quiet_hours"), why))?,
