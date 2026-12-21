@@ -246,7 +246,8 @@ mod tests {
 
     #[test]
     fn the_supported_version_is_the_tmux_line_of_the_file() {
-        assert_eq!(supported_tmux(), Some("3.8"));
+        // which one it is, is nix/versions.txt's to say (checks.versions compares it to the tools)
+        assert!(supported_tmux().is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
     }
 
     #[test]

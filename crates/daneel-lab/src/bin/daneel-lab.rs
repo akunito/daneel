@@ -14,7 +14,7 @@ use std::time::Duration;
 
 const HELP: &str = "usage: daneel-lab [--json] COMMAND
 
-  doctor                  what the lab needs: tmux 3.7b and 3.8a, sshd, KVM, the hooks, no stray socket
+  doctor                  what the lab needs: the tmux of nix/versions.txt, sshd, KVM, the hooks, no stray socket
   up [--size WxH] [--runs DIR] [--daneel FILE]
                           host-a and host-b, this machine (here) with the bar on two lines, an outer tmux as its terminal,
                           the service. --runs: where the evidence goes (or DANEEL_LAB_RUNS); never the repository

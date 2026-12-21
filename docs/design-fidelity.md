@@ -2,7 +2,7 @@
 
 The pictures in [img/](img/) are the design, and they win over taste and over what is easy. This page says, for each part of them, what Daneel shows today and what is missing, why, and what it waits for. A phase that shows something ends when its part of this page has no gap left that the phase could have closed; the check is to draw the real thing in a private tmux server and put it next to the picture.
 
-tmux here is 3.7b. *Deployed* means what a configuration with [this bar and this popup](configuration.md#in-the-tmux-status-bar) gets.
+tmux here is the supported one (`nix/versions.txt`). *Deployed* means what a configuration with [this bar and this popup](configuration.md#in-the-tmux-status-bar) gets.
 
 ## The bar (`main.png`)
 

@@ -119,11 +119,11 @@ echo "tmux-upgrade: stock keys"
 if [ "${#dir}" -gt 70 ]; then
 	sock=$(mktemp -d /tmp/dtu-XXXXXX)
 fi
-mkdir -p "$sock"
+mkdir -p "$sock" "$dir/home"
 for which in cur next; do
 	if [ "$which" = cur ]; then bin=tmux; else bin=$cand; fi
-	"$bin" -S "$sock/$which" -f /dev/null new-session -d
-	"$bin" -S "$sock/$which" set -g default-shell /bin/sh
+	# a HOME of its own and /bin/sh from the first pane on: never the developer's shell, history or configuration
+	env -i PATH="$PATH" HOME="$dir/home" SHELL=/bin/sh TERM=xterm-256color "$bin" -S "$sock/$which" -f /dev/null new-session -d /bin/sh
 	"$bin" -S "$sock/$which" list-keys >"$dir/keys-$which.txt"
 	"$bin" -S "$sock/$which" kill-server
 	rm -f "$sock/$which"

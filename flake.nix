@@ -53,7 +53,7 @@
         tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
         # A host's server started before its NixOS 26.11 switch is still 3.7b until it restarts (2026-12-14): gated until the last one has.
         tmux-old = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
-        # The next candidate, not in the gate: its checks run on demand (candidate.<system>, scripts/tmux-upgrade).
+        # The next candidate, not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade).
         tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
         inherit (pkgs)
           bash
@@ -507,7 +507,7 @@
                 tm source-file ${off}
                 [ -z "$(tm show -pqv -t main:0.0 window-style)" ] || { echo "$t: the undo left a lifted pane's style" >&2; exit 1; }
                 [ -z "$(tm show -pqv -t main:0.1 @daneel_noclicks)" ] || { echo "$t: the undo left a pane's clicks switch" >&2; exit 1; }
-                # the undo: no window keeps the option, no hook, and tmux's own pane keys (3.7b's: the hosts') are back
+                # the undo: no window keeps the option, no hook, and tmux's own pane keys (of the version it runs on) are back
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
                 [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
@@ -1103,7 +1103,7 @@
 
           # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
           feature-map = mkCheck "feature-map" [ ] ''
-            # the map names nix/ files too, which the source leaves out so that the packages do not depend on them
+            # the map names nix/ files too, which the source leaves out (all but the few the build reads, src above) so that the packages do not depend on them
             mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
             scripts/check-feature-map
             for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
