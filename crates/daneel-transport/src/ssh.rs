@@ -104,6 +104,25 @@ impl<'a> Ssh<'a> {
         c
     }
 
+    /// The keys that ssh would try after `ssh.identity`, because its own configuration names them for this host: as it writes them. When the key of
+    /// the poller is refused, one of these logs in, with all that it may do, and nothing says so (measured on 10.5p1 and 10.6p2; a `from=` that does
+    /// not match is such a refusal). ssh has no option that takes them out again. `None`: ssh did not say.
+    pub fn other_keys(&self, host: &Host) -> Option<Vec<String>> {
+        let Some(own) = &self.config.ssh_identity else {
+            return Some(Vec::new());
+        };
+        // the options of the login itself: without them -G names ssh's default keys
+        let mut c = self.command(host);
+        c.arg("-G").arg("--").arg(&host.ssh);
+        match run(&mut c, self.config.poll_timeout, 1 << 20) {
+            Ok(f) if f.status.success() => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                others_in(&String::from_utf8_lossy(&f.stdout), own, &home)
+            }
+            _ => None,
+        }
+    }
+
     /// Asks the host's agent for a verb and reads its answer.
     pub fn ask(&self, host: &Host, verb: &str) -> Result<Reply, Error> {
         let answer = self.call(host, verb);
@@ -646,6 +665,28 @@ pub fn jumps(dash_g: &str) -> bool {
     })
 }
 
+/// The `identityfile` lines of `ssh -G` but for `own` and `none`; `None` when `own` is not among them, so that a changed output is no green answer.
+/// The path goes to the end of the line, blanks and all; one that ssh's configuration names twice, or that is `own`, is there once (10.5p1).
+fn others_in(dash_g: &str, own: &str, home: &str) -> Option<Vec<String>> {
+    let is_own = |k: &str| {
+        let rest = k.strip_prefix("~/").or_else(|| k.strip_prefix("%d/"));
+        k == own
+            || rest.is_some_and(|r| {
+                own.strip_prefix(home).and_then(|o| o.strip_prefix('/')) == Some(r)
+            })
+    };
+    let mut found = false;
+    let mut others = Vec::new();
+    for l in dash_g.lines() {
+        match l.trim_end_matches('\r').strip_prefix("identityfile ") {
+            Some(k) if is_own(k) => found = true,
+            None | Some("none") => {}
+            Some(k) => others.push(k.to_owned()),
+        }
+    }
+    found.then_some(others)
+}
+
 /// One connection that cannot log in (no known host key, no way to authenticate, no shared connection), only to hear which host key the
 /// host offers; asked for by a person, never by the poller. ssh's own options as the user's configuration gives them, but ours first
 /// (`-o` is first-wins, also over a `Match all` block of the user's (measured with ssh -G); `-v` wins over a LogLevel in either order;
@@ -704,6 +745,29 @@ pub fn offered_key(config: &Config, host: &Host) -> Offered {
 #[cfg(test)]
 mod offered_tests {
     use super::*;
+
+    /// As OpenSSH 10.5p1 prints them (measured).
+    #[test]
+    fn the_keys_that_ssh_would_try_besides() {
+        let of = |s: &str| others_in(s, "/k/a b", "/k");
+        let own = "hostname x\nidentityfile /k/a b\n";
+        assert_eq!(of(own), Some(vec![]));
+        assert_eq!(of(&format!("{own}identityfile none\n")), Some(vec![]));
+        assert_eq!(
+            of(&format!(
+                "{own}identityfile ~/other\r\nidentityfile %d/x-%h\ncertificatefile /c\n"
+            )),
+            Some(vec!["~/other".to_owned(), "%d/x-%h".to_owned()])
+        );
+        // its own again, as a person writes it
+        assert_eq!(
+            of(&format!("{own}identityfile ~/a b\nidentityfile %d/a b\n")),
+            Some(vec![])
+        );
+        // its own is not said: nothing is known
+        assert_eq!(of("hostname x\nidentityfile /k/other\n"), None);
+        assert_eq!(of(""), None);
+    }
 
     const FP: &str = "SHA256:/xu59ymcHvOfPo0IGhzo9sX8wH5JtKNtdbKFMQa5s6o";
 

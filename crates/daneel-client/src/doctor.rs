@@ -2,7 +2,7 @@ use crate::{Report, ask_all, verdict};
 use daneel_core::config::{Config, Contrast};
 use daneel_core::{Code, Error};
 use daneel_json::Value;
-use daneel_transport::Role;
+use daneel_transport::{Agents, Role};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -113,6 +113,21 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         }
     }
     text.push_str(&skew);
+    // A key that the ssh configuration names besides is a login without the forced command, which nobody would notice. A warning: the host answers.
+    let agents = Agents::new(config, Role::Check, None);
+    let mut besides = Vec::new();
+    for (host, _) in &answers {
+        let what = match agents.other_keys(host) {
+            Some(k) if k.is_empty() => continue,
+            Some(k) => format!(
+                "when it refuses the key of ssh.identity, ssh logs in there with {}, which the ssh configuration names for it: give Daneel a Host entry without IdentityFile",
+                k.join(", ")
+            ),
+            None => "ssh -G did not say which keys it would try there: not checked".to_owned(),
+        };
+        besides.push(Value::from(host.name.as_str()));
+        let _ = writeln!(text, "warn  ssh: {}: {what}", host.name);
+    }
     // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
     let keyless: Vec<&str> = config.keys.keyless().collect();
     for (_, t) in config
@@ -140,6 +155,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     let data = Value::object([
         ("hosts", Value::Array(checks)),
         ("tmux_other", Value::Array(skewed)),
+        ("other_keys", Value::Array(besides)),
         (
             "keyless",
             Value::Array(keyless.iter().map(|n| Value::from(*n)).collect()),

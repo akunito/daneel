@@ -932,6 +932,53 @@ fn the_poller_logs_in_with_its_own_key() {
     assert_eq!(rc, 0, "{v}");
 }
 
+/// A key that the ssh configuration names for the host logs in when `ssh.identity` is refused, and nothing in the answer says so: doctor does.
+#[test]
+fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
+    let Some(h) = hosts("besides") else { return };
+    configure(&h, "");
+    let doctor = |key: &str| {
+        let text = std::fs::read_to_string(h.path("config.json")).expect("read");
+        let ssh = format!(r#""ssh":{{"identity":"{}","#, h.path(key).display());
+        std::fs::write(h.path("config.json"), text.replace(r#""ssh":{"#, &ssh)).expect("write");
+        let (rc, v) = json(&h, &["doctor"]);
+        let o = daneel(&h, &["doctor"]);
+        configure(&h, "");
+        let names = v.get("data").and_then(|d| d.get("other_keys"));
+        let said = String::from_utf8_lossy(&o.stdout).into_owned();
+        (rc, names.map(Value::to_string).unwrap_or_default(), said)
+    };
+    // no key of its own, or the very one of the ssh configuration: nothing to say
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    assert!(v.to_string().contains(r#""other_keys":[]"#), "{v}");
+    let (rc, names, said) = doctor("client_key");
+    assert_eq!((rc, names.as_str()), (0, "[]"), "{said}");
+    assert!(!said.contains("warn  ssh"), "{said}");
+    // the hosts refuse this one, and yet they answer
+    let (rc, names, said) = doctor("host-a/host_key");
+    assert_eq!(
+        (rc, names.as_str()),
+        (0, r#"["host-a","host-b"]"#),
+        "{said}"
+    );
+    let other = h.path("client_key");
+    let line = format!(
+        "warn  ssh: host-b: when it refuses the key of ssh.identity, ssh logs in there with {},",
+        other.display()
+    );
+    assert!(said.contains(&line), "{said}");
+    // the way out that it names
+    let good = std::fs::read_to_string(h.ssh_config()).expect("read");
+    let named = good
+        .lines()
+        .find(|l| l.contains("IdentityFile"))
+        .expect("a key");
+    std::fs::write(h.ssh_config(), good.replace(named, "")).expect("write");
+    let (rc, names, said) = doctor("client_key");
+    assert_eq!((rc, names.as_str()), (0, "[]"), "{said}");
+}
+
 /// Board 46's `daneel new` over ssh: --dry-run makes nothing; the window is made on that host's tmux in the folder, named after it and made
 /// unique there; a name asked for that is taken is refused; a program the agent cannot start yet says so.
 #[test]

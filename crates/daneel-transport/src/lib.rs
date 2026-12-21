@@ -65,6 +65,14 @@ impl<'a> Agents<'a> {
         }
     }
 
+    /// `Ssh::other_keys`; none on this machine, nor for a host that is sent the agent: that key may run anything as it is.
+    pub fn other_keys(&self, host: &Host) -> Option<Vec<String>> {
+        if host.local || host.streamed {
+            return Some(Vec::new());
+        }
+        self.ssh.other_keys(host)
+    }
+
     /// Takes no more calls on the shared connection, if there is one; those under way finish on it.
     pub fn retire(&self, host: &Host) {
         if !host.local {
