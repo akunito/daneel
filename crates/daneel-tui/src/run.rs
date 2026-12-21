@@ -617,6 +617,21 @@ mod tests {
             ["host-z"],
             "hidden is this client's tmux state: a reload does not ask tmux again"
         );
+        // the help's found row is looked for again, among the other keys (R6)
+        use daneel_term::Key;
+        for k in "?/filter".chars().map(Key::Char).chain([Key::Enter]) {
+            panel.key(k);
+        }
+        panel
+            .help_state
+            .cur
+            .choose(usize::MAX, Some(("gone".to_owned(), None)));
+        let news = super::News {
+            config: Some(after.clone()),
+            ..super::News::default()
+        };
+        super::take(news, &mut mine, &mut panel, 0);
+        assert!(panel.help_state.cur.slid());
         // news without a configuration leaves them alone
         super::take(super::News::default(), &mut mine, &mut panel, 0);
         assert_eq!(mine, after);

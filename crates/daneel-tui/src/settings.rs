@@ -1524,6 +1524,8 @@ impl Settings {
                         _ => self.row_of(&key).unwrap_or(self.host_rows()),
                     };
                     self.start_at(row);
+                } else {
+                    self.start_at(0);
                 }
             }
             Key::Enter if self.host_at().is_some() => {
@@ -2124,7 +2126,16 @@ impl Settings {
             self.go(self.row());
         }
         let own = match self.cur.on() {
-            Some(Row::Host(h)) => self.removing(h),
+            // the last key that a file has of a host takes its row too; with only some of them pending, somebody else took it
+            Some(Row::Host(h)) => {
+                let mut its = self
+                    .fields
+                    .iter()
+                    .filter(|f| !f.from.is_empty() && Self::host_of(&f.key) == Some(h));
+                self.removing(h)
+                    || self.filed(h)
+                        && its.all(|f| self.pending_of(&f.key).is_some_and(|p| p.to.is_none()))
+            }
             Some(Row::Below(k, _)) => {
                 self.pending_of(k).is_some_and(|p| p.to.is_none())
                     || Self::host_of(k).is_some_and(|h| self.removing(h))
@@ -6522,6 +6533,16 @@ pub(crate) mod tests {
         assert!(!t.contains("validate shows all of it"), "{t}");
     }
 
+    /// Whether the changes pending take that key out.
+    pub(crate) fn taken(s: &Settings, key: &str) -> bool {
+        s.pending_of(key).is_some_and(|p| p.to.is_none())
+            || Settings::host_of(key).is_some_and(|h| s.removing(h))
+    }
+
+    pub(crate) fn searching(s: &Settings) -> (bool, bool) {
+        (s.search.is_some(), s.current().is_none())
+    }
+
     /// The same host or the same key, however far below the hosts.
     pub(crate) fn same(a: Option<&Row>, b: Option<&Row>) -> bool {
         match (a, b) {
@@ -6532,8 +6553,17 @@ pub(crate) mod tests {
 
     /// Whether what the cursor was on had a removal of one's own pending: the row that goes then is no slide.
     pub(crate) fn undoing(s: &Settings, on: Option<&Row>) -> bool {
+        let goes = |k: &str| s.pending.iter().any(|p| p.key == k && p.to.is_none());
         match on {
-            Some(Row::Host(h)) => s.removing(h),
+            // each key of it that a file has: a host with no key has no row
+            Some(Row::Host(h)) => {
+                let its = format!("hosts.{h}.");
+                let filed = s
+                    .fields
+                    .iter()
+                    .filter(|f| f.key.starts_with(&its) && !f.from.is_empty());
+                s.removing(h) || (filed.clone().count() > 0 && filed.clone().all(|f| goes(&f.key)))
+            }
             Some(Row::Below(k, _)) => {
                 s.pending_of(k).is_some_and(|p| p.to.is_none())
                     || Settings::host_of(k).is_some_and(|h| s.removing(h))
@@ -6717,5 +6747,73 @@ pub(crate) mod tests {
         let token = s.token_at().expect("a token");
         s.applied(&[], None, Some(rows(true)));
         assert_eq!((s.token_at(), s.row()), (Some(token), 5));
+    }
+
+    /// Re-review of R6: the row a search had found went by one's own hand, and nothing is left: its end is at the top, not under the table.
+    #[test]
+    fn the_end_of_a_search_whose_only_row_went() {
+        for whole in [false, true] {
+            let mut s = table();
+            s.go(0);
+            let h = s.host_at().expect("a host").to_owned();
+            if whole {
+                s.key(Key::Char('X'));
+            }
+            s.key(Key::Char('/'));
+            type_in(&mut s, &format!("hosts.{h}.ssh"));
+            s.key(Key::Enter);
+            if !whole {
+                s.key(Key::Char('Z'));
+            }
+            let others: Vec<&str> = ["host-a", "host-b", "host-c"]
+                .into_iter()
+                .filter(|o| *o != h)
+                .collect();
+            s.applied(&[Scope::Shared], None, Some(left(&others)));
+            assert!(s.current().is_none());
+            s.key(Key::Esc);
+            assert_eq!(
+                (s.row(), s.host_at().is_some()),
+                (0, true),
+                "the whole host: {whole}"
+            );
+        }
+    }
+
+    /// Re-review of R6: Z on the one key that a file has of a host takes its row too. One key of two does not: who took the host then?
+    #[test]
+    fn a_hosts_last_key_is_ones_own_too() {
+        let two = |hs: &[&str]| {
+            let mut v = left(hs);
+            if hs.contains(&"host-b") {
+                v.push(ex(
+                    "hosts.host-b.alias",
+                    Some(Json::Str("b".into())),
+                    &["config.toml"],
+                ));
+            }
+            v
+        };
+        for (host, cell, slides) in [("host-a", "ssh", false), ("host-b", "alias", true)] {
+            let mut s = Settings::new(
+                two(&["host-a", "host-b", "host-c"]),
+                Vec::new(),
+                Section::Hosts,
+            );
+            while s.host_at() != Some(host) {
+                s.key(Key::Down);
+            }
+            while CELLS[s.cell] != cell {
+                s.key(Key::Tab);
+            }
+            s.key(Key::Char('Z'));
+            assert_eq!(s.pending.len(), 1, "{host}: {:?}", s.said);
+            let rest: Vec<&str> = ["host-a", "host-b", "host-c"]
+                .into_iter()
+                .filter(|h| *h != host)
+                .collect();
+            s.applied(&[Scope::Shared, Scope::Machine], None, Some(two(&rest)));
+            assert_eq!(s.cur.slid(), slides, "{host}");
+        }
     }
 }

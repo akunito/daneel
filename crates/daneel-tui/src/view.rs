@@ -3554,4 +3554,25 @@ mod tests {
         assert!(p.cur.slid());
         assert!(matches!(p.key(Key::Enter), crate::model::Then::Stay));
     }
+
+    /// The same of a missed one: a server started anew gives its panes' numbers again.
+    #[test]
+    fn a_missed_one_of_another_server_is_another_one() {
+        use daneel_term::Key;
+        let answer = |start: i64| {
+            let h = host("host-a", true, &[pane(1, 1, r#""blocked""#)]);
+            let all = format!(
+                r#"{{"hosts":[{h}],"missed":[{{"host":"host-a","id":1,"at":1,"server":{{"pid":1,"start_time":{start}}},"pane":1,"window":1,"name":"w","kind":"asks","now":"asks"}}]}}"#
+            );
+            from_wire(&daneel_json::parse(&all).expect("JSON")).expect("an answer")
+        };
+        let mut p = with(MISSED);
+        p.news(answer(2), 0);
+        p.key(Key::Char('N'));
+        p.news(answer(2), 0);
+        assert!(!p.missed_cur.slid());
+        p.news(answer(99), 0);
+        assert!(p.missed_cur.slid());
+        assert!(matches!(p.key(Key::Enter), crate::model::Then::Stay));
+    }
 }

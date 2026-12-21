@@ -469,42 +469,76 @@ fn files(seed: u64) -> Vec<daneel_core::config::Explained> {
 /// row; files that somebody else changed never put another one there silently; another section or search is a list where nothing slid.
 #[test]
 fn settings() {
-    use crate::settings::{Section, Settings};
+    use crate::settings::{Section, Settings, tests};
     use daneel_core::config::keys::Scope;
     check(
         "settings",
         &[],
         CASES,
-        |r| steps(r, "/uUZEyIDXKA+ hostbarclock.12", true),
+        |r| steps(r, "//ZZZXXXAAAAAuUEyIDK+ hostbarclock.12", true),
         |steps| {
             let mut s = Settings::new(files(1), Vec::new(), Section::Hosts);
-            let mut slid_before = false;
-            for step in steps {
-                let (on, section, mut own) = (s.cursor().on().cloned(), s.section, false);
-                let key = match step {
+            let mut r = Rng::new(steps.len() as u64);
+            // what a single key at random seldom gets to: one's own removals, applied, in the table and in a search
+            let whole = |step: &Step| {
+                let keys = |ks: &str| {
+                    ks.chars()
+                        .map(|c| Step::Key(Key::Char(c)))
+                        .collect::<Vec<_>>()
+                };
+                let find = || vec![Step::Key(Key::Char('/')), Step::Paste("日本語".to_owned())];
+                let esc = || vec![Step::Key(Key::Esc)];
+                match step {
+                    Step::Size(n, _) => match n % 4 {
+                        0 => keys("ZA"),
+                        1 => keys("XA"),
+                        2 => [find(), keys("ZA"), esc()].concat(),
+                        _ => [keys("X"), find(), keys("A"), esc()].concat(),
+                    },
+                    s => vec![s.clone()],
+                }
+            };
+            for step in &steps.iter().flat_map(whole).collect::<Vec<_>>() {
+                let (on, section, was_slid) =
+                    (s.cursor().on().cloned(), s.section, s.cursor().slid());
+                let (searched, nothing) = tests::searching(&s);
+                // whether files were read, and whether what went then went by one's own hand
+                let mut read = None;
+                let mut key = None;
+                match step {
                     Step::Key(k) => {
                         s.said = None;
+                        key = Some(*k);
                         if s.key(*k) == Some(crate::settings::Ask::Apply) {
-                            own = true;
+                            read = Some((
+                                s.cursor().on().cloned(),
+                                tests::undoing(&s, s.cursor().on()),
+                            ));
                             let all = [Scope::Shared, Scope::Machine, Scope::Local];
-                            s.applied(&all, None, Some(files(7)));
+                            let mut now = files(r.word());
+                            now.retain(|e| !tests::taken(&s, &e.key));
+                            s.applied(&all, None, Some(now));
                         }
-                        Some(*k)
                     }
+                    // what a search finds: a host's keys, one key, nothing
                     Step::Paste(t) => {
-                        s.paste(t);
-                        None
+                        let to = match t.as_str() {
+                            "web" => "hosts.",
+                            "日本語" => "hosts.host-b.ssh",
+                            t => t,
+                        };
+                        s.paste(to);
+                        s.key(Key::Enter);
                     }
                     Step::News(seed) if seed % 2 == 0 => {
                         s.set_order(vec!["host-c".to_owned(), "host-a".to_owned()]);
-                        None
                     }
                     Step::News(seed) => {
+                        read = Some((on.clone(), tests::undoing(&s, on.as_ref())));
                         s.applied(&[], None, Some(files(*seed)));
-                        None
                     }
-                    Step::Size(..) | Step::Say(_) => None,
-                };
+                    Step::Size(..) | Step::Say(_) => {}
+                }
                 if !s.cursor_holds() {
                     return Err(format!(
                         "row {} is not the cursor's {:?}",
@@ -513,30 +547,93 @@ fn settings() {
                     ));
                 }
                 let slid = s.cursor().slid();
-                let moved =
-                    on.is_some() && !crate::settings::tests::same(s.cursor().on(), on.as_ref());
-                let news = matches!(step, Step::News(_));
-                if news
-                    && !own
-                    && moved
-                    && !slid
-                    && !crate::settings::tests::undoing(&s, on.as_ref())
-                {
+                if let Some((on, own)) = &read {
+                    let moved = on.is_some() && !tests::same(s.cursor().on(), on.as_ref());
+                    if moved && !own && !slid {
+                        return Err(format!(
+                            "the files put {:?} under the cursor for {on:?}, silently",
+                            s.cursor().on()
+                        ));
+                    }
+                    if on.is_some() && slid && !was_slid && (*own || !moved) {
+                        return Err(format!(
+                            "the next key is stopped, and {on:?} went by one's own hand or is there"
+                        ));
+                    }
+                } else if slid && !was_slid && !matches!(step, Step::News(_)) {
                     return Err(format!(
-                        "the files put {:?} under the cursor for {on:?}, silently",
-                        s.cursor().on()
+                        "{step:?} is one's own, and the next key is stopped"
                     ));
                 }
                 if s.section != section && slid {
                     return Err("another section, and its first key is stopped".to_owned());
                 }
-                if key.is_some() && !own && slid && !slid_before {
-                    return Err(format!("{key:?} is one's own, and the next key is stopped"));
-                }
-                if key.is_some() && !slid_before && s.said.as_deref() == Some(crate::model::SLID) {
+                if key.is_some() && !was_slid && s.said.as_deref() == Some(crate::model::SLID) {
                     return Err(format!("{key:?} was stopped, and nothing had slid"));
                 }
-                slid_before = slid;
+                let ended = searched && !tests::searching(&s).0;
+                if ended && key == Some(Key::Esc) && nothing && s.row() != 0 {
+                    return Err(format!(
+                        "the end of a search that shows nothing is at row {}",
+                        s.row()
+                    ));
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
+/// R6 again, for the list of missed ones: panel.json, which the panel's sequence has, has none.
+#[test]
+fn missed() {
+    const MISSED: &str = include_str!("../../../tests/fixtures/panel-missed.json");
+    let all = || match from_wire(&daneel_json::parse(MISSED).expect("JSON")) {
+        Some(Answer::Hosts(h)) => h,
+        _ => panic!("the fixture is a list of hosts"),
+    };
+    check(
+        "missed",
+        &[],
+        CASES,
+        |r| steps(r, "jkgGNN", true),
+        |steps| {
+            let own = Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            };
+            let mut p = Panel::new(Keymap::preset("default").expect("there is one"), own);
+            p.news(Answer::Hosts(all()), NOW);
+            p.key(Key::Char('N'));
+            for s in steps {
+                let (open, on, slid) = (
+                    p.missed_open,
+                    p.missed_cur.on().cloned(),
+                    p.missed_cur.slid(),
+                );
+                p.message = None;
+                match s {
+                    Step::Key(k) => drop(p.key(*k)),
+                    Step::News(seed) => {
+                        let mut r = Rng::new(*seed);
+                        let mut hs = all();
+                        for h in &mut hs {
+                            h.missed.retain(|_| r.below(3) == 0);
+                        }
+                        p.news(Answer::Hosts(hs), NOW);
+                    }
+                    Step::Paste(_) | Step::Size(..) | Step::Say(_) => {}
+                }
+                if !p.cursors_hold() {
+                    return Err("a cursor's item is not the one at its index".to_owned());
+                }
+                let moved = on.is_some() && p.missed_cur.on() != on.as_ref();
+                if open && moved && matches!(s, Step::News(_)) && !p.missed_cur.slid() {
+                    return Err("news put another entry under the cursor, silently".to_owned());
+                }
+                if open && !slid && p.message.as_deref() == Some(crate::model::SLID) {
+                    return Err(format!("{s:?} was stopped, and nothing had slid"));
+                }
             }
             Ok(())
         },

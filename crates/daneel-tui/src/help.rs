@@ -473,7 +473,11 @@ impl Panel {
         }
         let (ids, best) = (self.found_ids(), self.best_found());
         self.help_state.cur.follow(
-            |on| ids.iter().position(|i| i == on),
+            // by what it does: "snooze 15 m" may say other minutes now
+            |on| {
+                ids.iter()
+                    .position(|i| if on.1.is_some() { i.1 == on.1 } else { i == on })
+            },
             |_| (!ids.is_empty()).then_some(best),
             |i| ids.get(i).cloned(),
         );
@@ -1172,5 +1176,20 @@ mod tests {
             }
         }
         assert!(moved > 0 && gone > 0, "{moved} moved, {gone} gone");
+    }
+
+    /// Re-review of R6: "snooze 15 m" is "snooze 30 m" when the configuration says so, and does the same.
+    #[test]
+    fn a_found_row_with_other_words() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        typed(&mut p, "/snooze");
+        p.key(Key::Enter);
+        let chosen = |p: &Panel| entries(p).get(p.help_state.cur.at()).map(|e| e.1.clone());
+        let was = chosen(&p);
+        p.snooze_minutes += 15;
+        p.help_follow();
+        assert_ne!(chosen(&p), was);
+        assert!(!p.help_state.cur.slid());
     }
 }
