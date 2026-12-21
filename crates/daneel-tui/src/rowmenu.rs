@@ -301,7 +301,10 @@ impl Panel {
             }
             return Then::Stay;
         }
-        match self.then(d, h, p) {
+        let on = matches!(d, Do::Seen | Do::Snooze).then(|| crate::model::id(h, p));
+        let can = self.then(d, h, p);
+        self.acted = on;
+        match can {
             Some(Can::Then(t)) => t,
             Some(Can::Rename {
                 server,

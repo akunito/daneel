@@ -668,8 +668,31 @@ impl Settings {
 
     /// The files' order of the hosts, from `Layers::host_order`.
     pub fn set_order(&mut self, order: Vec<String>) {
+        let on = self.spot();
         self.order = order;
         self.rehost();
+        self.go_back(on);
+    }
+
+    /// What the row is on, for after the hosts changed: a host by its name, a row below them by how far down it is. A row's number alone slid
+    /// to another host (F0).
+    fn spot(&self) -> Result<String, usize> {
+        match self.host_at() {
+            Some(h) => Ok(h.to_owned()),
+            None => Err(self.row.saturating_sub(self.host_rows())),
+        }
+    }
+
+    fn go_back(&mut self, on: Result<String, usize>) {
+        match on {
+            Ok(h) => {
+                if let Some(i) = self.host_list.iter().position(|x| *x == h) {
+                    self.row = i;
+                }
+            }
+            Err(below) => self.row = self.host_rows() + below,
+        }
+        self.clamp();
     }
 
     fn scan_hosts(&self) -> Vec<&str> {
@@ -1900,8 +1923,10 @@ impl Settings {
         failed: Option<&Error>,
         explained: Option<Vec<Explained>>,
     ) {
+        let on = self.spot();
         self.applied_in(written, failed, explained);
         self.rehost();
+        self.go_back(on);
     }
 
     fn applied_in(
@@ -1934,6 +1959,7 @@ impl Settings {
             fresh.me = std::mem::take(&mut self.me);
             fresh.keys_check = self.keys_check;
             fresh.row = keep.1;
+            fresh.cell = self.cell;
             fresh.search = keep.2;
             fresh.typing = keep.3;
             *self = fresh;
@@ -4585,6 +4611,66 @@ pub(crate) mod tests {
         same(&s);
         s.applied(&[], None, None);
         same(&s);
+    }
+
+    /// F0's class: Apply reads the files again, and a host that came before the cursor's (or another order) leaves the cursor on its host, its
+    /// cell, or its field below the table.
+    #[test]
+    fn the_cursor_follows_its_host_through_apply_and_the_order() {
+        let mut s = table();
+        s.key(Key::Down);
+        s.key(Key::Tab);
+        let cell = s.cell_key();
+        assert_eq!(s.host_at(), Some("host-a"));
+        s.set_order(vec!["host-c".to_owned(), "host-a".to_owned()]);
+        assert_eq!(s.cell_key(), cell);
+        let now = || {
+            vec![
+                ex(
+                    "hosts.zed.ssh",
+                    Some(Json::Str("zed".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-b.ssh",
+                    Some(Json::Str("b".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "hosts.host-a.ssh",
+                    Some(Json::Str("a".into())),
+                    &["config.toml"],
+                ),
+                ex("poll.interval_ms", Some(Json::Int(2000)), &["config.toml"]),
+            ]
+        };
+        s.set_order(Vec::new());
+        s.applied(&[], None, Some(now()));
+        assert_eq!(s.hosts(), ["zed", "host-b", "host-a"]);
+        assert_eq!(s.cell_key(), cell);
+        // below the table
+        let mut s = table();
+        s.key(Key::End);
+        while s.current().is_none_or(|f| f.key != "poll.interval_ms") {
+            assert_ne!(s.row, 0, "it is listed");
+            s.key(Key::Up);
+        }
+        let mut more = now();
+        more.push(ex(
+            "hosts.yak.ssh",
+            Some(Json::Str("y".into())),
+            &["config.toml"],
+        ));
+        more.push(ex(
+            "hosts.host-c.ssh",
+            Some(Json::Str("c".into())),
+            &["config.toml"],
+        ));
+        s.applied(&[], None, Some(more));
+        assert_eq!(
+            s.current().map(|f| f.key.as_str()),
+            Some("poll.interval_ms")
+        );
     }
 
     /// A list changed behind the cache's back is caught in debug builds, which tests are.

@@ -2330,12 +2330,83 @@ mod tests {
                 pane: 6
             }
         );
-        // an entry that left the list: the cursor stays in the list, on a row that is there
+        // its pane asks anew: another entry (another id, on top), the same pane
+        let anew = reordered
+            .replacen(r#""id": 7, "#, r#""id": 70, "#, 1)
+            .replacen("1800039000", "1800040000", 1);
+        assert_ne!(anew, reordered);
+        news(&mut p, &anew);
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Open {
+                server: 10,
+                pane: 6
+            }
+        );
+        // it left the list (seen on another client): what slid under the cursor is not opened by a key that was on its way
+        let from = reordered.find(r#"{"id": 7, "#).expect("the entry");
+        let to = from + reordered[from..].find("}, {").expect("one after it") + 3;
         news(
             &mut p,
-            &MISSED.replacen(r#"{"id": 7, "#, r#"{"id": 70, "#, 1),
+            &format!("{}{}", &reordered[..from], &reordered[to..]),
         );
-        assert!(p.missed_at < p.missed_rows.len());
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
+        assert_ne!(p.key(Key::Enter), Then::Stay, "the second one is meant");
+    }
+
+    /// F0's class in the queue: the selected pane goes (closed, or out of a filter) and the one that slid under the cursor is not opened, marked
+    /// or snoozed by a key pressed for the other. The first key says so; a move, a click or the second key is meant.
+    #[test]
+    fn a_key_does_not_act_on_what_slid_under_the_cursor() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let wire = |panes: &[String]| format!(r#"{{"hosts":[{}]}}"#, host("host-a", true, panes));
+        let news = |p: &mut Panel, answer: &str| {
+            p.news(
+                from_wire(&daneel_json::parse(answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+        };
+        let ask = r#""blocked""#;
+        let two = wire(&[pane(1, 1, ask), pane(2, 2, ask), pane(3, 3, ask)]);
+        let one = wire(&[pane(2, 2, ask), pane(3, 3, ask)]);
+        let open = |pane| Then::Open { server: 1, pane };
+        let mut p = with(&two);
+        assert_eq!(p.key(Key::Enter), open(1));
+        let start = || {
+            let mut p = with(&two);
+            news(&mut p, &one);
+            p
+        };
+        for k in [Key::Enter, Key::Char('z')] {
+            let mut p = start();
+            assert_eq!(p.key(k), Then::Stay, "{k:?}");
+            assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
+            assert_ne!(p.key(k), Then::Stay, "the second {k:?} is meant");
+        }
+        // news that says the same does not make it meant
+        let mut p = start();
+        news(&mut p, &one);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        // a move is a choice
+        let mut p = start();
+        p.key(Key::Down);
+        assert_eq!(p.key(Key::Enter), open(3));
+        // the menu that closed with its pane
+        let mut p = with(&two);
+        p.key(Key::Char('.'));
+        assert!(p.menu.is_some());
+        news(&mut p, &one);
+        assert!(p.menu.is_none());
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        // one's own key made it leave a filter: the next is what one goes on with
+        let done = r#""done""#;
+        let mut p = with(&wire(&[pane(1, 1, done), pane(2, 2, done)]));
+        p.only("done");
+        assert_eq!(p.key(Key::Char('x')), Then::Seen { server: 1, pane: 1 });
+        news(&mut p, &wire(&[pane(1, 1, r#""idle""#), pane(2, 2, done)]));
+        assert_eq!(p.key(Key::Char('x')), Then::Seen { server: 1, pane: 2 });
     }
 
     /// An empty list says so, and the queue's footer has no `N missed`.

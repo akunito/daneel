@@ -54,6 +54,7 @@ pub enum Run {
     },
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Then {
     Stay,
     Close,
@@ -98,6 +99,8 @@ pub struct Palette {
     /// Score, item, the matched characters. Kept, not made anew at each key.
     pub(crate) shown: Vec<(i32, usize, u128)>,
     pub(crate) sel: usize,
+    /// News took the chosen one away: the first ⏎ says so instead of running what slid under the cursor (F0).
+    slid: bool,
     top: usize,
     said: Option<String>,
     uses: Uses,
@@ -109,6 +112,8 @@ pub struct Palette {
     no_hosts: Option<&'static str>,
     /// Board 43 D: nothing matches, and this item is at most 2 typos away: offered, never run (↓ selects it).
     closest: Option<usize>,
+    /// ↓ took it: it is all the list has.
+    taken: bool,
     styled: Vec<(char, Style)>,
     right: String,
 }
@@ -172,9 +177,11 @@ impl Palette {
             needle: String::new(),
             shown: Vec::new(),
             sel: 0,
+            slid: false,
             top: 0,
             said: None,
             closest: None,
+            taken: false,
             uses,
             keys,
             own,
@@ -202,6 +209,8 @@ impl Palette {
 
     fn build(&mut self, hosts: &[HostPanes]) {
         let was = self.selected().map(|i| self.items[i].id.clone());
+        // ↓ took the offered closest one: a search does not find it again
+        let offered = self.taken;
         self.items.clear();
         let nothing_waits = !hosts
             .iter()
@@ -328,10 +337,18 @@ impl Palette {
             i.lately = self.uses.lately(&i.id, self.now);
         }
         self.refilter();
-        if let Some(id) = was
-            && let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id)
-        {
+        let Some(id) = was else { return };
+        if let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id) {
             self.sel = at;
+        } else if offered
+            && self.shown.is_empty()
+            && let Some(i) = self.items.iter().position(|i| i.id == id)
+        {
+            self.closest = None;
+            self.shown.push((0, i, 0));
+            self.taken = true;
+        } else {
+            self.slid = true;
         }
     }
 
@@ -365,6 +382,7 @@ impl Palette {
         self.sel = 0;
         self.top = 0;
         self.closest = None;
+        self.taken = false;
         if self.shown.is_empty() {
             let mut best: Option<(usize, usize)> = None;
             for (i, it) in self.items.iter().enumerate() {
@@ -400,6 +418,7 @@ impl Palette {
 
     pub fn key(&mut self, k: Key) -> Then {
         self.said = None;
+        let slid = std::mem::take(&mut self.slid);
         match k {
             Key::Esc | Key::Ctrl('c') => return Then::Close,
             Key::Char(c) if !c.is_control() && self.needle.len() < MAX_NEEDLE => {
@@ -420,6 +439,7 @@ impl Palette {
                 // board 43 D: the closest is offered; ↓ takes it into the list, where ⏎ runs it
                 Some(c) if self.shown.is_empty() => {
                     self.shown.push((0, c, 0));
+                    self.taken = true;
                     self.sel = 0;
                 }
                 _ => self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1)),
@@ -451,6 +471,10 @@ impl Palette {
                     self.said = Some("nothing to run".to_owned());
                 }
                 if let Some(i) = self.selected() {
+                    if slid {
+                        self.said = Some(crate::model::SLID.to_owned());
+                        return Then::Stay;
+                    }
                     let it = &self.items[i];
                     match it.why_not {
                         Some(why) => self.said = Some(why.to_owned()),
@@ -1045,6 +1069,40 @@ mod tests {
         );
         p.news(&hosts(r#""ask""#));
         assert_eq!(about(&p, "host-a").as_deref(), Some("/h/x"));
+    }
+
+    /// F0's class: the chosen session goes, and Enter does not run what slid to the top; the second one is meant. The offered closest one,
+    /// taken with ↓, stays taken through news.
+    #[test]
+    fn enter_does_not_run_what_slid_under_the_cursor() {
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#");
+        while !p
+            .selected()
+            .is_some_and(|i| p.items[i].label.starts_with("host-b"))
+        {
+            let was = p.sel;
+            p.key(Key::Down);
+            assert_ne!(was, p.sel, "host-b is listed");
+        }
+        p.news(&hosts(r#""ask""#)[..1]);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.said.as_deref(), Some(crate::model::SLID));
+        assert!(matches!(p.key(Key::Enter), Then::Run(..)));
+        // typing is a choice
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mobile");
+        p.news(&hosts(r#""ask""#)[..1]);
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "#api");
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Show { .. }, _)));
+        // the closest
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "Bakc to the previous place");
+        assert!(p.shown.is_empty() && p.closest.is_some());
+        p.key(Key::Down);
+        p.news(&hosts(r#""ask""#));
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Back, _)));
     }
 
     #[test]
