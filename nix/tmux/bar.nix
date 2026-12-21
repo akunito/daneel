@@ -19,6 +19,8 @@ let
   # Every colour is the theme's (palette.nix reads theme.rs): blend is the dropped tab from ui to active after its flash (ui.motion full), ctxChip
   # the ctx chip of a pane's title row (board 21), selection and lifted a pane being dragged, the tints board 24's pulse.
   inherit (palette) ground status text dim active blend ui asks done error working host bright hostTag ctxChip pill panel slot selection lifted tintDone tintAsks tintError;
+  # the counts and the hosts line in this bar's own palette: a configuration builds the dark bar and the light one
+  formats = import ./formats.nix { inherit palette; };
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
@@ -106,7 +108,7 @@ let
 
   drag = import ./drag.nix {
     inherit lib pkgs rows save;
-    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed; inherit (palette) rgb; name = named; inherit (daneel.bar) hosts; };
+    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed; inherit (palette) rgb; name = named; inherit (formats) hosts; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -229,10 +231,10 @@ let
   # whether line n has tabs: from the layout's count of them (@daneel_nrows), not a loop over every window (≈ 100 µs a line); the loop
   # where a layout of an older Daneel is there
   hasLine = n: "#{?#{@daneel_nrows},#{e|<|:${toString n},#{@daneel_nrows}},#{W:#{?${onLine n},1,},#{?${onLine n},1,}}}";
-  machines = "#{?${drag.on},${drag.line},#[align=left] ${daneel.bar.hosts}}";
+  machines = "#{?${drag.on},${drag.line},#[align=left] ${formats.hosts}}";
   line = n:
     if n == 0 then
-      "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${daneel.bar.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
+      "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
       + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines

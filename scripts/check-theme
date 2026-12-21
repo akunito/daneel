@@ -1,5 +1,5 @@
 #!/bin/sh
-# check-theme: the bar (nix/tmux/*.nix, tmux formats) and the Rust surfaces (crates/daneel-core/src/theme.rs) draw with the same tokens. nix/tmux
+# check-theme: the bar (nix/*.nix and nix/tmux/*.nix, tmux formats) and the Rust surfaces (crates/daneel-core/src/theme.rs) draw with the same tokens. nix
 # writes no colour at all: nix/tmux/palette.nix reads theme.rs's dark and light sets when the configuration is built, so a colour literal there,
 # even one equal to the theme's (as #rrggbb or as a terminal sequence's R;G;B), is a copy that a theme or a token would not change. The TUI and
 # the client have no colour literal of their own either. Run from the root.
@@ -7,13 +7,13 @@ set -eu
 theme=crates/daneel-core/src/theme.rs
 bad=
 # shellcheck disable=SC2013 # a hit is file:line:#rrggbb, no blank in it
-for hit in $(grep -on '#[0-9a-fA-F]\{6\}' nix/tmux/*.nix); do
+for hit in $(grep -on '#[0-9a-fA-F]\{6\}' nix/*.nix nix/tmux/*.nix); do
 	bad="$bad
 $hit: a colour literal; take it from the palette (nix/tmux/palette.nix)"
 done
 # a colour of a terminal sequence (the drag's shadow: \033[48;2;R;G;Bm), in decimal
 # shellcheck disable=SC2013 # a hit is file:line:R;G;B, no blank in it
-for hit in $(grep -onE '[34]8;2;[0-9]+;[0-9]+;[0-9]+' nix/tmux/*.nix); do
+for hit in $(grep -onE '[34]8;2;[0-9]+;[0-9]+;[0-9]+' nix/*.nix nix/tmux/*.nix); do
 	bad="$bad
 $hit: a colour literal; take it from the palette (palette.rgb)"
 done

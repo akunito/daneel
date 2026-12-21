@@ -263,7 +263,10 @@
             let
               inherit (barConf) hm bar onText on onLight;
               # the contrast check's negative: the light bar with its text in its status colour
-              lightPalette = (import ./nix/tmux/palette.nix { inherit lib; }).light;
+              palettes = import ./nix/tmux/palette.nix { inherit lib; };
+              lightPalette = palettes.light;
+              # every colour of a palette as an SGR writes it, R;G;B
+              ownColours = theme: lib.concatMapStringsSep " " palettes.rgb (lib.filter (v: lib.hasPrefix "#" v) (lib.flatten (lib.attrValues palettes.${theme})));
               onLightLow = pkgs.writeText "on-light-low.conf" (lib.replaceStrings [ lightPalette.text ] [ lightPalette.status ] barConf.onLightText);
               # what the tmux configuration of a user reads (it was written for one in another repository)
               read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
@@ -934,23 +937,32 @@
                 # What the bar draws is readable in both palettes (theme.rs's dark and light, board 39): every run of text with a letter or digit
                 # in it is at least 4.5:1 on its ground (WCAG 2 AA), as the tmux client draws it (capture-pane -e of a client with RGB, so the
                 # colours are the theme's and not the 256 nearest). A run with the terminal's own colours (the pane's shell) is not the bar's.
-                # Red on the light palette with its text made its status colour.
-                drawn() {
+                # And every colour is one of that theme's: a dark pill on a light bar reads well and is still wrong (hand check F4). Both lines of
+                # the bar, without a service: the second (the hosts line) comes about a second after the first, when tmux-status-rows has counted
+                # the rows. Red on the light palette with its text made its status colour, and on the light bar held to the dark theme's colours.
+                drawn() { # CONF THEME'S-COLOURS
                   ci=$TMPDIR/ci co=$TMPDIR/co; tc() { "$t" -S "$ci" "$@"; }
                   tc -f /dev/null new-session -d -s main -n one -x 140 -y 10 /bin/sh; tc set -g default-shell /bin/sh
                   tc set -as terminal-features 'xterm-256color:RGB'; tc source-file "$1"
                   for w in two three; do tc new-window -d -t main -n "$w" /bin/sh; done
                   printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/co.conf
                   "$t" -S "$co" -f $TMPDIR/co.conf new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ci attach -t main"
-                  for _ in $(seq 100); do "$t" -S "$co" capture-pane -p -t lab | grep -q ' two' && break; sleep 0.05; done; sleep 0.3
+                  for i in $(seq 200); do
+                    "$t" -S "$co" capture-pane -p -t lab >$TMPDIR/plain; grep -q ' two' $TMPDIR/plain && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' $TMPDIR/plain && break
+                    [ "$i" -lt 200 ] || { echo "the bar never drew its two lines:"; cat $TMPDIR/plain; return; }
+                    sleep 0.05
+                  done
                   "$t" -S "$co" capture-pane -e -p -t lab >$TMPDIR/drawn
                   "$t" -S "$co" kill-server; tc kill-server; rm -f "$ci" "$co"
-                  awk '
+                  awk -v own="$2" '
+                    BEGIN { no = split(own, o, " "); for (i = 1; i <= no; i++) mine[o[i]] = 1 }
                     function lin(c) { c = c / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
                     function lum(rgb,  p) { split(rgb, p, ";"); return 0.2126 * lin(p[1]) + 0.7152 * lin(p[2]) + 0.0722 * lin(p[3]) }
                     function ratio(a, b,  x, y) { x = lum(a) + 0.05; y = lum(b) + 0.05; return x > y ? x / y : y / x }
-                    function flush() { if (run ~ /[A-Za-z0-9]/ && fg != "" && bg != "") { n++; r = ratio(fg, bg); if (r < 4.5) { bad++; printf "%.2f:1 \"%s\" fg %s bg %s\n", r, run, fg, bg } } run = "" }
-                    { fg = ""; bg = ""; run = ""; line = $0
+                    function other(c) { if (run != "" && c != "" && !(c in mine)) { alien++; printf "not of this theme: %s in \"%s\"\n", c, run } }
+                    function flush() { other(fg); other(bg); if (run ~ /[A-Za-z0-9]/ && fg != "" && bg != "") { n++; r = ratio(fg, bg); if (r < 4.5) { bad++; printf "%.2f:1 \"%s\" fg %s bg %s\n", r, run, fg, bg } } run = "" }
+                    # capture-pane -e carries the colours over a line end: reset there, the hosts line had no ground and its clock went unread
+                    { run = ""; line = $0
                       while (length(line) > 0) {
                         if (substr(line, 1, 2) == "\033[" && match(line, /^\033\[[0-9;]*m/)) {
                           flush(); np = split(substr(line, 3, RLENGTH - 3), q, ";")
@@ -968,14 +980,17 @@
                         } else { run = run substr(line, 1, 1); line = substr(line, 2) }
                       }
                       flush() }
-                    END { printf "runs %d low %d\n", n, bad }' $TMPDIR/drawn
+                    END { printf "runs %d low %d alien %d\n", n, bad, alien }' $TMPDIR/drawn
                 }
-                for conf in ${on} ${onLight}; do
-                  seen=$(drawn "$conf")
-                  printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low 0$' || { echo "$t: the bar of $conf is hard to read where it draws text:" >&2; printf '%s\n' "$seen" >&2; exit 1; }
+                for theme in dark light; do
+                  case $theme in dark) conf=${on} own="${ownColours "dark"}" ;; light) conf=${onLight} own="${ownColours "light"}" ;; esac
+                  seen=$(drawn "$conf" "$own")
+                  printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low 0 alien 0$' || { echo "$t: the $theme bar ($conf) is hard to read, or not all of its theme:" >&2; printf '%s\n' "$seen" >&2; exit 1; }
                   echo "$t: $conf: $(printf '%s\n' "$seen" | tail -1)"
                 done
-                seen=$(drawn ${onLightLow})
+                seen=$(drawn ${onLight} "${ownColours "dark"}")
+                printf '%s\n' "$seen" | tail -1 | grep -qE ' alien [1-9]' || { echo "$t: a light bar passed as one of the dark theme: $seen" >&2; exit 1; }
+                seen=$(drawn ${onLightLow} "${ownColours "light"}")
                 printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low [1-9]' || { echo "$t: a light bar with its text in the status colour passed the contrast check: $seen" >&2; exit 1; }
                 # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
                 # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
@@ -1303,7 +1318,7 @@
             mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
             scripts/check-theme
             # a literal in a style, one equal to the theme's value (a copy is refused too), a terminal sequence's R;G;B, a TUI literal
-            for case in 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' 'nix/tmux/bar.nix|s/^  awayPaper = palette.title;/  awayPaper = "#211b30";/' \
+            for case in 'nix/tmux/bar.nix|s/#\[fg=''${bright}\]#\[bold\]/#[fg=#eef2f8]#[bold]/' 'nix/tmux/formats.nix|s/''${palette.dim}/#949dad/' 'nix/home-manager.nix|s/^  cfg = config.programs.daneel;/  cfg = config.programs.daneel; clock = "#949dad";/' 'nix/tmux/bar.nix|s/^  awayPaper = palette.title;/  awayPaper = "#211b30";/' \
               'nix/tmux/drag.nix|s/48;2;[$]{bar.rgb ui}m/48;2;196;155;255m/' 'crates/daneel-tui/src/rename.rs|$a const X: u32 = 0x123456;'; do
               file=''${case%%|*} bad=''${case#*|}
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"

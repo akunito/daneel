@@ -8,6 +8,9 @@ self:
 }:
 let
   cfg = config.programs.daneel;
+  # theme.rs's colours of `theme` with the settings' tokens (nix/tmux/palette.nix), for the bar and for the two formats below
+  palettes = import ./tmux/palette.nix { inherit lib; tokens = cfg.settings.theme.tokens or { }; };
+  paletteOf = theme: palettes.${theme} // { inherit (palettes) rgb; };
   json = pkgs.formats.json { };
   packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   identity = cfg.settings.ssh.identity or "";
@@ -81,7 +84,8 @@ in
       counts = lib.mkOption {
         type = lib.types.str;
         readOnly = true;
-        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]     #[default]}";
+        default = (import ./tmux/formats.nix { palette = paletteOf (cfg.settings.theme.name or "dark"); }).counts;
+        defaultText = lib.literalMD "the format of docs/configuration.md, in the colours of `settings.theme`";
         description = "For the start of a line of the tmux bar: how many agents are in which state, `countsWidth` columns (with `bar.counts_fixed` false in Daneel's settings, as wide as their text; the layout keeps the room).";
       };
       countsWidth = lib.mkOption {
@@ -93,7 +97,8 @@ in
       hosts = lib.mkOption {
         type = lib.types.str;
         readOnly = true;
-        default = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
+        default = (import ./tmux/formats.nix { palette = paletteOf (cfg.settings.theme.name or "dark"); }).hosts;
+        defaultText = lib.literalMD "the format of docs/configuration.md, in the colours of `settings.theme`";
         description = "A whole line of the tmux bar: every machine, and on the right this one and the time.";
       };
     };
@@ -112,7 +117,7 @@ in
         import ./tmux/bar.nix {
           inherit lib pkgs save;
           daneel = cfg;
-          palette = let p = import ./tmux/palette.nix { inherit lib; tokens = cfg.settings.theme.tokens or { }; }; in p.${theme} // { inherit (p) rgb; };
+          palette = paletteOf theme;
         };
       defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\" }` returning the bar's tmux lines (nix/tmux/bar.nix)";
       description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light.";
