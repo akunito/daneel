@@ -24,6 +24,9 @@ const FIELDS: [Field; 5] = [
     Field::Name,
     Field::Then,
 ];
+/// Folders suggested at most, and how many of them recent ones when the folder typed has folders of its own.
+const LIST: usize = 8;
+const RECENT: usize = 4;
 const PROGRAMS: [&str; 4] = ["claude", "opencode", "codex", "shell"];
 
 /// A host the dialog offers: `why` greys it (reconnecting, off) and says why.
@@ -34,14 +37,19 @@ pub struct Offer {
     pub why: Option<String>,
     /// The window names in use on it: a name typed or made from the folder that is among them is said to be taken.
     pub taken: Vec<String>,
+    /// The login's home as the host's folders are named by tmux (real path), when this client can know it: this machine's. Nothing in
+    /// the agent's dirs answer says a remote host's, and it is not guessed: its recent folders stay absolute.
+    pub home: Vec<String>,
 }
 
 /// Board 46's host row: the hosts that can take a session first, in the configuration's order, then the reconnecting ones (greyed, with
-/// their reason); an off host is not offered. `panes`: what the service says now; empty (no service): every host is offered as it is.
+/// their reason); an off host is not offered, unless it is the one asked for (`want`: it is shown greyed, with ⏎ off, never replaced by
+/// another). `panes`: what the service says now; empty (no service): every host is offered as it is.
 pub fn offers(
     names: &[&str],
     own: Option<&str>,
     panes: &[daneel_client::panel::HostPanes],
+    want: Option<&str>,
 ) -> Vec<Offer> {
     use daneel_client::menu::{HostState, state_of};
     let mut ready: Vec<Offer> = Vec::with_capacity(names.len());
@@ -53,6 +61,7 @@ pub fn offers(
             HostState::Here | HostState::Online => None,
             HostState::Reconnecting => Some(format!("{n} is reconnecting")),
             HostState::Auth => Some(format!("{n} needs you to fix its connection")),
+            HostState::Off if want == Some(*n) => Some(format!("{n} is off")),
             HostState::Off => continue,
         };
         let o = Offer {
@@ -62,6 +71,7 @@ pub fn offers(
                 h.panes.iter().map(|p| p.window_name.clone()).collect()
             }),
             why,
+            home: Vec::new(),
         };
         if o.why.is_none() {
             ready.push(o);
@@ -143,6 +153,16 @@ pub struct Dialog {
     asked: Option<String>,
 }
 
+/// A folder handed over (`daneel new --popup FOLDER`, `n` on a panel row) is the one to start in, so its own folders are listed, as if it
+/// ended in `/`: the part up to its last `/` would be its parent, which may be outside the home.
+pub fn handed_over(folder: &str) -> String {
+    if folder.is_empty() || folder.ends_with('/') {
+        folder.to_owned()
+    } else {
+        format!("{folder}/")
+    }
+}
+
 /// The part of `folder` up to its last `/`: the folder whose folders are suggested.
 fn base(folder: &str) -> &str {
     folder.rfind('/').map_or("", |i| &folder[..=i])
@@ -151,18 +171,30 @@ fn base(folder: &str) -> &str {
 impl Dialog {
     /// `host`: the one it was opened for (host chip, panel row), else `here` (this machine), else the first that can take one.
     pub fn new(
-        hosts: Vec<Offer>,
+        mut hosts: Vec<Offer>,
         host: Option<&str>,
         here: Option<&str>,
         folder: &str,
         open_here: bool,
     ) -> Self {
         let first = hosts.iter().position(|h| h.why.is_none()).unwrap_or(0);
-        let find = |n: &str| hosts.iter().position(|h| h.name == n);
-        let host = host
-            .and_then(find)
-            .or_else(|| here.and_then(find))
-            .unwrap_or(first);
+        // a host asked for by name is the one chosen, never another one with its folder: one that is not offered or not configured is
+        // shown with its reason and keeps ⏎ off; only a dialog opened for no host falls back to this machine
+        let host = match host {
+            Some(n) => hosts.iter().position(|h| h.name == n).unwrap_or_else(|| {
+                hosts.push(Offer {
+                    name: n.to_owned(),
+                    label: n.to_owned(),
+                    why: Some(format!("no host {n:?} in the configuration")),
+                    taken: Vec::new(),
+                    home: Vec::new(),
+                });
+                hosts.len() - 1
+            }),
+            None => here
+                .and_then(|n| hosts.iter().position(|h| h.name == n))
+                .unwrap_or(first),
+        };
         Dialog {
             hosts,
             host,
@@ -215,31 +247,61 @@ impl Dialog {
             .then(|| format!("not on {}'s PATH", self.label()))
     }
 
-    /// The folders ↑↓ pick from (board 46): the host's recent ones, those that begin with what is typed; then those in the folder listed,
-    /// when it is still the one typed up to its last /, that begin with what follows it (hidden ones only when a . is typed).
+    /// `p` as `~/…` when it is in the chosen host's home (the agent sends recent folders absolute, the dialog starts from `~/`): one form
+    /// for comparing, listing and completing. Where the home is not known, as it is.
+    fn tilde(&self, p: &str) -> String {
+        if let Some(h) = self.hosts.get(self.host) {
+            for home in &h.home {
+                match p.strip_prefix(home.as_str()) {
+                    Some("") => return "~".to_owned(),
+                    Some(rest) if rest.starts_with('/') => return format!("~{rest}"),
+                    _ => {}
+                }
+            }
+        }
+        p.to_owned()
+    }
+
+    /// The folders ↑↓ pick from (board 46), eight at most: the host's recent ones that begin with what is typed (four at most when the
+    /// folder typed has folders of its own, more when those leave room); then those in the folder listed, when it is still the one typed up
+    /// to its last /, that begin with what follows it (hidden ones only when a . is typed). Paths in the home as `~/…`, each once.
     pub fn suggestions(&self) -> Vec<String> {
         let Some(seen) = &self.seen else {
             return Vec::new();
         };
         let b = base(&self.folder);
         let part = &self.folder[b.len()..];
-        let mut out: Vec<String> = Vec::new();
+        let typed = self.tilde(&self.folder);
+        let mut recent: Vec<String> = Vec::new();
         for r in &seen.recent {
-            if part.is_empty() || r.starts_with(self.folder.as_str()) {
-                out.push(r.clone());
+            let r = self.tilde(r);
+            if r.starts_with(typed.as_str()) && !recent.contains(&r) {
+                recent.push(r);
             }
         }
+        let mut own: Vec<String> = Vec::new();
         if seen.at == b {
             for d in &seen.dirs {
                 if d.starts_with(part) && (part.starts_with('.') || !d.starts_with('.')) {
-                    let full = format!("{b}{d}");
-                    if !out.contains(&full) {
-                        out.push(full);
-                    }
+                    own.push(self.tilde(&format!("{b}{d}")));
                 }
             }
         }
-        out.truncate(8);
+        let keep = if own.is_empty() {
+            LIST
+        } else {
+            RECENT.max(LIST.saturating_sub(own.len()))
+        };
+        recent.truncate(keep);
+        let mut out = recent;
+        for f in own {
+            if out.len() == LIST {
+                break;
+            }
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
         out
     }
 
@@ -297,6 +359,16 @@ impl Dialog {
         (stale && !b.is_empty()).then(|| self.look())
     }
 
+    /// The host refused to list `at`: the folder's own refusal stays an error on the folder (⏎ off); one about its parent, which was only
+    /// asked for suggestions while the folder is being typed, is a note.
+    pub fn refused(&mut self, at: &str, message: String) {
+        if at.trim_end_matches('/') == self.folder_sent() {
+            self.error = Some((Field::Folder, message));
+        } else {
+            self.note = Some(format!("no folders listed: {message}"));
+        }
+    }
+
     /// A paste: as typed, one ask at the end.
     pub fn paste(&mut self, text: &str) -> Option<Ask> {
         for c in text.chars().filter(|c| !c.is_control()) {
@@ -318,15 +390,27 @@ impl Dialog {
             Key::Esc | Key::Ctrl('c' | 'g') => return Some(Ask::Cancel),
             Key::Tab => {
                 if self.at == Field::Folder {
-                    // completes only what was asked for: a folder picked with ↑↓, or the one a name begun after the last / leads to
+                    // completes only what was asked for: a folder picked with ↑↓, or the one a name begun after the last / leads to; a name
+                    // begun goes to the next path component of the match, not to a deep recent folder that skips the ones in between
                     let b = base(&self.folder);
                     let begun = !self.folder[b.len()..].is_empty();
                     if (self.moved || begun)
                         && let Some(s) = self.suggestions().get(self.pick).cloned()
-                        && s.trim_end_matches('/') != self.folder.trim_end_matches('/')
                     {
-                        self.folder = format!("{s}/");
-                        return self.folder_changed();
+                        let tb = base(&self.tilde(&self.folder)).len();
+                        let to = if self.moved {
+                            s.len()
+                        } else {
+                            s.get(tb..)
+                                .and_then(|r| r.find('/'))
+                                .map_or(s.len(), |i| tb + i)
+                        };
+                        let s = &s[..to];
+                        if s.trim_end_matches('/') != self.tilde(&self.folder).trim_end_matches('/')
+                        {
+                            self.folder = format!("{s}/");
+                            return self.folder_changed();
+                        }
                     }
                 }
                 self.at = FIELDS
@@ -552,11 +636,12 @@ impl Dialog {
                 } else {
                     format!(", then {h}'s {dir}")
                 };
-                line!(
-                    col,
-                    &format!("recent on {h} first{then}; read over your ssh"),
-                    dim_style()
-                );
+                let ssh = if self.hosts.get(self.host).map(|o| &o.name) == self.here.as_ref() {
+                    ""
+                } else {
+                    "; read over your ssh"
+                };
+                line!(col, &format!("recent on {h} first{then}{ssh}"), dim_style());
                 y += 1;
             }
         }
@@ -702,6 +787,23 @@ impl Dialog {
     }
 }
 
+/// This machine's home as the agent and tmux name folders: `$HOME`, and its real path when that is a link.
+fn own_homes() -> Vec<String> {
+    let Some(h) = std::env::var_os("HOME").and_then(|h| h.into_string().ok()) else {
+        return Vec::new();
+    };
+    let h = h.trim_end_matches('/').to_owned();
+    if !h.starts_with('/') || h.is_empty() {
+        return Vec::new();
+    }
+    let real = std::fs::canonicalize(&h)
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok());
+    let mut v = vec![h];
+    v.extend(real.filter(|r| !v.contains(r)));
+    v
+}
+
 /// Board 46's popup (`daneel new --popup [--on HOST] [FOLDER]`): the dialog until esc, or until the session is made (and its tab opened, if
 /// asked); what it made is said by a toast to the client that opened it. Each ask of a host is drawn as "asking" before it is made.
 pub fn popup(
@@ -720,12 +822,18 @@ pub fn popup(
     };
     let names: Vec<&str> = config.enabled_hosts().map(|h| h.name.as_str()).collect();
     let own = config.self_name.as_deref();
-    let offers = offers(&names, own, &panes);
+    let mut offers = offers(&names, own, &panes, host);
+    for o in &mut offers {
+        if config.enabled_hosts().any(|h| h.local && h.name == o.name) {
+            o.home = own_homes();
+        }
+    }
     let here = config
         .enabled_hosts()
         .find(|h| h.local)
         .map(|h| h.name.clone());
-    let mut d = Dialog::new(offers, host, here.as_deref(), folder, true);
+    let folder = handed_over(folder);
+    let mut d = Dialog::new(offers, host, here.as_deref(), &folder, true);
     let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let mut terminal = Terminal::open().map_err(failed)?;
     let mut progress: Vec<String> = Vec::new();
@@ -762,7 +870,7 @@ pub fn popup(
             }
             // what new would refuse too: on the folder, where it is to be changed
             Err(e) if matches!(e.code, Code::FolderMissing | Code::OutsideHome) => {
-                d.error = Some((Field::Folder, e.message))
+                d.refused(at, e.message)
             }
             // the list only feeds suggestions: what kept it says so, and nothing waits for it
             Err(e) => d.note = Some(format!("no folders listed: {}", e.message)),
@@ -898,18 +1006,21 @@ mod tests {
                 label: "laptop".into(),
                 why: None,
                 taken: vec!["mobile".into()],
+                home: Vec::new(),
             },
             Offer {
                 name: "desk".into(),
                 label: "desk".into(),
                 why: None,
                 taken: Vec::new(),
+                home: Vec::new(),
             },
             Offer {
                 name: "server".into(),
                 label: "server".into(),
                 why: Some("server is reconnecting".into()),
                 taken: Vec::new(),
+                home: Vec::new(),
             },
         ]
     }
@@ -1249,7 +1360,7 @@ mod tests {
         };
         h[3].health = daneel_client::panel::Health::Failed("down".into());
         h[3].age = Some(std::time::Duration::from_secs(100_000));
-        let o = super::offers(&["host-a", "host-b", "host-c", "host-d"], None, &h);
+        let o = super::offers(&["host-a", "host-b", "host-c", "host-d"], None, &h, None);
         let names: Vec<(&str, bool)> = o
             .iter()
             .map(|o| (o.name.as_str(), o.why.is_some()))
@@ -1261,7 +1372,10 @@ mod tests {
         assert_eq!(o[0].taken, ["mobile"]);
         assert_eq!(o[2].why.as_deref(), Some("host-b is reconnecting"));
         // no service: every host as it is
-        assert_eq!(super::offers(&["host-a", "host-d"], None, &[]).len(), 2);
+        assert_eq!(
+            super::offers(&["host-a", "host-d"], None, &[], None).len(),
+            2
+        );
     }
 
     /// Board 46: a failure a person is to act on says its code and exit number; the last progress line says how long it took.
@@ -1294,5 +1408,166 @@ mod tests {
         assert!(text(&d.render(&[], None, 100, 30)).contains("(•) go to it"));
         let d = Dialog::new(offers(), Some("laptop"), Some("desk"), "~/", true);
         assert!(text(&d.render(&[], None, 100, 30)).contains("(•) open it here as a view tab"));
+    }
+
+    fn at_home(mut o: Vec<Offer>) -> Vec<Offer> {
+        o[0].home = vec!["/data/h".into()];
+        o
+    }
+
+    fn real(at: &str, dirs: &[&str], recent: &[&str]) -> Seen {
+        Seen {
+            at: at.into(),
+            programs: vec!["claude".into()],
+            dirs: dirs.iter().map(|d| (*d).to_owned()).collect(),
+            recent: recent.iter().map(|d| (*d).to_owned()).collect(),
+        }
+    }
+
+    /// Audit 1: the folder handed over is listed itself; its parent's refusal is a note, its own an error.
+    #[test]
+    fn a_folder_handed_over_is_listed_itself() {
+        assert_eq!(handed_over("/data/h"), "/data/h/");
+        assert_eq!(handed_over("~/"), "~/");
+        assert_eq!(handed_over(""), "");
+        let mut d = Dialog::new(
+            offers(),
+            Some("laptop"),
+            None,
+            &handed_over("/data/h"),
+            true,
+        );
+        assert_eq!(
+            d.look(),
+            Ask::Look {
+                host: "laptop".into(),
+                folder: "/data/h/".into()
+            }
+        );
+        // the parent of a folder typed without its /: only suggestions were asked of it
+        let mut d2 = Dialog::new(offers(), Some("laptop"), None, "/data/h", true);
+        d2.refused("/data/", "folder /data/ is not in your home".into());
+        assert_eq!(d2.error, None);
+        assert!(
+            d2.note
+                .as_deref()
+                .is_some_and(|n| n.contains("not in your home"))
+        );
+        d2.folder = "/data/h/proj".into();
+        assert_eq!(d2.blocked(), None);
+        // the folder itself refused stays an error, and ⏎ stays off
+        d.refused("/data/h/", "folder /data/h is not in your home".into());
+        assert_eq!(d.error.as_ref().map(|e| e.0), Some(Field::Folder));
+        assert!(d.blocked().is_some());
+    }
+
+    /// Audit 2: a host asked for by name is the one chosen, whatever its state; only no host falls back to this machine.
+    #[test]
+    fn a_host_asked_for_is_never_replaced() {
+        // an off host, as the service says it
+        use daneel_client::panel::{Answer, from_wire};
+        let wire = r#"{"hosts":[{"host":"host-b","ok":false,"current":false,"age_ms":100000000,"server":{"pid":7,"start_time":9},"panes":[]}]}"#;
+        let Some(Answer::Hosts(mut h)) = from_wire(&daneel_json::parse(wire).expect("JSON")) else {
+            panic!("no hosts")
+        };
+        h[0].health = daneel_client::panel::Health::Failed("down".into());
+        h[0].age = Some(std::time::Duration::from_secs(100_000));
+        let off = super::offers(&["host-a", "host-b"], None, &h, Some("host-b"));
+        assert_eq!(
+            off.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(),
+            ["host-a", "host-b"]
+        );
+        let mut d = Dialog::new(off, Some("host-b"), Some("host-a"), "/srv/x", true);
+        assert_eq!(d.host_name(), "host-b");
+        assert_eq!(d.blocked().as_deref(), Some("host-b is off"));
+        assert_eq!(d.key(Key::Enter), None);
+        let t = text(&d.render(&[], None, 100, 40));
+        assert!(t.contains("host-b is off"), "{t}");
+        // not offered when nobody asked
+        assert_eq!(
+            super::offers(&["host-a", "host-b"], None, &h, None).len(),
+            1
+        );
+        // not in the configuration
+        let mut d = Dialog::new(offers(), Some("nowhere"), Some("desk"), "/srv/x", true);
+        assert_eq!(d.host_name(), "nowhere");
+        assert!(
+            d.blocked()
+                .is_some_and(|b| b.contains("in the configuration"))
+        );
+        assert_eq!(d.key(Key::Enter), None);
+        // no host asked for: this machine
+        let d = Dialog::new(offers(), None, Some("desk"), "/srv/x", true);
+        assert_eq!(d.host_name(), "desk");
+    }
+
+    /// Audit 3: the agent sends recent folders absolute, the dialog starts from ~/.
+    #[test]
+    fn recent_folders_as_the_agent_sends_them() {
+        let abs = ["/data/h/src/web", "/data/h/src/mobile/web/app", "/srv/x"];
+        let mut d = Dialog::new(at_home(offers()), Some("laptop"), None, "~/src/we", true);
+        d.seen = Some(real("~/src/", &["mobile", "web"], &abs));
+        assert_eq!(d.suggestions(), ["~/src/web"], "typed begins it; each once");
+        d.folder = "~/src/".into();
+        d.seen = Some(real("~/src/", &["mobile", "web"], &abs));
+        assert_eq!(
+            d.suggestions(),
+            ["~/src/web", "~/src/mobile/web/app", "~/src/mobile"],
+            "in the home as ~/, the one outside it as it is not asked for here, each once"
+        );
+        // a deep recent one does not make tab skip the folder in between
+        d.folder = "~/src/mo".into();
+        assert_eq!(d.suggestions()[0], "~/src/mobile/web/app");
+        d.key(Key::Tab);
+        assert_eq!(d.folder, "~/src/mobile/");
+        // a host whose home is not known: as sent, not compared with ~/
+        let mut r = Dialog::new(offers(), Some("laptop"), None, "/data/h/src/", true);
+        r.seen = Some(real("/data/h/src/", &["web"], &["/data/h/src/web"]));
+        assert_eq!(r.suggestions(), ["/data/h/src/web"]);
+    }
+
+    /// Audit 3: eight recent ones do not push the typed folder's own out; four at most when it has folders, the rest fill up.
+    #[test]
+    fn recent_ones_leave_room_for_the_folders_typed() {
+        let recent: Vec<String> = (0..20).map(|i| format!("/data/h/r{i}")).collect();
+        let rr: Vec<&str> = recent.iter().map(String::as_str).collect();
+        let mut d = Dialog::new(at_home(offers()), Some("laptop"), None, "~/", true);
+        d.seen = Some(real("~/", &["a", "b", "c", "d", "e", "f"], &rr));
+        let s = d.suggestions();
+        assert_eq!(s.len(), 8);
+        assert_eq!(
+            s.iter().filter(|x| x.starts_with("~/r")).count(),
+            4,
+            "{s:?}"
+        );
+        assert!(
+            s.contains(&"~/a".to_owned()) && s.contains(&"~/d".to_owned()),
+            "{s:?}"
+        );
+        d.seen = Some(real("~/", &["a"], &rr));
+        let s = d.suggestions();
+        assert_eq!(
+            (s.len(), s.last().map(String::as_str)),
+            (8, Some("~/a")),
+            "{s:?}"
+        );
+        d.seen = Some(real("~/", &[], &rr));
+        assert_eq!(
+            d.suggestions().len(),
+            8,
+            "without folders of its own all eight are recent"
+        );
+    }
+
+    /// Audit 4: the ssh is for another machine.
+    #[test]
+    fn the_ssh_note_is_for_another_machine() {
+        let note = "read over your ssh";
+        let mut d = Dialog::new(offers(), Some("desk"), Some("desk"), "~/src/", true);
+        d.seen = Some(seen("~/src/"));
+        assert!(!text(&d.render(&[], None, 100, 40)).contains(note));
+        let mut d = Dialog::new(offers(), Some("laptop"), Some("desk"), "~/src/", true);
+        d.seen = Some(seen("~/src/"));
+        assert!(text(&d.render(&[], None, 100, 40)).contains(note));
     }
 }

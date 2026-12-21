@@ -3,6 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
 
 use daneel_lab::{Server, tmux_present, until};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Lab {
@@ -152,4 +156,302 @@ fn it_takes_the_client_to_the_window_it_made_on_this_machine() {
     );
     let seen = l.me.ok(&["capture-pane", "-p", "-t", "lab:0"]);
     assert!(!seen.contains("not opened here"), "{seen}");
+}
+
+/// Stands for the service: it answers the panel's question with what it is told (tests/panel.rs's, without snoozes).
+struct Fake;
+
+impl Fake {
+    fn start(runtime: &Path, answer: &str) -> Self {
+        let dir = runtime.join("daneel/s");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let l = UnixListener::bind(dir.join("client")).expect("bind");
+        let answer = Arc::new(Mutex::new(answer.to_owned()));
+        let says = answer.clone();
+        // ends with the test
+        std::thread::spawn(move || {
+            for peer in l.incoming() {
+                let mut peer = peer.expect("a peer");
+                let mut line = String::new();
+                let _ = BufReader::new(&peer).read_line(&mut line);
+                if line.starts_with("panel ") {
+                    let text = says.lock().expect("lock").clone();
+                    let _ = peer.write_all(text.as_bytes());
+                }
+            }
+        });
+        Fake
+    }
+}
+
+fn pane(path: &str) -> String {
+    format!(
+        r#"{{"session":"main","window":0,"window_id":0,"pane_id":0,"window_name":"shell","command":"sh","state":"idle","block":null,"claude_session":null,"opencode_session":null,"window_active":true,"pane_active":true,"attached":0,"activity":9999999999,"path":"{path}","title":""}}"#
+    )
+}
+
+/// Five hosts as the service says them: host-a this machine and ready, host-b ready (its pane in /srv/y, last in the answer), host-c reconnecting, host-d
+/// off (silent for over a day), host-e that a person must fix.
+fn states() -> String {
+    let up = |n: &str, panes: &str| {
+        format!(
+            r#"{{"host":"{n}","ok":true,"current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{panes}]}}"#
+        )
+    };
+    let err = |n: &str, code: &str, age: u64| {
+        format!(
+            r#"{{"host":"{n}","ok":false,"current":true,"age_ms":{age},"error":{{"code":"{code}","message":"gone"}},"panes":[]}}"#
+        )
+    };
+    format!(
+        r#"{{"hosts":[{},{{"host":"host-c","ok":false,"current":false,"age_ms":1,"panes":[]}},{},{},{}]}}"#,
+        up("host-a", &pane("/srv/x")),
+        err("host-d", "host_timeout", 100_000_000),
+        err("host-e", "host_auth", 1),
+        up("host-b", &pane("/srv/y"))
+    )
+}
+
+/// A lab tmux whose window 0 runs `daneel ARGS` as the service's client, with a fake service.
+struct Fed {
+    s: Server,
+    runtime: std::path::PathBuf,
+    _fake: Fake,
+}
+
+impl Fed {
+    fn new(test: &str) -> Self {
+        let s = Server::start(test);
+        s.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
+        let dir = s.root().join("c/daneel");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{},"host-c":{},"host-d":{},"host-e":{}},"ssh":{"program":"/bin/false"}}"#,
+        )
+        .expect("write");
+        let runtime = s.root().join("r");
+        std::fs::create_dir_all(&runtime).expect("mkdir");
+        let fake = Fake::start(&runtime, &states());
+        Fed {
+            s,
+            runtime,
+            _fake: fake,
+        }
+    }
+
+    fn run(&self, args: &str) {
+        let cmd = format!(
+            "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {args}; echo rc $?; exec sleep 1000",
+            self.s.root().display(),
+            self.runtime.display(),
+            env!("CARGO_BIN_EXE_daneel")
+        );
+        self.s.ok(&["respawn-pane", "-k", "-t", "lab:0", &cmd]);
+    }
+
+    #[track_caller]
+    fn sees(&self, what: &str) -> String {
+        self.s
+            .wait(&["capture-pane", "-p", "-t", "lab:0"], |t| t.contains(what))
+    }
+
+    fn key(&self, k: &str) {
+        self.s.ok(&["send-keys", "-t", "lab:0", k]);
+    }
+}
+
+/// Audit 5: the service's states reach the dialog: ready hosts first, a reconnecting one and one that a person must fix greyed with their
+/// reason and ⏎ off, an off one not offered; asked for by name an off one is shown, chosen, ⏎ off, and never becomes this machine.
+#[test]
+fn the_hosts_are_as_the_service_says() {
+    if !tmux_present() {
+        return;
+    }
+    let f = Fed::new("newstates");
+    f.run("new --popup");
+    let s = f.sees("not now");
+    let row = s
+        .lines()
+        .find(|l| l.contains("host-a"))
+        .expect("the host row");
+    assert!(
+        row.contains("host-b")
+            && row.contains("host-c ◐ not now")
+            && row.contains("host-e ◐ not now"),
+        "{s}"
+    );
+    assert!(!s.contains("host-d"), "an off host is not offered: {s}");
+    let (a, b, c, e) = (
+        row.find("host-a"),
+        row.find("host-b"),
+        row.find("host-c"),
+        row.find("host-e"),
+    );
+    assert!(
+        a < b && b < c && c < e,
+        "ready first, the others after: {s}"
+    );
+    // host, then ←→ to host-c (reconnecting), then host-e (a person must fix it)
+    f.key("BTab");
+    f.key("Right");
+    f.key("Right");
+    let s = f.sees("host-c is reconnecting");
+    f.key("Enter");
+    f.key("Right");
+    let s2 = f.sees("host-e needs you to fix its connection");
+    assert!(
+        !s.contains("creating on") && !s2.contains("creating on"),
+        "{s2}"
+    );
+    // asked for by name, off: shown with its reason, chosen, and ⏎ stays off
+    f.run("new --popup --on host-d /srv/x");
+    let s = f.sees("host-d is off");
+    assert!(
+        s.contains("host-d ◐ not now") && s.contains("tab completes, on host-d"),
+        "{s}"
+    );
+    f.key("Enter");
+    let s = f.sees("host-d is off");
+    assert!(!s.contains("creating on"), "{s}");
+    // not in the configuration: the command says so, nothing is opened
+    f.run("new --popup --on nowhere");
+    f.sees("rc 2");
+    let s = f.sees("no host \"nowhere\"");
+    assert!(!s.contains("new session"), "{s}");
+}
+
+/// Audit 5: `n` in a running panel opens the dialog with the row's host and folder.
+#[test]
+fn n_in_the_panel_opens_the_dialog_for_the_row() {
+    if !tmux_present() {
+        return;
+    }
+    let f = Fed::new("newpanel");
+    f.run("panel");
+    f.sees("/srv/y");
+    // the last row: host-b's pane
+    f.key("End");
+    f.key("n");
+    let s = f.sees("tab completes, on host-b");
+    assert!(s.contains("/srv/y"), "{s}");
+}
+
+/// Audit 5: the palette's `@host › new` opens the dialog on that host.
+#[test]
+fn the_palettes_host_new_opens_the_dialog_on_that_host() {
+    if !tmux_present() {
+        return;
+    }
+    let f = Fed::new("newpalette");
+    f.run("palette");
+    f.sees("esc close");
+    f.s.ok(&["send-keys", "-t", "lab:0", "-l", "host-b › new"]);
+    f.sees("1 of ");
+    f.key("Enter");
+    let s = f.sees("tab completes, on host-b");
+    assert!(s.contains("new session"), "{s}");
+}
+
+/// Audit 1, driven: `new --popup` in the login's home folder lists it itself: the parent's refusal is no error on the folder.
+#[test]
+fn the_home_folder_handed_over_is_valid() {
+    if !tmux_present() {
+        return;
+    }
+    let l = Lab::new("newhome");
+    let home = l.me.root().join("home");
+    let line = format!(
+        "{} new --popup --on host-b '{}'; echo rc $?; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel"),
+        home.display()
+    );
+    l.me.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    let s = l.sees("go to it");
+    // the answer of the host to the first ask comes before the footer says anything else
+    let s2 = until(
+        "the footer",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let t = l.screen();
+            if t.contains("tab completes") && !t.contains("asking") {
+                Ok(t)
+            } else {
+                Err(t)
+            }
+        },
+    );
+    assert!(
+        !s.contains("is not in your home") && !s2.contains("is not in your home"),
+        "{s2}"
+    );
+    assert!(!s2.contains("outside_home"), "{s2}");
+}
+
+/// Audit 5: the time on the last progress line is the time since ⏎, not since the dialog opened. The popup closes as the tab opens, so the
+/// frame is read from what the pane was sent (pipe-pane).
+#[test]
+fn the_time_counts_from_enter() {
+    if !tmux_present() {
+        return;
+    }
+    let l = Lab::new("newtime");
+    let folder = l.me.root().join("home/proj");
+    let line = format!(
+        "{} new --popup --on host-b '{}'; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel"),
+        folder.display()
+    );
+    l.me.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    l.sees("go to it");
+    let log = l.me.root().join("pane.log");
+    l.me.ok(&[
+        "pipe-pane",
+        "-t",
+        "lab:0",
+        &format!("cat >> '{}'", log.display()),
+    ]);
+    l.send(&["Tab"]);
+    for p in ["opencode", "codex", "shell"] {
+        l.send(&["Right"]);
+        l.sees(&format!("(•) {p}"));
+    }
+    std::thread::sleep(Duration::from_millis(2500)); // sleep: the dialog stays open this long before ⏎; counted from its start the line would say 2.5 s or more
+    l.send(&["Enter"]);
+    let said = until(
+        "the last progress line",
+        Duration::from_secs(10),
+        Duration::from_millis(10),
+        || {
+            let t = std::fs::read(&log).unwrap_or_default();
+            let t = String::from_utf8_lossy(&t).into_owned();
+            // the frame is drawn by cells that changed: the escape sequences between the words go
+            let mut plain = String::new();
+            let mut cs = t.chars();
+            while let Some(c) = cs.next() {
+                if c == '\u{1b}' {
+                    if cs.next() == Some('[') {
+                        for e in cs.by_ref() {
+                            if ('@'..='~').contains(&e) {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    plain.push(c);
+                }
+            }
+            let t = plain;
+            let n: Option<f64> = t.split("going there… ").nth(1).and_then(|a| {
+                a.chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            });
+            n.ok_or_else(|| format!("{t:?}"))
+        },
+    );
+    assert!(said < 2.0, "{said} s: counted from the dialog's start");
 }

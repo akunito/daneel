@@ -3630,3 +3630,104 @@ fn the_bar_menu_opens_with_a_configuration_that_does_not_load() {
         "Settings first:\n{s}"
     );
 }
+
+/// Board 48 / audit 5: the tab menu's New session… popup takes the whole width of a client under 80 columns, and not of a wider one.
+#[test]
+fn the_tab_menus_dialog_is_full_width_under_80_columns() {
+    let Some(l) = Lab::bar("barnarrow", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    for (k, v) in l.daneel(&[]).get_envs() {
+        let (k, v) = (k.to_str().expect("UTF-8"), v.and_then(|v| v.to_str()));
+        t(&["set-environment", "-g", k, v.expect("UTF-8")]);
+    }
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_palette_cmd",
+        "display-message x",
+    ]);
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message x @ARGS@",
+    ]);
+    let ms = Duration::from_millis;
+    let client = t(&["list-clients", "-F", "#{client_name} #{window_id}"]);
+    let mut on = client.lines().next().expect("a client").split(' ');
+    let (client, window) = (on.next().unwrap().to_owned(), on.next().unwrap().to_owned());
+    // the outer window that shows that client: the one whose capture has the bar
+    for width in [70, 130] {
+        for w in ["main:0", "main:1"] {
+            l.h.tmux(
+                "outer",
+                &[
+                    "resize-window",
+                    "-t",
+                    w,
+                    "-x",
+                    &width.to_string(),
+                    "-y",
+                    "30",
+                ],
+            );
+        }
+        daneel_lab::until("the client's width", ms(5000), ms(20), || {
+            let w = t(&["display-message", "-p", "-c", &client, "#{client_width}"]);
+            if w.trim() == width.to_string() {
+                Ok(())
+            } else {
+                Err(w)
+            }
+        });
+        let out = l
+            .daneel(&["menu", "tab-new", &window, "W"])
+            .env("DANEEL_CLIENT", &client)
+            .output()
+            .expect("run");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // the popup's top border carries the title: it runs from the first column to the last at the full width
+        let top = daneel_lab::until("the popup", ms(5000), ms(20), || {
+            let s = (0..2)
+                .map(|w| {
+                    l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+                })
+                .collect::<Vec<_>>();
+            s.iter()
+                .flat_map(|s| s.lines())
+                .find(|l| l.contains(" new session "))
+                .map(str::to_owned)
+                .ok_or_else(|| s.join("\n"))
+        });
+        let full = top.starts_with('╭') && top.trim_end().ends_with('╮');
+        let cols = top.trim_end().chars().count();
+        assert_eq!(
+            (full, cols == width),
+            (width < 80, width < 80),
+            "{width} columns: {top:?}"
+        );
+        for w in ["main:0", "main:1"] {
+            l.h.tmux("outer", &["send-keys", "-t", w, "Escape"]);
+        }
+        daneel_lab::until("the popup closed", ms(5000), ms(20), || {
+            let s = (0..2)
+                .map(|w| {
+                    l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+                })
+                .collect::<String>();
+            if s.contains(" new session ") {
+                Err(s)
+            } else {
+                Ok(())
+            }
+        });
+    }
+}
