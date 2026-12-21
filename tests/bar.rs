@@ -1642,17 +1642,9 @@ fn a_new_ask_is_a_toast() {
     }
     let plain = ["respawn-pane", "-k", "-t", "main:0", "exec sleep 1000"];
     l.h.tmux("host-c", &plain);
-    // its name follows the program a moment later, and a toast keeps the one it was made with (red in a gate, 2026-12-21)
-    daneel_lab::until(
-        "its name",
-        Duration::from_secs(5),
-        Duration::from_millis(10),
-        || {
-            let name = ["display-message", "-p", "-t", "main:0", "#{window_name}"];
-            let n = l.h.tmux("host-c", &name);
-            if n == "sleep" { Ok(()) } else { Err(n) }
-        },
-    );
+    // tmux gives a tab its program's name when it likes, seconds later or not at all while nobody looks, and a toast keeps the name it was made
+    // with (red in two gates, 2026-12-21, the second one waiting for it): the test names the tab itself
+    l.h.tmux("host-c", &["rename-window", "-t", "main:0", "sleep"]);
     l.set_state("host-c", "busy");
     l.wait("host-c's pane, working", |v| {
         let named = |h: &Value| h.to_string().contains("\"window_name\":\"sleep\"");
