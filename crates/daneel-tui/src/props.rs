@@ -142,6 +142,8 @@ fn panel() {
             );
             let (mut w, mut h) = (80, 24);
             for s in steps {
+                let own = p.acted.is_some();
+                let (on, missed) = (p.cur.on().cloned(), p.missed_cur.on().cloned());
                 match s {
                     Step::Key(k) => drop(p.key(*k)),
                     Step::Paste(t) => p.paste(t),
@@ -149,24 +151,39 @@ fn panel() {
                     Step::Size(a, b) => (w, h) = (*a, *b),
                     Step::Say(_) => p.say("this machine does not answer"),
                 }
+                // R6: a cursor is on its item, and news that puts another one there says so
+                if !p.cursors_hold() {
+                    return Err("a cursor's item is not the one at its index".to_owned());
+                }
+                if matches!(s, Step::News(_)) {
+                    let slid = on.is_some() && p.cur.on() != on.as_ref();
+                    if slid && !own && !p.cur.slid() {
+                        return Err("news put another pane under the cursor, silently".to_owned());
+                    }
+                    let slid = missed.is_some() && p.missed_cur.on() != missed.as_ref();
+                    if p.missed_open && slid && !p.missed_cur.slid() {
+                        return Err("news put another entry under the cursor, silently".to_owned());
+                    }
+                }
                 let f = p.render(w, h);
                 rows_fit(&f, w, h)?;
                 // too small to draw a list (board 44): only why
                 if p.help || p.lines.is_empty() || crate::view::too_small(w, h) {
                     continue;
                 }
-                if p.at >= p.lines.len() {
-                    return Err(format!("line {} selected of {}", p.at, p.lines.len()));
+                if p.cur.at() >= p.lines.len() {
+                    return Err(format!("line {} selected of {}", p.cur.at(), p.lines.len()));
                 }
                 let body = p.page;
                 let more = p.detail_rows(body, w);
                 // in screen rows: a queue row under 56 columns is two (board 48)
-                let start = p.line_offset(p.at, w);
-                let seen = start >= p.top && start + p.line_height(p.at, w) + more <= p.top + body;
+                let start = p.line_offset(p.cur.at(), w);
+                let seen =
+                    start >= p.top && start + p.line_height(p.cur.at(), w) + more <= p.top + body;
                 if !p.beyond && !seen {
                     return Err(format!(
                         "line {} selected, lines {}..{} shown",
-                        p.at,
+                        p.cur.at(),
                         p.top,
                         p.top + body
                     ));
@@ -174,15 +191,16 @@ fn panel() {
                 if p.beyond && seen {
                     return Err(format!(
                         "line {} is in sight and marked as past an edge: Enter would not open it",
-                        p.at
+                        p.cur.at()
                     ));
                 }
             }
             // What the marks above are for: Enter on a pane in sight opens it, or says why not (the bug of c02b1c8 was a silent Enter).
             let body = p.page;
             let more = p.detail_rows(body, w);
-            let start = p.line_offset(p.at, w);
-            let seen = start >= p.top && start + p.line_height(p.at, w) + more <= p.top + body;
+            let start = p.line_offset(p.cur.at(), w);
+            let seen =
+                start >= p.top && start + p.line_height(p.cur.at(), w) + more <= p.top + body;
             // in the row menu and its rename line Enter is theirs
             if !p.help
                 && !crate::view::too_small(w, h)
@@ -194,7 +212,10 @@ fn panel() {
                 && p.key(Key::Enter) == Then::Stay
                 && p.message.is_none()
             {
-                return Err(format!("Enter on line {}, in sight, did nothing", p.at));
+                return Err(format!(
+                    "Enter on line {}, in sight, did nothing",
+                    p.cur.at()
+                ));
             }
             Ok(())
         },
@@ -236,8 +257,12 @@ fn palette() {
                 }
                 let f = p.render(w, h);
                 rows_fit(&f, w, h)?;
-                if !p.shown.is_empty() && p.sel >= p.shown.len() {
-                    return Err(format!("item {} selected of {}", p.sel, p.shown.len()));
+                let there = p.shown.get(p.cur.at()).map(|s| &p.items[s.1].id);
+                if there.is_some() && there != p.cur.on() {
+                    return Err("the cursor's item is not the one at its index".to_owned());
+                }
+                if !p.shown.is_empty() && p.cur.at() >= p.shown.len() {
+                    return Err(format!("item {} selected of {}", p.cur.at(), p.shown.len()));
                 }
                 let only = match p.needle.chars().next() {
                     Some('>') => Some(Kind::Action),

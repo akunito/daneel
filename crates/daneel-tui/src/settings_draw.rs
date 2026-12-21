@@ -693,9 +693,9 @@ impl Settings {
         let first = head + 1 + usize::from(prefix);
         let room = end.saturating_sub(first);
         let on_token = self.token_at().is_some();
-        let on_host = self.row < hr || on_token;
+        let on_host = self.row() < hr || on_token;
         let row = self
-            .row
+            .row()
             .saturating_sub(hr)
             .min(shown.len().saturating_sub(1));
         let mut notes: Vec<(String, Style)> = Vec::with_capacity(2);
@@ -1033,7 +1033,10 @@ impl Settings {
             f.put(cx, head, h, dim_style(), w);
         }
         let n = self.shown().len();
-        let at = self.row.checked_sub(n).filter(|i| *i < theme::TOKENS.len());
+        let at = self
+            .row()
+            .checked_sub(n)
+            .filter(|i| *i < theme::TOKENS.len());
         let room = end.saturating_sub(head + 1);
         // lines before token i: a token each, and an own line under those that have a value
         let has = |i: usize| own[i].as_ref().is_some_and(|o| o.value.is_some());
@@ -1247,7 +1250,7 @@ impl Settings {
         let cap = rows_end.saturating_sub(head + 1);
         let cap = if adding.is_some() {
             cap
-        } else if self.row >= hosts.len() {
+        } else if self.row() >= hosts.len() {
             cap.saturating_sub(FIELD_LINES).max(2)
         } else {
             // the hint line and the cell's own help keep theirs
@@ -1259,8 +1262,8 @@ impl Settings {
         } else {
             hosts.len()
         };
-        let skip = if cut && self.row < hosts.len() {
-            (self.row + 1).saturating_sub(vis).min(hosts.len() - vis)
+        let skip = if cut && self.row() < hosts.len() {
+            (self.row() + 1).saturating_sub(vis).min(hosts.len() - vis)
         } else {
             0
         };
@@ -1270,7 +1273,7 @@ impl Settings {
             if y >= rows_end {
                 break;
             }
-            let on = self.row == n;
+            let on = self.row() == n;
             let base = if on { selected_style() } else { words_style() };
             if on {
                 fill(f, x, y, mw, selected_style());

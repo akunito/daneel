@@ -10,6 +10,7 @@
     )
 )]
 
+mod cursor;
 mod fix;
 mod fuzzy;
 mod help;

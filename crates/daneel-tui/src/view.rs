@@ -267,11 +267,11 @@ impl Panel {
         let sel = self
             .rows
             .iter()
-            .position(|r| *r == Some(self.at))
+            .position(|r| *r == Some(self.cur.at()))
             .unwrap_or_else(|| {
                 above
                     + self
-                        .line_offset(self.at, f.width())
+                        .line_offset(self.cur.at(), f.width())
                         .saturating_sub(self.top)
             });
         // the selected row's lines under it (a queue row's second line, the detail line) are part of the row: the box goes below them
@@ -280,7 +280,7 @@ impl Panel {
             .rows
             .iter()
             .skip(sel)
-            .take_while(|r| **r == Some(self.at))
+            .take_while(|r| **r == Some(self.cur.at()))
             .count();
         let last = sel + n.saturating_sub(1);
         let below = rows.saturating_sub(last + 1);
@@ -660,14 +660,14 @@ impl Panel {
         // More about the selected one takes a line of its own, below it.
         // (under 56 columns a queue row already has its words on a line of their own: board 48 draws no third)
         let more = self.detail_rows(body, w);
-        let first = match self.lines.get(self.at.wrapping_sub(1)) {
-            Some(Line::Pane { .. }) | None => self.at,
+        let first = match self.lines.get(self.cur.at().wrapping_sub(1)) {
+            Some(Line::Pane { .. }) | None => self.cur.at(),
             // With the heading, where that is right above.
-            Some(_) if body > 1 => self.at - 1,
-            Some(_) => self.at,
+            Some(_) if body > 1 => self.cur.at() - 1,
+            Some(_) => self.cur.at(),
         };
         // `top` is the first screen row shown; keep the selected row, and its detail line, in it.
-        let at = self.at;
+        let at = self.cur.at();
         let hgt = self.line_height(at, w);
         if !self.beyond {
             let lo = pref[at] + hgt + more;
@@ -683,11 +683,11 @@ impl Panel {
         for (i, at) in pref.windows(2).enumerate() {
             let hgt = at[1] - at[0];
             // The detail line pushes every line after the selected one down a row.
-            let start = at[0] + usize::from(more == 1 && i > self.at);
+            let start = at[0] + usize::from(more == 1 && i > self.cur.at());
             let end = start + hgt;
             // The detail line under the selected row is part of it: it is drawn even where the row itself is just off the top (audit: the
             // panel scrolled past the last pane).
-            if end + usize::from(more == 1 && i == self.at) <= self.top {
+            if end + usize::from(more == 1 && i == self.cur.at()) <= self.top {
                 continue;
             }
             if start >= view {
@@ -695,7 +695,7 @@ impl Panel {
             }
             let r0 = self.top.saturating_sub(start);
             let r1 = (view - start).min(hgt);
-            let sel = i == self.at;
+            let sel = i == self.cur.at();
             for r in r0..r1 {
                 let y = above + (start + r) - self.top;
                 match self.lines[i] {
@@ -732,13 +732,13 @@ impl Panel {
                     }
                 }
             }
-            if more == 1 && i == self.at {
+            if more == 1 && i == self.cur.at() {
                 let y = above + end - self.top;
                 if y < above + body {
                     if let Some((h, p)) = self.selected() {
                         self.detail(f, y, h, p);
                     }
-                    self.rows[y] = Some(self.at);
+                    self.rows[y] = Some(self.cur.at());
                 }
             }
         }
@@ -758,7 +758,7 @@ impl Panel {
         if room == 0 {
             return;
         }
-        let at = self.missed_at.min(n - 1);
+        let at = self.missed_cur.at().min(n - 1);
         // a page is entries, as `missed_key` steps them
         self.page = room;
         self.missed_top = self.missed_top.min(at).max((at + 1).saturating_sub(room));
@@ -2319,7 +2319,7 @@ mod tests {
         let at = p
             .rows
             .iter()
-            .position(|r| *r == Some(p.at))
+            .position(|r| *r == Some(p.cur.at()))
             .expect("the selected row is drawn");
         let (top, bottom, _, _) = p.menu_box.expect("the menu is drawn");
         assert!(
@@ -2448,9 +2448,9 @@ mod tests {
         let moved = |w| {
             let mut p = with(&answer);
             let _ = p.render(w, 20);
-            let (from, rows) = (p.at, p.page.saturating_sub(1).max(1));
+            let (from, rows) = (p.cur.at(), p.page.saturating_sub(1).max(1));
             p.key(daneel_term::Key::PageDown);
-            (p.at - from, rows)
+            (p.cur.at() - from, rows)
         };
         let (wide, rows) = moved(60);
         assert_eq!(wide, rows, "a line a pane");
@@ -2532,7 +2532,7 @@ mod tests {
             y: u16::try_from(first + 1).unwrap(),
             press: true,
         });
-        assert_eq!(q.at, 1, "a click on the second line selects the row");
+        assert_eq!(q.cur.at(), 1, "a click on the second line selects the row");
     }
 
     const MISSED: &str = include_str!("../../../tests/fixtures/panel-missed.json");
@@ -3124,10 +3124,10 @@ mod tests {
         assert!(room > 1 && room < 30, "{t}");
         assert_eq!(p.page, room);
         p.key(Key::PageDown);
-        assert_eq!(p.missed_at, room - 1);
+        assert_eq!(p.missed_cur.at(), room - 1);
         let _ = text(&mut p, 45, 20);
         // it is still in sight
-        assert!(p.missed_at >= p.missed_top && p.missed_at < p.missed_top + room);
+        assert!(p.missed_cur.at() >= p.missed_top && p.missed_cur.at() < p.missed_top + room);
     }
 
     /// With no room for even one entry nothing is drawn, so nothing lands in the rows under it (the footer's).

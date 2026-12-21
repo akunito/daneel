@@ -1,6 +1,7 @@
 //! Board 42's setup popup, first run: five steps, nothing written before the fifth, which shows the change first. The model and its frame;
 //! what is asked (a doctor run, the change, writing it) is the run loop's (Ask).
 
+use crate::cursor::Cursor;
 use crate::view::{
     dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
 };
@@ -67,7 +68,7 @@ pub struct Setup {
     pub not_read: usize,
     /// The included files as the Include lines name them (shown here, never written).
     pub not_read_files: Vec<String>,
-    pub at: usize,
+    at: Cursor<String>,
     pub checks: Vec<(String, Checked)>,
     /// A doctor run or the change is being made: said, and ⏎ waits.
     pub busy: Option<&'static str>,
@@ -110,7 +111,7 @@ impl Setup {
             left_out: Vec::new(),
             not_read: 0,
             not_read_files: Vec::new(),
-            at: 0,
+            at: Cursor::default(),
             checks: Vec::new(),
             busy: None,
             presets,
@@ -130,7 +131,19 @@ impl Setup {
         self.hosts.extend(back);
         self.aside
             .extend(self.hosts.extract_if(.., |h| h.name == me));
-        self.at = self.at.min(self.hosts.len().saturating_sub(1));
+        let hosts = &self.hosts;
+        self.at.follow(
+            |on| hosts.iter().position(|h| h.name == *on),
+            |at| hosts.len().checked_sub(1).map(|last| at.min(last)),
+            |i| hosts.get(i).map(|h| h.name.clone()),
+        );
+        // one's own name did it, and step 2 shows where it is
+        self.at.meant();
+    }
+
+    fn go(&mut self, at: usize) {
+        let on = self.hosts.get(at).map(|h| h.name.clone());
+        self.at.choose(at, on);
     }
 
     fn ticked(&self) -> Vec<Offered> {
@@ -231,10 +244,12 @@ impl Setup {
                 self.naming = true;
                 self.name_was = (std::mem::take(&mut self.name), self.name_from);
             }
-            Key::Up if self.step == 2 && self.at > 0 => self.at -= 1,
-            Key::Down if self.step == 2 && self.at + 1 < self.hosts.len() => self.at += 1,
+            Key::Up if self.step == 2 && self.at.at() > 0 => self.go(self.at.at() - 1),
+            Key::Down if self.step == 2 && self.at.at() + 1 < self.hosts.len() => {
+                self.go(self.at.at() + 1)
+            }
             Key::Char(' ') if self.step == 2 => {
-                if let Some(h) = self.hosts.get_mut(self.at) {
+                if let Some(h) = self.hosts.get_mut(self.at.at()) {
                     h.on = !h.on;
                 }
             }
@@ -323,7 +338,7 @@ impl Setup {
                     }
                     for (i, hst) in self.hosts.iter().enumerate() {
                         let mark = if hst.on { "[x]" } else { "[ ]" };
-                        let style = if i == self.at {
+                        let style = if i == self.at.at() {
                             head_style()
                         } else {
                             words_style()
@@ -1310,6 +1325,22 @@ mod tests {
             "{shared}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R6: this machine's name takes a host out of the list, and the cursor stays on its own.
+    #[test]
+    fn the_cursor_stays_on_its_host() {
+        let mut s = setup();
+        let mut third = s.hosts[0].clone();
+        third.name = "third".to_owned();
+        s.hosts.push(third);
+        s.set_aside();
+        let names: Vec<String> = s.hosts.iter().map(|h| h.name.clone()).collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        s.go(1);
+        s.name = names[0].clone();
+        s.set_aside();
+        assert_eq!((s.at.at(), &s.hosts[0].name), (0, &names[1]));
     }
 
     /// Re-audit: a host set aside for this machine's name comes back with another name; esc gives back where the name came from; only

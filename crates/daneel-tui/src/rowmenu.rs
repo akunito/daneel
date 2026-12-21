@@ -1026,13 +1026,13 @@ mod tests {
         p.mouse(click(64, 0, 0));
         assert!(p.selected().is_some_and(|(_, r)| r.pane_id == 1));
         // a release, or a click on no row, does nothing
-        let before = p.at;
+        let before = p.cur.at();
         p.mouse(Mouse {
             press: false,
             ..click(2, 10, mobile)
         });
         p.mouse(click(2, 10, 0));
-        assert_eq!((p.at, p.menu.is_none()), (before, true));
+        assert_eq!((p.cur.at(), p.menu.is_none()), (before, true));
     }
 
     /// Audit D4b: a paste while renaming is the name's, and under the menu nothing; the wheel under the menu moves its choice, not the

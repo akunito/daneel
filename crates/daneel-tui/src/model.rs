@@ -1,3 +1,4 @@
+use crate::cursor::Cursor;
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
 use daneel_term::{Key, Style, styled};
@@ -184,9 +185,8 @@ pub struct Panel {
     /// Board 43 C: no other host answers; and what this machine's line says then.
     pub(crate) silent: bool,
     pub(crate) own_line: String,
-    selected: Option<Id>,
-    /// The line of the selected pane, and of where it was once it is gone.
-    pub(crate) at: usize,
+    /// The selected pane, and its line. The queue's and the missed list's slide each by itself: one is under the other.
+    pub(crate) cur: Cursor<Id>,
     pub(crate) top: usize,
     /// Moved past the first or the last pane, to what there is beyond: the selected one need not be in sight.
     pub(crate) beyond: bool,
@@ -201,14 +201,8 @@ pub struct Panel {
     pub(crate) missed_seen: Vec<u64>,
     /// The listed entries, newest first: host and entry, as indexes into `hosts`.
     pub(crate) missed_rows: Vec<(usize, usize)>,
-    pub(crate) missed_at: usize,
-    /// The pane of the entry under the cursor (there is one entry a pane): news that reorders the list moves the cursor with it (F0, an index
-    /// alone slid to another pane).
-    missed_on: Option<Id>,
-    /// News took the selected one away, and what is under the cursor now was chosen by nobody: the first key that would act on it says so. Until
-    /// then, or until the cursor or the filter is moved, whatever other keys come. The queue's and the missed list's: one is under the other.
-    slid: bool,
-    missed_slid: bool,
+    /// By the entry's pane (there is one entry a pane).
+    pub(crate) missed_cur: Cursor<Id>,
     /// The pane one's own x or z last acted on, as it was then, and when: if that makes it leave the list (x under a filter), the next one is
     /// what one goes on with. Only that: once the pane is seen changed and still listed, the key has done what it does (audit A2).
     pub(crate) acted: Option<(
@@ -262,8 +256,7 @@ impl Panel {
             tabs: Vec::new(),
             silent: false,
             own_line: String::new(),
-            selected: None,
-            at: 0,
+            cur: Cursor::default(),
             top: 0,
             beyond: false,
             page: 1,
@@ -271,10 +264,7 @@ impl Panel {
             missed_open: false,
             missed_seen: Vec::new(),
             missed_rows: Vec::new(),
-            missed_at: 0,
-            missed_on: None,
-            slid: false,
-            missed_slid: false,
+            missed_cur: Cursor::default(),
             acted: None,
             missed_top: 0,
         }
@@ -283,7 +273,7 @@ impl Panel {
     /// `now`: Unix time.
     pub fn news(&mut self, answer: Answer, now: i64) {
         self.now = now;
-        let was = self.selected.clone();
+        let was = self.was();
         self.trouble = match answer {
             Answer::Hosts(mut hosts) => {
                 // A service that has just started knows nothing of a host yet. What it last said is no longer sure, but not gone either.
@@ -335,15 +325,22 @@ impl Panel {
         self.settle(was);
     }
 
-    /// After the list was arranged by something else than a key: whether another one is under the cursor than `was`.
-    fn settle(&mut self, was: Option<Id>) {
+    /// What is selected, for `settle`.
+    fn was(&self) -> (Option<Id>, bool) {
+        (self.cur.on().cloned(), self.cur.slid())
+    }
+
+    /// After the list was arranged by something else than a key: one's own x or z may be what took the selected one away.
+    fn settle(&mut self, (was, slid): (Option<Id>, bool)) {
         let now = self.selected().map(|(_, p)| (p.state, p.snoozed));
-        if was.is_some() && self.selected != was {
+        if was.is_some() && self.cur.on() != was.as_ref() {
             let own = self
                 .acted
                 .take()
                 .is_some_and(|(id, _, at)| Some(id) == was && at.elapsed() < ACTED);
-            self.slid |= !own;
+            if own && !slid {
+                self.cur.meant();
+            }
         } else if self.acted.as_ref().is_some_and(|a| Some(a.1) != now) {
             self.acted = None;
         }
@@ -388,9 +385,7 @@ impl Panel {
         for c in text.chars() {
             self.type_in(c);
         }
-        self.at = 0;
-        self.arrange();
-        self.slid = false;
+        self.arrange_from_the_top();
     }
 
     fn type_in(&mut self, c: char) {
@@ -418,7 +413,7 @@ impl Panel {
             return self.missed_key(k);
         }
         if self.typing {
-            let (before, at) = (self.filter.clone(), self.at);
+            let before = self.filter.clone();
             match k {
                 Key::Char(c) => self.type_in(c),
                 Key::Backspace => drop(self.filter.pop()),
@@ -432,14 +427,9 @@ impl Panel {
                 Key::Down => self.step(1),
                 _ => {}
             }
-            if self.filter != before || self.at != at {
-                self.slid = false;
-            }
             if self.filter != before {
-                // The first match, unless what is selected is one too.
-                self.at = 0;
+                self.arrange_from_the_top();
             }
-            self.arrange();
             return Then::Stay;
         }
         match with_name(k, |n| self.keys.find(n)) {
@@ -451,7 +441,6 @@ impl Panel {
     /// What `d` does on the list: from its key, or from the help's find (board 31: ⏎ on a found row does it). `esc`: it came as Esc.
     pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
         self.acted = None;
-        let at = self.at;
         match d {
             Do::Close if esc && self.narrowed() => {
                 self.filter.clear();
@@ -476,7 +465,7 @@ impl Panel {
             | Do::Host
             | Do::Wake
             | Do::CloseView) => {
-                if self.selected().is_some() && std::mem::take(&mut self.slid) {
+                if self.selected().is_some() && self.cur.takes_slid() {
                     self.beyond = false;
                     self.brief(SLID.to_owned());
                     return Then::Stay;
@@ -486,7 +475,7 @@ impl Panel {
                     return Then::Stay;
                 }
                 if d == Do::New {
-                    return match self.lines.get(self.at) {
+                    return match self.lines.get(self.cur.at()) {
                         Some(Line::Pane { host, pane, .. }) => {
                             let h = &self.hosts[*host];
                             Then::NewAt(Some(h.name.clone()), self.path(h, &h.panes[*pane]))
@@ -504,9 +493,7 @@ impl Panel {
                     None => Some(0),
                     Some(i) => Some(i + 1).filter(|i| *i < STATES),
                 };
-                self.at = 0;
-                self.arrange();
-                self.slid = false;
+                self.arrange_from_the_top();
             }
             Do::Filter => self.typing = true,
             Do::Help => self.help = true,
@@ -519,9 +506,6 @@ impl Panel {
             Do::Last => self.step(isize::MAX),
             Do::NextGroup => self.group(true),
             Do::PrevGroup => self.group(false),
-        }
-        if self.at != at {
-            self.slid = false;
         }
         Then::Stay
     }
@@ -556,11 +540,7 @@ impl Panel {
             } else if self.menu.is_some() {
                 self.menu_step(by);
             } else {
-                let at = self.at;
                 self.step(by);
-                if self.at != at {
-                    self.slid = false;
-                }
             }
             return Then::Stay;
         }
@@ -598,7 +578,7 @@ impl Panel {
             return Then::Stay;
         };
         self.select(line);
-        self.slid = false;
+        self.cur.meant();
         if m.button == 2 {
             self.open_menu();
         }
@@ -612,7 +592,7 @@ impl Panel {
 
     /// panel.show_shells.
     pub fn show_shells(&mut self, on: bool) {
-        let was = self.selected.clone();
+        let was = self.was();
         self.show_shells = on;
         self.arrange();
         self.settle(was);
@@ -627,8 +607,7 @@ impl Panel {
     /// Only the panes in one state, by its name in `STATE_NAMES`; another name is all of them.
     pub fn only(&mut self, state: &str) {
         self.only = STATE_NAMES.iter().position(|s| *s == state);
-        self.at = 0;
-        self.arrange();
+        self.arrange_from_the_top();
     }
 
     /// Where exports go, as the export menu shows it.
@@ -672,7 +651,7 @@ impl Panel {
 
     /// The selected pane and its host.
     pub(crate) fn selected(&self) -> Option<(&HostPanes, &PaneRow)> {
-        match self.lines.get(self.at)? {
+        match self.lines.get(self.cur.at())? {
             Line::Pane { host, pane, .. } => {
                 let h = &self.hosts[*host];
                 Some((h, &h.panes[*pane]))
@@ -682,17 +661,38 @@ impl Panel {
     }
 
     fn select(&mut self, at: usize) {
-        if self.at != at {
+        if self.cur.at() != at {
             self.beyond = false;
         }
-        self.at = at;
-        self.selected = self.selected().map(|(h, p)| id(h, p));
+        let on = self.id_at(at);
+        self.cur.choose(at, on);
+    }
+
+    fn id_at(&self, at: usize) -> Option<Id> {
+        id_of(&self.hosts, self.lines.get(at)?)
+    }
+
+    /// R6, for the random sequences: each cursor's item is the one at its index.
+    #[cfg(test)]
+    pub(crate) fn cursors_hold(&self) -> bool {
+        let queue = self.id_at(self.cur.at());
+        let row = self.missed_rows.get(self.missed_cur.at());
+        let missed = row.map(|&r| missed_id(&self.hosts, r));
+        (queue.is_none() || queue.as_ref() == self.cur.on())
+            && (!self.missed_open || missed.is_none() || missed.as_ref() == self.missed_cur.on())
+    }
+
+    /// Another filter: the first match, unless what is selected is one too, and either was asked for.
+    fn arrange_from_the_top(&mut self) {
+        self.cur.restart();
+        self.arrange();
+        self.cur.meant();
     }
 
     /// So many panes on, as far as there are any; past the last one the list itself moves.
     fn step(&mut self, n: isize) {
         let panes = || (0..self.lines.len()).filter(|&i| is_pane(&self.lines[i]));
-        let now = panes().position(|i| i == self.at);
+        let now = panes().position(|i| i == self.cur.at());
         let next = now.map(|now| {
             let last = panes().count() - 1;
             now.saturating_add_signed(n).min(last)
@@ -703,7 +703,7 @@ impl Panel {
             self.top = self.top.saturating_add_signed(n);
             return;
         }
-        let to = next.and_then(|n| panes().nth(n)).unwrap_or(self.at);
+        let to = next.and_then(|n| panes().nth(n)).unwrap_or(self.cur.at());
         self.select(to);
     }
 
@@ -721,9 +721,9 @@ impl Panel {
             return;
         }
         // rows walked from the selected line's start, kept as the walk goes (line_offset each step would make a page O(n²))
-        let mut to = self.at;
+        let mut to = self.cur.at();
         let mut moved = false;
-        let mut j = self.at;
+        let mut j = self.cur.at();
         let mut walked = 0usize;
         while let Some(next) = if down {
             j.checked_add(1)
@@ -768,9 +768,9 @@ impl Panel {
                 .filter(|&i| is_pane(&self.lines[i]) && !is_pane(&self.lines[i - 1]))
         };
         let to = if next {
-            firsts().find(|i| *i > self.at)
+            firsts().find(|i| *i > self.cur.at())
         } else {
-            let own = firsts().take_while(|i| *i <= self.at).last();
+            let own = firsts().take_while(|i| *i <= self.cur.at()).last();
             firsts().take_while(|i| Some(*i) != own).last()
         };
         if let Some(i) = to {
@@ -861,33 +861,33 @@ impl Panel {
                 lines.push(line(o, false));
             }
         }
-        let is = |l: &Line| match (l, &self.selected) {
-            (Line::Pane { host, pane, .. }, Some(s)) => {
-                let h = &hosts[*host];
-                h.panes[*pane].pane_id == s.pane && h.server == s.server && h.name == s.host
-            }
-            _ => false,
-        };
-        let found = lines.iter().position(is);
-        // Gone: whatever is there now, or the next, or the one before.
-        let near = || {
-            let at = self.at.min(lines.len());
-            let after = (at..lines.len()).find(|&i| is_pane(&lines[i]));
-            after.or_else(|| (0..at).rev().find(|&i| is_pane(&lines[i])))
-        };
-        let at = found.or_else(near).unwrap_or(0);
         let listed = lines
             .iter()
             .filter(|l| matches!(l, Line::Pane { .. }))
             .count();
         self.counted = (listed, hosts.iter().map(|h| h.panes.len()).sum());
-        self.lines = lines;
-        // With nothing to select, as under a filter that nothing matches, it is for later.
-        if is_pane_at(&self.lines, at) {
-            self.select(at);
-        } else {
-            self.at = at;
+        let at = self.cur.at();
+        self.cur.follow(
+            |s| {
+                lines.iter().position(|l| {
+                    matches!(l, Line::Pane { host, pane, .. } if {
+                        let h = &hosts[*host];
+                        h.panes[*pane].pane_id == s.pane && h.server == s.server && h.name == s.host
+                    })
+                })
+            },
+            // Gone: whatever is there now, or the next, or the one before.
+            |at| {
+                let at = at.min(lines.len());
+                let after = (at..lines.len()).find(|&i| is_pane(&lines[i]));
+                after.or_else(|| (0..at).rev().find(|&i| is_pane(&lines[i])))
+            },
+            |i| id_of(hosts, &lines[i]),
+        );
+        if self.cur.at() != at && is_pane_at(&lines, self.cur.at()) {
+            self.beyond = false;
         }
+        self.lines = lines;
         self.menu_still_holds();
     }
 }
@@ -911,31 +911,23 @@ impl Panel {
             std::cmp::Reverse((e.at, e.id))
         });
         if self.missed_open {
-            let hosts = &self.hosts;
-            if let Some(on) = &self.missed_on {
-                let is = |&(h, m): &(usize, usize)| {
-                    let (h, e) = (&hosts[h], &hosts[h].missed[m]);
-                    e.pane == on.pane && Some(e.server) == on.server && h.name == on.host
-                };
-                match self.missed_rows.iter().position(is) {
-                    Some(i) => self.missed_at = i,
-                    None => self.missed_slid = true,
-                }
-            }
-            self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
-            self.missed_pin();
+            let (hosts, rows) = (&self.hosts, &self.missed_rows);
+            self.missed_cur.follow(
+                |on| {
+                    rows.iter().position(|&(h, m)| {
+                        let (h, e) = (&hosts[h], &hosts[h].missed[m]);
+                        e.pane == on.pane && Some(e.server) == on.server && h.name == on.host
+                    })
+                },
+                |at| rows.len().checked_sub(1).map(|last| at.min(last)),
+                |i| rows.get(i).map(|&r| missed_id(hosts, r)),
+            );
         }
     }
 
-    fn missed_pin(&mut self) {
-        self.missed_on = self.missed_rows.get(self.missed_at).map(|&(h, m)| {
-            let (h, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
-            Id {
-                host: h.name.clone(),
-                server: Some(e.server),
-                pane: e.pane,
-            }
-        });
+    fn missed_choose(&mut self, at: usize) {
+        let on = self.missed_rows.get(at).map(|&r| missed_id(&self.hosts, r));
+        self.missed_cur.choose(at, on);
     }
 
     fn missed_show(&mut self) {
@@ -944,9 +936,7 @@ impl Panel {
         }
         self.missed_open = true;
         self.missed_seen.clear();
-        self.missed_at = 0;
-        self.missed_on = None;
-        self.missed_slid = false;
+        self.missed_cur = Cursor::default();
         self.missed_top = 0;
         self.missed_arrange();
     }
@@ -976,61 +966,36 @@ impl Panel {
     }
 
     fn missed_key(&mut self, k: Key) -> Then {
-        let at = self.missed_at;
-        let then = self.missed_move(k);
-        if self.missed_at != at {
-            self.missed_slid = false;
-        }
-        self.missed_pin();
-        then
-    }
-
-    fn missed_move(&mut self, k: Key) -> Then {
+        let at = self.missed_cur.at();
         let last = self.missed_rows.len().saturating_sub(1);
         let page = self.page.saturating_sub(1).max(1);
-        match with_name(k, |n| self.keys.find(n)) {
-            Some(Do::Close) if k == Key::Esc => self.missed_back(),
-            Some(Do::Close) => Then::Close,
-            Some(Do::Missed) => self.missed_back(),
+        let to = match with_name(k, |n| self.keys.find(n)) {
+            Some(Do::Close) if k == Key::Esc => return self.missed_back(),
+            Some(Do::Close) => return Then::Close,
+            Some(Do::Missed) => return self.missed_back(),
+            Some(Do::Open) => return self.missed_go(),
             Some(Do::Help) => {
                 self.help = true;
-                Then::Stay
+                return Then::Stay;
             }
-            Some(Do::Down) => {
-                self.missed_at = (self.missed_at + 1).min(last);
-                Then::Stay
-            }
-            Some(Do::Up) => {
-                self.missed_at = self.missed_at.saturating_sub(1);
-                Then::Stay
-            }
-            Some(Do::PageDown) => {
-                self.missed_at = (self.missed_at + page).min(last);
-                Then::Stay
-            }
-            Some(Do::PageUp) => {
-                self.missed_at = self.missed_at.saturating_sub(page);
-                Then::Stay
-            }
-            Some(Do::First) => {
-                self.missed_at = 0;
-                Then::Stay
-            }
-            Some(Do::Last) => {
-                self.missed_at = last;
-                Then::Stay
-            }
-            Some(Do::Open) => self.missed_go(),
-            _ => Then::Stay,
-        }
+            Some(Do::Down) => (at + 1).min(last),
+            Some(Do::Up) => at.saturating_sub(1),
+            Some(Do::PageDown) => (at + page).min(last),
+            Some(Do::PageUp) => at.saturating_sub(page),
+            Some(Do::First) => 0,
+            Some(Do::Last) => last,
+            _ => return Then::Stay,
+        };
+        self.missed_choose(to);
+        Then::Stay
     }
 
     /// ⏎ on an entry: to its pane as the queue's ⏎ does, if it is still there.
     pub(crate) fn missed_go(&mut self) -> Then {
-        let Some(&(h, m)) = self.missed_rows.get(self.missed_at) else {
+        let Some(&(h, m)) = self.missed_rows.get(self.missed_cur.at()) else {
             return Then::Stay;
         };
-        if std::mem::take(&mut self.missed_slid) {
+        if self.missed_cur.takes_slid() {
             self.say(SLID);
             return Then::Stay;
         }
@@ -1052,6 +1017,26 @@ impl Panel {
                 pane: e.pane,
             }
         }
+    }
+}
+
+/// The pane of a missed entry.
+fn missed_id(hosts: &[HostPanes], (h, m): (usize, usize)) -> Id {
+    let (h, e) = (&hosts[h], &hosts[h].missed[m]);
+    Id {
+        host: h.name.clone(),
+        server: Some(e.server),
+        pane: e.pane,
+    }
+}
+
+fn id_of(hosts: &[HostPanes], l: &Line) -> Option<Id> {
+    match l {
+        Line::Pane { host, pane, .. } => {
+            let h = &hosts[*host];
+            Some(id(h, &h.panes[*pane]))
+        }
+        _ => None,
     }
 }
 

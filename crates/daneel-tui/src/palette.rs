@@ -1,6 +1,7 @@
 //! The command palette (board Palette, docs/img/palette.png): Daneel's actions, every agent's pane and every host, found by a few letters, the ones used
 //! often and lately first. `prefix v`.
 
+use crate::cursor::Cursor;
 use crate::fuzzy::score;
 use crate::recent::Uses;
 use daneel_client::menu::{HostState, state_of};
@@ -81,7 +82,7 @@ const ACTIONS: [(&str, &str, &str); 9] = [
 pub(crate) struct Item {
     pub(crate) kind: Kind,
     /// For `Uses`: never a name that a pane or a host chose.
-    id: String,
+    pub(crate) id: String,
     pub(crate) label: String,
     /// Where the state words begin in the label, in characters, and their colour.
     state_at: Option<(usize, Style)>,
@@ -101,9 +102,8 @@ pub struct Palette {
     pub(crate) needle: String,
     /// Score, item, the matched characters. Kept, not made anew at each key.
     pub(crate) shown: Vec<(i32, usize, u128)>,
-    pub(crate) sel: usize,
-    /// News took the chosen one away: the first ⏎ says so instead of running what slid under the cursor (F0).
-    slid: bool,
+    /// Of `shown`, by the item's id.
+    pub(crate) cur: Cursor<String>,
     top: usize,
     said: Option<String>,
     uses: Uses,
@@ -181,8 +181,7 @@ impl Palette {
             items: Vec::new(),
             needle: String::new(),
             shown: Vec::new(),
-            sel: 0,
-            slid: false,
+            cur: Cursor::default(),
             top: 0,
             said: None,
             closest: None,
@@ -216,7 +215,6 @@ impl Palette {
     }
 
     fn build(&mut self, hosts: &[HostPanes]) {
-        let was = self.selected().map(|i| self.items[i].id.clone());
         // ↓ took the offered closest one: a search does not find it again
         let offered = self.taken;
         self.items.clear();
@@ -388,19 +386,29 @@ impl Palette {
             i.lately = self.uses.lately(&i.id, self.now);
         }
         self.refilter();
-        let Some(id) = was else { return };
-        if let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id) {
-            self.sel = at;
-        } else if offered
+        if offered
             && self.shown.is_empty()
-            && let Some(i) = self.items.iter().position(|i| i.id == id)
+            && let Some(i) = self
+                .cur
+                .on()
+                .and_then(|id| self.items.iter().position(|i| i.id == *id))
         {
             self.closest = None;
             self.shown.push((0, i, 0));
             self.taken = true;
-        } else {
-            self.slid = true;
         }
+        self.cur.restart();
+        let (items, shown) = (&self.items, &self.shown);
+        self.cur.follow(
+            |id| shown.iter().position(|s| items[s.1].id == *id),
+            |_| (!shown.is_empty()).then_some(0),
+            |at| shown.get(at).map(|s| items[s.1].id.clone()),
+        );
+    }
+
+    fn choose(&mut self, at: usize) {
+        let on = self.shown.get(at).map(|s| self.items[s.1].id.clone());
+        self.cur.choose(at, on);
     }
 
     fn refilter(&mut self) {
@@ -430,7 +438,6 @@ impl Palette {
                 i,
             )
         });
-        self.sel = 0;
         self.top = 0;
         self.closest = None;
         self.taken = false;
@@ -451,7 +458,7 @@ impl Palette {
     }
 
     fn selected(&self) -> Option<usize> {
-        self.shown.get(self.sel).map(|s| s.1)
+        self.shown.get(self.cur.at()).map(|s| s.1)
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -469,18 +476,16 @@ impl Palette {
 
     /// The needle is another: whatever the cursor is on now was asked for.
     fn typed(&mut self) {
-        self.slid = false;
         self.refilter();
+        self.choose(0);
+        self.cur.meant();
     }
 
     pub fn key(&mut self, k: Key) -> Then {
         self.said = None;
-        let sel = self.sel;
         match k {
             Key::Esc | Key::Ctrl('c') => return Then::Close,
-            Key::Tab | Key::Enter
-                if self.selected().is_some() && std::mem::take(&mut self.slid) =>
-            {
+            Key::Tab | Key::Enter if self.selected().is_some() && self.cur.takes_slid() => {
                 self.said = Some(crate::model::SLID.to_owned());
             }
             Key::Char(c) if !c.is_control() && self.needle.len() < MAX_NEEDLE => {
@@ -496,16 +501,19 @@ impl Palette {
                 self.needle.clear();
                 self.typed();
             }
-            Key::Up | Key::Ctrl('p') => self.sel = self.sel.saturating_sub(1),
+            Key::Up | Key::Ctrl('p') => self.choose(self.cur.at().saturating_sub(1)),
             Key::Down | Key::Ctrl('n') => match self.closest.take() {
                 // board 43 D: the closest is offered; ↓ takes it into the list, where ⏎ runs it
                 Some(c) if self.shown.is_empty() => {
                     self.shown.push((0, c, 0));
                     self.taken = true;
-                    self.slid = false;
-                    self.sel = 0;
+                    self.choose(0);
+                    self.cur.meant();
                 }
-                _ => self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1)),
+                _ => {
+                    let last = self.shown.len().saturating_sub(1);
+                    self.choose((self.cur.at() + 1).min(last));
+                }
             },
             Key::Tab => {
                 if let Some(i) = self.selected() {
@@ -524,9 +532,8 @@ impl Palette {
                     let id = self.items[i].id.clone();
                     self.needle = n;
                     self.refilter();
-                    if let Some(at) = self.shown.iter().position(|s| self.items[s.1].id == id) {
-                        self.sel = at;
-                    }
+                    let at = self.shown.iter().position(|s| self.items[s.1].id == id);
+                    self.choose(at.unwrap_or(0));
                 }
             }
             Key::Enter => {
@@ -542,9 +549,6 @@ impl Palette {
                 }
             }
             _ => {}
-        }
-        if self.sel != sel {
-            self.slid = false;
         }
         Then::Stay
     }
@@ -616,10 +620,10 @@ impl Palette {
         }
         let foot = if big { 5 } else { 1 };
         let rows = h.saturating_sub(y + foot);
-        if self.sel < self.top {
-            self.top = self.sel;
-        } else if rows > 0 && self.sel >= self.top + rows {
-            self.top = self.sel + 1 - rows;
+        if self.cur.at() < self.top {
+            self.top = self.cur.at();
+        } else if rows > 0 && self.cur.at() >= self.top + rows {
+            self.top = self.cur.at() + 1 - rows;
         }
         if self.shown.is_empty() {
             self.nothing(&mut f, y, big);
@@ -650,7 +654,7 @@ impl Palette {
             let Some(&(_, i, mask)) = self.shown.get(self.top + r) else {
                 break;
             };
-            self.row(&mut f, y + r, i, mask, self.top + r == self.sel);
+            self.row(&mut f, y + r, i, mask, self.top + r == self.cur.at());
         }
         if big {
             rule(&mut f, h - 5);
@@ -1302,9 +1306,9 @@ mod tests {
             .selected()
             .is_some_and(|i| p.items[i].label.starts_with("host-b"))
         {
-            let was = p.sel;
+            let was = p.cur.at();
             p.key(Key::Down);
-            assert_ne!(was, p.sel, "host-b is listed");
+            assert_ne!(was, p.cur.at(), "host-b is listed");
         }
         p.news(&hosts(r#""ask""#)[..1]);
         assert_eq!(p.key(Key::Enter), Then::Stay);

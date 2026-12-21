@@ -1,6 +1,7 @@
 //! Boards 37–40's settings popup (D6): the model. The registry's keys in the board's sections, each one's value and where it comes from
 //! (config explain), what is pending, and Apply. The frame is draw's; what needs the disk (a check, Apply, a reload) is the popup loop's (Ask).
 
+use crate::cursor::Cursor;
 pub use crate::settings_draw::broken_frame;
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
@@ -432,7 +433,8 @@ pub struct Settings {
     pub fields: Vec<Field>,
     pub section: Section,
     /// The row among what is shown.
-    pub row: usize,
+    /// The rows are the hosts table's, then the section's fields, then the token table's.
+    cur: Cursor<Row>,
     pub pending: Vec<Pending>,
     /// The text being typed into the current field (⏎ edit).
     pub edit: Option<String>,
@@ -479,8 +481,10 @@ pub struct Settings {
 }
 
 /// What the cursor is on, whatever its row becomes.
-enum Spot {
+#[derive(Clone, Debug)]
+enum Row {
     Host(String),
+    /// A field or a token by its key, and how far below the hosts it is.
     Below(Option<String>, usize),
 }
 
@@ -513,7 +517,7 @@ impl Settings {
         let mut s = Settings {
             fields,
             section,
-            row: 0,
+            cur: Cursor::default(),
             pending: Vec::new(),
             edit: None,
             prompt: None,
@@ -558,7 +562,7 @@ impl Settings {
         }
         let n = self.shown().len();
         daneel_core::theme::TOKENS
-            .get(self.row.checked_sub(n)?)
+            .get(self.cur.at().checked_sub(n)?)
             .copied()
     }
 
@@ -700,38 +704,76 @@ impl Settings {
 
     /// The files' order of the hosts, from `Layers::host_order`.
     pub fn set_order(&mut self, order: Vec<String>) {
-        let on = self.spot();
         self.order = order;
-        self.rehost();
-        self.go_back(on);
+        self.relist(false);
     }
 
-    /// What the row is on, for after the hosts or the fields changed: a host by its name, a field by its key (a search lists the hosts' fields
-    /// too), else how far below the hosts it is. A row's number alone slid to another host (F0).
-    fn spot(&self) -> Spot {
-        if let Some(h) = self.host_at() {
-            return Spot::Host(h.to_owned());
+    pub fn row(&self) -> usize {
+        self.cur.at()
+    }
+
+    /// To that row, if there is one.
+    pub fn go(&mut self, row: usize) {
+        let row = row.min(self.rows().saturating_sub(1));
+        let on = self.row_id(row);
+        self.cur.choose(row, Some(on));
+    }
+
+    fn row_id(&self, row: usize) -> Row {
+        let hosts = self.host_rows();
+        if row < hosts {
+            return Row::Host(self.hosts()[row].to_owned());
         }
-        let below = self.row.saturating_sub(self.host_rows());
+        let below = row - hosts;
         let shown = self.shown();
-        let key = shown.get(below).map(|&i| self.fields[i].key.clone());
-        Spot::Below(key, below)
+        let key = match shown.get(below) {
+            Some(&i) => Some(self.fields[i].key.clone()),
+            None if self.theme_table() => daneel_core::theme::TOKENS
+                .get(below - shown.len())
+                .map(|t| format!("{TOKEN_PREFIX}{t}")),
+            None => None,
+        };
+        Row::Below(key, below)
     }
 
-    fn go_back(&mut self, on: Spot) {
-        match on {
-            Spot::Host(h) => {
-                if let Some(i) = self.hosts().iter().position(|x| *x == h) {
-                    self.row = i;
-                }
-            }
-            Spot::Below(key, below) => {
-                let shown = self.shown();
-                let at = key.and_then(|k| shown.iter().position(|&i| self.fields[i].key == k));
-                self.row = self.host_rows() + at.unwrap_or(below);
-            }
+    /// The row of a field that is listed or of a token on the table.
+    fn row_of(&self, key: &str) -> Option<usize> {
+        let shown = self.shown();
+        let field = shown.iter().position(|&i| self.fields[i].key == key);
+        let token = || {
+            let t = key
+                .strip_prefix(TOKEN_PREFIX)
+                .filter(|_| self.theme_table())?;
+            let i = daneel_core::theme::TOKENS.iter().position(|x| *x == t)?;
+            Some(shown.len() + i)
+        };
+        Some(self.host_rows() + field.or_else(token)?)
+    }
+
+    /// After the hosts, the fields or their order changed: the cursor follows its host or its key (a search lists the hosts' fields too), else
+    /// it stays as far below the hosts as it was (F0). `own`: a key of one's own did it, which is no slide.
+    fn relist(&mut self, own: bool) {
+        self.rehost();
+        let slid = self.cur.slid();
+        let (hosts, rows) = (self.host_rows(), self.rows());
+        let below = match self.cur.on() {
+            Some(Row::Below(_, b)) => Some(*b),
+            _ => None,
+        };
+        let mut cur = std::mem::take(&mut self.cur);
+        cur.follow(
+            |on| match on {
+                Row::Host(h) if self.table() => self.hosts().iter().position(|x| x == h),
+                Row::Below(Some(k), _) => self.row_of(k),
+                _ => None,
+            },
+            |at| Some(below.map_or(at, |b| hosts + b).min(rows.saturating_sub(1))),
+            |i| Some(self.row_id(i)),
+        );
+        self.cur = cur;
+        if own && !slid {
+            self.cur.meant();
         }
-        self.clamp();
     }
 
     fn scan_hosts(&self) -> Vec<&str> {
@@ -821,7 +863,7 @@ impl Settings {
         if !self.table() {
             return None;
         }
-        self.hosts().get(self.row).copied()
+        self.hosts().get(self.cur.at()).copied()
     }
 
     /// The key of the cell the cursor is on.
@@ -885,23 +927,18 @@ impl Settings {
     /// The field the row is on; on a host row, the cell's, when it has one.
     pub fn current(&self) -> Option<&Field> {
         let h = self.host_rows();
-        if self.row < h {
+        if self.cur.at() < h {
             let key = self.cell_key()?;
             return self.fields.iter().find(|f| f.key == key);
         }
         let shown = self.shown();
-        match shown.get(self.row - h) {
+        match shown.get(self.cur.at() - h) {
             Some(&i) => Some(&self.fields[i]),
             None => {
                 let key = format!("{TOKEN_PREFIX}{}", self.token_at()?);
                 self.fields.iter().find(|f| f.key == key)
             }
         }
-    }
-
-    /// The row on a field that is there (audit D6a 9).
-    fn clamp(&mut self) {
-        self.row = self.row.min(self.rows().saturating_sub(1));
     }
 
     /// Whether the cursor is on a cell of this machine's own row that is built in: not its alias, nor its `on` where a file switched it off
@@ -1051,7 +1088,7 @@ impl Settings {
     /// Pasted, not typed (audit D6a 5): into the value or the search being typed, up to the first line's end; never a command.
     pub fn paste(&mut self, text: &str) {
         self.paste_in(text);
-        self.rehost();
+        self.relist(true);
     }
 
     fn paste_in(&mut self, text: &str) {
@@ -1072,7 +1109,7 @@ impl Settings {
             t.push_str(&line);
         } else if let (Some(q), true) = (&mut self.search, self.typing) {
             q.push_str(&line);
-            self.row = 0;
+            self.go(0);
         }
     }
 
@@ -1303,7 +1340,7 @@ impl Settings {
 
     pub fn key(&mut self, k: Key) -> Option<Ask> {
         let ask = self.key_in(k);
-        self.rehost();
+        self.relist(true);
         ask
     }
 
@@ -1356,10 +1393,17 @@ impl Settings {
                 }
                 _ => {}
             }
-            self.row = 0;
+            self.go(0);
             return None;
         }
-        let rows = self.rows();
+        let acts = matches!(
+            k,
+            Key::Enter | Key::Char(' ' | 'u' | 'Z' | 'E' | 'y' | 'I' | 'D' | 'X')
+        );
+        if acts && self.cur.takes_slid() {
+            self.said = Some(crate::model::SLID.to_owned());
+            return None;
+        }
         match k {
             Key::Tab | Key::BackTab if self.host_at().is_some() => {
                 let n = CELLS.len();
@@ -1369,10 +1413,10 @@ impl Settings {
                     (self.cell + n - 1) % n
                 };
             }
-            Key::Up => self.row = self.row.saturating_sub(1),
-            Key::Down => self.row = (self.row + 1).min(rows.saturating_sub(1)),
-            Key::Home => self.row = 0,
-            Key::End => self.row = rows.saturating_sub(1),
+            Key::Up => self.go(self.row().saturating_sub(1)),
+            Key::Down => self.go(self.row() + 1),
+            Key::Home => self.go(0),
+            Key::End => self.go(usize::MAX),
             Key::Left | Key::Right if self.search.is_none() => {
                 let i = Section::ALL
                     .iter()
@@ -1385,12 +1429,12 @@ impl Settings {
                     (i + 1) % n
                 };
                 self.section = Section::ALL[i];
-                self.row = 0;
+                self.go(0);
             }
             Key::Char('/') => {
                 self.search = Some(String::new());
                 self.typing = true;
-                self.row = 0;
+                self.go(0);
             }
             Key::Char('K') => self.keys_check = !self.keys_check,
             Key::Char('+') if self.table() => return self.start_adding(),
@@ -1446,30 +1490,16 @@ impl Settings {
                     let host = key
                         .strip_prefix(HOSTS_PREFIX)
                         .and_then(|r| r.rsplit_once('.'));
-                    self.row = match host {
+                    let row = match host {
                         Some((h, part)) if self.table() => {
                             if let Some(c) = CELLS.iter().position(|c| *c == part) {
                                 self.cell = c;
                             }
                             self.hosts().iter().position(|x| *x == h).unwrap_or(0)
                         }
-                        _ if key.starts_with(TOKEN_PREFIX) && self.theme_table() => {
-                            let t = key.strip_prefix(TOKEN_PREFIX).unwrap_or_default();
-                            self.shown().len()
-                                + daneel_core::theme::TOKENS
-                                    .iter()
-                                    .position(|x| *x == t)
-                                    .unwrap_or(0)
-                        }
-                        _ => {
-                            self.host_rows()
-                                + self
-                                    .shown()
-                                    .iter()
-                                    .position(|&i| self.fields[i].key == key)
-                                    .unwrap_or(0)
-                        }
+                        _ => self.row_of(&key).unwrap_or(self.host_rows()),
                     };
+                    self.go(row);
                 }
             }
             Key::Enter if self.host_at().is_some() => {
@@ -1506,8 +1536,7 @@ impl Settings {
             Key::Char('U') => {
                 self.pending.clear();
                 self.adding = None;
-                self.rehost();
-                self.clamp();
+                self.relist(true);
                 self.said = Some("every change reverted".to_owned());
             }
             Key::Char('Z') => {
@@ -1687,8 +1716,7 @@ impl Settings {
             self.pending.retain(|p| !p.key.starts_with(&own));
         }
         self.said = Some(format!("adding {} cancelled", a.name));
-        self.rehost();
-        self.clamp();
+        self.relist(true);
         Some(Ask::Check)
     }
 
@@ -1790,7 +1818,7 @@ impl Settings {
                 self.pushed(format!("{own}.enabled"), "false".to_owned());
                 self.rehost();
                 if let Some(i) = self.hosts().iter().position(|h| *h == a.name) {
-                    self.row = i;
+                    self.go(i);
                     self.cell = 0;
                 }
                 a.step = 4;
@@ -1813,8 +1841,7 @@ impl Settings {
             if self.adding.as_ref().is_some_and(|a| a.name == h) {
                 self.adding = None;
             }
-            self.rehost();
-            self.clamp();
+            self.relist(true);
             self.said = Some(format!(
                 "{h} was not written: its pending changes are dropped"
             ));
@@ -1941,7 +1968,7 @@ impl Settings {
     /// P's file, read: what it says of the preset and of `panel.keys.*` becomes pending, as typed values do; the rest is counted, not read.
     pub fn import(&mut self, tree: &Json) {
         self.import_in(tree);
-        self.rehost();
+        self.relist(true);
     }
 
     fn import_in(&mut self, tree: &Json) {
@@ -2068,10 +2095,9 @@ impl Settings {
         failed: Option<&Error>,
         explained: Option<Vec<Explained>>,
     ) {
-        let on = self.spot();
+        let own = matches!(self.cur.on(), Some(Row::Host(h)) if self.removing(h));
         self.applied_in(written, failed, explained);
-        self.rehost();
-        self.go_back(on);
+        self.relist(own);
     }
 
     fn applied_in(
@@ -2092,7 +2118,7 @@ impl Settings {
             }
         }
         if let Some(explained) = explained {
-            let keep = (self.section, self.row, self.search.take(), self.typing);
+            let keep = (self.section, self.search.take(), self.typing);
             let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
             fresh.pending = std::mem::take(&mut self.pending);
             fresh.offers = std::mem::take(&mut self.offers);
@@ -2103,13 +2129,12 @@ impl Settings {
             fresh.reload = std::mem::take(&mut self.reload);
             fresh.me = std::mem::take(&mut self.me);
             fresh.keys_check = self.keys_check;
-            fresh.row = keep.1;
+            fresh.cur = std::mem::take(&mut self.cur);
             fresh.cell = self.cell;
-            fresh.search = keep.2;
-            fresh.typing = keep.3;
+            fresh.search = keep.1;
+            fresh.typing = keep.2;
             *self = fresh;
             self.rehost();
-            self.clamp();
         }
         // step 4 waited for the host to be written
         let adding = self.adding.take().filter(|a| {
@@ -2817,11 +2842,12 @@ pub(crate) mod tests {
 
     fn select(s: &mut Settings, key: &str) {
         s.section = Section::of(key);
-        s.row = s
+        let row = s
             .shown()
             .iter()
             .position(|&i| s.fields[i].key == key)
             .expect(key);
+        s.go(row);
     }
 
     /// Every key of the registry is in one section; Plugins has none yet (board 11).
@@ -3041,7 +3067,7 @@ pub(crate) mod tests {
             s.shown().first().map(|&i| s.fields[i].key.as_str())
         );
         s.key(Key::End);
-        assert_eq!(s.row, 3 + s.shown().len() - 1);
+        assert_eq!(s.row(), 3 + s.shown().len() - 1);
         s.key(Key::Home);
         assert_eq!(s.host_at(), Some("host-b"));
     }
@@ -3408,7 +3434,7 @@ pub(crate) mod tests {
             )]),
         );
         assert!(s.pending.is_empty());
-        assert_eq!(s.row, 0, "one row left");
+        assert_eq!(s.row(), 0, "one row left");
         assert!(s.current().is_some());
         assert_eq!(s.reload, ["bar.clock"]);
         s.key(Key::Char(' '));
@@ -3963,7 +3989,7 @@ pub(crate) mod tests {
             (60, 18),
         ] {
             for row in 0..n {
-                s.row = row;
+                s.go(row);
                 s.keys_check = true;
                 let t = screen_at(&s, w, h);
                 assert!(t.contains("keys check"), "{w}x{h} row {row}\n{t}");
@@ -4422,7 +4448,7 @@ pub(crate) mod tests {
                     }
                     let hosts: Vec<String> = s.hosts().iter().map(|h| (*h).to_owned()).collect();
                     for r in 0..s.rows() {
-                        s.row = r;
+                        s.go(r);
                         let at = format!("{n} hosts, {w}x{h}, row {r}, adding {adding}");
                         let t = screen_at(&s, w, h);
                         // nothing over the hint lines or the footer; under 14 rows only that nothing panics
@@ -4652,7 +4678,7 @@ pub(crate) mod tests {
             let n = fields.len();
             let mut s = Settings::new(fields, Vec::new(), Section::Keys);
             for r in [0, n / 2, n - 1] {
-                s.row = r;
+                s.go(r);
                 let t = screen_at(&s, w, h);
                 assert!(
                     t.contains("wake") || t.contains(" more"),
@@ -4725,7 +4751,7 @@ pub(crate) mod tests {
             Vec::new(),
             Section::Keys,
         );
-        s.row = 0;
+        s.go(0);
         let t = screen_at(&s, 100, 30);
         assert!(!t.contains("config…") && !t.contains("local.…"), "{t}");
         assert!(t.contains("config ") || t.contains("config.toml"), "{t}");
@@ -4962,7 +4988,7 @@ pub(crate) mod tests {
     #[test]
     fn d_asks_for_the_doctor_of_a_written_host_only() {
         let mut s = table();
-        s.row = 1;
+        s.go(1);
         assert_eq!(
             s.key(Key::Char('D')),
             Some(Ask::Doctor("host-a".to_owned()))
@@ -4995,7 +5021,7 @@ pub(crate) mod tests {
     #[test]
     fn x_marks_a_host_for_removal_and_u_takes_it_back() {
         let mut s = table();
-        s.row = 2;
+        s.go(2);
         assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
         let p = &s.pending[0];
         assert_eq!(
@@ -5046,14 +5072,14 @@ pub(crate) mod tests {
             Some("host-b is set in more than one file: remove it in each with daneel config unset")
         );
         let mut s = added(false);
-        s.row = 3;
+        s.go(3);
         assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
         assert!(s.pending.is_empty() && s.adding.is_none());
         assert_eq!(s.hosts().len(), 3);
         // a read-only file refuses
         let mut s = table();
         s.locked = vec![(Scope::Shared, "linked".to_owned())];
-        s.row = 2;
+        s.go(2);
         assert_eq!(s.key(Key::Char('X')), None);
         assert!(s.pending.is_empty());
     }
@@ -5101,7 +5127,8 @@ pub(crate) mod tests {
         assert!(text.contains("enabled = false"), "{text}");
         assert!(s.filed("tablet"), "the row is a written host now");
         // X on it
-        s.row = s.hosts().iter().position(|h| *h == "tablet").expect("row");
+        let row = s.hosts().iter().position(|h| *h == "tablet").expect("row");
+        s.go(row);
         assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
         assert_eq!(
             s.plan(),
@@ -5270,7 +5297,7 @@ pub(crate) mod tests {
     #[test]
     fn x_drops_the_hosts_pending_edits() {
         let mut s = table();
-        s.row = 2;
+        s.go(2);
         s.pending.push(Pending {
             key: "hosts.host-c.alias".to_owned(),
             to: Some("hc".to_owned()),
@@ -5319,7 +5346,7 @@ pub(crate) mod tests {
     #[test]
     fn the_doctor_runs_aside_and_esc_drops_it() {
         let mut s = table();
-        s.row = 1;
+        s.go(1);
         assert_eq!(
             s.key(Key::Char('D')),
             Some(Ask::Doctor("host-a".to_owned()))
@@ -5492,7 +5519,7 @@ pub(crate) mod tests {
     #[test]
     fn an_older_runs_report_is_not_the_new_ones() {
         let mut s = table();
-        s.row = 1;
+        s.go(1);
         s.key(Key::Char('D'));
         let first = s.doctor.as_ref().map(|d| d.run).expect("run");
         s.key(Key::Esc);
@@ -5535,7 +5562,7 @@ pub(crate) mod tests {
                 assert_eq!(s.host_at(), Some(want.as_str()), "row {r}: {what}");
             };
             let mut s = mine();
-            s.row = r;
+            s.go(r);
             s.applied(&[], None, None);
             on("applied", &s);
             s.set_order(order());
@@ -5555,7 +5582,7 @@ pub(crate) mod tests {
         }
         // the sequence of the audit: Home Down Tab Space A switches host-b off, the cursor stays on it
         let mut s = mine();
-        s.row = 2;
+        s.go(2);
         s.key(Key::Home);
         s.key(Key::Down);
         s.key(Key::Tab);
@@ -5589,6 +5616,83 @@ pub(crate) mod tests {
         same(&s);
     }
 
+    /// R6: U takes back a host that was being added, and the cursor stays on its field under the table (it went to the next one).
+    #[test]
+    fn the_cursor_stays_on_its_field_when_a_host_goes() {
+        let mut s = table();
+        s.pushed("hosts.new.ssh".to_owned(), "new".to_owned());
+        s.relist(true);
+        assert_eq!(s.hosts().len(), 4);
+        let on = |s: &Settings| s.current().map(|f| f.key.clone());
+        s.go(4);
+        assert_eq!(on(&s).as_deref(), Some("poll.interval_ms"));
+        s.key(Key::Char('U'));
+        assert_eq!((s.hosts().len(), s.row()), (3, 3));
+        assert_eq!(on(&s).as_deref(), Some("poll.interval_ms"));
+        // a field that is gone with a host: as far below the table as it was
+        let left = vec![
+            ex(
+                "hosts.host-b.ssh",
+                Some(Json::Str("b".into())),
+                &["config.toml"],
+            ),
+            ex("ssh.connect_timeout_ms", None, &[]),
+            ex("ssh.program", None, &[]),
+        ];
+        let mut t = table();
+        t.go(3);
+        t.applied(&[], None, Some(left));
+        assert_eq!((t.row(), on(&t).as_deref()), (1, Some("ssh.program")));
+        // it was nobody's doing but one's own: the next key acts
+        s.go(2);
+        s.key(Key::Char('U'));
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+    }
+
+    /// R6: a host that somebody else took out of the files meanwhile: the first key that would act on what slid under the cursor says so.
+    #[test]
+    fn a_key_does_not_act_on_a_host_that_slid_there() {
+        let after = |own: bool| {
+            let mut s = table();
+            s.go(1);
+            assert_eq!(s.host_at(), Some("host-a"));
+            if own {
+                s.key(Key::Char('X'));
+                assert!(s.removing("host-a"));
+            }
+            let left = ["host-b", "host-c"].map(|h| {
+                ex(
+                    &format!("hosts.{h}.ssh"),
+                    Some(Json::Str(h.into())),
+                    &["config.toml"],
+                )
+            });
+            s.applied(&[Scope::Shared], None, Some(left.into()));
+            assert_eq!(s.host_at(), Some("host-c"));
+            s
+        };
+        let mut s = after(false);
+        assert_eq!(s.key(Key::Char('X')), None);
+        assert_eq!(s.said.as_deref(), Some(crate::model::SLID));
+        assert!(!s.removing("host-c"));
+        s.key(Key::Char('X'));
+        assert!(s.removing("host-c"), "the second one is meant");
+        let mut s = after(false);
+        s.key(Key::Char('K'));
+        assert_eq!(s.key(Key::Char('X')), None);
+        assert!(
+            !s.removing("host-c"),
+            "a key about something else is no choice"
+        );
+        let mut s = after(false);
+        s.key(Key::Up);
+        s.key(Key::Char('X'));
+        assert!(s.removing("host-b"), "a move is a choice");
+        let mut s = after(true);
+        s.key(Key::Char('X'));
+        assert!(s.removing("host-c"), "one's own removal is no slide");
+    }
+
     /// F0's class: Apply reads the files again, and a host that came before the cursor's (or another order) leaves the cursor on its host, its
     /// cell, or its field below the table.
     #[test]
@@ -5598,9 +5702,9 @@ pub(crate) mod tests {
         s.key(Key::Tab);
         let cell = s.cell_key();
         assert_eq!(s.host_at(), Some("host-a"));
-        let row = s.row;
+        let row = s.row();
         s.set_order(vec!["host-a".to_owned(), "host-c".to_owned()]);
-        assert_ne!(s.row, row, "this order moves it");
+        assert_ne!(s.row(), row, "this order moves it");
         assert_eq!(s.cell_key(), cell);
         let now = || {
             vec![
@@ -5630,7 +5734,7 @@ pub(crate) mod tests {
         let mut s = table();
         s.key(Key::End);
         while s.current().is_none_or(|f| f.key != "poll.interval_ms") {
-            assert_ne!(s.row, 0, "it is listed");
+            assert_ne!(s.row(), 0, "it is listed");
             s.key(Key::Up);
         }
         let mut more = now();
@@ -5660,9 +5764,9 @@ pub(crate) mod tests {
         type_in(&mut s, ".enabled");
         s.key(Key::Enter);
         while s.current().is_none_or(|f| f.key != "hosts.host-b.enabled") {
-            let row = s.row;
+            let row = s.row();
             s.key(Key::Down);
-            assert_ne!(s.row, row, "it is found");
+            assert_ne!(s.row(), row, "it is found");
         }
         s.applied(
             &[],
@@ -6139,7 +6243,7 @@ pub(crate) mod tests {
             .iter()
             .position(|t| *t == token)
             .expect(token);
-        s.row = s.shown().len() + at;
+        s.go(s.shown().len() + at);
     }
 
     /// F3: typing into a token cell showed the head of old+typed (`#262b35…`); the cell shows the end of the text, with the cursor.
@@ -6264,7 +6368,7 @@ pub(crate) mod tests {
                 s.me = "host-a".to_owned();
                 let mut seen: Vec<(String, String)> = Vec::new();
                 for i in 0..s.shown().len() {
-                    s.row = i;
+                    s.go(i);
                     let f = s.render(w, h);
                     let Some(text) = (0..f.height())
                         .find_map(|y| selected_run(&f, y, selected, if w >= 56 { 20 } else { 0 }))

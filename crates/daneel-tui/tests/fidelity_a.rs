@@ -281,7 +281,7 @@ fn a_refused_capture_says_what_was_tried() {
     let mut s = keys();
     s.locked = vec![(Scope::Local, "read-only".to_owned())];
     // down has `n` of its own in local.toml, which is locked: open cannot take it
-    s.row = 1;
+    s.go(1);
     s.key(Key::Enter);
     s.key(Key::Char('n'));
     s.key(Key::Enter);
@@ -383,7 +383,7 @@ fn the_rail_tags_a_linked_layer() {
 #[test]
 fn the_pending_box_wraps_a_key() {
     let mut s = hosts();
-    s.row = 2;
+    s.go(2);
     s.key(Key::Tab);
     s.key(Key::Char(' '));
     let t = screen(&s, 140, 36);
@@ -428,7 +428,7 @@ fn the_doctor_says_who_has_to_act() {
         "0 checks · 0 ok · 0 need a person · 0 optional"
     );
     let mut s = hosts();
-    s.row = 1;
+    s.go(1);
     assert_eq!(
         s.key(Key::Char('D')),
         Some(Ask::Doctor("host-b".to_owned()))
