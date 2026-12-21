@@ -35,7 +35,8 @@ pub fn view_tab(tmux: impl Fn(&[&str]) -> String, window: &str, target: &str) {
     let [host, server, pane] = words[..] else {
         panic!("not HOST/SERVER/PANE: {target}")
     };
-    let sleep = ["/bin/sh", "-c", "exec sleep 1000"];
+    // the word after the script is sh's $0: the command is then `… daneel view HOST SERVER PANE`
+    let sleep = ["/bin/sh", "-c", "exec sleep 1000", "daneel"];
     let respawn = ["respawn-pane", "-k", "-t", window];
     tmux(&[&respawn[..], &sleep, &["view", host, server, pane]].concat());
     let set = ["set-option", "-w", "-t", window];

@@ -249,17 +249,8 @@ fn what_it_refuses() {
         .expect("spawn");
     assert_eq!(o.status.code(), Some(2));
     // A tab that shows another machine's pane.
-    h.lab.h.tmux(
-        "here",
-        &[
-            "set-option",
-            "-w",
-            "-t",
-            &format!("%{}", h.pane),
-            "@daneel_host",
-            "host-b",
-        ],
-    );
+    let pane = format!("%{}", h.pane);
+    daneel_lab::view_tab(|a| h.lab.h.tmux("here", a), &pane, "host-b/1-1/7");
     let (rc, v) = h.export(&[]);
     assert_eq!((rc, code(&v)), (2, "usage"), "{v}");
     assert!(
@@ -422,14 +413,7 @@ fn a_pane_of_another_machine() {
         assert!(v.to_string().contains(says), "{v}");
     }
     // A tab of host-b's that shows a pane of yet another machine: that one is exported where it runs.
-    t(&[
-        "set-option",
-        "-p",
-        "-t",
-        &format!("%{pane}"),
-        "@daneel_host",
-        "host-c",
-    ]);
+    daneel_lab::view_tab(t, &format!("%{pane}"), "host-c/1-1/7");
     let (rc, v) = h.export_as("host-b", &server, &pane, &[]);
     assert_eq!((rc, code(&v)), (2, "usage"), "{v}");
 }

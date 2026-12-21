@@ -235,7 +235,8 @@ for t in $TMUXES; do
     case $(tm display -p -t "$1" "$g") in -*) echo 1 ;; *) echo 0 ;; esac
   }
   # the tab's mark with the cursor in either: what the agent in the pane of here waits for; nothing of a view that has not said it yet
-  tm set -p -t "$sp" @claude blocked:permission
+  # (its title may have a | too)
+  tm set -p -t "$sp" @claude blocked:permission; tm select-pane -t "$sp" -T 'docs | api'
   marks="$(tm display -p -t "$vp" '#{E:@daneel_tab_state}')/$(tm display -p -t "$sp" '#{E:@daneel_tab_state}')"
   g=; for p in "$vp" "$sp"; do for i in Split Close; do g="$g$(greyed "$p" "$i")"; done; done
   tm kill-window -t main:v; tm select-window -t main:0

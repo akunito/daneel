@@ -395,6 +395,28 @@ fn an_agent_beside_a_view_is_listed_from_another_machine() {
     let own = b(&[&split[..], &["printf 'BESIDE IT'; exec cat"]].concat());
     b(&["set-option", "-p", "-t", &own, "@claude", "ask"]);
     b(&["set-option", "-p", "-t", &view, "@claude", "ask"]);
+    // more of them, to the left of the view and between: the walk of list-panes and the order they were made in differ (audit: a filter with a
+    // loop in it listed one twice and another not at all); and a view of a third machine that was joined to this tab, which is no pane of host-b
+    let left = [
+        "split-window",
+        "-d",
+        "-hb",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &view,
+        "exec cat",
+    ];
+    let mut mine = vec![own.clone(), b(&left), b(&left)];
+    mine.sort();
+    b(&["new-window", "-d", "-t", "main:6"]);
+    daneel_lab::view_tab(b, "main:6", "host-d/2-2/9");
+    b(&["join-pane", "-d", "-s", "main:6", "-t", &own]);
+    let count = b(&["list-panes", "-t", "main:5", "-F", "x"])
+        .lines()
+        .count();
+    assert_eq!(count, 5);
     let _service = d.lab.service();
     let asks = format!("{own} blocked");
     d.lab.wait("the pane beside the view", |v| {
@@ -404,12 +426,15 @@ fn an_agent_beside_a_view_is_listed_from_another_machine() {
     for active in [&own, &view] {
         b(&["select-pane", "-t", active]);
         let (_, v) = d.lab.ls();
-        let all = listed(&v, "host-b");
+        let mut all = listed(&v, "host-b");
         assert!(all.contains(&asks), "{all:?}");
-        assert!(
-            !all.iter().any(|l| l.starts_with(&format!("{view} "))),
-            "{all:?}"
-        );
+        // main:0 and main:1 are the lab's own
+        let lab =
+            ["main:0", "main:1"].map(|w| b(&["display-message", "-p", "-t", w, "#{pane_id}"]));
+        all.retain(|l| !lab.iter().any(|p| l.starts_with(&format!("{p} "))));
+        let mut ids: Vec<&str> = all.iter().filter_map(|l| l.split(' ').next()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, mine, "{all:?}");
     }
     d.open_pane("host-b", own.trim_start_matches('%'));
     d.sees(0, "BESIDE IT");
@@ -440,6 +465,10 @@ fn prefix_a_tells_a_view_from_the_pane_beside_it() {
     let mine = format!("{own} blocked");
     d.lab
         .wait("both ask", |v| listed(v, "here").contains(&mine));
+    // the command that daneel really starts a view with, against the filter of the lists (PANE_FILTER): the view is no pane of here
+    let all = listed(&d.lab.ls().1, "here");
+    let shown = all.iter().find(|l| l.starts_with(&format!("{view} ")));
+    assert_eq!(shown, None, "{all:?}");
     let me = d.here(&["list-clients", "-F", "#{client_name}"]);
     let tmux = d.here(&["display-message", "-p", "#{socket_path},#{pid},0"]);
     let next = || {

@@ -1640,6 +1640,8 @@ fn a_new_ask_is_a_toast() {
     for o in ["@daneel_host", "@daneel_target"] {
         l.h.tmux("host-c", &["set-option", "-w", "-u", "-t", "main:0", o]);
     }
+    let plain = ["respawn-pane", "-k", "-t", "main:0", "exec sleep 1000"];
+    l.h.tmux("host-c", &plain);
     l.set_state("host-c", "busy");
     l.wait("host-c's pane, working", |v| {
         state(v, "host-c") == Some("working")

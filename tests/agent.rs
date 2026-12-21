@@ -183,14 +183,7 @@ fn views_bootstrap_and_mirrors_are_left_out() {
         s.ok(&["new-session", "-d", "-s", name]);
     }
     s.ok(&["new-window", "-t", "lab:", "-n", "mirror"]);
-    s.ok(&[
-        "set-option",
-        "-p",
-        "-t",
-        "lab:mirror",
-        "@daneel_host",
-        "host-b",
-    ]);
+    daneel_lab::view_tab(|a| s.ok(a), "lab:mirror", "host-b/1-1/7");
     settle(&s);
     let mut got: Vec<_> = snapshot(s.sock())
         .panes
@@ -1029,14 +1022,7 @@ fn new_makes_a_window_as_asked() {
         "api",
         "exec sleep 1000",
     ]);
-    s.ok(&[
-        "set-option",
-        "-w",
-        "-t",
-        "lab:api",
-        "@daneel_host",
-        "host-b",
-    ]);
+    daneel_lab::view_tab(|a| s.ok(a), "lab:api", "host-b/1-1/7");
     let o = run(
         "sh",
         s.sock(),
@@ -1163,7 +1149,7 @@ fn dirs_lists_folders_and_programs() {
         "/",
         "exec sleep 1000",
     ]);
-    s.ok(&["set-option", "-w", "-t", "lab:2", "@daneel_host", "host-b"]);
+    daneel_lab::view_tab(|a| s.ok(a), "lab:2", "host-b/1-1/7");
     let folder = root.to_str().expect("UTF-8");
     for shell in shells() {
         let o = run(shell, s.sock(), &["dirs", folder], "C.UTF-8");

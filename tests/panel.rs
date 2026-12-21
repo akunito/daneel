@@ -1129,11 +1129,11 @@ fn the_help_reads_the_prefix() {
     let key = |k: &str| s.ok(&["send-keys", "-t", PANE, k]);
     wait_for(&s, |t| t.contains("daneel"));
     key("?");
-    let t = wait_for(&s, |t| t.contains("prefix C-a · anywhere"));
-    assert!(
-        t.lines().any(|l| l.contains(" e ") && l.contains("split")),
-        "the user's key: {t}"
-    );
+    // the user's own keys are the last lines of it: a screen read before they were drawn had the title and not them (red once, 2026-12-21)
+    let t = wait_for(&s, |t| {
+        t.contains("prefix C-a · anywhere")
+            && t.lines().any(|l| l.contains(" e ") && l.contains("split"))
+    });
     assert!(t.contains("next that needs you · taken"), "{t}");
     assert!(t.contains("1 taken"), "{t}");
     // b, u and v are bound to nothing here: not taken, but said

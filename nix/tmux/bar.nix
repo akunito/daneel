@@ -43,7 +43,7 @@ let
   # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
   # that machine's to choose: the state is only compared, and q/h keeps the name from being a style. A pane of here that somebody split off
   # in it says its own agent's, when it is the active one.
-  shows = "#{m:*|*,#{pane_title}}";
+  shows = "#{&&:${view},#{m:*|*,#{pane_title}}}";
   # @claude as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy (hand check D4, round 3: the bar knew
   # only ask). Globs, not s/…/: a regex is compiled at each evaluation (≈ 13 µs in a #{W:} loop, bar.nix's measure above). A view's title
   # carries the bar's words already.
@@ -55,9 +55,9 @@ let
   state = "#{E:@daneel_tab_state}";
   is = s: "#{==:${state},${s}}";
   # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
-  named = n: "#{window_index} #{=/${toString n}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
+  named = n: "#{window_index} #{=/${toString n}/…:#{?${shows},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
   # the same, 11 or 15 wide by @dense, in one: two copies cost a third of a tab (=/N/ takes a format, measured on 3.7b and 3.8a)
-  nameAuto = "#{window_index} #{=/#{?#{==:#{@dense},1},11,15}/…:#{?#{&&:#{@daneel_host},${shows}},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
+  nameAuto = "#{window_index} #{=/#{?#{==:#{@dense},1},11,15}/…:#{?${shows},#{s/^[^|]*[|]//:#{q/h:pane_title}},#{q/h:window_name}}}";
   # the machine, before that
   machine = styled: let s = x: if styled == null then "" else x; in
     "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:${hostLabel}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";

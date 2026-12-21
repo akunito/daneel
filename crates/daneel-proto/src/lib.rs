@@ -64,11 +64,10 @@ pub const FIELDS: [&str; 15] = [
     "pane_title",
 ];
 
-/// Is this pane the view itself? The options of a view tab are its window's, so a pane that somebody splits off in it has them too; this is told by
-/// the command that daneel-client's `own::join` starts, which tmux keeps. nix/tmux/bar.nix has the same words (tests/menus.rs holds them equal).
-pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
-
-/// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, no view tab, but for a pane that is there beside the view's own (an agent that
-/// somebody started next to it is one of this machine). Where no pane of a window with the option is known as the view, none is listed. The loop
-/// over the panes runs in those windows alone.
-pub const PANE_FILTER: &str = "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{?#{@daneel_host},#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},,#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}},1}}";
+/// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, and no pane that is a view of another machine here, told by the command that
+/// daneel-client's `own::join` starts it with, the whole of it: an agent started with a text of those words is listed. Not by the options of its tab:
+/// a pane that somebody splits off beside the view has them too, and an agent there is one of this machine; and a view joined to another tab
+/// is a view still.
+/// Never a loop (`#{P:`, `#{W:`, `#{S:`) in a filter of list-panes. Measured on 3.8, read in its sort.c: the loop sorts the one static array that
+/// list-panes is walking, and a pane split to the left of the view was listed twice, another one not at all (audit).
+pub const PANE_FILTER: &str = "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}}";

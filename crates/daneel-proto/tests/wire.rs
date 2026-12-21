@@ -67,6 +67,16 @@ fn agent_script_has_the_generated_formats() {
     );
 }
 
+/// A loop in a filter of list-panes sorts the array that it is walking: panes twice, panes not at all (lib.rs, PANE_FILTER).
+#[test]
+fn the_filter_has_no_loop() {
+    for l in ["#{P", "#{W", "#{S", "#{L"] {
+        let has = |s: &str| [":", "/"].iter().any(|e| s.contains(&format!("{l}{e}")));
+        assert!(!has(daneel_proto::PANE_FILTER), "{l}");
+        assert!(has(&format!("#{{?{l}:x}},1,}}")) && has(&format!("{l}/i:x}}")));
+    }
+}
+
 #[test]
 fn reads_a_snapshot() {
     let r = read(format!("{HEAD}{}END {N}\n", line(&GOOD)).as_bytes()).expect("parses");

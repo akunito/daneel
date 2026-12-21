@@ -474,11 +474,10 @@ fn what_it_does_not_show() {
         run(&t.line(server, &format!("'{pane}'")), 2);
     }
     // A tab that shows another machine: that would be a mirror of a mirror.
-    t.there
-        .ok(&["set-option", "-w", "-t", "lab:1", "@daneel_host", "host-c"]);
+    daneel_lab::view_tab(|a| t.there.ok(a), "lab:1", "host-c/1-1/7");
     run(&t.line(&server, &pane), 21);
     t.there
-        .ok(&["set-option", "-w", "-u", "-t", "lab:1", "@daneel_host"]);
+        .ok(&["respawn-pane", "-k", "-t", "lab:1", "exec sleep 1000"]);
     t.there
         .ok(&["new-session", "-d", "-s", "__bootstrap", "exec sleep 1000"]);
     run(&t.line(&server, &t.pane("__bootstrap:")), 21);
