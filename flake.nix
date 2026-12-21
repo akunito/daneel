@@ -532,7 +532,8 @@
           # scripts/slow-rounds against a fake nix and a fake cargo; and two runs of it are two derivations.
           slow-rounds-negative =
             let
-              of = nonce: ((allChecks pkgs).slowRounds { rounds = "1"; tests = "panel:x"; inherit nonce; }).drvPath;
+              all = allChecks pkgs;
+              of = nonce: (all.slowRounds { rounds = "1"; tests = "panel:x"; inherit nonce; }).drvPath;
             in
             assert of "a" != of "b" && of "a" == of "a";
             mkCheck "slow-rounds-negative" [ tools.gitMinimal tools.util-linux ] "scripts/check-slow-rounds";

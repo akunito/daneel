@@ -711,11 +711,11 @@ fn golden_files_change_alone_and_with_a_reason() {
 /// that waits now and another, new, that does not; and the shell checks of nix/tmux.
 const BLIND_PRESSES: [(&str, &[&str], usize); 13] = [
     ("crates/daneel-client/src/line.rs", &["keys("], 4),
-    ("tests/bar.rs", &["key(", "keys(", "press("], 45),
-    ("tests/newpopup.rs", &["send(", "key("], 18),
-    ("tests/open.rs", &["press(", "key("], 58),
-    ("tests/panel.rs", &["key(", "press("], 108),
-    ("tests/settings.rs", &["send(", "text("], 88),
+    ("tests/bar.rs", &["key(", "keys(", "press(", "click("], 49),
+    ("tests/newpopup.rs", &["l.send(", "p.send(", "key("], 18),
+    ("tests/open.rs", &["press(", "key(", "filtered("], 60),
+    ("tests/panel.rs", &["key(", "press(", "click("], 110),
+    ("tests/settings.rs", &["p.send(", "p.text("], 88),
     ("crates/daneel-engine/tests/payload.rs", &[], 1),
     ("crates/daneel-lab/src/bin/daneel-lab.rs", &[], 3),
     ("crates/daneel-lab/src/lib.rs", &[], 1),
@@ -744,7 +744,7 @@ fn calls_of(name: &str, line: &str) -> usize {
 /// How many of them a file has. Of a crate's src/ only its tests, but all of the lab's.
 fn presses(file: &str, helpers: &[&str], text: &str) -> usize {
     let product = file.contains("/src/") && !file.starts_with("crates/daneel-lab/");
-    let from = text.find("#[cfg(test)]\nmod tests").filter(|_| product);
+    let from = text.find("\n#[cfg(test)]\n").filter(|_| product);
     let text = if product {
         from.and_then(|i| text.get(i..)).unwrap_or("")
     } else {
@@ -831,8 +831,10 @@ fn the_count_of_key_presses_sees_them() {
     // the first is a crate's, whose tests alone count
     let (file, helpers, n) = BLIND_PRESSES[1];
     assert_eq!(presses("crates/x/src/lib.rs", &[], &CALLS[0].repeat(2)), 0);
-    let tests = format!("{}\n#[cfg(test)]\nmod tests {{\n{}\n}}", CALLS[0], CALLS[0]);
-    assert_eq!(presses("crates/x/src/lib.rs", &[], &tests), 1);
+    for module in ["mod tests", "pub(crate) mod tests", "mod other_tests"] {
+        let tests = format!("{}\n#[cfg(test)]\n{module} {{\n{}\n}}", CALLS[0], CALLS[0]);
+        assert_eq!(presses("crates/x/src/lib.rs", &[], &tests), 1, "{module}");
+    }
     let press = format!("s.ok(&[{}, k]);\n", CALLS[0]);
     let call = format!("    p.{}&[k]);\n", helpers[0]);
     assert_eq!(blind(file, &press.repeat(n)), None);

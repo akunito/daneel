@@ -11,19 +11,21 @@ mkdir "$t/bin"
 cat >"$t/bin/nix" <<'FAKE'
 #!/bin/sh
 echo "$DANEEL_ROUNDS_NONCE" >>"$FAKE_NONCES"
+printf '%s\n' "$DANEEL_ROUNDS_FLAKE" "$@" >"$FAKE_NONCES.asked"
 printf '%b' "${FAKE_SAYS:-}" | sed 's/^/daneel-check-slow-rounds> /'
 printf '%b' "${FAKE_SAYS:-}" | tail -1 | sed 's/^/       > /'
 exit "${FAKE_RC:-0}"
 FAKE
-# knows the tests `one` (green), `bad` (red) and `later` (ignored)
+# knows the tests `one` (green), `bad` (red), `slow` (hangs) and `later` (ignored)
 cat >"$t/bin/cargo" <<'FAKE'
 #!/bin/sh
 case "$*" in
 *--no-run*) exit 0 ;;
 *--list*--ignored*) case "$*" in *later*) echo "later: test" ;; esac; exit 0 ;;
-*--list*) for a; do case $a in one | bad | later) echo "$a: test" ;; esac; done; exit 0 ;;
+*--list*) for a; do case $a in one | bad | slow | later) echo "$a: test" ;; esac; done; exit 0 ;;
 esac
 case "$*" in
+*slow*) sleep 20; echo "test result: ok. 1 passed" ;; # sleep: stands for a test that hangs
 *bad*) echo "test result: FAILED. 0 passed; 1 failed"; exit 101 ;;
 *one*) echo "test result: ok. 1 passed; 0 failed" ;;
 *) echo "test result: ok. 0 passed; 0 failed" ;;
@@ -43,6 +45,9 @@ git commit -qm base
 green='ok a 1, 1 passed\nok a 2, 1 passed\n'
 FAKE_SAYS=$green scripts/slow-rounds 2 a:x >"$t/out" 2>&1 || fail "two green rounds of two are not green"
 grep -q '2 green of 2, 0 red' "$t/out" || fail "the count"
+# HEAD of this repository, the path in %XX once it has a space, and a run of its own
+grep -q "^git+file://[^ ]*/%61%20%72[^ ]*?rev=$(git rev-parse HEAD)\$" "$t/nonces.asked" || { cat "$t/nonces.asked"; fail "the flake asked for"; }
+grep -q 'nonce = e "DANEEL_ROUNDS_NONCE"' "$t/nonces.asked" || fail "the nonce is not in what nix evaluates"
 FAKE_SAYS="${green}ok b-c 1, 1 passed\nok b-c 2, 3 passed\n" scripts/slow-rounds 2 'a:x,y::z;b-c:w_1' >"$t/out" 2>&1 || fail "two files"
 [ "$(sort -u "$t/nonces" | wc -l)" = 2 ] || fail "two runs with one nonce: the second is the first one's result"
 echo "check-slow-rounds: green when every round is ok"
@@ -86,4 +91,6 @@ for list in a:bad a:one,bad a:none a:one,none a:later a:one,later 'a:none;a:one'
 	inside 1 "$list"
 	{ [ "$rc" = 1 ] && grep -q '^RED a' "$t/out"; } || fail "not red ($rc): $list"
 done
-echo "check-slow-rounds: a red test, and each filter that finds none that runs, are red ok"
+DANEEL_ROUND_S=1 inside 1 'a:slow;a:one'
+{ [ "$rc" = 1 ] && grep -q '^RED a 1$' "$t/out" && grep -q '^ok a 1,' "$t/out"; } || fail "a test that hangs ($rc)"
+echo "check-slow-rounds: a red test, one that hangs, and each filter that finds none that runs, are red ok"

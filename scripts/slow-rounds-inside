@@ -32,7 +32,7 @@ for t in $tests; do
 	for r in $(seq "$rounds"); do
 		# a test that hangs is red, not the end of the run
 		# shellcheck disable=SC2086
-		if timeout -k 5 600 taskset -c "$cpus" cargo test --offline --locked -q $which --all-features -- "$@" >"$log" 2>&1 && grep -q '^test result: ok. [1-9]' "$log"; then
+		if timeout -k 5 "${DANEEL_ROUND_S:-600}" taskset -c "$cpus" cargo test --offline --locked -q $which --all-features -- "$@" >"$log" 2>&1 && grep -q '^test result: ok. [1-9]' "$log"; then
 			echo "ok $file $r, $(grep -o '[0-9]* passed' "$log" | head -1)"
 		else
 			red "$file $r"
