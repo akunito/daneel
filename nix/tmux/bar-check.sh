@@ -799,6 +799,11 @@ for t in $TMUXES; do
     done
     [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
   done
+  # a configuration that sets the title format itself, above these lines, and is loaded again: what was kept stays
+  { echo "set -gu pane-border-format"; cat "$BAR_ON"; } >"$TMPDIR/reset-then-on.conf"
+  tu split-window -d -t main:0 /bin/sh; for _ in 1 2 3; do tu source-file "$TMPDIR/reset-then-on.conf"; done; tu source-file "$BAR_OFF"
+  eq "/ bottom/ " borders || { echo "$t: after three loads that reset the title format first: $was" >&2; exit 1; }
+  tu kill-pane -a -t main:0
   # a global one that changes while Daneel is on: a window without its own goes on following it, one with its own (the global's now) keeps it
   tu source-file "$BAR_ON"; tu set -gw pane-border-status bottom; tu source-file "$BAR_ON"; tu source-file "$BAR_OFF"
   eq "/ bottom/ " borders || { echo "$t: after a change of the global one: $was" >&2; exit 1; }

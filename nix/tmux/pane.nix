@@ -58,7 +58,8 @@ let
   titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
   # @daneel_border: what a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost);
   # `-` where it had none of its own. A change that a person makes while Daneel is on is not kept.
-  # With Daneel's title format there already (the lines loaded again, or over a Daneel from before this) what a window has is Daneel's.
+  # With something kept, or Daneel's title format there already (a Daneel from before this), what a window has is Daneel's. The format alone does
+  # not tell: a configuration may set it above these lines, and is loaded again (audit).
   mine = "#{m:*control|3*,#{pane-border-format}}";
   perWindow = commands: ''run-shell -C "#{S:#{W:${commands}}}"'';
   # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
@@ -119,8 +120,9 @@ in
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
     ''set-hook -g 'window-linked[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
     # What each has is kept and taken off; then what is still there without it was the global one's (a format cannot tell a window's own from it).
-    (perWindow "#{?${mine},set -woq -t #{window_id} @daneel_border - ; ,set -w -t #{window_id} @daneel_border #{pane-border-status} ; set -uw -t #{window_id} pane-border-status ; }")
-    (perWindow "#{?${mine},,#{?#{==:#{@daneel_border},#{pane-border-status}},set -w -t #{window_id} @daneel_border - ; ,}}")
+    # `new:` is what this load took: the second pass is about that alone.
+    (perWindow "#{?#{||:${mine},#{!=:#{@daneel_border},}},set -woq -t #{window_id} @daneel_border - ; ,set -w -t #{window_id} @daneel_border new:#{pane-border-status} ; set -uw -t #{window_id} pane-border-status ; }")
+    (perWindow "#{?#{m:new:*,#{@daneel_border}},set -w -t #{window_id} @daneel_border #{?#{==:#{@daneel_border},new:#{pane-border-status}},-,#{s/^new.//:@daneel_border}} ; ,}")
     (perWindow "set -w -t #{window_id} pane-border-status ${titled} ; ")
     ''set -g pane-border-format "#{?#{@daneel_host},${viewHeader},${title}}"''
     # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
