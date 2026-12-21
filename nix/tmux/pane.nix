@@ -15,7 +15,7 @@
 # and a window's own is put back by the undo.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure;
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -26,7 +26,7 @@ let
   is = s: if s == "ask" then "#{||:#{==:#{@claude},ask},#{m:blocked*,#{@claude}}}" else if s == "busy" then "#{||:#{==:#{@claude},busy},#{==:#{@claude},working}}" else "#{==:#{@claude},${s}}";
   # what its agent said, as the tabs show it; a dim idle for a pane without one, or one that waits (board 21)
   # (the chain only where there is a state: a border of every pane is drawn with each redraw)
-  state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error, #[fg=${dim}]idle}}}}, #[fg=${dim}]idle}";
+  state = "#{?#{@claude},#{?${is "ask"}, #[fg=${asks}]#[bold]! asks#[nobold],#{?${is "busy"}, #[fg=${working}]⧗ working,#{?${is "done"}, #[fg=${done}]✓ done,#{?${is "error"}, #[fg=${error}]✗ error, #[fg=${dim}]idle}}}}, #[fg=${dim}]#{?${quiet},idle,runs}}";
   # only digits, as anything can set a pane option (bar.nix, hasCtx); % doubled: the format goes through strftime
   ctx = "#{?#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}, #[bg=${ctxChip}]#[fg=${working}]#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${band}],}";
   # A release reaches a pane only after its press did (or the start of its drag): the press of a menu item is the menu's and that of a

@@ -89,7 +89,8 @@ let
   # are not drawn: p and = do nothing to a branch with a style in it (3.7b, measured), so they cannot cut it.
   line = machines: let m = builtins.head (lib.splitString "#[align=right]" machines); in
     "#[align=left]#{?${less "#{w:${m}}" x},${m}${pad (diff x "#{w:${m}}")},${pad x}}${ghost}";
-  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels · release in a zone drops,release outside the bar cancels}}";
+  # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
+  says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},release outside the bar cancels}}";
   hint = "#[fg=${ui}]${says} ";
 
   # ---- done ----

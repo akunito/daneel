@@ -33,12 +33,14 @@ let
   # Globs, not m/r: in a #{W:} loop an alternation regex costs ≈ 13 µs an evaluation (compiled each time) and the glob ≈ 3 (measured on 3.7b
   # and 3.8a, D3 frame cost). A command name with * ? [ in it could match wrongly: the mark only.
   agent = "#{||:#{m:*:#{pane_current_command}:*,:claude:opencode:bwrap:},#{@claude}}";
-  quiet = "#{m:*:#{pane_current_command}:*,:zsh:bash:fish:sh:claude:opencode:bwrap:}";
+  quiet = "#{||:#{pane_dead},#{m:*:#{pane_current_command}:*,:zsh:bash:fish:sh:dash:ksh:claude:opencode:bwrap:}}";
   # the round ends of a pill (Nerd Font, U+E0B6 and U+E0B4), so written because an editor may lose them
   left = builtins.fromJSON ''"\ue0b6"'';
   right = builtins.fromJSON ''"\ue0b4"'';
 
-  # what the active pane of a tab is doing: the agent's state, or busy for any other program that is not a shell
+  # what the active pane of a tab is doing: the agent's state, or `runs` for any other program that is not a shell, in a pane that is not dead (its command is still
+  # its program's then: audit). ⧗ and "working" are an agent's
+  # and nothing else's, as in the counts and the panel (release check of f893cde: a tab with vim was "working").
   # (@claude alone: `agent` is true wherever it is set, and the regex it would add costs on every redraw)
   # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
   # that machine's to choose: the state is only compared, and q/h keeps the name from being a style. A pane of here that somebody split off
@@ -50,7 +52,7 @@ let
   # only ask). Globs, not s/…/: a regex is compiled at each evaluation (≈ 13 µs in a #{W:} loop, bar.nix's measure above). A view's title
   # carries the bar's words already.
   claudeState = "#{?#{m:blocked*,#{@claude}},ask,#{?#{==:#{@claude},working},busy,#{@claude}}}";
-  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,busy}}}";
+  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,runs}}}";
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
   # @daneel_tab_state, not @daneel_state: that name is for an option of a mirror's window (docs/concepts.md), which tmux would find first
@@ -68,7 +70,7 @@ let
   # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another
   # machine's title says (a test sends #[bg=red]): the first rule turns anything that begins with a blank or # into x, the last takes away
   # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. An empty state matches nothing.
-  markChain = mark: "#{s/^[ #].*$/x/;s/^ask$/ ${askMark}/;s/^error$/ #[fg=${mark error}]✗/;s/^done$/ #[fg=${mark done}]✓/;s/^busy$/ #[fg=${mark working}]⧗/;s/^off$/ ◐/;s/^[^ ].*$//:${state}}";
+  markChain = mark: "#{s/^[ #].*$/x/;s/^ask$/ ${askMark}/;s/^error$/ #[fg=${mark error}]✗/;s/^done$/ #[fg=${mark done}]✓/;s/^busy$/ #[fg=${mark working}]⧗/;s/^runs$/ #[fg=${mark dim}]▸/;s/^off$/ ◐/;s/^[^ ].*$//:${state}}";
   # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it
   prefixChain = mark: doneBold: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${state}}";
   # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
@@ -106,7 +108,7 @@ let
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
   };
 
   drag = import ./drag.nix {
@@ -294,10 +296,10 @@ let
   scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:#{?#{@daneel_rows_at},#{@daneel_rows_at},${word defaults."bar.rows_max"}},1}},${arrow side},}";
   # What the hidden tabs of a side are doing, in one loop and one chain (it was four loops, each with the state of every window: 2.2 ms of
   # a frame at 30 tabs, measured): each hidden tab adds _STATE_ (not :, which ends the list of modifiers: measured, the chain came out as text), and the chain gives the most urgent mark or a blank. Its last rule takes
-  # whatever is left, so a title that says anything gives one of the five, never its own text. The bodies are options, read with #{E:}.
+  # whatever is left, so a title that says anything gives one of the six, never its own text. The bodies are options, read with #{E:}.
   arrow = side: "#{E:@daneel_arrow_${side}}";
   arrowText = side: "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
-    + "#{s/^.*_ask_.*z$/#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}]/;s/^.*_error_.*z$/#[fg=${error}]✗/;s/^.*_done_.*z$/#[fg=${done}]#[bold]✓#[nobold]/;s/^.*_busy_.*z$/#[fg=${working}]⧗/;s/^.*z$/ /:#{W:#{?#{==:#{@row},h${side}},_${state}_,}}z}"
+    + "#{s/^.*_ask_.*z$/#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}]/;s/^.*_error_.*z$/#[fg=${error}]✗/;s/^.*_done_.*z$/#[fg=${done}]#[bold]✓#[nobold]/;s/^.*_busy_.*z$/#[fg=${working}]⧗/;s/^.*_runs_.*z$/#[fg=${dim}]▸/;s/^.*z$/ /:#{W:#{?#{==:#{@row},h${side}},_${state}_,}}z}"
     + "#[fg=${bright}]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
   arrowPaper = palette.hostChip;
   scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
@@ -330,7 +332,7 @@ let
   ];
   # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
   target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";
-  says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working, — idle}}}}";
+  says = "#{?${is "ask"}, — asks,#{?${is "error"}, — error,#{?${is "done"}, — done,#{?${is "busy"}, — working,#{?${is "runs"}, — runs #{q/h:pane_current_command}, — idle}}}}}";
   # The tab menu targets the client's current window, and what it says or does about the tab that was clicked goes by its id, DANEEL_TAB, set
   # at the press: tmux 3.8 shows a menu on its target's window only (menu.c: menu_display's window is fs->w; measured: a right click on a tab
   # that was not the current one opened nothing, tmux's own menu neither; 3.7b and 3.8a open it). The current window by id, through run-shell

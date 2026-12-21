@@ -57,6 +57,10 @@ name = "kill"
 path = "../../tests/kill.rs"
 
 [[test]]
+name = "bar_words"
+path = "../../tests/bar_words.rs"
+
+[[test]]
 name = "menu_clicks"
 path = "../../tests/menu_clicks.rs"
 
