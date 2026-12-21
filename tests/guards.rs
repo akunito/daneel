@@ -714,7 +714,7 @@ const BLIND_PRESSES: [(&str, &[&str], usize); 13] = [
     ("tests/bar.rs", &["key(", "keys(", "press(", "click("], 49),
     ("tests/newpopup.rs", &["l.send(", "p.send(", "key("], 18),
     ("tests/open.rs", &["press(", "key(", "filtered("], 60),
-    ("tests/panel.rs", &["key(", "press(", "click("], 110),
+    ("tests/panel.rs", &["key(", "press(", "click("], 109),
     ("tests/settings.rs", &["p.send(", "p.text("], 88),
     ("crates/daneel-engine/tests/payload.rs", &[], 1),
     ("crates/daneel-lab/src/bin/daneel-lab.rs", &[], 3),

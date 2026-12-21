@@ -1022,8 +1022,11 @@ fn the_row_menu_acts() {
     wait_for(&s, |t| t.contains("the view is closed"));
     let left = s.ok(&["list-panes", "-t", "lab:view-b", "-F", "#{pane_id}"]);
     assert_eq!(left, own);
+    // without Daneel's tmux lines too (none here): the tab is one of this machine again, or that pane would be in no list
+    let options = s.ok(&["show-options", "-w", "-t", "lab:view-b"]);
+    assert!(!options.contains("@daneel_"), "{options}");
     // and what is left there is no view that is open
-    key("X");
+    s.press_when(PANE, "the view is closed", &["X"]);
     wait_for(&s, |t| t.contains("not open here"));
     s.ok(&["kill-pane", "-t", &own]);
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
@@ -1031,8 +1034,6 @@ fn the_row_menu_acts() {
         !names.contains("view-b") && names.contains("mine"),
         "{names}"
     );
-    key("X");
-    wait_for(&s, |t| t.contains("not open here"));
     // with no view of it here, its menu has Close view dim (the menu looks when it opens)
     key(".");
     wait_for(&s, |t| {

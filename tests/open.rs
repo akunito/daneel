@@ -166,11 +166,14 @@ impl Desk {
     }
 
     fn open(&self, host: &str) {
+        self.open_pane(host, &self.pane(host));
+    }
+
+    fn open_pane(&self, host: &str, pane: &str) {
         let line = format!(
-            "clear; {} open {host} {} {}",
+            "clear; {} open {host} {} {pane}",
             env!("CARGO_BIN_EXE_daneel"),
             self.server(host),
-            self.pane(host)
         );
         self.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
     }
@@ -408,13 +411,7 @@ fn an_agent_beside_a_view_is_listed_from_another_machine() {
             "{all:?}"
         );
     }
-    let line = format!(
-        "clear; {} open host-b {} {}",
-        env!("CARGO_BIN_EXE_daneel"),
-        d.server("host-b"),
-        own.trim_start_matches('%')
-    );
-    d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+    d.open_pane("host-b", own.trim_start_matches('%'));
     d.sees(0, "BESIDE IT");
 }
 
@@ -430,15 +427,6 @@ fn prefix_a_tells_a_view_from_the_pane_beside_it() {
     d.sees(0, "THIS IS host-b");
     let at = || d.here(&["display-message", "-p", "-t", "main:", "#{pane_id}"]);
     let view = at();
-    let own = d.here(&[
-        "split-window",
-        "-P",
-        "-F",
-        "#{pane_id}",
-        "-t",
-        &view,
-        "exec cat",
-    ]);
     // the view's asks first: ahead of the other in the queue
     let ask = ["set-option", "-p", "-t", "main:1", "@claude", "ask"];
     d.lab.h.tmux("host-b", &ask);
@@ -446,7 +434,8 @@ fn prefix_a_tells_a_view_from_the_pane_beside_it() {
         listed(v, "host-b").iter().any(|l| l.ends_with(" blocked"))
     });
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: tmux's times are whole seconds, and the queue goes by them
-    d.here(&["send-keys", "-t", &own, "x", "Enter"]);
+    let split = ["split-window", "-P", "-F", "#{pane_id}", "-t", &view];
+    let own = d.here(&[&split[..], &["printf x; exec cat"]].concat());
     d.here(&["set-option", "-p", "-t", &own, "@claude", "ask"]);
     let mine = format!("{own} blocked");
     d.lab

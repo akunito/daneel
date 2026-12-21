@@ -340,7 +340,8 @@ let
   # it with (VIEW_PANE there), which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A
   # pane that a person splits off has none, or another one. No state to set, and a view that is open already is told too.
   view = "#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}}";
-  viewOfTab = ofTab "#{P:#{?${view},#{pane_id},}}";
+  # the first, where there are two (a view joined to another by hand; a window linked twice in one session)
+  viewOfTab = "#{s| .*||:${ofTab "#{P:#{?${view},#{pane_id} ,}}"}}";
   ofTab = f: "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},${f},}}";
   menuTitle = ''-T "#[fg=${ui}]#[bold]${ofTab "#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}"}"'';
   menuItems = lib.concatStringsSep " " [

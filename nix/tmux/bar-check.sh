@@ -591,6 +591,25 @@ for t in $TMUXES; do
   await "the title rows of a split in the background" 3 eq top ti show -wv -t "$vw" pane-border-status
   ti send-keys -t "$sp" C-c; await "the end of its program" 3 eq 0 alive "$sp"
   await "no title row for the pane left in the background" 3 eq off ti show -wv -t "$vw" pane-border-status
+  ti kill-window -t "$vw"
+  # a tab that is gone before its hook runs (two panes that end together; a tab dropped on a pane): nothing is said over the bar
+  gone() { ti show-messages | grep -c 'message: .*No such window' || true; }
+  vw=$(ti new-window -d -P -F '#{window_id}' -t main: /bin/sh); sp=$(ti split-window -d -P -F '#{pane_id}' -t "$vw" /bin/sh)
+  ti kill-pane -t "$vw" \; kill-pane -t "$sp"; vw=$(ti new-window -d -P -F '#{window_id}' -t main: /bin/sh); ti join-pane -d -s "$vw" -t main:1
+  ti kill-pane -t main:1.1
+  sleep 0.2 # sleep: nothing is to come
+  [ "$(gone)" = 0 ] || { echo "$t: the title rows' hook spoke of a tab that is gone: $(ti show-messages | grep -m2 'No such window')" >&2; exit 1; }
+  ti display-message -c "$c" 'No such window: @0'; [ "$(gone)" = 1 ] || { echo "$t: such a message would not be seen" >&2; exit 1; }
+  # two views in one tab (one joined to the other by hand): Close view takes one of them, then the other
+  vtab; v1=$vp; ti rename-window -t "$vw" first; vtab; ti join-pane -s "$v1" -t "$vp"; ti select-window -t "$vw"
+  # shellcheck disable=SC2329 # await runs it
+  both() { echo $(( $(alive "$v1") + $(alive "$vp") )); }
+  close_view
+  await "one of two views closed" 3 eq 1 both; close_view; await "the other one closed" 3 eq 0 both
+  # a tab whose view ended before these lines were there (or under those of an older Daneel) is one of here once they are loaded
+  vtab -d; sp=$(ti split-window -d -P -F '#{pane_id}' -t "$vp" /bin/sh); ti set-hook -gu 'window-layout-changed[12]'; ti kill-pane -t "$vp"
+  [ "$(here_)" = 4 ] || { echo "$t: with no hook the tab was cleaned all the same: the check sees nothing" >&2; exit 1; }
+  ti source-file "$BAR_ON"; [ "$(here_) $(alive "$sp")" = "0 1" ] || { echo "$t: a tab left by a view before the load: $(ti show -w -t "$vw")" >&2; exit 1; }
   ti kill-window -t "$vw"; ti switch-client -c "$c" -t "$home_"
   app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
   left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)

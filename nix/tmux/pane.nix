@@ -59,10 +59,13 @@ let
   # A view that ends beside other panes, in whatever way (Close view, kill-pane, its program's end, its host gone), leaves a tab of here: its
   # name follows its program again unless a person gave it one. The view's end changes the layout, so the hook sees each of them.
   unview = ''if -F -t WINDOW "#{&&:#{@daneel_host},#{!:#{P:#{?${view},1,}}}}" { if -F -t WINDOW "#{==:#{window_name},#{@daneel_host}}" { set -wu -t WINDOW automatic-rename } ; set -wu -t WINDOW @daneel_host ; set -wu -t WINDOW @daneel_target ; set -wu -t WINDOW allow-rename }'';
+  # the same for the tabs that one left before these lines were loaded
+  unviewed = perWindow "#{?#{&&:#{@daneel_host},#{!:#{P:#{?${view},1,}}}},#{?#{==:#{window_name},#{@daneel_host}},set -wu -t #{window_id} automatic-rename ; ,}set -wu -t #{window_id} @daneel_host ; set -wu -t #{window_id} @daneel_target ; set -wu -t #{window_id} allow-rename ; ,}";
   # Commands of a hook about its own window. Measured on 3.8: when a pane's program ends by itself in a tab that nobody looks at,
   # window-layout-changed runs with the active window as the current one (a split or kill-pane there: with its own), and only hook_window is
   # right: the title row stayed on the wrong tab. -t takes no format, run-shell -C does; ## is for the command in it to expand.
-  ofHook = commands: ''run-shell -C "${lib.replaceStrings [ "\"" "#{" "WINDOW" ] [ "\\\"" "##{" "#{hook_window}" ] commands}"'';
+  # The window may be gone by then (both panes ended, a tab dropped on a pane), and tmux says so over the bar: only if it is there (audit).
+  ofHook = commands: ''run-shell -C "${lib.replaceStrings [ "\"" "#{" "WINDOW" ] [ "\\\"" "##{" "#{hook_window}" ] ''if -F "#{S:#{W:#{?#{==:#{window_id},WINDOW},1,}}}" { ${commands} }''}"'';
   # @daneel_border: what a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost);
   # `-` where it had none of its own. A change that a person makes while Daneel is on is not kept.
   # With something kept, or Daneel's title format there already (a Daneel from before this), what a window has is Daneel's. The format alone does
@@ -126,6 +129,7 @@ in
     # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
     ''set-hook -g 'window-linked[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
+    unviewed
     # What each has is kept and taken off; then what is still there without it was the global one's (a format cannot tell a window's own from it).
     # `new:` is what this load took: the second pass is about that alone.
     (perWindow "#{?#{||:${mine},#{!=:#{@daneel_border},}},set -woq -t #{window_id} @daneel_border - ; ,set -w -t #{window_id} @daneel_border new:#{pane-border-status} ; set -uw -t #{window_id} pane-border-status ; }")

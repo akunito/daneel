@@ -573,12 +573,26 @@ pub fn close_view(
 ) -> Result<(), &'static str> {
     let target = format!("{host}/{server}/{pane}");
     let filter = view_of(&target);
-    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
+    let what = "#{pane_id} #{window_id}";
+    let all = ["list-panes", "-a", "-f", &filter, "-F", what];
     let all = local_tmux(config, &all, DEADLINE).ok_or("tmux does not answer")?;
-    let view = all.lines().next().ok_or("not open here")?;
-    local_tmux(config, &["kill-pane", "-t", view], DEADLINE)
-        .map(drop)
-        .ok_or("that tab is gone")
+    let first = all.lines().next().and_then(|l| l.split_once(' '));
+    let (view, window) = first.ok_or("not open here")?;
+    local_tmux(config, &["kill-pane", "-t", view], DEADLINE).ok_or("that tab is gone")?;
+    // Daneel's tmux lines do this with a hook; where they are not loaded, or are an older one's, what is left would be in no list. The tab is
+    // gone where the view was alone in it: nothing to say.
+    let over = format!("#{{&&:#{{{MIRROR_OPTION}}},#{{!:#{{P:#{{?{VIEW_PANE},1,}}}}}}}}");
+    let over = local_tmux(
+        config,
+        &["display-message", "-p", "-t", window, &over],
+        DEADLINE,
+    );
+    if over.is_some_and(|o| o.trim() == "1") {
+        let unset = ["set-option", "-w", "-u", "-t", window];
+        let options = [MIRROR_OPTION, TARGET, "allow-rename"].map(|o| [&unset[..], &[o]].concat());
+        let _ = local_tmux(config, &options.join(&";"), DEADLINE);
+    }
+    Ok(())
 }
 
 /// One that is done has been seen. Only if it still is.
