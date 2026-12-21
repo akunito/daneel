@@ -83,25 +83,37 @@ fn plain(d: &Path) {
 }
 
 /// The selected row is the one that has the selection background (measured: `capture-pane -e` puts `48;2;42;50;66m` before the row's two spaces and
-/// its key; the section list's selected name has the same background and a different text). Down until the key is selected.
+/// its key; the section list's selected name has the same background and a different text). Down until the key is selected, the next one only
+/// when the selection has moved: sent ahead of what is drawn, the keys that wait went past the row on a loaded machine.
 fn goto(p: &Pop, key: &str) {
-    let mark = format!("48;2;42;50;66m  {key} ");
-    let selected = || {
-        let s = p.t.ok(&["capture-pane", "-p", "-e", "-t", "lab:0"]);
-        if s.contains(&mark) { Ok(()) } else { Err(s) }
+    const MARK: &str = "48;2;42;50;66m  ";
+    let row = |s: &str| {
+        let at = s.find(MARK)? + MARK.len();
+        s[at..].split(' ').next().map(str::to_owned)
     };
+    let mut was = None;
     for _ in 0..40 {
-        if selected().is_ok() {
+        let now = until(
+            "the selection moves",
+            Duration::from_secs(20),
+            Duration::from_millis(10),
+            || {
+                let s = p.t.ok(&["capture-pane", "-p", "-e", "-t", "lab:0"]);
+                let r = row(&s);
+                if r.is_some() && r != was {
+                    Ok(r)
+                } else {
+                    Err(s)
+                }
+            },
+        );
+        if now.as_deref() == Some(key) {
             return;
         }
+        was = now;
         p.send(&["Down"]);
     }
-    until(
-        "the key's row selected",
-        Duration::from_secs(2),
-        Duration::from_millis(10),
-        selected,
-    );
+    panic!("no row {key}; last {was:?}");
 }
 
 #[test]
