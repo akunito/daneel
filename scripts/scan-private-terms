@@ -21,6 +21,7 @@ own=.private-terms
 if [ ! -f "$own" ]; then
 	main=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
 	[ -z "$main" ] || own=$main/.private-terms
+	# (not found: a clone made with --separate-git-dir, whose first tree is named as its git directory. The note below says so.)
 fi
 # Blank lines would match everything; comments are not patterns.
 for f in .private-terms.example "$own"; do
@@ -107,6 +108,8 @@ scan_blobs() {
 		scan_file "${1:+$1:}$f" "$tmp/blob"
 	done <"$tmp/list"
 }
+# made_up: is one of the addresses on stdin, one a line, of git's own making (user@host)?
+made_up() { grep -qaEi '@[^.]*$|\.(local|lan|home|internal|localdomain|arpa|\(none\))$|@\[?[0-9.:]+\]?$'; }
 # scan_message LABEL FILE. The attribution trailer is the one address allowed (bracketed so that this line does not match itself).
 scan_message() {
 	LC_ALL=C grep -av '^Co-Authored-By: Claude .*<noreply[@]anthropic\.com>$' "$2" >"$tmp/msg" || true
@@ -129,7 +132,7 @@ case ${1:-} in
 		scan_message "message of $c" "$tmp/said"
 		# (not held to the owner's list: the name and address that all of this is published under are in it)
 		git log -1 --format='%ae%n%ce' "$c" >"$tmp/said"
-		if grep -qaEi '@[^.]*$|\.(local|lan|home|internal|localdomain|arpa|\(none\))$|@\[?[0-9.:]+\]?$' "$tmp/said"; then
+		if made_up <"$tmp/said"; then
 			echo "who made $c: an address with the name of a machine, made up by git (set user.email)" >&2
 			hits=1
 		fi
@@ -150,6 +153,10 @@ case ${1:-} in
 		sed '1,/^$/d' "$tmp/tag" >"$tmp/said"
 		sed -n 's/^tag //p;/^$/q' "$tmp/tag" >>"$tmp/said"
 		scan_message "message of a tag" "$tmp/said"
+		if sed -n 's/^tagger .*<\([^<>]*\)> .*/\1/p;/^$/q' "$tmp/tag" | made_up; then
+			echo "who made a tag: an address with the name of a machine, made up by git (set user.email)" >&2
+			hits=1
+		fi
 		obj=$(sed -n 's/^object //p;/^$/q' "$tmp/tag")
 	done
 	;;

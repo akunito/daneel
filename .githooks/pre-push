@@ -28,7 +28,8 @@ while read -r ref obj remote_ref _; do
 	scripts/scan-private-terms --name "$remote_ref"
 	scripts/scan-private-terms --commits "$sha" --not "$on_it"
 	[ "$obj" = "$sha" ] || scripts/scan-private-terms --tag "$obj"
-	scripts/check-golden --commits "$sha" --not "$on_it"
+	# How a change was made, not what leaks: judged once, on whatever remote (a first push to a new one had the old history refused, for good).
+	scripts/check-golden --commits "$sha" --not --remotes
 	# macOS (CLAUDE.md): a push that touches daneel-sys, a target_os cfg or a Linux-only call is checked for both Macs too (about a minute).
 	# Prefixes and colour fixed here: a user's diff.noprefix, diff.mnemonicPrefix or color.ui=always would hide the paths (audit).
 	if git -c color.ui=never log -p --diff-merges=first-parent --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not "$on_it" |

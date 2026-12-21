@@ -33,7 +33,10 @@ path=$(pwd)
 case $path in *[!A-Za-z0-9/._~+-]*) path=$(printf %s "$path" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g; s/%2f/\//g') ;; esac
 url="git+file://$path?rev=$sha"
 # this machine's, whatever a nix.conf or NIX_CONFIG says: another system may have no checks, and is green at once
-system=$(uname -m)-linux
+case $(uname -m) in
+x86_64 | aarch64) system=$(uname -m)-linux ;;
+*) echo "flake-check: the flake has no checks for $(uname -m): run it on x86_64 or aarch64" >&2; exit 1 ;;
+esac
 logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"

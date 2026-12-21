@@ -397,6 +397,9 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     write_down(&two);
     git(&["tag", "-a", "-m", &format!("of {term}"), "told"]);
     assert_fails_with(&push(&git(&["rev-parse", "told"])), "private terms found");
+    let id = ["-c", "user.name=x", "-c", "user.email=x@host-a"];
+    assert_ok(&s.git(&[&id[..], &["tag", "-a", "-m", "t", "made"]].concat()));
+    assert_fails_with(&push(&git(&["rev-parse", "made"])), "made up by git");
     write_down(&two);
     assert_fails_with(
         &push_as(&two, &format!("refs/heads/{term}")),
