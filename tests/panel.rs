@@ -737,6 +737,7 @@ fn the_panes_of_this_machine() {
     wait_for(&s, |t| {
         t.contains("last 6 lines") && !t.contains("the last")
     });
+    // The last x was for the one that went: the next key goes on with what is there.
     key("x");
     wait_for(&s, |t| t.contains("that pane is gone"));
     key("Enter");
@@ -748,6 +749,9 @@ fn the_panes_of_this_machine() {
     wait_for(&s, |t| {
         t.contains("last 6 lines") && !t.contains("the last")
     });
+    // No key of ours made it go: the first one says that another is under the cursor now (F0), the second is meant for that.
+    key("x");
+    wait_for(&s, |t| t.contains("what was selected left the list"));
     key("x");
     wait_for(&s, |t| t.contains("that pane is gone"));
     assert_eq!(state(), "done");
