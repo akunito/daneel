@@ -25,14 +25,19 @@ pub fn no_service() -> &'static str {
 /// XDG paths are ignored, as the specification says. Read each time: it is asked only
 /// when no service answers, and the unit may be installed meanwhile.
 fn unit() -> bool {
-    let config = daneel_core::config::dir().and_then(|d| d.parent().map(Path::to_owned));
-    let abs = |k| {
-        std::env::var_os(k)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
+    cfg!(target_os = "linux")
+        && in_one_of(places(daneel_core::config::dir(), |k| std::env::var_os(k)))
+}
+
+/// `config`: the configuration's folder (`daneel` in XDG_CONFIG_HOME), whose parent is the first place.
+fn places(
+    config: Option<PathBuf>,
+    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> [Option<PathBuf>; 3] {
+    let abs = |k| env(k).map(PathBuf::from).filter(|p| p.is_absolute());
     let data = abs("XDG_DATA_HOME").or_else(|| abs("HOME").map(|h| h.join(".local/share")));
-    cfg!(target_os = "linux") && in_one_of([config, data, Some(PathBuf::from("/etc"))])
+    let config = config.and_then(|d| d.parent().map(Path::to_owned));
+    [config, data, Some(PathBuf::from("/etc"))]
 }
 
 fn in_one_of(dirs: [Option<PathBuf>; 3]) -> bool {
@@ -44,6 +49,27 @@ fn in_one_of(dirs: [Option<PathBuf>; 3]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit: a mutation that never read XDG_DATA_HOME lived, as only `in_one_of` was tested.
+    #[test]
+    fn the_places_follow_the_environment() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.into())
+        };
+        let data = |pairs| places(None, env(pairs))[1].clone();
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(data(&[("HOME", "/h")]), p("/h/.local/share"));
+        assert_eq!(data(&[("HOME", "/h"), ("XDG_DATA_HOME", "/d")]), p("/d"));
+        // relative ones count as unset (the XDG specification)
+        assert_eq!(
+            data(&[("HOME", "/h"), ("XDG_DATA_HOME", "d")]),
+            p("/h/.local/share")
+        );
+        assert_eq!(data(&[("HOME", "h")]), None);
+        assert_eq!(data(&[]), None);
+        let all = places(p("/c/daneel"), env(&[("HOME", "/h")]));
+        assert_eq!(all, [p("/c"), p("/h/.local/share"), p("/etc")]);
+    }
 
     #[test]
     fn a_unit_in_any_of_its_places() {
