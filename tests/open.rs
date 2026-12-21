@@ -400,11 +400,47 @@ fn enter_in_the_panel() {
             .and_then(daneel_json::Value::as_i64)
             == Some(1)
     });
+    // The gate on 3.8a once showed client 0's panel still open 5 s after its ⏎, with nothing to tell whether the panel got the key, ended, or
+    // ended with the client left elsewhere (0 of 44 runs here, 24 of them under 8× load). Each popup's script now says in panel.log which client
+    // it started for and how the panel ended, and the last wait prints that and where every client is.
+    let log = d.out.root().join("panel.log");
+    let script = d.out.root().join("panel.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "echo \"start $DANEEL_CLIENT\" >>{1}\n{0} panel\necho \"rc $? $DANEEL_CLIENT\" >>{1}\n",
+            env!("CARGO_BIN_EXE_daneel"),
+            log.display()
+        ),
+    )
+    .expect("write");
     let popup = format!(
-        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} panel'",
-        env!("CARGO_BIN_EXE_daneel")
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} 'sh {}'",
+        script.display()
     );
     d.here(&["bind-key", "g", "run-shell", "-C", &popup]);
+    let sees_why = |window: usize, what: &str| {
+        let w = format!("lab:{window}");
+        daneel_lab::until(
+            &format!("{w} to show {what:?}"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let t = d.out.ok(&["capture-pane", "-p", "-t", &w]);
+                if t.contains(what) {
+                    Ok(())
+                } else {
+                    let log = std::fs::read_to_string(&log).unwrap_or_default();
+                    let clients = d.here(&[
+                        "list-clients",
+                        "-F",
+                        "#{client_name} #{session_name}:#{window_index} #{window_name} #{pane_current_command}",
+                    ]);
+                    Err(format!("{t:?}; panel.log: {log:?}; clients: {clients:?}"))
+                }
+            },
+        );
+    };
     d.here(&["new-session", "-d", "-s", "b", "exec /bin/sh"]);
     d.attach(1, "b");
     // The second of two people, though it was the first who did something last.
@@ -424,7 +460,7 @@ fn enter_in_the_panel() {
     d.sees(0, "host-b");
     d.filtered(0);
     d.press(0, &["Enter"]);
-    d.sees(0, "THIS IS host-b");
+    sees_why(0, "THIS IS host-b");
     assert_eq!(d.tabs().len(), 3);
 }
 
