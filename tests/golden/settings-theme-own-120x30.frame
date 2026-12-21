@@ -1,12 +1,12 @@
- daneel settings › theme   host-a · files                                                                           esc |
+ daneel settings › theme   host-a · files                                                             ✗1 under 4.5  esc |
  General          0   theme  24 fields · 20 tokens, no colour, glyphs, the contrast rule  pending · 0                   |
  Hosts            0                                                                                                     |
  Bar              0     key            value                         source      scope    nothing pending               |
- Mouse & drag     0     theme.name     dark                          config.toml machine  A apply  U revert all         |
- Keys             0     theme.no_color auto                          default     machine                                |
- Theme            5     theme.glyphs   unicode                       default     machine                                |
- Motion           0     theme.contrast warn                          default     machine                                |
- Notifications    0                                                                                                     |
+ Mouse & drag     0     theme.name     dark  light                   config.toml machine  A apply  U revert all         |
+ Keys             0     theme.no_color auto  on  off                 default     machine                                |
+ Theme           24     theme.glyphs   unicode  ascii                default     machine  writes are atomic, comments   |
+ Motion           0     theme.contrast warn  refuse  off             default     machine  kept; a linked file is never  |
+ Notifications    0                                                                       written (exit 3)              |
  Privacy & expo…  0     token       dark      light   used for                contrast                                  |
  Plugins          0     ground      #14181f   #f7f8fa terminal ground         ground                                    |
  Advanced         0     status      #1b2029   #e8ebf0 the bar                 ground                                    |
@@ -23,78 +23,79 @@
                         pill        #262c37   #d9dee7 a pill                  ground                                    |
                         counts      #2b2342   #e7dff8 the counts pill         ground                                    |
                         host_chip   #20262f   #d6e4e7 hosts-line chip         ground                                    |
-                        host_tag    #1f3d44   #cfe6e8 host tag in a pill      ground                                    |
+                        host_tag    #1f3d44   #cfe6e8 host tag in a pill      on it 6.8 …                               |
                         title       #211b30   #ebe3fa popup title             ground                                    |
                         panel       #171b23   #ffffff popup ground            ground                                    |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
  A apply · u revert · Z default · y copy as Nix · I explain                                                             |
 
-abbbbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccca|
+abbbbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaddddddddddddaaccca|
 aaaaaaaaaaaaaaaaaaaaaabbbbbaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaabbbbbbbbbbbaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaacccccccccccccccaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-ddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaacccccaaaaaaaaaaaaaaaaaaacccccccccccacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaccaacccaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ffffffffffffffffffffaaaaaaaaaaaaaaaaaaaeeeeeeeaacccccaaaaaaaaaaaaaaaacccccccaaaaacccccccaacccccccccccccccccccccccccccaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaccccccaacccaaaaaaaaaaaaacccccccaaaaacccccccaaccccccccccccccccccccccccccccaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccaaaaaaaccccaaaaaacccccaaaccccccccaaaaaaaaaaaaaaaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeaaaaaaaaafacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaagaaaaaaaaahacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaiaaaaaaaaajacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccccccccccccaaaaddddddddddddkdddddddddlddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccaaaaaaaaaaaaaaaammmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccccccaaaaaaaaaaaaaaaaaaaaaanaaaaaaaaaoacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaaaaaaaaaaaapaaaaaaaaaqacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccccccaaaaaaaaaaaaaaaaaaaraaaaaaaaasacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaaaaaaaaaaaataaaaaaaaauacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaavaaaaaaaaawacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxaaaaaaaaayacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaazaaaaaaaaaAacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaBaaaaaaaaaCacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaDaaaaaaaaaEacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaFaaaaaaaaaGacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaHaaaaaaaaaIacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaJaaaaaaaaaKacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaLacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaiaaaaaaaaajacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaakaaaaaaaaalacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccccccccaaaaffffffffffffmfffffffffnffffffffffffffffffffffffffffffffffffffffffffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccaaaaaaaaaaaaaaaadddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaaoaaaaaaaaapacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaqaaaaaaaaaracccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaasaaaaaaaaatacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaauaaaaaaaaavacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaawaaaaaaaaaxacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayaaaaaaaaazacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaAaaaaaaaaaBacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCaaaaaaaaaDacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaEaaaaaaaaaFacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGaaaaaaaaaHacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaIaaaaaaaaaJacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaKaaaaaaaaaLacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaMacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 acccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 accccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c9d1dc bg=#171b23 bold
 c: fg=#949dad bg=#171b23
-d: fg=#c9d1dc bg=#2a3242
-e: fg=#c9d1dc bg=#14181f
-f: fg=#c9d1dc bg=#f7f8fa
-g: fg=#c9d1dc bg=#1b2029
-h: fg=#c9d1dc bg=#e8ebf0
-i: fg=#c9d1dc bg=#c9d1dc
-j: fg=#c9d1dc bg=#262b35
-k: fg=#c9d1dc bg=#949dad
-l: fg=#c9d1dc bg=#535c6b
-m: fg=#f27a80 bg=#171b23
-n: fg=#c9d1dc bg=#82aaff
-o: fg=#c9d1dc bg=#2b56c9
-p: fg=#c9d1dc bg=#c49bff
-q: fg=#c9d1dc bg=#7339c4
-r: fg=#c9d1dc bg=#7fd4d9
-s: fg=#c9d1dc bg=#0b666c
-t: fg=#c9d1dc bg=#ff9e64
-u: fg=#c9d1dc bg=#9e3f00
-v: fg=#c9d1dc bg=#f27a80
-w: fg=#c9d1dc bg=#b8243a
-x: fg=#c9d1dc bg=#8fd18b
-y: fg=#c9d1dc bg=#2d6e31
-z: fg=#c9d1dc bg=#e6c07b
-A: fg=#c9d1dc bg=#7d5800
-B: fg=#c9d1dc bg=#262c37
-C: fg=#c9d1dc bg=#d9dee7
-D: fg=#c9d1dc bg=#2b2342
-E: fg=#c9d1dc bg=#e7dff8
-F: fg=#c9d1dc bg=#20262f
-G: fg=#c9d1dc bg=#d6e4e7
-H: fg=#c9d1dc bg=#1f3d44
-I: fg=#c9d1dc bg=#cfe6e8
-J: fg=#c9d1dc bg=#211b30
-K: fg=#c9d1dc bg=#ebe3fa
-L: fg=#c9d1dc bg=#ffffff
+d: fg=#f27a80 bg=#171b23
+e: fg=#c9d1dc bg=#171b23 bold underline
+f: fg=#c9d1dc bg=#2a3242
+g: fg=#c9d1dc bg=#14181f
+h: fg=#c9d1dc bg=#f7f8fa
+i: fg=#c9d1dc bg=#1b2029
+j: fg=#c9d1dc bg=#e8ebf0
+k: fg=#c9d1dc bg=#c9d1dc
+l: fg=#c9d1dc bg=#262b35
+m: fg=#c9d1dc bg=#949dad
+n: fg=#c9d1dc bg=#535c6b
+o: fg=#c9d1dc bg=#82aaff
+p: fg=#c9d1dc bg=#2b56c9
+q: fg=#c9d1dc bg=#c49bff
+r: fg=#c9d1dc bg=#7339c4
+s: fg=#c9d1dc bg=#7fd4d9
+t: fg=#c9d1dc bg=#0b666c
+u: fg=#c9d1dc bg=#ff9e64
+v: fg=#c9d1dc bg=#9e3f00
+w: fg=#c9d1dc bg=#f27a80
+x: fg=#c9d1dc bg=#b8243a
+y: fg=#c9d1dc bg=#8fd18b
+z: fg=#c9d1dc bg=#2d6e31
+A: fg=#c9d1dc bg=#e6c07b
+B: fg=#c9d1dc bg=#7d5800
+C: fg=#c9d1dc bg=#262c37
+D: fg=#c9d1dc bg=#d9dee7
+E: fg=#c9d1dc bg=#2b2342
+F: fg=#c9d1dc bg=#e7dff8
+G: fg=#c9d1dc bg=#20262f
+H: fg=#c9d1dc bg=#d6e4e7
+I: fg=#c9d1dc bg=#1f3d44
+J: fg=#c9d1dc bg=#cfe6e8
+K: fg=#c9d1dc bg=#211b30
+L: fg=#c9d1dc bg=#ebe3fa
+M: fg=#c9d1dc bg=#ffffff

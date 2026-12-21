@@ -1,20 +1,20 @@
  daneel settings › bar   host-a · files                                                       ●2 pending  ✗1 wrong  esc |
  General          1   bar  6 fields                                                       pending · 2                   |
  Hosts            0                                                                                                     |
- Bar ●2           6     key              value                       source      scope    → local.toml                  |
- Mouse & drag     1   ✗ bar.rows_max     bogus                       config.toml machine  ● bar.counts_fixed  true → f… |
- Keys             1     how many lines of tabs the bar may take; the last of them scroll…                               |
- Theme            0     ✗ not a number · Apply waits until it is                          → config.toml [machine]       |
- Motion           0   ● bar.counts_fixed false                       local.toml  local    ✗ bar.rows_max  3 → bogus     |
- Notifications    0     bar.key_strip    true                        default     machine    not a number                |
- Privacy & expo…  0     bar.clock        true                        default     machine                                |
- Plugins          0     bar.ctx.show     true                        default     shared   A apply  U revert all         |
- Advanced         0     bar.ctx.warn_pct 80                          local.toml  local    apply waits: 1 field is wrong |
-                                                                                                                        |
+ Bar ●2           6     key              value                   source          scope    → local.toml                  |
+ Mouse & drag     1   ✗ bar.rows_max     bogus                   machine table ● machine  ● bar.counts_fixed  true →    |
+ Keys             1     how many lines of tabs the bar may take; the last of them scroll…   false                       |
+ Theme           20     ✗ not a number · Apply waits until it is                                                        |
+ Motion           0   ● bar.counts_fixed false                   local.toml ●    local    → config.toml [machine]       |
+ Notifications    0     bar.key_strip    true                    default         machine  ✗ bar.rows_max  3 → bogus     |
+ Privacy & expo…  0     bar.clock        true                    default         machine    not a number                |
+ Plugins          0     bar.ctx.show     true                    default         shared                                 |
+ Advanced         0     bar.ctx.warn_pct 80                      local.toml      local    A apply  U revert all         |
+                                                                                          apply waits: 1 field is wrong |
  layers, last wins                                                                                                      |
- default                                                                                                                |
- config.toml                                                                                                            |
- config.d/*                                                                                                             |
+ default                                                                                  writes are atomic, comments   |
+ config.toml                                                                              kept; a linked file is never  |
+ config.d/*                                                                               written (exit 3)              |
  machine.host-a                                                                                                         |
  local.toml                                                                                                             |
                                                                                                                         |
@@ -32,20 +32,20 @@
 abbbbbbbbbbbbbbbbbbbbbaaaccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbaaddddddddaaccca|
 aaaaaaaaaaaaaaaaaaaaaabbbaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-eeeeeeeeeeeeeeeeeeeeaaaacccaaaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaabbbbbbbbbbbbaaaaaaaaaaaaaaaaaa|
+eeeeeeeeeeeeeeeeeeeeaaaacccaaaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaacccccaaaabbbbbbbbbbbbaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaafeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaadddddddddddddddddddddddddaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaccccccccccccaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaaddddddddddddddddddddddddddddda|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaccccccccccccaaaacccccaaaabbbbbbbbbbbbbbbbbbbbbbbaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaaaaacccccccaadddddddddddddddddddddddddaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaaaaacccccccaaaaccccccccccccaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaddddddddddddddddddddddddddddda|
 acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
 accccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|

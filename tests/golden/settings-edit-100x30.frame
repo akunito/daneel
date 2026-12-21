@@ -4,9 +4,9 @@
  Bar              6     key              value   source      scope    nothing pending               |
  Mouse & drag     1     bar.rows_max     3       config.toml machine  A apply  U revert all         |
  Keys             1     bar.counts_fixed false█  local.toml  local                                  |
- Theme            0     the counts take their 15 columns always, so …                               |
- Motion           0     bar.key_strip    true    default     machine                                |
- Notifications    0     bar.clock        true    default     machine                                |
+ Theme           20     the counts take their 15 columns always, so … writes are atomic, comments   |
+ Motion           0     bar.key_strip    true    default     machine  kept; a linked file is never  |
+ Notifications    0     bar.clock        true    default     machine  written (exit 3)              |
  Privacy & expo…  0     bar.ctx.show     true    default     shared                                 |
  Plugins          0     bar.ctx.warn_pct 80      local.toml  local                                  |
  Advanced         0                                                                                 |
@@ -35,9 +35,9 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ddddddddddddddddddddaaaacccaaaaaaaaaaaaaacccccaaaccccccaaaaaacccccaaaacccccccccccccccaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaadddddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccacccccccccccccccccccccccccccaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaccccccccccccccccccccccccccccaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaacccccccaaccccccccccccccccaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaacccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
