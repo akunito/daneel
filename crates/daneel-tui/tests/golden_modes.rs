@@ -1,4 +1,12 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 //! No colour and ascii glyphs (board 39), drawn: its own test binary with one test, because both are process-wide. The names are listed in
 //! golden.rs (`MODE_FRAMES`), which checks that every file belongs to a test.
 #[path = "../../../tests/support/scenes.rs"]

@@ -2,7 +2,15 @@
 //! working directories of another machine's panes, and every way Daneel passes them on: `ls` as text, as JSON and for fzf, and the name of
 //! an export. None may act on a terminal, break a line or a field, run anything, or name a file outside the export folder. The panel and
 //! the palette draw through daneel_term's frame, whose cells cannot hold such characters (crates/daneel-tui/src/props.rs checks them too).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 
 mod support;
 

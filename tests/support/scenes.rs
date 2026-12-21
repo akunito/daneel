@@ -1,6 +1,6 @@
 //! What the panel is looked at doing: drawn directly (crates/daneel-tui/tests/golden.rs) and by the program itself in tmux (tests/panel.rs), and the same
 //! golden files for both.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file uses its own part")]
 
 pub struct Scene {
     /// And the name of its file.

@@ -1707,12 +1707,19 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
             cmd.env(k, v);
         }
     }
-    let o = cmd
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| {
+    // it waits for the stop too; the service closes what it shows in 2 s (a manager that hangs held this for ever)
+    let deadline = std::time::Duration::from_secs(30);
+    let o = daneel_client::run(&mut cmd, deadline, 64 * 1024).map_err(|e| match e {
+        daneel_client::RunError::Timeout => Error::new(
+            Code::NoService,
+            format!("systemctl did not end in {} s", deadline.as_secs()),
+        )
+        .human(by_hand),
+        daneel_client::RunError::Spawn(e) => {
             Error::new(Code::Spawn, format!("cannot run systemctl: {e}")).human(by_hand)
-        })?;
+        }
+        e => Error::new(Code::Spawn, format!("systemctl: {e:?}")).human(by_hand),
+    })?;
     if !o.status.success() {
         let why = String::from_utf8_lossy(&o.stderr);
         let why = why.lines().next().unwrap_or("systemctl failed").to_owned();

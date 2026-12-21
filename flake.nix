@@ -1247,18 +1247,42 @@
             done
           '';
 
-          # No unwrap, expect or panic! in product code (the release profile aborts on a panic): one unwrap added to the client library must fail.
+          # What product code may not hold (Cargo.toml, clippy.toml): each must be refused, by the lint that is meant. daneel-sys has a lint table of
+          # its own, which must say the same (audits: only unwrap was proven, daneel-sys lacked them, a todo!() passed).
           no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''
-            # each of the three, and in daneel-sys too, whose lint table is its own (audits: only unwrap was proven, and daneel-sys lacked them)
-            for t in "daneel-client unwrap_used Some(1).unwrap()" "daneel-client expect_used Some(1).expect(\"x\")" "daneel-client panic panic!(\"x\")" "daneel-sys unwrap_used Some(1).unwrap()"; do
-              set -- $t; f=crates/$1/src/lib.rs; cp "$f" "$TMPDIR/keep"
-              printf '\npub fn canary() -> u8 {\n    %s;\n    1\n}\n' "$3" >> "$f"
-              if cargo clippy --offline --locked -p "$1" --lib -- -D warnings 2>"$TMPDIR/err"; then
-                echo "clippy passed with $3 in $1" >&2; exit 1
+            table() { sed -n "/^\[$2\]/,/^\[/p" "$1" | grep -E '^[a-z_]+ = ' | sort; }
+            table Cargo.toml workspace.lints.clippy >"$TMPDIR/ours"; table crates/daneel-sys/Cargo.toml lints.clippy >"$TMPDIR/sys"
+            [ "$(wc -l <"$TMPDIR/ours")" -ge 12 ] || { echo "the lint table was not read" >&2; exit 1; }
+            diff "$TMPDIR/ours" "$TMPDIR/sys" || { echo "the clippy tables of the workspace and of daneel-sys differ" >&2; exit 1; }
+            while read -r crate lint code; do
+              f=crates/$crate/src/lib.rs; cp "$f" "$TMPDIR/keep"
+              case $code in '#['*) printf '\n%s\n' "$code" >> "$f" ;; *) printf '\npub fn canary() -> u8 {\n    %s;\n    1\n}\n' "$code" >> "$f" ;; esac
+              if cargo clippy --offline --locked -p "$crate" --all-targets -- -D warnings 2>"$TMPDIR/err"; then
+                echo "clippy passed with $code in $crate" >&2; exit 1
               fi
-              grep -q "$2" "$TMPDIR/err" || { echo "wrong failure for $3 in $1" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $3 in $1"
-            done
+              grep -q "index.html#$lint" "$TMPDIR/err" || { echo "wrong failure for $code in $crate" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $code in $crate"
+            done <<'EOF'
+            daneel-client unwrap_used Some(1).unwrap()
+            daneel-client expect_used Some(1).expect("x")
+            daneel-client panic panic!("x")
+            daneel-client todo todo!()
+            daneel-client unimplemented unimplemented!()
+            daneel-client dbg_macro dbg!(1)
+            daneel-client mem_forget std::mem::forget(String::new())
+            daneel-client exit std::process::exit(1)
+            daneel-client disallowed_methods let _ = std::thread::spawn(|| 1)
+            daneel-client disallowed_methods std::thread::scope(|s| drop(s.spawn(|| 1)))
+            daneel-client disallowed_methods let _ = std::process::Command::new("x").output()
+            daneel-client disallowed_methods let _ = std::process::Command::new("x").status()
+            daneel-client allow_attributes_without_reason #[allow(dead_code)] fn canary() {}
+            daneel-client ignore_without_reason #[test] #[ignore] fn canary() {}
+            daneel-proto indexing_slicing let v = vec![1]; let _ = v[std::env::args().count()]
+            daneel-proto string_slice let _ = &VERSION[std::env::args().count()..]
+            daneel-sys unwrap_used Some(1).unwrap()
+            daneel-sys todo todo!()
+            daneel-sys undocumented_unsafe_blocks unsafe { std::hint::unreachable_unchecked() }
+            EOF
           '';
 
           # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock.

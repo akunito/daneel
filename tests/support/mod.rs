@@ -1,5 +1,5 @@
 //! A lab with the polling service.
-#![allow(dead_code)] // Each test file uses its own part.
+#![allow(dead_code, reason = "each test file uses its own part")]
 
 use daneel_json::{Value, parse};
 use daneel_lab::{Hosts, sshd, tmux_present};

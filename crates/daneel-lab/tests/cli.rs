@@ -1,4 +1,12 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 //! daneel-lab up/down across calls, and how they fail (audit of the CLI): a runs folder in the repository, one that cannot be made, a
 //! host that is not the lab's, an `up` killed while its servers start. A fake daneel stands in for the service: `down` must stop it.
 

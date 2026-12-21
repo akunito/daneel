@@ -1,6 +1,14 @@
 //! The menus' commands, run: every daneel command a menu item holds goes to the real binary, and its parser must take it.
 //! Found 2026-12-14: an item ran `daneel fix --popup @N`, the parser refused `--popup`, and every test that compared the item's text stayed green.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 
 use daneel_client::Stale;
 use daneel_client::menu::{self, Entry, HostState, Menu, Reach};

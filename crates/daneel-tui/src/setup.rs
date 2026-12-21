@@ -816,13 +816,17 @@ pub fn popup(
                     s.busy = Some("checking… (esc leaves; nothing is written)");
                     let c = proposal(&base, &s.name, &s.hosts);
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
-                    std::thread::spawn(move || {
+                    let started = std::thread::Builder::new().spawn(move || {
                         let got = daneel_client::doctor(&c, None)
                             .map(|r| checked(&r.json))
                             .map_err(|e| e.message);
                         let _ = tx.send(got);
                         let _ = wake.write_all(&[1]);
                     });
+                    if let Err(e) = started {
+                        s.busy = None;
+                        s.error = Some(format!("not checked, no thread for it: {e}"));
+                    }
                 }
                 Some(Ask::Plan) => {
                     planned.clear();

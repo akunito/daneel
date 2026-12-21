@@ -1,7 +1,15 @@
 //! `daneel-lab`: the lab by hand, for a session that checks something the way a person would (P1-7 of the methodology handoff). Fake hosts
 //! over ssh, this machine's tmux with Daneel's bar on two lines, an outer tmux as the terminal, the service; then clicks, keys, captures, and
 //! a verdict with its evidence in a runs folder that is never the repository's. Everything stays running between calls, until `down`.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 
 use daneel_client::{BAR_COUNTS, BAR_HOSTS};
 use daneel_json::Value;

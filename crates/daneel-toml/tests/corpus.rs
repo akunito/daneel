@@ -1,5 +1,13 @@
 //! The toml-test corpus, as data: DANEEL_TOML_TEST is its `tests` directory (set in the devShell and the checks).
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 
 use daneel_json::Value as Json;
 use daneel_toml::{Date, Value, parse_bytes};

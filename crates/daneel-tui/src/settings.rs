@@ -2417,24 +2417,28 @@ pub fn popup(
                 }
                 Some(Ask::Doctor(host)) => {
                     // no early return here: a doctor still running is joined on the way out (final re-review)
+                    // one that did not start is over, its report says why: else it would be "running" until esc
+                    let run = s.doctor.as_ref().map_or(0, |d| d.run);
                     let mut wake = match wake.try_clone() {
                         Ok(w) => w,
                         Err(e) => {
-                            s.said = Some(format!("no doctor: {e}"));
+                            s.doctored(run, format!("no doctor: {e}"));
                             continue;
                         }
                     };
                     let tx = tx.clone();
                     let (dir, runtime) = (dir.to_path_buf(), runtime.map(Path::to_path_buf));
-                    let run = s.doctor.as_ref().map_or(0, |d| d.run);
                     let name = host.clone();
-                    let handle = std::thread::spawn(move || {
+                    let started = std::thread::Builder::new().spawn(move || {
                         let text = doctor_text(&dir, &host, runtime.as_deref());
                         let _ = tx.send(Heard::Doctor(run, text));
                         let _ = wake.write_all(&[1]);
                     });
                     doctors.retain(|(_, h)| !h.is_finished());
-                    doctors.push((name, handle));
+                    match started {
+                        Ok(handle) => doctors.push((name, handle)),
+                        Err(e) => s.doctored(run, format!("no doctor, no thread for it: {e}")),
+                    }
                 }
                 Some(Ask::Reload) => {
                     let mut wake = match wake.try_clone() {
@@ -2446,11 +2450,14 @@ pub fn popup(
                     };
                     s.said = Some("reloading the service… (about 2 s)".to_owned());
                     let tx = tx.clone();
-                    std::thread::spawn(move || {
+                    let started = std::thread::Builder::new().spawn(move || {
                         let said = reload();
                         let _ = tx.send(Heard::Said(said));
                         let _ = wake.write_all(&[1]);
                     });
+                    if let Err(e) = started {
+                        s.said = Some(format!("not reloaded, no thread for it: {e}"));
+                    }
                     s.reload.clear();
                 }
             }
@@ -2551,11 +2558,10 @@ fn reload() -> String {
     let Ok(me) = std::env::current_exe() else {
         return "not reloaded: this daneel cannot be found; run daneel client reload".to_owned();
     };
-    match std::process::Command::new(me)
-        .args(["client", "reload"])
-        .stdin(std::process::Stdio::null())
-        .output()
-    {
+    // longer than what it waits for itself (daneel-cli: systemctl, then the service's answer)
+    let end = std::time::Duration::from_secs(60);
+    let mut c = std::process::Command::new(me);
+    match daneel_transport::run(c.args(["client", "reload"]), end, 64 * 1024) {
         Ok(o) if o.status.success() => "the service read the configuration again".to_owned(),
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
@@ -2565,7 +2571,10 @@ fn reload() -> String {
                 .unwrap_or("it failed");
             format!("not reloaded: {}", line.trim())
         }
-        Err(e) => format!("not reloaded: {e}"),
+        Err(daneel_transport::RunError::Timeout) => {
+            format!("not reloaded: no answer in {} s", end.as_secs())
+        }
+        Err(e) => format!("not reloaded: {e:?}"),
     }
 }
 

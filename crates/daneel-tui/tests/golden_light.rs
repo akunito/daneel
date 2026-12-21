@@ -1,4 +1,12 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 //! The light theme, drawn: its own test binary, with one test, because the theme is process-wide and tests/golden.rs draws DARK in parallel
 //! tests of its own. The names are listed in golden.rs (`LIGHT_FRAMES`), which checks that every file belongs to a test.
 #[path = "../../../tests/support/scenes.rs"]

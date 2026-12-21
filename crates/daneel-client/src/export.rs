@@ -226,7 +226,10 @@ pub fn remote(
 }
 
 /// What one tmux call printed: the server's id, the pane's windows (1 where it is the user's own), `fence`, the text.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a field of the file, given once"
+)]
 fn parse(
     out: &[u8],
     fence: &str,

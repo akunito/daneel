@@ -1,6 +1,14 @@
 //! `daneel new --popup` on this machine's own host, driven: the dialog in a pane of a lab tmux (this machine), a second lab tmux that holds a real
 //! client attached to the first. Board 46: with "go to it" the client that ran the dialog is taken to the new window.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::exit,
+    clippy::mem_forget,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 
 use daneel_lab::{Server, tmux_present, until};
 use std::io::{BufRead, BufReader, Write};

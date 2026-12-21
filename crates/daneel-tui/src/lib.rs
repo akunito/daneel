@@ -1,6 +1,15 @@
 //! What is drawn in a terminal. The panel: the panes of every machine, to look through (`Panel` is all of it but the terminal). And the tab that shows one
 //! of them. And the line that renames a tab.
 
+// For the tests alone: the product is linted without cfg(test) too.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "the test runner has the deadline"
+    )
+)]
+
 mod fix;
 mod fuzzy;
 mod help;

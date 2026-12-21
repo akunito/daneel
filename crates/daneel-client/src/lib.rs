@@ -1,5 +1,14 @@
 //! What a client does with its hosts: ask them all at once, report on them (`doctor`), list their panes (`ls`), keep watching them (`client run`).
 
+// For the tests alone: the product is linted without cfg(test) too.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "the test runner has the deadline"
+    )
+)]
+
 mod bar;
 pub mod clock;
 mod desktop;
@@ -19,6 +28,7 @@ pub mod toast;
 
 pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, VIEW_HEADER};
 pub use clock::utc_offset;
+pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
 pub use list::{list, picker};
 pub use service::{
@@ -150,11 +160,13 @@ fn ask_all<'c>(
     Ok(std::thread::scope(|s| {
         let threads: Vec<_> = hosts
             .iter()
-            .map(|&h| s.spawn(move || agents.ask(h, verb)))
+            .map(|&h| std::thread::Builder::new().spawn_scoped(s, move || agents.ask(h, verb)))
             .collect();
-        let joined = threads.into_iter().map(|t| {
-            t.join()
-                .unwrap_or_else(|_| Err(Error::new(Code::Spawn, "internal error")))
+        let joined = threads.into_iter().map(|t| match t {
+            Ok(t) => t
+                .join()
+                .unwrap_or_else(|_| Err(Error::new(Code::Spawn, "internal error"))),
+            Err(e) => Err(Error::new(Code::Spawn, format!("no thread to ask it: {e}"))),
         });
         hosts.iter().copied().zip(joined).collect()
     }))

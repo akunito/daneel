@@ -223,6 +223,28 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type Log = Mutex<Logger<std::io::Stderr>>;
 
+/// A thread of the service. Each has work that nothing else does (a host nobody would watch, a bar nobody would draw), so without one the service
+/// ends and says why; systemd starts it again (Restart=on-failure). It exits here: a return from inside the scope waits for the threads that run, for good.
+fn start<'s, T: Send + 's>(
+    s: &'s std::thread::Scope<'s, '_>,
+    log: &Log,
+    what: &str,
+    f: impl FnOnce() -> T + Send + 's,
+) {
+    if let Err(e) = std::thread::Builder::new().spawn_scoped(s, f) {
+        lock(log).event(
+            Level::Error,
+            "client.no_thread",
+            &[
+                ("for", Value::Str(what.to_owned())),
+                ("error", Value::Str(e.to_string())),
+            ],
+        );
+        #[expect(clippy::exit, reason = "a return waits for the threads that never end")]
+        std::process::exit(1);
+    }
+}
+
 /// Runs until the process is killed.
 /// `running`: one JSON line of what it runs, key by key (`config diff`), answered to a bare `config` line.
 pub fn serve(
@@ -277,20 +299,28 @@ pub fn serve(
         {
             // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in two seconds at most
             let leaving = &leaving;
-            s.spawn(move || {
+            start(s, &log, "stop", move || {
                 let mut b = [0u8; 1];
-                while matches!(std::io::Read::read(&mut signals, &mut b), Err(e) if e.kind() == std::io::ErrorKind::Interrupted) {}
+                while matches!(std::io::Read::read(&mut signals, &mut b), Err(e) if e.kind() == std::io::ErrorKind::Interrupted)
+                {
+                }
                 crate::desktop::close_on_exit(runtime, leaving);
+                #[expect(
+                    clippy::exit,
+                    reason = "it is asked to end, and what is on the screen is closed"
+                )]
                 std::process::exit(0);
             });
         }
         if config.tmux_push {
             // Apart from everything else: a frozen tmux server holds up only this.
-            s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log, &toasting));
+            start(s, &log, "bar", || {
+                keep_bar(config, &hosts, &states, &changed, &log, &toasting)
+            });
         }
         if config.notify.desktop {
             // notify-send and busctl wait on D-Bus: apart from the bar too
-            s.spawn(|| {
+            start(s, &log, "notify", || {
                 keep_notify(
                     config,
                     &hosts,
@@ -304,7 +334,9 @@ pub fn serve(
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
-            s.spawn(move || watch(config, agents, host, state, changed, log, toasting));
+            start(s, log, &host.name, move || {
+                watch(config, agents, host, state, changed, log, toasting)
+            });
         }
         loop {
             match listener.accept() {

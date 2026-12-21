@@ -18,3 +18,13 @@ undocumented_unsafe_blocks = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+# What is not finished does not land (clippy::panic does not see these; audit 2026-12-21: a todo!() passed the gate).
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+ignore_without_reason = "deny"
+# An exception says why, where it is.
+allow_attributes_without_reason = "deny"
+# Both skip every Drop: a terminal left raw, a lab's servers left running.
+mem_forget = "deny"
+exit = "deny"

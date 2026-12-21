@@ -157,7 +157,7 @@ pub fn run(
     // the configuration the preview asks tmux with: the poller replaces it on a reload (an Arc, so each capture takes it without a copy)
     let current = Arc::new(Mutex::new(Arc::new(config.clone())));
     let for_preview = current.clone();
-    std::thread::spawn(move || {
+    aside(move || {
         loop {
             let now = *lock(&want.0);
             if let Some((server, pane)) = now {
@@ -171,11 +171,11 @@ pub fn run(
             let same = |w: &mut Option<(i64, i64)>| *w == now;
             drop(want.1.wait_timeout_while(lock(&want.0), EVERY, same));
         }
-    });
+    })?;
     let here = runtime.to_owned();
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
     let mut mine = config.clone();
-    std::thread::spawn(move || {
+    aside(move || {
         loop {
             let mut answer = panel_now(&config, &runtime);
             // Which of the two has the old one?
@@ -196,7 +196,7 @@ pub fn run(
             }
             std::thread::sleep(EVERY);
         }
-    });
+    })?;
     // one exit for every way out: what the list of missed ones showed is seen, whichever key or menu ended the panel (board 47)
     let result = (|| -> Result<(), Error> {
         loop {
@@ -442,6 +442,17 @@ fn leave(config: &Config, service: &Path, panel: &Panel) {
     }
 }
 
+/// A thread that is never joined. Without one the popup would stay empty and not say why, so it does not open.
+fn aside(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {
+    match std::thread::Builder::new().spawn(f) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(Error::new(
+            Code::Spawn,
+            format!("no thread to look with: {e}"),
+        )),
+    }
+}
+
 /// Where the palette keeps what was used; `None` with privacy.palette_history false: nothing read, nothing written.
 fn history_file(config: &Config) -> Option<std::path::PathBuf> {
     crate::recent::path().filter(|_| config.open.palette_history)
@@ -462,7 +473,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
     let news: Arc<Mutex<Option<Answer>>> = Arc::default();
     let (slot, here, runtime) = (news.clone(), config.clone(), runtime.to_owned());
     // Never joined: it may be waiting for an answer when this ends.
-    std::thread::spawn(move || {
+    aside(move || {
         loop {
             let answer = panel_now(&here, &runtime);
             let had = lock(&slot).replace(answer);
@@ -471,7 +482,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
             }
             std::thread::sleep(EVERY);
         }
-    });
+    })?;
     let mut hosts = Vec::new();
     // Why there are no hosts; `Some` until the first answer.
     let mut down: Option<&'static str> = Some("");

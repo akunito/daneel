@@ -281,16 +281,18 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
         }
     };
     let (relayed, relaying) = std::sync::mpsc::channel::<()>();
-    if let Some(o) = child.stdout.take() {
-        std::thread::spawn(move || {
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let relays = out.map_or(Ok(()), |o| {
+        let r = std::thread::Builder::new().spawn(move || {
             relay(o);
             let _ = relayed.send(());
         });
-    }
+        r.map(drop)
+    });
     // Not to its end: a ProxyCommand may keep it open.
     let (say, said) = std::sync::mpsc::channel();
-    if let Some(e) = child.stderr.take() {
-        std::thread::spawn(move || {
+    let listens = err.map_or(Ok(()), |e| {
+        let r = std::thread::Builder::new().spawn(move || {
             for l in std::io::BufRead::lines(std::io::BufReader::new(e)) {
                 let Ok(l) = l else { return };
                 if say.send(l).is_err() {
@@ -298,6 +300,16 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
                 }
             }
         });
+        r.map(drop)
+    });
+    // A view that shows nothing, or cannot say why it ended, is none: the tab says so, and r tries again.
+    if let Err(e) = relays.and(listens) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ended::Broken(Error::new(
+            Code::Spawn,
+            format!("no thread for the view: {e}"),
+        ));
     }
     let status = match child.wait() {
         Ok(s) => s,
