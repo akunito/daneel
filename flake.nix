@@ -562,10 +562,11 @@
                 [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
                 tm set -uw -t main:0 pane-border-status
                 # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-                for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in hint room daneel_nrows; do tm set -t main @$o 1; done
-                traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(hint|room|daneel_nrows) ' || true; }
-                [ "$(traces | wc -l)" -ge 7 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
+                for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen; do tm set -t main @$o 1; done; tm set -t main @hint mine
+                traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; }
+                [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
                 tm source-file ${off}; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
+                [ "$(tm show -qv -t main @hint)" = mine ] || { echo "$t: the undo took a person's own @hint" >&2; exit 1; }
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 # and every global option of the bar's (audit D3a: undrag was checked for two)
                 ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
@@ -1030,13 +1031,15 @@
                 { cat ${off}; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >$TMPDIR/off-then-formats.conf
                 printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/uo.conf
                 "$t" -S "$uo" -f $TMPDIR/uo.conf new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
-                left() { tu show -t main | grep -E '^@(hint|room|daneel_nrows) ' || true; }
+                left() { { tu show -t main; tu show -g; } | grep -E '^@(daneel_(hint|room|nrows|rows_at)|hint|room) ' || true; }
                 for i in 1 2 3 4 5; do
                   tu source-file ${on}; for _ in $(seq 100); do [ -n "$(left)" ] && break; tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')"; sleep 0.05; done
                   [ -n "$(left)" ] || { echo "$t: the layout never ran for a client" >&2; exit 1; }
                   sleep 1.2 # tmux runs a #() again only a second after its last run
                   tu source-file $TMPDIR/off-then-formats.conf; sleep 0.8
                   [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
+                  # and one started after it (a hook that was on its way) writes nothing at all
+                  TMUX=$ui,1,0 ${bar.rows}; [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
                 done
                 "$t" -S "$uo" kill-server; tu kill-server; rm -f "$ui" "$uo"
                 # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its

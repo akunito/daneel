@@ -135,8 +135,10 @@ let
     # last, as tmux itself does with the size of the windows. One for each client would resize every pane back and forth.
     # Not for one without a bar. By id: a session called 1 is window 1 to tmux, and a name may have blanks.
     # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
-    # and what the last layout was for (@daneel_rows_at), in the same read
-    read -r max at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
+    # and what the last layout was for (@daneel_rows_at), in the same read; and whether the bar is there (@daneel_rows): a run that was on its
+    # way when a configuration took the bar out writes nothing
+    read -r max mine at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{?#{@daneel_rows},1,0} #{@daneel_rows_at}' 2>/dev/null)
+    [ "$mine" = 1 ] || exit 0
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
     declare -A last width ids_of sess
     declare -A keys_of
@@ -205,7 +207,7 @@ let
         declare -A cur=(); while read -r n v; do v=''${v#\"}; cur[$n]=''${v%\"}; done < <($T show -t "$s" 2>/dev/null)
         extra=0; (( nrows < 4 )) && [ -n "''${cur[@away]:-}" ] && extra=1
         cmd=()
-        for o in "@dense $dense" "@hint $hint" "@room $room" "@scroll_l $sl" "@scroll_r $sr" "@daneel_nrows $nrows" "status $((nrows + 1 + extra))"; do
+        for o in "@dense $dense" "@daneel_hint $hint" "@daneel_room $room" "@scroll_l $sl" "@scroll_r $sr" "@daneel_nrows $nrows" "status $((nrows + 1 + extra))"; do
           [ "''${cur[''${o% *}]:-}" = "''${o#* }" ] || cmd+=(set -q -t "$s" "''${o% *}" "''${o#* }" \;)
         done
         # not after the undo: line 0's #() can start this once more while a configuration takes the bar away (@daneel_rows goes with it). Asked
@@ -215,7 +217,8 @@ let
     done
     # What this layout was for, once it is in place (the arrows and the service's push read it), and only when it changed: setting an option
     # redraws every client in full (bar.rs), and this runs at every status-interval from line 0's #().
-    [ "$at" = "$max" ] || $T set -gq @daneel_rows_at "$max"
+    # In tmux's own if, as the undo may have come meanwhile.
+    [ "$at" = "$max" ] || $T if -F '#{@daneel_rows}' "set -gq @daneel_rows_at $max"
   '';
 
   # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞KEY HOST␞ records, KEY
@@ -238,7 +241,7 @@ let
     if n == 0 then
       "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
-      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
+      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@daneel_room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@daneel_room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@daneel_room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines
     else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
@@ -381,7 +384,7 @@ let
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 
-  # What the service and the bar leave in the server's hidden environment, and the options of this layout alone on each session: nothing reads
+  # What the service and the bar leave in the server's hidden environment, and the options of this layout alone and of the away line on each session: nothing reads
   # them with Daneel off. DANEEL_NEXT_, _BACK_ and _ALIAS_IN_ are one a client, by its pid: those of the clients that are there (one that has
   # left keeps its few bytes until the server ends). Hidden machines (DANEEL_HIDDEN) are shown again after an off and on. The service must have
   # stopped before, or it sets its own again within 10 s. Not here: status, @row, @dense and @scroll_*, which the configuration's own layout
@@ -389,7 +392,7 @@ let
   traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
-      ''run-shell -C "#{S:set -qu -t '#{session_id}' @hint ; set -qu -t '#{session_id}' @room ; set -qu -t '#{session_id}' @daneel_nrows ; }"''
+      ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") [ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ]}}"''
     ];
 in
 {
