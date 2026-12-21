@@ -571,7 +571,7 @@ fn the_bar_menus_open_on_their_client() {
             Ok(())
         }
     });
-    // New session on… of the tab menu: the dialog (a popup), on the tab's machine, for each kind of tab
+    // New session… of the tab menu: the dialog (a popup), on the tab's machine, for each kind of tab
     for tab in [window, view] {
         open(&["tab-new", tab, "W"]);
         shows("the new session dialog", &[" new session "]);

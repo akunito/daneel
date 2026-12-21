@@ -30,7 +30,7 @@ pub enum What<'a> {
     Export(&'a str),
     /// Board 30: a tab's Host ▸, the host chip menu of the machine that tab shows (its window, `@N`).
     TabHost(&'a str),
-    /// The tab menu's New session on…: board 46's dialog on the tab's machine and, for a tab of this one, its folder (its window, `@N`).
+    /// The tab menu's New session…: board 46's dialog on the tab's machine and, for a tab of this one, its folder (its window, `@N`).
     TabNew(&'a str),
 }
 
@@ -128,7 +128,12 @@ pub fn open(
         } else {
             None
         };
-        let argv = new_popup_argv(client, pane, program, &host, folder.as_deref());
+        // board 48: the whole width under 80 columns, as the other popups (theirs is a format, which an argv is not expanded for)
+        let width = ["display-message", "-p", "-c", client, "#{client_width}"];
+        let narrow = local_tmux(config, &width, DEADLINE)
+            .and_then(|w| w.trim().parse::<u32>().ok())
+            .is_some_and(|w| w < 80);
+        let argv = new_popup_argv(client, pane, program, &host, folder.as_deref(), narrow);
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
         return local_tmux_opened(config, &args, Duration::from_millis(200))
             .map_err(|e| format!("tmux did not open the dialog: {e}"));
@@ -425,6 +430,7 @@ fn new_popup_argv(
     program: &str,
     host: &str,
     folder: Option<&str>,
+    narrow: bool,
 ) -> Vec<String> {
     let c = |v: u32| format!("#{v:06x}");
     // quoted for whatever default-shell is: in fish's '…' a \' is an escape, and a folder's name ran as a command (audit B2)
@@ -445,7 +451,7 @@ fn new_popup_argv(
         "-s".to_owned(),
         format!("bg={},fg={}", c(theme::panel()), c(theme::text())),
         "-w".to_owned(),
-        "90%".to_owned(),
+        if narrow { "100%" } else { "90%" }.to_owned(),
         "-h".to_owned(),
         "80%".to_owned(),
         "-T".to_owned(),
@@ -597,7 +603,7 @@ pub fn bar_unloaded(r: &Reach) -> Menu {
             Entry::Line,
             grey(format!("Daneel panel{WHY}"), "g"),
             grey(format!("Command palette{WHY}"), ":"),
-            grey(format!("New session on…{WHY}"), "n"),
+            grey(format!("New session…{WHY}"), "n"),
             grey(format!("Keys and help{WHY}"), "?"),
         ],
     }
@@ -685,6 +691,11 @@ mod tests {
             let want = format!("-w #{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}} ");
             assert!(popup.contains(&want), "{popup}");
         }
+        for (narrow, want) in [(true, "100%"), (false, "90%")] {
+            let argv = super::new_popup_argv("c", "%1", "/bin/daneel", "host-a", None, narrow);
+            let at = argv.iter().position(|a| a == "-w").expect("a width");
+            assert_eq!(argv[at + 1], want);
+        }
     }
 
     const R: Reach = Reach {
@@ -736,7 +747,7 @@ mod tests {
     #[test]
     fn a_folder_goes_quoted_into_the_new_session_popup() {
         let line = |f: Option<&str>| {
-            super::new_popup_argv("/dev/pts/3", "%1", "/bin/daneel", "host-a", f)
+            super::new_popup_argv("/dev/pts/3", "%1", "/bin/daneel", "host-a", f, false)
                 .pop()
                 .expect("the shell line")
         };

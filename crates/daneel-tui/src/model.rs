@@ -59,7 +59,7 @@ pub enum Then {
     },
     /// The service tries that host now (the host menu's Connect now).
     Connect(String),
-    /// The host menu's New session on…: board 46's dialog for that host, in the panel's place.
+    /// The host menu's New session…: board 46's dialog for that host, in the panel's place.
     New(String),
     /// Board 46 from a row: the dialog on the row's host (`None`: where there is no row) and in its folder.
     NewAt(Option<String>, String),

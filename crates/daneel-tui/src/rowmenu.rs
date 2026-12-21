@@ -61,7 +61,7 @@ pub(crate) enum Does {
     /// The panel shows only that host's panes (the host menu's ⏎, as `daneel panel --host`).
     OnlyHost,
     Connect,
-    /// New session on… (board 46), where the host is here or online.
+    /// New session… (board 46), where the host is here or online.
     New,
     Doctor,
     /// Rename (alias)…: tmux's prompt, once the panel has gone.

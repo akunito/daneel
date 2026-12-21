@@ -351,7 +351,7 @@ let
     # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
     # (menu.c, read on 3.7b).
     ''"#{?${ofTab "#{@daneel_host}"},,New tab after this}" t { new-window -a -t "#{session_id}:#{DANEEL_TAB}" }''
-    ''"New session on…" n { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-new #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
+    ''"New session…" n { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-new #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
