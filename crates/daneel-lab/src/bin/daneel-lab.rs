@@ -557,11 +557,21 @@ fn doctor() -> Result<Value, String> {
     let alt = std::env::var("DANEEL_TMUX_ALT")
         .ok()
         .and_then(|t| version(&t));
-    if main.as_deref() != Some("tmux 3.7b") {
-        bad.push(format!("tmux is {main:?}, not 3.7b: nix develop"));
+    // nix/versions.txt names them: tmux, the supported one; tmux-old, what DANEEL_TMUX_ALT is in `nix develop`
+    let pinned = |name: &str| {
+        include_str!("../../../../nix/versions.txt")
+            .lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
+            .map(|v| format!("tmux {v}"))
+    };
+    let (want, want_alt) = (pinned("tmux"), pinned("tmux-old"));
+    if main.is_none() || main != want {
+        bad.push(format!("tmux is {main:?}, not {want:?}: nix develop"));
     }
-    if alt.as_deref() != Some("tmux 3.8a") {
-        bad.push(format!("DANEEL_TMUX_ALT is {alt:?}, not 3.8a: nix develop"));
+    if alt.is_none() || alt != want_alt {
+        bad.push(format!(
+            "DANEEL_TMUX_ALT is {alt:?}, not {want_alt:?}: nix develop"
+        ));
     }
     if sshd().is_none() {
         bad.push("no sshd on PATH: nix develop".into());

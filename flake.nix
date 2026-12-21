@@ -41,12 +41,19 @@
           };
         };
 
+      # The one tmux Daneel supports, here and nowhere else: what is developed and gated on, exported (lib.tmux) for a configuration that
+      # pins its hosts' tmux to it. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin.
+      tmuxSupported = {
+        version = "3.8";
+        hash = "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
+      };
+
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
-        # What the hosts' servers run, what NixOS 26.11 gives them (2026-12-14: a host's client is 3.8 at once while its server, started
-        # before, is still 3.7b; other hosts stay on 3.7b for a while), and the release after it.
-        tmux = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
-        tmux-38 = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
+        tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
+        # A host's server started before its NixOS 26.11 switch is still 3.7b until it restarts (2026-12-14): gated until the last one has.
+        tmux-old = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
+        # The next candidate, not in the gate: its checks run on demand (candidate.<system>, scripts/tmux-upgrade).
         tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
         inherit (pkgs)
           bash
@@ -86,6 +93,8 @@
           ./nix/settings-defaults.json
           # The view tab's header for pane.nix (crates/daneel-client/src/bar.rs's VIEW_HEADER keeps it in step).
           ./nix/view-header.txt
+          # The supported tmux, by name (tmux) and the gate's other one (tmux-old), for daneel-lab doctor and daneel doctor.
+          ./nix/versions.txt
           ./agent
           ./lab
           ./scripts
@@ -205,46 +214,8 @@
             meta.mainProgram = "daneel";
           };
         };
-    in
-    {
-      packages = forAll (pkgs: daneelPackages pkgs // { tmux-conf = (barConfOf pkgs (daneelPackages pkgs).full).on; tmux-conf-test = (barConfOf pkgs (stubDaneel pkgs)).on; });
-
-      homeModules.default = import ./nix/home-manager.nix self;
-
-      devShells = lib.genAttrs (systems ++ darwin) (
-        system:
-        let
-          pkgs = nixpkgs.legacyPackages.${system};
-          tools = toolsFor pkgs;
-        in
-        {
-          default = pkgs.mkShell {
-            # nss_wrapper is Linux's; procps's ps would hide the system's own on macOS.
-            packages = lib.attrValues (
-              removeAttrs tools (
-                [
-                  "tmux-next"
-                  "tmux-38"
-                  "nss_wrapper"
-                  "toml-test"
-                ]
-                ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin "procps"
-              )
-            );
-            DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
-            # The pinned rustc's own library source, for scripts/check-darwin.
-            DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
-            DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
-            shellHook = ''
-              if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
-                echo "daneel: git runs no checks in this clone: git config core.hooksPath .githooks" >&2
-              fi
-            '';
-          };
-        }
-      );
-
-      checks = forAll (
+      # Every check, the candidate tmux's included: `checks` is the gate, `legacyPackages.<system>.candidate` the rest (on demand).
+      allChecks =
         pkgs:
         let
           p = self.packages.${pkgs.stdenv.hostPlatform.system};
@@ -301,22 +272,23 @@
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
-            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
+            DANEEL_TMUX_ALT=${tools.tmux-old}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
 
-          test-tmux-alt = mkCheck "test-tmux-alt" (rust ++ testTools ++ [ tools.tmux-next ]) ''
+          # 3.7b: a host's server from before its switch, until the last one has restarted (then this goes, with 3.7b's code paths)
+          test-tmux-old = mkCheck "test-tmux-old" (rust ++ testTools ++ [ tools.tmux-old ]) ''
             ${sandboxSshd}
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
           '';
 
-          # 3.8, NixOS 26.11's: the hosts' clients now, and their servers once restarted
-          test-tmux-38 = mkCheck "test-tmux-38" (rust ++ testTools ++ [ tools.tmux-38 ]) ''
+          # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
+          test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
 
           fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
@@ -480,14 +452,14 @@
               same() { diff -u "$1" ${found}; }
               same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
               # It can fail, and these cannot drop off the list.
-              for t in nixpkgs home-manager tmux tmux-38 tmux-next openssh rustc; do
+              for t in nixpkgs home-manager tmux tmux-old tmux-next openssh rustc; do
                 sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
                 if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
               done
               # A fetched source has the version its name says.
               [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
               [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
-              [ "$(${lib.getExe tools.tmux-38} -V)" = "tmux ${tools.tmux-38.version}" ]
+              [ "$(${lib.getExe tools.tmux-old} -V)" = "tmux ${tools.tmux-old.version}" ]
             '';
 
           home-manager =
@@ -573,7 +545,7 @@
             assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
-            benchmarked (mkCheck "tmux-bar" [ tools.tmux tools.tmux-38 tools.tmux-next ] ''
+            benchmarked (mkCheck "tmux-bar" [ tools.tmux tools.tmux-old ] ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
@@ -584,7 +556,7 @@
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
               [ "$(grep -o 'run-shell -b' ${noSave} | wc -l)" -gt 0 ]
-              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-38} ${lib.getExe tools.tmux-next}; do
+              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-old}; do
                 s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
                 # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
                 rootKey() { tm list-keys -T root | grep -E "^bind-key +-T root +$1 " || { echo "$t: no $1 binding" >&2; return 1; }; }
@@ -843,7 +815,7 @@
                 # A 3.8 client against a 3.7b server (a host after NixOS 26.11 until its server restarts, measured 2026-12-14): Daneel on and off
                 # through the client, and the server's own keys come back, not the client's.
                 if [ "$("$t" -V)" = "tmux 3.8" ]; then
-                  old=${lib.getExe tools.tmux}; cs=$TMPDIR/cs
+                  old=${lib.getExe tools.tmux-old}; cs=$TMPDIR/cs
                   "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh
                   "$t" -S "$cs" source-file ${on} && "$t" -S "$cs" source-file ${off} || { echo "$t: on and off through a 3.8 client to a 3.7b server failed" >&2; exit 1; }
                   [ "$("$t" -S "$cs" display -p '#{version}')" = 3.7b ] || { echo "$t: the server is not 3.7b" >&2; exit 1; }
@@ -1382,7 +1354,57 @@
             # The whole flake source: the docs and this file are published too, and the filtered source leaves them out.
             scripts/scan-private-terms --tree ${self}
           '';
+        };
+      candidateChecks = [ "test-tmux-next" ];
+
+    in
+    {
+      packages = forAll (pkgs: daneelPackages pkgs // { tmux-conf = (barConfOf pkgs (daneelPackages pkgs).full).on; tmux-conf-test = (barConfOf pkgs (stubDaneel pkgs)).on; });
+
+      homeModules.default = import ./nix/home-manager.nix self;
+
+      devShells = lib.genAttrs (systems ++ darwin) (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          tools = toolsFor pkgs;
+        in
+        {
+          default = pkgs.mkShell {
+            # nss_wrapper is Linux's; procps's ps would hide the system's own on macOS.
+            packages = lib.attrValues (
+              removeAttrs tools (
+                [
+                  "tmux-next"
+                  "tmux-old"
+                  "nss_wrapper"
+                  "toml-test"
+                ]
+                ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin "procps"
+              )
+            );
+            DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
+            # The pinned rustc's own library source, for scripts/check-darwin.
+            DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
+            DANEEL_TMUX_ALT = lib.getExe tools.tmux-old;
+            shellHook = ''
+              if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
+                echo "daneel: git runs no checks in this clone: git config core.hooksPath .githooks" >&2
+              fi
+            '';
+          };
         }
       );
+
+      checks = forAll (pkgs: removeAttrs (allChecks pkgs) candidateChecks);
+
+      # The next candidate tmux's checks (tools.tmux-next), never in the gate: built on demand by scripts/tmux-upgrade, or
+      # nix build .#candidate.test-tmux-next
+      legacyPackages = forAll (pkgs: {
+        candidate = lib.getAttrs candidateChecks (allChecks pkgs);
+      });
+
+      # The tmux this Daneel supports, for a configuration that pins its hosts' tmux to it (it reads lib.tmux.version and .hash).
+      lib.tmux = tmuxSupported;
     };
 }

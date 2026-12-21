@@ -2,7 +2,7 @@
 
 <p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="features.md">Features</a></p>
 
-What the code relies on that was measured on the tmux versions the project tests (`nix/versions.txt`: 3.7b, 3.8, 3.8a; 3.7c in `tests/tmux_facts.rs`). Nothing here is general knowledge about tmux: each item is one measurement recorded in this repository, with the date it was recorded and where to read it. "measured DATE" is the date of the commit that wrote the measurement down (or the date the source itself gives); the version is the one the source names. When a tmux is bumped, re-measure the items of the version concerned and edit the item the same day. Short hashes are commits (`git show HASH`); `file:line` is the line of the comment at the time of writing.
+Daneel supports one tmux, 3.8 (`tmuxSupported` in `flake.nix`, `nix/versions.txt`: `tmux`); 3.7b (`tmux-old`) stays in the gate until the last host's server from before 3.8 has restarted, and 3.8a (`tmux-next`) is the next candidate, run on demand. What the code relies on that was measured on the tmux versions the project has tested (3.7b, 3.8, 3.8a; 3.7c in `tests/tmux_facts.rs`). Nothing here is general knowledge about tmux: each item is one measurement recorded in this repository, with the date it was recorded and where to read it. "measured DATE" is the date of the commit that wrote the measurement down (or the date the source itself gives); the version is the one the source names. When a tmux is bumped, re-measure the items of the version concerned and edit the item the same day. Short hashes are commits (`git show HASH`); `file:line` is the line of the comment at the time of writing.
 
 ## Formats and escaping
 
