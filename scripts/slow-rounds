@@ -2,27 +2,45 @@
 # Driven tests, over and over on two CPUs that something else keeps busy: what a test expects too early is red here and green in the gate (audit of
 # 2026-12-21, R7; twice on that day a new test was red in 6 of 20 rounds, and in 6 of 8, after a green gate). A new or changed driven test runs
 # 20 rounds before it lands.
-#   slow-rounds [ROUNDS] 'FILE:FILTER,FILTER;FILE:FILTER'   of HEAD, committed; FILE is a file of tests/ without .rs, or lib-NAME for the tests in
+#   slow-rounds [ROUNDS] 'FILE:FILTER,FILTER;FILE:FILTER'   of HEAD; FILE is a file of tests/ without .rs, or lib-NAME for the tests in
 #                                                           crates/daneel-NAME; e.g. slow-rounds 20 'settings:apply_reloads;lib-client:line'
-# DANEEL_BUILDERS (nix's `builders`, as scripts/land takes it): there and not here. The log is where it says; the exit code is 0 only when each
-# round of each FILE ran some test and all were green.
+# DANEEL_BUILDERS (nix's `builders`, as scripts/land takes it): there and not here. The rounds run in the gate's own set-up (flake.nix `testPart`,
+# scripts/slow-rounds-inside). The exit code is 0 only when every round asked for was counted green: the first version said 0 for a result that nix
+# had already, for 0 rounds and for a second list that it did not read (audit). scripts/check-slow-rounds is its negative test.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
+no() { echo "slow-rounds: $*" >&2; exit 2; }
 rounds=20
 case "${1:-}" in
-*[!0-9]* | '') ;;
+'' | *[!0-9]*) ;;
 *) rounds=$1; shift ;;
 esac
-tests=${1:?slow-rounds: which tests? FILE:FILTER,FILTER;FILE:FILTER}
-if printf '%s' "$tests" | LC_ALL=C grep -q '[^a-z0-9_:;,-]' || printf ';%s;' "$tests" | grep -Eq ';[^:;]*;|;:|:;'; then
-	echo "slow-rounds: '$tests' is not FILE:FILTER,FILTER;FILE:FILTER" >&2
-	exit 2
-fi
-DANEEL_ROUNDS_REPO=$PWD DANEEL_ROUNDS_REV=$(git rev-parse HEAD) DANEEL_ROUNDS=$rounds DANEEL_ROUNDS_TESTS=$tests
-export DANEEL_ROUNDS_REPO DANEEL_ROUNDS_REV DANEEL_ROUNDS DANEEL_ROUNDS_TESTS
-dir=$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs
+case $rounds in 0* | ????*) no "$rounds rounds: 1 to 999" ;; esac
+[ $# -eq 1 ] || no "one list of tests, FILE:FILTER,FILTER;FILE:FILTER, after the rounds; here: $# ($*)"
+tests=$1
+file='[a-z][a-z0-9_-]*' filter='[a-z_][a-z0-9_]*(::[a-z0-9_]+)*'
+one="$file:$filter(,$filter)*"
+# grep goes line by line: a second line would not be looked at
+case $tests in *'
+'*) no "the list is one line" ;; esac
+printf '%s\n' "$tests" | LC_ALL=C grep -Eqx "$one(;$one)*" || no "'$tests' is not FILE:FILTER,FILTER;FILE:FILTER"
+[ -z "$(git status --porcelain)" ] || no "the working tree has changes that are not in HEAD, and HEAD is what runs: commit first"
+[ "$(uname -s)" = Linux ] || no "the tests' set-up is for Linux"
+case $(uname -m) in
+x86_64 | aarch64) system=$(uname -m)-linux ;;
+*) no "the flake has no checks for $(uname -m)" ;;
+esac
+path=$(pwd)
+# in a URL, as scripts/flake-check has it
+case $path in *[!A-Za-z0-9/._~+-]*) path=$(printf %s "$path" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g; s/%2f/\//g') ;; esac
+DANEEL_ROUNDS_FLAKE="git+file://$path?rev=$(git rev-parse HEAD)" DANEEL_ROUNDS_SYSTEM=$system DANEEL_ROUNDS=$rounds DANEEL_ROUNDS_TESTS=$tests
+# a run of its own each time, not the result of the last one
+DANEEL_ROUNDS_NONCE=$(date +%s%N)-$$
+export DANEEL_ROUNDS_FLAKE DANEEL_ROUNDS_SYSTEM DANEEL_ROUNDS DANEEL_ROUNDS_TESTS DANEEL_ROUNDS_NONCE
+# not flake-check's folder, which keeps its last 20
+dir=$(git rev-parse --path-format=absolute --git-common-dir)/daneel-rounds-logs
 mkdir -p "$dir"
-log=$dir/rounds-$(git rev-parse --short HEAD)-$(date +%s).log
+log=$dir/$(git rev-parse --short HEAD)-$DANEEL_ROUNDS_NONCE.log
 echo "slow-rounds: log $log"
 if [ -n "${DANEEL_BUILDERS-}" ]; then
 	set -- --option builders "$DANEEL_BUILDERS" --option builders-use-substitutes true --max-jobs 0
@@ -30,8 +48,14 @@ else
 	set --
 fi
 rc=0
-nix build --impure --no-link -L "$@" -f nix/slow-rounds.nix >"$log" 2>&1 || rc=$?
+# shellcheck disable=SC2016
+nix build --impure --no-link -L "$@" --expr 'let e = builtins.getEnv; in (builtins.getFlake (e "DANEEL_ROUNDS_FLAKE")).legacyPackages.${e "DANEEL_ROUNDS_SYSTEM"}.slowRounds { rounds = e "DANEEL_ROUNDS"; tests = e "DANEEL_ROUNDS_TESTS"; nonce = e "DANEEL_ROUNDS_NONCE"; }' >"$log" 2>&1 || rc=$?
+# shellcheck disable=SC2012
+ls -1t "$dir"/*.log | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
 # only its own lines: nix prints the last ones once more
-echo "slow-rounds: $(grep -c '^daneel-slow-rounds> ok ' "$log" || :) green, $(grep -c '^daneel-slow-rounds> RED ' "$log" || :) red, nix exit code $rc"
-grep -E '^daneel-slow-rounds> (RED |.*panicked at)' "$log" | head -10 || :
-exit "$rc"
+green=$(grep -c '^daneel-check-slow-rounds> ok ' "$log" || :) red=$(grep -c '^daneel-check-slow-rounds> RED ' "$log" || :)
+want=$((rounds * $(printf %s "$tests" | tr ';' '\n' | grep -c :)))
+echo "slow-rounds: $green green of $want, $red red, nix exit code $rc"
+grep -E '^daneel-check-slow-rounds> (RED |check-lab-hermetic|.*panicked at)|^([^ ]*> )?error:' "$log" | head -10 || :
+[ "$rc" -eq 0 ] || exit "$rc"
+[ "$green" -eq "$want" ] && [ "$red" -eq 0 ] || { echo "slow-rounds: not every round ran" >&2; exit 1; }

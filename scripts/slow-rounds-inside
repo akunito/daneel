@@ -1,0 +1,42 @@
+#!/bin/sh
+# slow-rounds-inside ROUNDS 'FILE:FILTER,FILTER;…': what scripts/slow-rounds runs in the gate's set-up (flake.nix `slowRounds`). One line a round,
+# "ok FILE N, M passed" or "RED FILE N…" with the test's output. A filter that finds no test, or only ignored ones, is red before any round.
+set -eu
+rounds=$1 tests=$2
+cargo test --offline --locked --workspace --all-features --no-run
+log=$(mktemp)
+first=$(taskset -cp $$ | sed 's/.*: //; s/[,-].*//')
+cpus=$first-$((first + 1))
+taskset -c "$cpus" true 2>/dev/null || cpus=$first
+busy=
+trap 'kill $busy 2>/dev/null || :; rm -f "$log"' EXIT
+for _ in 0 1; do
+	taskset -c "$cpus" sh -c 'while :; do :; done' &
+	busy="$busy $!"
+done
+bad=0
+red() { echo "RED $*"; cat "$log"; bad=1; }
+IFS=';'
+for t in $tests; do
+	file=${t%%:*}
+	IFS=,
+	# shellcheck disable=SC2086
+	set -- ${t#*:}
+	unset IFS
+	case $file in lib-*) which="-p daneel-${file#lib-} --lib" ;; *) which="--workspace --test $file" ;; esac
+	for f; do
+		# shellcheck disable=SC2086
+		listed() { cargo test --offline --locked -q $which --all-features -- --list "$@" 2>"$log" | grep -c ': test$' || :; }
+		[ "$(listed "$f")" -gt "$(listed --ignored "$f")" ] || red "$file: no test that runs is named $f"
+	done
+	for r in $(seq "$rounds"); do
+		# a test that hangs is red, not the end of the run
+		# shellcheck disable=SC2086
+		if timeout -k 5 600 taskset -c "$cpus" cargo test --offline --locked -q $which --all-features -- "$@" >"$log" 2>&1 && grep -q '^test result: ok. [1-9]' "$log"; then
+			echo "ok $file $r, $(grep -o '[0-9]* passed' "$log" | head -1)"
+		else
+			red "$file $r"
+		fi
+	done
+done
+exit $bad

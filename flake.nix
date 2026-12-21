@@ -344,6 +344,15 @@
             ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --lib --bins $(printf -- '--test %s ' $others)
             ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --doc
           '';
+          # Not a check, a function of what scripts/slow-rounds asks for: some tests, many times, in the set-up of the tests above. `nonce`: a run
+          # of its own each time.
+          slowRounds =
+            { rounds, tests, nonce }:
+            (testPart "slow-rounds" ''
+              : ${lib.escapeShellArg nonce}
+              ${hermetic} scripts/slow-rounds-inside ${lib.escapeShellArg rounds} ${lib.escapeShellArg tests}
+            '').overrideAttrs
+              (o: { nativeBuildInputs = o.nativeBuildInputs ++ [ tools.util-linux ]; }); # taskset
           test-service = testPart "test-service" "${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --test service";
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
@@ -519,6 +528,14 @@
             export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
             scripts/check-land
           '';
+
+          # scripts/slow-rounds against a fake nix and a fake cargo; and two runs of it are two derivations.
+          slow-rounds-negative =
+            let
+              of = nonce: ((allChecks pkgs).slowRounds { rounds = "1"; tests = "panel:x"; inherit nonce; }).drvPath;
+            in
+            assert of "a" != of "b" && of "a" == of "a";
+            mkCheck "slow-rounds-negative" [ tools.gitMinimal tools.util-linux ] "scripts/check-slow-rounds";
 
           # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
           flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''
@@ -748,13 +765,15 @@
         pkgs:
         # two tests of the gate need a server of another version (DANEEL_TMUX_ALT): said here, not by them
         assert lib.assertMsg ((toolsFor pkgs).tmux-next.version != tmuxSupported.version) "tmux-next is the supported tmux ${tmuxSupported.version} itself: until there is a new candidate, make it the version just left (docs/tmux-versions.md, Upgrading tmux)";
-        removeAttrs (allChecks pkgs) candidateChecks
+        removeAttrs (allChecks pkgs) (candidateChecks ++ [ "slowRounds" ])
       );
 
       # The next candidate tmux's checks (tools.tmux-next), never in the gate: built on demand by scripts/tmux-upgrade, or
       # nix build .#candidate.test-tmux-next
       legacyPackages = forAll (pkgs: {
         candidate = lib.getAttrs candidateChecks (allChecks pkgs);
+        # scripts/slow-rounds: some tests, many times, in the set-up of checks.test
+        inherit (allChecks pkgs) slowRounds;
       });
 
       # The tmux this Daneel supports, for a configuration that pins its hosts' tmux to it (it reads lib.tmux.version and .hash).

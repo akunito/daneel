@@ -705,34 +705,76 @@ fn golden_files_change_alone_and_with_a_reason() {
     commit("No reason", Some(reason));
 }
 
-/// Presses that do not say what must be on the screen first, by file: the tests' own calls of send-keys. It only goes down (audit of 2026-12-21, R7: a key
-/// sent before the screen was ready was the commonest bug of the tests, seen on slow machines only).
-const BLIND_PRESSES: [(&str, usize); 9] = [
-    ("bar.rs", 12),
-    ("newpopup.rs", 3),
-    ("open.rs", 3),
-    ("panel.rs", 31),
-    ("settings.rs", 2),
-    ("terminal.rs", 10),
-    ("threads.rs", 1),
-    ("tmux_facts.rs", 2),
-    ("view.rs", 2),
+/// Presses that do not say what must be on the screen first, by file: a file's own calls of send-keys and paste-buffer, in an argv or in a longer
+/// string, and the calls of the helpers that it had for them. It only goes down (audit of 2026-12-21, R7: a key sent before the screen was ready
+/// was the commonest bug of the tests, seen on slow machines only). A new helper is one call more, in any file. What it does not see: one press
+/// that waits now and another, new, that does not; and the shell checks of nix/tmux.
+const BLIND_PRESSES: [(&str, &[&str], usize); 13] = [
+    ("crates/daneel-client/src/line.rs", &["keys("], 4),
+    ("tests/bar.rs", &["key(", "keys(", "press("], 45),
+    ("tests/newpopup.rs", &["send(", "key("], 18),
+    ("tests/open.rs", &["press(", "key("], 58),
+    ("tests/panel.rs", &["key(", "press("], 108),
+    ("tests/settings.rs", &["send(", "text("], 88),
+    ("crates/daneel-engine/tests/payload.rs", &[], 1),
+    ("crates/daneel-lab/src/bin/daneel-lab.rs", &[], 3),
+    ("crates/daneel-lab/src/lib.rs", &[], 1),
+    ("tests/terminal.rs", &[], 12),
+    ("tests/threads.rs", &[], 1),
+    ("tests/tmux_facts.rs", &[], 2),
+    ("tests/view.rs", &[], 2),
 ];
 
-/// In two parts, so that this file has none.
-const CALL: &str = concat!("\"send", "-keys\"");
+/// In parts, so that this file has none. The second, tmux's short name, only below tests/: elsewhere it is a word of something else.
+const CALLS: [&str; 3] = [
+    concat!("sen", "d-keys"),
+    concat!("\"se", "nd\""),
+    concat!("paste", "-buffer"),
+];
+
+/// The calls of `name` (with its bracket) in a line: not where it is made, nor another name that ends in it.
+fn calls_of(name: &str, line: &str) -> usize {
+    let call = |&(at, _): &(usize, &str)| {
+        let before = line[..at].chars().next_back();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_') && !line[..at].ends_with("fn ")
+    };
+    line.match_indices(name).filter(call).count()
+}
+
+/// How many of them a file has. Of a crate's src/ only its tests, but all of the lab's.
+fn presses(file: &str, helpers: &[&str], text: &str) -> usize {
+    let product = file.contains("/src/") && !file.starts_with("crates/daneel-lab/");
+    let from = text.find("#[cfg(test)]\nmod tests").filter(|_| product);
+    let text = if product {
+        from.and_then(|i| text.get(i..)).unwrap_or("")
+    } else {
+        text
+    };
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| {
+            let here = |c: &&&str| file.starts_with("tests/") || !c.starts_with('"');
+            let own: usize = CALLS
+                .iter()
+                .filter(here)
+                .map(|c| l.matches(c).count())
+                .sum();
+            own + helpers.iter().map(|h| calls_of(h, l)).sum::<usize>()
+        })
+        .sum()
+}
 
 /// What is wrong with a file's number of them, if anything.
 fn blind(file: &str, text: &str) -> Option<String> {
-    let n = text.matches(CALL).count();
-    let allowed = BLIND_PRESSES
+    let (helpers, allowed) = BLIND_PRESSES
         .iter()
         .find(|b| b.0 == file)
-        .map_or(0, |b| b.1);
+        .map_or((&[][..], 0), |b| (b.1, b.2));
+    let n = presses(file, helpers, text);
     match n.cmp(&allowed) {
         std::cmp::Ordering::Equal => None,
         std::cmp::Ordering::Greater => Some(format!(
-            "{file}: {n} times send-keys, {allowed} allowed: a new press says what must be on the screen first, Server::press_when"
+            "{file}: {n} presses, {allowed} allowed: a new one says what must be on the screen first, Server::press_when"
         )),
         std::cmp::Ordering::Less => Some(format!(
             "{file}: only {n} left: write that into BLIND_PRESSES"
@@ -740,25 +782,65 @@ fn blind(file: &str, text: &str) -> Option<String> {
     }
 }
 
-#[test]
-fn a_new_key_press_names_its_screen() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
-    let mut wrong = Vec::new();
-    let mut read = 0;
-    for f in std::fs::read_dir(&dir).expect("tests") {
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for f in std::fs::read_dir(dir).expect("a directory") {
         let f = f.expect("a file").path();
-        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if f.extension().is_some_and(|e| e == "rs") {
-            read += 1;
-            wrong.extend(blind(name, &std::fs::read_to_string(&f).expect("read")));
+        if f.is_dir() {
+            rust_files(&f, out);
+        } else if f.extension().is_some_and(|e| e == "rs") {
+            out.push(f);
         }
     }
-    assert!(read > BLIND_PRESSES.len(), "{read} files read");
+}
+
+#[test]
+fn a_new_key_press_names_its_screen() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("tests"), &mut files);
+    rust_files(&root.join("crates"), &mut files);
+    let mut wrong = Vec::new();
+    let mut found = 0;
+    for f in &files {
+        let name = f
+            .strip_prefix(&root)
+            .expect("under the root")
+            .to_str()
+            .expect("a name");
+        found += usize::from(BLIND_PRESSES.iter().any(|b| b.0 == name));
+        wrong.extend(blind(name, &std::fs::read_to_string(f).expect("read")));
+    }
+    assert_eq!(
+        found,
+        BLIND_PRESSES.len(),
+        "a file of BLIND_PRESSES is gone"
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    // it can fail: a new file, one more, one less
-    let press = &format!("s.ok(&[{CALL}, k]);");
-    assert!(blind("new.rs", press).is_some_and(|w| w.contains("press_when")));
-    assert!(blind("view.rs", &press.repeat(3)).is_some_and(|w| w.contains("3 times")));
-    assert!(blind("view.rs", press).is_some_and(|w| w.contains("only 1")));
-    assert_eq!(blind("view.rs", &press.repeat(2)), None);
+}
+
+/// It can fail: a file with none, each spelling, one more and one less, a helper's call.
+#[test]
+fn the_count_of_key_presses_sees_them() {
+    for c in CALLS {
+        let press = format!("s.ok(&[{c}, k]);");
+        assert!(
+            blind("tests/support/new.rs", &press).is_some_and(|w| w.contains("press_when")),
+            "{c}"
+        );
+    }
+    // the first is a crate's, whose tests alone count
+    let (file, helpers, n) = BLIND_PRESSES[1];
+    assert_eq!(presses("crates/x/src/lib.rs", &[], &CALLS[0].repeat(2)), 0);
+    let tests = format!("{}\n#[cfg(test)]\nmod tests {{\n{}\n}}", CALLS[0], CALLS[0]);
+    assert_eq!(presses("crates/x/src/lib.rs", &[], &tests), 1);
+    let press = format!("s.ok(&[{}, k]);\n", CALLS[0]);
+    let call = format!("    p.{}&[k]);\n", helpers[0]);
+    assert_eq!(blind(file, &press.repeat(n)), None);
+    assert!(blind(file, &press.repeat(n - 1)).is_some_and(|w| w.contains("only")));
+    assert!(blind(file, &(press.repeat(n) + &call)).is_some_and(|w| w.contains("allowed")));
+    assert_eq!(
+        calls_of("key(", "let key = |k| 1; fn key(k) monkey(a) // no"),
+        0
+    );
+    assert_eq!(calls_of("key(", "key(a); d.key(b); (key(c))"), 3);
 }
