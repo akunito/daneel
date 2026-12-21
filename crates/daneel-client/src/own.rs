@@ -1143,12 +1143,13 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
     if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
         return;
     }
+    say(config, client, &[], what);
+}
+
+fn say(config: &Config, client: &str, how: &[&str], what: &str) {
     let what = message(what);
-    let _ = local_tmux(
-        config,
-        &["display-message", "-c", client, "-l", "--", &what],
-        DEADLINE,
-    );
+    let to = ["-c", client, "-l", "--", &what];
+    let _ = local_tmux(config, &[&["display-message"], how, &to].concat(), DEADLINE);
 }
 
 /// Text for `display-message -l --`: no format in it, but tmux draws it, and `#[bg=red]` was a style (audit of hc5); a window's name may begin
@@ -1176,33 +1177,14 @@ pub fn tell_led(config: &Config, client: &str, verb: &str, what: &str) {
         return;
     }
     let said = format!("{verb} {what}");
-    let what = message(&said);
-    let _ = local_tmux(
-        config,
-        &["display-message", "-c", client, "-l", "--", &what],
-        DEADLINE,
-    );
+    say(config, client, &[], &said);
 }
 
 /// `tell` for what is to be read before anything else works: 4 s, not display-time's 750 ms. Only for that: a popup under a message is not
 /// drawn while it is there (seen on 3.8: a panel opened after a key's message stayed blank until it went). No service is asked: with another
 /// configuration it takes nothing.
 pub fn tell_long(config: &Config, client: &str, what: &str) {
-    let what = message(what);
-    let _ = local_tmux(
-        config,
-        &[
-            "display-message",
-            "-d",
-            "4000",
-            "-c",
-            client,
-            "-l",
-            "--",
-            &what,
-        ],
-        DEADLINE,
-    );
+    say(config, client, &["-d", "4000"], what);
 }
 
 /// The client that this is run for, to tell it something; `None` outside of tmux.

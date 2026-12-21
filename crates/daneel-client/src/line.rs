@@ -1,6 +1,7 @@
 //! What a shell or tmux reads as a command, and text that tmux shows: made here and nowhere else (audit of 2026-12-21, R3: quotes glued by hand
 //! ran what was in a folder's name in fish, and tmux expanded what was in an alias). Whoever opens a popup or a menu takes a `ShellLine` or a
-//! `TmuxLine`, and neither can be made from a string.
+//! `TmuxLine`; the one way to make either from a string is `of_the_bar`, for the commands that the bar's own configuration has in its options.
+//! Not made here: what nix/tmux writes, the hooks of agent/daneel-agent (ids only), a host's command line for ssh (daneel-core's quote.rs).
 //!
 //! Measured on tmux 3.8, with `a#b c##d e#[bg=red]f g##[h #{pid} i###j k###[l` arriving whole each time:
 //! - an expansion halves a run of `#`, but leaves one directly before `[` as it is, whatever its length;
@@ -39,6 +40,11 @@ fn word(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     out.push('"');
     for c in s.chars() {
+        // after a newline in "…" tmux drops the blanks and takes a # for a comment (cmd-parse.y, 3.8; audit of R3)
+        if c == '\n' {
+            out.push_str("\\n");
+            continue;
+        }
         if matches!(c, '\\' | '"' | '$' | '~') {
             out.push('\\');
         }
@@ -271,6 +277,9 @@ mod tests {
     const HOSTILE: &str =
         "a'b\"c$HOME`id`\\d\\'e;f #{pid} #[bg=red]g ##{x ##[y #(id) %1 %H %% %%% ~ {z} \\";
 
+    /// tmux reads what comes after a newline between quotes in its own way.
+    const LINES: &str = "a\n  b\n#c\n#[d\n\n\te";
+
     #[test]
     fn what_the_rules_make() {
         assert_eq!(expanded("a#b ##{ #[ ###[x #", 1), "a##b ####{ #[ ###[x ##");
@@ -281,50 +290,141 @@ mod tests {
         assert_eq!(word(r#"a"b $x\"#), r#""a\"b \$x\\""#);
     }
 
-    /// The lines of a source that begin a command for tmux to parse in a string of its own.
+    /// The lines of a source with a command for tmux to parse in a string: its name (or, with an option after it, its short one) at the start of
+    /// a string, or after `;`, `{` or a quote in one. An argv has the name alone in its string.
     fn glued(source: &str) -> Vec<&str> {
+        const NAMES: [&str; 10] = [
+            "run-shell ",
+            "display-popup ",
+            "display-menu ",
+            "command-prompt ",
+            "confirm-before ",
+            "if-shell ",
+            "new-window ",
+            "split-window ",
+            "respawn-pane ",
+            "set-hook ",
+        ];
+        const SHORT: [&str; 7] = [
+            "run -",
+            "popup -",
+            "menu -",
+            "confirm -",
+            "if -",
+            "neww -",
+            "splitw -",
+        ];
         let code = source
             .split("#[cfg(test)]\nmod tests")
             .next()
             .unwrap_or(source);
-        let begins = [
-            "\"run-shell ",
-            "\"display-popup ",
-            "\"command-prompt ",
-            "\"display-menu ",
-        ];
-        let mut lines: Vec<&str> = code
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect();
-        lines.retain(|l| begins.iter().any(|b| l.contains(b)));
-        lines
+        let has = |l: &str| {
+            NAMES.iter().chain(&SHORT).any(|n| {
+                l.match_indices(n).any(|(at, _)| {
+                    let before = l[..at].trim_end_matches(' ');
+                    before.ends_with(['"', ';', '{', '\''])
+                })
+            })
+        };
+        let lines = code.lines().filter(|l| !l.trim_start().starts_with("//"));
+        lines.filter(|l| has(l)).collect()
     }
 
-    /// R3: such a command is made in this file only.
+    fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for f in std::fs::read_dir(dir).expect("a directory") {
+            let f = f.expect("a file").path();
+            if f.is_dir() {
+                sources(&f, out);
+            } else if f.extension().is_some_and(|e| e == "rs") {
+                out.push(f);
+            }
+        }
+    }
+
+    /// R3: such a command is made in this file only. It sees what is written in one string; what is put together from pieces it does not.
     #[test]
     fn no_other_file_builds_a_command() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut read = 0;
-        for name in ["daneel-client", "daneel-tui", "daneel-cli"] {
-            for f in std::fs::read_dir(crates.join(name).join("src")).expect("src") {
-                let f = f.expect("a file").path();
-                if f.extension().is_none_or(|e| e != "rs") || f.ends_with("line.rs") {
-                    continue;
-                }
-                read += 1;
-                let text = std::fs::read_to_string(&f).expect("read");
-                let mut found = glued(&text);
-                // the bar's own layout command, from its option: a constant
-                found.retain(|l| l.trim() != r##""run-shell -b \"#{@daneel_rows}\"","##);
-                assert!(found.is_empty(), "{}: {found:?}", f.display());
+        let mut files = Vec::new();
+        for c in std::fs::read_dir(&crates).expect("crates") {
+            let c = c.expect("a crate").path();
+            // the lab is for tests
+            if c.join("src").is_dir() && !c.ends_with("daneel-lab") {
+                sources(&c.join("src"), &mut files);
             }
         }
-        assert!(read > 20, "{read} files read");
-        assert_eq!(
-            glued("let s = format!(\"run-shell -b '{x}'\");\n// \"run-shell \"").len(),
-            1
+        assert!(files.len() > 60, "{} files read", files.len());
+        for f in files
+            .iter()
+            .filter(|f| !f.ends_with("daneel-client/src/line.rs"))
+        {
+            let text = std::fs::read_to_string(f).expect("read");
+            let mut found = glued(&text);
+            // the bar's own layout command, from its option: a constant
+            found.retain(|l| l.trim() != r##""run-shell -b \"#{@daneel_rows}\"","##);
+            assert!(found.is_empty(), "{}: {found:?}", f.display());
+        }
+        for by_hand in [
+            r#"format!("run-shell -b '{p}'")"#,
+            r#"format!("popup -E '{p}'")"#,
+            r#"format!("if-shell -F 1 \"run-shell '{p}'\"")"#,
+            r#"format!("set -g x y ; run-shell '{p}'")"#,
+            r#"format!("confirm-before {p}")"#,
+            r#"format!("new-window -n '{p}'")"#,
+        ] {
+            assert_eq!(glued(by_hand).len(), 1, "{by_hand}");
+        }
+        assert!(glued("[\"run-shell\", \"-b\", x]\n// \"run-shell y\"").is_empty());
+    }
+
+    /// The parts of the two ways to a client that is named: without them tmux takes the one used last (seen with two, audit of R3).
+    #[test]
+    fn a_client_that_is_named_is_named() {
+        let p = Popup {
+            closes: true,
+            wide: 80,
+            height: 60,
+            title: None,
+            named: true,
+            line: ShellLine::new(["x"]),
+        };
+        let on = TmuxLine::popup_on(&p, "/dev/pts/7");
+        assert!(
+            on.as_str()
+                .starts_with("display-popup -c \"/dev/pts/7\" -E -E "),
+            "{on:?}"
         );
+        assert!(
+            on.as_str().contains("-e \"DANEEL_CLIENT=/dev/pts/7\""),
+            "{on:?}"
+        );
+        let pid = ("X_", Value::Text("7"));
+        let ask = TmuxLine::prompt(
+            Some("/dev/pts/7"),
+            ("a", "b"),
+            pid,
+            &[],
+            &ShellLine::new(["x"]),
+        );
+        assert!(
+            ask.as_str()
+                .starts_with("command-prompt -t \"/dev/pts/7\" -l "),
+            "{ask:?}"
+        );
+        let a = p.argv("/dev/pts/7", Some("%1"), 90);
+        assert_eq!(
+            a[..7],
+            ["display-popup", "-c", "/dev/pts/7", "-t", "%1", "-E", "-E"]
+        );
+    }
+
+    #[test]
+    fn what_the_bars_panel_is_given() {
+        let made = |a| TmuxLine::of_the_bar("P @ARGS@ #{x}", a).0;
+        assert_eq!(made(PanelArgs::None), "P ##{x}");
+        assert_eq!(made(PanelArgs::Asks), "P asks ##{x}");
+        assert_eq!(made(PanelArgs::Keys), "P --keys ##{x}");
+        assert_eq!(made(PanelArgs::Host(3)), "P --host @3 ##{x}");
     }
 
     /// A server, and a client of it in the pane of another one: menus, popups and prompts need somebody who looks.
@@ -449,7 +549,7 @@ mod tests {
         )
         .expect("chmod");
         let program = program.to_str().expect("UTF-8");
-        let line = || ShellLine::new([program, "arg", HOSTILE]);
+        let line = || ShellLine::new([program, "arg", HOSTILE, LINES]);
         let popup = || Popup {
             closes: true,
             wide: 80,
@@ -459,7 +559,7 @@ mod tests {
             line: line(),
         };
         let client = s.client.as_str();
-        let want = [client, "arg", HOSTILE];
+        let want = [client, "arg", HOSTILE, LINES];
         let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
 
         s.choose(&TmuxLine::background(&who, &line()));
@@ -470,7 +570,7 @@ mod tests {
         ));
         assert_eq!(
             given(&out, "an item's variable"),
-            [HOSTILE, "arg", HOSTILE],
+            [HOSTILE, "arg", HOSTILE, LINES],
             "{shell}"
         );
         s.choose(&TmuxLine::popup(&popup()));
@@ -489,7 +589,7 @@ mod tests {
         assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
 
         // a prompt: what is in it, and what is typed
-        let asks = ShellLine::new([program, "ask", HOSTILE]);
+        let asks = ShellLine::new([program, "ask", HOSTILE, LINES]);
         for later in [false, true] {
             let how = if later {
                 "a prompt later"
@@ -517,7 +617,7 @@ mod tests {
             let typed = format!("TYPED_7={shown}");
             assert_eq!(
                 given(&out, how),
-                [client, "ask", HOSTILE, &typed],
+                [client, "ask", HOSTILE, LINES, &typed],
                 "{shell}: {how}"
             );
         }

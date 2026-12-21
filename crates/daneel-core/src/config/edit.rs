@@ -650,15 +650,36 @@ fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
 
 /// `daneel config set KEY VALUE --scope local` as a person pastes it into their shell.
 pub fn set_command(key: &str, value: &str) -> String {
+    if value.starts_with('-') {
+        // else an option of daneel's own (audit of R3: `unknown option "-dev"`)
+        return crate::quote::join([
+            "daneel", "config", "set", "--scope", "local", "--", key, value,
+        ]);
+    }
     crate::quote::join(["daneel", "config", "set", key, value, "--scope", "local"])
 }
 
 /// A TOML string.
 pub use daneel_toml::quote as toml_str;
 
-/// A Nix string: quoted as Rust quotes it, and `${` kept from starting an interpolation (DeepSeek audit).
+/// A Nix string, `${` kept from starting an interpolation (DeepSeek audit). Not as Rust's Debug has it: Nix knows no `\u{e0b6}`, and read a glyph
+/// of a Nerd Font as `u{e0b6}` (audit of R3).
 pub fn nix_str(s: &str) -> String {
-    format!("{s:?}").replace("${", "\\${")
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    let mut rest = s.chars().peekable();
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' | '"' => out.extend(['\\', c]),
+            '$' if rest.peek() == Some(&'{') => out.push_str("\\$"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// What the file of a change says now; `None`: there is no such file. An error if it is not a file to write to.
@@ -841,5 +862,9 @@ mod tests {
             "\"\\${builtins.readFile /x}\""
         );
         assert_eq!(nix_str("plain"), "\"plain\"");
+        assert_eq!(
+            nix_str("\u{e0b6} a\"b\\ $x\n\t"),
+            "\"\u{e0b6} a\\\"b\\\\ $x\\n\\t\""
+        );
     }
 }

@@ -13,7 +13,7 @@ use crate::panel::{Health, HostPanes};
 use daneel_core::config::Config;
 use daneel_core::state::AgentState;
 use daneel_core::theme;
-use daneel_transport::{local_tmux, local_tmux_opened};
+use daneel_transport::{last_arg, local_tmux, local_tmux_opened};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -610,7 +610,7 @@ impl Menu {
             c(theme::ui()),
             drawn(&self.title, 1)
         );
-        a.push(t);
+        a.push(last_arg(&t).into_owned());
         for e in &self.entries {
             match e {
                 Entry::Line => a.push(String::new()),
@@ -620,11 +620,10 @@ impl Menu {
                     run,
                     grey,
                 } => {
-                    a.push(if *grey {
-                        format!("-{}", drawn(label, 1))
-                    } else {
-                        drawn(label, 1)
-                    });
+                    let dash = if *grey { "-" } else { "" };
+                    let shown = format!("{dash}{}", drawn(label, 1));
+                    // an alias may end in `;`, where tmux would end the menu: "ambiguous command", and it never opened again (audit of R3)
+                    a.push(last_arg(&shown).into_owned());
                     a.push((*key).to_owned());
                     a.push(run.as_str().to_owned());
                 }
@@ -933,6 +932,84 @@ mod tests {
                 assert!(!said.contains(no), "{title}: {said}");
             }
         }
+    }
+
+    #[test]
+    fn the_popups_are_the_boards() {
+        let p = "/bin/daneel";
+        let of = |x: Popup| (x.closes, x.named, x.wide, x.height, x.title, x.line);
+        let line = |w: &[&str]| ShellLine::new([p].iter().chain(w).copied());
+        let made = [
+            (
+                of(fix_popup(p, 2)),
+                (
+                    true,
+                    true,
+                    80,
+                    60,
+                    Some("what to do"),
+                    line(&["fix", "--popup", "@2"]),
+                ),
+            ),
+            (
+                of(settings_popup(p, "")),
+                (true, true, 80, 84, Some("settings"), line(&["settings"])),
+            ),
+            (
+                of(settings_popup(p, "hosts")),
+                (
+                    true,
+                    true,
+                    80,
+                    84,
+                    Some("settings"),
+                    line(&["settings", "hosts"]),
+                ),
+            ),
+            (
+                of(new_popup(p, None)),
+                (
+                    true,
+                    true,
+                    90,
+                    80,
+                    Some("new session"),
+                    line(&["new", "--popup"]),
+                ),
+            ),
+            (
+                of(new_popup(p, Some(3))),
+                (
+                    true,
+                    true,
+                    90,
+                    80,
+                    Some("new session"),
+                    line(&["new", "--popup", "--on", "@3"]),
+                ),
+            ),
+            // it stays when doctor ends
+            (
+                of(doctor_popup(p)),
+                (false, false, 90, 80, Some("doctor"), line(&["doctor"])),
+            ),
+        ];
+        for (got, want) in made {
+            assert_eq!(got, want);
+        }
+    }
+
+    /// Audit of R3: tmux ends a command at a word's last `;`.
+    #[test]
+    fn a_label_that_ends_in_a_semicolon() {
+        let h = host("host-b", Health::Ok, Some(1), vec![]);
+        let m = super::host(&h, HostState::Online, 2, "dev;", false, &R);
+        let a = m.argv("c", "1", "%3");
+        assert!(a.iter().any(|w| w == r"Panel for dev\;"), "{a:?}");
+        let ends = |w: &&String| w.ends_with(';') && !w.ends_with(r"\;");
+        assert_eq!(a.iter().find(ends), None);
+        let dir = export("host-a", "w", "@1", "/x;", &R).argv("c", "1", "%3");
+        assert_eq!(dir.iter().find(ends), None, "{dir:?}");
     }
 
     /// What reaches tmux: the panel's arguments in its popup, a name's # doubled in labels and titles, a greyed label after `-`, an empty

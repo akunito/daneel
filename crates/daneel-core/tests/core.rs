@@ -493,12 +493,19 @@ fn a_command_to_paste_runs_nothing_of_its_value() {
         "",
         "~/x",
         "plain",
+        "-dev",
+        "--json",
     ] {
         let line = daneel_core::config::edit::set_command("bar.key", v);
-        let want: String = ["daneel", "config", "set", "bar.key", v, "--scope", "local"]
-            .iter()
-            .map(|w| format!("<{w}>"))
-            .collect();
+        // one that begins with - is no option of daneel's (audit of R3)
+        let want: &[&str] = if v.starts_with('-') {
+            &[
+                "daneel", "config", "set", "--scope", "local", "--", "bar.key", v,
+            ]
+        } else {
+            &["daneel", "config", "set", "bar.key", v, "--scope", "local"]
+        };
+        let want: String = want.iter().map(|w| format!("<{w}>")).collect();
         in_each_shell(&format!("printf '<%s>' {line}"), &want);
     }
 }
