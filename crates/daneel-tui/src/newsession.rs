@@ -391,6 +391,8 @@ impl Dialog {
                     let begun = !self.folder[b.len()..].is_empty();
                     if (self.moved || begun)
                         && let Some(s) = self.suggestions().get(self.pick).cloned()
+                        // where the dialog starts every recent folder is listed: one elsewhere does not complete what is typed
+                        && (self.moved || s.starts_with(&self.tilde(&self.folder)))
                     {
                         let tb = base(&self.tilde(&self.folder)).len();
                         let to = if self.moved {
@@ -1496,6 +1498,11 @@ mod tests {
         };
         r.seen = Some(old("/data/h/src/", &["web"]));
         assert_eq!(r.suggestions(), ["/data/h/src/web"]);
+        // tab on a bare ~ does not go to a recent folder elsewhere (second audit N6: it gave /)
+        r.folder = "~".into();
+        r.seen = Some(real("", &[], &["/srv/x"]));
+        r.key(Key::Tab);
+        assert_eq!(r.folder, "~");
         // where the dialog starts nothing is typed yet: every recent one, also of such a host, also one outside the home
         r.folder = "~/".into();
         r.seen = Some(old("~/", &["src"]));

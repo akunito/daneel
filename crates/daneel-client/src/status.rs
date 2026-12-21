@@ -218,7 +218,7 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
     }
     // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
     // words (42's "no other host watched yet" says the same)
-    // Only where there is room for it: the offer's own width and the chips' beside the other 50 or so columns of the bar (this machine's
+    // Only where there is room for it: the offer's own width and the chips' beside the other 20 or so columns of the bar (this machine's
     // name, the clock; a fixed 100 let it push them out once the chip had three or four states), as a branch per client: a , in its
     // styles is written #, there. From ROOMY the chip is longer by its calm words: when that moves the threshold past ROOMY, the
     // offer is out between the two.
@@ -372,7 +372,7 @@ pub(crate) const ROOMY: usize = 120;
 
 /// The other columns of the bar that the "+ add a host" offer must leave, and the least width it is shown at (from 100, before the chip's
 /// own width was counted).
-const OFFER_OTHER: usize = 50;
+const OFFER_OTHER: usize = 20;
 const OFFER_MIN: usize = 100;
 
 /// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
@@ -667,9 +667,14 @@ pub(crate) mod tests {
         let (calm_at, calm_chip, offer) = gate(Counts::default());
         let (busy_at, busy_chip, _) = gate(busy);
         assert!(offer > 40, "the offer is about 44 columns: {offer}");
-        assert!(calm_at >= 100 && busy_at > calm_at, "{calm_at} {busy_at}");
+        // not later than it fits (second audit N4: 50 columns kept for some 20 hid it at 120 beside 70 blank ones)
+        assert_eq!(calm_at, 100);
         assert!(
-            busy_at >= 40 + offer + busy_chip,
+            busy_at > calm_at && busy_at <= 25 + offer + busy_chip,
+            "{busy_at} {busy_chip} {offer}"
+        );
+        assert!(
+            busy_at >= 20 + offer + busy_chip,
             "{busy_at} {busy_chip} {offer}"
         );
         assert!(calm_chip < busy_chip);

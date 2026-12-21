@@ -652,7 +652,9 @@ impl Settings {
         if hr > 0 {
             let after = self.hosts_table(f, x, mw, head, end);
             head = after + 1;
-            f.put(kx, head, "every host", dim_style(), kw);
+            if head < end {
+                f.put(kx, head, "every host", dim_style(), kw);
+            }
         } else {
             f.put(
                 kx,
@@ -666,11 +668,15 @@ impl Settings {
                 kw,
             );
         }
-        f.put(vx, head, "value", dim_style(), vw);
-        if with_source {
+        // the add form and a cut hosts table may leave no line for it: never on the footer
+        let headed = head < end;
+        if headed {
+            f.put(vx, head, "value", dim_style(), vw);
+        }
+        if with_source && headed {
             f.put(sx, head, "source", dim_style(), sw);
         }
-        if with_scope {
+        if with_scope && headed {
             f.put(cx, head, "scope", dim_style(), cw);
         }
         if prefix {
@@ -1154,7 +1160,6 @@ impl Settings {
                 ("ssh", None) if h == self.me => {
                     ("this machine · no ssh".to_owned(), Cellular::Dim)
                 }
-                ("enabled", _) if h == self.me => ("on".to_owned(), Cellular::Dim),
                 ("enabled", Some("false")) => ("off".to_owned(), Cellular::Plain),
                 ("enabled", Some(_)) => ("on".to_owned(), Cellular::Plain),
                 ("enabled", None) => ("on".to_owned(), Cellular::Dim),
@@ -1234,13 +1239,20 @@ impl Settings {
         // field: the table gives it `FIELD_LINES` lines and shows the first hosts)
         const FIELD_LINES: usize = 7;
         let cap = rows_end.saturating_sub(head + 1);
-        let cap = if self.row >= hosts.len() && adding.is_none() {
+        let cap = if adding.is_some() {
+            cap
+        } else if self.row >= hosts.len() {
             cap.saturating_sub(FIELD_LINES).max(2)
         } else {
-            cap
+            // the hint line and the cell's own help keep theirs
+            cap.saturating_sub(2).max(cap.min(2))
         };
         let cut = hosts.len() > cap;
-        let vis = if cut { cap - 1 } else { hosts.len() };
+        let vis = if cut {
+            cap.saturating_sub(1)
+        } else {
+            hosts.len()
+        };
         let skip = if cut && self.row < hosts.len() {
             (self.row + 1).saturating_sub(vis).min(hosts.len() - vis)
         } else {
@@ -1333,7 +1345,7 @@ impl Settings {
                 );
             }
         }
-        if cut {
+        if cut && head + 1 + vis < rows_end {
             let (above, below) = (skip, hosts.len() - skip - vis);
             let mut t = String::new();
             if above > 0 {
@@ -1848,7 +1860,10 @@ fn source_fit(text: &str, room: usize) -> &str {
     }
     let head = text.split(" · ").next().unwrap_or(text);
     let stem = head.split('.').next().unwrap_or(head);
-    [head, stem]
+    // `machine table ●`: its mark, then its second word
+    let bare = head.trim_end_matches(" ●");
+    let word = stem.split(' ').next().unwrap_or(stem);
+    [head, bare, stem, word]
         .into_iter()
         .find(|t| columns(t) <= room)
         .unwrap_or(text)

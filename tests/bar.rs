@@ -2261,6 +2261,36 @@ fn notifications_do_not_pile_up_when_none_can_be_closed() {
     });
 }
 
+/// Second audit N3: one that could not be closed is tried again at the next notification, and by a stop.
+#[test]
+fn a_notification_left_behind_is_closed_later() {
+    let Some((l, said, calls, _, mut service)) = one_shown("btn-left") else {
+        return;
+    };
+    let fails = l.h.path("busctl-fails");
+    let closes = |n: usize| {
+        wait_said(&l.h.path("busctl-said"), "one more try to close 7", |t| {
+            t.matches("CloseNotification u 7").count() >= n
+        });
+    };
+    std::fs::write(&fails, "").expect("write");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    closes(1);
+    // the next one replaces the second, and 7 is tried again: still not closed, so the file has both for whoever comes after
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third", |t| t.contains("-r 8 -- 3 need you"));
+    closes(2);
+    wait_said(&l.h.runtime().join("daneel/notify"), "both noted", |t| {
+        t.starts_with("8 7\n")
+    });
+    std::fs::remove_file(&fails).expect("remove");
+    stop_with(&mut service, "-TERM");
+    let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert!(t.contains("CloseNotification u 8"), "{t}");
+    assert_eq!(t.matches("CloseNotification u 7").count(), 3, "{t}");
+}
+
 /// One that was dismissed by hand (its child ends by itself) is not left behind, whatever closing it again answers.
 #[test]
 fn a_dismissed_notification_is_not_left_behind() {

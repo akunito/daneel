@@ -738,6 +738,35 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
         .to_owned()
 }
 
+/// Board 48: under 80 columns a popup takes the whole width; every one of the configuration's says so, or is the one for 140 columns and more.
+#[test]
+fn every_popup_of_the_configuration_is_full_width_when_narrow() {
+    let Some(path) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set (the flake's packages.tmux-conf)");
+        return;
+    };
+    let conf = std::fs::read_to_string(&path).expect("read the configuration");
+    let (mut narrow, mut wide) = (0, 0);
+    for popup in conf.split("display-popup ").skip(1) {
+        let width = popup.split("-w ").nth(1).unwrap_or(popup);
+        if width.starts_with("#{?#{e|<|:#{client_width},80},100%,") {
+            narrow += 1;
+        } else if !width.starts_with("100% ") {
+            // the panel's size for a wide client, in the other branch of a test of 140 columns
+            assert!(
+                width.starts_with("#{?#{!=:#{DANEEL_PANEL_W},}"),
+                "{popup:.200}"
+            );
+            wide += 1;
+        }
+    }
+    assert!(narrow > 0 && narrow >= wide, "{narrow} narrow, {wide} wide");
+}
+
 /// A window of one pane: Split ▸ works (it makes the second), Swap with… has no other pane to swap with; a view tab splits nothing.
 #[test]
 fn the_pane_menu_splits_a_lone_pane() {

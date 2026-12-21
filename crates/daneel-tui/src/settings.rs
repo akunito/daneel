@@ -901,9 +901,18 @@ impl Settings {
         self.row = self.row.min(self.rows().saturating_sub(1));
     }
 
-    /// Whether the cursor is on a cell of this machine's own row that is not its alias.
+    /// Whether the cursor is on a cell of this machine's own row that is built in: not its alias, nor its `on` where a file switched it off
+    /// (it is off then: nothing polls it), which is to be switched on again there.
     fn own_cell(&self) -> bool {
-        self.host_at().is_some_and(|h| h == self.me) && CELLS[self.cell] != "alias"
+        self.host_at().is_some_and(|h| h == self.me)
+            && match CELLS[self.cell] {
+                "alias" => false,
+                "enabled" => !self.cell_key().is_some_and(|k| {
+                    let set = self.fields.iter().find(|f| f.key == k);
+                    set.is_some_and(|f| f.value.as_deref() == Some("false"))
+                }),
+                _ => true,
+            }
     }
 
     fn own_reason(&self) -> String {
@@ -917,10 +926,7 @@ impl Settings {
     /// its host's others. `None`, with why in `said`, when it cannot be changed.
     fn host_cell(&mut self) -> Option<Field> {
         let key = self.cell_key()?;
-        if let Some(h) = self.host_at()
-            && h == self.me
-            && CELLS[self.cell] != "alias"
-        {
+        if self.own_cell() {
             self.said = Some(self.own_reason());
             return None;
         }
@@ -1847,8 +1853,13 @@ impl Settings {
             ))
         } else if h == self.me {
             Some(format!(
-                "{h} is this machine: removes its table hosts.{h} from {} (its alias and the rest it sets there); the machine stays",
-                scope_file(scope)
+                "{h} is this machine: removes its table hosts.{h} from {} (its alias and the rest it sets there); the machine stays{}",
+                scope_file(scope),
+                if scope == Scope::Shared {
+                    " here, and other machines that share that file lose this host"
+                } else {
+                    ""
+                }
             ))
         } else {
             None
@@ -4172,7 +4183,18 @@ pub(crate) mod tests {
     #[test]
     fn many_hosts_scroll_and_the_cursor_row_is_drawn() {
         for n in [0, 1, 3, 12, 24, 60] {
-            for (w, h) in [(140, 30), (120, 30), (90, 24), (90, 14), (64, 24), (50, 20)] {
+            for (w, h) in [
+                (140, 30),
+                (120, 30),
+                (90, 24),
+                (90, 14),
+                (64, 24),
+                (50, 20),
+                (120, 12),
+                (120, 10),
+                (90, 8),
+                (90, 6),
+            ] {
                 for adding in [false, true] {
                     let mut fields = vec![ex("hosts.<name>.alias", None, &[])];
                     fields.extend((0..n).map(|i| {
@@ -4200,6 +4222,16 @@ pub(crate) mod tests {
                         s.row = r;
                         let at = format!("{n} hosts, {w}x{h}, row {r}, adding {adding}");
                         let t = screen_at(&s, w, h);
+                        // nothing over the hint lines or the footer; under 14 rows only that nothing panics
+                        for l in t.lines().filter(|l| l.contains("esc cancel")) {
+                            assert!(!l.contains("source"), "{at}, a header on it:\n{t}");
+                        }
+                        if h < 14 {
+                            continue;
+                        }
+                        if !adding && r < hosts.len() && h > 14 {
+                            assert!(t.contains("tab cell"), "{at}, no hint line:\n{t}");
+                        }
                         if let Some(host) = hosts.get(r) {
                             assert!(t.contains(host.as_str()), "{at}, the host:\n{t}");
                         } else if !adding {
@@ -4288,7 +4320,7 @@ pub(crate) mod tests {
             ),
             (
                 "hosts.host-a.enabled",
-                Some(Json::Bool(false)),
+                Some(Json::Bool(true)),
                 &["config.toml"],
                 false,
             ),
@@ -4362,6 +4394,40 @@ pub(crate) mod tests {
             "{:?}",
             s.said
         );
+    }
+
+    /// Second audit N1: this machine switched off in a file is off (nothing polls it), so its row says so and can be switched on there.
+    #[test]
+    fn this_machine_switched_off_says_so_and_is_switched_on() {
+        let mut s = hosts_in(&[
+            (
+                "hosts.host-a.enabled",
+                Some(Json::Bool(false)),
+                &["config.toml"],
+                false,
+            ),
+            (
+                "hosts.host-b.enabled",
+                Some(Json::Bool(true)),
+                &["config.toml"],
+                false,
+            ),
+        ]);
+        s.me = "host-a".to_owned();
+        s.set_order(vec!["host-a".to_owned(), "host-b".to_owned()]);
+        let row = |s: &Settings| {
+            let t = screen_at(s, 140, 30);
+            t.lines()
+                .find(|l| l.contains("built in"))
+                .expect("its row")
+                .to_owned()
+        };
+        assert!(row(&s).contains(" off "), "{}", row(&s));
+        s.cell = CELLS.iter().position(|c| *c == "enabled").expect("cell");
+        assert_eq!(s.key(Key::Char(' ')), Some(Ask::Check), "{:?}", s.said);
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.pending[0].to.as_deref(), Some("true"));
+        assert!(row(&s).contains(" on "), "{}", row(&s));
     }
 
     /// Fidelity H5: nothing else on the hosts screen says that tab moves between the cells.

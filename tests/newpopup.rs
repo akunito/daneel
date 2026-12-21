@@ -425,9 +425,30 @@ fn the_time_counts_from_enter() {
         return;
     }
     let l = Lab::new("newtime");
+    // a tmux that takes 0.6 s to make the window: a time that is not counted at all would say 0.0
+    let slow = l.me.root().join("slow");
+    std::fs::create_dir_all(&slow).expect("mkdir");
+    let real = std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).find(|d| d.join("tmux").is_file()))
+        .expect("tmux on the PATH")
+        .join("tmux");
+    std::fs::write(
+        slow.join("tmux"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *new-window*) sleep 0.6 ;; esac\nexec '{}' \"$@\"\n",
+            real.display()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(
+        slow.join("tmux"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
     let folder = l.me.root().join("home/proj");
     let line = format!(
-        "{} new --popup --on host-b '{}'; exec sleep 1000",
+        "PATH='{}':$PATH {} new --popup --on host-b '{}'; exec sleep 1000",
+        slow.display(),
         env!("CARGO_BIN_EXE_daneel"),
         folder.display()
     );
@@ -481,5 +502,8 @@ fn the_time_counts_from_enter() {
             n.ok_or_else(|| format!("{t:?}"))
         },
     );
-    assert!(said < 2.0, "{said} s: counted from the dialog's start");
+    assert!(
+        (0.5..2.4).contains(&said),
+        "{said} s: under 0.5 it was not counted, over 2.4 from the dialog's start"
+    );
 }

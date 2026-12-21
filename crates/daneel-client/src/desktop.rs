@@ -146,12 +146,12 @@ pub enum Done {
 }
 
 impl Desktop {
-    /// What a service before this one showed: `ID` on the first line, then the items' keys.
+    /// What a service before this one showed: `ID`, or `ID LEFT` (`left`), on the first line, then the items' keys.
     pub fn open(runtime: &Path, snooze_minutes: i64) -> Desktop {
         let file = file_in(runtime);
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines();
-        let id = lines.next().and_then(|l| l.parse().ok());
+        let (id, left) = ids(lines.next().unwrap_or_default());
         let shown = if id.is_some() {
             lines.map(str::to_owned).collect()
         } else {
@@ -162,7 +162,7 @@ impl Desktop {
             file,
             id,
             shown,
-            left: None,
+            left,
             failed: [None; 2],
             snooze_minutes,
             child: None,
@@ -294,11 +294,16 @@ impl Desktop {
                         self.id = Some(id);
                         // before the close, which may take its time: a stop meanwhile closes the new one
                         self.note(shown);
-                        if let Some(old) = old.filter(|o| *o != id)
-                            && run("busctl", &close(old)).is_err()
-                            && !gone
+                        if let Some(old) = old.filter(|o| *o != id) {
+                            if run("busctl", &close(old)).is_err() && !gone {
+                                self.left = Some(old);
+                                self.note(shown);
+                            }
+                        } else if let Some(l) = self.left
+                            && closed(l)
                         {
-                            self.left = Some(old);
+                            self.left = None;
+                            self.note(shown);
                         }
                         Done::Shown(id)
                     }
@@ -313,7 +318,7 @@ impl Desktop {
                         self.id = None;
                         self.stop();
                         if let Some(old) = self.left.take() {
-                            let _ = run("busctl", &close(old));
+                            closed(old);
                         }
                         self.note(shown);
                         Done::Closed(id)
@@ -334,7 +339,10 @@ impl Desktop {
     fn note(&mut self, shown: &[String]) {
         self.shown = shown.to_vec();
         let text = match self.id {
-            Some(id) => format!("{id}\n{}", self.shown.join("\n")),
+            Some(id) => {
+                let left = self.left.map_or(String::new(), |l| format!(" {l}"));
+                format!("{id}{left}\n{}", self.shown.join("\n"))
+            }
             None => String::new(),
         };
         // a runtime folder that cannot be written costs only the adoption after a restart
@@ -383,12 +391,15 @@ pub fn close_on_exit(runtime: &Path, leaving: &Leaving) {
     }
     let file = file_in(runtime);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let Some(id) = text.lines().next().and_then(|l| l.parse().ok()) else {
+    let (Some(id), left) = ids(text.lines().next().unwrap_or_default()) else {
         return;
     };
-    let mut c = Command::new("busctl");
-    c.args(close(id));
-    let _ = daneel_transport::run(&mut c, EXIT_DEADLINE, 256);
+    // a bus that does not answer is not asked twice
+    if closed(id)
+        && let Some(left) = left
+    {
+        closed(left);
+    }
     let _ = std::fs::remove_file(&file);
 }
 
@@ -396,6 +407,19 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// The ids of the file's first line: the one shown, and one left behind.
+fn ids(line: &str) -> (Option<u32>, Option<u32>) {
+    let mut ids = line.split(' ').map(|w| w.parse().ok());
+    (ids.next().flatten(), ids.next().flatten())
+}
+
+/// Closes one that has waited for it already: with the short deadline.
+fn closed(id: u32) -> bool {
+    let mut c = Command::new("busctl");
+    c.args(close(id));
+    daneel_transport::run(&mut c, EXIT_DEADLINE, 256).is_ok_and(|f| f.status.success())
 }
 
 fn run(program: &str, args: &[String]) -> Result<String, String> {
