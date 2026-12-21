@@ -281,6 +281,14 @@
               # target is already current, the hook reads the freed one (valgrind: invalid read in event_payload_set_target; 3.7b clean). So no
               # select-window right after one of those; join-pane without -d selects the target itself.
               selectAfterRenumber = text: builtins.length (builtins.filter builtins.isList (builtins.split "(join-pane|kill-window|move-window -r)[^;\n]*; *select-window" text));
+              # and every DANEEL_ variable that the service or the bar sets in the server (one a client has its pid behind an underscore); the two
+              # excepted are a process's own environment
+              matches = re: text: map builtins.head (builtins.filter builtins.isList (builtins.split re text));
+              kept = text: lib.filter (v: !(builtins.elem v [ "DANEEL_CLIENT" "DANEEL_UPDATE_GOLDEN" ]) && !(lib.hasInfix "set-environment -gu ${v}" (lib.concatLines (bar.undrag ++ bar.unpane)))) (lib.unique (
+                matches "\"(DANEEL_[A-Z_]+)\"" (builtins.readFile ./crates/daneel-client/src/bar.rs)
+                ++ matches "\"(DANEEL_[A-Z_]+)[\"{]" (builtins.readFile ./crates/daneel-client/src/own.rs)
+                ++ matches "set-environment -ghF? (DANEEL_[A-Z_]+)" text
+              ));
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
               paneStock = ./nix/tmux/pane-stock.conf;
@@ -291,6 +299,7 @@
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
+            assert kept onText == [ ] && kept "$onText set-environment -gh DANEEL_QQ 1" == [ "DANEEL_QQ" ];
             assert selectAfterRenumber onText == 0 && selectAfterRenumber "{ join-pane -h -s \"$1:@2\" -t \"$1:@3\" ; select-window -t \"$1:@3\" }" == 1;
             assert builtins.length (dnd used) >= 20;
             # no colour of another theme anywhere in a bar's text, drawn by the check below or not (a view tab's header, a menu)
@@ -550,6 +559,11 @@
                 [ "$(bs main:0)" != off ] || { echo "$t: a title row on one pane passed the check" >&2; exit 1; }
                 [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
                 tm set -uw -t main:0 pane-border-status
+                # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
+                for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in hint room daneel_nrows; do tm set -t main @$o 1; done
+                traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(hint|room|daneel_nrows) ' || true; }
+                [ "$(traces | wc -l)" -ge 7 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
+                tm source-file ${off}; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
                 [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
                 # and every global option of the bar's (audit D3a: undrag was checked for two)
                 ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }

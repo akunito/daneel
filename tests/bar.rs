@@ -236,9 +236,42 @@ fn the_service_draws_in_the_bars_theme() {
     menu(LIGHT.status);
     l.set_state("host-a", "busy");
     shows("loaded light, the light ones", LIGHT.counts, DARK.counts);
+    // the rename line, a program of its own over the hosts line: the bar's theme on it, not the configuration's (audit)
+    set("dark");
+    let window =
+        l.h.tmux("host-c", &["display-message", "-p", "#{window_id}"]);
+    let mut run = vec!["new-session", "-d", "-s", "ren", "-x", "80", "-y", "3"];
+    let cmd = format!(
+        "exec env -i PATH='{}' HOME='{}' XDG_CONFIG_HOME='{}' XDG_RUNTIME_DIR='{}' TERM=xterm-256color '{}' rename '{}'",
+        l.h.client_path().to_string_lossy(),
+        l.h.path("").display(),
+        l.h.path("c").display(),
+        l.h.runtime().display(),
+        env!("CARGO_BIN_EXE_daneel"),
+        window.trim()
+    );
+    run.push(&cmd);
+    l.h.tmux("outer", &run);
+    let (r, g, b) = (DARK.panel >> 16, DARK.panel >> 8 & 255, DARK.panel & 255);
+    until(
+        "the rename line in the bar's theme",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let s =
+                l.h.tmux("outer", &["capture-pane", "-e", "-p", "-t", "ren"]);
+            if s.contains(&format!("48;2;{r};{g};{b}")) {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    l.set_state("host-a", "ask");
+    shows("dark again", DARK.counts, LIGHT.counts);
     // a bar that does not say (not Daneel's module): the configuration's
     l.h.tmux("host-c", &["set-option", "-gu", "@daneel_theme"]);
-    l.set_state("host-a", "ask");
+    l.set_state("host-a", "busy");
     shows("the configuration's", LIGHT.counts, DARK.counts);
 }
 

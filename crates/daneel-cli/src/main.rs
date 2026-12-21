@@ -609,7 +609,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["rename", window] if !a.json => {
-            daneel_tui::rename(&load(a)?, window)?;
+            let c = load(a)?;
+            // a line of the bar, in a popup without a border
+            daneel_client::install_bar_theme(&c);
+            daneel_tui::rename(&c, window)?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]

@@ -1237,6 +1237,16 @@ fn theme_settings() {
     assert_eq!(own.colours.active, 0xabcdef);
     assert_eq!(own.colours.text, DARK.text);
     assert_eq!(own.own, 1 << 4);
+    // on a bar in the other preset (the service, the menus): that preset under their own token, and nothing else changes
+    let on = own.preset("light");
+    assert_eq!((on.name, on.colours.active), ("light", 0xabcdef));
+    assert_eq!((on.colours.text, on.own), (LIGHT.text, own.own));
+    assert_eq!(own.preset("dark"), own);
+    let on = l.preset("dark");
+    assert_eq!(
+        (on.name, on.no_color, on.glyphs, on.contrast, on.colours),
+        ("dark", NoColor::On, Glyphs::Ascii, Contrast::Off, DARK)
+    );
     for bad in [
         r##"{"tokens":{"active":"fff"}}"##,
         r##"{"tokens":{"active":1}}"##,

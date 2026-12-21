@@ -2,7 +2,7 @@
 //! pushes what each client shows as DANEEL_TOAST: `␞PID␟TEXT␞PID␟TEXT␞`, one entry per client pid, which the bar's format picks by
 //! `#{client_pid}` (measured on 3.7b and 3.8a: three clients on one session each show only their own). Time is milliseconds from the caller,
 //! so the rules are tested without a clock.
-//! Colours here are the running theme's (what `theme::install` set from the configuration), the same theme.name the tmux configuration picks its palette by, so the pushed parts and the bar agree.
+//! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
 use daneel_core::theme;
 use daneel_term::{columns, fits};

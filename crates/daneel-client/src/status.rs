@@ -1,7 +1,7 @@
 //! The line for a tmux status bar. tmux expands what a `#()` prints once more, and the hosts line itself again (#{E:DANEEL_HOSTS}: a `#(…)`
 //! there runs, a `%` goes through strftime), so the line is built only from numbers, fixed marks, host names (letters, digits and dashes)
 //! and labels with any `#` and `%` doubled: nothing a host says ever gets into it, error messages included.
-//! Colours here are the running theme's (what `theme::install` set from the configuration), the same theme.name the tmux configuration picks its palette by, so the pushed parts and the bar agree.
+//! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
 use crate::Stale;
 use daneel_core::state::Counts;

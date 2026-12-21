@@ -235,8 +235,9 @@ impl Extras {
     }
 }
 
-/// What this process draws with: DARK until `install`. A process installs once, when it has loaded its configuration, before it draws; the
-/// stores are not one atomic step, so nothing may draw during the call. Tests and goldens install nothing and so draw DARK.
+/// What this process draws with: DARK until `install`. A process installs when it has loaded its configuration, before it draws, and
+/// again when that changes (the panel) or the bar's theme does (the service). The stores are not one atomic step: what another thread draws
+/// during the call may have colours of both, once. Tests and goldens install nothing and so draw DARK.
 /// Measured (x86-64, release, 1e8 iterations through `black_box`, `cost_of_an_accessor`): 0.47 ns per accessor, the same as reading the
 /// constant (the loop's own cost); a Relaxed load is a plain `mov`.
 static RUNNING: [AtomicU32; 20] = [

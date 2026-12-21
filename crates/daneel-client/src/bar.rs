@@ -217,7 +217,8 @@ fn redraw(config: &Config, clients: &[Client]) -> bool {
 
 /// The theme the bar was loaded in, or the configuration's.
 fn theme_of(config: &Config, said: Option<&str>) -> &'static str {
-    match said {
+    // a value set by hand may have blanks
+    match said.map(str::trim) {
         Some("light") => "light",
         Some("dark") => "dark",
         _ => config.theme.name,
@@ -227,12 +228,7 @@ fn theme_of(config: &Config, said: Option<&str>) -> &'static str {
 const THEME: [&str; 3] = ["display-message", "-p", "#{@daneel_theme}"];
 
 pub(crate) fn theme(config: &Config) -> &'static str {
-    theme_of(
-        config,
-        local_tmux(config, &THEME, DEADLINE)
-            .as_deref()
-            .map(str::trim),
-    )
+    theme_of(config, local_tmux(config, &THEME, DEADLINE).as_deref())
 }
 
 /// And the theme the bar is in, as `theme`.

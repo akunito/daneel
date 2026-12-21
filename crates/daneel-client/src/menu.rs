@@ -7,7 +7,7 @@
 //!
 //! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
 //! yet"): never a key that silently does nothing.
-//! Colours here are the running theme's (what `theme::install` set from the configuration), the same theme.name the tmux configuration picks its palette by, so the pushed parts and the bar agree.
+//! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
 use crate::panel::{Health, HostPanes};
 use daneel_core::config::Config;
