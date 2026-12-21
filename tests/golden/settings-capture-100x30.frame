@@ -3,13 +3,13 @@
  Hosts            0                                                                                 |
  Bar              0     key                 value    source  scope    nothing pending               |
  Mouse & drag     0     prefix keys · set in the Nix module           A apply  U revert all         |
- Keys             4     panel.preset        vim ▾    config… machine                                |
+ Keys             4     panel.preset        vim ▾    config  machine                                |
  Theme           20     panel · panel.keys.*  dim = not built yet     writes are atomic, comments   |
  Motion           0     panel.keys.open     Enter    default machine  kept; a linked file is never  |
  Notifications    0     open  u                                       written (exit 3)              |
  Privacy & expo…  0     ⚠ takes it from down                                                        |
  Plugins          0       down is left with no key                    files                         |
- Advanced         0     panel.keys.down     ["u"]    local.… local    e export… P import…           |
+ Advanced         0     panel.keys.down     ["u"]    local   local    e export… P import…           |
                         panel.keys.up       Up k     default machine  export: the keys section, as  |
  layers, last wins      panel.keys.view     v                         TOML, to a file you name      |
  default                panel.keys.peek     Space                     import: a file's keys become  |
@@ -34,13 +34,13 @@ aaaaaaaaaaaaaaaaaaaaaabbbbaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaabbbbbbbbbb
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccaaaaaaaaaaaaaaaaacccccaaaaccccccaacccccaaaacccccccccccccccaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-ddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaacccccccacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaccccccaacccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccaaaaacccccccccccccccccccccccccccaaa|
 aaaaaaaaaaaaaaaaaaaaaadddddddddddddddddddddddddddddddddddddddddddddddaccccccccccccccccccccccccccccaa|
 aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccacccccaaaacccccccccccccccccccaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccaaacccccaaaacccccccccccccccccccaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccacccccccaaccccccccccccccccccccccccccccaa|
 acccccccccccccccccaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
 acccccccaaaaaaaaaaaaaaaacccccccccccccccaaaaacccccaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|

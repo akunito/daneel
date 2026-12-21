@@ -6,7 +6,7 @@
  Keys             0     host-b   hb      on  host-b.example.org  streamed   —             —        —                                        |
  Theme           20     host-c   host-c  off host-c              installed  —             —        —          writes are atomic, comments   |
  Motion           0   ● +tablet  tablet  off box-1               installed  —             —        adding     kept; a linked file is never  |
- Notifications    0     ⏎ edit a cell · + add host · D doctor · X remove                                      written (exit 3)              |
+ Notifications    0     ⏎ edit a cell · tab cell · + add host · D doctor · X remove                           written (exit 3)              |
  Privacy & expo…  0     hosts.host-a.alias · what the bar, the panel and the menus show for it; the name sta…                               |
  Plugins          0     add host  1 name ✓ tablet › 2 ssh box-1█   ssh from ~/.ssh/config                     alias                         |
  Advanced         0     offers  box-1   box-2                                                                 The alias is what a chip and  |
@@ -37,7 +37,7 @@ aaaaaaaaaaaaaaaaaaaaaadddddddddddeeeeeeddddddddddddddddddddddddddddddddddddddddd
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaaaaaaaaaacaaaaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaacaaaaaaaaaaaaacaaaaaaaacaaaaaaaaaacccccccccccccccccccccccccccaaa|
 aaaaaaaaaaaaaaaaaaaaaababbbbbbbaabbbbbbaabbbabbbbbaaaaaaaaaaaaaaabbbbbbbbbaacaaaaaaaaaaaaacaaaaaaaabbbbbbaaaaaccccccccccccccccccccccccccccaa|
-aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaccccccadddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|

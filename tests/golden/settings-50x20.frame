@@ -6,7 +6,7 @@
  ✗ bar.rows_max     bogus    machine ta… machine  |
    how many lines of tabs the bar may take; the … |
    ✗ not a number · Apply waits until it is       |
- ● bar.counts_fixed false    local.toml… local    |
+ ● bar.counts_fixed false    local       local    |
    bar.key_strip    true     default     machine  |
    bar.clock        true     default     machine  |
    bar.ctx.show     true     default     shared   |
@@ -27,7 +27,7 @@ aaadddaaaaaaaaaaaaaadddddaaaaddddddaaaaaadddddaaaa|
 aefffffffffffffffffffffffffffffffffffffffffffffffa|
 aaadddddddddddddddddddddddddddddddddddddddddddddda|
 aaaccccccccccccccccccccccccccccccccccccccccaaaaaaa|
-abaaaaaaaaaaaaaaaaaabbbbbaaaadddddddddddadddddaaaa|
+abaaaaaaaaaaaaaaaaaabbbbbaaaadddddaaaaaaadddddaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddaaaaadddddddaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddaaaaadddddddaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaadddddddaaaaaddddddaaa|

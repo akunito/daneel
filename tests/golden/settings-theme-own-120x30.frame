@@ -7,25 +7,25 @@
  Theme           24     theme.glyphs   unicode  ascii                default     machine  writes are atomic, comments   |
  Motion           0     theme.contrast warn  refuse  off             default     machine  kept; a linked file is never  |
  Notifications    0                                                                       written (exit 3)              |
- Privacy & expo…  0     token       dark      light   used for                contrast                                  |
- Plugins          0     ground      #14181f   #f7f8fa terminal ground         ground                                    |
- Advanced         0     status      #1b2029   #e8ebf0 the bar                 ground                                    |
-                        text        #c9d1dc   #262b35 text                    8.3 · 10.5                                |
- layers, last wins      dim         #949dad   #535c6b secondary text          4.7 · 4.9                                 |
+ Privacy & expo…  0     token       dark      light   used for            contrast                                      |
+ Plugins          0     ground      #14181f   #f7f8fa terminal ground     ground                                        |
+ Advanced         0     status      #1b2029   #e8ebf0 the bar             ground                                        |
+                        text        #c9d1dc   #262b35 text                8.3 · 10.5                                    |
+ layers, last wins      dim         #949dad   #535c6b secondary text      4.7 · 4.9                                     |
  default                ↳ dim #6b7487  — local.toml yours 2.7 ✗                                                         |
- config.toml            active      #82aaff   #2b56c9 selected, this tab      5.5 · 4.7                                 |
- config.d/*             ui          #c49bff   #7339c4 daneel's own            5.8 · 4.9                                 |
- machine.host-a         host        #7fd4d9   #0b666c host names              6.8 · 4.9                                 |
- local.toml             asks        #ff9e64   #9e3f00 asks                    6.3 · 4.9                                 |
-                        error       #f27a80   #b8243a error                   4.8 · 4.6                                 |
-                        done        #8fd18b   #2d6e31 done                    7.1 · 4.5                                 |
-                        working     #e6c07b   #7d5800 working                 7.4 · 4.7                                 |
-                        pill        #262c37   #d9dee7 a pill                  ground                                    |
-                        counts      #2b2342   #e7dff8 the counts pill         ground                                    |
-                        host_chip   #20262f   #d6e4e7 hosts-line chip         ground                                    |
-                        host_tag    #1f3d44   #cfe6e8 host tag in a pill      on it 6.8 …                               |
-                        title       #211b30   #ebe3fa popup title             ground                                    |
-                        panel       #171b23   #ffffff popup ground            ground                                    |
+ config.toml            active      #82aaff   #2b56c9 selected, this tab  5.5 · 4.7                                     |
+ config.d/*             ui          #c49bff   #7339c4 daneel's own        5.8 · 4.9                                     |
+ machine.host-a         host        #7fd4d9   #0b666c host names          6.8 · 4.9                                     |
+ local.toml             asks        #ff9e64   #9e3f00 asks                6.3 · 4.9                                     |
+                        error       #f27a80   #b8243a error               4.8 · 4.6                                     |
+                        done        #8fd18b   #2d6e31 done                7.1 · 4.5                                     |
+                        working     #e6c07b   #7d5800 working             7.4 · 4.7                                     |
+                        pill        #262c37   #d9dee7 a pill              ground                                        |
+                        counts      #2b2342   #e7dff8 the counts pill     ground                                        |
+                        host_chip   #20262f   #d6e4e7 hosts-line chip     ground                                        |
+                        host_tag    #1f3d44   #cfe6e8 host tag in a pill  on it 6.8 · 5.1                               |
+                        title       #211b30   #ebe3fa popup title         ground                                        |
+                        panel       #171b23   #ffffff popup ground        ground                                        |
  ↑↓ field ←→ section ⏎ edit space toggle / search all keys                                                              |
  A apply · u revert · Z default · y copy as Nix · I explain                                                             |
 
@@ -38,25 +38,25 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaccaacccaaaaaaaaaaaaaaaaacccccccaaaa
 ffffffffffffffffffffaaaaaaaaaaaaaaaaaaaeeeeeeeaacccccaaaaaaaaaaaaaaaacccccccaaaaacccccccaacccccccccccccccccccccccccccaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaccccccaacccaaaaaaaaaaaaacccccccaaaaacccccccaaccccccccccccccccccccccccccccaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaacccccaaaaaaaccccaaaaaacccccaaaccccccccaaaaaaaaaaaaaaaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaagaaaaaaaaahacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaiaaaaaaaaajacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaakaaaaaaaaalacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccaaaaaaaccccaaaaaacccccaaaccccccccaaaaaaaaaaaaccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaagaaaaaaaaahacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaiaaaaaaaaajacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaakaaaaaaaaalacccccccaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 acccccccccccccccccaaaaffffffffffffmfffffffffnffffffffffffffffffffffffffffffffffffffffffffaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 acccccccaaaaaaaaaaaaaaaadddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-acccccccccccaaaaaaaaaaaaaaaaaaaaaaoaaaaaaaaapacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaaaaaaaaaaaaqaaaaaaaaaracccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccccccaaaaaaaaaaaaaaaaaaasaaaaaaaaatacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaaaaaaaaaaaauaaaaaaaaavacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaawaaaaaaaaaxacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayaaaaaaaaazacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaAaaaaaaaaaBacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCaaaaaaaaaDacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaEaaaaaaaaaFacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGaaaaaaaaaHacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaIaaaaaaaaaJacccccccaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaKaaaaaaaaaLacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaMacccccccaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+acccccccccccaaaaaaaaaaaaaaaaaaaaaaoaaaaaaaaapacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaqaaaaaaaaaracccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccccccaaaaaaaaaaaaaaaaaaasaaaaaaaaatacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaauaaaaaaaaavacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaawaaaaaaaaaxacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaayaaaaaaaaazacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaAaaaaaaaaaBacccccccaaaaaaaaaaaaaaaaaaaaacccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaCaaaaaaaaaDacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaEaaaaaaaaaFacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGaaaaaaaaaHacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaIaaaaaaaaaJacccccccaaaaaaaaaaaaaaaaaaaaacccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaKaaaaaaaaaLacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaMacccccccaaaaaaaaaaaaaaaaaaaaaccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 acccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 accccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 
