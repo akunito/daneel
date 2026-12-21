@@ -372,7 +372,12 @@ impl Settings {
                 }
             }
         }
-        let hr = if self.table() { self.hosts().len() } else { 0 };
+        // a form with no host yet still has its table: the row being added and the steps under it
+        let hr = if self.table() {
+            self.hosts().len() + usize::from(self.adding.as_ref().is_some_and(|a| a.step < 4))
+        } else {
+            0
+        };
         if shown.is_empty() && hr == 0 && !self.theme_table() {
             let why = match (&self.search, self.section) {
                 (Some(_), _) => "no key matches: / again to change the search",
@@ -397,17 +402,30 @@ impl Settings {
             }
             return;
         }
-        // columns: mark 2, key, value, source, scope; the right ones go first where it is narrow
-        let with_scope = mw >= 44;
-        let with_source = mw >= 34;
-        let (sw, cw) = (usize::from(with_source) * 12, usize::from(with_scope) * 8);
+        // columns: mark 2, key, value, source, scope. A key name is the row's identity: where it is narrow the source shrinks and goes first, the
+        // scope after the common prefix (the header says it), and only then is a name cut, in the middle, its end kept.
+        let common = common_prefix(shown.iter().map(|&i| self.fields[i].key.as_str()));
         let longest = shown
             .iter()
             .map(|&i| self.fields[i].key.len())
             .max()
             .unwrap_or(0);
+        let scope = if mw >= 44 { 8 } else { 0 };
+        let (strip, sw, cw) = [
+            (0, 12, scope),
+            (0, 8, scope),
+            (0, 0, scope),
+            (common, 0, scope),
+            (0, 0, 0),
+            (common, 0, 0),
+        ]
+        .into_iter()
+        .filter(|&(_, sw, _)| mw >= 34 || sw == 0)
+        .find(|&(strip, sw, cw)| longest - strip < key_room(mw.saturating_sub(2 + sw + cw)))
+        .unwrap_or((common, 0, 0));
+        let (with_scope, with_source) = (cw > 0, sw > 0);
         let rest = mw.saturating_sub(2 + sw + cw);
-        let kw = (longest + 1).min((rest * 55 / 100).max(rest.saturating_sub(8)));
+        let kw = (longest - strip + 1).min(key_room(rest));
         let vw = rest - kw;
         let (kx, vx, sx, cx) = (x + 2, x + 2 + kw, x + 2 + kw + vw, x + 2 + kw + vw + sw);
         let mut head = top + 2;
@@ -416,7 +434,17 @@ impl Settings {
             head = after + 1;
             f.put(kx, head, "every host", dim_style(), kw);
         } else {
-            f.put(kx, head, "key", dim_style(), kw);
+            f.put(
+                kx,
+                head,
+                if strip > 0 {
+                    &self.fields[shown[0]].key[..strip]
+                } else {
+                    "key"
+                },
+                dim_style(),
+                kw,
+            );
         }
         f.put(vx, head, "value", dim_style(), vw);
         if with_source {
@@ -469,7 +497,7 @@ impl Settings {
                     format!("{name}  {keys}█  capturing · press the new key"),
                     head_style(),
                 )),
-                (Some(_), Some((claim, left))) => {
+                (Some(_), Some((claim, _))) => {
                     notes.push((format!("{name}  {keys}"), head_style()));
                     let k = c.last.as_deref().unwrap_or("");
                     match claim {
@@ -489,8 +517,13 @@ impl Settings {
                             words_style(),
                         )),
                     }
-                    if let Some(other) = left {
-                        notes.push((format!("  {other} is left with no key"), dim_style()));
+                    let left = self.left_keyless();
+                    if !left.is_empty() {
+                        let verb = if left.len() == 1 { "is" } else { "are" };
+                        notes.push((
+                            format!("  {} {verb} left with no key", left.join(", ")),
+                            dim_style(),
+                        ));
                     }
                 }
                 _ => {}
@@ -548,7 +581,13 @@ impl Settings {
                 ),
                 None => x,
             };
-            f.put(kx, y, &fld.key, base, kw.saturating_sub(1));
+            f.put(
+                kx,
+                y,
+                &middle(&fld.key[strip..], kw.saturating_sub(1)),
+                base,
+                kw.saturating_sub(1),
+            );
             let own;
             let (text, vstyle) = match (&self.edit, pend) {
                 (Some(t), _) if on && self.prompt.is_none() => {
@@ -702,7 +741,7 @@ impl Settings {
                     let typed;
                     let text = match (&self.edit, on && used && self.prompt.is_none()) {
                         (Some(e), true) => {
-                            typed = format!("{e}█");
+                            typed = tail(&format!("{e}█"), w_val - 2);
                             typed.as_str()
                         }
                         _ => text,
@@ -718,10 +757,20 @@ impl Settings {
                 continue;
             };
             if line >= skip && y < end {
-                let value = o.value.as_deref().unwrap_or_default();
-                let r = t.lowest(row.token).or_else(|| t.lowest_on(row.token));
+                // the value shown: what is being typed here, else the own one; what is no colour has no figure and no tick
+                let editing = on && self.prompt.is_none();
+                let value = match (&self.edit, editing) {
+                    (Some(e), true) => e.as_str(),
+                    _ => o.value.as_deref().unwrap_or_default(),
+                };
+                let r = edit_colour(value).and_then(|c| {
+                    let mut t = t;
+                    t.set(row.token, c);
+                    t.lowest(row.token).or_else(|| t.lowest_on(row.token))
+                });
                 let (mark, st) = match r {
                     Some(r) if r < theme::FLOOR => (theme::glyph("✗"), trouble_style()),
+                    None => (theme::glyph("✗"), trouble_style()),
                     _ => (theme::glyph("✓"), words_style()),
                 };
                 let text = match r {
@@ -731,7 +780,7 @@ impl Settings {
                         o.file,
                         theme::shown(r)
                     ),
-                    None => format!("↳ {} {value}  — {} yours", row.token, o.file),
+                    None => format!("↳ {} {value}  — {} yours {mark}", row.token, o.file),
                 };
                 f.put(tx, y, &text, st, (x + mw).saturating_sub(tx));
                 y += 1;
@@ -1037,6 +1086,7 @@ impl Settings {
             }
         };
         let mut t = String::from("add host  1 name ");
+        let mut dim_from = None;
         t.push_str(&tick(a.step > 1));
         t.push_str(&a.name);
         if a.step == 1 {
@@ -1044,6 +1094,7 @@ impl Settings {
         } else {
             t.push_str(" › 2 ssh ");
             t.push_str(&tick(a.step > 2));
+            dim_from = Some(columns(&t));
             t.push_str(&a.ssh);
             if a.step == 2 {
                 t.push('█');
@@ -1058,6 +1109,12 @@ impl Settings {
         }
         if y < end {
             f.put(x, y, &t, head_style(), w);
+            // the prefilled ssh is a suggestion until a key touches it
+            if let (true, Some(c)) = (a.fresh && a.step == 2, dim_from)
+                && c < w
+            {
+                f.put(x + c, y, &a.ssh, dim_style(), w - c);
+            }
         }
         y += 1;
         if a.step == 4 && y < end {
@@ -1263,6 +1320,50 @@ fn token_rows() -> &'static [TokenRow] {
             })
             .collect()
     })
+}
+
+/// What of `rest` columns the key may take, the gap after it included: 55%, or all but 8 for the value.
+fn key_room(rest: usize) -> usize {
+    (rest * 55 / 100).max(rest.saturating_sub(8))
+}
+
+/// The length of the longest prefix, ending in a dot, that two or more keys all start with; 0: none.
+fn common_prefix<'a>(mut keys: impl Iterator<Item = &'a str>) -> usize {
+    let Some(first) = keys.next() else { return 0 };
+    let mut n = first.rfind('.').map_or(0, |i| i + 1);
+    let mut rows = 1;
+    for k in keys {
+        rows += 1;
+        while n > 0 && !k.starts_with(&first[..n]) {
+            n = first[..n - 1].rfind('.').map_or(0, |i| i + 1);
+        }
+    }
+    if rows < 2 { 0 } else { n }
+}
+
+/// A name that does not fit, cut in the middle: the end is what tells `page_up` from `page_down`.
+fn middle(key: &str, w: usize) -> std::borrow::Cow<'_, str> {
+    if key.len() <= w || w < 4 || !key.is_ascii() {
+        return key.into();
+    }
+    let keep = w - 1;
+    let head = keep * 2 / 5;
+    format!("{}…{}", &key[..head], &key[key.len() - (keep - head)..]).into()
+}
+
+/// The last `w` columns of `text`, cut at the front with a `…`: a field being typed in keeps its end, where the cursor is.
+fn tail(text: &str, w: usize) -> String {
+    if columns(text) <= w {
+        return text.to_owned();
+    }
+    let mut at = text.len();
+    for (i, _) in text.char_indices().rev() {
+        if columns(&text[i..]) + 1 > w {
+            break;
+        }
+        at = i;
+    }
+    format!("…{}", &text[at..])
 }
 
 fn edit_colour(v: &str) -> Option<u32> {

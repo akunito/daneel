@@ -312,6 +312,8 @@ pub struct Adding {
     pub ssh: String,
     /// Index into the enum words of `hosts.<name>.deliver`.
     pub deliver: usize,
+    /// The ssh line is still the name it was prefilled with: the first typed character replaces it, any other key keeps it.
+    pub fresh: bool,
     /// The highlighted ssh offer; `usize::MAX`: none yet (the line holds the name, or what was typed).
     pub offer: usize,
 }
@@ -971,6 +973,9 @@ impl Settings {
             match a.step {
                 1 => a.name.push_str(&line),
                 2 => {
+                    if std::mem::take(&mut a.fresh) && line.chars().any(|c| !c.is_whitespace()) {
+                        a.ssh.clear();
+                    }
                     a.ssh.extend(line.chars().filter(|c| !c.is_whitespace()));
                     a.offer = usize::MAX;
                 }
@@ -1025,25 +1030,33 @@ impl Settings {
         km
     }
 
-    /// What the captured key would do, and which action it would leave with no key. `None`: nothing is captured yet.
+    /// What the captured key would do, and the first action it would leave with no key. `None`: nothing is captured yet.
     pub fn claim(&self) -> Option<(Claim, Option<&'static str>)> {
         let c = self.capture.as_ref()?;
         let k = c.last.as_deref()?;
         let name = c.field.strip_prefix(KEYS_PREFIX)?;
-        let before = self.keymap();
-        let mut km = before.clone();
+        let mut km = self.keymap();
         if !c.got.is_empty() {
             km.set(name, c.got.clone());
         }
-        let claim = km.claim(name, k);
-        // over every key given, those kept with tab too (re-review D6b 1): an action that had keys and would have none
-        let mut after = km.clone();
+        Some((km.claim(name, k), self.left_keyless().first().copied()))
+    }
+
+    /// Every action that had keys and would have none once the capture (the keys kept with tab and the one waiting) is taken (re-review D6b 1).
+    pub fn left_keyless(&self) -> Vec<&'static str> {
+        let Some(c) = self.capture.as_ref() else {
+            return Vec::new();
+        };
+        let (Some(k), Some(name)) = (c.last.as_deref(), c.field.strip_prefix(KEYS_PREFIX)) else {
+            return Vec::new();
+        };
+        let before = self.keymap();
+        let mut after = before.clone();
         let mut mine = c.got.clone();
         mine.push(k.to_owned());
         after.set(name, mine);
         let had = |n: &str| before.all().any(|(m, keys)| m == n && !keys.is_empty());
-        let left = after.keyless().find(|n| *n != name && had(n));
-        Some((claim, left))
+        after.keyless().filter(|n| *n != name && had(n)).collect()
     }
 
     fn capturing(&mut self, k: Key) -> Option<Ask> {
@@ -1550,6 +1563,7 @@ impl Settings {
             name: String::new(),
             ssh: String::new(),
             deliver: default,
+            fresh: false,
             offer: usize::MAX,
         });
         self.said = None;
@@ -1597,6 +1611,9 @@ impl Settings {
         let mut a = self.adding.take()?;
         let (words, default) = Self::deliver_words();
         let n = self.offers_now().len();
+        if !matches!(k, Key::Char(_)) {
+            a.fresh = false;
+        }
         match (a.step, k) {
             (_, Key::Esc | Key::Ctrl('c')) => {
                 self.adding = Some(a);
@@ -1611,11 +1628,15 @@ impl Settings {
                 None => {
                     self.said = None;
                     a.ssh = a.name.clone();
+                    a.fresh = true;
                     a.offer = usize::MAX;
                     a.step = 2;
                 }
             },
             (2, Key::Char(c)) if !c.is_control() && !c.is_whitespace() => {
+                if std::mem::take(&mut a.fresh) {
+                    a.ssh.clear();
+                }
                 a.ssh.push(c);
                 a.offer = usize::MAX;
             }
@@ -3473,6 +3494,25 @@ pub(crate) mod tests {
         assert!(s.said.is_some());
     }
 
+    /// Two keys captured one after the other, each the only key of another action: the note names both, not the last one's only.
+    #[test]
+    fn the_capture_names_every_action_left_with_no_key() {
+        let mut s = keyed();
+        capture_on(&mut s, "panel.keys.open");
+        s.key(Key::Char('n'));
+        s.key(Key::Tab);
+        s.key(Key::Up);
+        let mut left = s.left_keyless();
+        left.sort_unstable();
+        assert_eq!(left, ["down", "up"]);
+        let t = frame_rows(&s.render(120, 30));
+        assert!(
+            t.contains("down, up are left with no key")
+                || t.contains("up, down are left with no key"),
+            "{t}"
+        );
+    }
+
     /// Audit: on a linked config.toml where `seen` has W as its own value, capturing W for `snooze` writes both into local.toml.
     #[test]
     fn a_capture_into_local_takes_the_key_from_a_locked_other_there_too() {
@@ -3950,6 +3990,100 @@ pub(crate) mod tests {
         type_in(&mut s, "host-a");
         s.key(Key::Enter);
         assert_eq!(s.adding.as_ref().map(|a| a.step), Some(1));
+    }
+
+    fn no_hosts() -> Settings {
+        Settings::new(
+            vec![ex("hosts.<name>.alias", None, &[])],
+            Vec::new(),
+            Section::Hosts,
+        )
+    }
+
+    /// F1: with 0 hosts `+` changed the title and footer only; name, ssh and deliver were typed blind.
+    #[test]
+    fn the_add_form_is_drawn_with_no_hosts_too() {
+        let mut s = no_hosts();
+        s.key(Key::Char('+'));
+        type_in(&mut s, "hostb");
+        let t = screen(&s);
+        assert!(t.contains("add host  1 name hostb█"), "{t}");
+        s.key(Key::Enter);
+        let t = screen(&s);
+        assert!(t.contains("2 ssh hostb█"), "{t}");
+        assert!(t.contains("+hostb"), "the row being added: {t}");
+        type_in(&mut s, "x");
+        let t = screen(&s);
+        assert!(t.contains("2 ssh x█"), "{t}");
+        s.key(Key::Enter);
+        let t = screen(&s);
+        assert!(t.contains("3 deliver installed"), "{t}");
+    }
+
+    /// F1: the ssh line starts as the name, unseen: the first typed character replaces it (a selection's rule); Backspace, Enter and the
+    /// arrows keep it. One rule with hosts present too. Any other edit of this popup appends to its value: that is the rule of a stored value.
+    #[test]
+    fn the_first_character_replaces_the_ssh_prefill_and_other_keys_keep_it() {
+        for with_hosts in [false, true] {
+            let start = || {
+                let mut s = if with_hosts {
+                    add_start(&["box-1"])
+                } else {
+                    no_hosts()
+                };
+                if !with_hosts {
+                    s.key(Key::Char('+'));
+                }
+                type_in(&mut s, "hostb");
+                s.key(Key::Enter);
+                s
+            };
+            let ssh = |s: &Settings| s.adding.as_ref().map(|a| a.ssh.clone());
+            let mut s = start();
+            type_in(&mut s, "hosta.invalid");
+            assert_eq!(ssh(&s).as_deref(), Some("hosta.invalid"), "{with_hosts}");
+            let mut s = start();
+            s.key(Key::Backspace);
+            assert_eq!(ssh(&s).as_deref(), Some("host"), "{with_hosts}");
+            type_in(&mut s, "z");
+            assert_eq!(ssh(&s).as_deref(), Some("hostz"), "touched: appends");
+            let mut s = start();
+            s.key(Key::Left);
+            type_in(&mut s, "z");
+            assert_eq!(ssh(&s).as_deref(), Some("hostbz"), "an arrow keeps it");
+            let mut s = start();
+            s.key(Key::Enter);
+            assert_eq!(
+                s.adding.as_ref().map(|a| (a.step, a.ssh.as_str())),
+                Some((3, "hostb"))
+            );
+            let mut s = start();
+            s.paste("pasted.example.org");
+            assert_eq!(
+                ssh(&s).as_deref(),
+                Some("pasted.example.org"),
+                "a paste replaces too"
+            );
+        }
+        let mut s = no_hosts();
+        s.key(Key::Char('+'));
+        type_in(&mut s, "hostb");
+        s.key(Key::Enter);
+        let at = |s: &Settings| {
+            let f = s.render(120, 30);
+            let (y, x) = (0..f.height())
+                .find_map(|y| {
+                    let row: String = f.row(y).iter().map(|c| c.ch).collect();
+                    row.find("2 ssh ").map(|x| (y, x + 6))
+                })
+                .expect("the ssh step line");
+            let st = f.row(y)[x].style;
+            (st.fg, st.attrs)
+        };
+        let (dim, head) = (crate::view::dim_style(), crate::view::head_style());
+        assert_eq!(at(&s), (dim.fg, dim.attrs), "the prefill is dim");
+        type_in(&mut s, "q");
+        assert_eq!(at(&s), (head.fg, head.attrs), "typed text is not");
     }
 
     /// `+` does nothing outside the table, while searching or typing.
@@ -4917,6 +5051,7 @@ pub(crate) mod tests {
                         name: "host-n".to_owned(),
                         ssh: "host-n".to_owned(),
                         deliver: 0,
+                        fresh: false,
                         offer: usize::MAX,
                     });
                     let rows = last_rows(&s, w);
@@ -5120,6 +5255,193 @@ pub(crate) mod tests {
             t.contains("type a colour, #rrggbb · ⏎ take it · esc cancels"),
             "{t}"
         );
+    }
+
+    fn on_token(s: &mut Settings, token: &str) {
+        let at = daneel_core::theme::TOKENS
+            .iter()
+            .position(|t| *t == token)
+            .expect(token);
+        s.row = s.shown().len() + at;
+    }
+
+    /// F3: typing into a token cell showed the head of old+typed (`#262b35…`); the cell shows the end of the text, with the cursor.
+    #[test]
+    fn a_token_edit_shows_what_is_typed_in_the_cell() {
+        let mut s = theme_sample(Vec::new());
+        on_token(&mut s, "text");
+        s.key(Key::Enter);
+        type_in(&mut s, "#ff00");
+        let line = screen_at(&s, 120, 30)
+            .lines()
+            .find(|l| l.contains(" text "))
+            .expect("the token row")
+            .to_owned();
+        assert!(line.contains("#ff00█"), "the end of the text: {line}");
+        assert!(
+            line.contains('…') && !line.contains("#c9d1dc"),
+            "not its head: {line}"
+        );
+        // short enough: whole
+        let mut s = theme_sample(Vec::new());
+        on_token(&mut s, "text");
+        s.key(Key::Enter);
+        for _ in 0..7 {
+            s.key(Key::Backspace);
+        }
+        type_in(&mut s, "#ff00");
+        assert!(screen_at(&s, 120, 30).contains("#ff00█"));
+    }
+
+    /// F3: the own line's contrast and mark belong to the value shown; a text that is no colour has no figure and no tick, but the wrong mark.
+    #[test]
+    fn a_token_edit_that_is_no_colour_has_no_contrast_figure_or_tick() {
+        let own_line = |s: &Settings| {
+            screen_at(s, 120, 30)
+                .lines()
+                .find(|l| l.contains("↳ dim"))
+                .expect("the own line")
+                .to_owned()
+        };
+        let mut s = theme_sample(Vec::new());
+        for f in s.fields.iter_mut().filter(|f| f.key == "theme.tokens.dim") {
+            f.value = Some("#c9d1dc".to_owned());
+        }
+        on_token(&mut s, "dim");
+        let before = own_line(&s);
+        assert!(before.contains("yours") && before.contains('✓'), "{before}");
+        s.key(Key::Enter);
+        for _ in 0..7 {
+            s.key(Key::Backspace);
+        }
+        type_in(&mut s, "#ff00");
+        let line = own_line(&s);
+        assert!(
+            line.contains('✗') && !line.contains('✓') && !line.contains("yours 1"),
+            "{line}"
+        );
+        assert!(line.contains("#ff00"), "{line}");
+        for _ in 0..4 {
+            s.key(Key::Backspace);
+        }
+        type_in(&mut s, "ffffff");
+        let valid = own_line(&s);
+        assert!(valid.contains("#ffffff"), "{valid}");
+        assert!(valid.contains("yours") && !valid.contains('✗'), "{valid}");
+        assert_ne!(
+            valid.split("yours").nth(1),
+            before.split("yours").nth(1),
+            "{valid} / {before}"
+        );
+        // after ⏎ the invalid value is pending and wrong: its row says so too
+        let mut s = theme_sample(Vec::new());
+        on_token(&mut s, "dim");
+        s.key(Key::Enter);
+        for _ in 0..7 {
+            s.key(Key::Backspace);
+        }
+        type_in(&mut s, "#ff00");
+        s.key(Key::Enter);
+        assert_eq!(s.pending.len(), 1);
+        s.pending[0].wrong = Some("not a colour".to_owned());
+        let line = own_line(&s);
+        assert!(line.contains('✗') && !line.contains('✓'), "{line}");
+    }
+
+    /// F6: at 64 and 50 columns `panel.keys.page…` stood for page_down and page_up alike. In a section, no two rows draw the same key text, and
+    /// none ends in a cut: a name is whole, or its common prefix goes, or it is cut in the middle with its end kept.
+    #[test]
+    fn no_two_rows_of_a_section_draw_the_same_key_at_narrow_widths() {
+        let selected = daneel_term::rgb(daneel_core::theme::selected());
+        for (w, h) in [(64, 24), (50, 20), (40, 16)] {
+            for section in Section::ALL {
+                let all: Vec<Explained> = keys::ALL
+                    .iter()
+                    .filter(|k| Section::of(k.name) == section)
+                    .map(|k| ex(k.name, None, &[]))
+                    .collect();
+                if all.is_empty() {
+                    continue;
+                }
+                let mut s = Settings::new(all, Vec::new(), section);
+                s.me = "host-a".to_owned();
+                let mut seen: Vec<(String, String)> = Vec::new();
+                for i in 0..s.shown().len() {
+                    s.row = i;
+                    let f = s.render(w, h);
+                    let Some(text) = (0..f.height())
+                        .find_map(|y| selected_run(&f, y, selected, if w >= 56 { 20 } else { 0 }))
+                    else {
+                        continue;
+                    };
+                    let key = text.trim_start_matches(['●', '✗', ' ']);
+                    let key = key.split_whitespace().next().unwrap_or("").to_owned();
+                    let field = s.fields[s.shown()[i]].key.clone();
+                    assert!(!key.ends_with('…'), "{w}x{h} {section:?}: {key} of {field}");
+                    if let Some((_, other)) = seen.iter().find(|(k, _)| *k == key) {
+                        panic!("{w}x{h} {section:?}: {field} and {other} both read {key}");
+                    }
+                    seen.push((key, field));
+                }
+            }
+        }
+    }
+
+    /// F6: when even the key alone does not fit, the common prefix goes (the header says it), and then a name is cut in the middle with its end.
+    #[test]
+    fn a_key_too_long_loses_its_prefix_and_then_its_middle() {
+        let all = ["recheck", "retry"]
+            .iter()
+            .map(|n| {
+                ex(
+                    &format!("panel.keys.reconnect_parked_{n}_seconds"),
+                    None,
+                    &[],
+                )
+            })
+            .collect();
+        let s = Settings::new(all, Vec::new(), Section::Keys);
+        let t = screen_at(&s, 40, 16);
+        assert!(t.contains("panel.keys."), "the header says the prefix: {t}");
+        assert!(!t.contains("panel.keys.reconnect"), "{t}");
+        let rows: Vec<&str> = t
+            .lines()
+            .filter(|l| l.contains("…") && l.contains("seconds"))
+            .collect();
+        assert_eq!(rows.len(), 2, "{t}");
+        assert_ne!(rows[0], rows[1], "{t}");
+        assert!(
+            rows[0].contains("recheck_seconds") && rows[1].contains("retry_seconds"),
+            "the end is kept: {t}"
+        );
+    }
+
+    /// The text of the longest run of selected-background cells on a row.
+    fn selected_run(f: &daneel_term::Frame, y: usize, bg: u32, from: usize) -> Option<String> {
+        let row = f.row(y);
+        let (mut best, mut at) = ((0, 0), None);
+        for (x, c) in row.iter().enumerate().skip(from) {
+            match (c.style.bg == bg, at) {
+                (true, None) => at = Some(x),
+                (false, Some(a)) => {
+                    if x - a > best.1 - best.0 {
+                        best = (a, x);
+                    }
+                    at = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(a) = at.filter(|a| row.len() - a > best.1 - best.0) {
+            best = (a, row.len());
+        }
+        (best.1 > best.0).then(|| {
+            row[best.0..best.1]
+                .iter()
+                .filter(|c| c.ch != '\0')
+                .map(|c| c.ch)
+                .collect()
+        })
     }
 
     /// `w` is `wake`'s in the default preset: the capture says so, and says wake is left with no key.
