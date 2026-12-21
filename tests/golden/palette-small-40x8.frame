@@ -1,20 +1,20 @@
- palette  host                 17 of 26 |
- # host-a 0 review the change … session |
+ palette  host                 20 of 29 |
+ # host-a 0 revi… — asks permi… session |
  # host-b 0 agent — asks        session |
  # host-a 4 ��31mevil — error   session |
- # host-e main:0 agent %1 — er… session |
+ # host-e main:0 ag… %1 — error session |
  # host-a 12 build — done       session |
- # host-e main:0 agent %0 — do… session |
+ # host-e main:0 age… %0 — done session |
  ⏎ run   ↑↓ select   tab complete   esc |
 
 abbbbbbbacccccdccccccccccccccaaeeeeeeeea|
-fgfhhhhfffffffffffffffffffffffffgggggggf|
-aeaiiiiaaaaaaaaaaaaajjjjaaaaaaaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaaaaaakkkkkaaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaaaaaaaaaakkaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaaallllaaaaaaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaaaaaaaaaallaaeeeeeeea|
-amaeeeaaammaeeeeeeaaammmaeeeeeeeeaaammma|
+fgfhhhhfffffffffffffiiiiiiiiiigfgggggggf|
+aeajjjjaaaaaaaaaaaaakkkkaaaaaaaaeeeeeeea|
+aeajjjjaaaaaaaaaaaaaaaaalllllaaaeeeeeeea|
+aeajjjjaaaaaaaaaaaaaaaaaaalllllaeeeeeeea|
+aeajjjjaaaaaaaaaaaaaammmmaaaaaaaeeeeeeea|
+aeajjjjaaaaaaaaaaaaaaaaaaaammmmaeeeeeeea|
+anaeeeaaannaeeeeeeaaannnaeeeeeeeeaaannna|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c49bff bg=#171b23 bold
@@ -24,8 +24,9 @@ e: fg=#949dad bg=#171b23
 f: fg=#c9d1dc bg=#2a3242
 g: fg=#949dad bg=#2a3242
 h: fg=#c49bff bg=#2a3242 underline
-i: fg=#c49bff bg=#171b23 underline
-j: fg=#ff9e64 bg=#171b23
-k: fg=#f27a80 bg=#171b23
-l: fg=#8fd18b bg=#171b23
-m: fg=#c9d1dc bg=#171b23 bold
+i: fg=#ff9e64 bg=#2a3242
+j: fg=#c49bff bg=#171b23 underline
+k: fg=#ff9e64 bg=#171b23
+l: fg=#f27a80 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#c9d1dc bg=#171b23 bold
