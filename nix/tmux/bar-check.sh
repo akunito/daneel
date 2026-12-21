@@ -570,7 +570,9 @@ for t in $TMUXES; do
   # a selection in its pane while its clicks are off (copy mode's own drag end runs, not the root release): it must leave nothing that
   # lets the menu item's release below through (audit)
   ti set -p -t "$app" @daneel_noclicks 1; redraw
-  mm 0 $((xa + 4)) $((yt + 3)) M; mm 32 $((xa + 12)) $((yt + 3)) M; mm 0 $((xa + 12)) $((yt + 3)) m
+  mm 0 $((xa + 4)) $((yt + 3)) M; mm 32 $((xa + 12)) $((yt + 3)) M
+  await "copy mode, by a drag with the clicks off" 3 eq 1 ti display -p -t "$app" '#{pane_in_mode}'
+  mm 0 $((xa + 12)) $((yt + 3)) m; await "the end of the selection" 3 eq 0 ti display -p -t "$app" '#{pane_in_mode}'
   ti send-keys -t "$app" -X cancel 2>/dev/null || true; ti set -pu -t "$app" @daneel_noclicks; redraw
   # a release that no press of its own came before (a menu item's in a real client; here sent bare): the program never sees it
   u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
@@ -766,6 +768,9 @@ for t in $TMUXES; do
   # layout once more meanwhile, and that run must not write its options again (14 of 15 before its guard; audit, tmux 3.8).
   ui=$TMPDIR/ui uo=$TMPDIR/uo; tu() { "$t" -S "$ui" "$@"; }
   tu -f /dev/null new-session -d -s main -x 140 -y 10 /bin/sh; tu set -g default-shell /bin/sh
+  # a window with a pane-border-status of its own gets it back, one without gets none (hand check of b5b1d7c, N1)
+  tu new-window -d -t main -n own /bin/sh; tu set -w -t main:own pane-border-status bottom
+  borders() { tu list-windows -t main -F '#{window_id}' | while read -r w; do echo "$(tu show -wqv -t "$w" pane-border-status)/$(tu show -wqv -t "$w" @daneel_border)"; done | tr '\n' ' '; }
   { cat "$BAR_OFF"; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >"$TMPDIR/off-then-formats.conf"
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/uo.conf"
   "$t" -S "$uo" -f "$TMPDIR/uo.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
@@ -778,6 +783,7 @@ for t in $TMUXES; do
     tu source-file "$TMPDIR/off-then-formats.conf"
     sleep 0.8 # sleep: the layout that was on its way ends
     [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
+    eq "/ bottom/ " borders || { echo "$t: after the undo ($i) the windows' own pane-border-status and what was kept of it: $was" >&2; exit 1; }
     # and one started after it (a hook that was on its way) writes nothing at all
     # (@row is the configuration's own layout's too, so it is only looked at here); and one of the away script's
     tu set -uw -t main:0 @row; TMUX=$ui,1,0 "$ROWS_SCRIPT"; [ -z "$(tu show -wqv -t main:0 @row)" ] || { echo "$t: a layout run after the undo wrote @row" >&2; exit 1; }
@@ -786,6 +792,10 @@ for t in $TMUXES; do
     done
     [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
   done
+  # a server where the Daneel before this one is on: what its windows have is Daneel's, not theirs; and lines loaded twice keep the first
+  tu source-file "$BAR_ON"; for w in main:0 main:own; do tu set -uw -t "$w" @daneel_border; done
+  tu source-file "$BAR_ON"; tu source-file "$BAR_ON"; eq "off/- off/- " borders || { echo "$t: over an older Daneel: $was" >&2; exit 1; }
+  tu source-file "$BAR_OFF"; eq "/ / " borders || { echo "$t: the undo over an older Daneel left $was" >&2; exit 1; }
   # a rows_max that is no number is the default, not a bar without a layout
   tu source-file "$BAR_ON"; tu set-environment -gh DANEEL_ROWS_MAX "2 3"; tu set -qu -t main @daneel_nrows; TMUX=$ui,1,0 "$ROWS_SCRIPT"
   [ -n "$(tu show -qv -t main @daneel_nrows)" ] || { echo "$t: rows_max '2 3' stopped the layout" >&2; exit 1; }

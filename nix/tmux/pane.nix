@@ -11,7 +11,8 @@
 # window-layout-changed hook (which fires once on a split, a zoom, its end and a kill, measured; setting it fires nothing more) and,
 # for the windows there already, by one pass over all of them (run-shell -C with #{S:#{W:…}}: tmux commands only, measured). respawn-window
 # -k fires no hook (measured; there is no after-respawn-window): the tab menu's Respawn turns the row off itself (bar.nix). The undo resets
-# pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status.
+# pane-border-format to tmux's default, a user's own global one too; while Daneel is on, the windows' values hide a global pane-border-status,
+# and a window's own is put back by the undo.
 { lib, bar }:
 let
   inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection;
@@ -55,6 +56,9 @@ let
   # pane gave it a title row; measured on 3.7b and 3.8a)
   # A view tab (a window with @daneel_host) always has the row, one pane or not: its header is the view's line (board 45, ANSWER d5b-header (a)).
   titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
+  # What a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost). `-` with Daneel's
+  # title format there already: what the window has is Daneel's then (the lines loaded again, or over a Daneel from before this).
+  keep = "#{?#{m:*control|3*,#{pane-border-format}},-,#{pane-border-status}}";
   # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
   # It is written in theme.rs's dark colours; here each becomes this bar's (tmux-bar refuses one that stays).
   viewHeader =
@@ -107,11 +111,12 @@ let
 in
 {
   lines = [
-    ''set-hook -g 'window-layout-changed[12]' 'set -wF pane-border-status "${titled}"' ''
+    # each window's own value is kept first (keep, below), once: -o sets nothing where there is one
+    ''set-hook -g 'window-layout-changed[12]' 'set -woqF @daneel_border "${keep}" ; set -wF pane-border-status "${titled}"' ''
     # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
-    ''set-hook -g 'window-linked[12]' 'set -wF pane-border-status "${titled}"' ''
-    ''run-shell -C "#{S:#{W:set -w -t #{window_id} pane-border-status ${titled} ; }}"''
+    ''set-hook -g 'window-linked[12]' 'set -woqF @daneel_border "${keep}" ; set -wF pane-border-status "${titled}"' ''
+    ''run-shell -C "#{S:#{W:set -woq -t #{window_id} @daneel_border ${keep} ; set -w -t #{window_id} pane-border-status ${titled} ; }}"''
     ''set -g pane-border-format "#{?#{@daneel_host},${viewHeader},${title}}"''
     # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
     ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
@@ -125,7 +130,9 @@ in
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
     "set-hook -gu 'window-linked[12]'"
+    # none first, then what each window had, where that is not what it has without one (formats tell no window's own value from a global one)
     ''run-shell -C "#{S:#{W:set -uw -t #{window_id} pane-border-status ; }}"''
+    ''run-shell -C "#{S:#{W:#{?#{||:#{==:#{@daneel_border},},#{||:#{==:#{@daneel_border},-},#{==:#{@daneel_border},#{pane-border-status}}}},,set -w -t #{window_id} pane-border-status #{@daneel_border} ; }set -uw -t #{window_id} @daneel_border ; }}"''
     # and the menu's switch, which is the pane's (audit: it stayed)
     ''run-shell -C "#{S:#{W:#{P:set -pu -t #{pane_id} @daneel_noclicks ; }}}"''
     "set -gu pane-border-format"
