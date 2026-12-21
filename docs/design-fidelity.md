@@ -121,3 +121,233 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | ranked by match, then how often and how lately | the same, kept in `$XDG_STATE_HOME/daneel/palette` | |
 | Move to…, Export, key presets | not there | their phases (F2b, P2) |
 | which-key on `prefix y` | every key on `?` in the panel, and the key strip (prefix held) says `g panel · a next · b back · u menu · v palette · g? keys` | the letter table: `prefix y` is tmux-yank's, and the boards were changed to `?` |
+
+## Settings (board 37)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| `daneel settings › bar`, the machine and `Home Manager install`, `●3 pending`, `esc` | Yes; a `✗N wrong` joins them while a value is wrong, which helps find the field | |
+| A field set in Nix: `set in Nix · read-only here · E override in local.toml · y copy as Nix` | `set in Nix · ⏎ or E writes local.toml · y copy as Nix` (read-only wording where local.toml is linked too) | Nothing: ⏎ also writes local.toml, so the line says both keys; |
+| An enum shows its choices in the row, the current one marked (`wrap scroll cut`, `index-name ▾`) | Yes: the choices side by side, the current one bold and underlined; a row too narrow for them shows the current one and `▾` | |
+| The source column: `config.json · nix`, `local.toml ●`, `config.d/team.toml` | Yes: a file Home Manager links reads `config.toml · nix`; a `config.d` file shows its own name; a field with a change pending shows the file it goes to and ` ●` | The linked file is `config.toml`, not the board's `config.json` |
+| A list of states shows `! ✗ ✓ ⧗` | Yes for the lists of states (`notify.on`, `notify.quiet_allow`); `bar.counts.include` is not a key yet | The key itself |
+| `↓ 2 more · phone.narrow_cols 64 · bar.counts_fixed on` when rows are cut | Yes: the last line of the list says how many are cut and the next two keys with their values | |
+| `→ local.toml` with `config.json is Home Manager's` under it | Yes, as `config.toml is Home Manager's` | |
+| `running now: on · 85 · 8` | No | The running service's values: the popup would ask the service, which today only answers `reload` |
+| The preview of the bar with the pending values | No | A model of the bar per field, drawn by the popup |
+| `writes are atomic, comments kept; a linked file is never written (exit 3)` | Yes, in the right column where there is room | |
+
+## Settings, keys (board 38)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| The header says `preset vim + 1 own key` | Yes (the install text gives way to it in this section) | |
+| `keys 38 fields · prefix, root, panel and phone keys` | `keys N fields · panel keys`: the groups that exist | The prefix, root and phone groups, with their keys |
+| A key that is also tmux-yank's: `y is tmux-yank's` | No | The prefix and root keys are the Nix module's; they are read here only when daneel owns them |
+| `panel · panel.keys.*  apply: open · dim = not built yet · vim keys in grey` | Yes, above the first panel key; a narrow popup keeps the part that fits | |
+| Actions that are not built, dim | Yes: `view`, `peek`, `move`, `fork`, `continue`, `wake` with their keys, dim, below the panel keys | The actions themselves |
+| A refused capture: `snooze: tried x · ✗ x is also the key of panel.keys.seen · refused, z kept` | Yes, for a key another action holds in a file that cannot be written and for a key that cannot be one | |
+| `PHONE.FKEYS  F1 next  F2 panel  F3 back  shared` | No | The phone's keys: the phone phase |
+| `keys check  live · daneel keys check` | Yes | |
+| `prefix keys: tmux bindings again (daneel tmux apply; reload)` | `reload service after apply` | As built: the panel keys apply on open, and the prefix keys are not this popup's |
+| The `files` block: `e export…`, `P import…` and one line each | Yes, in the right column where there is room | |
+
+## Settings, theme (board 39)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| `Theme 24` in the rail | Yes: the four settings and the twenty tokens | |
+| `theme.no_color  auto on off`, `theme.glyphs  unicode ascii`, `theme.contrast  warn refuse off` | Yes: the choices side by side, the current one marked | |
+| A token measured on its own ground: `on it 6.8 · 5.2` (`host_tag`) | Yes, as `on it`, and the two figures | |
+| The header says `✗1 under 4.5` | Yes, in this section: the tokens under the floor, not the pairs; `✗N wrong` stays for wrong values | |
+| Four previews: dark, light, no colour, ascii glyphs, with a bar slice and a toast line each | No | A preview drawn with each theme installed in turn: with the effect tints |
+| The table of effect tints, light theme (done, asks, error, fail toast, back chip, drop flash, drag slot, target arm) | No | The tints as settings and their contrast: with the previews |
+| The note about the tints on the light bar | No | With the table |
+
+## Settings, hosts (board 40)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| `desk · 3 hosts + 1 being added`, `●2 pending` | Yes: this machine's name, the filed hosts and the ones being added | |
+| The rail: `config.json · nix` | Yes, as `config.toml · nix` (and `local.toml · nix` when that is linked) | |
+| `4 hosts · order, alias, on, ssh, deliver, wake, colour · every one shared` and `hosts from config.json · nix` | Yes: the count with the ones being added; `every one shared` when every filed host is in the shared file; `hosts from <file>[ · nix]` beside it or under it | |
+| The `↕` handle and `alt+↑↓ or drag ↕ to reorder` | No | Reordering: the order is the file's |
+| This machine's row first, with `this machine · no ssh` and `built in` | Yes: this machine is the first row; `deliver` reads `built in`; only its alias changes (the others say why) | A host that is this machine and is in no file is not a row |
+| `wake` column: `wol via desk` | `—` | Wake: not built |
+| `colour` column: `host` | `—` | Colours of hosts: not built |
+| `now` column: `● here`, `● 21 ms`, `◐ 0:12` | `—`, and `adding` for a new host | The live state of each host: it needs the service |
+| The hint line under the table: `⏎ edit a cell · + add host · D doctor · X remove` | Yes (no `w wake`, no reorder: not built); the cell's own help is the line under it | |
+| The pending box wraps a key | Yes | |
+| Add host, steps 3 and 4: `3 deliver ✓ installed › 4 doctor` | Yes | |
+| Add host's footers: `⏎ add, off for now`, `D doctor again`, `esc cancel`, `joins off until the doctor passes` | Yes; whole hints go from the right when it is narrow, and esc stays | |
+| The doctor's title: `6 checks · 3 ok · 2 need a person · 1 optional` | Yes: `ok` lines are ok, `FAIL` lines need a person, `warn` lines are optional | |
+| The doctor's lines with `✓ ⚠ ·` and `fix:` lines | Yes: a mark a line, and `for you to do:` as indented `fix:` lines | One line per check (ssh, host key, tmux, agent, poller key, wake): the report has one line per host |
+| The `every host` block: `poll.interval_ms`, `ssh.identity`, `poll.timeout_ms`, `ssh.config`, `views.*` | Yes, the board's keys that exist, in its order, the others after | `views.*` and the `hosts.recheck_parked_s` row: not keys yet |
+| `↑↓ field ←→ section ⏎ edit space toggle / search all keys` | Yes, with `· wake, colour: not built yet` added | The note goes when wake and colour are built |
+| The second footer: `A apply · u revert field · + add host · D doctor · E override locally · esc back · close` | Yes | |
+| `w wake` in the hints | No | Wake: not built |
+| The four note blocks in the right column | Yes where there is room: alias, `on, ssh, deliver`, `add host`, and `home manager` when the file is linked | The notes of order, colour and wake: those are not built |
+
+## daneel config (board 41)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| `daneel config list --section bar` with the keys `bar.overflow`, `bar.hosts_line`, `counts.include` | The keys the bar has (`bar.rows_max`, `bar.counts_fixed`, `bar.key_strip`, `bar.clock`, `bar.ctx.show`, `bar.ctx.warn_pct`) | The keys of the picture are not built: they come with the settings that need them (the hosts line's mode, the counts' filter). The table is the registry's, so a key that is added shows in `list` with no other change |
+| The `from` column: `config.json (nix)`, `config.d/team.toml` | Yes: the file without its directory; `(nix)` for a link into the store and `(link)` for another link | |
+| `… 10 more · --all lists every key there is, set or not` | Yes: the line counts the keys that have neither a value nor a default, and `--all` lists them. A key at its default is a row | |
+| `get --json` with `managed:true` | Yes, on one line | |
+| `explain`: `key = 3  config.json (not default 4)`, what it is, and `config.json is Home Manager's: programs.daneel.settings.<key>` | Yes: the file as `file:line` without the directory, `(not default D)`, and the Home Manager line where the file is a link into the store | |
+| `how many rows the bar may take` | `how many lines of tabs the bar may take; the last of them scrolls` | As built: the built text says what the key does. The picture's is shorter and leaves out that the last line scrolls |
+| `set` into a linked file: `config.json is a link: Home Manager writes it`, `fix (a person): …`, `or here: …`, exit 3 | Yes, as drawn, on stderr; with `--json` the code is `managed_file`, the message holds the path, `human` the fix | With no `self.name` readable the machine's name is `<self.name>` in the fix, where the picture shows `desk` |
+| `local.toml changed · the service runs with 8 until: daneel client reload` | Yes, measured with a lab service (the value the service runs, until the reload); without a service: `no service runs; it reads it when it starts` | |
+| `config_invalid bar.ctx.warn_pct: must be 50 to 99 · nothing written` | Yes, for `set`, `unset` and `import`; exit 1. `validate` says the code and the place but not "nothing written", since it writes nothing | |
+| `config diff`: `configured, against the service that runs (since 16:02)`, rows in columns, `2 changes · daneel client reload` | Yes, measured with a lab service, columns aligned; with no service `no_service`, exit 1 | |
+| `config export --section keys` with `[keys.prefix]` | The header names this machine (`self.name`, else the hostname's first label); the body is the section's keys that are set | `keys.prefix.*` (the prefix keys of the bar and the panel) are not built: the tmux key table is written by the user's own tmux.conf for now |
+| `config import … --dry-run`: `local.toml would change 2 keys:`, rows `key  v → p`, `checked like keys pressed in daneel settings › keys` | Yes, the rows and the last line when a `panel.keys.*` key is among them | `⚠ shadows tmux previous-window`: the check against tmux's own keys comes with `keys.prefix.*` |
+| `client reload`: `reloaded in 41 ms · 3 hosts kept connected` | `reloaded in N ms · N hosts connected again`, and `today: a restart (systemctl --user restart daneel)` | As built: the reload is a restart of the user service, which keeps no connection, so "kept connected" would be false. It comes with hot reload |
+| `exit 0 ok · 1 error · 2 usage · 3 a person` | Also `4 some hosts failed` | As built: `doctor` ends with it. The picture lists the four a person types most |
+| `daneel settings keys`, `--dry-run` and `--json` on every change, the legend | Yes | |
+
+## First run (board 42)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| `init --detect`: `# → local.toml: this machine only, never synced` then `[self]`, `[panel] preset`; `# → config.toml: shared settings` | Yes, the markers as drawn; `--json` keeps its fields and adds `not_read_files` | |
+| `[hosts.laptop]` with `ssh = "laptop"` and `enabled = false` | Yes, `ssh` is always written | |
+| `# Not a name for another host here: "git.example.org"` and `# This machine: <host>` | Yes, one line each | |
+| `init --detect --write`: `wrote …/config.toml · 2 hosts, both off · shared`, `wrote …/local.toml · [self] name, panel.preset · never synced`, `next: …` | Yes, as drawn. The `next:` line keeps `--scope shared`: without it `config set` writes local.toml, where a shared host is not meant to go | |
+| `file_exists`, exit 3, over a file that is there | `daneel: file_exists <path> is already there`, exit 3; `--json` has the code `file_exists` | |
+| `daneel doctor`: `FAIL laptop: the host's SSH key is not in known_hosts`, `for you to do: check its full SHA256 fingerprint …`, exit 3 | The failure ssh gives, with its own words; exit 4 | The host-key case is not reached in a test without a real host that answers with an unknown key; not drawn from the board's text yet |
+| The popup's title: `daneel`, then `first run on desk · step 2 of 5` and `esc` | Yes, on two lines | |
+| Step 2's rows: `[x] laptop   ssh laptop`, `· git.example.org not a host name here · left out`, `· ~/.ssh/work.conf included, not read · add its hosts by hand` | Yes: a row for each name left out (`· <h> this machine · left out` for this machine), the included file named (`their` for more than one) | The columns of the host rows are not aligned: two spaces between the name and `ssh` |
+| Step 4: `preset ▸ default   owner   vim` | `default` and `vim`, a list in the step | The `owner` preset: it waits for the prefix keys (`keys.prefix.*`) of board 41 |
+| Step 5: `config.toml (shared) + local.toml (this machine)` above the diff | Yes; the diff names each file with its directory | |
+| Step 3 in the popup: `⚠ laptop the host's SSH key …`, `C checks again · ⏎ goes on: laptop stays on and shows ⚠ host key in the bar` | The same shape; the last line does not name the host and says `⚠` only | The host's name and `host key` in that line |
+| Bar A: the dashed `daneel ? · set up` chip, click or prefix g | Not built | The client draws the bar from counts; the chip needs the configuration's absence at the draw, and a click range of its own |
+| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, where the client has 100 columns; a click opens the setup |  |
+| Bar C: `laptop ⚠ host key · click: what to do` | The chip of a host that a person must fix has `⚠` | A click on a chip opens the panel on that host, so the words would be untrue; What to do… is in its menu |
+
+## Empty states (board 43)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| A: the footer `n new session on a host…   ? keys   esc close` | Yes, with nothing to open: `n` is a new session on the selected row's host (its folder), or on the host of the selected heading; under 80 columns the hints are apart by ` · ` | |
+| A: the title `daneel  nothing needs you · 3 hosts · 3 online` | `· N online` is left out when every host is online | |
+| A: the bar's hosts row after `prefix b`: `desk here · nothing running`, `laptop ● 21 ms · nothing running`, `server ● 34 ms · nothing open` | `desk here · nothing running` (shells only), `server ● · nothing open` (no pane at all); a host with panes the service could not read says neither | The delay (`21 ms`): a host answers in rounds, nothing is measured per answer (R1b: it waits for kept connections) |
+| A: toast of `prefix a` on an empty queue: `nothing needs you · 2 working · 1 snoozed, listed in the panel` | `next nothing needs you · 2 working · 1 snoozed`; the tail does not fit in 48 cells | |
+| B: tab menu hides Move to ▸, Continue here, Fork here… on a lone machine | No | The three are not built (greyed "not built yet" in the panel row menu); they come with R1b |
+| B: panel row menu Move to ▸ greyed `no other host is configured`; palette `move` offers `+ add a host` | greyed "not built yet", which is true until Move is built | Move itself (R1b) |
+| B: `bar.hosts_line = auto`, `+ add a host` | The line says `· no other host watched yet · + add a host` where the client has 100 columns, a click opens the setup | |
+| C: `Searched host, project, branch, state and title on 3 hosts.` | `Searched host, tab, folder, program, state and title on N hosts.` names what is searched, which is not branch or project | |
+| C: the state button on: `✗ only · 0 of 7 · no error anywhere · all shows every state` | Yes | |
+| D: `> actions   @ hosts   # sessions   : commands` | `:` is absent on purpose (the palette has no command mode; see the palette section) | |
+| A, B: the host's delay `● 21 ms` in the panel and the bar | None | The service measures no delay: the polls are one-shot ssh calls (R1b, kept connections) |
+
+## Errors (board 44)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| Glyph legend: ⚠ is what a person must fix; `daneel stops polling it until Check again`; re-checked on resume, when known_hosts, the identity file or ssh config change, after a doctor run, and every 10 min (`hosts.recheck_parked_s = 600`) | Yes: all five triggers exist (service.rs: resume, a poke, doctor, the 5 s look at the ssh files, `reconnect.parked_recheck_s`). The key is named `reconnect.parked_recheck_s` | |
+| What to do… title `tablet ⚠ host key · a person must act · from the chip menu: What to do…   esc` | Yes, the second part where the popup is wide enough for it; `esc` at the right | |
+| The popup's rows in a label column: `ssh was offered`, `check it`, `on tablet itself`, `if they match` | Yes from 56 columns; narrower, the label is a line above its text. `daneel fix` prints the label and its text together; `--json` has the label as a line of tone `label` | |
+| `ssh was offered   ED25519 SHA256:… (unchecked)` | Yes | |
+| Keys `C check again · y copy the command · esc close` | Yes, with the dots | |
+| host_timeout message `the host did not answer in time` | Yes, in place of `no answer within N ms` (for a poll and for an export) | |
+| ssh failure: the chip `server ◐ 0:42`, the panel row `reconnecting 0:42` and the message | a host that never answered says `◐ unreachable` / `timed out` / `no answer`, as there is no moment to count from | |
+| Chip menu `Retry now C`, `Wake w`, `Doctor` | `Retry now C`, `Doctor D` (the panel's host menu too). | Wake: no wake address in the configuration, no wake model |
+| Agent missing: `daneel-agent is not installed on the host at hosts.tablet` and the fix `install daneel-agent there (same version as here), or set hosts.tablet.deliver = "streamed"` | Yes, for a poll; the message names the place itself, so the error has no separate path | A view tab and an export of a host without the agent say it without `at hosts.<h>` (their messages are the tab's and the export's) |
+| Version or capability: a missing capability greys the action with `<h>'s agent <v> has no <cap>` | Not built | The agent does not tell which verbs it has: the wire has a protocol number, no per-capability versions. Export is greyed for off, reconnecting and auth hosts, and an old agent says "too old" as an error |
+| Streamed host: Open and View hidden in the tab menu | Nothing to hide: a streamed host's panes never become a tab (`own::join` refuses, the panel row menu greys Open with the reason) | |
+| Streamed fix `install the agent on that host and set deliver = "installed"` | Yes: the lost-tab frame and the toast of `join` say it | |
+| Popups take the full client width below 80 columns | Yes: the panel (nix/tmux/bar.nix and `own::panel_popup`), What to do…, settings, new session and doctor (`#{?#{e\|<\|:#{client_width},80},100%,…}`; measured on tmux 3.7b: a client of 70 columns got a popup of 70, one of 100 got 96%) | The palette's popup is the panel's, and so is full width too; the rename line was always 100% |
+| Bar sample: pills `1 api⧗ 2 web✓ 3 zsh`, then `laptop ⚠4 mobile!` (a host chip before a view pill, dashed pills) | None | View tabs on the bar with the chip of their host (R1b: "a tab of another machine, with a chip") |
+| Hosts row `desk here ✓1 unseen · ⧗1 working`, `laptop ⚠ auth`, `server ◐ 0:42 no route to host`, `tablet ⚠ host key` | The third differs: `◐ unreachable` for one that never answered, `◐ 0:42 · stale` for one that did; ssh's words are never in the bar (they come from a host and could carry formats) | |
+
+## The view tab (board 45)
+
+The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, held equal to the Rust constant by a test): what is missing in it comes with a change of both.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| The header `laptop › mobile › 4:mobile` (host, project, window) | `laptop › <name>`: the host and the tab's name | The project and the `4:` window number: `VIEW_HEADER` (Nix module) |
+| `input goes to laptop`, changing with the state | `input goes to laptop`, always | A header that changes with the view's mode: `VIEW_HEADER` and a view-only mode |
+| The underline by state: purple live, yellow connecting, blue read-only, grey dashed lost | None | The style of `pane-border-format` per state: `VIEW_HEADER` |
+| Connecting: `· connecting… 0.4 s · keys dropped`, and after 5 s `still connecting · esc closes` | `laptop › connecting…` | A timer in the header, and the keys dropped, not queued, while it connects: `VIEW_HEADER` and a drop window in the tab (only the 1 s deaf period after a loss exists) |
+| Lost: `· ◐ connection lost 0:14 · waits` | `laptop › ◐ connection lost · r tries again · Enter closes` | The counter and `waits`: `VIEW_HEADER` |
+| Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
+| The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, never connecting by itself, a deaf first second | |
+| View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
+| Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
+| Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
+| `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |
+| `v View only` in menus | Greyed "not built yet" | View-only |
+| Bar pills `1 api⧗ 2 web✓ 3 zsh`, then `laptop4 mobile!` | None | View tabs on the bar with the host's chip (R1b) |
+| `prefix g daneel · prefix a next` and `desk  16:42` | `prefix g daneel` where there is room | `prefix a next` |
+| Hosts row seconds `server ◐ 0:12  ✗1 · stale, seen 14 s ago` | `· stale` under 60 s, then by the minute: the bar is drawn again only when the line changes | The seconds, with the frame-cost decision |
+
+## New session (board 46)
+
+One dialog, four ways in: the bar background's menu, a host chip's menu, the palette, the panel's row menu; `daneel new --popup [--on HOST] [FOLDER]` in a display-popup.
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| Host row: the chosen host highlighted, the others plain, `◐ not now` after a reconnecting one, an off one hidden | The chosen host is drawn on the selected-row background, the others plain; a reconnecting one (or one a person must fix) is dim with `◐ not now` and keeps ⏎ off with its reason; an off one is not offered. The states are the service's (the panel's answer, asked once when the dialog opens); with no service every host is offered as it is | Nothing for hosts with a state; the states are read once, not kept live while the dialog is open |
+| Host order: online first, then the configuration's order | Online hosts first in the configuration's order, then the reconnecting ones | |
+| `◌ tablet · wakes first`, ⏎ wakes it (up to 2 min), the error `tablet is asleep: ⏎ wakes it…` | No | Later: waits for a wake address in the host's configuration and a wake action in the agent. There is no asleep state to show |
+| Default host per entry point: bar background this machine, chip menu that host, palette as typed (`@laptop › new`) else this machine, panel row the row's host | Bar background and palette: this machine (else the first host that can take one); chip menu: `--on`; palette: `@host › new` for a host that can take one, `New session…` for this machine's; `n` on a panel row: its host and folder | |
+| Bar background menu says `New session…`; the palette has `> new session` and `@laptop › new` | `New session…` in the bar menu and the palette's action; a `@host › new` line per host that can take one (Enter opens the dialog for that host) | |
+| Folder row with the hint `tab completes, on laptop` | The hint follows the typed path | |
+| Folder suggestions: path, branch, `· 1 session open here` / `· 1 session` | The bare path | Later: the branch and the count need the agent's `dirs` verb to say them (a new field, read-only); waits for the agent protocol's next version |
+| Order: recent on laptop first, then laptop's `~/src`; the note `recent on laptop first, then laptop's ~/src; read over your ssh` | Recent ones first (those that begin with what is typed), then the typed folder's folders, each once, at most 8; the note under the list in the folder field | |
+| Program row `(•) claude ( ) opencode ( ) codex · not on laptop's PATH ( ) shell` | The reason beside each program that is not on the host's PATH when the line fits; narrower, the chosen one's reason on its own line below (so that shell stays on the line) | |
+| Name row with the hint `the folder's name; "mobile" is taken on laptop` | The hint after the name when the name (the folder's, or the one typed) is a window's on the host: the window names come from the service's answer | A name that became taken after the dialog opened is only said by the host after ⏎ |
+| Name empty: the error `a name cannot be empty`, ⏎ off | Empty means the folder's name again, no error | As built: a name never has to be typed; the folder's name, made unique on the host (`-2`, `-3`), is what the board says is the default |
+| `#` and control characters escaped, not refused | Control characters, backslash, `!` and `'` are refused with a message | As built: a refusal is safer than an escape that reaches a shell and tmux's format strings on another machine |
+| The choice of `then` remembered per machine | Starts from `open it here` each time | Later: waits for a per-machine place for dialog choices (the settings' machine scope has no key for it) |
+| `[ ] in a new git worktree · later: it writes to the repository` | The line with that text, no checkbox action | Later: the owner's decision on worktrees (the board says so too) |
+| Progress: `✓ tmux window 5 "mobile-2" in ~/src/mobile`, `✓ claude started`, `⧗ opening the view tab… 0.6 s` | The same lines; the last one carries the time since ⏎ (what the creation took, drawn once: the popup closes while the tab opens) | A counting time while the tab opens |
+| Error: no tmux, `(tmux_down, 3)` after what to do | `no tmux server is running on laptop · for you to do: start tmux on laptop (tmux_down, 3)` (the code and its exit number, for any failure a person must act on) | |
+| Risk: the palette and the CLI show it as a change with `--dry-run`; the phone asks once more | `--dry-run` says what it would do; the palette opens the dialog | Later: the palette's own confirmation and the phone's: wait for the phone phase |
+
+## Notifications (board 47)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| One item: title `laptop 4 mobile asks permission`, body `Bash · ~/src/mobile · fix/login` | Title `host · tab 4 name asks` (the name cut at 24 with `…`, `<>&` replaced by lookalikes), no body | As built: the state word is the kind (`asks`, `error`, `done`) and there is no body because the tool, folder and branch are not sent over the wire and a notification is shown on a lock screen |
+| Group body on one line: `! laptop 4 mobile asks  ✓ desk 2 web` | One line, the items two spaces apart (the title `N need you`) | The `(server's ✗ is stale: not sent)` note: later, waits for the stale rule to say what it left out |
+| Same tag replaces within `notify.group_s` (30 s), then a new notification | `notify.group_s` (default 30, 0 to 3600; shared): within it a new item replaces the notification shown; after it a new item is shown as a new notification and the old one is closed (where `busctl` cannot close it, it stays without its buttons). An item that goes, or the same ones again, always replace | |
+| `privacy.mask_titles`, the tool name | Not built | Later: waits for the privacy settings (a key to add, with the tool name that the wire does not carry yet) |
+| One ping: to the machine of the client active last | Each machine decides for itself (`notify.away_s`) | Later: waits for the hub phase (one place that knows which client was used last) |
+| Triggers: ask and error always except a pane a client shows, snoozed or do-not-disturb; done only when no client shows that window | Kinds from `notify.on`; a shown window, snoozed items and stale hosts are skipped; quiet hours hold the toast clients | Do-not-disturb: later, waits for its setting. The words `always` for ask and error stay `notify.on`'s |
+| A host coming back does not replay: `server is back · 1 error` | `host is back · N <kind>` by kind (`1 asks, 2 done`); several hosts: `N hosts are back` | |
+| End of quiet hours: one summary if anything waits | What still waits is shown when they end, as the normal notification | As built: the same words as a notification made at any other time; a second wording would be one more thing to learn |
+| Click runs `daneel go <id>` and raises the terminal | The press is handled in the service (open, next, panel) and switches the tmux client | As built: the service already knows the client; a CLI `go` would only repeat it. Raising the terminal needs the window manager |
+| `Go to the next` is `prefix a`, `Snooze 15 m` is `z p` | `prefix a` is bound by the Nix tmux configuration; snooze is the service's (this machine) | As built |
+| `notify.providers` has `ntfy`; `notify.ntfy.url` | `tmux desktop none` | Later: the phone phase |
+| `notify.group_s = 30` | Present | |
+| Hosts line: `tablet · asleep · wake works` | The stale and off forms | Later: wake (see New session) |
+
+## Narrow and two clients (board 48)
+
+| In the picture | Today | What is missing |
+|---|---|---|
+| 64 columns: the header `daneel  3 need you · 4 hosts   esc`; no filter row | Header as much as fits, never cut. The filter row shows only while a filter is typed or set (and from 80 columns, always); the rule moves up | |
+| 64 columns: a queue row `! laptop 4 mobile   asks permission   1m` | Under 80: host, window number and name (no session), the state's words (no title), the age. 80 and more keep the session and the agent's title | |
+| 64 columns: the snoozed row `◷ laptop 3 web-e2e   snoozed · back 16:55` | `snoozed · back HH:MM` under 80 columns; from 80 the Panel board's `asks · snoozed 15 m, back at 17:05 · title` stays | The `◷` mark on the row (the row keeps the mark of its state) |
+| 64 columns: a stale host's row `error · stale 14 s` | `· stale` after the words, where the right edge has not said it already; no seconds | |
+| 64 columns: the host heading `desk ● here   ✓1 ⧗1`, counts with the zeros left out | Under 80 the idle count `·N` is left out too | |
+| 64 columns: the heading with the delay `laptop ● 21 ms` | `laptop ●` | The service measures no delay (R1b) |
+| 64 columns: a working row `⧗ 1 api   writing the log line 84%` | `⧗ main:1 editor   vim · an editor`; the working rows keep their session and the command | The progress percent: the agent's title is not read for it |
+| Footers `⏎ open · . menu · / filter · ? keys · preview hidden` (64) and `⏎ open · . menu · ? keys` (45) | Yes, from 45 to 79 columns: whole hints, ` · ` between them; the filter hint and the note come together, and go first. Under 45: `⏎ open · ? keys` | |
+| Popups full width under 80 | Yes (see Errors) | |
+| 64 columns: the bar's hosts line `desk✓1⧗1  laptop!⧗1  server◐0:12  tablet·` | Under 80 columns each chip is its name and one glyph (`desk●`, `server◐`, `tablet⚠`, `old·`, `new…`), a branch per client of `#{client_width}` (status.rs); the counts are in the pill | The counts and the `0:12` of each chip in that line: the glyph alone fits where several hosts share 64 columns |
+| 64 columns: the arrows scroll the pills in one row; each shows the most urgent state it hides | the arrows scroll the last of up to `bar.rows_max` lines, a decision taken after the board | |
+| 45 columns: `!1 ✗1 ✓1 ⧗2 ‹✓1 api⧗!›` and the chips `●desk ●laptop ◐server ·tablet` | The pill from 44 columns, the arrows, and chips of a name and a glyph as above | The glyph before the name, as the board draws it for 45 |
+| 45 columns: rows two lines, the filter row not drawn, no third line under the selected row | The filter row only with a filter; no detail line under 56 columns | |
+| < 45: `⏎ open · ? keys` | Yes | |
+| Client 1's popup `daneel  3 need you  only on desk` | the panel's title has `you are on NAME ◆`; a popup covers its own client only, so there is nothing to say | |
+| Client 2, the phone's bar: `next` line with the next two in the queue | None | A bar row for the queue's next two (Phone boards, R2) |
+| One session, two clients: the window size is the desktop's, the phone attaches `ignore-size` | None | Nothing in crates or nix sets it: view tabs and the panel are attached as tmux does. Needs `ignore-size` measured on tmux 3.7b with `window-size latest`, and that a second client's click does not end the first client's drag (the board says so) |
+| Snooze per client, in memory | The service's and this machine's | Per client state in the service (phone phase) |
+| `next` / `back` per client; the away line too | `prefix a` and `b` use the client; the away line is per session (`@away`) | Stays until the away line has a reason to differ per client |
+| Take over: the one thing that changes another client's size (board 45) | None | `refresh-client -f '!ignore-size'`; waits with `ignore-size` above |
