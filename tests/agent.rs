@@ -59,6 +59,8 @@ fn start(name: &str) -> Server {
     let s = Server::start(name);
     s.ok(&["set-option", "-g", "default-command", "exec sleep 1000"]);
     s.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec sleep 1000"]);
+    // a tab's name follows its program at tmux's leisure: two snapshots of one moment differed by it (red once, under load)
+    s.ok(&["set-option", "-gw", "automatic-rename", "off"]);
     s
 }
 

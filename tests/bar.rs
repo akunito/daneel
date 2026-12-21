@@ -1642,9 +1642,21 @@ fn a_new_ask_is_a_toast() {
     }
     let plain = ["respawn-pane", "-k", "-t", "main:0", "exec sleep 1000"];
     l.h.tmux("host-c", &plain);
+    // its name follows the program a moment later, and a toast keeps the one it was made with (red in a gate, 2026-12-21)
+    daneel_lab::until(
+        "its name",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let name = ["display-message", "-p", "-t", "main:0", "#{window_name}"];
+            let n = l.h.tmux("host-c", &name);
+            if n == "sleep" { Ok(()) } else { Err(n) }
+        },
+    );
     l.set_state("host-c", "busy");
     l.wait("host-c's pane, working", |v| {
-        state(v, "host-c") == Some("working")
+        let named = |h: &Value| h.to_string().contains("\"window_name\":\"sleep\"");
+        state(v, "host-c") == Some("working") && host(v, "host-c").is_some_and(named)
     });
     // this machine's ask in main:0, a's window: b is told, a is not
     l.set_state("host-c", "ask");
