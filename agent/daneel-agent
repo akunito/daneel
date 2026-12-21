@@ -319,7 +319,7 @@ dirs_recent() {
 }
 
 # dirs FOLDER NONCE [ROOT...]: for board 46's dialog, read only, only where new would take a folder (contained), the recent ones too.
-# `DIRS NONCE`, `P` and the programs of new on this login's PATH (shell always), `D` and
+# `DIRS NONCE`, `P` and the programs of new on this login's PATH (shell always), `H` and its home, `D` and
 # each folder in FOLDER (one level, at most 500; names with a control character left out), `R` and the folders of this user's panes (at most
 # 20, the most used first as tmux lists them), `END NONCE`. Over the user's own login only, as new.
 dirs_verb() {
@@ -339,6 +339,10 @@ dirs_verb() {
 		if program_at "$p"; then programs=$programs,$p; fi
 	done
 	printf 'P %s\n' "$programs"
+	# as the panes' folders below: a real path; none that would be two lines, nor /
+	h=
+	case ${HOME-} in /*) h=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) || h= ;; esac
+	case $h in *[[:cntrl:]]*) ;; *[!/]*) printf 'H %s\n' "$h" ;; esac
 	limit=
 	if command -v timeout >/dev/null 2>&1; then limit="timeout -s KILL 5"; fi
 	# one level, no stat of what is in them; a name with a control character would be two lines: left out, byte by byte (LC_ALL=C: in a

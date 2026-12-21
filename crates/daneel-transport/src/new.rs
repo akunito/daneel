@@ -341,6 +341,8 @@ pub(crate) fn made(
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listed {
     pub programs: Vec<String>,
+    /// The login's home there, a real path as the recent folders are; None from an agent that does not say it.
+    pub home: Option<String>,
     pub dirs: Vec<String>,
     pub recent: Vec<String>,
     /// More folders or recent ones than were listed.
@@ -407,7 +409,7 @@ fn home_rule(c: &str, folder: &str, host: &str) -> (Code, String) {
     }
 }
 
-/// Only what is between `DIRS <nonce>` and `END <nonce>` (a login's rc files may print before), only P, D, R and MORE lines, each name
+/// Only what is between `DIRS <nonce>` and `END <nonce>` (a login's rc files may print before), only P, H, D, R and MORE lines, each name
 /// cleaned of control characters before anything draws it (C1 ones pass the agent's filter: audit).
 pub(crate) fn listed(
     f: &Finished,
@@ -469,6 +471,8 @@ pub(crate) fn listed(
                 .filter(|p| PROGRAMS.contains(p))
                 .map(str::to_owned)
                 .collect();
+        } else if let Some(h) = l.strip_prefix("H ").filter(|h| h.starts_with('/')) {
+            got.home = Some(daneel_proto::clean(h));
         } else if let Some(d) = l.strip_prefix("D ") {
             got.dirs.push(daneel_proto::clean(d));
         } else if let Some(r) = l.strip_prefix("R ") {
@@ -606,12 +610,13 @@ mod tests {
         );
     }
 
-    /// dirs as the client takes it: only between DIRS and END of its nonce, only P D R MORE, programs from the list, names cleaned, sorted.
+    /// dirs as the client takes it: only between DIRS and END of its nonce, only P H D R MORE, programs from the list, names cleaned, sorted.
     #[test]
     fn what_dirs_answered() {
-        let out = "motd line\nDIRS n1\nP shell,claude,rm\nD web\nD api\nD x\u{9b}y\nR /src/web\nNOISE\nMORE D\nEND n1\n";
+        let out = "motd line\nDIRS n1\nP shell,claude,rm\nH /data/h\nD web\nD api\nD x\u{9b}y\nR /src/web\nNOISE\nMORE D\nEND n1\n";
         let got = listed(&done(0, out), "n1", "h", "/src", false).expect("listed");
         assert_eq!(got.programs, ["shell", "claude"]);
+        assert_eq!(got.home.as_deref(), Some("/data/h"));
         assert_eq!(got.dirs, ["api", "web", "x\u{fffd}y"]);
         assert_eq!(
             (got.recent.as_slice(), got.more),

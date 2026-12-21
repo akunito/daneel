@@ -37,9 +37,6 @@ pub struct Offer {
     pub why: Option<String>,
     /// The window names in use on it: a name typed or made from the folder that is among them is said to be taken.
     pub taken: Vec<String>,
-    /// The login's home as the host's folders are named by tmux (real path), when this client can know it: this machine's. Nothing in
-    /// the agent's dirs answer says a remote host's, and it is not guessed: its recent folders stay absolute.
-    pub home: Vec<String>,
 }
 
 /// Board 46's host row: the hosts that can take a session first, in the configuration's order, then the reconnecting ones (greyed, with
@@ -71,7 +68,6 @@ pub fn offers(
                 h.panes.iter().map(|p| p.window_name.clone()).collect()
             }),
             why,
-            home: Vec::new(),
         };
         if o.why.is_none() {
             ready.push(o);
@@ -106,6 +102,8 @@ fn timed(line: &str, took: std::time::Duration) -> String {
 pub struct Seen {
     pub at: String,
     pub programs: Vec<String>,
+    /// The login's home there (a real path), where its agent says it.
+    pub home: Option<String>,
     pub dirs: Vec<String>,
     pub recent: Vec<String>,
 }
@@ -187,7 +185,6 @@ impl Dialog {
                     label: n.to_owned(),
                     why: Some(format!("no host {n:?} in the configuration")),
                     taken: Vec::new(),
-                    home: Vec::new(),
                 });
                 hosts.len() - 1
             }),
@@ -250,19 +247,16 @@ impl Dialog {
     /// `p` as `~/…` when it is in the chosen host's home (the agent sends recent folders absolute, the dialog starts from `~/`): one form
     /// for comparing, listing and completing. Where the home is not known, as it is.
     fn tilde(&self, p: &str) -> String {
-        if let Some(h) = self.hosts.get(self.host) {
-            for home in &h.home {
-                match p.strip_prefix(home.as_str()) {
-                    Some("") => return "~".to_owned(),
-                    Some(rest) if rest.starts_with('/') => return format!("~{rest}"),
-                    _ => {}
-                }
-            }
+        let home = self.seen.as_ref().and_then(|s| s.home.as_deref());
+        match home.and_then(|h| p.strip_prefix(h)) {
+            Some("") => "~".to_owned(),
+            Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+            _ => p.to_owned(),
         }
-        p.to_owned()
     }
 
-    /// The folders ↑↓ pick from (board 46), eight at most: the host's recent ones that begin with what is typed (four at most when the
+    /// The folders ↑↓ pick from (board 46), eight at most: the host's recent ones that begin with what is typed, all of them
+    /// where the dialog starts (nothing typed: `~/`; those outside the home are seen only there) (four at most when the
     /// folder typed has folders of its own, more when those leave room); then those in the folder listed, when it is still the one typed up
     /// to its last /, that begin with what follows it (hidden ones only when a . is typed). Paths in the home as `~/…`, each once.
     pub fn suggestions(&self) -> Vec<String> {
@@ -272,10 +266,11 @@ impl Dialog {
         let b = base(&self.folder);
         let part = &self.folder[b.len()..];
         let typed = self.tilde(&self.folder);
+        let start = matches!(self.folder.as_str(), "" | "~" | "~/");
         let mut recent: Vec<String> = Vec::new();
         for r in &seen.recent {
             let r = self.tilde(r);
-            if r.starts_with(typed.as_str()) && !recent.contains(&r) {
+            if (start || r.starts_with(typed.as_str())) && !recent.contains(&r) {
                 recent.push(r);
             }
         }
@@ -787,23 +782,6 @@ impl Dialog {
     }
 }
 
-/// This machine's home as the agent and tmux name folders: `$HOME`, and its real path when that is a link.
-fn own_homes() -> Vec<String> {
-    let Some(h) = std::env::var_os("HOME").and_then(|h| h.into_string().ok()) else {
-        return Vec::new();
-    };
-    let h = h.trim_end_matches('/').to_owned();
-    if !h.starts_with('/') || h.is_empty() {
-        return Vec::new();
-    }
-    let real = std::fs::canonicalize(&h)
-        .ok()
-        .and_then(|p| p.into_os_string().into_string().ok());
-    let mut v = vec![h];
-    v.extend(real.filter(|r| !v.contains(r)));
-    v
-}
-
 /// Board 46's popup (`daneel new --popup [--on HOST] [FOLDER]`): the dialog until esc, or until the session is made (and its tab opened, if
 /// asked); what it made is said by a toast to the client that opened it. Each ask of a host is drawn as "asking" before it is made.
 pub fn popup(
@@ -822,12 +800,7 @@ pub fn popup(
     };
     let names: Vec<&str> = config.enabled_hosts().map(|h| h.name.as_str()).collect();
     let own = config.self_name.as_deref();
-    let mut offers = offers(&names, own, &panes, host);
-    for o in &mut offers {
-        if config.enabled_hosts().any(|h| h.local && h.name == o.name) {
-            o.home = own_homes();
-        }
-    }
+    let offers = offers(&names, own, &panes, host);
     let here = config
         .enabled_hosts()
         .find(|h| h.local)
@@ -860,6 +833,7 @@ pub fn popup(
                 d.seen = Some(Seen {
                     at: at.to_owned(),
                     programs: l.programs,
+                    home: l.home,
                     dirs: l.dirs,
                     recent: l.recent,
                 });
@@ -1006,21 +980,18 @@ mod tests {
                 label: "laptop".into(),
                 why: None,
                 taken: vec!["mobile".into()],
-                home: Vec::new(),
             },
             Offer {
                 name: "desk".into(),
                 label: "desk".into(),
                 why: None,
                 taken: Vec::new(),
-                home: Vec::new(),
             },
             Offer {
                 name: "server".into(),
                 label: "server".into(),
                 why: Some("server is reconnecting".into()),
                 taken: Vec::new(),
-                home: Vec::new(),
             },
         ]
     }
@@ -1039,6 +1010,7 @@ mod tests {
         Seen {
             at: at.into(),
             programs: vec!["claude".into()],
+            home: None,
             dirs: vec![
                 ".git".into(),
                 "mobile".into(),
@@ -1410,15 +1382,11 @@ mod tests {
         assert!(text(&d.render(&[], None, 100, 30)).contains("(•) open it here as a view tab"));
     }
 
-    fn at_home(mut o: Vec<Offer>) -> Vec<Offer> {
-        o[0].home = vec!["/data/h".into()];
-        o
-    }
-
     fn real(at: &str, dirs: &[&str], recent: &[&str]) -> Seen {
         Seen {
             at: at.into(),
             programs: vec!["claude".into()],
+            home: Some("/data/h".into()),
             dirs: dirs.iter().map(|d| (*d).to_owned()).collect(),
             recent: recent.iter().map(|d| (*d).to_owned()).collect(),
         }
@@ -1505,7 +1473,7 @@ mod tests {
     #[test]
     fn recent_folders_as_the_agent_sends_them() {
         let abs = ["/data/h/src/web", "/data/h/src/mobile/web/app", "/srv/x"];
-        let mut d = Dialog::new(at_home(offers()), Some("laptop"), None, "~/src/we", true);
+        let mut d = Dialog::new(offers(), Some("laptop"), None, "~/src/we", true);
         d.seen = Some(real("~/src/", &["mobile", "web"], &abs));
         assert_eq!(d.suggestions(), ["~/src/web"], "typed begins it; each once");
         d.folder = "~/src/".into();
@@ -1522,8 +1490,21 @@ mod tests {
         assert_eq!(d.folder, "~/src/mobile/");
         // a host whose home is not known: as sent, not compared with ~/
         let mut r = Dialog::new(offers(), Some("laptop"), None, "/data/h/src/", true);
-        r.seen = Some(real("/data/h/src/", &["web"], &["/data/h/src/web"]));
+        let old = |at: &str, dirs: &[&str]| Seen {
+            home: None,
+            ..real(at, dirs, &["/data/h/src/web"])
+        };
+        r.seen = Some(old("/data/h/src/", &["web"]));
         assert_eq!(r.suggestions(), ["/data/h/src/web"]);
+        // where the dialog starts nothing is typed yet: every recent one, also of such a host, also one outside the home
+        r.folder = "~/".into();
+        r.seen = Some(old("~/", &["src"]));
+        assert_eq!(r.suggestions(), ["/data/h/src/web", "~/src"]);
+        r.seen = Some(real("~/", &["src"], &abs));
+        assert_eq!(
+            r.suggestions(),
+            ["~/src/web", "~/src/mobile/web/app", "/srv/x", "~/src"]
+        );
     }
 
     /// Audit 3: eight recent ones do not push the typed folder's own out; four at most when it has folders, the rest fill up.
@@ -1531,7 +1512,7 @@ mod tests {
     fn recent_ones_leave_room_for_the_folders_typed() {
         let recent: Vec<String> = (0..20).map(|i| format!("/data/h/r{i}")).collect();
         let rr: Vec<&str> = recent.iter().map(String::as_str).collect();
-        let mut d = Dialog::new(at_home(offers()), Some("laptop"), None, "~/", true);
+        let mut d = Dialog::new(offers(), Some("laptop"), None, "~/", true);
         d.seen = Some(real("~/", &["a", "b", "c", "d", "e", "f"], &rr));
         let s = d.suggestions();
         assert_eq!(s.len(), 8);

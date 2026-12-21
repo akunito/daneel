@@ -4239,6 +4239,12 @@ pub(crate) mod tests {
                 };
                 let name = daneel_core::keymap::name(d);
                 seen.push(name);
+                let said = daneel_core::action::ACTIONS
+                    .iter()
+                    .find(|x| x.id.strip_prefix("panel.") == Some(name));
+                if let Some(x) = said {
+                    assert_eq!(!x.summary.contains("not built yet"), e.built, "{}", x.id);
+                }
                 let key = format!("panel.keys.{name}");
                 assert_eq!(
                     keys::find(&key).is_some(),

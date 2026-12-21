@@ -1171,6 +1171,9 @@ fn dirs_lists_folders_and_programs() {
             "{out}"
         );
         assert!(lines[1].starts_with("P shell"), "{out}");
+        // the login's home as the panes' folders are named: the real path
+        let home = std::fs::canonicalize(home_of(s.sock())).expect("home");
+        assert_eq!(lines[2], format!("H {}", home.display()), "{shell}: {out}");
         // the recent folders: each once, the last used first
         let recent: Vec<&str> = lines.iter().filter_map(|l| l.strip_prefix("R ")).collect();
         let mut once = recent.clone();

@@ -389,6 +389,34 @@ fn the_home_folder_handed_over_is_valid() {
     assert!(!s2.contains("outside_home"), "{s2}");
 }
 
+/// Audit 3: the real agent says the login's home, so a recent folder in it reads `~/…` in the dialog (it is sent absolute).
+#[test]
+fn a_recent_folder_in_the_home_is_shown_from_it() {
+    if !tmux_present() {
+        return;
+    }
+    let l = Lab::new("newrecent");
+    let deep = l.me.root().join("home/proj/deep");
+    std::fs::create_dir_all(&deep).expect("mkdir");
+    let deep = deep.to_str().expect("UTF-8");
+    l.me.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:",
+        "-c",
+        deep,
+        "exec sleep 1000",
+    ]);
+    let line = format!(
+        "{} new --popup --on host-b; echo rc $?; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    l.me.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    let s = l.sees("~/proj/deep");
+    assert!(!s.contains(deep), "{s}");
+}
+
 /// Audit 5: the time on the last progress line is the time since ⏎, not since the dialog opened. The popup closes as the tab opens, so the
 /// frame is read from what the pane was sent (pipe-pane).
 #[test]

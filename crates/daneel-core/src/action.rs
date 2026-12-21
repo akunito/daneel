@@ -191,7 +191,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.export",
         args: &[],
         risk: Risk::None,
-        summary: "export the pane (not built yet)",
+        summary: "export the pane",
         panel: true,
     },
     Action {
@@ -226,7 +226,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.host",
         args: &[],
         risk: Risk::None,
-        summary: "the menu of the pane's host (not built yet)",
+        summary: "the menu of the pane's host",
         panel: true,
     },
     Action {
