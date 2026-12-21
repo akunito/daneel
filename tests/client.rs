@@ -992,10 +992,18 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
         said.contains("warn  ssh: host-b") && !said.contains(['\u{1b}', '\u{7}']),
         "{said:?}"
     );
-    // the page's way out: the service's login is refused as it should be, and the person's own still has the key
+    // the page's way out, its very block, for an alias with a HostName: the service's login is refused as it should be, and the person's own still
+    // has the key
+    let page = include_str!("../docs/configuration.md");
+    let block =
+        "Match originalhost host-b !command \"*daneel-agent hello*,*daneel-agent snapshot*\"\n";
+    assert!(page.contains(block), "the page has another block");
+    // (a HostName, as most aliases have: `Match host` would go by it, and the person's login lose the key)
+    let (alias, with_name) = ("Host host-b\n", "Host host-b\n  HostName b.example.org\n");
+    assert!(good.contains(alias), "{good}");
     conf(&format!(
-        "{}\nMatch !command \"*daneel-agent hello*,*daneel-agent snapshot*\"\n{named}\n",
-        good.replace(&named, "")
+        "{}\n{block}{named}\n",
+        good.replace(&named, "").replace(alias, with_name)
     ));
     let (rc, names, said) = doctor("client_key", one, "");
     assert_eq!((rc, names.as_str()), (0, "[]"), "{said}");
@@ -1005,7 +1013,11 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
     conf(&good);
     // an ssh that does not say: no green silence
     let mute = h.path("mute-ssh");
-    let script = "#!/bin/sh\ncase \" $* \" in *' -G '*) exit 1 ;; esac\nexec ssh \"$@\"\n";
+    let log = h.path("mute-ssh.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\ncase \" $* \" in *' -G '*) exit 1 ;; esac\nexec ssh \"$@\"\n",
+        log.display()
+    );
     std::fs::write(&mute, script).expect("write");
     std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("mode");
@@ -1022,6 +1034,13 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
     assert!(
         said.contains("warn  ssh: host-b: ssh -G did not say"),
         "{said}"
+    );
+    // by a key and nothing else, each login
+    let log = std::fs::read_to_string(&log).expect("read");
+    let only = "-o PreferredAuthentications=publickey -o PKCS11Provider=none";
+    assert!(
+        !log.is_empty() && log.lines().all(|l| l.contains(only)),
+        "{log}"
     );
 }
 

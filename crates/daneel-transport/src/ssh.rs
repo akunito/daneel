@@ -87,6 +87,8 @@ impl<'a> Ssh<'a> {
             c.args(["-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]);
             // ssh's own order has hostbased and GSSAPI (a Kerberos ticket) before any key: a login that is not this key's
             c.args(["-o", "PreferredAuthentications=publickey"]);
+            // a token's keys count as named by an IdentityFile when its .pub is there (sshconnect2.c, read)
+            c.args(["-o", "PKCS11Provider=none"]);
             // Not -i: given a file that does not exist, that falls back to the user's default keys (measured with `ssh -G`, OpenSSH 10.5p1).
             c.arg("-o").arg(format!("IdentityFile=\"{key}\""));
         }
@@ -116,17 +118,25 @@ impl<'a> Ssh<'a> {
         };
         // As the login itself: without its options -G names ssh's default keys, and without a command `Match command` and `Match sessiontype` are judged
         // for a shell.
-        let mut c = self.command(host);
-        let call = quote::join([host.agent.as_str(), "hello", "0"]);
-        c.arg("-G").arg("--").arg(&host.ssh).arg(call);
-        match run(&mut c, self.config.poll_timeout, 1 << 20) {
-            Ok(f) if f.status.success() => {
-                let home = std::env::var("HOME").unwrap_or_default();
-                let real = |p: &str| std::fs::canonicalize(p).ok();
-                others_in(&String::from_utf8_lossy(&f.stdout), own, &home, real)
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut all: Vec<String> = Vec::new();
+        // both questions of the service: a `Match` may leave out the one and not the other
+        for verb in ["hello", "snapshot"] {
+            let mut c = self.command(host);
+            let call = quote::join([host.agent.as_str(), verb, "0"]);
+            c.arg("-G").arg("--").arg(&host.ssh).arg(call);
+            let f = run(&mut c, self.config.poll_timeout, 1 << 20).ok()?;
+            if !f.status.success() {
+                return None;
             }
-            _ => None,
+            let real = |p: &str| std::fs::canonicalize(p).ok();
+            for k in others_in(&String::from_utf8_lossy(&f.stdout), own, &home, real)? {
+                if !all.contains(&k) {
+                    all.push(k);
+                }
+            }
         }
+        Some(all)
     }
 
     /// Asks the host's agent for a verb and reads its answer.
@@ -695,10 +705,15 @@ fn others_in(
             found = true;
             continue;
         }
+        // Its own or not there: only for a path that is sure. A relative one goes by the folder that ssh is started in, which is not the service's; without
+        // a HOME here, only ssh knows the home (it asks the account).
         let at_home = ["~/", "%d/", "${HOME}/"];
         let rest = at_home.iter().find_map(|h| k.strip_prefix(h));
         let path = rest.map_or_else(|| k.to_owned(), |r| format!("{home}/{r}"));
-        if !path.contains(['%', '$']) && !path.starts_with('~') {
+        if path.starts_with('/')
+            && !path.contains(['%', '$'])
+            && !(rest.is_some() && home.is_empty())
+        {
             match real(&path) {
                 None => continue,
                 file if key && file == own_file => continue,
@@ -789,12 +804,23 @@ mod offered_tests {
         ] {
             assert_eq!(more(nothing), Some(vec![]), "{nothing}");
         }
-        for one in ["~/other", "/x y", "%d/x-%h", "~else/key", "${SOME}/key"] {
+        for one in [
+            "~/other",
+            "/x y",
+            "%d/x-%h",
+            "~else/key",
+            "${SOME}/key",
+            "gone",
+            "./link",
+        ] {
             assert_eq!(
                 more(&format!("identityfile {one}\n")),
                 Some(vec![one.to_owned()])
             );
         }
+        // no HOME: not known, so told
+        let bare = others_in(&format!("{own}identityfile ~/gone\n"), "/k/a b", "", real);
+        assert_eq!(bare, Some(vec!["~/gone".to_owned()]));
         // a certificate goes before every key, and one for our own key is another login than ours
         assert_eq!(
             more("certificatefile /k/a b\n"),

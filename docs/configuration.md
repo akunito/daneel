@@ -75,7 +75,7 @@ The same in JSON:
 | `poll.timeout_ms` | `5000` | how long a host has to answer (100 to 60000) |
 | `ssh.program` | `ssh` | the ssh to run |
 | `ssh.config` | the user's own | `ssh -F`; an absolute path |
-| `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd |
+| `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd. With it, ssh logs in by a key only: a host that wants hostbased or Kerberos besides refuses the login |
 | `stale.after_s` | `600` | a host that has not answered for this long is off on its chip (`· off since HH:MM`); until then what it last said still holds (`◐ since HH:MM`, from the second poll it missed) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |
@@ -144,14 +144,14 @@ The same in JSON:
 
 The tmux bar, its menus, the pane titles and what the service pushes into them have the colours of `theme.name` too. The Nix module builds the bar in both palettes from `crates/daneel-core/src/theme.rs`, and a tmux configuration picks one when tmux reads it (tmux takes no format in menu and popup styles, so it cannot switch them while it runs): a change of `theme.name` shows on the bar at the next reload of the tmux configuration. Of `theme.tokens`, the bar takes those set in `programs.daneel.settings`; one set only in another file changes daneel's own drawing.
 
-Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`: when the host refuses that key, one of them logs in, with all it may do, and nothing in the answer says so. A certificate that it names is tried before any key, so it logs in each time. `daneel doctor` warns of such a host (`warn  ssh:`, and `other_keys` in `--json`). To keep them to your own logins, which open and read a pane there, put them under a `Match` that leaves the service's two questions out:
+Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`: when the host refuses that key, one of them logs in, with all it may do, and nothing in the answer says so. A certificate that it names is tried before any key, so it logs in each time. `daneel doctor` warns of such a host (`warn  ssh:`, and `other_keys` in `--json`). To keep them to your own logins, which open and read a pane there, put them under a `Match` that leaves the service's two questions out, **with OpenSSH 10.0 or later on this machine** (`ssh -V`: an older one does not know `Match command` and then refuses the whole file, for every host):
 
 ```
-Match host host-b !command "*daneel-agent hello*,*daneel-agent snapshot*"
+Match originalhost host-b !command "*daneel-agent hello*,*daneel-agent snapshot*"
   IdentityFile ~/.ssh/my_key
 ```
 
-A second `Host` entry without a key is not enough where `Host *` names one: `IdentityFile` adds up. And `ssh.identity` is not used to log in to a `ProxyJump` host.
+`originalhost` is the name as in `hosts.<name>.ssh`; `Match host` would compare the `HostName`, and your own login would lose its key too. With another name in `hosts.<name>.agent`, write that one for `daneel-agent`. Then start the service again (`systemctl --user restart daneel`): the connection it has may still be the other key's, and `doctor` cannot see that. A second `Host` entry without a key is not enough where `Host *` names one: `IdentityFile` adds up. And `ssh.identity` is not used to log in to a `ProxyJump` host.
 
 One file can serve every machine, with `self.name` in the `local.toml` of each. `hosts.<name>.ssh` and `hosts.<name>.agent` are for the others: a machine reads itself with the agent built into `daneel`. To leave it out of its own list and of nobody else's, set `machine.<name>.hosts.<name>.enabled` to `false`.
 
