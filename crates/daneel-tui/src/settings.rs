@@ -460,6 +460,12 @@ pub struct Settings {
     leaving: bool,
 }
 
+/// What the cursor is on, whatever its row becomes.
+enum Spot {
+    Host(String),
+    Below(Option<String>, usize),
+}
+
 impl Settings {
     /// From what `config explain` says of every key. A key with `<name>` in it is a host's that is not set anywhere: the hosts table adds those
     /// (D6d), not a row of its own.
@@ -676,23 +682,30 @@ impl Settings {
         self.go_back(on);
     }
 
-    /// What the row is on, for after the hosts changed: a host by its name, a row below them by how far down it is. A row's number alone slid
-    /// to another host (F0).
-    fn spot(&self) -> Result<String, usize> {
-        match self.host_at() {
-            Some(h) => Ok(h.to_owned()),
-            None => Err(self.row.saturating_sub(self.host_rows())),
+    /// What the row is on, for after the hosts or the fields changed: a host by its name, a field by its key (a search lists the hosts' fields
+    /// too), else how far below the hosts it is. A row's number alone slid to another host (F0).
+    fn spot(&self) -> Spot {
+        if let Some(h) = self.host_at() {
+            return Spot::Host(h.to_owned());
         }
+        let below = self.row.saturating_sub(self.host_rows());
+        let shown = self.shown();
+        let key = shown.get(below).map(|&i| self.fields[i].key.clone());
+        Spot::Below(key, below)
     }
 
-    fn go_back(&mut self, on: Result<String, usize>) {
+    fn go_back(&mut self, on: Spot) {
         match on {
-            Ok(h) => {
+            Spot::Host(h) => {
                 if let Some(i) = self.host_list.iter().position(|x| *x == h) {
                     self.row = i;
                 }
             }
-            Err(below) => self.row = self.host_rows() + below,
+            Spot::Below(key, below) => {
+                let shown = self.shown();
+                let at = key.and_then(|k| shown.iter().position(|&i| self.fields[i].key == k));
+                self.row = self.host_rows() + at.unwrap_or(below);
+            }
         }
         self.clamp();
     }
@@ -4756,7 +4769,9 @@ pub(crate) mod tests {
         s.key(Key::Tab);
         let cell = s.cell_key();
         assert_eq!(s.host_at(), Some("host-a"));
-        s.set_order(vec!["host-c".to_owned(), "host-a".to_owned()]);
+        let row = s.row;
+        s.set_order(vec!["host-a".to_owned(), "host-c".to_owned()]);
+        assert_ne!(s.row, row, "this order moves it");
         assert_eq!(s.cell_key(), cell);
         let now = || {
             vec![
@@ -4804,6 +4819,34 @@ pub(crate) mod tests {
         assert_eq!(
             s.current().map(|f| f.key.as_str()),
             Some("poll.interval_ms")
+        );
+    }
+
+    /// Audit A6: in a search the row is a field, and Apply can put others before it.
+    #[test]
+    fn the_cursor_follows_its_field_in_a_search_through_apply() {
+        let on = |v: bool| Some(Json::Bool(v));
+        let mut s = table();
+        s.key(Key::Char('/'));
+        type_in(&mut s, ".enabled");
+        s.key(Key::Enter);
+        while s.current().is_none_or(|f| f.key != "hosts.host-b.enabled") {
+            let row = s.row;
+            s.key(Key::Down);
+            assert_ne!(s.row, row, "it is found");
+        }
+        s.applied(
+            &[],
+            None,
+            Some(vec![
+                ex("hosts.aaa.enabled", on(true), &["config.toml"]),
+                ex("hosts.aab.enabled", on(true), &["config.toml"]),
+                ex("hosts.host-b.enabled", on(false), &["config.toml"]),
+            ]),
+        );
+        assert_eq!(
+            s.current().map(|f| f.key.as_str()),
+            Some("hosts.host-b.enabled")
         );
     }
 

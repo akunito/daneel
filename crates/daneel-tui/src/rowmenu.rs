@@ -301,7 +301,8 @@ impl Panel {
             }
             return Then::Stay;
         }
-        let on = matches!(d, Do::Seen | Do::Snooze).then(|| crate::model::id(h, p));
+        let on = matches!(d, Do::Seen | Do::Snooze)
+            .then(|| (crate::model::id(h, p), (p.state, p.snoozed), Instant::now()));
         let can = self.then(d, h, p);
         self.acted = on;
         match can {

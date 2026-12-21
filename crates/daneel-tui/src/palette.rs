@@ -430,27 +430,38 @@ impl Palette {
             self.needle.push(c);
         }
         if self.needle.len() != before {
-            self.refilter();
+            self.typed();
         }
+    }
+
+    /// The needle is another: whatever the cursor is on now was asked for.
+    fn typed(&mut self) {
+        self.slid = false;
+        self.refilter();
     }
 
     pub fn key(&mut self, k: Key) -> Then {
         self.said = None;
-        let slid = std::mem::take(&mut self.slid);
+        let sel = self.sel;
         match k {
             Key::Esc | Key::Ctrl('c') => return Then::Close,
+            Key::Tab | Key::Enter
+                if self.selected().is_some() && std::mem::take(&mut self.slid) =>
+            {
+                self.said = Some(crate::model::SLID.to_owned());
+            }
             Key::Char(c) if !c.is_control() && self.needle.len() < MAX_NEEDLE => {
                 self.needle.push(c);
-                self.refilter();
+                self.typed();
             }
             Key::Backspace => {
                 if self.needle.pop().is_some() {
-                    self.refilter();
+                    self.typed();
                 }
             }
             Key::Ctrl('u') => {
                 self.needle.clear();
-                self.refilter();
+                self.typed();
             }
             Key::Up | Key::Ctrl('p') => self.sel = self.sel.saturating_sub(1),
             Key::Down | Key::Ctrl('n') => match self.closest.take() {
@@ -458,6 +469,7 @@ impl Palette {
                 Some(c) if self.shown.is_empty() => {
                     self.shown.push((0, c, 0));
                     self.taken = true;
+                    self.slid = false;
                     self.sel = 0;
                 }
                 _ => self.sel = (self.sel + 1).min(self.shown.len().saturating_sub(1)),
@@ -489,10 +501,6 @@ impl Palette {
                     self.said = Some("nothing to run".to_owned());
                 }
                 if let Some(i) = self.selected() {
-                    if slid {
-                        self.said = Some(crate::model::SLID.to_owned());
-                        return Then::Stay;
-                    }
                     let it = &self.items[i];
                     match it.why_not {
                         Some(why) => self.said = Some(why.to_owned()),
@@ -501,6 +509,9 @@ impl Palette {
                 }
             }
             _ => {}
+        }
+        if self.sel != sel {
+            self.slid = false;
         }
         Then::Stay
     }
@@ -1152,6 +1163,36 @@ mod tests {
         assert_eq!(p.key(Key::Enter), Then::Stay);
         assert_eq!(p.said.as_deref(), Some(crate::model::SLID));
         assert!(matches!(p.key(Key::Enter), Then::Run(..)));
+        // tab completes what is chosen: it is not for another either (audit A4); news that says the same changes nothing
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mobile");
+        typed(&mut p, "");
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "#");
+        while !p
+            .selected()
+            .is_some_and(|i| p.items[i].label.starts_with("host-b"))
+        {
+            p.key(Key::Down);
+        }
+        p.news(&hosts(r#""ask""#)[..1]);
+        p.news(&hosts(r#""ask""#)[..1]);
+        assert_eq!(p.key(Key::Tab), Then::Stay);
+        assert_eq!(p.needle, "#");
+        assert_eq!(p.said.as_deref(), Some(crate::model::SLID));
+        // a paste is a choice (audit A5)
+        let mut p = palette("", r#""ask""#);
+        typed(&mut p, "#mobile");
+        p.news(&hosts(r#""ask""#)[..1]);
+        while p.needle.len() > 1 {
+            p.key(Key::Backspace);
+        }
+        p.news(&hosts(r#""ask""#));
+        typed(&mut p, "mobile");
+        p.news(&hosts(r#""ask""#)[..1]);
+        p.needle.truncate(1);
+        p.paste("api");
+        assert!(matches!(p.key(Key::Enter), Then::Run(Run::Show { .. }, _)));
         // typing is a choice
         let mut p = palette("", r#""ask""#);
         typed(&mut p, "#mobile");

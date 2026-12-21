@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 /// Said instead of acting on what news put under the cursor (F0).
+/// How long what x or z did may take to show: a poll of the service and the panel's own.
+const ACTED: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
 /// What comes after a key.
@@ -198,10 +200,17 @@ pub struct Panel {
     /// The pane of the entry under the cursor (there is one entry a pane): news that reorders the list moves the cursor with it (F0, an index
     /// alone slid to another pane).
     missed_on: Option<Id>,
-    /// News took the selected one away, and what is under the cursor now was chosen by nobody: the first key that would act on it says so.
+    /// News took the selected one away, and what is under the cursor now was chosen by nobody: the first key that would act on it says so. Until
+    /// then, or until the cursor or the filter is moved, whatever other keys come. The queue's and the missed list's: one is under the other.
     slid: bool,
-    /// The pane one's own key last acted on: when that makes it leave the list (x under a filter), the next one is what one goes on with.
-    pub(crate) acted: Option<Id>,
+    missed_slid: bool,
+    /// The pane one's own x or z last acted on, as it was then, and when: if that makes it leave the list (x under a filter), the next one is
+    /// what one goes on with. Only that: once the pane is seen changed and still listed, the key has done what it does (audit A2).
+    pub(crate) acted: Option<(
+        Id,
+        (Option<daneel_core::state::AgentState>, i64),
+        std::time::Instant,
+    )>,
     pub(crate) missed_top: usize,
 }
 
@@ -260,6 +269,7 @@ impl Panel {
             missed_at: 0,
             missed_on: None,
             slid: false,
+            missed_slid: false,
             acted: None,
             missed_top: 0,
         }
@@ -320,8 +330,20 @@ impl Panel {
             }
         }
         self.arrange();
-        if was.is_some() && self.selected != was && self.acted != was {
-            self.slid = true;
+        self.settle(was);
+    }
+
+    /// After the list was arranged by something else than a key: whether another one is under the cursor than `was`.
+    fn settle(&mut self, was: Option<Id>) {
+        let now = self.selected().map(|(_, p)| (p.state, p.snoozed));
+        if was.is_some() && self.selected != was {
+            let own = self
+                .acted
+                .take()
+                .is_some_and(|(id, _, at)| Some(id) == was && at.elapsed() < ACTED);
+            self.slid |= !own;
+        } else if self.acted.as_ref().is_some_and(|a| Some(a.1) != now) {
+            self.acted = None;
         }
     }
 
@@ -366,6 +388,7 @@ impl Panel {
         }
         self.at = 0;
         self.arrange();
+        self.slid = false;
     }
 
     fn type_in(&mut self, c: char) {
@@ -393,8 +416,7 @@ impl Panel {
             return self.missed_key(k);
         }
         if self.typing {
-            self.slid = false;
-            let before = self.filter.clone();
+            let (before, at) = (self.filter.clone(), self.at);
             match k {
                 Key::Char(c) => self.type_in(c),
                 Key::Backspace => drop(self.filter.pop()),
@@ -407,6 +429,9 @@ impl Panel {
                 Key::Up => self.step(-1),
                 Key::Down => self.step(1),
                 _ => {}
+            }
+            if self.filter != before || self.at != at {
+                self.slid = false;
             }
             if self.filter != before {
                 // The first match, unless what is selected is one too.
@@ -423,8 +448,8 @@ impl Panel {
 
     /// What `d` does on the list: from its key, or from the help's find (board 31: ⏎ on a found row does it). `esc`: it came as Esc.
     pub(crate) fn list_do(&mut self, d: Do, esc: bool) -> Then {
-        let slid = std::mem::take(&mut self.slid);
         self.acted = None;
+        let at = self.at;
         match d {
             Do::Close if esc && self.narrowed() => {
                 self.filter.clear();
@@ -433,9 +458,8 @@ impl Panel {
                 self.arrange();
             }
             Do::Close => return Then::Close,
-            Do::Menu => self.open_menu(),
-
-            d @ (Do::Open
+            d @ (Do::Menu
+            | Do::Open
             | Do::Seen
             | Do::Snooze
             | Do::View
@@ -449,9 +473,13 @@ impl Panel {
             | Do::Host
             | Do::Wake
             | Do::CloseView) => {
-                if slid && self.selected().is_some() {
+                if self.selected().is_some() && std::mem::take(&mut self.slid) {
                     self.beyond = false;
                     self.brief(SLID.to_owned());
+                    return Then::Stay;
+                }
+                if d == Do::Menu {
+                    self.open_menu();
                     return Then::Stay;
                 }
                 return self.act(d);
@@ -463,6 +491,7 @@ impl Panel {
                 };
                 self.at = 0;
                 self.arrange();
+                self.slid = false;
             }
             Do::Filter => self.typing = true,
             Do::Help => self.help = true,
@@ -476,6 +505,9 @@ impl Panel {
             Do::NextGroup => self.group(true),
             Do::PrevGroup => self.group(false),
         }
+        if self.at != at {
+            self.slid = false;
+        }
         Then::Stay
     }
 
@@ -485,7 +517,6 @@ impl Panel {
         if !m.press || self.renaming.is_some() || self.typing {
             return Then::Stay;
         }
-        self.slid = false;
         self.message = None;
         self.until = None;
         if self.help {
@@ -510,7 +541,11 @@ impl Panel {
             } else if self.menu.is_some() {
                 self.menu_step(by);
             } else {
+                let at = self.at;
                 self.step(by);
+                if self.at != at {
+                    self.slid = false;
+                }
             }
             return Then::Stay;
         }
@@ -548,6 +583,7 @@ impl Panel {
             return Then::Stay;
         };
         self.select(line);
+        self.slid = false;
         if m.button == 2 {
             self.open_menu();
         }
@@ -561,8 +597,10 @@ impl Panel {
 
     /// panel.show_shells.
     pub fn show_shells(&mut self, on: bool) {
+        let was = self.selected.clone();
         self.show_shells = on;
         self.arrange();
+        self.settle(was);
     }
 
     /// Only the panes of that machine; its heading stays, with its health, also when it has none.
@@ -866,7 +904,7 @@ impl Panel {
                 };
                 match self.missed_rows.iter().position(is) {
                     Some(i) => self.missed_at = i,
-                    None => self.slid = true,
+                    None => self.missed_slid = true,
                 }
             }
             self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
@@ -893,7 +931,7 @@ impl Panel {
         self.missed_seen.clear();
         self.missed_at = 0;
         self.missed_on = None;
-        self.slid = false;
+        self.missed_slid = false;
         self.missed_top = 0;
         self.missed_arrange();
     }
@@ -923,14 +961,17 @@ impl Panel {
     }
 
     fn missed_key(&mut self, k: Key) -> Then {
+        let at = self.missed_at;
         let then = self.missed_move(k);
+        if self.missed_at != at {
+            self.missed_slid = false;
+        }
         self.missed_pin();
         then
     }
 
     fn missed_move(&mut self, k: Key) -> Then {
         let last = self.missed_rows.len().saturating_sub(1);
-        let slid = std::mem::take(&mut self.slid);
         let page = self.page.saturating_sub(1).max(1);
         match with_name(k, |n| self.keys.find(n)) {
             Some(Do::Close) if k == Key::Esc => self.missed_back(),
@@ -964,10 +1005,6 @@ impl Panel {
                 self.missed_at = last;
                 Then::Stay
             }
-            Some(Do::Open) if slid && !self.missed_rows.is_empty() => {
-                self.say(SLID);
-                Then::Stay
-            }
             Some(Do::Open) => self.missed_go(),
             _ => Then::Stay,
         }
@@ -978,6 +1015,10 @@ impl Panel {
         let Some(&(h, m)) = self.missed_rows.get(self.missed_at) else {
             return Then::Stay;
         };
+        if std::mem::take(&mut self.missed_slid) {
+            self.say(SLID);
+            return Then::Stay;
+        }
         let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
         if e.now == "gone" || host.server != Some(e.server) {
             self.say("that pane is gone");

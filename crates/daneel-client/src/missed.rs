@@ -113,7 +113,6 @@ impl List {
         &self.items
     }
 
-    /// One entry per item: a newer one for the same host, server and pane takes the older one's place, at the top.
     /// One entry per pane. The same event (that pane, that kind, never left since) keeps its entry, its id, its time and its place: a toast and
     /// the desktop notification ~10 s later both list one ask, and a list that moved under the panel's cursor sent Enter to another pane (F0).
     pub fn add(&mut self, mut e: Entry) {
@@ -210,6 +209,12 @@ impl List {
             .map_or("gone", |p| state_word(&p.state))
     }
 
+    /// Whether the last answer says the pane is no longer what the entry says: a notification takes seconds to be shown, and an ask answered
+    /// meanwhile is not made anew on top (audit A10). No answer says nothing.
+    pub fn over(e: &Entry, r: Option<&Reply>) -> bool {
+        r.is_some() && Self::now_in(e, r) != kind_word(e.kind)
+    }
+
     /// The panel's `missed`: `reply_of` gives the last answer of a host by its name.
     pub fn to_json<'a>(&self, reply_of: impl Fn(&str) -> Option<&'a Reply>) -> Value {
         Value::Array(
@@ -298,6 +303,16 @@ mod tests {
         assert_eq!(l.items[0].pane, 1);
         assert_eq!(l.items[0].kind, Kind::Error);
         assert_eq!(l.items.len(), 2);
+    }
+
+    #[test]
+    fn an_ask_answered_meanwhile_is_over() {
+        let e = entry("host-a", 1, Kind::Asks, 10);
+        let r = |s: &str| reply(100, vec![pane(1, 4, s, false)]);
+        assert!(!List::over(&e, Some(&r("blocked"))));
+        assert!(List::over(&e, Some(&r("busy"))));
+        assert!(List::over(&e, Some(&reply(100, Vec::new()))), "gone");
+        assert!(!List::over(&e, None));
     }
 
     /// The same kind after the item left it (answered, then asks again) is a new event.

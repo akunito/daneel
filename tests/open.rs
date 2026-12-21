@@ -829,6 +829,46 @@ fn prefix_a_passes_no_ask_that_still_waits() {
     a_to(&panes[2]);
 }
 
+/// Audit A7: the oldest ask is on a machine whose tabs cannot be opened (streamed). It is said once, and the next `prefix a` goes on.
+#[test]
+fn prefix_a_is_not_stuck_on_what_cannot_be_opened() {
+    let Some(d) = Desk::new("opstuck") else {
+        return;
+    };
+    let file = d.lab.h.path("c/daneel/config.json");
+    let c = std::fs::read_to_string(&file).expect("read");
+    let streamed = c.replace(r#""host-a":{}"#, r#""host-a":{"deliver":"streamed"}"#);
+    assert_ne!(c, streamed, "{c}");
+    std::fs::write(&file, streamed).expect("write");
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    let ask = |h: &str| {
+        d.lab
+            .h
+            .tmux(h, &["set-option", "-p", "-t", "main:1", "@claude", "ask"])
+    };
+    ask("host-a");
+    ask("host-b");
+    d.lab.wait("both ask", |v| {
+        v.to_string().matches("\"state\":\"blocked\"").count() == 2
+    });
+    let next = || {
+        d.here(&[
+            "run-shell",
+            &format!(
+                "DANEEL_CLIENT='#{{client_name}}' {} next || :",
+                env!("CARGO_BIN_EXE_daneel")
+            ),
+        ]);
+        d.here(&["display-message", "-p", "#{@daneel_host}"])
+            .trim()
+            .to_owned()
+    };
+    // host-a first or second (equal ages): in two presses the client is on host-b, and stays there while only host-a is left
+    let went = [next(), next()];
+    assert!(went.contains(&"host-b".to_owned()), "{went:?}");
+}
+
 /// Audit D3 M4: with a service that pushes, a client whose bar has no hosts line (here tmux's own) is told by tmux's message, not by a toast
 /// that nothing would show.
 #[test]

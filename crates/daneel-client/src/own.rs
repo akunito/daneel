@@ -655,27 +655,30 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
         .iter()
         .map(|(_, h, p)| {
             let (server, start) = h.server.map_or((0, 0), |s| (s.pid, s.start_time));
+            // with what it waits for: a pane that failed and now asks has not had that turn
+            let kind = crate::panel::rank(p.state).unwrap_or(9);
             if own == Some(h.name.as_str()) && server.to_string() == pid {
-                format!("%{}", p.pane_id)
+                format!("%{}:{kind}", p.pane_id)
             } else {
-                format!("{}/{server}-{start}/{}", h.name, p.pane_id)
+                format!("{}/{server}-{start}/{}:{kind}", h.name, p.pane_id)
             }
         })
         .collect();
-    let here = ids.iter().position(|i| i == pane || i == target);
+    let here = ids.iter().position(|i| {
+        i.rsplit_once(':')
+            .is_some_and(|(i, _)| i == pane || i == target)
+    });
     // Only the first `next` of a chain keeps where the client was; later ones find it where the last one put it, not long ago (there is no
     // telling whether it went away by hand and came back meanwhile; a chain is a few minutes of answering).
     let now = unix_now();
     let last = me
         .as_ref()
         .and_then(|m| get(config, &format!("DANEEL_NEXT_{}", m.pid)))
-        .filter(|v| {
-            me.as_ref()
-                .is_some_and(|m| in_chain(v, &m.at, now, config.next_chain))
-        });
-    let chain = last.is_some();
-    let been = last.as_deref().unwrap_or("").split(' ').skip(2);
-    let Some((to, been)) = turn(&ids, here, been) else {
+        .unwrap_or_default();
+    let chain = me
+        .as_ref()
+        .is_some_and(|m| in_chain(&last, &m.at, now, config.next_chain));
+    let Some((to, been)) = turn(&ids, here, been(&last, now, config.next_chain)) else {
         // An a that goes nowhere changes nothing.
         tell(
             config,
@@ -692,17 +695,25 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
     };
     let shown = show_as(config, client, &h.name, s, p.pane_id);
     // Also after an error: a tab may have been opened before a later step failed. Only where the client did move.
-    if let (Some(m), Ok(Some(after))) = (&me, place(config, &client.name))
-        && after.at != m.at
-    {
-        if !chain {
+    if let (Some(m), Ok(Some(after))) = (&me, place(config, &client.name)) {
+        let moved = after.at != m.at;
+        if moved && !chain {
             set(config, &format!("DANEEL_BACK_{}", m.pid), Some(&m.at));
         }
-        set(
-            config,
-            &format!("DANEEL_NEXT_{}", m.pid),
-            Some(&format!("{} {now} {}", after.at, been.join(" "))),
-        );
+        // one that cannot be opened has had its turn: it was chosen again each time (audit A7). No place where that began a chain: the client
+        // has not moved yet, and the first one that moves it keeps where it was
+        let at = if moved || chain {
+            after.at.as_str()
+        } else {
+            "-"
+        };
+        if moved || shown.is_err() {
+            set(
+                config,
+                &format!("DANEEL_NEXT_{}", m.pid),
+                Some(&format!("{at} {now} {}", been.join(" "))),
+            );
+        }
     }
     shown
 }
@@ -730,7 +741,17 @@ fn turn<'a>(
     Some((to, had))
 }
 
-/// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME PANE…`, the panes the chain has been at) recorded: the client is where
+/// What the last chain has been at (`PANE:KIND`), for `next.chain_s`, wherever the client went since; after that a new round begins at the top.
+fn been(recorded: &str, now: u64, chain: Duration) -> impl Iterator<Item = &str> {
+    let mut f = recorded.split(' ').skip(1);
+    let recent = f
+        .next()
+        .and_then(|t| t.parse().ok())
+        .is_some_and(|t| now.saturating_sub(t) < chain.as_secs());
+    f.filter(move |_| recent)
+}
+
+/// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME PANE:KIND…`, the panes the chain has been at) recorded: the client is where
 /// the last one put it, less than `next.chain_s` ago.
 fn in_chain(recorded: &str, at: &str, now: u64, chain: Duration) -> bool {
     recorded
@@ -1187,7 +1208,7 @@ pub fn whose(config: &Config) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        active_of, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup, turn,
+        active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup, turn,
     };
     use crate::Stale;
     use crate::panel::{Health, HostPanes, PaneRow, ServerId};
@@ -1392,6 +1413,25 @@ mod tests {
             turn(&ids, Some(0), "x y a".split(' ')),
             Some((1, vec!["a", "b"]))
         );
+    }
+
+    /// What the chain has been at is known for next.chain_s wherever the client went since (audit A8), also for one that could not be opened, which
+    /// did not move the client (A7: it was chosen again each time).
+    #[test]
+    fn what_a_chain_has_been_at() {
+        let s = Duration::from_secs(600);
+        let v = "$1:@2.%3 1000 %4:0 host-b/1-2/3:1";
+        assert_eq!(
+            been(v, 1100, s).collect::<Vec<_>>(),
+            ["%4:0", "host-b/1-2/3:1"]
+        );
+        assert_eq!(been(v, 1700, s).count(), 0, "long ago: a new round");
+        assert_eq!(been("", 1100, s).count(), 0);
+        assert_eq!(been("$1:@2.%3 1000", 1100, s).count(), 0, "an older one's");
+        // a failed first one: no chain, so the next one that moves keeps where the client was
+        let failed = "- 1000 host-a/1-2/3:0";
+        assert!(!in_chain(failed, "$1:@2.%3", 1001, s));
+        assert_eq!(been(failed, 1001, s).count(), 1);
     }
 
     /// next.chain_s: how long after the last `next` another one still goes on with its chain.

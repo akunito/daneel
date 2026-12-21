@@ -582,9 +582,19 @@ fn keep_notify(
                             None => (!engine.shown().contains(k)).then_some(i),
                         }
                     });
+                    let fresh: Vec<_> = fresh
+                        .filter_map(|i| entry_of_item(i, unix))
+                        .filter(|e| {
+                            let at = hosts.iter().position(|h| h.name == e.host);
+                            !at.is_some_and(|at| {
+                                let s = lock(&states[at]);
+                                crate::missed::List::over(e, s.last.as_ref().map(|l| &l.0))
+                            })
+                        })
+                        .collect();
                     let mut missed = lock(&toasting.missed);
-                    for i in fresh {
-                        missed.add_all(entry_of_item(i, unix));
+                    for e in fresh {
+                        missed.add(e);
                     }
                     drop(missed);
                     listed = keys

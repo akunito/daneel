@@ -2435,6 +2435,74 @@ mod tests {
         news(&mut p, &one);
         assert!(p.menu.is_none());
         assert_eq!(p.key(Key::Enter), Then::Stay);
+        // the menu is of the selected pane too (audit A4): . then z snoozed the wrong one
+        let mut p = start();
+        assert_eq!(p.key(Key::Char('.')), Then::Stay);
+        assert!(p.menu.is_none());
+        assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
+        // the ⏎ that only ends the typing of a filter chooses nothing; another letter does
+        let mut p = with(&two);
+        p.key(Key::Char('/'));
+        p.key(Key::Char('w'));
+        news(&mut p, &one);
+        p.key(Key::Enter);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        let mut p = with(&two);
+        p.key(Key::Char('/'));
+        news(&mut p, &one);
+        p.key(Key::Char('w'));
+        p.key(Key::Enter);
+        assert_eq!(p.key(Key::Enter), open(2));
+        // a click on a row is a choice, one beside the rows is none
+        let click = |p: &mut Panel, y: usize| {
+            p.mouse(daneel_term::Mouse {
+                button: 0,
+                x: 5,
+                y: y as u16,
+                press: true,
+            })
+        };
+        let mut p = start();
+        text(&mut p, 120, 30);
+        click(&mut p, 0);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        let mut p = start();
+        text(&mut p, 120, 30);
+        let y = p.rows.iter().position(Option::is_some).expect("a row");
+        click(&mut p, y);
+        assert_eq!(p.key(Key::Enter), open(2));
+        // a key that chooses nothing leaves it as it is
+        let mut p = start();
+        p.key(Key::Char('?'));
+        p.key(Key::Esc);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        // a configuration read again arranges the list too
+        let shell = "null";
+        let mut p = with(&wire(&[pane(1, 1, shell), pane(2, 2, r#""working""#)]));
+        p.show_shells(true);
+        while p.selected().is_some_and(|(_, r)| r.pane_id != 1) {
+            p.key(Key::Down);
+        }
+        assert_eq!(p.key(Key::Enter), open(1));
+        p.show_shells(false);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
+        // z keeps it in the list: what happens to it later is not that key's doing (audit A2)
+        let mut p = with(&two);
+        assert!(matches!(p.key(Key::Char('z')), Then::Snooze { .. }));
+        news(&mut p, &two);
+        let snoozed = two.replacen(
+            r#""state":"blocked""#,
+            r#""state":"blocked","snoozed_until":9999999999"#,
+            1,
+        );
+        news(&mut p, &snoozed);
+        assert!(
+            p.selected()
+                .is_some_and(|(_, r)| r.pane_id == 1 && r.snoozed > 0)
+        );
+        news(&mut p, &one);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
         // one's own key made it leave a filter: the next is what one goes on with
         let done = r#""done""#;
         let mut p = with(&wire(&[pane(1, 1, done), pane(2, 2, done)]));
@@ -2442,6 +2510,69 @@ mod tests {
         assert_eq!(p.key(Key::Char('x')), Then::Seen { server: 1, pane: 1 });
         news(&mut p, &wire(&[pane(1, 1, r#""idle""#), pane(2, 2, done)]));
         assert_eq!(p.key(Key::Char('x')), Then::Seen { server: 1, pane: 2 });
+    }
+
+    /// Audit A3, A4: the queue under the missed list and the list itself slide each by itself; the help's find opens an entry as ⏎ does.
+    #[test]
+    fn the_queue_and_the_missed_list_slide_each_by_itself() {
+        use crate::model::{SLID, Then};
+        use daneel_term::Key;
+        let news = |p: &mut Panel, answer: &str| {
+            p.news(
+                from_wire(&daneel_json::parse(answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+        };
+        // without the pane the queue's cursor is on
+        let mut p = missed_panel();
+        let (host, id) = p
+            .selected()
+            .map(|(h, r)| (h.name.clone(), r.pane_id))
+            .expect("one is selected");
+        assert_eq!(
+            (host.as_str(), id),
+            ("host-a", 2),
+            "the fixture's first ask"
+        );
+        let less = MISSED.replacen(
+            r#""window_id": 2, "pane_id": 2, "#,
+            r#""window_id": 2, "pane_id": 72, "#,
+            1,
+        );
+        assert_ne!(less, MISSED);
+        p.key(Key::Char('N'));
+        news(&mut p, &less);
+        assert!(
+            matches!(p.key(Key::Enter), Then::Join { pane: 0, .. }),
+            "its entry did not move"
+        );
+        p.key(Key::Esc);
+        assert_eq!(p.key(Key::Enter), Then::Stay, "the queue's did");
+        assert_eq!(p.message.as_deref(), Some(SLID));
+        // the entry goes, and ⏎ on the help's found row is the same ⏎
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        let from = MISSED.find(r#"{"id": 9, "#).expect("the entry");
+        let to = from + MISSED[from..].find("}, {").expect("one after it") + 3;
+        let gone = format!("{}{}", &MISSED[..from], &MISSED[to..]);
+        news(&mut p, &gone);
+        p.key(Key::Char('?'));
+        for c in "/open".chars() {
+            p.key(Key::Char(c));
+        }
+        p.key(Key::Enter);
+        if p.help {
+            p.key(Key::Enter);
+        }
+        assert!(!p.help && p.missed_open);
+        assert_eq!(p.message.as_deref(), Some(SLID));
+        // shown anew, it starts anew
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        news(&mut p, &gone);
+        p.missed_open = false;
+        p.key(Key::Char('N'));
+        assert_ne!(p.key(Key::Enter), Then::Stay);
     }
 
     /// An empty list says so, and the queue's footer has no `N missed`.
