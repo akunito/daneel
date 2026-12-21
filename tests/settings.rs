@@ -603,7 +603,7 @@ fn apply_reloads_a_running_service_by_itself() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\necho \"$*\" >>'{0}'\ncase \"$*\" in *restart*) mkdir '{1}.busy' || echo OVERLAP >>'{0}'; if [ -f '{1}' ]; then sleep 1; fi; rmdir '{1}.busy'; echo done >>'{0}' ;; esac\n",
+            "#!/bin/sh\necho \"$*\" >>'{0}'\ncase \"$*\" in *restart*) mkdir '{1}.busy' || echo OVERLAP >>'{0}'; if [ -f '{1}' ]; then sleep 1; fi; while [ -f '{1}.hang' ]; do sleep 0.1; done; rmdir '{1}.busy'; echo done >>'{0}' ;; esac\n",
             calls.display(),
             root.join("slow").display()
         ),
@@ -706,6 +706,16 @@ fn apply_reloads_a_running_service_by_itself() {
     p.send(&["C-c"]);
     p.sees("rc 0");
     assert_eq!(restarts(), 4, "left before the reload was done");
+    // and for the one that was asked for meanwhile
+    toggle("reloading the service");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("after the reload that runs");
+    p.send(&["C-c"]);
+    let s = p.sees("rc 0");
+    assert!(!s.contains("R reload"), "{s}");
+    assert_eq!(restarts(), 6, "left before the second one was done");
     std::fs::remove_file(root.join("slow")).expect("remove");
     // the one that answers is not the user service's and keeps its settings: said, and R stays
     std::fs::write(&keeps, "").expect("write");
@@ -737,7 +747,10 @@ fn apply_reloads_a_running_service_by_itself() {
     let fake = bin.join("tmux");
     std::fs::write(
         &fake,
-        format!("#!/bin/sh\necho \"$*\" >>'{}'\necho 1\n", asked.display()),
+        format!(
+            "#!/bin/sh\necho \"$*\" >>'{}'\ncase \"$*\" in *list-clients*) echo '$0 x' ;; *) echo 1 ;; esac\n",
+            asked.display()
+        ),
     )
     .expect("write");
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -748,6 +761,38 @@ fn apply_reloads_a_running_service_by_itself() {
     p.sees("bogus_key");
     let t = std::fs::read_to_string(&asked).unwrap_or_default();
     assert!(!t.contains("display-message"), "{t}");
+    // left while a reload runs that then fails: the client is told, long enough to read it
+    let good = format!("{good}\n[tmux]\nsocket = \"/x\"\n");
+    std::fs::write(p.dir.join("config.toml"), good).expect("write");
+    toggle("reloading the service");
+    p.send(&["C-c"]);
+    until(
+        "the client to be told",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            let t = std::fs::read_to_string(&asked).unwrap_or_default();
+            let told = t.lines().any(|l| {
+                l.contains("display-message -d 4000 -c x")
+                    && l.contains("not reloaded: ")
+                    && l.contains("still has its old settings")
+            });
+            if told { Ok(()) } else { Err(t) }
+        },
+    );
+    // a manager that hangs does not hold the popup: once more, and it is left, which the client is told (re-audit of hc5: up to 100 s)
+    std::fs::write(root.join("slow.hang"), "").expect("write");
+    toggle("reloading the service");
+    p.send(&["C-c"]);
+    let s = p.sees("esc leaves without it");
+    assert!(!s.contains("R reload"), "a key that does nothing: {s}");
+    p.send(&["C-c"]);
+    p.sees("rc 0");
+    let t = std::fs::read_to_string(&asked).unwrap_or_default();
+    assert!(
+        t.contains("left before the service was reloaded: daneel client reload"),
+        "{t}"
+    );
 }
 
 /// Audit of hc5: `client reload` while the files change again: the service that comes back has read the later ones, and so does the check

@@ -474,6 +474,8 @@ pub struct Settings {
     host_list: Vec<String>,
     /// esc with changes pending asks once.
     leaving: bool,
+    /// Left, and still here for the service's reload: no key but esc and C-c does anything.
+    pub(crate) closing: bool,
 }
 
 /// What the cursor is on, whatever its row becomes.
@@ -533,6 +535,7 @@ impl Settings {
             doctor_runs: 0,
             host_list: Vec::new(),
             leaving: false,
+            closing: false,
         };
         s.rehost();
         s
@@ -2462,23 +2465,35 @@ pub fn popup(
             }
         }
     }
-    let mut show = |s: &Settings| {
+    let mut drawn = false;
+    let wrong = reloads.wait(&mut s, &rx, &mut |s| {
         let (w, h) = terminal.size();
         let _ = terminal.show(s.render(w, h));
-    };
-    let wrong = reloads.wait(&mut s, &rx, &mut show);
-    join_doctors(&mut s, &mut doctors, &mut show);
-    if let Some(why) = wrong
+        // the first time only to show it
+        if !std::mem::replace(&mut drawn, true) {
+            return false;
+        }
+        let events = terminal.wait(Some(woken.as_fd()), std::time::Duration::from_secs(1));
+        if events.contains(&Event::Ready) {
+            let _ = woken.read(&mut [0; 16]);
+        }
+        events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Quit | Event::Key(Key::Esc) | Event::Key(Key::Ctrl('c'))
+            )
+        })
+    });
+    join_doctors(&mut s, &mut doctors, &mut |s| {
+        let (w, h) = terminal.size();
+        let _ = terminal.show(s.render(w, h));
+    });
+    if let Some(what) = wrong
         && let Ok(c) = Layers::load(dir).and_then(|l| l.config())
         && let Some(client) = daneel_client::own::whose(&c)
     {
-        daneel_client::own::tell(
-            &c,
-            &client,
-            daneel_client::toast::Kind::Failure,
-            "settings",
-            &format!("the service was not reloaded: {why}"),
-        );
+        // the service has other settings and takes no toast; long, as the popup closes right after it
+        daneel_client::own::tell_long(&c, &client, &what);
     }
     Ok(())
 }
@@ -2567,6 +2582,9 @@ fn name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Nothing to tell when the popup is gone: a service reads the files when it starts.
+const NO_SERVICE: &str = "no service is running";
+
 /// The service reads the configuration again, in a thread that wakes the loop when it is done: one at a time (audit of hc5: the second of two at
 /// once found no service in the gap of the first one's restart, and the first one's own check met settings newer than its own).
 struct Reloads<'a> {
@@ -2610,7 +2628,7 @@ impl Reloads<'_> {
                             matches!(daneel_client::running(&r), daneel_client::Running::None)
                         });
                     let result = if none {
-                        Err("no service is running".to_owned())
+                        Err(NO_SERVICE.to_owned())
                     } else {
                         reload()
                     };
@@ -2658,27 +2676,48 @@ impl Reloads<'_> {
     }
 
     /// Leaving: a reload that was begun is waited for, one more after it too (left at once it was never sent, and the service kept the old
-    /// settings: audit of hc5). What went wrong then, for the client: nobody sees this popup any more.
+    /// settings: audit of hc5). `turn` shows it and waits for something to happen; true: left all the same (a manager that hangs held the popup
+    /// for up to 100 s), and the reload ends with this program (daneel-sys `new_session`, PDEATHSIG; seen with a systemctl that hangs), though
+    /// systemd goes on with what it was asked. What to tell the client then, or of a reload that failed: nobody sees this popup any more.
     fn wait(
         &mut self,
         s: &mut Settings,
         rx: &std::sync::mpsc::Receiver<Heard>,
-        show: &mut dyn FnMut(&Settings),
+        turn: &mut dyn FnMut(&Settings) -> bool,
     ) -> Option<String> {
         let mut wrong = None;
+        // no key counts for the first half second: an esc that is held would leave before the reload was sent
+        let mut first = Some(std::time::Duration::from_millis(500));
+        s.closing = self.runs.is_some();
         while self.runs.is_some() {
-            s.said = Some("waiting for the service to read the configuration…".to_owned());
-            show(s);
-            match rx.recv() {
-                Ok(Heard::Reloaded(done, keys, result)) => {
-                    wrong = result.as_ref().err().cloned();
+            s.said = Some(
+                "waiting for the service to read the configuration · esc leaves without it"
+                    .to_owned(),
+            );
+            let heard = match first.take() {
+                Some(d) => {
+                    turn(s);
+                    rx.recv_timeout(d).ok()
+                }
+                None => rx.try_recv().ok(),
+            };
+            match heard {
+                Some(Heard::Reloaded(done, keys, result)) => {
+                    wrong = result.as_ref().err().filter(|e| *e != NO_SERVICE).cloned();
                     self.heard(s, done, keys, result);
                 }
-                Ok(Heard::Doctor(..)) => {}
-                Err(_) => break,
+                Some(Heard::Doctor(..)) => {}
+                None if turn(s) => {
+                    return Some(
+                        "left before the service was reloaded: daneel client reload if it keeps its old settings"
+                            .to_owned(),
+                    );
+                }
+                None => {}
             }
         }
-        wrong
+        s.closing = false;
+        wrong.map(|e| format!("the service was not reloaded: {e}"))
     }
 }
 
@@ -5353,6 +5392,50 @@ pub(crate) mod tests {
         }
         join_doctors(&mut s, &mut handles, &mut |_| frames += 1);
         assert_eq!(frames, 0);
+    }
+
+    /// Re-audit of hc5: leaving while a reload runs. A key held down does not leave before the reload was sent; meanwhile R is not offered; no
+    /// service running is nothing to tell, any other failure is.
+    #[test]
+    fn leaving_waits_for_the_reload() {
+        for (says, told) in [
+            (Err(NO_SERVICE.to_owned()), None),
+            (Ok(()), None),
+            (
+                Err("no answer".to_owned()),
+                Some("the service was not reloaded: no answer".to_owned()),
+            ),
+        ] {
+            let mut s = table();
+            s.reload = vec!["bar.clock".to_owned()];
+            let (_woken, wake) = std::io::pipe().expect("a pipe");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut r = Reloads {
+                wake: &wake,
+                tx: tx.clone(),
+                runtime: None,
+                runs: Some(std::thread::Builder::new().spawn(|| {}).expect("a thread")),
+                next: None,
+            };
+            let mut n = 0;
+            let mut sender = None;
+            let got = r.wait(&mut s, &rx, &mut |s| {
+                assert!(s.closing);
+                n += 1;
+                if n == 1 {
+                    let (tx, says) = (tx.clone(), says.clone());
+                    let answer = std::thread::Builder::new().spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: the reload takes a while
+                        let _ = tx.send(Heard::Reloaded(None, Vec::new(), says));
+                    });
+                    sender = answer.ok();
+                }
+                true
+            });
+            assert_eq!((got, n), (told, 1));
+            assert!(!s.closing && r.runs.is_none());
+            sender.expect("a thread").join().expect("join");
+        }
     }
 
     /// Re-review 2: after esc and D again, the first run's report is not the second's.

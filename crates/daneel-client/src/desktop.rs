@@ -444,7 +444,14 @@ fn closing(id: u32, limit: Duration) -> Result<(), NotClosed> {
             let said = String::from_utf8_lossy(&f.stderr);
             // a refusal and a server without the method answer too, and it is still there (measured on a private bus, systemd 262: `Call
             // failed: Access denied`, `Call failed: … does not understand message CloseNotification`)
-            let there = said.contains("denied") || said.contains("does not understand");
+            // `Unknown method …` is sd-bus's own wording, `No such method …` GLib's (the second one not measured)
+            let there = [
+                "denied",
+                "does not understand",
+                "nknown method",
+                "o such method",
+            ];
+            let there = there.iter().any(|w| said.contains(w));
             if said.trim_start().starts_with("Call failed:") && !there {
                 Ok(())
             } else {

@@ -240,7 +240,9 @@ impl Settings {
                 dim_style(),
             ),
         };
-        let foot = if self.prompt.is_some() {
+        let foot = if self.closing {
+            "esc close"
+        } else if self.prompt.is_some() {
             "⏎ go · esc cancels"
         } else if let Some(a) = self.adding.as_ref().filter(|a| a.step < 4) {
             match a.step {
@@ -1733,7 +1735,7 @@ impl Settings {
         {
             line!(x, "apply reloads · snoozes end", dim_style());
         }
-        if !self.reload.is_empty() && y < end {
+        if !self.reload.is_empty() && !self.closing && y < end {
             f.put(x, y, "R reload the service now", words_style(), rw);
             y += 1;
         }

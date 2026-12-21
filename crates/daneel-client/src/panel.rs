@@ -33,14 +33,28 @@ impl Answer {
     }
 }
 
-/// Whether anything is known: a service that has just started lists its hosts before one has answered. What says that nothing waits, is there
-/// or was found asks this first (hand check b5b1d7c N6, as a class: not read is not empty).
-pub fn known(hosts: &[HostPanes]) -> bool {
-    hosts.is_empty() || hosts.iter().any(|h| h.health != Health::Unknown)
+/// What is said where nothing is in the queue, when that does not mean that nothing waits; None: nothing does. Whatever says that nothing
+/// waits, is there or was found asks this first (hand check b5b1d7c N6, as a class: not read is not empty). A service that has just started
+/// lists its hosts before one has answered, and this machine's own answers long before the ssh ones.
+pub fn unread(hosts: &[HostPanes]) -> Option<std::borrow::Cow<'static, str>> {
+    let n = not_read(hosts);
+    if n > 0 && n == hosts.len() {
+        Some("no host has answered yet".into())
+    } else if n > 0 {
+        let s = if n == 1 { "" } else { "s" };
+        Some(format!("nothing yet · {n} host{s} not read").into())
+    } else if !hosts.is_empty() && !hosts.iter().any(HostPanes::counts) {
+        Some("no host answers".into())
+    } else {
+        None
+    }
 }
 
-/// What is said instead.
-pub const NOT_YET: &str = "no host has answered yet";
+/// How many hosts have not answered since the service started.
+pub fn not_read(hosts: &[HostPanes]) -> usize {
+    let new = |h: &&HostPanes| h.health == Health::Unknown;
+    hosts.iter().filter(new).count()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostPanes {

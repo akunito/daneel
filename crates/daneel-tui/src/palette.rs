@@ -9,6 +9,7 @@ use daneel_core::place::Spot;
 use daneel_core::state::AgentState;
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -92,7 +93,7 @@ pub(crate) struct Item {
     key: Option<String>,
     weight: u32,
     lately: bool,
-    why_not: Option<&'static str>,
+    why_not: Option<Cow<'static, str>>,
 }
 
 pub struct Palette {
@@ -111,7 +112,9 @@ pub struct Palette {
     home: Option<String>,
     now: i64,
     /// Why there are no hosts to look at, until there are.
-    no_hosts: Option<&'static str>,
+    no_hosts: Option<Cow<'static, str>>,
+    /// Hosts that have not answered yet: what is looked for may be there.
+    unread: usize,
     /// Board 43 D: nothing matches, and this item is at most 2 typos away: offered, never run (↓ selects it).
     closest: Option<usize>,
     /// ↓ took it: it is all the list has.
@@ -189,7 +192,8 @@ impl Palette {
             own,
             home,
             now,
-            no_hosts: Some("the service has not answered yet"),
+            no_hosts: Some("the service has not answered yet".into()),
+            unread: 0,
             styled: Vec::new(),
             right: String::new(),
         };
@@ -199,14 +203,14 @@ impl Palette {
 
     /// No hosts to show, and why: what `next` says.
     pub fn no_hosts(&mut self, why: &'static str) {
-        self.no_hosts = Some(why);
+        self.no_hosts = Some(why.into());
         self.build(&[]);
     }
 
     /// Every item anew, from what the service says now; the selected one stays selected where it still is.
     pub fn news(&mut self, hosts: &[HostPanes]) {
-        self.no_hosts =
-            (!daneel_client::panel::known(hosts)).then_some(daneel_client::panel::NOT_YET);
+        self.unread = daneel_client::panel::not_read(hosts);
+        self.no_hosts = daneel_client::panel::unread(hosts);
         self.build(hosts);
     }
 
@@ -248,7 +252,7 @@ impl Palette {
                     .find(|k| k.1 == id && state.is_empty())
                     .map(|k| k.0.clone()),
                 why_not: (run == Run::Next && nothing_waits)
-                    .then_some(self.no_hosts.unwrap_or("nothing needs you")),
+                    .then(|| self.no_hosts.clone().unwrap_or("nothing needs you".into())),
                 id: full,
                 label: label.to_owned(),
                 state_at: None,
@@ -530,8 +534,8 @@ impl Palette {
                 }
                 if let Some(i) = self.selected() {
                     let it = &self.items[i];
-                    match it.why_not {
-                        Some(why) => self.said = Some(why.to_owned()),
+                    match &it.why_not {
+                        Some(why) => self.said = Some(why.to_string()),
                         None => return Then::Run(it.run.clone(), it.id.clone()),
                     }
                 }
@@ -690,8 +694,10 @@ impl Palette {
         let w = f.width();
         let typed = self.needle.trim_start_matches(['>', '#', '@']).trim_start();
         // hosts and sessions are looked for in what the service says
-        if let Some(why) = self.no_hosts
+        let known = self.items.iter().any(|i| i.kind == Kind::Host);
+        if let Some(why) = &self.no_hosts
             && self.needle.starts_with(['@', '#'])
+            && !known
         {
             f.put(1, y, why, dim_style(), w);
             return;
@@ -702,7 +708,17 @@ impl Palette {
         }
         let x = f.put(1, y, "Nothing matches \"", text_style(), w);
         let x = f.put(x, y, typed, bold(text_style()), w);
-        f.put(x, y, "\".", text_style(), w);
+        let x = f.put(x, y, "\".", text_style(), w);
+        // not read is not empty: it may be on one of those
+        if !self.needle.starts_with('>') {
+            let said = match (&self.no_hosts, self.unread) {
+                (_, n @ 1..) => format!("{n} host{} not read yet", if n == 1 { "" } else { "s" }),
+                (Some(why), 0) => why.to_string(),
+                (None, 0) => String::new(),
+            };
+            let (x, y) = if big { (1, y + 1) } else { (x + 1, y) };
+            f.put(x, y, &said, dim_style(), w);
+        }
         let Some(c) = self.closest.and_then(|c| self.items.get(c)) else {
             return;
         };
@@ -718,7 +734,7 @@ impl Palette {
             w,
         );
         let x = f.put(x, y + 2, &c.label, bold(text_style()), w);
-        let word = match c.why_not {
+        let word = match &c.why_not {
             Some(why) => format!("  {} · {why}", c.kind.word()),
             None => format!("  {}", c.kind.word()),
         };
@@ -743,7 +759,7 @@ impl Palette {
         let it = &self.items[i];
         let tail = &mut self.right;
         tail.clear();
-        match it.why_not {
+        match &it.why_not {
             Some(why) => tail.push_str(why),
             None => {
                 for part in [
@@ -1173,6 +1189,38 @@ mod tests {
                 };
                 assert!(t.contains(why), "{q}: {t}");
             }
+        }
+    }
+
+    /// Re-audit of hc5: a search with no sigil looks for hosts and sessions too, and one host of three is not every host.
+    #[test]
+    fn a_search_with_hosts_not_read_says_so() {
+        for (w, h) in [(100, 24), (100, 10)] {
+            let mut p = Palette::new(Uses::default(), Vec::new(), None, None, NOW);
+            p.no_hosts("old settings: daneel client reload");
+            typed(&mut p, "zzqqzz");
+            let t = text(&p.render(w, h));
+            assert!(t.contains("old settings: daneel client reload"), "{t}");
+            let mut p = palette("", r#""busy""#);
+            let mut hosts = from_wire(
+                &daneel_json::parse(
+                    r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[]},{"host":"host-b","ok":false,"current":false}]}"#,
+                )
+                .expect("JSON"),
+            );
+            let Some(daneel_client::panel::Answer::Hosts(hosts)) = hosts.take() else {
+                panic!("no hosts");
+            };
+            p.news(&hosts);
+            typed(&mut p, ">next");
+            p.key(Key::Enter);
+            assert_eq!(p.said.as_deref(), Some("nothing yet · 1 host not read"));
+            for _ in 0..5 {
+                p.key(Key::Backspace);
+            }
+            typed(&mut p, "zzqqzz");
+            let t = text(&p.render(w, h));
+            assert!(t.contains("1 host not read"), "{t}");
         }
     }
 

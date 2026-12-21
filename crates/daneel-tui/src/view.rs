@@ -420,13 +420,21 @@ impl Panel {
         // Snoozed: off the queue (board Panel counts it out of "need you", and shows it).
         let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
         let online = self.hosts.iter().filter(|h| h.health == Health::Ok).count();
+        let unread = daneel_client::panel::not_read(&self.hosts);
         let need = match need {
             // not read is not empty (hand check b5b1d7c N6)
             _ if self.trouble == Some(crate::model::ASKING) => "asking…".to_owned(),
             _ if self.trouble.is_some() && f.width() < 40 => "not known".to_owned(),
             _ if self.trouble.is_some() => "what waits is not known".to_owned(),
-            _ if !daneel_client::panel::known(&self.hosts) => "asking the hosts…".to_owned(),
-            0 => "nothing needs you".to_owned(),
+            0 if unread > 0 && unread == self.hosts.len() => "asking the hosts…".to_owned(),
+            0 if unread > 0 && f.width() < 56 => {
+                format!(
+                    "{unread} host{} not read",
+                    if unread == 1 { "" } else { "s" }
+                )
+            }
+            0 => daneel_client::panel::unread(&self.hosts)
+                .map_or("nothing needs you".to_owned(), |w| w.into_owned()),
             1 => "1 needs you".to_owned(),
             n => format!("{n} need you"),
         };
@@ -536,7 +544,7 @@ impl Panel {
         }
         // board 43 C: how many of all are shown, at the end of the field; the filter keeps the rest of it
         let mut count = [0u8; 48];
-        let count = if self.narrowed() && self.trouble.is_none() {
+        let count = if self.narrowed() && self.trouble.is_none() && !self.unread() {
             use std::io::Write as _;
             let mut c = &mut count[..];
             let _ = write!(c, "{} of {}", self.counted.0, self.counted.1);
@@ -842,6 +850,11 @@ impl Panel {
     }
 
     /// Board 43 C: nothing matches. What was searched, where only a last snapshot was, and how to get out.
+    /// No host has answered: there is nothing yet to count or to look in.
+    fn unread(&self) -> bool {
+        !self.hosts.is_empty() && daneel_client::panel::not_read(&self.hosts) == self.hosts.len()
+    }
+
     fn no_match(&self, f: &mut Frame, above: usize, body: usize) {
         let all = self.counted.1;
         let room = body;
@@ -857,6 +870,11 @@ impl Panel {
             let said = format!("No session matches \"{}\".", tail(&self.filter, 40));
             y += wrapped(f, 1, y, &said, text_style(), room);
             let n = searched().count();
+            if n == 0 && self.unread() {
+                let said = "No host has answered yet.";
+                wrapped(f, 1, y, said, faint_style(), room.saturating_sub(y - above));
+                return;
+            }
             let s = if n == 1 { "" } else { "s" };
             let said =
                 format!("Searched host, tab, folder, program, state and title on {n} host{s}.");
@@ -1913,6 +1931,9 @@ mod tests {
         use daneel_client::panel::Answer;
         let rows = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
         let unknown = r#"{"hosts":[{"host":"host-a","ok":false,"current":false},{"host":"host-b","ok":false,"current":false}]}"#;
+        // the usual moment after a restart: this machine's own host has answered, the others not yet (re-audit of hc5)
+        let some = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[]},{"host":"host-b","ok":false,"current":false},{"host":"host-c","ok":false,"current":false}]}"#;
+        let failed = r#"{"hosts":[{"host":"host-b","ok":false,"current":true,"age_ms":90000000,"error":{"code":"timeout","message":"no answer"},"panes":[]}]}"#;
         let read = |t: &str| from_wire(&daneel_json::parse(t).expect("JSON")).expect("an answer");
         for before in [None, Some(Answer::Hosts(Vec::new())), Some(read(rows))] {
             for now in [
@@ -1922,6 +1943,8 @@ mod tests {
                 Some(Answer::NoService),
                 Some(Answer::Silent),
                 Some(read(unknown)),
+                Some(read(some)),
+                Some(read(failed)),
             ] {
                 if now.is_none() && before.is_some() {
                     continue;
@@ -1954,6 +1977,9 @@ mod tests {
                     if now.is_none() {
                         assert!(t.contains("asking…"), "{at}:\n{t}");
                     }
+                    if now == Some(read(some)) {
+                        assert!(t.contains("2 hosts not read"), "{at}:\n{t}");
+                    }
                     let mut filtered = |q: &str| {
                         for c in q.chars() {
                             p.key(daneel_term::Key::Char(c));
@@ -1962,10 +1988,10 @@ mod tests {
                         p.key(daneel_term::Key::Esc);
                         t
                     };
-                    if !matches!(now, Some(Answer::Hosts(_))) {
-                        let t = filtered("/x");
-                        assert!(!t.contains(" of "), "{at}, the filter's count:\n{t}");
-                    }
+                    let t = filtered("/x");
+                    let known = now == Some(read(some)) || now == Some(read(failed));
+                    let count = t.contains(" of ") || t.contains("on 0 hosts");
+                    assert!(known || !count, "{at}, the filter's count:\n{t}");
                     // a service that has just started has missed nothing: only without an answer is it not known
                     if matches!(now, Some(Answer::Hosts(_))) {
                         continue;

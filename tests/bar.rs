@@ -1939,12 +1939,12 @@ fn buttons_lab_with(
     // `busctl-gone` it says what busctl prints for an error the bus answers (measured, systemd 260: `Call failed: …`, rc 1; without a bus
     // `Failed to connect to …`)
     let busctl = format!(
-        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: no such notification' >&2; exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: Access denied' >&2; exit 1; fi\n",
+        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: no such notification' >&2; exit 1; fi\nif [ -f '{denied}' ]; then echo \"Call failed: $(cat '{denied}')\" >&2; exit 1; fi\n",
         l.h.path("busctl-said").display(),
         l.h.path("busctl-hangs").display(),
         l.h.path("busctl-fails").display(),
         l.h.path("busctl-gone").display(),
-        l.h.path("busctl-denied").display()
+        denied = l.h.path("busctl-denied").display()
     );
     for (name, body) in [
         ("notify-send", script.as_str()),
@@ -2355,10 +2355,24 @@ fn an_error_of_the_bus_leaves_nothing_behind() {
 /// Audit of hc5: a refusal is an error the bus answers too, and the notification is still there.
 #[test]
 fn a_refused_close_is_left_behind() {
-    let Some((l, said, calls, _, _service)) = one_shown("btn-denied") else {
+    // the bus's own words, and those of sd-bus and GLib for a server without the method (the second one measured, systemd 260)
+    for (i, words) in [
+        "Access denied",
+        "Unknown method CloseNotification or interface x.",
+        "No such method",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        refused(&format!("btn-denied{i}"), words);
+    }
+}
+
+fn refused(name: &str, words: &str) {
+    let Some((l, said, calls, _, _service)) = one_shown(name) else {
         return;
     };
-    std::fs::write(l.h.path("busctl-denied"), "").expect("write");
+    std::fs::write(l.h.path("busctl-denied"), words).expect("write");
     l.set_state("host-a", "ask");
     the_fake(&calls, 1);
     wait_said(&l.h.runtime().join("daneel/notify"), "7 is left", |t| {

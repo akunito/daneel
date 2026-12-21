@@ -868,8 +868,8 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
             }
         }
     }
-    if !crate::panel::known(hosts) {
-        return crate::panel::NOT_YET.to_owned();
+    if let Some(why) = crate::panel::unread(hosts) {
+        return why.into_owned();
     }
     let mut said = String::from("nothing needs you");
     if working > 0 {

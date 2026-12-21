@@ -332,14 +332,14 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
             }
         }
     }
-    let known = crate::panel::known(hosts);
-    let title = if !known {
-        crate::panel::NOT_YET.to_owned()
-    } else if asks + error + done == 0 {
-        "nothing needs you".to_owned()
-    } else {
+    let unread = crate::panel::unread(hosts);
+    let title = if asks + error + done > 0 {
         format!("needs you · {asks} asks · {error} error · {done} done")
+    } else {
+        unread.as_deref().unwrap_or("nothing needs you").to_owned()
     };
+    // greyed: why there is nothing to do it to
+    let none = |what: &str, why: &str| format!("{what} · {}", unread.as_deref().unwrap_or(why));
     let mut entries = vec![
         item("Panel", "", r.panel("")),
         item("Only what asks", "!", r.panel(" asks")),
@@ -347,13 +347,8 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     ];
     entries.push(if asks + error + done > 0 {
         item("Next that needs you", "a", r.run("next"))
-    } else if known {
-        grey("Next that needs you · nothing waits", "a")
     } else {
-        grey(
-            format!("Next that needs you · {}", crate::panel::NOT_YET),
-            "a",
-        )
+        grey(none("Next that needs you", "nothing waits"), "a")
     });
     entries.push(item("Back", "b", r.run("back")));
     entries.push(Entry::Line);
@@ -367,10 +362,10 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     } else if done > 0 {
         grey("Mark all done seen · only this machine's (R1b)", "x")
     } else {
-        grey("Mark all done seen · none is done", "x")
+        grey(none("Mark all done seen", "none is done"), "x")
     });
     entries.push(match (asks, snoozed) {
-        (0, 0) => grey("Snooze all asks · none asks", "z"),
+        (0, 0) => grey(none("Snooze all asks", "none asks"), "z"),
         (0, s) => item(format!("Unsnooze all ({s})"), "z", r.run("unsnooze --all")),
         (a, _) => item(format!("Snooze all asks ({a})"), "z", r.run("snooze --all")),
     });
@@ -969,10 +964,19 @@ mod tests {
         // audit of hc5: hosts that have not answered yet are not hosts where nothing waits
         let mut early = gone.clone();
         early.health = Health::Unknown;
-        let m = counts(&[early], None, &R);
-        assert_eq!(m.title, "no host has answered yet");
-        assert!(!format!("{:?}", m.entries).contains("nothing waits"));
-        assert_eq!(counts(&[gone], None, &R).title, "nothing needs you");
+        let here = host("host-a", Health::Ok, Some(1), Vec::new());
+        for (hosts, title) in [
+            (vec![early.clone()], "no host has answered yet"),
+            (vec![here, early], "nothing yet · 1 host not read"),
+            (vec![gone], "no host answers"),
+        ] {
+            let m = counts(&hosts, None, &R);
+            assert_eq!(m.title, title);
+            let said = format!("{:?}", m.entries);
+            for no in ["nothing waits", "none is done", "none asks"] {
+                assert!(!said.contains(no), "{title}: {said}");
+            }
+        }
     }
 
     #[test]

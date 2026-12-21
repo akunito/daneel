@@ -232,7 +232,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | In the picture | Today | What is missing |
 |---|---|---|
 | A: the footer `n new session on a host…   ? keys   esc close` | Yes, with nothing to open: `n` is a new session on the selected row's host (its folder), or on the host of the selected heading; under 80 columns the hints are apart by ` · ` | |
-| A: the title `daneel  nothing needs you · 3 hosts · 3 online` | `· N online` is left out when every host is online | |
+| A: the title `daneel  nothing needs you · 3 hosts · 3 online` | `· N online` is left out when every host is online; with nothing in the queue and hosts that have not answered yet `nothing yet · N hosts not read`, with none answering `no host answers` | |
 | A: the bar's hosts row after `prefix b`: `desk here · nothing running`, `laptop ● 21 ms · nothing running`, `server ● 34 ms · nothing open` | `desk here · nothing running` (shells or idle agents only), `server ● · nothing open` (no pane at all); a host with panes the service could not read says neither | The delay (`21 ms`): a host answers in rounds, nothing is measured per answer (R1b: it waits for kept connections) |
 | A: toast of `prefix a` on an empty queue: `nothing needs you · 2 working · 1 snoozed, listed in the panel` | `next nothing needs you · 2 working · 1 snoozed`; the tail does not fit in 48 cells | |
 | B: tab menu hides Move to ▸, Continue here, Fork here… on a lone machine | No | The three are not built (greyed "not built yet" in the panel row menu); they come with R1b |
