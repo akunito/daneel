@@ -17,6 +17,7 @@ pub mod settings;
 mod settings_draw;
 mod setup;
 mod tab;
+pub mod unloaded;
 mod view;
 
 pub use daneel_client::utc_offset;

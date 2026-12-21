@@ -433,6 +433,20 @@ fn the_bar_menus_open_on_their_client() {
             Ok(())
         }
     });
+    // New session on… of the tab menu: the dialog (a popup), on the tab's machine, for each kind of tab
+    for tab in [window, view] {
+        open(&["tab-new", tab, "W"]);
+        shows("the new session dialog", &[" new session "]);
+        key("Escape");
+        daneel_lab::until("the dialog closed", ms(3000), ms(20), || {
+            let s = screens();
+            if s.contains(" new session ") {
+                Err(s)
+            } else {
+                Ok(())
+            }
+        });
+    }
     // not a window: refused before anything opens
     let out = l
         .daneel(&["menu", "export", "%1", "W"])
@@ -3180,4 +3194,70 @@ fn the_view_header_says_where_and_what() {
         "host-b \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
     );
     s.ok(&["kill-server"]);
+}
+
+/// F5 a: with a configuration that does not load, the bar's menu still opens: Settings first, the rest greyed with why. It used to open nothing.
+#[test]
+fn the_bar_menu_opens_with_a_configuration_that_does_not_load() {
+    let Some(l) = Lab::bar("barbroken", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    t(&[
+        "set-option",
+        "-g",
+        "@daneel_panel_cmd",
+        "display-message 'panel @ARGS@'",
+    ]);
+    for (k, v) in [
+        ("XDG_CONFIG_HOME", l.h.path("c")),
+        ("XDG_RUNTIME_DIR", l.h.runtime().to_path_buf()),
+    ] {
+        t(&["set-environment", "-g", k, &v.display().to_string()]);
+    }
+    let client = t(&["list-clients", "-F", "#{client_name}"])
+        .lines()
+        .next()
+        .expect("a client")
+        .to_owned();
+    // no configuration, no tmux.socket: tmux's default socket, which here is the lab's by a link
+    let file = l.h.path("c/daneel/config.json");
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&file).expect("stat"));
+    let tmpdir = l.h.path("tmpdir");
+    let own_dir = tmpdir.join(format!("tmux-{uid}"));
+    std::fs::create_dir_all(&own_dir).expect("mkdir");
+    std::fs::set_permissions(
+        &own_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("chmod");
+    std::os::unix::fs::symlink(l.h.path("host-c/tmux"), own_dir.join("default")).expect("link");
+    let good = std::fs::read_to_string(&file).expect("read");
+    std::fs::write(&file, good.replacen('{', r#"{"bogus_key":1,"#, 1)).expect("write");
+    let out = l
+        .daneel(&["menu", "bar", "3"])
+        .env("DANEEL_CLIENT", &client)
+        .env("TMUX_TMPDIR", &tmpdir)
+        .output()
+        .expect("run");
+    assert!(
+        out.status.success(),
+        "menu bar: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ms = Duration::from_millis;
+    let s = daneel_lab::until("the bar menu", ms(3000), ms(20), || {
+        let s = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+        if s.contains("Settings") {
+            Ok(s)
+        } else {
+            Err(s)
+        }
+    });
+    assert!(s.contains("the configuration does not load"), "{s}");
+    let at = |w: &str| s.lines().position(|l| l.contains(w));
+    assert!(
+        at("Settings").is_some() && at("Settings") < at("Daneel panel"),
+        "Settings first:\n{s}"
+    );
 }

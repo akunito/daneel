@@ -69,7 +69,7 @@ let
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
     ''"${grey alone}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"${grey alone}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"${grey "#{@daneel_host}"}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
     ''"${grey alone}Break out to a tab" t { break-pane -s "${id}" }''
     ""
     ''"${grey "#{@daneel_host}"}Close pane" X { kill-pane -t "${id}" }''

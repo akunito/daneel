@@ -1388,3 +1388,64 @@ fn a_key_changed_in_the_configuration_works_after_the_reload() {
     press("y");
     wait_for(&s, |t| t.contains("rc 0"));
 }
+
+/// F5 b: a configuration that does not load, in a popup: the error (wrapped), the keys, R reads it again and goes on in the same terminal, S opens
+/// the settings, esc closes. Without a terminal it is the bare error (errors_are_errors).
+#[test]
+fn a_configuration_that_does_not_load_keeps_the_popup() {
+    if !tmux_present() {
+        return;
+    }
+    let broken = r#"{"hosts":{"host-a":{}},"bogus_key":1}"#;
+    let s = server("unloaded", 80, 24, broken);
+    let runtime = s.root().join("r");
+    let fake = Fake::start(&runtime, HOSTS);
+    let go = |word: &str| {
+        let cmd = format!(
+            "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {3}; echo rc $?; exec sleep 1000",
+            s.root().display(),
+            runtime.display(),
+            env!("CARGO_BIN_EXE_daneel"),
+            word
+        );
+        s.ok(&["respawn-pane", "-k", "-t", PANE, &cmd]);
+    };
+    let press = |k: &str| {
+        s.ok(&["send-keys", "-t", PANE, k]);
+    };
+    let file = s.root().join("c/daneel/config.json");
+    for word in ["panel", "palette"] {
+        std::fs::write(&file, broken).expect("write");
+        go(word);
+        let t = wait_for(&s, |t| t.contains("R read it again"));
+        assert!(
+            t.contains(&format!("daneel {word} · the configuration does not load"))
+                && t.contains("bogus_key")
+                && t.contains("R read it again · S settings · esc close"),
+            "{t}"
+        );
+        // still broken: the same screen
+        press("r");
+        let t = wait_for(&s, |t| t.contains("bogus_key"));
+        assert!(!t.contains("rc "), "{t}");
+        // S: the settings popup, which shows what is wrong too
+        press("s");
+        wait_for(&s, |t| t.contains("daneel settings"));
+        press("Escape");
+        wait_for(&s, |t| t.contains("R read it again"));
+        // fixed: R goes on in the same terminal
+        std::fs::write(&file, CONFIG).expect("write");
+        fake.says(HOSTS);
+        press("R");
+        let t = wait_for(&s, |t| !t.contains("R read it again"));
+        assert!(!t.contains("rc "), "{t}");
+        press("Escape");
+        wait_for(&s, |t| t.contains("rc "));
+    }
+    // esc closes the error screen
+    std::fs::write(&file, broken).expect("write");
+    go("panel");
+    wait_for(&s, |t| t.contains("R read it again"));
+    press("Escape");
+    wait_for(&s, |t| t.contains("rc 0"));
+}

@@ -460,7 +460,10 @@ fn run(a: &Args) -> Result<Output, Error> {
             let c = match load(a) {
                 Ok(c) => c,
                 Err(e) if first_run(a, &e) => return setup(1),
-                Err(e) => return Err(e),
+                Err(e) => match unloaded(a, "panel", e)? {
+                    Some(c) => c,
+                    None => return Ok(Output::ok(String::new(), Value::Null)),
+                },
             };
             // `--host @N`: the N-th host of the bar (its chips' ranges are h1, h2…, in this order)
             let host = match a.host.as_deref() {
@@ -548,7 +551,13 @@ fn run(a: &Args) -> Result<Output, Error> {
         // `prefix v`. Picking a panel puts it in the palette's place, in the same popup.
         #[cfg(feature = "client")]
         ["palette"] if !a.json => {
-            let c = load(a)?;
+            let c = match load(a) {
+                Ok(c) => c,
+                Err(e) => match unloaded(a, "palette", e)? {
+                    Some(c) => c,
+                    None => return Ok(Output::ok(String::new(), Value::Null)),
+                },
+            };
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let (state, host) = match daneel_tui::palette(&c, &runtime)? {
@@ -934,7 +943,14 @@ fn run(a: &Args) -> Result<Output, Error> {
         // Board 28: a right-click on the bar opens the menu of what is under the pointer; `x` is the pointer's column.
         #[cfg(feature = "client")]
         ["menu", what @ ..] if !a.json => {
-            let c = load(a)?;
+            // F5 a: a bar menu is wanted even when the configuration does not load (the client is the one that clicked)
+            let (c, unloaded) = match load(a) {
+                Ok(c) => (c, false),
+                Err(_) if matches!(what, ["bar", _]) => {
+                    (daneel_core::config::from_value(Value::object([]))?, true)
+                }
+                Err(e) => return Err(e),
+            };
             use daneel_client::menu::{At, What};
             let window = |w: &str| {
                 w.strip_prefix('@').is_some_and(|d| {
@@ -943,25 +959,27 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             let (what, x) = match what {
                 ["counts", x] => (What::Counts, *x),
+                ["bar", x] if unloaded => (What::BarUnloaded, *x),
                 ["bar", x] => (What::Bar, *x),
                 ["host", h, x] => (What::Host(h), *x),
                 ["export", w, x] if window(w) => (What::Export(w), *x),
                 ["tab-host", w, x] if window(w) => (What::TabHost(w), *x),
+                ["tab-new", w, x] if window(w) => (What::TabNew(w), *x),
                 _ => {
                     return Err(usage(
-                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W or menu tab-host @WINDOW X|W",
+                        "menu counts X, menu bar X, menu host NAME|@N X, menu export @WINDOW X|W, menu tab-host @WINDOW X|W or menu tab-new @WINDOW W",
                     ));
                 }
             };
             // W: at the tab (a submenu of the tab menu)
             let at = match (&what, x) {
-                (What::Export(w) | What::TabHost(w), "W") => At::Tab(w),
+                (What::Export(w) | What::TabHost(w) | What::TabNew(w), "W") => At::Tab(w),
                 _ if !x.is_empty() && x.len() <= 5 && x.bytes().all(|b| b.is_ascii_digit()) => {
                     At::Column(x)
                 }
                 _ => {
                     return Err(usage(
-                        "X is the pointer's column (W: at the tab, for export and tab-host)",
+                        "X is the pointer's column (W: at the tab, for export, tab-host and tab-new)",
                     ));
                 }
             };
@@ -991,10 +1009,15 @@ fn run(a: &Args) -> Result<Output, Error> {
             };
             let program =
                 std::env::current_exe().map_err(|e| Error::new(Code::Unknown, e.to_string()))?;
-            let opened = hosts_now(&c, &runtime).and_then(|hosts| {
-                daneel_client::menu::open(&c, &hosts, what, &client, at, &program.to_string_lossy())
+            let shown = |hosts: &[daneel_client::panel::HostPanes]| {
+                daneel_client::menu::open(&c, hosts, what, &client, at, &program.to_string_lossy())
                     .map_err(|e| Error::new(Code::Unknown, e))
-            });
+            };
+            let opened = if unloaded {
+                shown(&[])
+            } else {
+                hosts_now(&c, &runtime).and_then(|h| shown(&h))
+            };
             if let Err(e) = &opened {
                 tell(e);
             }
@@ -1383,6 +1406,38 @@ fn load(a: &Args) -> Result<Config, Error> {
     let c = layers(a)?.config()?;
     daneel_client::install_theme(&c.theme);
     Ok(c)
+}
+
+/// F5 b: a popup's configuration does not load. In a terminal: the error and R, S, esc until it loads (Some) or is closed (None); without one,
+/// the error as before.
+#[cfg(feature = "client")]
+fn unloaded(a: &Args, what: &str, mut e: Error) -> Result<Option<Config>, Error> {
+    use daneel_tui::unloaded::{Pick, ask};
+    loop {
+        match ask(what, &e)? {
+            Pick::Close => return Ok(None),
+            Pick::Again => match load(a) {
+                Ok(c) => return Ok(Some(c)),
+                Err(again) => e = again,
+            },
+            Pick::Settings => {
+                if a.config.is_none() {
+                    let (offers, unread) = ssh_offers(&dir()?);
+                    let _ = daneel_tui::settings::popup(
+                        &dir()?,
+                        daneel_tui::settings::Section::General,
+                        offers,
+                        unread,
+                        runtime().as_deref(),
+                    );
+                }
+                match load(a) {
+                    Ok(c) => return Ok(Some(c)),
+                    Err(again) => e = again,
+                }
+            }
+        }
+    }
 }
 
 fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {

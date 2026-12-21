@@ -720,3 +720,44 @@ fn a_cut_at_an_escaped_quote_in_a_configuration_is_refused_loudly() {
     let p = "/nix/store/aaaa-daneel/bin/daneel";
     let _ = conf_invocations(&format!("x \"{p} alias \\\"x y\\\" >/dev/null\""), p);
 }
+
+/// What tmux makes of the name of a pane-menu item in the Nix configuration, for the only pane of its window (`-` first: greyed).
+fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
+    let at = conf
+        .find(&format!("{label}\""))
+        .unwrap_or_else(|| panic!("no pane menu item {label}"));
+    let start = conf[..at].rfind('"').expect("its opening quote");
+    let name = &conf[start + 1..at + label.len()];
+    let s = daneel_lab::Server::start("menus-pane");
+    s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    if view_tab {
+        s.ok(&["set-option", "-w", "-t", "lab:0", "@daneel_host", "host-b"]);
+    }
+    s.ok(&["display-message", "-p", "-t", "lab:0.0", name])
+        .trim_end()
+        .to_owned()
+}
+
+/// A window of one pane: Split ▸ works (it makes the second), Swap with… has no other pane to swap with; a view tab splits nothing.
+#[test]
+fn the_pane_menu_splits_a_lone_pane() {
+    let Some(path) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set (the flake's packages.tmux-conf)");
+        return;
+    };
+    let conf = std::fs::read_to_string(&path).expect("read the configuration");
+    let bind = conf
+        .lines()
+        .find(|l| l.contains("MouseDown3Pane") && l.contains("Split ▸"))
+        .expect("the pane menu's binding");
+    assert_eq!(pane_item_in_one_pane(bind, "Split ▸", false), "Split ▸");
+    assert_eq!(
+        pane_item_in_one_pane(bind, "Swap with…", false),
+        "-Swap with…"
+    );
+    assert_eq!(pane_item_in_one_pane(bind, "Split ▸", true), "-Split ▸");
+}

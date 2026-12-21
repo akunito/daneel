@@ -292,10 +292,10 @@
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''
-              # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
+              # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t n │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
-              [ "$keys" = "Enter r x z e Y < > t @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
+              [ "$keys" = "Enter r x z e Y < > t n @ R X " ] || { echo "tab menu keys: $keys" >&2; exit 1; }
               # snooze.minutes reaches the menu: what the service pushed, else the registry's default (nix/settings-defaults.json)
               grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' ${tabMenu} || { echo "the tab menu does not say snooze.minutes" >&2; exit 1; }
               # save: run after a move when given; with none, no empty run-shell (lib.hasInfix overflows the stack on these strings)

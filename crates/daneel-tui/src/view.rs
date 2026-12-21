@@ -418,12 +418,14 @@ impl Panel {
         let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
         let mut rest = format!(" · {hosts} host{s} · {online} online");
-        if x + columns(&rest) >= f.width()
+        // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
+        let room = f.width().saturating_sub(6);
+        if x + columns(&rest) > room
             && let Some(cut) = rest.rfind(" · ")
         {
             rest.truncate(cut);
         }
-        if x + columns(&rest) < f.width() {
+        if x + columns(&rest) <= room {
             x = f.put(x, 0, &rest, faint_style(), f.width());
         }
         let name = self.own.name.as_deref().unwrap_or_default();
@@ -442,6 +444,8 @@ impl Panel {
             for (t, s) in parts() {
                 x = f.put(x, 0, t, *s, wide);
             }
+        } else {
+            f.put(f.width().saturating_sub(4), 0, "esc", text_style(), 3);
         }
     }
 
@@ -903,7 +907,7 @@ impl Panel {
                 if waiting {
                     c.host = c.host.max(columns(self.label(&h.name)));
                 }
-                c.place = c.place.max(columns(&place(h, p)));
+                c.place = c.place.max(columns(&place(h, p, w >= 80)));
                 c.path = c.path.max(columns(&self.path(h, p)));
             }
         }
@@ -958,7 +962,7 @@ impl Panel {
         let age = self.age(p);
         // Its number last, where the line ends.
         let end = if w > 30 { w - 6 } else { w };
-        let place = place(h, p);
+        let place = place(h, p, w >= 80);
         if !c.text {
             f.put(x, y, &place, name, end.saturating_sub(x));
         } else {
@@ -1010,7 +1014,7 @@ impl Panel {
         f.put(4, y, self.label(&h.name), name, c.host);
         let x = 4 + c.host + 1;
         let end = if w > 30 { w - 6 } else { w };
-        f.put(x, y, &place(h, p), name, end.saturating_sub(x));
+        f.put(x, y, &place(h, p, false), name, end.saturating_sub(x));
         if let Some(t) = self.age(p).filter(|_| w > 30) {
             f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
         }
@@ -1210,7 +1214,7 @@ impl Panel {
             faint_style(),
             w,
         );
-        let x = f.put(x, y + 1, &place(h, p), faint_style(), w / 2);
+        let x = f.put(x, y + 1, &place(h, p, w >= 80), faint_style(), w / 2);
         let Some((server, pane)) = self.local() else {
             f.put(
                 x,
@@ -1289,13 +1293,11 @@ impl Panel {
                     x = hint(f, x, y, k, label);
                 }
             }
-            f.put(
-                x,
-                y,
-                "one meaning per key on every surface",
-                faint_style(),
-                w,
-            );
+            // whole or not at all
+            let tail = "one meaning per key on every surface";
+            if x + columns(tail) < w {
+                f.put(x, y, tail, faint_style(), w);
+            }
             return;
         }
         if let Some(m) = &self.menu {
@@ -1314,7 +1316,7 @@ impl Panel {
                 }
             }
             // the submenu's keys are its own (board 30); the menu's work on the list too
-            if m.sub.is_none() {
+            if m.sub.is_none() && x + columns("keys work on the list too") < w {
                 f.put(x, y, "keys work on the list too", faint_style(), w);
             }
             return;
@@ -1619,13 +1621,25 @@ struct Columns {
     text: bool,
 }
 
-/// The number and the name of its window, and the session where there are several.
-fn place(h: &HostPanes, p: &PaneRow) -> String {
-    if h.panes.iter().any(|o| o.session != p.session) {
+/// The number and the name of its window, and the session where there are several. `wide` (80 columns and more, where the row has room): the
+/// pane too (`%4`) when another pane of that window reads the same.
+fn place(h: &HostPanes, p: &PaneRow, wide: bool) -> String {
+    let mut s = if h.panes.iter().any(|o| o.session != p.session) {
         format!("{}:{} {}", p.session, p.window, p.window_name)
     } else {
         format!("{} {}", p.window, p.window_name)
+    };
+    if wide
+        && h.panes.iter().any(|o| {
+            o.pane_id != p.pane_id
+                && o.session == p.session
+                && o.window == p.window
+                && o.window_name == p.window_name
+        })
+    {
+        s.push_str(&format!(" %{}", p.pane_id));
     }
+    s
 }
 
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
@@ -1802,6 +1816,69 @@ mod tests {
             r#"{{"host":"{name}",{error}"current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{}]}}"#,
             panes.join(",")
         )
+    }
+
+    /// F6: esc is in the header at every width, the last thing dropped (after the counts words); the footers and the help drop whole hints
+    /// and words, and never cut one of their own.
+    #[test]
+    fn esc_is_in_the_header_at_every_width() {
+        let answer = format!(
+            r#"{{"hosts":[{},{},{},{},{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""blocked""#)]),
+            host("host-b", true, &[pane(1, 1, "null")]),
+            host("host-c", true, &[]),
+            host("host-d", true, &[]),
+            host("host-e", true, &[]),
+        );
+        for w in [30, 45, 55, 56, 57, 60, 62, 64, 70, 80, 100, 140] {
+            let t = text(&mut with(&answer), w, 24);
+            let head = t.lines().next().unwrap_or("").trim_end().to_owned();
+            assert!(head.ends_with("esc"), "{w}: {head:?}");
+            assert!(head.starts_with(" daneel"), "{w}: {head:?}");
+        }
+        // the counts words go first: at 64 the first row says esc and what fits of the counts
+        let t = text(&mut with(&answer), 64, 24);
+        assert!(
+            t.lines().next().unwrap_or("").contains("1 needs you"),
+            "{t}"
+        );
+    }
+
+    /// F6: at 64×24 the help and the menu's footers have no word cut by …, in either order of hints.
+    #[test]
+    fn no_word_of_the_panel_is_cut_at_64() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""blocked""#)])
+        );
+        let mut p = with(&answer);
+        p.help = true;
+        let t = text(&mut p, 64, 24);
+        let last = t.lines().next_back().unwrap_or("");
+        assert!(last.contains("esc back") && !last.contains('…'), "{last:?}");
+        let mouse = t.lines().find(|l| l.contains("mouse")).unwrap_or("");
+        assert!(!mouse.contains('…'), "{mouse:?}");
+    }
+
+    /// F6: two panes of one window read alike in the queue; from 80 columns the row names the pane too.
+    #[test]
+    fn alike_panes_of_one_window_name_the_pane_at_80() {
+        let alike = |id: u32| {
+            format!(
+                r#"{{"session":"s","window":1,"pane_id":{id},"window_name":"agent","command":"claude","state":"blocked","path":"/","title":"","activity":5}}"#
+            )
+        };
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[alike(4), alike(7)])
+        );
+        let wide = text(&mut with(&answer), 80, 24);
+        assert!(
+            wide.contains("1 agent %4") && wide.contains("1 agent %7"),
+            "{wide}"
+        );
+        let narrow = text(&mut with(&answer), 64, 24);
+        assert!(!narrow.contains('%'), "{narrow}");
     }
 
     /// Board 43 A: no agent anywhere. The title says nothing needs you; the list says so, and each host what it has open, not each shell.

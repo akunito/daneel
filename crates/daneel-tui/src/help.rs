@@ -698,7 +698,15 @@ impl Panel {
         if tail > 0 {
             let y = above + body - 3;
             let x = f.put(1, y, "mouse ", head_style(), w);
-            f.put(x, y, MOUSE, dim_style(), w.saturating_sub(x + 1));
+            // dropped by whole pieces from the right, never cut
+            let room = w.saturating_sub(x + 1);
+            crate::view::put_hints(
+                f,
+                (x, y, room),
+                &crate::view::hints_of(MOUSE),
+                0,
+                dim_style(),
+            );
             let y = y + 1;
             let mut x = f.put(1, y, "legend ", head_style(), w);
             for (m, word) in [

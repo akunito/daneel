@@ -4,6 +4,7 @@
 use crate::fuzzy::score;
 use crate::recent::Uses;
 use daneel_client::panel::{Health, HostPanes, ServerId, order, queued, rank, says};
+use daneel_core::place::Spot;
 use daneel_core::state::AgentState;
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
@@ -267,12 +268,29 @@ impl Palette {
             }
         }
         panes.sort_by_key(|&(h, p)| order(h, &hosts[h].panes[p]));
-        for (h, p) in panes {
+        // an entry that reads like another says its session, and then its pane (as the panel's missed list)
+        let spots: Vec<Spot> = panes
+            .iter()
+            .map(|&(h, p)| {
+                let pane = &hosts[h].panes[p];
+                Spot {
+                    label: &hosts[h].name,
+                    window: pane.window,
+                    name: &pane.window_name,
+                    session: &pane.session,
+                    pane: pane.pane_id,
+                }
+            })
+            .collect();
+        let labels: Vec<String> = spots
+            .iter()
+            .map(|s| s.place(spots.iter().copied()))
+            .collect();
+        for (&(h, p), mut label) in panes.iter().zip(labels) {
             let (host, pane) = (&hosts[h], &hosts[h].panes[p]);
             let Some(server) = host.server else { continue };
             let state = pane.state.unwrap_or(AgentState::Idle);
             let (word, why) = says(state);
-            let mut label = format!("{} {} {}", host.name, pane.window, pane.window_name);
             let at = label.chars().count() + 3;
             label.push_str(" — ");
             label.push_str(word);
@@ -542,6 +560,10 @@ impl Palette {
             rule(&mut f, 1);
             let mut x = f.put(1, 2, "narrow with a first character:", dim_style(), w);
             for (s, word) in [("> ", "actions"), ("@ ", "hosts"), ("# ", "sessions")] {
+                // whole or not at all
+                if x + 3 + columns(s) + columns(word) >= w {
+                    break;
+                }
                 x = f.put(x + 3, 2, s, bold(text_style()), w);
                 x = f.put(x, 2, word, text_style(), w);
             }
@@ -838,6 +860,47 @@ mod tests {
             .iter()
             .map(|s| p.items[s.1].label.as_str())
             .collect()
+    }
+
+    /// F6: panes that read alike say their session, then their pane; the others stay as they were.
+    #[test]
+    fn alike_panes_are_told_apart() {
+        let pane = |session: &str, window: i64, id: i64, name: &str| {
+            format!(
+                r#"{{"session":"{session}","window":{window},"pane_id":{id},"window_name":"{name}","command":"claude","state":"working","path":"/h/x","title":"t","activity":5}}"#
+            )
+        };
+        let all = format!(
+            r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{},{},{},{},{}]}}]}}"#,
+            pane("main", 1, 1, "agent"),
+            pane("work", 1, 2, "agent"),
+            pane("main", 2, 3, "vim"),
+            pane("main", 3, 4, "web"),
+            pane("main", 3, 5, "web"),
+        );
+        let hosts = match from_wire(&daneel_json::parse(&all).expect("JSON")) {
+            Some(Answer::Hosts(h)) => h,
+            other => panic!("{other:?}"),
+        };
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&hosts);
+        let mut got: Vec<&str> = p
+            .items
+            .iter()
+            .filter(|i| i.kind == Kind::Session)
+            .map(|i| i.label.split(" — ").next().unwrap_or(""))
+            .collect();
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                "host-a 2 vim",
+                "host-a main:1 agent",
+                "host-a main:3 web %4",
+                "host-a main:3 web %5",
+                "host-a work:1 agent"
+            ]
+        );
     }
 
     /// Board 46: the palette's new session opens the dialog in its place.

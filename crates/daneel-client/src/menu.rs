@@ -23,11 +23,15 @@ const DEADLINE: Duration = Duration::from_secs(1);
 pub enum What<'a> {
     Counts,
     Bar,
+    /// The bar's menu when the configuration does not load: what works without one.
+    BarUnloaded,
     Host(&'a str),
     /// Board 30: a tab's Export as ▸ (its window, `@N`).
     Export(&'a str),
     /// Board 30: a tab's Host ▸, the host chip menu of the machine that tab shows (its window, `@N`).
     TabHost(&'a str),
+    /// The tab menu's New session on…: board 46's dialog on the tab's machine and, for a tab of this one, its folder (its window, `@N`).
+    TabNew(&'a str),
 }
 
 /// Where a menu opens: under a column of the status line (a right click), or at the client's current tab (a submenu of the tab menu,
@@ -110,9 +114,29 @@ pub fn open(
             &r,
         ))
     };
+    if let What::TabNew(w) = what {
+        let (host, _, _) = crate::own::tab_pane(config, w)?;
+        let folder = if own == Some(host.as_str()) {
+            local_tmux(
+                config,
+                &["display-message", "-p", "-t", w, "#{pane_current_path}"],
+                DEADLINE,
+            )
+            .map(|p| p.trim_end_matches('\n').to_owned())
+            .filter(|p| p.starts_with('/'))
+        } else {
+            None
+        };
+        let argv = new_popup_argv(client, pane, program, &host, folder.as_deref());
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        return local_tmux_opened(config, &args, Duration::from_millis(200))
+            .map_err(|e| format!("tmux did not open the dialog: {e}"));
+    }
     let m = match what {
         What::Counts => counts(hosts, own, &r),
+        What::TabNew(_) => unreachable!("handled above"),
         What::Bar => bar(hosts, own, &r),
+        What::BarUnloaded => bar_unloaded(&r),
         What::Host(n) => host_menu(n)?,
         What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0)?,
         What::Export(w) => {
@@ -383,6 +407,50 @@ pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
     )
 }
 
+/// The new-session popup as tmux's own argv (no run-shell expansion, so no `#` to double), for a tab's machine and folder. The folder goes into
+/// the popup's shell line between '…', its own ' closed and reopened.
+fn new_popup_argv(
+    client: &str,
+    pane: &str,
+    program: &str,
+    host: &str,
+    folder: Option<&str>,
+) -> Vec<String> {
+    let c = |v: u32| format!("#{v:06x}");
+    let mut cmd = format!(
+        "'{program}' new --popup --on '{}'",
+        host.replace('\'', "'\\''")
+    );
+    if let Some(f) = folder {
+        cmd.push_str(&format!(" '{}'", f.replace('\'', "'\\''")));
+    }
+    [
+        "display-popup".to_owned(),
+        "-c".to_owned(),
+        client.to_owned(),
+        "-t".to_owned(),
+        pane.to_owned(),
+        "-E".to_owned(),
+        "-E".to_owned(),
+        "-b".to_owned(),
+        "rounded".to_owned(),
+        "-S".to_owned(),
+        format!("fg={},bg={}", c(theme::ui()), c(theme::panel())),
+        "-s".to_owned(),
+        format!("bg={},fg={}", c(theme::panel()), c(theme::text())),
+        "-w".to_owned(),
+        "90%".to_owned(),
+        "-h".to_owned(),
+        "80%".to_owned(),
+        "-T".to_owned(),
+        " new session ".to_owned(),
+        "-e".to_owned(),
+        format!("DANEEL_CLIENT={client}"),
+        cmd,
+    ]
+    .into()
+}
+
 pub(crate) fn doctor_popup(program: &str) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
@@ -510,6 +578,22 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         item("Settings…", ",", settings_popup(r.program, "")),
     ];
     Menu { title, entries }
+}
+
+/// F5 a: the bar's menu with no configuration to read: Settings (it shows the broken one and reads it again), the rest greyed.
+pub fn bar_unloaded(r: &Reach) -> Menu {
+    const WHY: &str = " · the configuration does not load";
+    Menu {
+        title: "daneel · the configuration does not load".to_owned(),
+        entries: vec![
+            item("Settings…", "", settings_popup(r.program, "")),
+            Entry::Line,
+            grey(format!("Daneel panel{WHY}"), "g"),
+            grey(format!("Command palette{WHY}"), ":"),
+            grey(format!("New session on…{WHY}"), "n"),
+            grey(format!("Keys and help{WHY}"), "?"),
+        ],
+    }
 }
 
 impl Menu {
