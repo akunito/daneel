@@ -80,9 +80,25 @@ let
       inks = [ "bright" "dim" "working" "asks" "error" "done" "ground" "host" "hostTag" "ui" ];
     in
     lib.replaceStrings (map (n: dark.${n}) inks) (map (n: bar.${n}) inks) (lib.removeSuffix "\n" (builtins.readFile ../view-header.txt));
+  # Under the pointer, or beside it where there is no room below: tmux moves a menu up that does not fit, the pointer is then in it, and the
+  # release of the click that opened it chooses there, which closed it at once (measured on 3.8: every right click in the lowest rows).
+  # -y is the menu's bottom edge: popup_mouse_top is the pointer's row and the height, popup_mouse_y the row itself (measured on 3.8).
+  # window_height: a menu is drawn in the window, which another client may keep smaller than this one, and does not go over the bar's lines.
+  # Beside is to the right, or to the left where the window ends.
+  below = "#{?${fits},#{popup_mouse_top},#{popup_mouse_y}}";
+  fits = "#{e|<|:#{e|+|:#{popup_mouse_y},#{popup_height}},#{window_height}}";
+  beside = "#{?${fits},#{popup_mouse_centre_x},#{?#{e|<|:#{e|+|:#{popup_mouse_x},#{e|+|:#{popup_width},2}},#{window_width}},#{e|+|:#{popup_mouse_x},2},#{e|-|:#{popup_mouse_x},#{e|+|:#{popup_width},1}}}}";
+  # Split's menu ends over its item, or begins under it where the pane menu is at the top of the window: the release of the click that chose it is
+  # on neither, also where the hand slipped by a row. popup_last_y is the first menu's top and this one's height, 6; Split is its fifth row.
+  # A window under 11 rows has no room under it.
+  splitAt = "#{?#{||:#{e|>|:#{popup_last_y},#{popup_height}},#{e|<|:#{window_height},11}},#{e|-|:#{popup_last_y},1},#{e|+|:#{popup_last_y},7}}";
+  # expanded when that menu opens, not with this one
+  late = lib.replaceStrings [ "#" ] [ "##" ];
+  # At most half a window with its frame, so that there is room for it beside the pointer (from 66 columns: the longest item, a ticked one, has 31).
+  menuTitle = "#{=/#{e|-|:#{e|/|:#{window_width},2},8}/…:pane #{pane_index} · ${program} · ${folder}}";
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
-    ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''
+    ''-T "#[fg=${ui}]#[bold]${menuTitle}" -t = -x "${beside}" -y "${below}"''
     # ✓ while its clicks go to it: only a program that asks for the mouse gets them
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
     ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},,-}Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
@@ -92,7 +108,7 @@ let
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
     ''"${grey alone}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x L -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
     ''"${grey alone}Break out to a tab" t { break-pane -s "${id}" }''
     ""
     ''"${grey view}Close pane" X { kill-pane -t "${id}" }''
