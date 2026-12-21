@@ -258,261 +258,9 @@
           # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
           shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
-        in
-        {
-          inherit (p)
-            full
-            thin
-            hub-shell
-            lab
-            ;
-
-          test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
-            ${sandboxSshd}
-            ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
-            DANEEL_TMUX_ALT=${tools.tmux-old}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
-          '';
-
-          # 3.7b: a host's server from before its switch, until the last one has restarted (then this goes, with 3.7b's code paths)
-          test-tmux-old = mkCheck "test-tmux-old" (rust ++ testTools ++ [ tools.tmux-old ]) ''
-            ${sandboxSshd}
-            ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
-          '';
-
-          # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
-          test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
-            ${sandboxSshd}
-            ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
-          '';
-
-          fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
-            cargo fmt --all --check
-          '';
-
-          clippy = mkCheck "clippy" (rust ++ [ tools.clippy ]) ''
-            cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
-            cargo clippy --offline --locked --workspace --all-targets -- -D warnings
-          '';
-
-          crate-graph = mkCheck "crate-graph" (rust ++ [ tools.jq ]) ''
-            scripts/check-crate-graph
-          '';
-
-          # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
-          feature-map = mkCheck "feature-map" [ ] ''
-            # the map names nix/ files too, which the source leaves out so that the packages do not depend on them
-            mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
-            scripts/check-feature-map
-            for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
-              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
-              sed -i "$bad" "$TMPDIR/m/docs/features.md"
-              if (cd "$TMPDIR/m" && scripts/check-feature-map) 2>"$TMPDIR/err"; then
-                echo "check-feature-map passed with: $bad" >&2; exit 1
-              fi
-              grep -q 'check-feature-map:' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              echo "rejected as expected: $bad"
-            done
-          '';
-
-          # Tests wait through daneel_lab::until; a fixed sleep says why. And the check can fail: a bare sleep in a test, and one whose reason is empty.
-          test-sleeps = mkCheck "test-sleeps" [ ] ''
-            scripts/check-test-sleeps
-            for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
-              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
-              printf '\nfn napping() {\n    %s\n}\n' "$bad" >> "$TMPDIR/m/tests/open.rs"
-              if (cd "$TMPDIR/m" && scripts/check-test-sleeps) 2>"$TMPDIR/err"; then
-                echo "check-test-sleeps passed with: $bad" >&2; exit 1
-              fi
-              grep -q 'daneel_lab::until' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              echo "rejected as expected: $bad"
-            done
-          '';
-
-          # Each guard must be able to fail: break the graph one way at a time and require the matching error.
-          crate-graph-negative = mkCheck "crate-graph-negative" (rust ++ [ tools.jq ]) ''
-            expect_fail() {
-              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
-              (cd "$TMPDIR/m" && eval "$2")
-              if (cd "$TMPDIR/m" && scripts/check-crate-graph) 2>"$TMPDIR/err"; then
-                echo "check-crate-graph passed with: $2" >&2; exit 1
-              fi
-              grep -q -- "$1" "$TMPDIR/err" || { echo "wrong failure for: $2" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              echo "rejected as expected: $1"
-            }
-            expect_fail "external dependency" 'printf "[dependencies]\nregistry-crate = \"1\"\n" >> crates/daneel-json/Cargo.toml'
-            expect_fail "daneel-hub-shell depends on daneel-core" 'sed -i "s|^daneel-sys = .*|&\ndaneel-core = { path = \"../daneel-core\" }|" crates/daneel-hub-shell/Cargo.toml'
-            expect_fail "thin build of daneel-cli" 'sed -i -e "s|^daneel-host = { path = \"../daneel-host\", optional = true }|daneel-host = { path = \"../daneel-host\" }|" -e "s|, \"dep:daneel-host\"||" crates/daneel-cli/Cargo.toml'
-            expect_fail "common crate daneel-core depends on non-common daneel-term" 'sed -i "s|^daneel-sys = .*|&\ndaneel-term = { path = \"../daneel-term\" }|" crates/daneel-core/Cargo.toml'
-            expect_fail "resolves the testkit feature" 'sed -i "s|^default = \[\"client\"\]|default = [\"client\", \"testkit\"]|" crates/daneel-cli/Cargo.toml'
-            expect_fail "resolves the testkit feature" 'printf "[features]\ntestkit = []\n" >> crates/daneel-core/Cargo.toml; sed -i "s|daneel-core\"|daneel-core\", features = [\"testkit\"]|" crates/daneel-cli/Cargo.toml'
-            expect_fail "thin build of daneel-cli" 'sed -i "s|^plugins = \[\"client\"|&, \"dep:daneel-host\"|" crates/daneel-cli/Cargo.toml'
-            expect_fail "outside the workspace" 'mkdir -p other/src && touch other/src/lib.rs && printf "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n" > other/Cargo.toml && sed -i "s|^\[dependencies\]|&\nother = { path = \"../../other\" }|" crates/daneel-cli/Cargo.toml && sed -i "s|^resolver|exclude = [\"other\"]\n&|" Cargo.toml'
-            expect_fail "must keep unsafe_code" 'sed -i "s|unsafe_code = \"forbid\"|unsafe_code = \"allow\"|" Cargo.toml'
-            expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
-          '';
-
-          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME.
-          lab-hermetic-negative = mkCheck "lab-hermetic-negative" rust ''
-            for leak in 'std::env::var_os("XDG_STATE_HOME").map(|d| std::fs::write(std::path::Path::new(&d).join("x"), "x"));' \
-              'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));'; do
-              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
-              printf '\n#[test]\nfn canary_leak() {\n    let _ = %s\n}\n' "$leak" >> "$TMPDIR/m/crates/daneel-transport/tests/run.rs"
-              if (cd "$TMPDIR/m" && scripts/check-lab-hermetic cargo test --offline --locked -p daneel-transport --test run canary_leak) 2>"$TMPDIR/err"; then
-                echo "check-lab-hermetic passed with: $leak" >&2; exit 1
-              fi
-              grep -q lab_env "$TMPDIR/err" || { echo "wrong failure for: $leak" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              echo "rejected as expected: $leak"
-            done
-          '';
-
-          # No unwrap, expect or panic! in product code (the release profile aborts on a panic): one unwrap added to the client library must fail.
-          no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''
-            # each of the three, and in daneel-sys too, whose lint table is its own (audits: only unwrap was proven, and daneel-sys lacked them)
-            for t in "daneel-client unwrap_used Some(1).unwrap()" "daneel-client expect_used Some(1).expect(\"x\")" "daneel-client panic panic!(\"x\")" "daneel-sys unwrap_used Some(1).unwrap()"; do
-              set -- $t; f=crates/$1/src/lib.rs; cp "$f" "$TMPDIR/keep"
-              printf '\npub fn canary() -> u8 {\n    %s;\n    1\n}\n' "$3" >> "$f"
-              if cargo clippy --offline --locked -p "$1" --lib -- -D warnings 2>"$TMPDIR/err"; then
-                echo "clippy passed with $3 in $1" >&2; exit 1
-              fi
-              grep -q "$2" "$TMPDIR/err" || { echo "wrong failure for $3 in $1" >&2; cat "$TMPDIR/err" >&2; exit 1; }
-              cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $3 in $1"
-            done
-          '';
-
-          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock.
-          land = mkCheck "land" [ tools.gitMinimal tools.util-linux ] ''
-            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
-            scripts/check-land
-          '';
-
-          # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
-          flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''
-            r=$TMPDIR/r; git init -q "$r"; cd "$r"; git config user.email t; git config user.name t
-            echo a >f; git add f; git commit -qm a
-            if ${./scripts/check-flake-green} 2>"$TMPDIR/err"; then echo "green with no record" >&2; exit 1; fi
-            grep -q "no green nix flake check" "$TMPDIR/err"
-            git rev-parse 'HEAD^{tree}' >"$(git rev-parse --git-common-dir)/daneel-flake-green"
-            ${./scripts/check-flake-green}
-            echo b >f; git commit -qam b
-            if ${./scripts/check-flake-green} 2>/dev/null; then echo "green for a tree that was not checked" >&2; exit 1; fi
-            git commit -q --amend -m "b, said otherwise" --allow-empty; git reset -q --hard HEAD~1
-            ${./scripts/check-flake-green}
-            echo "check-flake-green: only a tree written down"
-          '';
-
-          # The installed daneel and agent say the same version, with the revision (the hand check could not tell which agent a host ran)
-          version-rev = mkCheck "version-rev" [ tools.tmux ] ''
-            for b in ${p.full} ${p.thin}; do
-              got=$($b/bin/daneel --version 2>&1) || true
-              [ "$got" = "daneel ${fullVersion}" ] || { echo "$b says [$got], not daneel ${fullVersion}" >&2; exit 1; }
-            done
-            got=$(DANEEL_TMUX_SOCKET=/nonexistent ${p.agent}/bin/daneel-agent hello | cut -d' ' -f3 | head -n1)
-            [ "$got" = "${fullVersion}" ] || { echo "the installed agent says $got, not ${fullVersion}" >&2; exit 1; }
-            case "${fullVersion}" in *+*) echo "a version with + is no token on the wire" >&2; exit 1 ;; esac
-          '';
-
-          release-guard = mkCheck "release-guard" [ ] ''
-            scripts/check-release-guard ${p.full}/bin
-            scripts/check-release-guard ${p.thin}/bin
-            if scripts/check-release-guard ${p.lab}/bin 2>"$TMPDIR/err"; then
-              echo "release guard passed a testkit build" >&2; exit 1
-            fi
-            grep -q "testkit marker" "$TMPDIR/err"
-          '';
-
-          shell = mkCheck "shell" (rust ++ [ tools.jq tools.shellcheck tools.tmux ]) ''
-            for f in ${shellFiles}; do sh -n "$f"; done
-            shellcheck -s sh -x -P SCRIPTDIR ${shellFiles}
-            want=$(cargo metadata --offline --format-version 1 --no-deps | jq -r '.packages[0].version')
-            got=$(DANEEL_TMUX_SOCKET=/nonexistent sh agent/daneel-agent hello | cut -d' ' -f3 | head -n1)
-            [ "$want" = "$got" ] || { echo "daneel-agent version $got != workspace $want" >&2; exit 1; }
-            rc=0; sh agent/daneel-agent bogus >/dev/null || rc=$?
-            [ "$rc" -eq 2 ]
-          '';
-
-          # dash is left out, its version reads as an IP address to scan-private-terms; the nixpkgs revision covers it.
-          # A new version is always somebody's decision: bump the lock and nix/versions.txt in one commit.
-          versions =
-            let
-              revs = {
-                nixpkgs = nixpkgs.rev;
-                home-manager = home-manager.rev;
-              };
-              found = pkgs.writeText "versions" (
-                lib.concatMapAttrsStringSep "" (name: v: "${name} ${v}\n") (revs // lib.mapAttrs (_: lib.getVersion) (removeAttrs tools [ "dash" ]))
-              );
-            in
-            mkCheck "versions" [ tools.tmux tools.openssh ] ''
-              same() { diff -u "$1" ${found}; }
-              same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
-              # It can fail, and these cannot drop off the list.
-              for t in nixpkgs home-manager tmux tmux-old tmux-next openssh rustc; do
-                sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
-                if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
-              done
-              # A fetched source has the version its name says.
-              [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
-              [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
-              [ "$(${lib.getExe tools.tmux-old} -V)" = "tmux ${tools.tmux-old.version}" ]
-            '';
-
-          home-manager =
-            let
-              home =
-                settings:
-                (home-manager.lib.homeManagerConfiguration {
-                  inherit pkgs;
-                  modules = [
-                    self.homeModules.default
-                    {
-                      home = {
-                        username = "alice";
-                        homeDirectory = "/h/alice";
-                        stateVersion = "26.05";
-                      };
-                      programs.daneel = {
-                        enable = true;
-                        inherit settings;
-                      };
-                    }
-                  ];
-                }).config;
-              good = home {
-                self.name = "host-a";
-                hosts.host-b = { };
-                tmux.push = true;
-              };
-              files = "${good.home.activationPackage}/home-files/.config";
-              # Fails to build, as it must.
-              bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; }).xdg.configFile."daneel/config.json".source;
-              accepted =
-                identity: (builtins.tryEval (home { ssh = { inherit identity; }; }).assertions).success;
-            in
-            assert !accepted ./flake.nix && !accepted "${./flake.nix}" && accepted "/h/alice/key";
-            mkCheck "home-manager" [ ] ''
-              unit=${files}/systemd/user/daneel.service
-              cat $unit ${files}/daneel/config.json
-              ${p.full}/bin/daneel config validate ${files}/daneel/config.json
-              # The service starts again when its configuration changes.
-              grep -q "^X-Restart-Triggers=$(readlink -f ${files}/daneel/config.json)$" $unit
-              grep -q "^ExecStart=${p.full}/bin/daneel client run$" $unit
-              [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
-              grep -q 'unknown key' ${bad}/testBuildFailure.log
-              for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
-                grep -qF -- "$format" ${./docs/configuration.md}
-              done
-            '';
-
-          # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into both tmux releases,
-          # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
-          # line tmux refuses.
-          tmux-bar =
+          # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
+          tmuxBarOn =
+            name: tmuxes:
             let
               inherit (barConf) hm bar onText on onLight;
               # the contrast check's negative: the light bar with its text in its status colour
@@ -545,7 +293,7 @@
             assert builtins.length (dnd used) >= 20;
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
-            benchmarked (mkCheck "tmux-bar" [ tools.tmux tools.tmux-old ] ''
+            benchmarked (mkCheck name tmuxes ''
               # The tab menu's keys are board 26's (letter table), of what is built: ⏎ │ r x z e @ │ < > t │ R X (e and @: board 30's submenus). Never j k g G q: tmux reads an
               # item's key before its own moves (menu.c). The keys are what follows each item's quoted name.
               keys=$(grep -oE '"[^"]*" ("[^"]*"|[^ "{]+) \{' ${tabMenu} | sed -E 's/^"[^"]*" //; s/ \{$//; s/^""$/Enter/' | tr '\n' ' ')
@@ -556,7 +304,7 @@
               grep -qF "run-shell -b '/bin/daneel-save-probe'" ${on}
               ! grep -qE "run-shell -b ['\"]['\"]" ${noSave}
               [ "$(grep -o 'run-shell -b' ${noSave} | wc -l)" -gt 0 ]
-              for t in ${lib.getExe tools.tmux} ${lib.getExe tools.tmux-old}; do
+              for t in ${lib.concatMapStringsSep " " lib.getExe tmuxes}; do
                 s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
                 # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
                 rootKey() { tm list-keys -T root | grep -E "^bind-key +-T root +$1 " || { echo "$t: no $1 binding" >&2; return 1; }; }
@@ -1307,6 +1055,263 @@
                 echo "$t: ok"
               done
             '');
+        in
+        {
+          inherit (p)
+            full
+            thin
+            hub-shell
+            lab
+            ;
+
+          test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
+            ${sandboxSshd}
+            ${require}
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
+            DANEEL_TMUX_ALT=${tools.tmux-old}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
+          '';
+
+          # 3.7b: a host's server from before its switch, until the last one has restarted (then this goes, with 3.7b's code paths)
+          test-tmux-old = mkCheck "test-tmux-old" (rust ++ testTools ++ [ tools.tmux-old ]) ''
+            ${sandboxSshd}
+            ${require}
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+          '';
+
+          # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
+          test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
+            ${sandboxSshd}
+            ${require}
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
+          '';
+
+          fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
+            cargo fmt --all --check
+          '';
+
+          clippy = mkCheck "clippy" (rust ++ [ tools.clippy ]) ''
+            cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
+            cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+          '';
+
+          crate-graph = mkCheck "crate-graph" (rust ++ [ tools.jq ]) ''
+            scripts/check-crate-graph
+          '';
+
+          # docs/features.md keeps up: an action without a row, a test that does not exist, a path that does not exist, each refused.
+          feature-map = mkCheck "feature-map" [ ] ''
+            # the map names nix/ files too, which the source leaves out so that the packages do not depend on them
+            mkdir -p nix && cp -r ${./nix}/. nix && chmod -R u+w nix
+            scripts/check-feature-map
+            for bad in 's/`panel.snooze`/`panel.nap`/' 's/`next_and_back_keep_to_the_chain`/`next_and_back_never_written`/' 's|`crates/daneel-tui/src/palette.rs`|`crates/daneel-tui/src/gone.rs`|' 's/`panel.snooze`/`panel.nap`/;$a see `panel.snooze` in prose'; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              sed -i "$bad" "$TMPDIR/m/docs/features.md"
+              if (cd "$TMPDIR/m" && scripts/check-feature-map) 2>"$TMPDIR/err"; then
+                echo "check-feature-map passed with: $bad" >&2; exit 1
+              fi
+              grep -q 'check-feature-map:' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $bad"
+            done
+          '';
+
+          # Tests wait through daneel_lab::until; a fixed sleep says why. And the check can fail: a bare sleep in a test, and one whose reason is empty.
+          test-sleeps = mkCheck "test-sleeps" [ ] ''
+            scripts/check-test-sleeps
+            for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              printf '\nfn napping() {\n    %s\n}\n' "$bad" >> "$TMPDIR/m/tests/open.rs"
+              if (cd "$TMPDIR/m" && scripts/check-test-sleeps) 2>"$TMPDIR/err"; then
+                echo "check-test-sleeps passed with: $bad" >&2; exit 1
+              fi
+              grep -q 'daneel_lab::until' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $bad"
+            done
+          '';
+
+          # Each guard must be able to fail: break the graph one way at a time and require the matching error.
+          crate-graph-negative = mkCheck "crate-graph-negative" (rust ++ [ tools.jq ]) ''
+            expect_fail() {
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              (cd "$TMPDIR/m" && eval "$2")
+              if (cd "$TMPDIR/m" && scripts/check-crate-graph) 2>"$TMPDIR/err"; then
+                echo "check-crate-graph passed with: $2" >&2; exit 1
+              fi
+              grep -q -- "$1" "$TMPDIR/err" || { echo "wrong failure for: $2" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $1"
+            }
+            expect_fail "external dependency" 'printf "[dependencies]\nregistry-crate = \"1\"\n" >> crates/daneel-json/Cargo.toml'
+            expect_fail "daneel-hub-shell depends on daneel-core" 'sed -i "s|^daneel-sys = .*|&\ndaneel-core = { path = \"../daneel-core\" }|" crates/daneel-hub-shell/Cargo.toml'
+            expect_fail "thin build of daneel-cli" 'sed -i -e "s|^daneel-host = { path = \"../daneel-host\", optional = true }|daneel-host = { path = \"../daneel-host\" }|" -e "s|, \"dep:daneel-host\"||" crates/daneel-cli/Cargo.toml'
+            expect_fail "common crate daneel-core depends on non-common daneel-term" 'sed -i "s|^daneel-sys = .*|&\ndaneel-term = { path = \"../daneel-term\" }|" crates/daneel-core/Cargo.toml'
+            expect_fail "resolves the testkit feature" 'sed -i "s|^default = \[\"client\"\]|default = [\"client\", \"testkit\"]|" crates/daneel-cli/Cargo.toml'
+            expect_fail "resolves the testkit feature" 'printf "[features]\ntestkit = []\n" >> crates/daneel-core/Cargo.toml; sed -i "s|daneel-core\"|daneel-core\", features = [\"testkit\"]|" crates/daneel-cli/Cargo.toml'
+            expect_fail "thin build of daneel-cli" 'sed -i "s|^plugins = \[\"client\"|&, \"dep:daneel-host\"|" crates/daneel-cli/Cargo.toml'
+            expect_fail "outside the workspace" 'mkdir -p other/src && touch other/src/lib.rs && printf "[package]\nname = \"other\"\nversion = \"0.0.0\"\nedition = \"2024\"\n" > other/Cargo.toml && sed -i "s|^\[dependencies\]|&\nother = { path = \"../../other\" }|" crates/daneel-cli/Cargo.toml && sed -i "s|^resolver|exclude = [\"other\"]\n&|" Cargo.toml'
+            expect_fail "must keep unsafe_code" 'sed -i "s|unsafe_code = \"forbid\"|unsafe_code = \"allow\"|" Cargo.toml'
+            expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
+          '';
+
+          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME.
+          lab-hermetic-negative = mkCheck "lab-hermetic-negative" rust ''
+            for leak in 'std::env::var_os("XDG_STATE_HOME").map(|d| std::fs::write(std::path::Path::new(&d).join("x"), "x"));' \
+              'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));'; do
+              rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
+              printf '\n#[test]\nfn canary_leak() {\n    let _ = %s\n}\n' "$leak" >> "$TMPDIR/m/crates/daneel-transport/tests/run.rs"
+              if (cd "$TMPDIR/m" && scripts/check-lab-hermetic cargo test --offline --locked -p daneel-transport --test run canary_leak) 2>"$TMPDIR/err"; then
+                echo "check-lab-hermetic passed with: $leak" >&2; exit 1
+              fi
+              grep -q lab_env "$TMPDIR/err" || { echo "wrong failure for: $leak" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $leak"
+            done
+          '';
+
+          # No unwrap, expect or panic! in product code (the release profile aborts on a panic): one unwrap added to the client library must fail.
+          no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''
+            # each of the three, and in daneel-sys too, whose lint table is its own (audits: only unwrap was proven, and daneel-sys lacked them)
+            for t in "daneel-client unwrap_used Some(1).unwrap()" "daneel-client expect_used Some(1).expect(\"x\")" "daneel-client panic panic!(\"x\")" "daneel-sys unwrap_used Some(1).unwrap()"; do
+              set -- $t; f=crates/$1/src/lib.rs; cp "$f" "$TMPDIR/keep"
+              printf '\npub fn canary() -> u8 {\n    %s;\n    1\n}\n' "$3" >> "$f"
+              if cargo clippy --offline --locked -p "$1" --lib -- -D warnings 2>"$TMPDIR/err"; then
+                echo "clippy passed with $3 in $1" >&2; exit 1
+              fi
+              grep -q "$2" "$TMPDIR/err" || { echo "wrong failure for $3 in $1" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              cp "$TMPDIR/keep" "$f"; echo "rejected as expected: $3 in $1"
+            done
+          '';
+
+          # scripts/land and scripts/flake-check against a local bare origin and a fake nix. util-linux is for flock.
+          land = mkCheck "land" [ tools.gitMinimal tools.util-linux ] ''
+            export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t
+            scripts/check-land
+          '';
+
+          # check-flake-green, which pre-push asks: green only for a tree flake-check wrote down; not for another tree, nor with no record.
+          flake-green = mkCheck "flake-green" [ tools.gitMinimal ] ''
+            r=$TMPDIR/r; git init -q "$r"; cd "$r"; git config user.email t; git config user.name t
+            echo a >f; git add f; git commit -qm a
+            if ${./scripts/check-flake-green} 2>"$TMPDIR/err"; then echo "green with no record" >&2; exit 1; fi
+            grep -q "no green nix flake check" "$TMPDIR/err"
+            git rev-parse 'HEAD^{tree}' >"$(git rev-parse --git-common-dir)/daneel-flake-green"
+            ${./scripts/check-flake-green}
+            echo b >f; git commit -qam b
+            if ${./scripts/check-flake-green} 2>/dev/null; then echo "green for a tree that was not checked" >&2; exit 1; fi
+            git commit -q --amend -m "b, said otherwise" --allow-empty; git reset -q --hard HEAD~1
+            ${./scripts/check-flake-green}
+            echo "check-flake-green: only a tree written down"
+          '';
+
+          # The installed daneel and agent say the same version, with the revision (the hand check could not tell which agent a host ran)
+          version-rev = mkCheck "version-rev" [ tools.tmux ] ''
+            for b in ${p.full} ${p.thin}; do
+              got=$($b/bin/daneel --version 2>&1) || true
+              [ "$got" = "daneel ${fullVersion}" ] || { echo "$b says [$got], not daneel ${fullVersion}" >&2; exit 1; }
+            done
+            got=$(DANEEL_TMUX_SOCKET=/nonexistent ${p.agent}/bin/daneel-agent hello | cut -d' ' -f3 | head -n1)
+            [ "$got" = "${fullVersion}" ] || { echo "the installed agent says $got, not ${fullVersion}" >&2; exit 1; }
+            case "${fullVersion}" in *+*) echo "a version with + is no token on the wire" >&2; exit 1 ;; esac
+          '';
+
+          release-guard = mkCheck "release-guard" [ ] ''
+            scripts/check-release-guard ${p.full}/bin
+            scripts/check-release-guard ${p.thin}/bin
+            if scripts/check-release-guard ${p.lab}/bin 2>"$TMPDIR/err"; then
+              echo "release guard passed a testkit build" >&2; exit 1
+            fi
+            grep -q "testkit marker" "$TMPDIR/err"
+          '';
+
+          shell = mkCheck "shell" (rust ++ [ tools.jq tools.shellcheck tools.tmux ]) ''
+            for f in ${shellFiles}; do sh -n "$f"; done
+            shellcheck -s sh -x -P SCRIPTDIR ${shellFiles}
+            want=$(cargo metadata --offline --format-version 1 --no-deps | jq -r '.packages[0].version')
+            got=$(DANEEL_TMUX_SOCKET=/nonexistent sh agent/daneel-agent hello | cut -d' ' -f3 | head -n1)
+            [ "$want" = "$got" ] || { echo "daneel-agent version $got != workspace $want" >&2; exit 1; }
+            rc=0; sh agent/daneel-agent bogus >/dev/null || rc=$?
+            [ "$rc" -eq 2 ]
+          '';
+
+          # dash is left out, its version reads as an IP address to scan-private-terms; the nixpkgs revision covers it.
+          # A new version is always somebody's decision: bump the lock and nix/versions.txt in one commit.
+          versions =
+            let
+              revs = {
+                nixpkgs = nixpkgs.rev;
+                home-manager = home-manager.rev;
+              };
+              found = pkgs.writeText "versions" (
+                lib.concatMapAttrsStringSep "" (name: v: "${name} ${v}\n") (revs // lib.mapAttrs (_: lib.getVersion) (removeAttrs tools [ "dash" ]))
+              );
+            in
+            mkCheck "versions" [ tools.tmux tools.openssh ] ''
+              same() { diff -u "$1" ${found}; }
+              same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
+              # It can fail, and these cannot drop off the list.
+              for t in nixpkgs home-manager tmux tmux-old tmux-next openssh rustc; do
+                sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
+                if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
+              done
+              # A fetched source has the version its name says.
+              [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
+              [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
+              [ "$(${lib.getExe tools.tmux-old} -V)" = "tmux ${tools.tmux-old.version}" ]
+            '';
+
+          home-manager =
+            let
+              home =
+                settings:
+                (home-manager.lib.homeManagerConfiguration {
+                  inherit pkgs;
+                  modules = [
+                    self.homeModules.default
+                    {
+                      home = {
+                        username = "alice";
+                        homeDirectory = "/h/alice";
+                        stateVersion = "26.05";
+                      };
+                      programs.daneel = {
+                        enable = true;
+                        inherit settings;
+                      };
+                    }
+                  ];
+                }).config;
+              good = home {
+                self.name = "host-a";
+                hosts.host-b = { };
+                tmux.push = true;
+              };
+              files = "${good.home.activationPackage}/home-files/.config";
+              # Fails to build, as it must.
+              bad = pkgs.testers.testBuildFailure (home { pol.interval_ms = 1000; }).xdg.configFile."daneel/config.json".source;
+              accepted =
+                identity: (builtins.tryEval (home { ssh = { inherit identity; }; }).assertions).success;
+            in
+            assert !accepted ./flake.nix && !accepted "${./flake.nix}" && accepted "/h/alice/key";
+            mkCheck "home-manager" [ ] ''
+              unit=${files}/systemd/user/daneel.service
+              cat $unit ${files}/daneel/config.json
+              ${p.full}/bin/daneel config validate ${files}/daneel/config.json
+              # The service starts again when its configuration changes.
+              grep -q "^X-Restart-Triggers=$(readlink -f ${files}/daneel/config.json)$" $unit
+              grep -q "^ExecStart=${p.full}/bin/daneel client run$" $unit
+              [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
+              grep -q 'unknown key' ${bad}/testBuildFailure.log
+              for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
+                grep -qF -- "$format" ${./docs/configuration.md}
+              done
+            '';
+
+          # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into both tmux releases,
+          # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
+          # line tmux refuses.
+          tmux-bar = tmuxBarOn "tmux-bar" [ tools.tmux tools.tmux-old ];
+          # the candidate's (candidateChecks: not in the gate)
+          tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
 
           # The bar's colours are theme.rs's, and the Rust surfaces have none of their own. It can fail: a token that differs, a colour that is no
           # token, a sequence's R;G;B that is none, a colour literal in the TUI.
@@ -1355,7 +1360,10 @@
             scripts/scan-private-terms --tree ${self}
           '';
         };
-      candidateChecks = [ "test-tmux-next" ];
+      candidateChecks = [
+        "test-tmux-next"
+        "tmux-bar-next"
+      ];
 
     in
     {
