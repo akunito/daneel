@@ -1939,11 +1939,12 @@ fn buttons_lab_with(
     // `busctl-gone` it says what busctl prints for an error the bus answers (measured, systemd 260: `Call failed: …`, rc 1; without a bus
     // `Failed to connect to …`)
     let busctl = format!(
-        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: no such notification' >&2; exit 1; fi\n",
+        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: no such notification' >&2; exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: Access denied' >&2; exit 1; fi\n",
         l.h.path("busctl-said").display(),
         l.h.path("busctl-hangs").display(),
         l.h.path("busctl-fails").display(),
-        l.h.path("busctl-gone").display()
+        l.h.path("busctl-gone").display(),
+        l.h.path("busctl-denied").display()
     );
     for (name, body) in [
         ("notify-send", script.as_str()),
@@ -2349,6 +2350,24 @@ fn an_error_of_the_bus_leaves_nothing_behind() {
     wait_said(&said, "the third", |t| t.contains("-- 3 need you"));
     let t = std::fs::read_to_string(&said).unwrap_or_default();
     assert!(!t.contains(" -r "), "a new notification each: {t}");
+}
+
+/// Audit of hc5: a refusal is an error the bus answers too, and the notification is still there.
+#[test]
+fn a_refused_close_is_left_behind() {
+    let Some((l, said, calls, _, _service)) = one_shown("btn-denied") else {
+        return;
+    };
+    std::fs::write(l.h.path("busctl-denied"), "").expect("write");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    wait_said(&l.h.runtime().join("daneel/notify"), "7 is left", |t| {
+        t.starts_with("8 7\n")
+    });
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third replaces", |t| {
+        t.contains("-r 8 -- 3 need you")
+    });
 }
 
 /// Hand check b5b1d7c N2: a key's or a menu item's command whose configuration does not load says why to its client. It said nothing there,

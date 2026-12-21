@@ -205,7 +205,8 @@ impl Palette {
 
     /// Every item anew, from what the service says now; the selected one stays selected where it still is.
     pub fn news(&mut self, hosts: &[HostPanes]) {
-        self.no_hosts = None;
+        self.no_hosts =
+            (!daneel_client::panel::known(hosts)).then_some(daneel_client::panel::NOT_YET);
         self.build(hosts);
     }
 
@@ -621,6 +622,7 @@ impl Palette {
         // board 43 D: @ with only this machine behind it
         let hosts_only = self.needle.starts_with('@') && self.needle[1..].trim().is_empty();
         if hosts_only
+            && self.no_hosts.is_none()
             && !self.items.iter().any(|i| {
                 i.kind == Kind::Host
                     && !i.id.starts_with("hostnew:")
@@ -687,6 +689,13 @@ impl Palette {
     fn nothing(&self, f: &mut Frame, y: usize, big: bool) {
         let w = f.width();
         let typed = self.needle.trim_start_matches(['>', '#', '@']).trim_start();
+        // hosts and sessions are looked for in what the service says
+        if let Some(why) = self.no_hosts
+            && self.needle.starts_with(['@', '#'])
+        {
+            f.put(1, y, why, dim_style(), w);
+            return;
+        }
         if typed.is_empty() {
             f.put(1, y, "nothing matches", dim_style(), w);
             return;
@@ -1139,6 +1148,31 @@ mod tests {
                 "{w}: {}",
                 text(&f)
             );
+        }
+    }
+
+    /// Audit of hc5, the class: without an answer the palette does not say that there is no other host or that nothing matches.
+    #[test]
+    fn a_search_without_an_answer_says_why() {
+        for first in [true, false] {
+            for q in ["@", "@host-b", "#x"] {
+                let mut p = Palette::new(Uses::default(), Vec::new(), None, None, NOW);
+                if !first {
+                    p.no_hosts("old settings: daneel client reload");
+                }
+                typed(&mut p, q);
+                let t = text(&p.render(60, 24));
+                assert!(
+                    !t.contains("no other host") && !t.to_lowercase().contains("nothing matches"),
+                    "{q}: {t}"
+                );
+                let why = if first {
+                    "the service has not answered yet"
+                } else {
+                    "old settings: daneel client reload"
+                };
+                assert!(t.contains(why), "{q}: {t}");
+            }
         }
     }
 

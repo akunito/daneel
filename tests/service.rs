@@ -1012,7 +1012,7 @@ fn reload_restarts_the_user_service_and_nothing_else() {
     let Some(l) = Lab::new("reload", r#"{"interval_ms":500}"#) else {
         return;
     };
-    let _s = l.service();
+    let service = l.service();
     l.wait("both hosts", served);
     let bin = l.h.path("fakebin");
     std::fs::create_dir_all(&bin).expect("mkdir");
@@ -1063,13 +1063,18 @@ fn reload_restarts_the_user_service_and_nothing_else() {
     let (rc, v) = reload("0");
     assert_eq!(rc, Some(0), "{v}");
     let got = std::fs::read_to_string(&said).expect("read");
-    let mut lines = got.lines();
-    assert_eq!(lines.next(), Some("--user restart daneel.service"), "{got}");
-    let env: Vec<&str> = lines
+    // the unit's start counter, then the restart (main.rs `client_reload`): each with the same three variables, and no other command
+    let seen: Vec<&str> = got
+        .lines()
         .map(|l| l.split('=').next().unwrap_or(""))
         .filter(|k| !["PWD", "SHLVL", "_", "OLDPWD"].contains(k))
         .collect();
-    assert_eq!(env, ["HOME", "PATH", "XDG_RUNTIME_DIR"], "{got}");
+    let env = ["HOME", "PATH", "XDG_RUNTIME_DIR"];
+    let mut want = vec!["--user reset-failed daneel.service"];
+    want.extend(env);
+    want.push("--user try-restart daneel.service");
+    want.extend(env);
+    assert_eq!(seen, want, "{got}");
     assert!(
         got.contains(&format!("XDG_RUNTIME_DIR={}\n", l.h.runtime().display())),
         "{got}"
@@ -1082,6 +1087,14 @@ fn reload_restarts_the_user_service_and_nothing_else() {
         v.to_string().contains("Unit daneel.service not found."),
         "{v}"
     );
+
+    // With no service at all the unit is started: try-restart would leave it as it is.
+    drop(service);
+    std::fs::remove_file(&said).expect("rm");
+    let (rc, v) = reload("5");
+    assert_eq!(rc, Some(1), "{v}");
+    let got = std::fs::read_to_string(&said).expect("read");
+    assert!(got.contains("--user restart daneel.service\n"), "{got}");
 
     // A configuration that does not load is never restarted into (closing audit M3): systemctl is not run.
     std::fs::remove_file(&said).expect("rm");

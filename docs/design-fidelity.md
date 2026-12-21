@@ -149,7 +149,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | A refused capture: `snooze: tried x · ✗ x is also the key of panel.keys.seen · refused, z kept` | Yes, for a key another action holds in a file that cannot be written and for a key that cannot be one | |
 | `PHONE.FKEYS  F1 next  F2 panel  F3 back  shared` | No | The phone's keys: the phone phase |
 | `keys check  live · daneel keys check` | Yes | |
-| `prefix keys: tmux bindings again (daneel tmux apply; reload)` | `reload service after apply` | As built: the panel keys apply on open, and the prefix keys are not this popup's |
+| `prefix keys: tmux bindings again (daneel tmux apply; reload)` | `apply reloads · snoozes end` | As built: Apply reloads the service itself, which forgets the snoozes and the missed list; the panel keys apply on open, and the prefix keys are not this popup's |
 | The `files` block: `e export…`, `P import…` and one line each | Yes, in the right column where there is room | |
 
 ## Settings, theme (board 39)
@@ -224,7 +224,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | Step 5: `config.toml (shared) + local.toml (this machine)` above the diff | Yes; the diff names each file with its directory | |
 | Step 3 in the popup: `⚠ laptop the host's SSH key …`, `C checks again · ⏎ goes on: laptop stays on and shows ⚠ host key in the bar` | The same shape; the last line does not name the host and says `⚠` only | The host's name and `host key` in that line |
 | Bar A: the dashed `daneel ? · set up` chip, click or prefix g | Not built | The client draws the bar from counts; the chip needs the configuration's absence at the draw, and a click range of its own |
-| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, from 100 columns and where it fits beside this machine's chip (the offer is 42 columns, the rest of the bar keeps 13 and this machine's name): a chip with all four states pushes it further right; a click opens the setup |  |
+| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, from 100 columns and where it fits beside this machine's chip (the offer is 42 columns, the rest of the bar keeps 14 and this machine's name): a chip with all four states pushes it further right; a click opens the setup |  |
 | Bar C: `laptop ⚠ host key · click: what to do` | The chip of a host that a person must fix has `⚠` | A click on a chip opens the panel on that host, so the words would be untrue; What to do… is in its menu |
 
 ## Empty states (board 43)

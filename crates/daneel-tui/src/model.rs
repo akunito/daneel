@@ -6,10 +6,10 @@ use std::time::Instant;
 
 /// How long what x or z did may take to show: a poll of the service and the panel's own.
 const ACTED: std::time::Duration = std::time::Duration::from_secs(10);
-/// Said instead of acting on what news put under the cursor (F0).
 /// Before the first answer.
 pub(crate) const ASKING: &str = "asking the service…";
 
+/// Said instead of acting on what news put under the cursor (F0).
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
 /// What comes after a key.

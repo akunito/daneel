@@ -21,17 +21,26 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// Why there is no list, and what to do; None: there is one.
+    /// Why there is no list, and what to do; None: there is one. Short: a panel of 45 columns has it on its footer, whole.
     pub fn trouble(&self) -> Option<&'static str> {
         match self {
             Answer::Hosts(_) => None,
             Answer::NoService => Some("no service is running: daneel client run"),
-            Answer::OtherConfig => Some("the service has its old settings: daneel client reload"),
-            Answer::OtherVersion => Some("the service is another version: daneel client reload"),
+            Answer::OtherConfig => Some("old settings: daneel client reload"),
+            Answer::OtherVersion => Some("another version: daneel client reload"),
             Answer::Silent => Some("the service does not answer"),
         }
     }
 }
+
+/// Whether anything is known: a service that has just started lists its hosts before one has answered. What says that nothing waits, is there
+/// or was found asks this first (hand check b5b1d7c N6, as a class: not read is not empty).
+pub fn known(hosts: &[HostPanes]) -> bool {
+    hosts.is_empty() || hosts.iter().any(|h| h.health != Health::Unknown)
+}
+
+/// What is said instead.
+pub const NOT_YET: &str = "no host has answered yet";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostPanes {

@@ -1731,7 +1731,7 @@ impl Settings {
             .iter()
             .any(|p| keys::find(&p.key).is_some_and(|k| k.apply != Apply::Open))
         {
-            line!(x, "reload service after apply", dim_style());
+            line!(x, "apply reloads · snoozes end", dim_style());
         }
         if !self.reload.is_empty() && y < end {
             f.put(x, y, "R reload the service now", words_style(), rw);

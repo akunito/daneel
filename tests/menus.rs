@@ -789,24 +789,52 @@ fn every_run_shell_of_the_configuration_is_quiet() {
     };
     let conf = std::fs::read_to_string(&path).expect("read the configuration");
     let program = conf_program(&conf);
-    let (mut quiet, mut loud) = (0, Vec::new());
-    for call in conf.split("run-shell ").skip(1) {
-        // a popup's command is the popup's
-        if !call.starts_with("-b ") || call.starts_with("-b -C") {
-            continue;
-        }
-        let line = call.lines().next().unwrap_or(call);
-        let Some(at) = line.find(program) else {
-            continue;
-        };
-        if line[at..].contains(">/dev/null 2>&1 || :") {
-            quiet += 1;
-        } else {
-            loud.push(line[at..].chars().take(120).collect::<String>());
-        }
-    }
+    let (quiet, loud) = run_shells(&conf, program);
     assert!(loud.is_empty(), "{}", loud.join("\n"));
     assert!(quiet >= 5, "only {quiet} found");
+    // own::bound's test reads these two as tmux lists them (the palette's keys)
+    for verb in ["next", "back"] {
+        let line = format!(
+            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' {program} {verb} >/dev/null 2>&1 || :\""
+        );
+        assert!(conf.contains(&line), "{line}");
+    }
+    // the check sees each way to be loud (audit of hc5: it looked at `-b ` only)
+    for loud in [
+        "run-shell \"PROGRAM next\"",
+        "run-shell -d 1 -b \"PROGRAM back\"",
+        "run-shell -b \"PROGRAM next\"",
+        "if-shell \"PROGRAM seen\" { }",
+        "if-shell -b 'PROGRAM seen' ''",
+    ] {
+        let conf = format!("{conf}\nbind x {}\n", loud.replace("PROGRAM", program));
+        assert_eq!(run_shells(&conf, program).1.len(), 1, "{loud}");
+    }
+}
+
+/// How many shell lines with the program in them end quietly, and the ones that do not. `-C` is a tmux command, `if-shell -F` a format.
+fn run_shells(conf: &str, program: &str) -> (usize, Vec<String>) {
+    let (mut quiet, mut loud) = (0, Vec::new());
+    for (word, not) in [("run-shell ", 'C'), ("if-shell ", 'F')] {
+        for call in conf.split(word).skip(1) {
+            let call = call.lines().next().unwrap_or(call);
+            let mut flags = call
+                .split(' ')
+                .take_while(|w| w.starts_with('-') || w.parse::<f32>().is_ok());
+            if flags.any(|w| w.starts_with('-') && w.contains(not)) {
+                continue;
+            }
+            let Some(at) = call.find(program) else {
+                continue;
+            };
+            if word == "run-shell " && call[at..].contains(">/dev/null 2>&1 || :") {
+                quiet += 1;
+            } else {
+                loud.push(call[at..].chars().take(120).collect::<String>());
+            }
+        }
+    }
+    (quiet, loud)
 }
 
 /// A window of one pane: Split ▸ works (it makes the second), Swap with… has no other pane to swap with; a view tab splits nothing.

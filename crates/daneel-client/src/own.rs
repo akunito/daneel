@@ -868,6 +868,9 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
             }
         }
     }
+    if !crate::panel::known(hosts) {
+        return crate::panel::NOT_YET.to_owned();
+    }
     let mut said = String::from("nothing needs you");
     if working > 0 {
         let _ = write!(said, " · {working} working");
@@ -1148,7 +1151,10 @@ fn bound(list: &str) -> Vec<(String, &'static str)> {
                 rest.next()?;
                 v = rest.next()?;
             }
-            let more = rest.next().is_some_and(|w| !w.is_empty());
+            // a redirection ends the words (`>/dev/null 2>&1 || :`)
+            let more = rest
+                .next()
+                .is_some_and(|w| !w.is_empty() && !w.starts_with('>'));
             VERBS.iter().find(|x| x.0 == v).filter(|_| !more)
         });
         if let Some((_, id)) = verb
@@ -1390,7 +1396,7 @@ mod tests {
         // a host that does not count (never answered) is not counted
         assert_eq!(
             nothing_next(&[host(Health::Unknown, vec![pane(w, 0)])]),
-            "nothing needs you"
+            "no host has answered yet"
         );
     }
 
@@ -1522,10 +1528,10 @@ mod tests {
 
     #[test]
     fn keys_from_what_tmux_lists() {
-        // As tmux 3.7b lists them (measured with the bar's tmux.conf).
+        // As tmux 3.8 lists them, a redirection as it is written (measured with the bar's tmux.conf; tests/menus.rs holds the two lines).
         let list = r##"bind-key    -T prefix ?       list-keys -N
-bind-key    -T prefix a       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel next"
-bind-key    -T prefix b       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel back"
+bind-key    -T prefix a       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel next >/dev/null 2>&1 || :"
+bind-key    -T prefix b       run-shell -b "DANEEL_CLIENT='#{client_name}' /nix/store/x-daneel/bin/daneel back >/dev/null 2>&1 || :"
 bind-key -r -T prefix B       run-shell -b "daneel back"
 bind-key    -T prefix g       if-shell -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E 'daneel panel'" }
 bind-key    -T prefix y       run-shell -b /nix/store/y-yank/scripts/copy_line.sh

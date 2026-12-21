@@ -1439,6 +1439,7 @@ fn load(a: &Args) -> Result<Config, Error> {
     let c = loaded(a);
     #[cfg(feature = "client")]
     if let Err(e) = &c
+        && !a.json
         && std::env::var_os("DANEEL_CLIENT").is_some()
         && !std::io::IsTerminal::is_terminal(&std::io::stderr())
         && let Ok(bare) = bare()
@@ -1454,7 +1455,9 @@ fn load(a: &Args) -> Result<Config, Error> {
 fn unloaded_line(e: &Error) -> String {
     let key = e.path.as_ref().map_or(String::new(), |p| format!("{p}: "));
     let file = e.file.as_ref().map_or(String::new(), |f| format!(" · {f}"));
-    format!("the configuration does not load: {key}{}{file}", e.message)
+    let line = format!("the configuration does not load: {key}{}{file}", e.message);
+    // tmux shows nothing at all of a message of 20 000 characters (measured, audit of hc5)
+    line.chars().take(1000).collect()
 }
 
 /// The defaults, for a command whose configuration does not load. tmux.socket is not known then: the server that ran the binding
@@ -1721,19 +1724,31 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
         .human(by_hand));
     }
     let start = std::time::Instant::now();
-    let mut cmd = std::process::Command::new("systemctl");
-    cmd.args(["--user", "restart", "daneel.service"])
-        .env_clear()
-        .env("XDG_RUNTIME_DIR", &runtime);
-    for k in ["PATH", "HOME"] {
-        if let Some(v) = std::env::var_os(k) {
-            cmd.env(k, v);
+    let systemctl = |verb: &str, end: std::time::Duration| {
+        let mut cmd = std::process::Command::new("systemctl");
+        cmd.args(["--user", verb, "daneel.service"])
+            .env_clear()
+            .env("XDG_RUNTIME_DIR", &runtime);
+        for k in ["PATH", "HOME"] {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
         }
-    }
+        daneel_client::run(&mut cmd, end, 64 * 1024)
+    };
+    // Its start counter first: by the unit's StartLimitBurst the fifth restart within a minute failed and left it stopped for good (audit of
+    // hc5, in a VM), and Apply restarts it each time. What this says does not matter: the restart says it better.
+    let _ = systemctl("reset-failed", std::time::Duration::from_secs(5));
+    // Beside a service that somebody runs by hand the unit is not started (try-restart leaves an inactive one alone); without any it is.
+    let up = !matches!(
+        daneel_client::running(&runtime),
+        daneel_client::Running::None
+    );
     // It waits for the stop too: 2 s for the service to close what it shows, 10 at most (TimeoutStopSec in nix/home-manager.nix; a unit written by
     // hand has systemd's 90). A manager that hangs held this for ever.
     let deadline = std::time::Duration::from_secs(30);
-    let o = daneel_client::run(&mut cmd, deadline, 64 * 1024).map_err(|e| match e {
+    let verb = if up { "try-restart" } else { "restart" };
+    let o = systemctl(verb, deadline).map_err(|e| match e {
         daneel_client::RunError::Timeout => Error::new(
             Code::NoService,
             format!(
@@ -1770,8 +1785,11 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // the one that answers may be another than the user service's (`daneel client run` by hand holds the lock): it keeps its settings
-    while daneel_client::panel_now(&c, &runtime) == daneel_client::panel::Answer::OtherConfig {
-        if std::time::Instant::now() > start + std::time::Duration::from_secs(5) {
+    // as the files say now: they may have changed since this began, and the service has read the later ones
+    let mut now = c;
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while daneel_client::panel_now(&now, &runtime) == daneel_client::panel::Answer::OtherConfig {
+        if std::time::Instant::now() > end {
             return Err(Error::new(
                 Code::NoService,
                 "the service that answers still has its old settings",
@@ -1779,6 +1797,7 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
             .human(by_hand));
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
+        now = loaded(a).unwrap_or(now);
     }
     let ms = start.elapsed().as_millis();
     Ok(Output::ok(

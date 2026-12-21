@@ -407,7 +407,11 @@ impl Panel {
         }
         if self.missed_open {
             let n = self.missed_rows.len();
-            f.put(x, 0, &format!("missed · {n}"), text_style(), f.width());
+            let t = match self.trouble {
+                Some(_) if n == 0 => "missed".to_owned(),
+                _ => format!("missed · {n}"),
+            };
+            f.put(x, 0, &t, text_style(), f.width());
             let ex = f.width().saturating_sub(5);
             f.put(ex, 0, "esc ", text_style(), 4);
             return;
@@ -419,7 +423,9 @@ impl Panel {
         let need = match need {
             // not read is not empty (hand check b5b1d7c N6)
             _ if self.trouble == Some(crate::model::ASKING) => "asking…".to_owned(),
+            _ if self.trouble.is_some() && f.width() < 40 => "not known".to_owned(),
             _ if self.trouble.is_some() => "what waits is not known".to_owned(),
+            _ if !daneel_client::panel::known(&self.hosts) => "asking the hosts…".to_owned(),
             0 => "nothing needs you".to_owned(),
             1 => "1 needs you".to_owned(),
             n => format!("{n} need you"),
@@ -530,7 +536,7 @@ impl Panel {
         }
         // board 43 C: how many of all are shown, at the end of the field; the filter keeps the rest of it
         let mut count = [0u8; 48];
-        let count = if self.narrowed() {
+        let count = if self.narrowed() && self.trouble.is_none() {
             use std::io::Write as _;
             let mut c = &mut count[..];
             let _ = write!(c, "{} of {}", self.counted.0, self.counted.1);
@@ -735,7 +741,8 @@ impl Panel {
     fn missed_list(&mut self, f: &mut Frame, above: usize, body: usize) {
         let (w, n) = (f.width(), self.missed_rows.len());
         if n == 0 {
-            f.put(1, above, "nothing missed", faint_style(), w);
+            let t = self.trouble.unwrap_or("nothing missed");
+            f.put(1, above, t, faint_style(), w);
             return;
         }
         let tall = if w < 56 { 2 } else { 1 };
@@ -1899,33 +1906,75 @@ mod tests {
             .collect()
     }
 
-    /// Hand check b5b1d7c N6: a service with other settings answers no list, and the panel said "nothing needs you · 0 hosts" over it. What
-    /// could not be read is not empty: the title says so and the list says why and what to do, whole at every width.
+    /// Hand check b5b1d7c N6, as a class: what could not be read is not empty. No title, list, count or footer says that nothing waits, was
+    /// missed or is there, over an answer that is none, one without rows or with the rows of before, or one of hosts that have not answered.
     #[test]
     fn a_panel_that_could_not_read_does_not_say_that_nothing_waits() {
-        for had in [false, true] {
-            for w in [45, 64, 100] {
-                let mut p = Panel::new(
-                    Keymap::preset("default").expect("there is one"),
-                    Own {
-                        name: Some("host-a".to_owned()),
-                        home: None,
-                    },
-                );
-                if had {
-                    p.news(daneel_client::panel::Answer::Hosts(Vec::new()), 0);
+        use daneel_client::panel::Answer;
+        let rows = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
+        let unknown = r#"{"hosts":[{"host":"host-a","ok":false,"current":false},{"host":"host-b","ok":false,"current":false}]}"#;
+        let read = |t: &str| from_wire(&daneel_json::parse(t).expect("JSON")).expect("an answer");
+        for before in [None, Some(Answer::Hosts(Vec::new())), Some(read(rows))] {
+            for now in [
+                None,
+                Some(Answer::OtherConfig),
+                Some(Answer::OtherVersion),
+                Some(Answer::NoService),
+                Some(Answer::Silent),
+                Some(read(unknown)),
+            ] {
+                if now.is_none() && before.is_some() {
+                    continue;
                 }
-                p.news(daneel_client::panel::Answer::OtherConfig, 0);
-                let t = text(&mut p, w, 20);
-                assert!(
-                    !t.contains("nothing needs you") && !t.contains("0 hosts"),
-                    "{w}: {t}"
-                );
-                let words = t.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert!(
-                    words.contains("the service has its old settings: daneel client reload"),
-                    "{w}: {t}"
-                );
+                for w in [30, 38, 45, 56, 64, 100] {
+                    let mut p = Panel::new(
+                        Keymap::preset("default").expect("there is one"),
+                        Own {
+                            name: Some("host-a".to_owned()),
+                            home: None,
+                        },
+                    );
+                    if let Some(b) = &before {
+                        p.news(b.clone(), 0);
+                    }
+                    if let Some(n) = &now {
+                        p.news(n.clone(), 0);
+                    }
+                    let at = format!("{w}, {before:?}, {now:?}");
+                    let t = text(&mut p, w, 20);
+                    for no in ["nothing needs you", "0 hosts", "0 of 0", "waits is not esc"] {
+                        assert!(!t.contains(no), "{at}, {no}:\n{t}");
+                    }
+                    if matches!(now, Some(Answer::OtherConfig)) && w >= 38 {
+                        assert!(
+                            t.contains("old settings: daneel client reload"),
+                            "{at}:\n{t}"
+                        );
+                    }
+                    if now.is_none() {
+                        assert!(t.contains("asking…"), "{at}:\n{t}");
+                    }
+                    let mut filtered = |q: &str| {
+                        for c in q.chars() {
+                            p.key(daneel_term::Key::Char(c));
+                        }
+                        let t = text(&mut p, w, 20);
+                        p.key(daneel_term::Key::Esc);
+                        t
+                    };
+                    if !matches!(now, Some(Answer::Hosts(_))) {
+                        let t = filtered("/x");
+                        assert!(!t.contains(" of "), "{at}, the filter's count:\n{t}");
+                    }
+                    // a service that has just started has missed nothing: only without an answer is it not known
+                    if matches!(now, Some(Answer::Hosts(_))) {
+                        continue;
+                    }
+                    p.key(daneel_term::Key::Char('N'));
+                    let t = text(&mut p, w, 20);
+                    let said = t.contains("nothing missed") || t.contains("missed · 0");
+                    assert!(!said, "{at}, the missed list:\n{t}");
+                }
             }
         }
     }

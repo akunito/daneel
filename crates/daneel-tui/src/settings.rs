@@ -2120,6 +2120,9 @@ impl Settings {
                 format!("applied {n}: shown the next time a popup opens")
             }
             None => format!("applied {n} · R reloads the service now (about 2 s)"),
+            Some(e) if written && !self.reload.is_empty() => {
+                format!("written, then: {} · R reloads the service", e.message)
+            }
             Some(e) if written => format!("written, then: {}", e.message),
             Some(e) => format!("nothing written: {}", e.message),
         });
@@ -2360,6 +2363,13 @@ pub fn popup(
     let (tx, rx) = std::sync::mpsc::channel::<Heard>();
     // leaving waits for these: a doctor closes its ssh connection when it ends, and one cut off leaves it up to ControlPersist
     let mut doctors: Vec<(String, std::thread::JoinHandle<()>)> = Vec::new();
+    let mut reloads = Reloads {
+        wake: &wake,
+        tx: tx.clone(),
+        runtime: runtime.map(Path::to_path_buf),
+        runs: None,
+        next: None,
+    };
     'ui: loop {
         let (w, h) = terminal.size();
         if terminal.show(s.render(w, h)).is_err() {
@@ -2378,20 +2388,7 @@ pub fn popup(
                     for heard in rx.try_iter() {
                         match heard {
                             Heard::Reloaded(done, keys, result) => {
-                                let said = match result {
-                                    Ok(()) => "the service read the configuration again".to_owned(),
-                                    Err(e) => {
-                                        // still to be read: R stays
-                                        for k in keys {
-                                            if !s.reload.contains(&k) {
-                                                s.reload.push(k);
-                                            }
-                                        }
-                                        format!("not reloaded: {e}")
-                                    }
-                                };
-                                s.said =
-                                    Some(done.map_or(said.clone(), |d| format!("{d} · {said}")));
+                                reloads.heard(&mut s, done, keys, result)
                             }
                             Heard::Doctor(run, text) => s.doctored(run, text),
                         }
@@ -2423,7 +2420,7 @@ pub fn popup(
                     if failed.is_none() && !s.reload.is_empty() {
                         let n = s.said.as_deref().and_then(|t| t.split(" · ").next());
                         let done = n.unwrap_or("applied").to_owned();
-                        reloading(&mut s, &wake, &tx, runtime, Some(done));
+                        reloads.ask(&mut s, Some(done));
                     }
                 }
                 Some(Ask::Copy(line)) => {
@@ -2461,14 +2458,28 @@ pub fn popup(
                         Err(e) => s.doctored(run, format!("no doctor, no thread for it: {e}")),
                     }
                 }
-                Some(Ask::Reload) => reloading(&mut s, &wake, &tx, runtime, None),
+                Some(Ask::Reload) => reloads.ask(&mut s, None),
             }
         }
     }
-    join_doctors(&mut s, &mut doctors, &mut |s| {
+    let mut show = |s: &Settings| {
         let (w, h) = terminal.size();
         let _ = terminal.show(s.render(w, h));
-    });
+    };
+    let wrong = reloads.wait(&mut s, &rx, &mut show);
+    join_doctors(&mut s, &mut doctors, &mut show);
+    if let Some(why) = wrong
+        && let Ok(c) = Layers::load(dir).and_then(|l| l.config())
+        && let Some(client) = daneel_client::own::whose(&c)
+    {
+        daneel_client::own::tell(
+            &c,
+            &client,
+            daneel_client::toast::Kind::Failure,
+            "settings",
+            &format!("the service was not reloaded: {why}"),
+        );
+    }
     Ok(())
 }
 
@@ -2556,44 +2567,118 @@ fn name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Reloads the service in a thread, which wakes the loop when it is done. `done`: an Apply's own reload, with what it said: that one starts no
-/// service where none runs.
-fn reloading(
-    s: &mut Settings,
-    wake: &std::io::PipeWriter,
-    tx: &std::sync::mpsc::Sender<Heard>,
-    runtime: Option<&Path>,
-    done: Option<String>,
-) {
-    use std::io::Write;
-    let keys = std::mem::take(&mut s.reload);
-    let now = "reloading the service… (about 2 s)";
-    s.said = Some(
-        done.as_ref()
-            .map_or(now.to_owned(), |d| format!("{d} · {now}")),
-    );
-    let (tx, runtime, kept) = (tx.clone(), runtime.map(Path::to_path_buf), keys.clone());
-    let started = wake.try_clone().and_then(|mut wake| {
-        let done = done.clone();
-        std::thread::Builder::new()
-            .name("reload".to_owned())
-            .spawn(move || {
-                let none = done.is_some()
-                    && runtime.is_none_or(|r| {
-                        matches!(daneel_client::running(&r), daneel_client::Running::None)
-                    });
-                let result = if none {
-                    Err("no service is running".to_owned())
-                } else {
-                    reload()
-                };
-                let _ = tx.send(Heard::Reloaded(done, keys, result));
-                let _ = wake.write_all(&[1]);
-            })
-    });
-    if let Err(e) = started {
-        s.said = Some(format!("not reloaded: {e}"));
-        s.reload = kept;
+/// The service reads the configuration again, in a thread that wakes the loop when it is done: one at a time (audit of hc5: the second of two at
+/// once found no service in the gap of the first one's restart, and the first one's own check met settings newer than its own).
+struct Reloads<'a> {
+    wake: &'a std::io::PipeWriter,
+    tx: std::sync::mpsc::Sender<Heard>,
+    runtime: Option<PathBuf>,
+    runs: Option<std::thread::JoinHandle<()>>,
+    /// Asked for while one runs: one more after it.
+    next: Option<Option<String>>,
+}
+
+impl Reloads<'_> {
+    /// `done`: an Apply's own reload, with what it said (None: R): that one starts no service where none runs.
+    fn ask(&mut self, s: &mut Settings, done: Option<String>) {
+        if self.runs.is_none() {
+            return self.start(s, done);
+        }
+        let then = "the service reads it after the reload that runs";
+        s.said = Some(
+            done.as_ref()
+                .map_or(then.to_owned(), |d| format!("{d} · {then}")),
+        );
+        self.next = Some(done);
+    }
+
+    fn start(&mut self, s: &mut Settings, done: Option<String>) {
+        use std::io::Write;
+        let keys = std::mem::take(&mut s.reload);
+        let now = "reloading the service… (about 2 s)";
+        s.said = Some(
+            done.as_ref()
+                .map_or(now.to_owned(), |d| format!("{d} · {now}")),
+        );
+        let (tx, runtime, kept) = (self.tx.clone(), self.runtime.clone(), keys.clone());
+        let started = self.wake.try_clone().and_then(|mut wake| {
+            std::thread::Builder::new()
+                .name("reload".to_owned())
+                .spawn(move || {
+                    let none = done.is_some()
+                        && runtime.is_none_or(|r| {
+                            matches!(daneel_client::running(&r), daneel_client::Running::None)
+                        });
+                    let result = if none {
+                        Err("no service is running".to_owned())
+                    } else {
+                        reload()
+                    };
+                    let _ = tx.send(Heard::Reloaded(done, keys, result));
+                    let _ = wake.write_all(&[1]);
+                })
+        });
+        match started {
+            Ok(h) => self.runs = Some(h),
+            Err(e) => {
+                s.said = Some(format!("not reloaded: {e}"));
+                s.reload = kept;
+            }
+        }
+    }
+
+    fn heard(
+        &mut self,
+        s: &mut Settings,
+        done: Option<String>,
+        keys: Vec<String>,
+        result: Result<(), String>,
+    ) {
+        if let Some(h) = self.runs.take() {
+            let _ = h.join();
+        }
+        let said = match result {
+            Ok(()) => "the service read the configuration again".to_owned(),
+            Err(e) => {
+                // still to be read: R stays
+                for k in keys {
+                    if !s.reload.contains(&k) {
+                        s.reload.push(k);
+                    }
+                }
+                format!("not reloaded: {e}")
+            }
+        };
+        if let Some(next) = self.next.take()
+            && !s.reload.is_empty()
+        {
+            return self.start(s, next);
+        }
+        s.said = Some(done.map_or(said.clone(), |d| format!("{d} · {said}")));
+    }
+
+    /// Leaving: a reload that was begun is waited for, one more after it too (left at once it was never sent, and the service kept the old
+    /// settings: audit of hc5). What went wrong then, for the client: nobody sees this popup any more.
+    fn wait(
+        &mut self,
+        s: &mut Settings,
+        rx: &std::sync::mpsc::Receiver<Heard>,
+        show: &mut dyn FnMut(&Settings),
+    ) -> Option<String> {
+        let mut wrong = None;
+        while self.runs.is_some() {
+            s.said = Some("waiting for the service to read the configuration…".to_owned());
+            show(s);
+            match rx.recv() {
+                Ok(Heard::Reloaded(done, keys, result)) => {
+                    wrong = result.as_ref().err().cloned();
+                    self.heard(s, done, keys, result);
+                }
+                Ok(Heard::Doctor(..)) => {}
+                Err(_) => break,
+            }
+        }
+        wrong
     }
 }
 
@@ -2604,6 +2689,8 @@ fn reload() -> Result<(), String> {
     // longer than what it waits for itself (daneel-cli: systemctl, then the service's answer)
     let end = std::time::Duration::from_secs(60);
     let mut c = std::process::Command::new(me);
+    // what goes wrong is this popup's to say, not a message of tmux over it (main.rs `load`)
+    c.env_remove("DANEEL_CLIENT");
     match daneel_transport::run(c.args(["client", "reload"]), end, 64 * 1024) {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => {
@@ -3292,7 +3379,10 @@ pub(crate) mod tests {
             ["bar.rows_max"]
         );
         assert_eq!(s.pending[0].wrong.as_deref(), Some("disk full"));
-        assert_eq!(s.said.as_deref(), Some("written, then: disk full"));
+        assert_eq!(
+            s.said.as_deref(),
+            Some("written, then: disk full · R reloads the service")
+        );
     }
 
     /// Re-review 4: a config.d file's machine table goes after config.toml's: a machine change there would not show.

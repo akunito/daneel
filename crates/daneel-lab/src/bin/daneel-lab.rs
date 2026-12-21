@@ -307,7 +307,7 @@ fn up(args: &[String]) -> Result<Value, String> {
                 key,
                 "run-shell",
                 "-b",
-                &format!("DANEEL_CLIENT='#{{client_name}}' {bin} {verb}"),
+                &format!("DANEEL_CLIENT='#{{client_name}}' {bin} {verb} >/dev/null 2>&1 || :"),
             ],
         );
     }

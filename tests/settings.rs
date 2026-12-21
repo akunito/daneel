@@ -602,13 +602,17 @@ fn apply_reloads_a_running_service_by_itself() {
     let fake = bin.join("systemctl");
     std::fs::write(
         &fake,
-        format!("#!/bin/sh\necho \"$*\" >>'{}'\n", calls.display()),
+        format!(
+            "#!/bin/sh\necho \"$*\" >>'{0}'\ncase \"$*\" in *restart*) mkdir '{1}.busy' || echo OVERLAP >>'{0}'; if [ -f '{1}' ]; then sleep 1; fi; rmdir '{1}.busy'; echo done >>'{0}' ;; esac\n",
+            calls.display(),
+            root.join("slow").display()
+        ),
     )
     .expect("write");
     std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("chmod");
     let env = format!(
-        "XDG_RUNTIME_DIR='{}' PATH='{}':$PATH",
+        "DANEEL_CLIENT=x TMUX=/x,1,0 XDG_RUNTIME_DIR='{}' PATH='{}':$PATH",
         runtime.display(),
         bin.display()
     );
@@ -649,7 +653,60 @@ fn apply_reloads_a_running_service_by_itself() {
     let s = toggle("the service read the configuration again");
     assert!(s.contains("applied 1"), "{s}");
     let t = std::fs::read_to_string(&calls).unwrap_or_default();
-    assert_eq!(t, "--user restart daneel.service\n");
+    // its start counter first: systemd starts a unit no more than StartLimitBurst times (audit of hc5: six Applies a minute stopped it for good);
+    // try-restart: the unit is not started beside a service that somebody runs by hand
+    const ONE: &str =
+        "--user reset-failed daneel.service\n--user try-restart daneel.service\ndone\n";
+    assert_eq!(t, ONE);
+    let restarts = || {
+        let t = std::fs::read_to_string(&calls).unwrap_or_default();
+        t.matches("done").count()
+    };
+    // a key that the next popup reads needs no reload
+    p.again(&env);
+    p.sees("daneel settings › bar");
+    p.send(&["Escape"]);
+    p.sees("rc 0");
+    let line = format!(
+        "{env} {} settings general; echo rc $?; exec sleep 1000",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    p.t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    p.sees("daneel settings › general");
+    goto(&p, "panel.show_shells");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    p.sees("shown the next time a popup opens");
+    assert_eq!(restarts(), 1);
+    // two Applies, the second while the first one's reload runs: one more reload after it, and nothing said to have failed
+    std::fs::write(root.join("slow"), "").expect("write");
+    toggle("reloading the service");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    until(
+        "both reloads",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            let s = p.screen();
+            assert!(!s.contains("not reloaded"), "{s}");
+            if restarts() == 3 && s.contains("the service read the configuration again") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    let t = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert!(!t.contains("OVERLAP"), "two reloads at once: {t}");
+    // left at once: the popup waits for the reload it began
+    toggle("reloading the service");
+    p.send(&["C-c"]);
+    p.sees("rc 0");
+    assert_eq!(restarts(), 4, "left before the reload was done");
+    std::fs::remove_file(root.join("slow")).expect("remove");
     // the one that answers is not the user service's and keeps its settings: said, and R stays
     std::fs::write(&keeps, "").expect("write");
     p.again(&env);
@@ -675,4 +732,87 @@ fn apply_reloads_a_running_service_by_itself() {
         s.contains("applied 1 · not reloaded") && s.contains("R reload"),
         "{s}"
     );
+    // R with a configuration that somebody broke meanwhile: its command says so to the popup, not as tmux's message over it
+    let asked = root.join("tmux-said");
+    let fake = bin.join("tmux");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\necho \"$*\" >>'{}'\necho 1\n", asked.display()),
+    )
+    .expect("write");
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let good = p.file("config.toml");
+    std::fs::write(p.dir.join("config.toml"), format!("bogus_key = 1\n{good}")).expect("write");
+    p.send(&["R"]);
+    p.sees("bogus_key");
+    let t = std::fs::read_to_string(&asked).unwrap_or_default();
+    assert!(!t.contains("display-message"), "{t}");
+}
+
+/// Audit of hc5: `client reload` while the files change again: the service that comes back has read the later ones, and so does the check
+/// that it is back (it said "still has its old settings" of a service with newer ones).
+#[test]
+fn a_reload_goes_by_the_files_as_they_are_when_the_service_is_back() {
+    use std::io::{BufRead, BufReader, Write};
+    let root = daneel_lab::LabRoot::new("reloadlate");
+    let (runtime, bin, dir) = (
+        root.path().join("rt"),
+        root.path().join("bin"),
+        root.path().join("c/daneel"),
+    );
+    for d in [
+        runtime.join("systemd"),
+        runtime.join("daneel/s"),
+        bin.clone(),
+        dir.clone(),
+    ] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    std::fs::write(runtime.join("systemd/private"), "").expect("write");
+    std::fs::write(dir.join("config.toml"), SHARED).expect("write");
+    let fake = bin.join("systemctl");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *restart*) printf '[poll]\\ninterval_ms = 3000\\n' >>'{}' ;; esac\n",
+            dir.join("config.toml").display()
+        ),
+    )
+    .expect("write");
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let l = std::os::unix::net::UnixListener::bind(runtime.join("daneel/s/client")).expect("bind");
+    std::thread::spawn(move || {
+        // the settings are in the question: the first ones are not the service's any more
+        let mut first = None;
+        for peer in l.incoming() {
+            let mut peer = peer.expect("a peer");
+            let mut line = String::new();
+            let _ = BufReader::new(&peer).read_line(&mut line);
+            let answer: &[u8] = if !line.starts_with("panel ") {
+                b"{}"
+            } else if *first.get_or_insert_with(|| line.clone()) == line {
+                br#"{"other_config":true}"#
+            } else {
+                br#"{"hosts":[]}"#
+            };
+            let _ = peer.write_all(answer);
+        }
+    });
+    // the first question is asked with the settings of before: by a `ls`-like caller that has just read them
+    let ask = |args: &[&str]| {
+        let path = std::env::var("PATH").expect("PATH");
+        std::process::Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(args)
+            .env_clear()
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("HOME", root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("c"))
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .output()
+            .expect("run")
+    };
+    let o = ask(&["client", "reload"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }

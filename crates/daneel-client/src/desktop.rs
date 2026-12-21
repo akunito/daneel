@@ -442,7 +442,10 @@ fn closing(id: u32, limit: Duration) -> Result<(), NotClosed> {
         Ok(f) if f.status.success() => Ok(()),
         Ok(f) => {
             let said = String::from_utf8_lossy(&f.stderr);
-            if said.trim_start().starts_with("Call failed:") {
+            // a refusal and a server without the method answer too, and it is still there (measured on a private bus, systemd 262: `Call
+            // failed: Access denied`, `Call failed: … does not understand message CloseNotification`)
+            let there = said.contains("denied") || said.contains("does not understand");
+            if said.trim_start().starts_with("Call failed:") && !there {
                 Ok(())
             } else {
                 Err(NotClosed::Failed(format!("busctl: {}", said.trim())))

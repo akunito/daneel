@@ -284,7 +284,7 @@ impl Reach<'_> {
     /// This daneel in the background, named the client (run-shell has none).
     /// Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over the active pane in view mode (hand
     /// check D4: an export's path took over an agent's pane). Each of these commands tells the client by a toast, failures too, once its
-    /// configuration is read (main.rs `told`); a configuration that does not load says nothing here, as no tmux can be reached without it.
+    /// configuration is read (main.rs `told`); a configuration that does not load is said by `load` there, through the server that ran the item.
     fn run(&self, args: &str) -> String {
         format!(
             "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args} >/dev/null 2>&1 || :\"",
@@ -332,7 +332,10 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
             }
         }
     }
-    let title = if asks + error + done == 0 {
+    let known = crate::panel::known(hosts);
+    let title = if !known {
+        crate::panel::NOT_YET.to_owned()
+    } else if asks + error + done == 0 {
         "nothing needs you".to_owned()
     } else {
         format!("needs you · {asks} asks · {error} error · {done} done")
@@ -344,8 +347,13 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     ];
     entries.push(if asks + error + done > 0 {
         item("Next that needs you", "a", r.run("next"))
-    } else {
+    } else if known {
         grey("Next that needs you · nothing waits", "a")
+    } else {
+        grey(
+            format!("Next that needs you · {}", crate::panel::NOT_YET),
+            "a",
+        )
     });
     entries.push(item("Back", "b", r.run("back")));
     entries.push(Entry::Line);
@@ -958,6 +966,12 @@ mod tests {
             Some(86_400),
             vec![pane(ask, 0)],
         );
+        // audit of hc5: hosts that have not answered yet are not hosts where nothing waits
+        let mut early = gone.clone();
+        early.health = Health::Unknown;
+        let m = counts(&[early], None, &R);
+        assert_eq!(m.title, "no host has answered yet");
+        assert!(!format!("{:?}", m.entries).contains("nothing waits"));
         assert_eq!(counts(&[gone], None, &R).title, "nothing needs you");
     }
 

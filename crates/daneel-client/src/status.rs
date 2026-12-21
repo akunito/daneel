@@ -218,7 +218,7 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
     }
     // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
     // words (42's "no other host watched yet" says the same)
-    // Only where there is room for it: the offer's own width and the chips' beside the other 20 or so columns of the bar (this machine's
+    // Only where there is room for it: the offer's own width and the chips' beside the other columns of the bar (this machine's
     // name, the clock; a fixed 100 let it push them out once the chip had three or four states), as a branch per client: a , in its
     // styles is written #, there. From ROOMY the chip is longer by its calm words: when that moves the threshold past ROOMY, the
     // offer is out between the two.
@@ -230,7 +230,7 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
         );
         let (at, roomy_at) = {
             let w =
-                OFFER_OTHER + own.map_or(0, |n| n.chars().count()) + plain_width(&offer) + wide_w;
+                OFFER_OTHER + own.map_or(0, daneel_term::columns) + plain_width(&offer) + wide_w;
             (w.max(OFFER_MIN), (w + calm_w).max(OFFER_MIN))
         };
         let offer = offer.replace(',', "#,");
@@ -371,9 +371,9 @@ pub(crate) const NARROW: usize = 80;
 /// From this many columns a calm host's chip says `· nothing running`.
 pub(crate) const ROOMY: usize = 120;
 
-/// The other columns of the bar that the "+ add a host" offer must leave beside this machine's name (`hosts` and the clock), and the least
+/// The other columns of the bar that the "+ add a host" offer must leave beside this machine's name (the blank before the line, `hosts` and the clock), and the least
 /// width it is shown at (from 100, before the chip's own width was counted).
-const OFFER_OTHER: usize = 13;
+const OFFER_OTHER: usize = 14;
 const OFFER_MIN: usize = 100;
 
 /// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
@@ -384,10 +384,10 @@ const HOSTS_MAX: usize = 12_000;
 fn plain_width(s: &str) -> usize {
     let (mut n, mut rest) = (0, s);
     while let Some((before, after)) = rest.split_once("#[") {
-        n += before.chars().count();
+        n += daneel_term::columns(before);
         rest = after.split_once(']').map_or("", |r| r.1);
     }
-    n + rest.chars().count()
+    n + daneel_term::columns(rest)
 }
 
 /// A text inside a tmux conditional's branch: what tmux reads there (`,` and `}`) is escaped.
@@ -675,7 +675,7 @@ pub(crate) mod tests {
             "{busy_at} {busy_chip} {offer}"
         );
         assert!(
-            busy_at >= 13 + "host-a".len() + offer + busy_chip,
+            busy_at >= 14 + "host-a".len() + offer + busy_chip,
             "{busy_at} {busy_chip} {offer}"
         );
         assert!(calm_chip < busy_chip);
@@ -684,7 +684,7 @@ pub(crate) mod tests {
     /// Third audit D1: the rest of the bar has this machine's whole name in it; a fixed 20 columns let the offer cover a longer one's end.
     #[test]
     fn the_offer_leaves_room_for_a_long_name() {
-        for name in ["me", "host-a", "a-name-of-20-letters"] {
+        for name in ["me", "host-a", "a-name-of-20-letters", "日本語の名前"] {
             let own = HostStatus {
                 host: name,
                 label: name,
@@ -718,8 +718,8 @@ pub(crate) mod tests {
                 }
                 let t = plain(&at_width(&line, w));
                 if t.contains("add a host") {
-                    // the clock takes 8 columns (nix/tmux/bar.nix)
-                    let taken = t.chars().count() + name.len() + 8;
+                    // a blank before it and the clock's 8 columns (nix/tmux/bar.nix)
+                    let taken = 1 + daneel_term::columns(&t) + daneel_term::columns(name) + 8;
                     assert!(taken <= w, "{name} at {w}: {taken} taken: {t}");
                 }
             }
