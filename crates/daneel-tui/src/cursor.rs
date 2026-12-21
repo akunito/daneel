@@ -65,6 +65,8 @@ impl<I> Cursor<I> {
     ) {
         if let Some(i) = self.on.as_ref().and_then(find) {
             self.at = i;
+            // it may be known by something else now (a tab whose agent is new)
+            self.on = id(i).or(self.on.take());
         } else if let Some(i) = near(self.at) {
             self.slid |= self.on.is_some();
             (self.at, self.on) = (i, id(i));

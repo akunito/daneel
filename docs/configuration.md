@@ -2,7 +2,7 @@
 
 <p><a href="../README.md">← README</a> · <a href="design.md">Design</a> · <a href="concepts.md">Concepts</a> · <a href="roadmap.md">Roadmap</a></p>
 
-What works today: `daneel ls`, `daneel status`, `daneel doctor`, `daneel panel [STATE]` (a click on a count of the bar opens it with only those), `daneel palette` (for `prefix v`: actions, agents' panes and hosts found by a few letters; what was used, how often and how lately, is kept in `$XDG_STATE_HOME/daneel/palette` or `~/.local/state/daneel/palette`, only for this user), `daneel panel --host NAME` (only that host's panes), `daneel next` and `daneel back` (for `prefix a` and `prefix b`: the next pane that waits for somebody, on any host, from the running service, and back to where `next` came from; they need `DANEEL_CLIENT=#{client_name}` from the binding), `daneel client run`, `daneel rename` (one line, in a popup over the bar) and `daneel config`, reading hosts over SSH.
+What works today: `daneel ls`, `daneel status`, `daneel doctor`, `daneel panel [STATE]` (a click on a count of the bar opens it with only those), `daneel palette` (for `prefix v`: actions, agents, tabs (by name, session or folder) and hosts found by a few letters; what was used, how often and how lately, is kept in `$XDG_STATE_HOME/daneel/palette` or `~/.local/state/daneel/palette`, only for this user), `daneel panel --host NAME` (only that host's panes), `daneel next` and `daneel back` (for `prefix a` and `prefix b`: the next pane that waits for somebody, on any host, from the running service, and back to where `next` came from; they need `DANEEL_CLIENT=#{client_name}` from the binding), `daneel client run`, `daneel rename` (one line, in a popup over the bar) and `daneel config`, reading hosts over SSH.
 
 ## Files
 
@@ -47,7 +47,7 @@ The same in JSON:
 | `panel.preset` | `default` | the keys `daneel panel` starts from: `default`, or `vim`, which adds `j` `k` `h` `l` `g` `G` `C-d` `C-u` |
 | `panel.size` | `66%x68%` | the panel's popup, width x height of the client, each 30 to 100 %, in a client of 140 columns or more (narrower: 96%x90%) |
 | `panel.preview_lines` | `6` | lines of the selected pane under the panel's list (0 to 20; 0: none) |
-| `panel.show_shells` | `false` | the panel lists panes with no agent in them too; off, it lists agents only (the palette finds any pane by name) |
+| `panel.show_shells` | `false` | the panel lists panes with no agent in them too; off, it lists agents only (the palette finds any tab by its name, its session or its folder) |
 | `panel.keys.open` | `Enter` | opens a pane; one of another machine, in a tab |
 | `panel.keys.down` | `Down` | the next pane |
 | `panel.keys.up` | `Up` | the pane before |

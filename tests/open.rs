@@ -1205,6 +1205,78 @@ fn mark_seen_from_a_tab() {
     );
 }
 
+/// A tab without an agent, by its name, its session or its folder, of two machines (release check of f893cde, F1): and the
+/// pane that was active in it still is.
+#[test]
+fn the_palette_goes_to_a_tab_without_an_agent() {
+    let Some(d) = Desk::new("optab") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    for (host, session) in [("host-a", "kitchen"), ("host-b", "garage")] {
+        let made = [
+            "new-session",
+            "-d",
+            "-s",
+            session,
+            "-n",
+            "recipes",
+            "-c",
+            "/usr",
+        ];
+        d.lab.h.tmux(host, &made);
+        d.lab
+            .h
+            .tmux(host, &["split-window", "-t", &format!("{session}:")]);
+        d.lab
+            .h
+            .tmux(host, &["select-pane", "-t", &format!("{session}:.0")]);
+    }
+    d.lab.wait("the new tabs", |v| {
+        let v = v.to_string();
+        v.contains("kitchen") && v.contains("garage")
+    });
+    let popup = format!(
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} '{} palette'",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here(&["bind-key", "v", "run-shell", "-C", &popup]);
+    let ask = |text: &str, rows: &[&str]| {
+        d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            !t.contains("esc close")
+        });
+        d.out.press_when("lab:0", "$", &["C-b", "v"]);
+        d.out.press_when("lab:0", "esc close", &["-l", text]);
+        for r in rows {
+            d.sees(0, r);
+        }
+    };
+    ask("recipes", &["host-a 0 recipes", "host-b 0 recipes"]);
+    d.out.press_when("lab:0", "2 of ", &["Escape"]);
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        !t.contains("esc close")
+    });
+    for (host, session, text) in [
+        ("host-a", "kitchen", "kitch"),
+        ("host-b", "garage", "garage"),
+    ] {
+        ask(text, &[&format!("{host} 0 recipes · session {session}")]);
+        d.out.press_when("lab:0", "1 of ", &["Enter"]);
+        d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+            h.trim() == host
+        });
+        let active = [
+            "display-message",
+            "-p",
+            "-t",
+            &format!("{session}:"),
+            "#{pane_index}",
+        ];
+        assert_eq!(d.lab.h.tmux(host, &active).trim(), "0");
+    }
+}
+
 /// `prefix v`: a pane of another machine by a few letters; a host, in the panel that takes the palette's place; and what was used is remembered.
 #[test]
 fn the_palette_finds_and_goes() {
@@ -1229,7 +1301,8 @@ fn the_palette_finds_and_goes() {
     d.sees(0, "esc close");
     d.sees(0, "host-b 1");
     d.press(0, &["#", "h", "o", "s", "t", "-", "b"]);
-    d.sees(0, "1 of ");
+    // the agent, before the tab that has none
+    d.sees(0, "2 of ");
     d.press(0, &["Enter"]);
     d.sees(0, "THIS IS host-b");
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {

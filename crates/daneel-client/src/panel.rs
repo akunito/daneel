@@ -127,6 +127,11 @@ pub struct PaneRow {
     pub activity: i64,
     /// Snoozed until then (Unix time, this machine's clock); 0: not snoozed.
     pub snoozed: i64,
+    /// The one of its tab that has the keys.
+    pub active: bool,
+    /// Its tab's number for tmux (`@N`), which stays when the tab moves or gets another name; -1 from a service that does not send it (0 is
+    /// the first tab of every server).
+    pub tab: i64,
 }
 
 impl HostPanes {
@@ -380,6 +385,11 @@ fn pane(v: &Value) -> Option<PaneRow> {
         title: text(v, "title")?,
         activity: int("activity").unwrap_or(0),
         snoozed: int("snoozed_until").unwrap_or(0),
+        active: v
+            .get("pane_active")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        tab: int("window_id").unwrap_or(-1),
     })
 }
 
@@ -388,6 +398,21 @@ mod tests {
     use super::*;
     use daneel_core::Error;
     use daneel_core::state::Block;
+
+    /// The first tab of a server is `@0`, and an older service does not say which one it is (audit: both were 0).
+    #[test]
+    fn the_first_tab_is_not_one_that_is_not_sent() {
+        for (sent, tab) in [("", -1), (r#""window_id":0,"#, 0), (r#""window_id":7,"#, 7)] {
+            let wire = format!(
+                r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{{"session":"s","window":0,{sent}"pane_id":0,"window_name":"w","command":"sh","state":null,"path":"/","title":"t","activity":5,"pane_active":true}}]}}]}}"#
+            );
+            let Some(Answer::Hosts(h)) = from_wire(&daneel_json::parse(&wire).expect("JSON"))
+            else {
+                panic!("{wire}");
+            };
+            assert_eq!(h[0].panes[0].tab, tab, "{sent}");
+        }
+    }
 
     #[test]
     fn what_goes_in_comes_out() {
@@ -580,6 +605,8 @@ mod tests {
             title: String::new(),
             activity: 5,
             snoozed,
+            active: true,
+            tab: 1,
         };
         let all = [
             p("blocked:question", 0),

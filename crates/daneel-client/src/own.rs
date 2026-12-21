@@ -1361,6 +1361,8 @@ mod tests {
             title: String::new(),
             activity: 0,
             snoozed,
+            active: true,
+            tab: 1,
         }
     }
 

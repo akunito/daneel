@@ -46,6 +46,8 @@ fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
         title: String::new(),
         activity: 0,
         snoozed,
+        active: true,
+        tab: 1,
     }
 }
 

@@ -27,6 +27,30 @@ pub fn score(needle: &str, label: &str) -> Option<(i32, u128)> {
     best
 }
 
+/// The needle whole in the text, case aside, at the best place: it counts what the same match counts within a label, which
+/// begins with the host. For what a row does not show
+/// until it matches (a tab's session, its folder), where letters here and there would be noise. No allocation.
+pub fn whole(needle: &str, text: &str) -> Option<(i32, u128)> {
+    if needle.is_empty() {
+        return None;
+    }
+    let mut prev = ' ';
+    let mut best: Option<(i32, u128)> = None;
+    for (start, (at, c)) in text.char_indices().enumerate() {
+        let before = std::mem::replace(&mut prev, c);
+        let mut rest = text.get(at..).unwrap_or("").chars().map(low);
+        if needle.chars().map(low).all(|w| rest.next() == Some(w))
+            && let Some((s, mask)) = from(needle, text, start, before)
+        {
+            let s = if start == 0 { s - FIRST } else { s };
+            if best.is_none_or(|b| s > b.0) {
+                best = Some((s, mask));
+            }
+        }
+    }
+    best
+}
+
 /// Longest needle `typos` measures: the palette's input is at most 64 bytes.
 const MOST: usize = 64;
 
@@ -79,6 +103,9 @@ fn low(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
+/// What a match at the very start of a label counts more.
+const FIRST: i32 = 6;
+
 /// The rest of the needle, greedily, from a start where its first character is.
 fn from(needle: &str, label: &str, start: usize, before: char) -> Option<(i32, u128)> {
     let (mut score, mut mask) = (0, 0u128);
@@ -93,7 +120,7 @@ fn from(needle: &str, label: &str, start: usize, before: char) -> Option<(i32, u
                 score += 10;
             }
             if i == 0 {
-                score += 6;
+                score += FIRST;
             }
             match last {
                 Some(l) if l + 1 == i => score += 8,
@@ -167,6 +194,28 @@ mod tests {
         let (_, m) = score("ñu", "Ñu — asks").expect("match");
         assert_eq!(m, 0b11);
         assert!(score("é", "Café").is_some());
+    }
+
+    /// The same match counts the same in a label and in what the row says beside it, at a word's start more; the first of the best is marked.
+    #[test]
+    fn whole_counts_as_a_label_does() {
+        for (n, t) in [
+            ("misc", "misc"),
+            ("misc", "a misc"),
+            ("isc", "misc"),
+            ("été", "un été"),
+        ] {
+            let label = format!("host-a {t}");
+            assert_eq!(
+                whole(n, t).map(|w| w.0),
+                score(n, &label).map(|s| s.0),
+                "{n} in {t}"
+            );
+        }
+        assert_eq!(whole("ab", "ab ab"), whole("ab", "ab"));
+        assert!(whole("ab", "xab ab").expect("there").0 > whole("ab", "xab").expect("there").0);
+        assert_eq!(whole("ab", "xab ab").expect("there").1, 0b11_0000);
+        assert_eq!((whole("", "ab"), whole("ab", "a b")), (None, None));
     }
 
     /// Board 43 D: "at most 2 typos away", from the start of the label.

@@ -119,6 +119,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | right: key · kind · recent; why not, where it cannot run | the same; a key only where this tmux binds it to Daneel (`list-keys -T prefix`) | |
 | the selected one's `id · what it does`, over two lines | actions: their id and summary from the registry; a pane: its path and command; a host: its health | |
 | ranked by match, then how often and how lately | the same, kept in `$XDG_STATE_HOME/daneel/palette` | |
+| `#` finds the agents' panes | every tab: the agents, and one row for a tab without an agent, found by its name, its session or its folder's name; the better match first, and an agent before a tab where they match alike (the row says ` · session misc` when it was that); with nothing typed only the agents and what was used lately | the first cut said the agents alone, and the documents promised any pane (release check of f893cde) |
 | Move to…, Export, key presets | not there | their phases (F2b, P2) |
 | which-key on `prefix y` | every key on `?` in the panel, and the key strip (prefix held) says `g panel · a next · b back · u menu · v palette · g? keys` | the letter table: `prefix y` is tmux-yank's, and the boards were changed to `?` |
 

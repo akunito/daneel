@@ -2187,6 +2187,8 @@ mod tests {
             title: String::new(),
             activity: 0,
             snoozed,
+            active: true,
+            tab: 1,
         };
         let host = |state, snoozed| HostPanes {
             name: "host-a".into(),

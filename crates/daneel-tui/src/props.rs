@@ -259,10 +259,18 @@ fn palette() {
                 let f = p.render(w, h);
                 rows_fit(&f, w, h)?;
                 let there = p.shown.get(p.cur.at()).map(|s| &p.items[s.1].id);
-                if there.is_some() && there != p.cur.on() {
+                if there.is_some() && there != p.cur.on().map(|on| &on.id) {
                     return Err("the cursor's item is not the one at its index".to_owned());
                 }
-                let slid = on.is_some() && p.cur.on() != on.as_ref();
+                // the same tab, or the same pane of it: an agent that began in it is another item, and one that ended has left its tab
+                let same = |now: &crate::palette::Known, on: &crate::palette::Known| {
+                    (now.id == on.id && !on.agent)
+                        || ((now.id == on.id || (!on.of.is_empty() && now.of == on.of))
+                            && now.pane == on.pane)
+                };
+                let slid = on
+                    .as_ref()
+                    .is_some_and(|on| !p.cur.on().is_some_and(|now| same(now, on)));
                 if matches!(s, Step::News(_)) && slid && !p.cur.slid() {
                     return Err("news put another item under the cursor, silently".to_owned());
                 }

@@ -2,12 +2,11 @@
 //! often and lately first. `prefix v`.
 
 use crate::cursor::Cursor;
-use crate::fuzzy::score;
+use crate::fuzzy::{score, whole};
 use crate::recent::Uses;
 use daneel_client::menu::{HostState, state_of};
-use daneel_client::panel::{Health, HostPanes, ServerId, order, queued, rank, says};
+use daneel_client::panel::{Health, HostPanes, PaneRow, ServerId, order, queued, rank, says};
 use daneel_core::place::Spot;
-use daneel_core::state::AgentState;
 use daneel_core::{action, theme};
 use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
 use std::borrow::Cow;
@@ -95,15 +94,76 @@ pub(crate) struct Item {
     weight: u32,
     lately: bool,
     why_not: Option<Cow<'static, str>>,
+    /// A session's: its tab's session and its folder's name, found too (release check of f893cde, F1).
+    also: [String; 2],
+    /// A tab without an agent: listed when something is typed, or after `#`.
+    pub(crate) tab: bool,
+    /// Where the name ends in the label, in characters: what comes after it (the pane's number, where two read alike, and the state) is not cut.
+    name_end: usize,
+    /// Its tab, by numbers alone: what the cursor stays on when an agent begins or ends there, or another pane of it is active.
+    pub(crate) of: String,
+}
+
+/// What was chosen: a tab, or the agent in a pane. When the agent ends its tab is listed in its place, and is still that agent's pane and no other
+/// (audit: in three steps the cursor went to the agent of another pane, each of which looked right by itself).
+/// An agent is known by its pane: one that ends and another that begins in the same pane are one to it, as nothing else names an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Known {
+    pub(crate) id: String,
+    pub(crate) of: String,
+    /// Where Enter goes.
+    pub(crate) pane: Option<i64>,
+    pub(crate) agent: bool,
+}
+
+impl Known {
+    fn same_tab(&self, i: &Item) -> bool {
+        !self.of.is_empty() && i.of == self.of
+    }
+
+    /// Whether the item is still that. A tab is, whichever pane of it is active now; else it takes the same pane.
+    fn is(&self, i: &Item) -> bool {
+        (i.id == self.id && !self.agent)
+            || ((i.id == self.id || self.same_tab(i)) && i.pane() == self.pane)
+    }
+}
+
+impl Item {
+    pub(crate) fn known(&self) -> Known {
+        Known {
+            id: self.id.clone(),
+            of: self.of.clone(),
+            pane: self.pane(),
+            agent: self.kind == Kind::Session && !self.tab,
+        }
+    }
+
+    fn pane(&self) -> Option<i64> {
+        match self.run {
+            Run::Show { pane, .. } => Some(pane),
+            _ => None,
+        }
+    }
+}
+
+/// Of `Item::also`, as the row says them.
+const ALSO: [&str; 2] = [" · session ", " · folder "];
+
+/// Where a row matched, for its marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Hit {
+    /// Characters, as bits: of the label, or of what `also` has there.
+    mask: u128,
+    also: Option<usize>,
 }
 
 pub struct Palette {
     pub(crate) items: Vec<Item>,
     pub(crate) needle: String,
-    /// Score, item, the matched characters. Kept, not made anew at each key.
-    pub(crate) shown: Vec<(i32, usize, u128)>,
-    /// Of `shown`, by the item's id.
-    pub(crate) cur: Cursor<String>,
+    /// Score, item, where it matched. Kept, not made anew at each key.
+    pub(crate) shown: Vec<(i32, usize, Hit)>,
+    /// Of `shown`.
+    pub(crate) cur: Cursor<Known>,
     top: usize,
     said: Option<String>,
     uses: Uses,
@@ -116,7 +176,8 @@ pub struct Palette {
     /// Hosts that have not answered yet: what is looked for may be there.
     unread: usize,
     /// Board 43 D: nothing matches, and this item is at most 2 typos away: offered, never run (↓ selects it).
-    closest: Option<usize>,
+    /// And which of its `also` it is close by.
+    closest: Option<(usize, Option<usize>)>,
     /// ↓ took it: it is all the list has.
     taken: bool,
     styled: Vec<(char, Style)>,
@@ -216,7 +277,7 @@ impl Palette {
 
     fn build(&mut self, hosts: &[HostPanes]) {
         // ↓ took the offered closest one: a search does not find it again
-        let offered = self.taken;
+        let offered = self.shown.first().filter(|_| self.taken).map(|s| s.2.also);
         self.items.clear();
         let nothing_waits = !hosts
             .iter()
@@ -260,19 +321,37 @@ impl Palette {
                 run,
                 weight: 0,
                 lately: false,
+                also: Default::default(),
+                tab: false,
+                of: String::new(),
+                name_end: usize::MAX,
             });
         }
         let mut panes: Vec<(usize, usize)> = Vec::new();
+        // then every tab that has none, by the pane that is active in it: going there changes nothing in it
+        let mut tabs: Vec<(usize, usize)> = Vec::new();
         for (h, host) in hosts.iter().enumerate() {
-            if host.server.is_some() {
-                panes.extend(
-                    (0..host.panes.len())
-                        .filter(|&p| host.panes[p].state.is_some())
-                        .map(|p| (h, p)),
-                );
+            if host.server.is_none() {
+                continue;
+            }
+            let agent = |p: &&PaneRow| p.state.is_some();
+            panes.extend(
+                (0..host.panes.len())
+                    .filter(|&p| agent(&&host.panes[p]))
+                    .map(|p| (h, p)),
+            );
+            let mut of: Vec<usize> = (0..host.panes.len()).collect();
+            let tab = |p: usize| (&host.panes[p].session, host.panes[p].window);
+            of.sort_by(|&a, &b| tab(a).cmp(&tab(b)));
+            for same in of.chunk_by(|&a, &b| tab(a) == tab(b)) {
+                if same.iter().all(|&p| host.panes[p].state.is_none()) {
+                    let active = same.iter().find(|&&p| host.panes[p].active);
+                    tabs.extend(active.or(same.first()).map(|&p| (h, p)));
+                }
             }
         }
         panes.sort_by_key(|&(h, p)| order(h, &hosts[h].panes[p]));
+        panes.append(&mut tabs);
         // an entry that reads like another says its session, and then its pane (as the panel's missed list)
         let spots: Vec<Spot> = panes
             .iter()
@@ -294,12 +373,22 @@ impl Palette {
         for (&(h, p), mut label) in panes.iter().zip(labels) {
             let (host, pane) = (&hosts[h], &hosts[h].panes[p]);
             let Some(server) = host.server else { continue };
-            let state = pane.state.unwrap_or(AgentState::Idle);
-            let (word, why) = says(state);
-            let at = label.chars().count() + 3;
-            label.push_str(" — ");
-            label.push_str(word);
-            label.push_str(why);
+            let name_end = label
+                .strip_suffix(&format!(" %{}", pane.pane_id))
+                .unwrap_or(&label)
+                .chars()
+                .count();
+            let state_at = pane.state.map(|state| {
+                let (word, why) = says(state);
+                let at = label.chars().count() + 3;
+                label.push_str(" — ");
+                label.push_str(word);
+                label.push_str(why);
+                (
+                    at,
+                    rank(Some(state)).map_or(dim_style(), |r| state_inks()[r]),
+                )
+            });
             let home = self
                 .home
                 .as_deref()
@@ -308,17 +397,29 @@ impl Palette {
                 Some(r) if r.is_empty() || r.starts_with('/') => format!("~{r}"),
                 _ => pane.path.clone(),
             };
+            let pane_id = format!(
+                "session:{}/{}-{}/{}",
+                host.name, server.pid, server.start_time, pane.pane_id
+            );
+            // an older service sends no number for the tab: it is known by its pane then
+            let tab_id = if pane.tab < 0 {
+                String::new()
+            } else {
+                format!(
+                    "tab:{}/{}-{}/{}",
+                    host.name, server.pid, server.start_time, pane.tab
+                )
+            };
             self.items.push(Item {
                 kind: Kind::Session,
-                id: format!(
-                    "session:{}/{}-{}/{}",
-                    host.name, server.pid, server.start_time, pane.pane_id
-                ),
+                // a tab without an agent by itself: another of its panes may be active the next time
+                id: if pane.state.is_some() || tab_id.is_empty() {
+                    pane_id
+                } else {
+                    tab_id.clone()
+                },
                 completes: format!("{} {}", host.name, pane.window_name),
-                state_at: Some((
-                    at,
-                    rank(Some(state)).map_or(dim_style(), |r| state_inks()[r]),
-                )),
+                state_at,
                 label,
                 about: (path, pane.command.clone()),
                 run: Run::Show {
@@ -329,6 +430,13 @@ impl Palette {
                 key: None,
                 weight: 0,
                 lately: false,
+                also: [
+                    pane.session.clone(),
+                    pane.path.rsplit('/').next().unwrap_or("").to_owned(),
+                ],
+                tab: pane.state.is_none(),
+                of: tab_id,
+                name_end,
                 why_not: None,
             });
         }
@@ -352,6 +460,10 @@ impl Palette {
                 key: None,
                 weight: 0,
                 lately: false,
+                also: Default::default(),
+                tab: false,
+                of: String::new(),
+                name_end: usize::MAX,
                 why_not: None,
             });
         }
@@ -378,6 +490,10 @@ impl Palette {
                 key: None,
                 weight: 0,
                 lately: false,
+                also: Default::default(),
+                tab: false,
+                of: String::new(),
+                name_end: usize::MAX,
                 why_not: None,
             });
         }
@@ -386,28 +502,38 @@ impl Palette {
             i.lately = self.uses.lately(&i.id, self.now);
         }
         self.refilter();
-        if offered
+        if let Some(also) = offered
             && self.shown.is_empty()
-            && let Some(i) = self
-                .cur
-                .on()
-                .and_then(|id| self.items.iter().position(|i| i.id == *id))
+            && let Some(on) = self.cur.on()
+            && let Some(i) = self.items.iter().position(|i| on.is(i))
         {
             self.closest = None;
-            self.shown.push((0, i, 0));
+            self.shown.push((0, i, Hit { mask: 0, also }));
             self.taken = true;
         }
         self.cur.restart();
         let (items, shown) = (&self.items, &self.shown);
+        let place = |by: &dyn Fn(&Item) -> bool| shown.iter().position(|s| by(&items[s.1]));
+        let was = self.cur.on().cloned();
         self.cur.follow(
-            |id| shown.iter().position(|s| items[s.1].id == *id),
-            |_| (!shown.is_empty()).then_some(0),
-            |at| shown.get(at).map(|s| items[s.1].id.clone()),
+            |on| place(&|i| on.is(i)),
+            // to the same tab first; that it is another pane is said, as anywhere else
+            |_| {
+                was.as_ref()
+                    .and_then(|on| place(&|i| on.same_tab(i)))
+                    .or((!shown.is_empty()).then_some(0))
+            },
+            |at| {
+                let item = &items[shown.get(at)?.1];
+                let mut now = item.known();
+                now.agent |= was.as_ref().is_some_and(|on| on.agent && on.is(item));
+                Some(now)
+            },
         );
     }
 
     fn choose(&mut self, at: usize) {
-        let on = self.shown.get(at).map(|s| self.items[s.1].id.clone());
+        let on = self.shown.get(at).map(|s| self.items[s.1].known());
         self.cur.choose(at, on);
     }
 
@@ -424,17 +550,36 @@ impl Palette {
             if kind.is_some_and(|k| k != it.kind) {
                 continue;
             }
-            if let Some((s, m)) = score(needle, &it.label) {
-                self.shown.push((s, i, m));
+            if needle.is_empty() && kind.is_none() && it.tab && !it.lately {
+                continue;
+            }
+            let mut best = score(needle, &it.label).map(|(s, mask)| (s, Hit { mask, also: None }));
+            for (n, text) in it.also.iter().enumerate() {
+                if let Some((s, mask)) = whole(needle, text)
+                    && best.is_none_or(|b| s > b.0)
+                {
+                    best = Some((
+                        s,
+                        Hit {
+                            mask,
+                            also: Some(n),
+                        },
+                    ));
+                }
+            }
+            if let Some((s, hit)) = best {
+                self.shown.push((s, i, hit));
             }
         }
         let items = &self.items;
-        // By match, then how often and how lately, then actions, sessions, hosts, each in its own order.
-        self.shown.sort_by_key(|&(s, i, _)| {
+        // By match, then how often and how lately, then actions, sessions (the agents, then the tabs without one), hosts, each in its own order.
+        self.shown.sort_by_key(|&(s, i, hit)| {
             (
                 std::cmp::Reverse(s),
                 std::cmp::Reverse(items[i].weight),
                 items[i].kind,
+                items[i].tab,
+                hit.also.is_some(),
                 i,
             )
         });
@@ -442,18 +587,31 @@ impl Palette {
         self.closest = None;
         self.taken = false;
         if self.shown.is_empty() {
-            let mut best: Option<(usize, usize)> = None;
+            // by what is in sight, a tab by its name alone too, by its session and by its folder
+            let mut best: Option<(usize, usize, Option<usize>)> = None;
             for (i, it) in self.items.iter().enumerate() {
                 if kind.is_some_and(|k| k != it.kind) {
                     continue;
                 }
-                if let Some(d) = crate::fuzzy::typos(needle, &it.label, 2)
-                    && best.is_none_or(|(b, _)| d < b)
-                {
-                    best = Some((d, i));
+                let name = match it.kind {
+                    Kind::Session => it.completes.split_once(' ').map_or("", |n| n.1),
+                    _ => "",
+                };
+                let names = [
+                    (None, &*it.label),
+                    (None, name),
+                    (Some(0), &*it.also[0]),
+                    (Some(1), &*it.also[1]),
+                ];
+                for (by, name) in names {
+                    if let Some(d) = crate::fuzzy::typos(needle, name, 2)
+                        && best.is_none_or(|(b, ..)| d < b)
+                    {
+                        best = Some((d, i, by));
+                    }
                 }
             }
-            self.closest = best.map(|b| b.1);
+            self.closest = best.map(|(_, i, by)| (i, by));
         }
     }
 
@@ -504,8 +662,8 @@ impl Palette {
             Key::Up | Key::Ctrl('p') => self.choose(self.cur.at().saturating_sub(1)),
             Key::Down | Key::Ctrl('n') => match self.closest.take() {
                 // board 43 D: the closest is offered; ↓ takes it into the list, where ⏎ runs it
-                Some(c) if self.shown.is_empty() => {
-                    self.shown.push((0, c, 0));
+                Some((c, also)) if self.shown.is_empty() => {
+                    self.shown.push((0, c, Hit { mask: 0, also }));
                     self.taken = true;
                     self.choose(0);
                     self.cur.meant();
@@ -651,10 +809,10 @@ impl Palette {
             }
         }
         for r in 0..rows {
-            let Some(&(_, i, mask)) = self.shown.get(self.top + r) else {
+            let Some(&(_, i, hit)) = self.shown.get(self.top + r) else {
                 break;
             };
-            self.row(&mut f, y + r, i, mask, self.top + r == self.cur.at());
+            self.row(&mut f, y + r, i, hit, self.top + r == self.cur.at());
         }
         if big {
             rule(&mut f, h - 5);
@@ -727,7 +885,10 @@ impl Palette {
         if typed.is_empty() {
             return;
         }
-        let Some(c) = self.closest.and_then(|c| self.items.get(c)) else {
+        let Some((c, by)) = self
+            .closest
+            .and_then(|(c, by)| Some((self.items.get(c)?, by)))
+        else {
             return;
         };
         if !big {
@@ -741,7 +902,11 @@ impl Palette {
             bold(ui_style()),
             w,
         );
-        let x = f.put(x, y + 2, &c.label, bold(text_style()), w);
+        let mut x = f.put(x, y + 2, &c.label, bold(text_style()), w);
+        if let Some(n) = by {
+            x = f.put(x, y + 2, ALSO[n], dim_style(), w);
+            x = f.put(x, y + 2, &c.also[n], text_style(), w);
+        }
         let word = match &c.why_not {
             Some(why) => format!("  {} · {why}", c.kind.word()),
             None => format!("  {}", c.kind.word()),
@@ -753,7 +918,7 @@ impl Palette {
         f.put(x + 1, y + 4, "closes", dim_style(), w);
     }
 
-    fn row(&mut self, f: &mut Frame, y: usize, i: usize, mask: u128, selected: bool) {
+    fn row(&mut self, f: &mut Frame, y: usize, i: usize, hit: Hit, selected: bool) {
         let w = f.width();
         if selected {
             f.paint(
@@ -799,37 +964,72 @@ impl Palette {
         } else {
             text_style()
         };
+        let whole = tail_x.saturating_sub(4);
+        // What tells it apart and the state go before the end of a long name, of which half the row is left, and why it is there, of which a third
+        // is.
+        let after: usize = it
+            .label
+            .chars()
+            .skip(it.name_end)
+            .map(|c| columns(c.encode_utf8(&mut [0; 4])))
+            .sum();
+        let because = hit
+            .also
+            .map_or(0, |n| columns(ALSO[n]) + columns(&it.also[n]));
+        let room = whole
+            .saturating_sub(after + because)
+            .max(whole / if hit.also.is_some() { 3 } else { 2 });
+        let mut whole_name = true;
         for (n, c) in it.label.chars().enumerate() {
+            if n == it.name_end {
+                cut(&mut self.styled, room, base);
+                whole_name = false;
+            }
             let mut s = match it.state_at {
                 Some((at, ink)) if n >= at => ink,
                 _ => base,
             };
-            if n < 128 && mask >> n & 1 == 1 {
+            if hit.also.is_none() && n < 128 && hit.mask >> n & 1 == 1 {
                 s = matched_style();
             }
             self.styled.push((c, s));
         }
-        let room = tail_x.saturating_sub(4);
-        // Cut with a `…`, as the frame's put does: put_styled does not.
-        let mut used = 0;
-        let mut cut = None;
-        for (n, (c, _)) in self.styled.iter().enumerate() {
-            used += columns(c.encode_utf8(&mut [0; 4]));
-            if cut.is_none() && used > room.saturating_sub(1) {
-                cut = Some(n);
-            }
-            if used > room {
-                break;
+        if whole_name {
+            cut(&mut self.styled, room, base);
+        }
+        if let Some(n) = hit.also {
+            self.styled
+                .extend(ALSO[n].chars().map(|c| (c, dim_style())));
+            for (n, c) in it.also[n].chars().enumerate() {
+                let is = n < 128 && hit.mask >> n & 1 == 1;
+                self.styled
+                    .push((c, if is { matched_style() } else { dim_style() }));
             }
         }
-        if used > room
-            && let Some(n) = cut
-        {
-            self.styled.truncate(n);
-            self.styled.push(('…', base));
-        }
-        f.put_styled(3, y, &self.styled, room);
+        cut(&mut self.styled, whole, dim_style());
+        f.put_styled(3, y, &self.styled, whole);
         f.put(tail_x, y, &self.right, dim_style(), w);
+    }
+}
+
+/// With a `…`, as the frame's put does: put_styled does not.
+fn cut(text: &mut Vec<(char, Style)>, room: usize, style: Style) {
+    let mut used = 0;
+    let mut at = None;
+    for (n, (c, _)) in text.iter().enumerate() {
+        used += columns(c.encode_utf8(&mut [0; 4]));
+        if at.is_none() && used > room.saturating_sub(1) {
+            at = Some(n);
+        }
+        if used > room {
+            break;
+        }
+    }
+    if used > room
+        && let Some(n) = at
+    {
+        text.truncate(n);
+        text.push(('…', style));
     }
 }
 
@@ -1390,14 +1590,14 @@ mod tests {
                 p.key(k);
             }
             let mut other = hosts(r#""ask""#);
-            other[1].panes[0].pane_id = 9;
+            (other[1].panes[0].pane_id, other[1].panes[0].tab) = (9, 9);
             p.news(&other);
             assert_eq!(p.shown.len(), 1);
             assert!(matches!(p.key(Key::Enter), Then::Stay), "{k:?}");
             assert_eq!(p.said.as_deref(), Some(crate::model::SLID), "{k:?}");
             // typing is a choice
             p.news(&hosts(r#""ask""#)[..1]);
-            other[1].panes[0].pane_id = 10;
+            (other[1].panes[0].pane_id, other[1].panes[0].tab) = (10, 10);
             p.news(&other);
             p.key(Key::Backspace);
             assert!(
@@ -1406,5 +1606,390 @@ mod tests {
                 p.said
             );
         }
+    }
+
+    /// A desk with an agent in session misc, and tabs without one: two of the same name, one of two panes, one on another machine.
+    fn desk() -> Vec<HostPanes> {
+        let pane = |session: &str,
+                    window: i64,
+                    id: i64,
+                    name: &str,
+                    state: &str,
+                    path: &str,
+                    active: bool| {
+            // tmux gives every tab of the server a number of its own
+            let tab = (window - 1) * 10 + i64::from(session == "misc");
+            format!(
+                r#"{{"session":"{session}","window":{window},"window_id":{tab},"pane_id":{id},"window_name":"{name}","command":"sh","state":{state},"path":"{path}","title":"t","activity":5,"pane_active":{active}}}"#
+            )
+        };
+        let host = |name: &str, panes: &[String]| {
+            format!(
+                r#"{{"host":"{name}","ok":true,"current":true,"age_ms":1,"server":{{"pid":7,"start_time":9}},"panes":[{}]}}"#,
+                panes.join(",")
+            )
+        };
+        let a = [
+            pane("main", 1, 1, "zoomed", "null", "/h/x", false),
+            pane("main", 1, 2, "zoomed", "null", "/h/x/Notes", true),
+            pane("misc", 2, 3, "py", r#""working""#, "/h/x", true),
+            pane("misc", 2, 4, "py", "null", "/h/x", false),
+            pane("main", 3, 5, "vim", "null", "/h/x", true),
+            pane("misc", 3, 6, "vim", "null", "/h/x", true),
+        ];
+        let b = [pane("kitty", 1, 1, "edit", "null", "/srv/web", true)];
+        let all = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", &a),
+            host("host-b", &b)
+        );
+        match from_wire(&daneel_json::parse(&all).expect("JSON")) {
+            Some(Answer::Hosts(h)) => h,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// What a needle finds among the sessions, as the rows are drawn (the kind at the right left out).
+    fn finds(needle: &str) -> Vec<String> {
+        let mut p = Palette::new(
+            Uses::parse(""),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        p.news(&desk());
+        typed(&mut p, needle);
+        let rows = p.shown.len().min(16);
+        let f = p.render(100, 30);
+        let row = |y: usize| {
+            let l: String = f.row(y).iter().map(|c| c.ch).collect();
+            l.trim_end().trim_end_matches("session").trim().to_owned()
+        };
+        (4..4 + rows)
+            .map(row)
+            .filter(|l| l.starts_with('#'))
+            .collect()
+    }
+
+    /// Release check of f893cde, F1: the documents said that the palette finds any pane by name, and it knew only the agents'.
+    #[test]
+    fn a_tab_without_an_agent_is_found() {
+        assert_eq!(finds("zoomed"), ["# host-a 1 zoomed"]);
+        assert_eq!(finds("edit"), ["# host-b 1 edit"]);
+        // two that read alike name their session
+        assert_eq!(finds("vim"), ["# host-a main:3 vim", "# host-a misc:3 vim"]);
+        // by session, by folder: and the row says why it is there. The agent first, where they match alike
+        assert_eq!(
+            finds("#misc"),
+            [
+                "# host-a 2 py — working · session misc",
+                "# host-a misc:3 vim"
+            ]
+        );
+        assert_eq!(finds("kitty"), ["# host-b 1 edit · session kitty"]);
+        assert_eq!(finds("notes"), ["# host-a 1 zoomed · folder Notes"]);
+        assert_eq!(finds("WEB"), ["# host-b 1 edit · folder web"]);
+        // the folder's own name, not one above it; and whole, not letters of it here and there
+        assert_eq!(finds("srv"), [""; 0]);
+        assert_eq!(finds("ktty"), [""; 0]);
+        // agents first
+        assert_eq!(finds("#")[0], "# host-a 2 py — working");
+        assert_eq!(finds("#").len(), 5);
+    }
+
+    /// Going to a tab leaves the pane that is active in it.
+    #[test]
+    fn a_tab_is_gone_to_by_its_active_pane() {
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&desk());
+        typed(&mut p, "zoomed");
+        let Then::Run(Run::Show { host, pane, .. }, id) = p.key(Key::Enter) else {
+            panic!("{:?}", p.said);
+        };
+        assert_eq!((host.as_str(), pane), ("host-a", 2));
+        assert_eq!(id, "tab:host-a/7-9/0");
+    }
+
+    /// With nothing typed the list is what it was, but for the tabs that were used lately.
+    #[test]
+    fn nothing_typed_lists_no_tab() {
+        let list = |uses: &str| {
+            let mut p = Palette::new(Uses::parse(uses), Vec::new(), None, None, NOW);
+            p.news(&desk());
+            let tabs = p.shown.iter().filter(|s| p.items[s.1].tab).count();
+            (tabs, p.items.iter().filter(|i| i.tab).count())
+        };
+        assert_eq!(list(""), (0, 4));
+        assert_eq!(list(&format!("tab:host-a/7-9/0 1 {NOW}\n")), (1, 4));
+        // lately is a day: it was listed for ten weeks after one use (audit)
+        let week = NOW - 7 * 86_400;
+        assert_eq!(list(&format!("tab:host-a/7-9/0 9 {week}\n")), (0, 4));
+    }
+
+    /// Audits: another pane of the tab becomes the active one, or an agent begins in it: the tab under the cursor is the same. Where Enter would
+    /// go to another pane than the chosen one, the palette says so first, also when that came about in two steps.
+    #[test]
+    fn the_cursor_stays_on_the_tab() {
+        let enter = |p: &mut Palette| match p.key(Key::Enter) {
+            Then::Run(Run::Show { pane, .. }, _) => Ok(pane),
+            _ => Err(p.said.clone().unwrap_or_default()),
+        };
+        let slid = || Err(crate::model::SLID.to_owned());
+        // host-a's tab "zoomed" has the panes 1 and 2, and 2 is active: agents in `with`, the active one `active`
+        let news = |with: &[usize], active: usize| {
+            let mut now = desk();
+            let works = now[0].panes[2].state;
+            for (n, p) in now[0].panes[..2].iter_mut().enumerate() {
+                p.state = with.contains(&(n + 1)).then_some(works).flatten();
+                p.active = n + 1 == active;
+            }
+            now
+        };
+        // each: what is there when it is chosen (the agent of that pane, or the tab), what comes after, and where Enter goes
+        type Goes = Result<i64, String>;
+        type News = (&'static [usize], usize);
+        let tab = 0;
+        let cases: [(&[usize], i64, &[News], Goes); 14] = [
+            (&[], tab, &[(&[], 1)], Ok(1)),
+            (&[], tab, &[(&[2], 2)], Ok(2)),
+            (&[], tab, &[(&[2], 2), (&[], 2)], Ok(2)),
+            (&[2], 2, &[(&[], 2)], Ok(2)),
+            (&[], tab, &[(&[1], 2)], slid()),
+            // of two agents that begin, the one in the pane that was active
+            (&[], tab, &[(&[1, 2], 2)], Ok(2)),
+            (&[], tab, &[(&[1, 2], 1), (&[1, 2], 2)], Ok(2)),
+            // the chosen agent ends: the tab goes to the other pane
+            (&[1], 1, &[(&[], 2)], slid()),
+            (&[1], 1, &[(&[], 2), (&[2], 2)], slid()),
+            (&[1, 2], 1, &[(&[2], 2)], slid()),
+            // in more steps, each of which is right by itself: a chosen agent is its pane's, for good
+            (&[1], 1, &[(&[], 1), (&[], 2)], slid()),
+            (&[1], 1, &[(&[], 1), (&[], 2), (&[2], 2)], slid()),
+            (&[1], 1, &[(&[], 1), (&[], 2), (&[1], 1)], slid()),
+            (&[1], 1, &[(&[], 1), (&[1], 1), (&[], 1)], Ok(1)),
+        ];
+        for (n, (with, chosen, after, goes)) in cases.into_iter().enumerate() {
+            let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+            // a chosen agent is in the active pane, that its tab goes to when it ends
+            p.news(&news(
+                with,
+                if chosen == 1 && with.len() == 1 { 1 } else { 2 },
+            ));
+            typed(&mut p, "#");
+            let at = p.shown.iter().position(|s| {
+                let i = &p.items[s.1];
+                i.of == "tab:host-a/7-9/0" && (chosen == tab || i.pane() == Some(chosen))
+            });
+            for _ in 0..at.expect("listed") {
+                p.key(Key::Down);
+            }
+            for (with, active) in after {
+                p.news(&news(with, *active));
+            }
+            assert_eq!(enter(&mut p), goes, "case {n}");
+            // and the next one goes to that same tab, not to the first of the list
+            let on = &p.items[p.shown[p.cur.at()].1];
+            assert_eq!(on.of, "tab:host-a/7-9/0", "case {n}");
+            assert!(enter(&mut p).is_ok(), "case {n}");
+        }
+        // a service from before has no numbers: every tab is still one of its own
+        let mut old = desk();
+        for pane in old.iter_mut().flat_map(|h| &mut h.panes) {
+            pane.tab = -1;
+        }
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&old);
+        let mut ids: Vec<&str> = p.items.iter().map(|i| &*i.id).collect();
+        let all = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all);
+        assert!(p.items.iter().all(|i| i.of.is_empty()));
+    }
+
+    /// Audit: a long name took the place of the reason, which is what the row is there for; and a session is close, too.
+    #[test]
+    fn the_reason_is_always_said() {
+        let mut long = desk();
+        long[1].panes[0].window_name = "a name that goes on and on ".repeat(4);
+        for w in [40, 60, 80] {
+            let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+            p.news(&long);
+            typed(&mut p, "#kitty");
+            let seen = text(&p.render(w, 20));
+            assert!(seen.contains("… · session kitty"), "{w}:\n{seen}");
+        }
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&desk());
+        typed(&mut p, "#kitty");
+        let i = p.shown[0].1;
+        // the letters that match are marked in the reason, and none in the name
+        let marked = |p: &mut Palette, at: &str| {
+            let f = p.render(80, 20);
+            let row: Vec<_> = f.row(4).to_vec();
+            let line: String = row.iter().map(|c| c.ch).collect();
+            let x = line[..line.find(at).expect("there")].chars().count();
+            row[x].style.fg == matched_style().fg
+        };
+        assert!(marked(&mut p, "kitty") && !marked(&mut p, "host-b"), "{i}");
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&desk());
+        typed(&mut p, "#ktitty");
+        let seen = text(&p.render(80, 20));
+        assert!(seen.contains("1 edit · session kitty"), "{seen}");
+        p.key(Key::Down);
+        // the offered one that was taken keeps its reason, and stays taken when an agent begins in it
+        let mut now = desk();
+        for state in [None, now[0].panes[2].state] {
+            now[1].panes[0].state = state;
+            p.news(&now);
+            let seen = text(&p.render(80, 20));
+            assert!(
+                seen.contains("1 edit") && seen.contains(" · session kitty"),
+                "{seen}"
+            );
+        }
+        assert!(matches!(p.key(Key::Enter), Then::Run(..)));
+        // the state is said too, and the name is what is cut, to no less than a third
+        long[1].panes[0].state = now[0].panes[2].state;
+        for (typed_in, w) in [("#kitty", 80), ("#kitty", 60), ("#goes", 80), ("#goes", 40)] {
+            let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+            p.news(&long);
+            typed(&mut p, typed_in);
+            let seen = text(&p.render(w, 20));
+            assert!(
+                seen.contains("host-b 1 a") && seen.contains("… — working"),
+                "{typed_in} {w}:\n{seen}"
+            );
+            assert_eq!(
+                seen.contains(" · session kitty"),
+                typed_in == "#kitty",
+                "{seen}"
+            );
+        }
+        long[1].panes[0].session = "a session with a long name, too".repeat(3);
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        p.news(&long);
+        typed(&mut p, "#session with");
+        let seen = text(&p.render(80, 20));
+        assert!(
+            seen.contains("host-b 1 a name") && seen.contains(" · session a"),
+            "{seen}"
+        );
+    }
+
+    /// Three audits found that bug, each time in one step more: so every way there is, in three news, for a tab of two panes. Enter goes nowhere in
+    /// silence but to the pane of the chosen agent, and of a chosen tab to the pane it would have gone to before, or to the tab's active one.
+    #[test]
+    fn no_way_leads_to_another_pane_in_silence() {
+        let works = desk()[0].panes[2].state;
+        // agents in none, one or both of the panes, and either active: eight
+        let states: Vec<Vec<HostPanes>> = (0..8)
+            .map(|n| {
+                let mut now = desk();
+                now[0].panes.truncate(2);
+                now.truncate(1);
+                for (i, p) in now[0].panes.iter_mut().enumerate() {
+                    p.state = if n >> i & 1 == 1 { works } else { None };
+                    p.active = (n >> 2 & 1 == 1) == (i == 0);
+                }
+                now
+            })
+            .collect();
+        let at = |p: &Palette| {
+            let i = &p.items[p.shown[p.cur.at()].1];
+            (i.tab, i.pane().expect("a pane"))
+        };
+        let (mut silent, mut said) = (0, 0);
+        for from in &states {
+            for nth in 0..2 {
+                for way in 0..8 * 8 * 8 {
+                    let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+                    p.news(from);
+                    typed(&mut p, "#");
+                    if nth >= p.shown.len() {
+                        continue;
+                    }
+                    if nth == 1 {
+                        p.key(Key::Down);
+                    }
+                    let chosen = at(&p);
+                    let mut was = chosen;
+                    for step in [way % 8, way / 8 % 8, way / 64] {
+                        p.news(&states[step]);
+                        if p.cur.slid() {
+                            break;
+                        }
+                        let now = at(&p);
+                        let fine = if chosen.0 {
+                            now.1 == was.1 || (was.0 && now.0)
+                        } else {
+                            now.1 == chosen.1
+                        };
+                        assert!(
+                            fine,
+                            "chosen {chosen:?}, way {way:o}: from {was:?} to {now:?}"
+                        );
+                        was = now;
+                    }
+                    if p.cur.slid() { said += 1 } else { silent += 1 }
+                }
+            }
+        }
+        assert!(silent > 500 && said > 500, "{silent} {said}");
+    }
+
+    /// Audit: two agents of one tab are told apart by their pane, and that was at the end that is cut.
+    #[test]
+    fn two_of_one_tab_read_differently() {
+        let mut now = desk();
+        let works = now[0].panes[2].state;
+        for p in &mut now[0].panes[..2] {
+            p.state = works;
+            p.window_name = "Fix the long and winding name of this tab, please".to_owned();
+        }
+        for w in [40, 60, 80] {
+            let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+            p.news(&now);
+            typed(&mut p, "#fix");
+            let seen = text(&p.render(w, 20));
+            for pane in ["%1 — w", "%2 — w"] {
+                assert_eq!(seen.matches(pane).count(), 1, "{w}:\n{seen}");
+            }
+        }
+    }
+
+    /// The label before the reason, for a match and for the closest: what is in sight says why by itself.
+    #[test]
+    fn the_name_goes_before_the_reason() {
+        let mut p = Palette::new(Uses::parse(""), Vec::new(), None, None, NOW);
+        let mut now = desk();
+        for pane in &mut now[0].panes[..2] {
+            pane.session = "a vim".to_owned();
+        }
+        p.news(&now);
+        typed(&mut p, "#vim");
+        let shown: Vec<_> = p
+            .shown
+            .iter()
+            .map(|s| (p.items[s.1].label.as_str(), s.2.also))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("host-a main:3 vim", None),
+                ("host-a misc:3 vim", None),
+                ("host-a 1 zoomed", Some(0))
+            ]
+        );
+        // a name with a typo in it, without its machine and number
+        p.key(Key::Ctrl('u'));
+        typed(&mut p, "#zoomde");
+        let seen = text(&p.render(80, 20));
+        assert!(
+            seen.contains("closest # host-a 1 zoomed  session"),
+            "{seen}"
+        );
     }
 }
