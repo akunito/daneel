@@ -68,7 +68,7 @@ The same in JSON:
 | `panel.keys.export` | `e` | `export as ▸` in the row's menu: the selected pane's text |
 | `panel.keys.copy_id` | `Y` | copies the selected pane's id |
 | `panel.keys.host` | `@` | the menu of the pane's host (`host ▸` in the row's menu) |
-| `panel.keys.close_view` | `X` | closes the tab that shows the pane here (a view of another machine's) |
+| `panel.keys.close_view` | `X` | closes the view of another machine's pane here, and its tab where nothing else is in it |
 | `panel.keys.missed` | `N` | the notifications that were missed, in place of the queue |
 | `panel.keys.new` | `n` | a new session on the host of the selected row |
 | `poll.interval_ms` | `2000` | how often `client run` asks each host (500 to 3600000) |

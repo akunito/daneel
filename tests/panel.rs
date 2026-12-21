@@ -975,37 +975,8 @@ fn the_row_menu_acts() {
     std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
     // a tab of this machine's to rename, and one that shows host-b's pane 5 (as `daneel` opens one: its command, @daneel_host, @daneel_target)
     s.ok(&["new-window", "-d", "-t", "lab:", "-n", "mine", "sleep 1000"]);
-    s.ok(&[
-        "new-window",
-        "-d",
-        "-t",
-        "lab:",
-        "-n",
-        "view-b",
-        "/bin/sh",
-        "-c",
-        "exec sleep 1000",
-        "view",
-        "host-b",
-        "42-99",
-        "5",
-    ]);
-    s.ok(&[
-        "set-option",
-        "-w",
-        "-t",
-        "lab:view-b",
-        "@daneel_host",
-        "host-b",
-    ]);
-    s.ok(&[
-        "set-option",
-        "-w",
-        "-t",
-        "lab:view-b",
-        "@daneel_target",
-        "host-b/42-99/5",
-    ]);
+    s.ok(&["new-window", "-d", "-t", "lab:", "-n", "view-b"]);
+    daneel_lab::view_tab(|a| s.ok(a), "lab:view-b", "host-b/42-99/5");
     let pid = s.ok(&["display-message", "-p", "#{pid}"]);
     let mine = s.ok(&["display-message", "-p", "-t", "lab:mine", "#{pane_id}"]);
     let mine = mine.trim().trim_start_matches('%');
@@ -1032,9 +1003,29 @@ fn the_row_menu_acts() {
     key("Y");
     wait_for(&s, |t| t.contains("copied: host-b/42-99/5"));
     assert_eq!(s.ok(&["show-buffer"]), "host-b/42-99/5");
-    // X on the list: its view tab goes
+    // X on the list: the view goes, and a pane that somebody split off beside it stays
+    let split = |of: &str| {
+        s.ok(&[
+            "split-window",
+            "-d",
+            "-hb",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            of,
+            "sleep 1000",
+        ])
+    };
+    let own = split("lab:view-b");
     key("X");
     wait_for(&s, |t| t.contains("the view is closed"));
+    let left = s.ok(&["list-panes", "-t", "lab:view-b", "-F", "#{pane_id}"]);
+    assert_eq!(left, own);
+    // and what is left there is no view that is open
+    key("X");
+    wait_for(&s, |t| t.contains("not open here"));
+    s.ok(&["kill-pane", "-t", &own]);
     let names = s.ok(&["list-windows", "-t", "lab", "-F", "#{window_name}"]);
     assert!(
         !names.contains("view-b") && names.contains("mine"),

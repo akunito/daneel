@@ -343,6 +343,15 @@ fn a_pane_split_off_beside_a_view_is_not_the_view() {
         |w| w.lines().filter(|l| *l == "host-b").count() == 2,
     );
     d.sees(0, "THIS IS host-b");
+    // nor does a client in the tab that is left look at that pane, which it once showed: that hid its asks (audit)
+    let at = |window: &str| {
+        d.here(&["select-window", "-t", window]);
+        d.here(&["list-clients", "-F", daneel_client::own::SHOWN_TARGET])
+    };
+    let new = d.here(&["display-message", "-p", "-t", "main:", "#{window_id}"]);
+    assert!(at(&new).starts_with("host-b/"), "the view");
+    let old = d.here(&["display-message", "-p", "-t", &own, "#{window_id}"]);
+    assert_eq!(at(&old), "", "the tab that is left");
     let left = d.here(&["list-panes", "-a", "-F", "#{pane_id}"]);
     assert!(left.lines().any(|p| p == own), "{own} is gone: {left}");
 }

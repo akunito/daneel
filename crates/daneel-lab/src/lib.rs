@@ -28,6 +28,21 @@ pub use wait::{try_until, until};
 
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
 
+/// Makes the pane of a window the view of `HOST/SERVER/PANE`, as `daneel` opens one: started by `… view HOST SERVER PANE`, with the options of its
+/// window. The options alone are no view (a tab whose view has ended beside a pane of here), and three tests that set only those went red for it.
+pub fn view_tab(tmux: impl Fn(&[&str]) -> String, window: &str, target: &str) {
+    let words: Vec<&str> = target.split('/').collect();
+    let [host, server, pane] = words[..] else {
+        panic!("not HOST/SERVER/PANE: {target}")
+    };
+    let sleep = ["/bin/sh", "-c", "exec sleep 1000"];
+    let respawn = ["respawn-pane", "-k", "-t", window];
+    tmux(&[&respawn[..], &sleep, &["view", host, server, pane]].concat());
+    let set = ["set-option", "-w", "-t", window];
+    tmux(&[&set[..], &["@daneel_host", host]].concat());
+    tmux(&[&set[..], &["@daneel_target", target]].concat());
+}
+
 /// A skip never counts as green: CI sets DANEEL_REQUIRE_TMUX=1 so a missing tmux fails instead.
 pub fn tmux_present() -> bool {
     let found = Command::new("tmux")

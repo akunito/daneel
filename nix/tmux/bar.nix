@@ -103,7 +103,7 @@ let
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view; };
   };
 
   drag = import ./drag.nix {
@@ -335,6 +335,11 @@ let
   # that was not the current one opened nothing, tmux's own menu neither; 3.7b and 3.8a open it). The current window by id, through run-shell
   # -C: -t takes no format, and in a mouse binding `:` is the clicked window (measured on 3.8). Its body is escaped (## for #) and comes out of
   # run-shell as it was, so names are still expanded by the menu only, never parsed. -M: the press's mouse event does not reach it.
+  # The view's own pane in a tab of another machine (@daneel_host is the window's, and somebody may split it): by the command that own.rs starts
+  # it with (VIEW_PANE there), which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A
+  # pane that a person splits off has none, or another one. No state to set, and a view that is open already is told too.
+  view = "#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}}";
+  viewOfTab = ofTab "#{P:#{?${view},#{pane_id},}}";
   ofTab = f: "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},${f},}}";
   menuTitle = ''-T "#[fg=${ui}]#[bold]${ofTab "#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}"}"'';
   menuItems = lib.concatStringsSep " " [
@@ -364,7 +369,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { kill-window -t "#{DANEEL_TAB}" }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" "kill-pane -t '${viewOfTab}'" "kill-window -t '#{DANEEL_TAB}'" }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab

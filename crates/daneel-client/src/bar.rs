@@ -162,18 +162,14 @@ pub fn presence(config: &Config) -> Option<Vec<(bool, i64)>> {
     Some(presence_of(&listed))
 }
 
-/// What each client looks at: its pid, its current window (the number of @N) and that window's @daneel_target (a view tab's; empty on
+/// What each client looks at: its pid, its current window (the number of @N) and the target of the view in it (empty on
 /// others). Measured on 3.7b: list-clients gives each client's own current window, and that window's options.
 pub fn looking(config: &Config) -> Option<Vec<(u32, u32, String)>> {
-    let listed = local_tmux(
-        config,
-        &[
-            "list-clients",
-            "-F",
-            "#{client_pid} #{window_id} #{@daneel_target}",
-        ],
-        DEADLINE,
-    )?;
+    let what = format!(
+        "#{{client_pid}} #{{window_id}} {}",
+        crate::own::SHOWN_TARGET
+    );
+    let listed = local_tmux(config, &["list-clients", "-F", &what], DEADLINE)?;
     Some(looking_of(&listed))
 }
 

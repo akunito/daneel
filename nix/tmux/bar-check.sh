@@ -557,6 +557,37 @@ for t in $TMUXES; do
   "$t" -S "$o" resize-window -t lab -y 24
   await "24 for the client's height" 5 eq 24 client height
   redraw
+  # A view that ends (the tab menu's Close view, its program's own end) beside a pane that somebody split off: that pane stays, and the tab is one
+  # of here again, its name too where it was the host's. Alone, its tab goes. By the keys of a real client.
+  vtab() { # DETACHED?: a view tab as own.rs makes it, its pane in vp
+    ti new-window ${1:+"$1"} -t main: -n hostb "$TMPDIR/a dir/daneel" view hostb 1-1 7 \; set -w -t main:hostb @daneel_host hostb \; set -w -t main:hostb @daneel_target hostb/1-1/7 \; set -w -t main:hostb allow-rename off
+    vp=$(ti display -p -t main:hostb '#{pane_id}'); vw=$(ti display -p -t main:hostb '#{window_id}')
+  }
+  here_() { ti show -w -t "$vw" | grep -cE '^(@daneel_host|@daneel_target|allow-rename|automatic-rename) ' || true; }
+  alive() { ti list-panes -a -F '#{pane_id}' | grep -cx "$1" || true; }
+  close_view() { ti switch-client -c "$c" -T prefix; ti send-keys -K -c "$c" u; await "the tab menu" 3 on_screen 'Close view'; ti send-keys -K -c "$c" X; }
+  home_=$(ti display -p -c "$c" '#{window_id}')
+  vtab; sp=$(ti split-window -hb -d -P -F '#{pane_id}' -t "$vp" /bin/sh)
+  [ "$(here_)" = 4 ] || { echo "$t: a view tab with a split pane is not one: $(ti show -w -t "$vw")" >&2; exit 1; }
+  close_view; await "the view's end by the menu" 3 eq 0 alive "$vp"
+  [ "$(alive "$sp")" = 1 ] || { echo "$t: Close view took the pane beside the view" >&2; exit 1; }
+  await "a tab of here after Close view" 3 eq 0 here_
+  await "no title row for its one pane" 3 eq off ti show -wv -t "$vw" pane-border-status
+  ti kill-window -t "$vw"
+  vtab; close_view; await "the end of a view tab of one pane" 3 eq 0 alive "$vp"
+  ! ti list-windows -a -F '#{window_id}' | grep -qx "$vw" || { echo "$t: Close view left an empty tab" >&2; exit 1; }
+  # by itself, in a tab that nobody looks at, with a name that a person gave
+  vtab -d; sp=$(ti split-window -d -P -F '#{pane_id}' -t "$vp" /bin/sh); ti rename-window -t "$vw" own; ti send-keys -t "$vp" C-c
+  await "the end of the view's program" 3 eq 0 alive "$vp"; await "a tab of here, its own name kept" 3 eq 1 here_
+  await "no title row for its one pane, by itself" 3 eq off ti show -wv -t "$vw" pane-border-status
+  [ "$(ti display -p -t "$vw" '#{window_name}') $(alive "$sp")" = "own 1" ] || { echo "$t: a view that ended by itself: $(ti display -p -t "$vw" '#{window_name}'), pane $(alive "$sp")" >&2; exit 1; }
+  ti kill-window -t "$vw"
+  # the same end of a pane in a tab of here that nobody looks at: tmux runs the hook with the active tab as the current one
+  vw=$(ti new-window -d -P -F '#{window_id}' -t main: /bin/sh); sp=$(ti split-window -d -P -F '#{pane_id}' -t "$vw" "$TMPDIR/a dir/daneel" here)
+  await "the title rows of a split in the background" 3 eq top ti show -wv -t "$vw" pane-border-status
+  ti send-keys -t "$sp" C-c; await "the end of its program" 3 eq 0 alive "$sp"
+  await "no title row for the pane left in the background" 3 eq off ti show -wv -t "$vw" pane-border-status
+  ti kill-window -t "$vw"; ti switch-client -c "$c" -t "$home_"
   app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
   left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
   await "the program that asks for the mouse" 5 eq 1 ti display -p -t "$app" '#{mouse_any_flag}'

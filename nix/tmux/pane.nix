@@ -15,7 +15,7 @@
 # and a window's own is put back by the undo.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection;
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -48,10 +48,6 @@ let
   title = "#{?#{==:#{pane_id},#{DPD_S}},${moving},${resting}}";
   # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ on a view's own
   # pane.
-  # The view's own pane in a tab of another machine (@daneel_host is the window's, and somebody may split it): by the command that own.rs starts
-  # it with (VIEW_PANE there), which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A pane that a
-  # person splits off has none, or another one. No state to set, and a view that is open already is told too.
-  view = "#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}}";
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too
   alone = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},${view}}";
   grey = c: "#{?${c},-,}";
@@ -60,6 +56,13 @@ let
   # pane gave it a title row; measured on 3.7b and 3.8a)
   # A view tab (a window with @daneel_host) always has the row, one pane or not: its header is the view's line (board 45, ANSWER d5b-header (a)).
   titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
+  # A view that ends beside other panes, in whatever way (Close view, kill-pane, its program's end, its host gone), leaves a tab of here: its
+  # name follows its program again unless a person gave it one. The view's end changes the layout, so the hook sees each of them.
+  unview = ''if -F -t WINDOW "#{&&:#{@daneel_host},#{!:#{P:#{?${view},1,}}}}" { if -F -t WINDOW "#{==:#{window_name},#{@daneel_host}}" { set -wu -t WINDOW automatic-rename } ; set -wu -t WINDOW @daneel_host ; set -wu -t WINDOW @daneel_target ; set -wu -t WINDOW allow-rename }'';
+  # Commands of a hook about its own window. Measured on 3.8: when a pane's program ends by itself in a tab that nobody looks at,
+  # window-layout-changed runs with the active window as the current one (a split or kill-pane there: with its own), and only hook_window is
+  # right: the title row stayed on the wrong tab. -t takes no format, run-shell -C does; ## is for the command in it to expand.
+  ofHook = commands: ''run-shell -C "${lib.replaceStrings [ "\"" "#{" "WINDOW" ] [ "\\\"" "##{" "#{hook_window}" ] commands}"'';
   # @daneel_border: what a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost);
   # `-` where it had none of its own. A change that a person makes while Daneel is on is not kept.
   # With something kept, or Daneel's title format there already (a Daneel from before this), what a window has is Daneel's. The format alone does
@@ -119,7 +122,7 @@ in
 {
   lines = [
     # a window made from now on has none of its own; -o sets nothing where there is something
-    ''set-hook -g 'window-layout-changed[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
+    ''set-hook -g 'window-layout-changed[12]' '${ofHook ''${unview} ; set -woq -t WINDOW @daneel_border - ; set -wF -t WINDOW pane-border-status "${titled}"''}' ''
     # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
     ''set-hook -g 'window-linked[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''

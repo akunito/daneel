@@ -20,6 +20,11 @@ const TARGET: &str = "@daneel_target";
 /// the command that `join` starts, which tmux keeps. nix/tmux/pane.nix has the same words for the title rows (tests/menus.rs holds them equal).
 pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
 
+/// The target of the tab a client is in, while its view is there: with that ended and a pane of here left beside it, nobody there looks at the
+/// other machine's pane (audit: its asks were hidden, from prefix a and from the toasts).
+pub const SHOWN_TARGET: &str =
+    "#{?#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}},#{@daneel_target},}";
+
 /// The view's pane of the tab for that target (`host/server/pane`), as a filter of `list-panes`.
 fn view_of(target: &str) -> String {
     format!("#{{&&:#{{==:#{{{TARGET}}},{target}}},{VIEW_PANE}}}")
@@ -560,7 +565,8 @@ pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(),
         .ok_or("that pane is gone")
 }
 
-/// Board 29's "Close view": the tab here that shows that pane of another machine's (as `join` finds it).
+/// Board 29's "Close view": the pane here that shows that one of another machine's (as `join` finds it), and its tab where it is
+/// alone in it. What somebody split off beside it stays, and the tab is one of here then (pane.nix `unview`).
 pub fn close_view(
     config: &Config,
     host: &str,
@@ -569,10 +575,10 @@ pub fn close_view(
 ) -> Result<(), &'static str> {
     let target = format!("{host}/{server}/{pane}");
     let filter = view_of(&target);
-    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{window_id}"];
+    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
     let all = local_tmux(config, &all, DEADLINE).ok_or("tmux does not answer")?;
-    let window = all.lines().next().ok_or("not open here")?;
-    local_tmux(config, &["kill-window", "-t", window], DEADLINE)
+    let view = all.lines().next().ok_or("not open here")?;
+    local_tmux(config, &["kill-pane", "-t", view], DEADLINE)
         .map(drop)
         .ok_or("that tab is gone")
 }
@@ -769,7 +775,7 @@ impl Place {
 /// answer, which is not a client in no queue.
 fn place(config: &Config, client: &str) -> Result<Option<Place>, &'static str> {
     let fmt = format!(
-        "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t#{{{TARGET}}}"
+        "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t{SHOWN_TARGET}"
     );
     let all = local_tmux(config, &["list-clients", "-F", &fmt], DEADLINE).ok_or(NO_ANSWER)?;
     Ok(all

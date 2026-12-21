@@ -69,7 +69,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |
 | Y Copy target id | Yes: `host/PID-START/pane` into tmux's buffer and, through `set-buffer -w`, the client's clipboard | |
 | w Wake | Dim: "online", or "no wake address" | hosts.<n>.wake |
-| X Close view | Yes: the tab here that shows that pane; dim on this machine's ("it runs here") and, once the menu has looked (when it opens), where no tab here shows it ("not open here") | |
+| X Close view | Yes: the view here of that pane, and its tab where it is alone in it; dim on this machine's ("it runs here") and, once the menu has looked (when it opens), where no tab here shows it ("not open here") | |
 | Why in italics, after the label | The same, in a column after the labels | The board's reasons where a state decides; "not built yet" where the item is not built whatever the state |
 | The panel's help | `.` and one line with the menu's keys | Board 31's help (D4d); at 64×24 the legend no longer fits under the keys |
 
@@ -278,7 +278,7 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 | Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
 | The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, never connecting by itself, a deaf first second | |
 | View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
-| One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. The tab still counts as the other machine's: `Close view` closes the whole tab, and an agent in the split pane is not listed | |
+| One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. When the view ends, in whatever way, that pane stays and the tab is one of here again. While the view is there, an agent in the split pane is not listed | |
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
 | Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
 | `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |

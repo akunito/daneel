@@ -1600,17 +1600,7 @@ fn a_new_ask_is_a_toast() {
         server.trim(),
         pane.trim().trim_start_matches('%')
     );
-    l.h.tmux(
-        "host-c",
-        &[
-            "set-option",
-            "-w",
-            "-t",
-            "main:0",
-            "@daneel_target",
-            &target,
-        ],
-    );
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:0", &target);
     let mut service = l.service();
     l.wait("both hosts", served);
     // what each client's slot shows: ␞PID␟TEXT␞…
@@ -1646,12 +1636,20 @@ fn a_new_ask_is_a_toast() {
     wait("b told host-a's ask", b, "asks · prefix a goes there");
     assert!(of(b).contains("host-a 0 "), "{}", of(b));
     never(a, "host-a");
+    // The view has ended, and the tab is one of here (pane.nix `unview`). The service must have its pane before it asks, or that is no news.
+    for o in ["@daneel_host", "@daneel_target"] {
+        l.h.tmux("host-c", &["set-option", "-w", "-u", "-t", "main:0", o]);
+    }
+    l.set_state("host-c", "busy");
+    l.wait("host-c's pane, working", |v| {
+        state(v, "host-c") == Some("working")
+    });
     // this machine's ask in main:0, a's window: b is told, a is not
     l.set_state("host-c", "ask");
     wait(
         "b told host-c's ask",
         b,
-        "host-c 0 sh asks · prefix a goes there",
+        "host-c 0 sleep asks · prefix a goes there",
     );
     never(a, "host-c");
     // notify.on without asks: an ask is no toast, an error is
@@ -1831,17 +1829,7 @@ fn what_was_toasted_is_in_the_missed_list_until_it_is_seen() {
     );
     // the window the client that is not on `side` shows
     l.h.tmux("host-c", &["select-window", "-t", "main:0"]);
-    l.h.tmux(
-        "host-c",
-        &[
-            "set-option",
-            "-w",
-            "-t",
-            "main:0",
-            "@daneel_target",
-            &target,
-        ],
-    );
+    daneel_lab::view_tab(|a| l.h.tmux("host-c", a), "main:0", &target);
     wait("seen in a view tab: it goes by itself", &|t| {
         !t.contains("N missed")
     });

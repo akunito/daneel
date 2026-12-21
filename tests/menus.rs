@@ -744,12 +744,7 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
     let s = daneel_lab::Server::start("menus-pane");
     s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
     if view_tab {
-        s.ok(&["set-option", "-w", "-t", "lab:0", "@daneel_host", "host-b"]);
-        // the view's pane is told by its command (pane.nix `view`; open.rs has a real one)
-        let sleep = ["/bin/sh", "-c", "exec sleep 600"];
-        let view = ["view", "host-b", "1-1", "7"];
-        let respawn = ["respawn-pane", "-k", "-t", "lab:0.0"];
-        s.ok(&[&respawn[..], &sleep, &view].concat());
+        daneel_lab::view_tab(|a| s.ok(a), "lab:0", "host-b/1-1/7");
     }
     s.ok(&["display-message", "-p", "-t", "lab:0.0", name])
         .trim_end()
@@ -867,6 +862,8 @@ fn the_pane_menu_splits_a_lone_pane() {
         bind.contains(daneel_client::own::VIEW_PANE),
         "pane.nix `view`"
     );
+    let shown = daneel_client::own::SHOWN_TARGET;
+    assert!(shown.contains(daneel_client::own::VIEW_PANE), "{shown}");
     // The words alone: without a UTF-8 locale (the Nix sandbox) tmux prints _ for ▸ and ….
     let starts = |label: &str, view_tab: bool, want: &str| {
         let is = pane_item_in_one_pane(bind, label, view_tab);
