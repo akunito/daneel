@@ -204,6 +204,7 @@ impl Palette {
     /// No hosts to show, and why: what `next` says.
     pub fn no_hosts(&mut self, why: &'static str) {
         self.no_hosts = Some(why.into());
+        self.unread = 0;
         self.build(&[]);
     }
 
@@ -702,15 +703,15 @@ impl Palette {
             f.put(1, y, why, dim_style(), w);
             return;
         }
-        if typed.is_empty() {
-            f.put(1, y, "nothing matches", dim_style(), w);
-            return;
-        }
-        let x = f.put(1, y, "Nothing matches \"", text_style(), w);
-        let x = f.put(x, y, typed, bold(text_style()), w);
-        let x = f.put(x, y, "\".", text_style(), w);
-        // not read is not empty: it may be on one of those
-        if !self.needle.starts_with('>') {
+        let x = if typed.is_empty() {
+            f.put(1, y, "nothing matches", dim_style(), w)
+        } else {
+            let x = f.put(1, y, "Nothing matches \"", text_style(), w);
+            let x = f.put(x, y, typed, bold(text_style()), w);
+            f.put(x, y, "\".", text_style(), w)
+        };
+        // not read is not empty: a session may be on one of those (the hosts' names are all known)
+        if !self.needle.starts_with(['>', '@']) {
             let said = match (&self.no_hosts, self.unread) {
                 (_, n @ 1..) => format!("{n} host{} not read yet", if n == 1 { "" } else { "s" }),
                 (Some(why), 0) => why.to_string(),
@@ -718,6 +719,9 @@ impl Palette {
             };
             let (x, y) = if big { (1, y + 1) } else { (x + 1, y) };
             f.put(x, y, &said, dim_style(), w);
+        }
+        if typed.is_empty() {
+            return;
         }
         let Some(c) = self.closest.and_then(|c| self.items.get(c)) else {
             return;
@@ -1221,6 +1225,19 @@ mod tests {
             typed(&mut p, "zzqqzz");
             let t = text(&p.render(w, h));
             assert!(t.contains("1 host not read"), "{t}");
+            // then the service itself is the reason
+            p.no_hosts("old settings: daneel client reload");
+            let t = text(&p.render(w, h));
+            assert!(t.contains("old settings") && !t.contains("not read"), "{t}");
+            p.news(&hosts);
+            // every host's name is known, its sessions are not
+            for (q, unread) in [("#", true), ("#zzqqzz", true), ("@zzqqzz", false)] {
+                p.needle.clear();
+                typed(&mut p, q);
+                let t = text(&p.render(w, h));
+                assert!(t.to_lowercase().contains("nothing matches"), "{q}: {t}");
+                assert_eq!(t.contains("1 host not read"), unread, "{q}: {t}");
+            }
         }
     }
 

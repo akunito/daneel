@@ -849,12 +849,12 @@ impl Panel {
         [None, None]
     }
 
-    /// Board 43 C: nothing matches. What was searched, where only a last snapshot was, and how to get out.
     /// No host has answered: there is nothing yet to count or to look in.
     fn unread(&self) -> bool {
         !self.hosts.is_empty() && daneel_client::panel::not_read(&self.hosts) == self.hosts.len()
     }
 
+    /// Board 43 C: nothing matches. What was searched, where only a last snapshot was, and how to get out.
     fn no_match(&self, f: &mut Frame, above: usize, body: usize) {
         let all = self.counted.1;
         let room = body;

@@ -2465,24 +2465,21 @@ pub fn popup(
             }
         }
     }
-    let mut drawn = false;
-    let wrong = reloads.wait(&mut s, &rx, &mut |s| {
+    let wrong = reloads.wait(&mut s, &rx, &mut |s, limit| {
         let (w, h) = terminal.size();
         let _ = terminal.show(s.render(w, h));
-        // the first time only to show it
-        if !std::mem::replace(&mut drawn, true) {
-            return false;
-        }
-        let events = terminal.wait(Some(woken.as_fd()), std::time::Duration::from_secs(1));
+        let events = terminal.wait(Some(woken.as_fd()), limit);
         if events.contains(&Event::Ready) {
             let _ = woken.read(&mut [0; 16]);
         }
-        events.iter().any(|e| {
-            matches!(
-                e,
-                Event::Quit | Event::Key(Key::Esc) | Event::Key(Key::Ctrl('c'))
-            )
-        })
+        let key = |k| events.contains(&Event::Key(k));
+        if events.contains(&Event::Quit) {
+            Turn::Gone
+        } else if key(Key::Esc) || key(Key::Ctrl('c')) {
+            Turn::Out
+        } else {
+            Turn::Nothing
+        }
     });
     join_doctors(&mut s, &mut doctors, &mut |s| {
         let (w, h) = terminal.size();
@@ -2580,6 +2577,16 @@ fn name(dir: &Path) -> String {
         .ok()
         .and_then(|c| c.self_name)
         .unwrap_or_default()
+}
+
+/// What happened while the settings wait for the service, on the way out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Nothing,
+    /// esc or C-c.
+    Out,
+    /// The terminal is gone: nothing more comes from it, at once each time.
+    Gone,
 }
 
 /// Nothing to tell when the popup is gone: a service reads the files when it starts.
@@ -2683,23 +2690,28 @@ impl Reloads<'_> {
         &mut self,
         s: &mut Settings,
         rx: &std::sync::mpsc::Receiver<Heard>,
-        turn: &mut dyn FnMut(&Settings) -> bool,
+        turn: &mut dyn FnMut(&Settings, std::time::Duration) -> Turn,
     ) -> Option<String> {
+        use std::time::{Duration, Instant};
         let mut wrong = None;
-        // no key counts for the first half second: an esc that is held would leave before the reload was sent
-        let mut first = Some(std::time::Duration::from_millis(500));
+        // no key counts for the first half second, nor those that came in it: an esc that is held would leave before the reload was sent
+        let sent = Instant::now() + Duration::from_millis(500);
         s.closing = self.runs.is_some();
         while self.runs.is_some() {
             s.said = Some(
                 "waiting for the service to read the configuration · esc leaves without it"
                     .to_owned(),
             );
-            let heard = match first.take() {
-                Some(d) => {
-                    turn(s);
-                    rx.recv_timeout(d).ok()
-                }
-                None => rx.try_recv().ok(),
+            let left = sent.saturating_duration_since(Instant::now());
+            let limit = if left.is_zero() {
+                Duration::from_secs(1)
+            } else {
+                left
+            };
+            let out = turn(s, limit);
+            let heard = match out {
+                Turn::Gone => rx.recv_timeout(left).ok(),
+                _ => rx.try_recv().ok(),
             };
             match heard {
                 Some(Heard::Reloaded(done, keys, result)) => {
@@ -2707,7 +2719,7 @@ impl Reloads<'_> {
                     self.heard(s, done, keys, result);
                 }
                 Some(Heard::Doctor(..)) => {}
-                None if turn(s) => {
+                None if out == Turn::Gone || out == Turn::Out && left.is_zero() => {
                     return Some(
                         "left before the service was reloaded: daneel client reload if it keeps its old settings"
                             .to_owned(),
@@ -5417,24 +5429,49 @@ pub(crate) mod tests {
                 runs: Some(std::thread::Builder::new().spawn(|| {}).expect("a thread")),
                 next: None,
             };
-            let mut n = 0;
             let mut sender = None;
-            let got = r.wait(&mut s, &rx, &mut |s| {
+            let mut keys = 0;
+            let got = r.wait(&mut s, &rx, &mut |s, _| {
                 assert!(s.closing);
-                n += 1;
-                if n == 1 {
+                if sender.is_none() {
                     let (tx, says) = (tx.clone(), says.clone());
                     let answer = std::thread::Builder::new().spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(100)); // sleep: the reload takes a while
+                        let _ = tx.send(Heard::Doctor(1, String::new()));
                         let _ = tx.send(Heard::Reloaded(None, Vec::new(), says));
                     });
                     sender = answer.ok();
                 }
-                true
+                std::thread::sleep(std::time::Duration::from_millis(5)); // sleep: a key every 5 ms
+                keys += 1;
+                Turn::Out
             });
-            assert_eq!((got, n), (told, 1));
+            assert_eq!(got, told);
+            assert!(keys > 1, "each key was read, and none left");
             assert!(!s.closing && r.runs.is_none());
             sender.expect("a thread").join().expect("join");
+        }
+        // one that does not end: a key after the half second leaves, and so does a terminal that is gone, not before it was sent
+        for turn in [Turn::Out, Turn::Gone] {
+            let mut s = table();
+            let (_woken, wake) = std::io::pipe().expect("a pipe");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut r = Reloads {
+                wake: &wake,
+                tx,
+                runtime: None,
+                runs: Some(std::thread::Builder::new().spawn(|| {}).expect("a thread")),
+                next: None,
+            };
+            let (start, mut turns) = (std::time::Instant::now(), 0);
+            let got = r.wait(&mut s, &rx, &mut |_, _| {
+                std::thread::sleep(std::time::Duration::from_millis(5)); // sleep: a key every 5 ms
+                turns += 1;
+                turn
+            });
+            assert!(got.is_some_and(|t| t.starts_with("left before")));
+            assert!(start.elapsed() >= std::time::Duration::from_millis(500));
+            assert!(turn != Turn::Gone || turns == 1, "no busy loop: {turns}");
         }
     }
 

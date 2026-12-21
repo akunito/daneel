@@ -786,6 +786,7 @@ fn apply_reloads_a_running_service_by_itself() {
     p.send(&["C-c"]);
     let s = p.sees("esc leaves without it");
     assert!(!s.contains("R reload"), "a key that does nothing: {s}");
+    std::thread::sleep(Duration::from_millis(600)); // sleep: a key of the first half second does not count
     p.send(&["C-c"]);
     p.sees("rc 0");
     let t = std::fs::read_to_string(&asked).unwrap_or_default();
