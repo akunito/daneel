@@ -84,7 +84,7 @@ pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
             e(D(Do::Host), "host ▸", true),
             e(D(Do::New), "new session on…", true),
             e(D(Do::Wake), "wake", false),
-            e(T("C"), "connect now", true),
+            e(T("C"), "Retry now", true),
             e(T("D"), "doctor", true),
             e(T("H"), "hide from bar · show", false),
             e(T(","), "settings", false),
@@ -816,6 +816,19 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The host menu says "Retry now" (menu.rs, rowmenu.rs): the help says the same, not "connect now".
+    #[test]
+    fn the_help_says_retry_now() {
+        let mut p = panel();
+        p.key(Key::Char('?'));
+        let words: Vec<String> = entries(&p).into_iter().map(|e| e.1).collect();
+        assert!(words.iter().any(|w| w == "Retry now"), "{words:?}");
+        assert!(
+            !words.iter().any(|w| w.contains("connect now")),
+            "{words:?}"
+        );
     }
 
     #[test]

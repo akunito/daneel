@@ -273,6 +273,42 @@ pub(crate) fn public_line(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// Board 44: the key is named as ssh-keygen prints it (ED25519, ECDSA, RSA), and the check reads the file of its own type.
+    #[test]
+    fn an_offered_key_is_named_as_ssh_keygen_prints_it() {
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let e = Error::new(Code::HostKeyUnknown, "the host's key is not known");
+        for (kind, shown, file) in [
+            ("ssh-ed25519", "ED25519", "ed25519"),
+            ("ecdsa-sha2-nistp256", "ECDSA", "ecdsa"),
+            ("ssh-rsa", "RSA", "rsa"),
+        ] {
+            let offered = Offered::Key {
+                kind,
+                sha256: "SHA256:abc".to_owned(),
+            };
+            let fix = explain(&host, &e, Some(&offered), None);
+            assert!(
+                fix.lines
+                    .iter()
+                    .any(|(_, l)| l == &format!("{shown} SHA256:abc (unchecked)")),
+                "{kind}: {:?}",
+                fix.lines
+            );
+            let cmd = format!("ssh-keygen -lf /etc/ssh/ssh_host_{file}_key.pub");
+            assert_eq!(fix.copy.as_deref(), Some(cmd.as_str()), "{kind}");
+        }
+    }
+
     /// D5a entry audit: the forced line only for an agent that is a plain path; a shell could read anything else as more than one command.
     #[test]
     fn the_forced_line_only_for_a_plain_agent() {

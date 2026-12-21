@@ -141,11 +141,7 @@ impl<'a> Ssh<'a> {
                 if f.status.code() == Some(255) && !self.connected(host) {
                     return Err(failure(&String::from_utf8_lossy(&f.stderr)));
                 }
-                answer(&f, &nonce, &host.name).map_err(|e| match e.human {
-                    // the message says where itself
-                    Some(_) if e.code != Code::AgentMissing => e.at(format!("hosts.{}", host.name)),
-                    _ => e,
-                })
+                answer(&f, &nonce, &host.name).map_err(|e| placed(e, &host.name))
             }
             Err(RunError::Spawn(e)) => Err(Error::new(
                 Code::Spawn,
@@ -514,6 +510,16 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
     }
 }
 
+/// A fault with something to do says where in the configuration, for `--json` (`error.path`); the text says it once (`Error`'s Display
+/// leaves out a path that the message names itself, as the agent_missing one does).
+pub(crate) fn placed(e: Error, host: &str) -> Error {
+    if e.human.is_some() {
+        e.at(format!("hosts.{host}"))
+    } else {
+        e
+    }
+}
+
 pub(crate) fn failure(stderr: &str) -> Error {
     let has = |s: &str| stderr.contains(s);
     if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
@@ -745,6 +751,39 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
 
+    /// The export's timeout is said in words as a poll's is, no number.
+    #[test]
+    fn an_export_that_hangs_says_the_host_did_not_answer() {
+        let lab = daneel_lab::LabRoot::new("exporttimeout");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (prog, conf) = (lab.path().join("slow-ssh"), lab.path().join("c.toml"));
+        std::fs::write(&prog, "#!/bin/sh\nexec sleep 5\n").expect("write");
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .expect("chmod");
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let e = history(
+            &config,
+            &host,
+            ["a", "b", "c", "d", "e"],
+            Duration::from_millis(300),
+            1024,
+        )
+        .expect_err("no answer");
+        assert_eq!(e.code, Code::HostTimeout, "{e}");
+        assert_eq!(e.message, "the host did not answer in time");
+    }
+
     /// Board 44: a host without the agent says where in the configuration, and the two ways out; a timeout says what happened, no number.
     #[test]
     fn no_agent_names_the_host_in_the_configuration() {
@@ -765,5 +804,10 @@ mod tests {
                 "install daneel-agent there (same version as here), or set hosts.host-b.deliver = \"streamed\""
             )
         );
+        // a poll's error keeps `error.path` in --json, and the text names the place once
+        let e = placed(e, "host-b");
+        assert_eq!(e.path.as_deref(), Some("hosts.host-b"));
+        assert!(e.to_json().to_string().contains(r#""path":"hosts.host-b""#));
+        assert_eq!(e.to_string().matches("hosts.host-b").count(), 1, "{e}");
     }
 }

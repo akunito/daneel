@@ -703,29 +703,13 @@ fn write_planned(
     Ok(written)
 }
 
-/// Board 42's popup (`daneel setup`, and `daneel panel` where there is no configuration yet): until esc, or until the change is written.
-/// `found`: what ~/.ssh/config names. Doctor runs in a thread of its own, without the service (whose configuration is not this one yet),
-/// and wakes the loop through a pipe; esc never waits for it.
-pub fn popup(
-    dir: &std::path::Path,
+/// The popup's state at its start: the configured hosts and the ssh configuration's, what was left out and the included files named.
+fn prepared(
+    base: &daneel_core::config::Config,
     found: daneel_core::detect::Found,
-    runtime: Option<&std::path::Path>,
+    dir: &std::path::Path,
     step: usize,
-) -> Result<(), daneel_core::Error> {
-    use daneel_core::config::keys::Scope;
-    use daneel_core::config::{Layers, edit};
-    use daneel_core::{Code, Error};
-    use daneel_term::{Event, Terminal};
-    use std::io::{Read, Write};
-    use std::os::fd::AsFd;
-    use std::time::Duration;
-    let base = match Layers::load(dir).and_then(|l| l.config()) {
-        Ok(c) => c,
-        Err(e) if e.code == Code::ConfigMissing => {
-            daneel_core::config::from_value(daneel_json::Value::Object(Vec::new()))?
-        }
-        Err(e) => return Err(e),
-    };
+) -> Setup {
     let mut offered: Vec<Offered> = base
         .hosts
         .iter()
@@ -767,6 +751,33 @@ pub fn popup(
         .iter()
         .position(|p| *p == base.keys_preset.0)
         .unwrap_or(0);
+    s
+}
+
+/// Board 42's popup (`daneel setup`, and `daneel panel` where there is no configuration yet): until esc, or until the change is written.
+/// `found`: what ~/.ssh/config names. Doctor runs in a thread of its own, without the service (whose configuration is not this one yet),
+/// and wakes the loop through a pipe; esc never waits for it.
+pub fn popup(
+    dir: &std::path::Path,
+    found: daneel_core::detect::Found,
+    runtime: Option<&std::path::Path>,
+    step: usize,
+) -> Result<(), daneel_core::Error> {
+    use daneel_core::config::keys::Scope;
+    use daneel_core::config::{Layers, edit};
+    use daneel_core::{Code, Error};
+    use daneel_term::{Event, Terminal};
+    use std::io::{Read, Write};
+    use std::os::fd::AsFd;
+    use std::time::Duration;
+    let base = match Layers::load(dir).and_then(|l| l.config()) {
+        Ok(c) => c,
+        Err(e) if e.code == Code::ConfigMissing => {
+            daneel_core::config::from_value(daneel_json::Value::Object(Vec::new()))?
+        }
+        Err(e) => return Err(e),
+    };
+    let mut s = prepared(&base, found, dir, step);
     let io = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, wake) = std::io::pipe().map_err(io)?;
     let (tx, rx) = std::sync::mpsc::channel::<Result<Vec<(String, Checked)>, String>>();
@@ -1167,6 +1178,27 @@ mod tests {
             t.contains("▸ 5 write config.toml (shared) + local.toml (this machine)"),
             "{t}"
         );
+    }
+
+    /// Board 42: what the first run finds reaches the popup: the names of the included files, how many were not read, and what was left out.
+    #[test]
+    fn the_first_run_passes_on_what_it_found() {
+        let base = daneel_core::config::from_value(daneel_json::Value::Object(Vec::new()))
+            .expect("config");
+        let found = daneel_core::detect::Found {
+            self_name: Some("host-a".to_owned()),
+            hosts: vec![("host-b".to_owned(), "host-b".to_owned())],
+            unfit: vec!["x y".to_owned()],
+            left_out: vec![("gh".to_owned(), "git")],
+            not_read: 2,
+            not_read_files: vec!["a.conf".to_owned(), "b.conf".to_owned()],
+        };
+        let mut s = prepared(&base, found, std::path::Path::new("/c/daneel"), 0);
+        assert_eq!(s.not_read_files, ["a.conf", "b.conf"]);
+        assert_eq!((s.not_read, s.unfit.len(), s.left_out.len()), (2, 1, 1));
+        s.key(Key::Enter);
+        let t = text(&s.render(100, 24));
+        assert!(t.contains("a.conf, b.conf included, not read"), "{t}");
     }
 
     /// Board 42: a name left out of the offers says why, one row each; an included file is named, in the singular or the plural.

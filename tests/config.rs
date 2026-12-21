@@ -541,7 +541,7 @@ fn a_first_configuration() {
     assert_eq!(rc, Some(0), "{said}");
     assert!(
         said.starts_with(
-            "wrote ~/c/daneel/config.toml · 3 hosts, all off · shared\nwrote ~/c/daneel/local.toml · [self] name, panel.preset · never synced\nnext: daneel config set hosts.host-b.enabled true --scope shared"
+            "wrote ~/c/daneel/config.toml · 3 hosts, all off · shared\nwrote ~/c/daneel/local.toml · [self] name · never synced\nnext: daneel config set hosts.host-b.enabled true --scope shared"
         ),
         "{said}"
     );
@@ -1421,7 +1421,6 @@ fn init_detect_names_each_part_and_each_left_out_name() {
         "[hosts.laptop]\nssh = \"laptop\"\nenabled = false\n",
         "# Not a name for another host here: \"git.example.org\"\n",
         &format!("# This machine: {me}-unlock\n"),
-        "[panel]\npreset = \"default\"\n",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
@@ -1443,9 +1442,16 @@ fn init_write_says_each_file_and_file_exists() {
     assert_eq!(rc, 0, "{said}");
     assert_eq!(
         said,
-        "wrote ~/c/daneel/config.toml · 2 hosts, both off · shared\nwrote ~/c/daneel/local.toml · [self] name, panel.preset · never synced\nnext: daneel config set hosts.laptop.enabled true --scope shared · then daneel doctor\n"
+        "wrote ~/c/daneel/config.toml · 2 hosts, both off · shared\nwrote ~/c/daneel/local.toml · [self] name · never synced\nnext: daneel config set hosts.laptop.enabled true --scope shared · then daneel doctor\n"
     );
-    assert!(h.get("local.toml").contains("preset = \"default\""));
+    // the preset is not pinned: a `config set panel.preset … --scope shared` has to reach this machine
+    assert!(!h.get("local.toml").contains("[panel]") && !h.get("local.toml").contains("preset"));
+    let (rc, _, err) = cli(
+        &h,
+        &["config", "set", "panel.preset", "vim", "--scope", "shared"],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(h.explain("panel.preset").0, Value::from("vim"));
     let (rc, out, err) = cli(&h, &["init", "--detect", "--write"]);
     assert_eq!((rc, out.as_str()), (3, ""));
     assert!(
@@ -1482,6 +1488,20 @@ fn explain_and_list_follow_the_board() {
         out.starts_with("bar.rows_max = 3  config.toml:3 (not default 4)\n"),
         "{out}"
     );
+    // set to what the default is: not "not default"; in explain and in get
+    h.put("config.toml", "# c\n[bar]\nrows_max = 4\n");
+    for args in [
+        ["config", "explain", "bar.rows_max"],
+        ["config", "get", "bar.rows_max"],
+    ] {
+        let (rc, out, _) = cli(&h, &args);
+        assert_eq!(rc, 0);
+        assert!(
+            out.starts_with("bar.rows_max = 4") && !out.contains("not default"),
+            "{args:?}: {out}"
+        );
+    }
+    h.put("config.toml", "# c\n[bar]\nrows_max = 3\n");
     let (_, out, _) = cli(&h, &["config", "list"]);
     let last = out.lines().last().unwrap_or("");
     assert!(

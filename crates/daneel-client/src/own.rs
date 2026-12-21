@@ -1225,6 +1225,32 @@ mod tests {
     use daneel_core::state::{AgentState, Block};
     use std::time::Duration;
 
+    /// Board 44: a host whose agent is sent along says why a pane cannot be shown, and the way out; before any tmux is asked.
+    #[test]
+    fn a_streamed_host_says_why_and_how_to_show_its_pane() {
+        let config = daneel_core::config::from_value(daneel_json::parse("{}").expect("JSON"))
+            .expect("config");
+        let host = daneel_core::config::Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: true,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let client = super::Client {
+            name: "c".into(),
+            session: "s".into(),
+        };
+        let said = super::join_as(&config, &client, &host, "1-2", 3).expect_err("streamed");
+        assert_eq!(
+            said,
+            "its agent is sent along with every call: to show a pane it has to be installed there · install the agent on that host and set deliver = \"installed\""
+        );
+    }
+
     #[test]
     fn the_panel_popup_names_its_client() {
         let a = panel_popup("/bin/daneel", "/dev/pts/3", 200, (66, 68)).expect("safe");

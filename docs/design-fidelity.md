@@ -196,7 +196,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | The `from` column: `config.json (nix)`, `config.d/team.toml` | Yes: the file without its directory; `(nix)` for a link into the store and `(link)` for another link | |
 | `… 10 more · --all lists every key there is, set or not` | Yes: the line counts the keys that have neither a value nor a default, and `--all` lists them. A key at its default is a row | |
 | `get --json` with `managed:true` | Yes, on one line | |
-| `explain`: `key = 3  config.json (not default 4)`, what it is, and `config.json is Home Manager's: programs.daneel.settings.<key>` | Yes: the file as `file:line` without the directory, `(not default D)`, and the Home Manager line where the file is a link into the store | |
+| `explain`: `key = 3  config.json (not default 4)`, what it is, and `config.json is Home Manager's: programs.daneel.settings.<key>` | Yes: the file as `file:line` without the directory, `(not default D)` only where the value differs from the default, and the Home Manager line where the file is a link into the store | |
 | `how many rows the bar may take` | `how many lines of tabs the bar may take; the last of them scrolls` | As built: the built text says what the key does. The picture's is shorter and leaves out that the last line scrolls |
 | `set` into a linked file: `config.json is a link: Home Manager writes it`, `fix (a person): …`, `or here: …`, exit 3 | Yes, as drawn, on stderr; with `--json` the code is `managed_file`, the message holds the path, `human` the fix | With no `self.name` readable the machine's name is `<self.name>` in the fix, where the picture shows `desk` |
 | `local.toml changed · the service runs with 8 until: daneel client reload` | Yes, measured with a lab service (the value the service runs, until the reload); without a service: `no service runs; it reads it when it starts` | |
@@ -212,10 +212,10 @@ The marks and the colours are those of the picture, in one place for what Daneel
 
 | In the picture | Today | What is missing |
 |---|---|---|
-| `init --detect`: `# → local.toml: this machine only, never synced` then `[self]`, `[panel] preset`; `# → config.toml: shared settings` | Yes, the markers as drawn; `--json` keeps its fields and adds `not_read_files` | |
+| `init --detect`: `# → local.toml: this machine only, never synced` then `[self]`, `[panel] preset`; `# → config.toml: shared settings` | `[self]` only: no `[panel] preset` is pinned in local.toml, or a `config set panel.preset … --scope shared` would change nothing on this machine. The markers as drawn; `--json` keeps its fields and adds `not_read_files` | |
 | `[hosts.laptop]` with `ssh = "laptop"` and `enabled = false` | Yes, `ssh` is always written | |
 | `# Not a name for another host here: "git.example.org"` and `# This machine: <host>` | Yes, one line each | |
-| `init --detect --write`: `wrote …/config.toml · 2 hosts, both off · shared`, `wrote …/local.toml · [self] name, panel.preset · never synced`, `next: …` | Yes, as drawn. The `next:` line keeps `--scope shared`: without it `config set` writes local.toml, where a shared host is not meant to go | |
+| `init --detect --write`: `wrote …/config.toml · 2 hosts, both off · shared`, `wrote …/local.toml · [self] name, panel.preset · never synced`, `next: …` | As drawn, but the second line says `[self] name · never synced`. The `next:` line keeps `--scope shared`: without it `config set` writes local.toml, where a shared host is not meant to go | |
 | `file_exists`, exit 3, over a file that is there | `daneel: file_exists <path> is already there`, exit 3; `--json` has the code `file_exists` | |
 | `daneel doctor`: `FAIL laptop: the host's SSH key is not in known_hosts`, `for you to do: check its full SHA256 fingerprint …`, exit 3 | The failure ssh gives, with its own words; exit 4 | The host-key case is not reached in a test without a real host that answers with an unknown key; not drawn from the board's text yet |
 | The popup's title: `daneel`, then `first run on desk · step 2 of 5` and `esc` | Yes, on two lines | |
@@ -224,7 +224,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | Step 5: `config.toml (shared) + local.toml (this machine)` above the diff | Yes; the diff names each file with its directory | |
 | Step 3 in the popup: `⚠ laptop the host's SSH key …`, `C checks again · ⏎ goes on: laptop stays on and shows ⚠ host key in the bar` | The same shape; the last line does not name the host and says `⚠` only | The host's name and `host key` in that line |
 | Bar A: the dashed `daneel ? · set up` chip, click or prefix g | Not built | The client draws the bar from counts; the chip needs the configuration's absence at the draw, and a click range of its own |
-| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, where the client has 100 columns; a click opens the setup |  |
+| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, from 100 columns and where it fits beside this machine's chip (the offer is 44 columns, the rest of the bar 50): a chip with all four states pushes it further right; a click opens the setup |  |
 | Bar C: `laptop ⚠ host key · click: what to do` | The chip of a host that a person must fix has `⚠` | A click on a chip opens the panel on that host, so the words would be untrue; What to do… is in its menu |
 
 ## Empty states (board 43)
@@ -233,11 +233,11 @@ The marks and the colours are those of the picture, in one place for what Daneel
 |---|---|---|
 | A: the footer `n new session on a host…   ? keys   esc close` | Yes, with nothing to open: `n` is a new session on the selected row's host (its folder), or on the host of the selected heading; under 80 columns the hints are apart by ` · ` | |
 | A: the title `daneel  nothing needs you · 3 hosts · 3 online` | `· N online` is left out when every host is online | |
-| A: the bar's hosts row after `prefix b`: `desk here · nothing running`, `laptop ● 21 ms · nothing running`, `server ● 34 ms · nothing open` | `desk here · nothing running` (shells only), `server ● · nothing open` (no pane at all); a host with panes the service could not read says neither | The delay (`21 ms`): a host answers in rounds, nothing is measured per answer (R1b: it waits for kept connections) |
+| A: the bar's hosts row after `prefix b`: `desk here · nothing running`, `laptop ● 21 ms · nothing running`, `server ● 34 ms · nothing open` | `desk here · nothing running` (shells or idle agents only), `server ● · nothing open` (no pane at all); a host with panes the service could not read says neither | The delay (`21 ms`): a host answers in rounds, nothing is measured per answer (R1b: it waits for kept connections) |
 | A: toast of `prefix a` on an empty queue: `nothing needs you · 2 working · 1 snoozed, listed in the panel` | `next nothing needs you · 2 working · 1 snoozed`; the tail does not fit in 48 cells | |
 | B: tab menu hides Move to ▸, Continue here, Fork here… on a lone machine | No | The three are not built (greyed "not built yet" in the panel row menu); they come with R1b |
 | B: panel row menu Move to ▸ greyed `no other host is configured`; palette `move` offers `+ add a host` | greyed "not built yet", which is true until Move is built | Move itself (R1b) |
-| B: `bar.hosts_line = auto`, `+ add a host` | The line says `· no other host watched yet · + add a host` where the client has 100 columns, a click opens the setup | |
+| B: `bar.hosts_line = auto`, `+ add a host` | The line says `· no other host watched yet · + add a host` where it fits (from 100 columns, further right with a longer chip), a click opens the setup | |
 | C: `Searched host, project, branch, state and title on 3 hosts.` | `Searched host, tab, folder, program, state and title on N hosts.` names what is searched, which is not branch or project | |
 | C: the state button on: `✗ only · 0 of 7 · no error anywhere · all shows every state` | Yes | |
 | D: `> actions   @ hosts   # sessions   : commands` | `:` is absent on purpose (the palette has no command mode; see the palette section) | |
@@ -252,10 +252,10 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | The popup's rows in a label column: `ssh was offered`, `check it`, `on tablet itself`, `if they match` | Yes from 56 columns; narrower, the label is a line above its text. `daneel fix` prints the label and its text together; `--json` has the label as a line of tone `label` | |
 | `ssh was offered   ED25519 SHA256:… (unchecked)` | Yes | |
 | Keys `C check again · y copy the command · esc close` | Yes, with the dots | |
-| host_timeout message `the host did not answer in time` | Yes, in place of `no answer within N ms` (for a poll and for an export) | |
+| host_timeout message `the host did not answer in time` | Yes, in place of `no answer within N ms` (for a poll and for an export); this machine's own poll says `this machine's tmux did not answer in time` | |
 | ssh failure: the chip `server ◐ 0:42`, the panel row `reconnecting 0:42` and the message | a host that never answered says `◐ unreachable` / `timed out` / `no answer`, as there is no moment to count from | |
 | Chip menu `Retry now C`, `Wake w`, `Doctor` | `Retry now C`, `Doctor D` (the panel's host menu too). | Wake: no wake address in the configuration, no wake model |
-| Agent missing: `daneel-agent is not installed on the host at hosts.tablet` and the fix `install daneel-agent there (same version as here), or set hosts.tablet.deliver = "streamed"` | Yes, for a poll; the message names the place itself, so the error has no separate path | A view tab and an export of a host without the agent say it without `at hosts.<h>` (their messages are the tab's and the export's) |
+| Agent missing: `daneel-agent is not installed on the host at hosts.tablet` and the fix `install daneel-agent there (same version as here), or set hosts.tablet.deliver = "streamed"` | Yes, for a poll; the message names the place itself, and `--json` has `error.path = "hosts.<h>"` besides (the text says it once) | A view tab and an export of a host without the agent say it without `at hosts.<h>` (their messages are the tab's and the export's) |
 | Version or capability: a missing capability greys the action with `<h>'s agent <v> has no <cap>` | Not built | The agent does not tell which verbs it has: the wire has a protocol number, no per-capability versions. Export is greyed for off, reconnecting and auth hosts, and an old agent says "too old" as an error |
 | Streamed host: Open and View hidden in the tab menu | Nothing to hide: a streamed host's panes never become a tab (`own::join` refuses, the panel row menu greys Open with the reason) | |
 | Streamed fix `install the agent on that host and set deliver = "installed"` | Yes: the lost-tab frame and the toast of `join` say it | |

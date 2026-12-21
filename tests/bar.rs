@@ -887,7 +887,7 @@ fn a_host_alias_without_a_restart() {
         !said.contains("when the service runs"),
         "the running service took it: {said}"
     );
-    bar_has("the alias on the bar", " lap top ");
+    bar_has("the alias on the bar", " lap top#{?");
     assert!(var("DANEEL_ALIASES").contains("␞host-a␟lap top␞"));
     let local = std::fs::read_to_string(l.h.path("c/daneel/local.toml")).expect("local.toml");
     assert!(local.contains("lap top"), "{local}");
@@ -928,7 +928,7 @@ fn a_host_alias_without_a_restart() {
     keys(&["C-u"]);
     keys(&["-l", "a\"b $(id) c"]);
     keys(&["Enter"]);
-    bar_has("the typed alias", " a\"b $(id) c ");
+    bar_has("the typed alias", " a\"b $(id) c#{?");
     assert!(var("DANEEL_ALIASES").contains("␞host-a␟a\"b $(id) c␞"));
     daneel_lab::until("the prompt's variable gone", ms(3000), ms(20), || {
         let all = t(&["show-environment", "-gh"]);
@@ -944,7 +944,7 @@ fn a_host_alias_without_a_restart() {
         ok && said.contains("host-a · shown by its name"),
         "{said} {err}"
     );
-    bar_has("the name again", " host-a ");
+    bar_has("the name again", " host-a#{?");
     assert_eq!(var("DANEEL_ALIASES").trim_end(), "DANEEL_ALIASES=␞");
     // audits D4e: % goes through strftime and is refused; --config is one file, not where a change goes
     let (ok, _, err) = alias(&["host-a", "%s"]);
@@ -969,7 +969,7 @@ fn a_host_alias_without_a_restart() {
     let (ok, _, err) = alias(&["host-a", "~a,b"]);
     assert!(ok, "{err}");
     // as the variable has it: a chip that a client can hide is a branch, where a comma is #,
-    bar_has("~ and a comma", " ~a#,b ");
+    bar_has("~ and a comma", "~a#,b #[nobold]");
     let out = l
         .daneel(&["menu", "host", "@1", "3"])
         .env("DANEEL_CLIENT", &client)

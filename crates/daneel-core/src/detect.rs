@@ -386,10 +386,7 @@ impl Found {
     /// This machine's name: a key of local.toml, never of a config.toml that other machines share (ANSWER d5d-self-name).
     pub fn local_toml(&self) -> String {
         self.self_name.as_ref().map_or(String::new(), |n| {
-            format!(
-                "[self]\nname = {}\n\n[panel]\npreset = \"default\"\n\n",
-                quote(n)
-            )
+            format!("[self]\nname = {}\n\n", quote(n))
         })
     }
 
@@ -650,7 +647,7 @@ mod tests {
         );
         assert_eq!(
             f.to_toml(),
-            "# → local.toml: this machine only, never synced\n[self]\nname = \"host-a\"\n\n[panel]\npreset = \"default\"\n\n# → config.toml: shared settings\n# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n[hosts.web]\nssh = \"web\"\nenabled = false\n\n[hosts.db]\nssh = \"db\"\nenabled = false\n\n# This machine: host-a\n# This machine: local\n# This machine: localhost\n# Not a name for another host here: \"gh\"\n# Not a name for another host here: \"forge\"\n# Not a name for another host here: \"gitea.example.org\"\n"
+            "# → local.toml: this machine only, never synced\n[self]\nname = \"host-a\"\n\n# → config.toml: shared settings\n# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n[hosts.web]\nssh = \"web\"\nenabled = false\n\n[hosts.db]\nssh = \"db\"\nenabled = false\n\n# This machine: host-a\n# This machine: local\n# This machine: localhost\n# Not a name for another host here: \"gh\"\n# Not a name for another host here: \"forge\"\n# Not a name for another host here: \"gitea.example.org\"\n"
         );
         assert!(!f.shared_toml().contains("→") && !f.local_toml().contains("→"));
         // a short name against a full one, either way
@@ -832,10 +829,7 @@ mod tests {
         );
         // this machine's name in local.toml, never in the shared file (ANSWER d5d-self-name)
         let local = std::fs::read_to_string(dir.join("daneel/local.toml")).expect("local.toml");
-        assert_eq!(
-            local,
-            "[self]\nname = \"desk\"\n\n[panel]\npreset = \"default\"\n\n"
-        );
+        assert_eq!(local, "[self]\nname = \"desk\"\n\n");
         assert_eq!(f.written(), "3 hosts, all off");
         // a name that starts with a digit is no Nix identifier: quoted in the lines for Home Manager
         assert!(

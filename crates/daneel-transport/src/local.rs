@@ -63,7 +63,7 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
         }),
         Err(RunError::Timeout) => Err(Error::new(
             Code::HostTimeout,
-            format!("no answer within {} ms", config.poll_timeout.as_millis()),
+            "this machine's tmux did not answer in time",
         )),
         Err(RunError::TooLarge) => Err(Error::new(Code::AgentProtocol, "the answer is too large")),
         Err(RunError::Spawn(e) | RunError::Io(e)) => {
@@ -205,6 +205,28 @@ pub fn tmux_bytes(
 
 #[cfg(test)]
 mod tests {
+    /// Board 44: this machine's own poll says it in words, as the other hosts do, and no number ("no answer within N ms").
+    #[test]
+    fn a_tmux_that_does_not_answer_is_said_in_words() {
+        let lab = daneel_lab::LabRoot::new("localtimeout");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (sock, conf) = (lab.path().join("s"), lab.path().join("c.toml"));
+        // a socket that takes the connection and never answers
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).expect("bind");
+        std::fs::write(
+            &conf,
+            format!(
+                "[tmux]\nsocket = \"{}\"\n[poll]\ntimeout_ms = 300\n",
+                sock.display()
+            ),
+        )
+        .expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let e = super::ask(&config, "snapshot").expect_err("no answer");
+        assert_eq!(e.code, daneel_core::Code::HostTimeout, "{e}");
+        assert_eq!(e.message, "this machine's tmux did not answer in time");
+    }
+
     #[test]
     fn a_final_semicolon_is_kept() {
         assert_eq!(super::last_arg("a;"), "a\\;");

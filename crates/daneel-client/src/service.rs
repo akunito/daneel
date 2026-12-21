@@ -1264,6 +1264,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 label: s.alias.as_deref().unwrap_or(&h.name),
                 counts: last.map(|(r, _)| counted(r, &s.snoozed, unix_now())),
                 rejected: last.map_or(0, |(r, _)| r.rejected),
+                panes: last.map_or(0, |(r, _)| r.panes.len()),
                 // One poll missed is not shown yet (board 24); what a person must fix is, at once.
                 error: s
                     .error
@@ -2757,6 +2758,45 @@ mod tests {
         assert!(e.message.starts_with("restart the service"), "{e:?}");
     }
 
+    /// Board 43: a host whose answer lists shells only says "nothing running", not "nothing open" (the panel says "1 tab · no agent in it");
+    /// no pane at all says "nothing open". Built from real answers (`Counts::of` skips a pane without an agent state).
+    #[test]
+    fn a_host_with_shells_is_not_nothing_open() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("config");
+        let host = Host {
+            name: "host-a".into(),
+            ssh: "host-a".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let said = |r: Reply| {
+            let states = [Mutex::new(State {
+                last: Some((r, since_boot())),
+                ..State::default()
+            })];
+            status_now(&config, &[&host], &states).1.hosts
+        };
+        let shells = said(reply(42, 99, ""));
+        assert!(
+            shells.contains("nothing running") && !shells.contains("nothing open"),
+            "{shells}"
+        );
+        let mut none = reply(42, 99, "");
+        none.panes.clear();
+        let none = said(none);
+        assert!(
+            none.contains("nothing open") && !none.contains("nothing running"),
+            "{none}"
+        );
+    }
+
     /// Board 24: one missed poll shows nothing on the bar; from the second, ◐ since when; what a person must fix, at once.
     #[test]
     fn a_host_is_down_from_its_second_missed_poll() {
@@ -2789,18 +2829,12 @@ mod tests {
                 back,
                 ..State::default()
             })];
-            // what tmux draws of it: the styles out
-            let mut out = String::new();
+            // what tmux draws of it for a client of 100 columns: the width branches taken, the styles out
             let hosts = status_now(config, &[&host], &states).1.hosts;
             if back.is_some() {
                 return hosts;
             }
-            let mut rest = hosts.as_str();
-            while let Some((before, after)) = rest.split_once("#[") {
-                out.push_str(before);
-                rest = after.split_once(']').expect("closed").1;
-            }
-            out + rest
+            status::tests::plain(&status::tests::shown_at(&hosts, 100))
         };
         let chip = |misses, down, code| chip_of(&config, misses, down, code, None);
         let one = chip(1, None, Code::HostTimeout);

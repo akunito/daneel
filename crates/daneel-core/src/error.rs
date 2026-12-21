@@ -147,7 +147,10 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for p in [&self.file, &self.path].into_iter().flatten() {
-            write!(f, "{p}: ")?;
+            // only this one names its place in its words (board 44); any other message may hold the word by chance, and loses the place
+            if self.code != Code::AgentMissing || !self.message.contains(p.as_str()) {
+                write!(f, "{p}: ")?;
+            }
         }
         f.write_str(&self.message)
     }
@@ -171,4 +174,18 @@ pub fn envelope_err(e: &Error) -> Value {
         ("ok".to_owned(), Value::Bool(false)),
         ("error".to_owned(), e.to_json()),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Code, Error};
+
+    /// A place is left out of the text only where the message is known to name it: by chance it holds the word of a short key too.
+    #[test]
+    fn the_place_is_said_once_and_never_lost() {
+        let e = Error::new(Code::ConfigInvalid, "a theme has no key x").at("theme");
+        assert_eq!(e.to_string(), "theme: a theme has no key x");
+        let e = Error::new(Code::AgentMissing, "set hosts.host-b.deliver").at("hosts.host-b");
+        assert_eq!(e.to_string(), "set hosts.host-b.deliver");
+    }
 }

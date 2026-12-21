@@ -915,6 +915,8 @@ impl Panel {
 
     fn columns(&self, w: usize) -> Columns {
         let mut c = Columns::default();
+        // what a queue row's name and words need, under 80 columns
+        let (mut asked, mut words) = (0, 0);
         for l in &self.lines {
             if let Line::Pane {
                 host,
@@ -923,15 +925,31 @@ impl Panel {
             } = *l
             {
                 let (h, p) = (&self.hosts[host], &self.hosts[host].panes[pane]);
+                let at = columns(&place(h, p, Say::row(waiting, w)));
                 if waiting {
                     c.host = c.host.max(columns(self.label(&h.name)));
+                    if w < 80 {
+                        asked = asked.max(at);
+                        let more = if h.health == Health::Ok { 0 } else { 8 };
+                        words = words
+                            .max(columns(&work(p, true, true, self.now, self.utc_offset).0) + more);
+                    }
                 }
-                c.place = c.place.max(columns(&place(h, p, Say::row(waiting, w))));
+                c.place = c.place.max(at);
                 c.path = c.path.max(columns(&self.path(h, p)));
             }
         }
         c.host = c.host.min(w / 4);
-        c.place = c.place.min(w / 4).max(8);
+        c.place = c.place.min(w / 4);
+        // Under 80 a queue row's words are the state's alone (no title), so its name takes what they leave: the cap w / 4 cut `review the
+        // ch…` beside a row that was half empty. Only as far as the queue's names need it, so that the other rows do not stretch the
+        // column. The words of a stale host's row are longer by ` · stale`.
+        if w < 80 {
+            let end = if w > 30 { w - 6 } else { w };
+            let free = end.saturating_sub(4 + c.host + 1 + 2 + words).min(w / 2);
+            c.place = c.place.max(asked.min(free));
+        }
+        c.place = c.place.max(8);
         c.path = if w >= WIDER { c.path.min(w / 5) } else { 0 };
         // Board 48: the words come in at 56 columns, not 64: at 56 the name column still has room for at least 10 cells (its cap is
         // w / 4 = 14), so the words keep their place on the one-line row.
@@ -1053,7 +1071,11 @@ impl Panel {
         }
         let h = &self.hosts[at.0];
         let p = &h.panes[at.1];
-        let (what, _) = work(p, true, true, self.now, self.utc_offset);
+        let (mut what, _) = work(p, true, true, self.now, self.utc_offset);
+        // board 48: as the one-line row says it
+        if h.health != Health::Ok {
+            what.push_str(" · stale");
+        }
         f.put(4, y, &what, faint_style(), f.width().saturating_sub(4));
     }
 
@@ -3149,6 +3171,37 @@ mod tests {
         assert!(row.contains("asks · stale"), "{t}");
     }
 
+    /// Board 48: under 80 columns the name takes the room the state's words leave (cap w / 4 cut `review the ch…` at 64), and a
+    /// stale host's second line at 45 says `· stale` as the one-line row does.
+    #[test]
+    fn a_narrow_row_gives_the_name_the_free_room_and_a_stale_queue_row_says_so() {
+        let named = |name: &str| {
+            titled(1, "s", r#""blocked""#, "t").replace("\"w1\"", &format!("\"{name}\""))
+        };
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[named("review the change")])
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 64, 24);
+        assert!(t.contains("1 review the change") && !t.contains('…'), "{t}");
+        // not at the cost of the words
+        assert!(t.contains("asks"), "{t}");
+        let stale = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-b", false, &[titled(1, "s", r#""blocked""#, "t")])
+        );
+        let mut p = with(&stale);
+        for w in [45, 50, 55] {
+            let t = text(&mut p, w, 20);
+            assert!(
+                t.lines()
+                    .any(|l| l.trim_start().starts_with("asks") && l.contains("· stale")),
+                "{w}:\n{t}"
+            );
+        }
+    }
+
     /// Board 48's footers: `⏎ open · . menu · / filter · ? keys · preview hidden` at 64, `⏎ open · . menu · ? keys` at 45; whole hints.
     #[test]
     fn the_narrow_footers_are_the_boards() {
@@ -3171,6 +3224,29 @@ mod tests {
                 "{w}: {l}"
             );
         }
+    }
+
+    /// Board 43 A: the calm panel's footer drops its first hint (`n new session on a host…`) when the three do not fit, never esc; whole hints.
+    #[test]
+    fn the_calm_footer_drops_its_first_hint_and_keeps_esc() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, "null")])
+        );
+        let mut p = with(&answer);
+        let last = |p: &mut Panel, w, h| {
+            let t = text(p, w, h);
+            t.lines().last().unwrap_or_default().trim().to_owned()
+        };
+        assert_eq!(
+            last(&mut p, 64, 20),
+            "n new session on a host… · ? keys · esc close"
+        );
+        let narrow = last(&mut p, 45, 20);
+        assert!(
+            !narrow.contains("new session") && narrow.ends_with("esc close"),
+            "{narrow}"
+        );
     }
 
     /// Board 43 A + 46: `n` on a row is a new session on its host and in its folder; where there is no row, on any host.

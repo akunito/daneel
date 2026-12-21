@@ -21,6 +21,8 @@ pub(crate) struct HostStatus<'a> {
     pub counts: Option<Counts>,
     /// Panes whose data did not make sense.
     pub rejected: usize,
+    /// Panes in its answer, agent or not: `Counts` skips the ones without an agent state, and a host with shells is not "nothing open".
+    pub panes: usize,
     pub error: Option<&'a Error>,
     /// How old the last good answer is.
     pub age: Option<Duration>,
@@ -132,6 +134,11 @@ fn ink(fg: u32, bg: u32) -> String {
     format!("#[fg=#{fg:06x},bg=#{bg:06x}]")
 }
 
+/// Ink only: inside a chip the paper is the one its head set, and every `bg=` more is bytes on a line that has a limit (the hosts line).
+fn fg(color: u32) -> String {
+    format!("#[fg=#{color:06x}]")
+}
+
 /// What asks for somebody differs in shape and lightness, not in hue alone: a filled plate.
 fn plate(paper: u32) -> String {
     let (mark, color) = asks_mark();
@@ -140,8 +147,20 @@ fn plate(paper: u32) -> String {
 }
 
 pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
+    let b = bar_of(hosts, own, fixed, false);
+    if b.hosts.len() <= HOSTS_MAX {
+        return b;
+    }
+    // Too many hosts for the wide chips: name and glyph at every width (the pill has the counts) rather than a line that tmux refuses,
+    // which would leave the old one on the bar for good.
+    bar_of(hosts, own, fixed, true)
+}
+
+fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> Bar {
     let mut total = Counts::default();
     let mut chips = format!("{}hosts", ink(theme::dim(), theme::status()));
+    // columns the wide chips take (80 and more) and what a calm one adds from ROOMY: where the offer below has to fit beside them
+    let (mut wide_w, mut calm_w) = (0, 0);
     for (i, h) in hosts.iter().enumerate() {
         if let (Some(c), true) = (
             h.counts,
@@ -154,57 +173,78 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         // bytes, so the host's place in the bar (`daneel menu host @N`); written before the blank, as the counts' (tmux 3.7b's border
         // between two ranges is one cell late).
         let here = own == Some(h.host);
-        let mut one = format!("#[range=user|h{}] ", i + 1);
+        let (head, label) = head(h, i + 1);
+        let mut one = label.clone();
         let mut calm = String::new();
         chip(&mut one, h, here, &mut calm);
-        // board 48: under 80 columns a chip is the name and a glyph (the counts are in the pill). One branch per client, as the hidden one:
-        // the commas and braces of each variant are written #, and #} for it, and the hidden branch holds it without more of them.
-        let mut short = format!("#[range=user|h{}] ", i + 1);
+        wide_w += plain_width(&head) + plain_width(&one);
+        calm_w += plain_width(&calm);
+        // board 48: under 80 columns a chip is the name and a glyph (the counts are in the pill). One branch per client, as the hidden one,
+        // and around the part that differs only: the head is the same (the line has a limit). The commas and braces of each variant are
+        // written #, and #} for it, and the hidden branch holds it without more of them.
+        let mut short = label;
         short_chip(&mut short, h);
-        short.push_str("#[norange]");
         // board 43: a calm host says so where there is room for the words (ROOMY columns): one more branch in the wide one
-        let wide = if calm.is_empty() {
-            escaped(&format!("{one}#[norange]"))
+        let wide = if lean {
+            escaped(&short)
+        } else if calm.is_empty() {
+            escaped(&one)
         } else {
             format!(
                 "#{{?#{{e|>=|:#{{client_width}},{ROOMY}}},{},{}}}",
-                escaped(&format!("{one}{calm}#[norange]")),
-                escaped(&format!("{one}#[norange]"))
+                escaped(&format!("{one}{calm}")),
+                escaped(&one)
             )
         };
-        let one = format!(
-            "#{{?#{{e|<|:#{{client_width}},{NARROW}}},{},{wide}}}",
+        let tail = format!(
+            "#{{?#{{e|<|:#{{client_width}},{NARROW}}},{},{wide}}}#[norange]",
             escaped(&short)
         );
         if here {
-            chips.push_str(&one);
+            chips.push_str(&head);
+            chips.push_str(&tail);
         } else {
             // board 27's Hide from bar, per client (own::hide's records; the hosts line is #{E:DANEEL_HOSTS}, so this is evaluated for
-            // each client): the chip is a branch, where , and } are written #, and #} (measured on 3.7b and 3.8a; a label has no #)
+            // each client): the chip is a branch, where , and } are written #, and #} in what is not a conditional (measured on 3.7b and
+            // 3.8a: a bare comma in the last part empties the whole branch; the nested conditional is skipped as a unit)
             let _ = write!(
                 chips,
-                "#{{?#{{m:*␞{} {}␞*,#{{DANEEL_HIDDEN}}}},,{}}}",
+                "#{{?#{{m:*␞{} {}␞*,#{{DANEEL_HIDDEN}}}},,{}{tail}}}",
                 crate::client_key!(),
                 h.host,
-                one
+                escaped(&head),
             );
         }
     }
     // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
     // words (42's "no other host watched yet" says the same)
-    // Only where there is room for it (34 columns, on a client of 100 and more: re-audit, it pushed this machine's name and the clock
-    // out), as a branch per client: a , in its styles is written #, there
+    // Only where there is room for it: the offer's own width and the chips' beside the other 50 or so columns of the bar (this machine's
+    // name, the clock; a fixed 100 let it push them out once the chip had three or four states), as a branch per client: a , in its
+    // styles is written #, there. From ROOMY the chip is longer by its calm words: when that moves the threshold past ROOMY, the
+    // offer is out between the two.
     if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.host)) {
         let offer = format!(
             "{} · no other host watched yet · {}#[range=user|setup]+ add a host#[norange]",
             ink(theme::dim(), theme::status()),
             ink(theme::text(), theme::status())
         );
-        let _ = write!(
-            chips,
-            "#{{?#{{e|>=|:#{{client_width}},100}},{},}}",
-            offer.replace(',', "#,")
-        );
+        let (at, roomy_at) = {
+            let w = OFFER_OTHER + plain_width(&offer) + wide_w;
+            (w.max(OFFER_MIN), (w + calm_w).max(OFFER_MIN))
+        };
+        let offer = offer.replace(',', "#,");
+        let _ = if at >= ROOMY || roomy_at <= ROOMY {
+            write!(
+                chips,
+                "#{{?#{{e|>=|:#{{client_width}},{}}},{offer},}}",
+                if at >= ROOMY { roomy_at } else { at }
+            )
+        } else {
+            write!(
+                chips,
+                "#{{?#{{e|>=|:#{{client_width}},{ROOMY}}},#{{?#{{e|>=|:#{{client_width}},{roomy_at}}},{offer},}},#{{?#{{e|>=|:#{{client_width}},{at}}},{offer},}}}}"
+            )
+        };
     }
     chips.push_str("#[default]");
     Bar {
@@ -310,21 +350,16 @@ fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
         }
         let before = if first || !words { " " } else { "· " };
         first = false;
-        let _ = write!(out, "{}{before}", ink(theme::dim(), paper));
+        let _ = write!(out, "{}{before}", fg(theme::dim()));
         let _ = match (i, words) {
             _ if stale => {
                 let mark = if i == 0 { asks_mark().0 } else { rest[i - 1].0 };
-                write!(out, "{}{mark}{n}", ink(theme::dim(), paper))
+                write!(out, "{}{mark}{n}", fg(theme::dim()))
             }
             (0, true) => write!(out, "{} {n} {word} ", plate(paper)),
             (0, false) => write!(out, "{}{n}", plate(paper)),
-            (_, true) => write!(
-                out,
-                "{}{}{n} {word} ",
-                ink(rest[i - 1].1, paper),
-                rest[i - 1].0
-            ),
-            (_, false) => write!(out, "{}{}{n}", ink(rest[i - 1].1, paper), rest[i - 1].0),
+            (_, true) => write!(out, "{}{}{n} {word} ", fg(rest[i - 1].1), rest[i - 1].0),
+            (_, false) => write!(out, "{}{}{n}", fg(rest[i - 1].1), rest[i - 1].0),
         };
     }
 }
@@ -334,6 +369,25 @@ pub(crate) const NARROW: usize = 80;
 
 /// From this many columns a calm host's chip says `· nothing running`.
 pub(crate) const ROOMY: usize = 120;
+
+/// The other columns of the bar that the "+ add a host" offer must leave, and the least width it is shown at (from 100, before the chip's
+/// own width was counted).
+const OFFER_OTHER: usize = 50;
+const OFFER_MIN: usize = 100;
+
+/// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
+/// are the short ones only. Measured: 20 busy hosts with 25-character aliases take 9.6 KB.
+const HOSTS_MAX: usize = 12_000;
+
+/// What a text takes on the bar: its `#[…]` styles take nothing, a `#,` or `#}` is one character.
+fn plain_width(s: &str) -> usize {
+    let (mut n, mut rest) = (0, s);
+    while let Some((before, after)) = rest.split_once("#[") {
+        n += before.chars().count();
+        rest = after.split_once(']').map_or("", |r| r.1);
+    }
+    n + rest.chars().count()
+}
 
 /// A text inside a tmux conditional's branch: what tmux reads there (`,` and `}`) is escaped.
 fn escaped(s: &str) -> String {
@@ -360,20 +414,34 @@ fn fail_word(code: Code) -> &'static str {
     }
 }
 
-/// `desk●`, `server◐`, `tablet⚠`, `old·`, `new…`: the name and one glyph (board 48, under 80 columns).
-fn short_chip(out: &mut String, h: &HostStatus) {
-    let paper = if h.back {
+fn paper_of(h: &HostStatus) -> u32 {
+    if h.back {
         theme::tint_done()
     } else {
         theme::host_chip()
-    };
-    let of = |color| ink(color, paper);
-    let label = if h.label.contains(['#', '%']) {
-        h.label.replace('#', "##").replace('%', "%%")
+    }
+}
+
+/// What both variants of a chip start with, once: its range, its paper and the bold, and the name when it is plain. A name with `#`, `%`,
+/// `,` or `}` (valid_label refuses them, so none today) stays in each variant, escaped as a branch: there it is expanded once, as
+/// measured on 3.7b; in the last part of the hidden conditional a `%` went through strftime a second time, and a bare `,` emptied the part.
+fn head(h: &HostStatus, n: usize) -> (String, String) {
+    let mut out = format!(
+        "#[range=user|h{n}] {}#[bold] ",
+        ink(theme::text(), paper_of(h))
+    );
+    if h.label.contains(['#', '%', ',', '}']) {
+        (out, h.label.replace('#', "##").replace('%', "%%"))
     } else {
-        h.label.to_owned()
-    };
-    let _ = write!(out, "{}#[bold] {label}#[nobold]", of(theme::text()));
+        out.push_str(h.label);
+        (out, String::new())
+    }
+}
+
+/// `desk●`, `server◐`, `tablet⚠`, `old·`, `new…`: the name and one glyph (board 48, under 80 columns).
+fn short_chip(out: &mut String, h: &HostStatus) {
+    let of = fg;
+    out.push_str("#[nobold]");
     let _ = match (h.error, h.counts) {
         (Some(e), _) if e.needs_person() => write!(out, "{}⚠ ", of(theme::asks())),
         (Some(_), _) if is_stale(h) => {
@@ -388,20 +456,11 @@ fn short_chip(out: &mut String, h: &HostStatus) {
 
 /// `calm`: what a host with nothing to count adds where there is room.
 fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
-    let paper = if h.back {
-        theme::tint_done()
-    } else {
-        theme::host_chip()
-    };
-    let of = |color| ink(color, paper);
+    let paper = paper_of(h);
+    let of = fg;
     // valid_label refuses # and %, so this copies nothing today; but the hosts line is expanded again (#{E:DANEEL_HOSTS}), where a # would
     // be #(…) run by tmux and a % strftime (audit D4e-2, measured on 3.7b and 3.8a): one relaxed check must not become that
-    if h.label.contains(['#', '%']) {
-        let safe = h.label.replace('#', "##").replace('%', "%%");
-        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::text()), safe);
-    } else {
-        let _ = write!(out, "{}#[bold] {} #[nobold]", of(theme::text()), h.label);
-    }
+    out.push_str(" #[nobold]");
     match (h.error, h.counts) {
         // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
         (Some(e), _) if e.needs_person() => {
@@ -470,7 +529,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
             marks(out, c, paper, true, false);
             // board 43: a calm host says so
             if c.blocked + c.error + c.done + c.working == 0 && h.rejected == 0 {
-                let said = if c.idle > 0 {
+                let said = if c.idle > 0 || h.panes > 0 {
                     "nothing running"
                 } else {
                     "nothing open"
@@ -485,7 +544,7 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
@@ -496,6 +555,7 @@ mod tests {
             label: host,
             counts: Some(Counts::default()),
             rejected: 0,
+            panes: 0,
             error: None,
             age: Some(Duration::from_secs(1)),
             stale: Stale::DEFAULT,
@@ -524,9 +584,7 @@ mod tests {
             "{alone}"
         );
         // only where there is room (re-audit), and a , of its styles written #, inside the branch
-        let at = alone
-            .find("#{?#{e|>=|:#{client_width},100},")
-            .expect("gate");
+        let at = offer_gate(&alone).expect("gate");
         let offer = &alone[at + 33..];
         assert!(
             offer.matches(",bg=").count() == offer.matches("#,bg=").count()
@@ -534,6 +592,147 @@ mod tests {
             "{offer}"
         );
         assert!(!shown(&bar(&[], Some("host-a"), true).hosts).contains("add a host"));
+    }
+
+    /// Board 48: under 80 columns a host that is off says `·` and one not known yet says `…`, never the green `●` of one that answers.
+    #[test]
+    fn the_narrow_chips_of_an_off_host_and_one_not_known_yet_are_not_green() {
+        let off = Error::new(Code::HostTimeout, "x");
+        let h = |counts, error, age| HostStatus {
+            host: "host-b",
+            label: "host-b",
+            counts,
+            rejected: 0,
+            panes: 0,
+            error,
+            age,
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let narrow = |h| plain(&at_width(&bar(&[h], Some("host-a"), true).hosts, 70));
+        let gone = narrow(h(None, Some(&off), Some(Duration::from_secs(100_000))));
+        assert!(gone.contains("host-b·") && !gone.contains('●'), "{gone}");
+        let new = narrow(h(None, None, None));
+        assert!(new.contains("host-b…") && !new.contains('●'), "{new}");
+        let ok = narrow(h(
+            Some(Counts::default()),
+            None,
+            Some(Duration::from_secs(1)),
+        ));
+        assert!(ok.contains("host-b●"), "{ok}");
+    }
+
+    /// Board 42 B: the "+ add a host" offer is shown only where the chip and the offer fit beside the rest of the bar: a chip with all four
+    /// states takes more room than a calm one, so its gate is further right (it was 100 for both, the offer 44 columns).
+    #[test]
+    fn the_offer_waits_for_the_room_the_chip_takes() {
+        let own = |counts| HostStatus {
+            host: "host-a",
+            label: "host-a",
+            counts: Some(counts),
+            rejected: 0,
+            panes: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let gate = |c| {
+            let b = bar(&[own(c)], Some("host-a"), true);
+            let g = offer_gate(&b.hosts).expect("gate");
+            // the gate that decides below ROOMY: the last of the offer's, ahead of its words
+            let words = b.hosts.find("no other host watched yet").expect("offer");
+            let n = &b.hosts[..words];
+            let n = &n[n.rfind("client_width},").expect("gate") + 14..];
+            let n: usize = n[..n.find('}').expect("end")].parse().expect("a width");
+            let chip = plain(&at_width(&b.hosts[..g], 100)).chars().count() - "hosts".len();
+            let offer = " · no other host watched yet · + add a host"
+                .chars()
+                .count();
+            (n, chip, offer)
+        };
+        let busy = Counts {
+            blocked: 1,
+            error: 1,
+            done: 1,
+            working: 1,
+            ..Counts::default()
+        };
+        let (calm_at, calm_chip, offer) = gate(Counts::default());
+        let (busy_at, busy_chip, _) = gate(busy);
+        assert!(offer > 40, "the offer is about 44 columns: {offer}");
+        assert!(calm_at >= 100 && busy_at > calm_at, "{calm_at} {busy_at}");
+        assert!(
+            busy_at >= 40 + offer + busy_chip,
+            "{busy_at} {busy_chip} {offer}"
+        );
+        assert!(calm_chip < busy_chip);
+    }
+
+    /// 20 busy hosts with long aliases: the pushed line stays far enough under tmux's 16 KB for a command (all of `bar::show`'s variables go
+    /// in one).
+    #[test]
+    fn twenty_busy_hosts_with_long_aliases_fit_in_the_pushed_line() {
+        let names: Vec<String> = (0..20).map(|i| format!("host-{i}")).collect();
+        let labels: Vec<String> = (0..20)
+            .map(|i| format!("a-long-alias-for-host-{i:02}"))
+            .collect();
+        let busy = Counts {
+            blocked: 12,
+            error: 3,
+            done: 15,
+            working: 8,
+            idle: 2,
+        };
+        let rows: Vec<HostStatus> = (0..20)
+            .map(|i| HostStatus {
+                host: &names[i],
+                label: &labels[i],
+                counts: Some(busy),
+                rejected: 0,
+                panes: 40,
+                error: None,
+                age: Some(Duration::from_secs(1)),
+                stale: Stale::DEFAULT,
+                down: None,
+                utc: 0,
+                tick: None,
+                back: false,
+            })
+            .collect();
+        let b = bar(&rows, Some("host-0"), true);
+        assert!(b.hosts.len() < 10_240, "{}", b.hosts.len());
+        assert!(b.hosts.contains("working"), "the wide chips stay");
+        // far past what tmux takes: the short chips only, still under the limit, none of the words
+        let many = 40;
+        let (names, labels): (Vec<_>, Vec<_>) = (0..many)
+            .map(|i| (format!("host-{i}"), format!("a-long-alias-for-host-{i:02}")))
+            .unzip();
+        let rows: Vec<HostStatus> = (0..many)
+            .map(|i| HostStatus {
+                host: &names[i],
+                label: &labels[i],
+                counts: Some(busy),
+                rejected: 0,
+                panes: 40,
+                error: None,
+                age: Some(Duration::from_secs(1)),
+                stale: Stale::DEFAULT,
+                down: None,
+                utc: 0,
+                tick: None,
+                back: false,
+            })
+            .collect();
+        let b = bar(&rows, Some("host-0"), true);
+        assert!(b.hosts.len() <= HOSTS_MAX, "{}", b.hosts.len());
+        assert!(!b.hosts.contains("working") && b.hosts.contains("host-39"));
     }
 
     /// Board 48: under 80 columns a chip is the name and a glyph; board 43: a calm host says so from ROOMY columns. One line, three clients.
@@ -544,6 +743,7 @@ mod tests {
             label: host,
             counts: Some(counts),
             rejected: 0,
+            panes: 0,
             error: None,
             age: Some(Duration::from_secs(1)),
             stale: Stale::DEFAULT,
@@ -615,6 +815,7 @@ mod tests {
             label: "host-b",
             counts: None,
             rejected: 0,
+            panes: 0,
             error: Some(error),
             age: age.map(Duration::from_secs),
             stale: Stale::DEFAULT,
@@ -655,6 +856,7 @@ mod tests {
             label: "host-b",
             counts: None,
             rejected: 0,
+            panes: 0,
             error: Some(error),
             age: Some(Duration::from_secs(5)),
             stale: Stale::DEFAULT,
@@ -695,6 +897,7 @@ mod tests {
             label: "host-b",
             counts: Some(c),
             rejected: 0,
+            panes: 0,
             error: Some(&gone),
             age: Some(Duration::from_secs(age)),
             stale,
@@ -733,6 +936,7 @@ mod tests {
             label: "host-a",
             counts: Some(c),
             rejected: 0,
+            panes: 0,
             error: None,
             age: Some(Duration::ZERO),
             stale: Stale::DEFAULT,
@@ -748,6 +952,7 @@ mod tests {
             label: "host-b",
             counts: Some(counts(7, 7, 7, 7)),
             rejected: 0,
+            panes: 0,
             error: Some(error),
             age: age.map(Duration::from_secs),
             stale: Stale::DEFAULT,
@@ -778,6 +983,7 @@ mod tests {
             (
                 vec![HostStatus {
                     rejected: 3,
+                    panes: 0,
                     ..ok(counts(1, 0, 0, 0))
                 }],
                 "!1 host-a ?3",
@@ -789,6 +995,7 @@ mod tests {
                     label: "host-c",
                     counts: None,
                     rejected: 0,
+                    panes: 0,
                     error: None,
                     age: None,
                     stale: Stale::DEFAULT,
@@ -880,7 +1087,20 @@ mod tests {
         shown_at(s, 100)
     }
 
-    fn shown_at(s: &str, columns: usize) -> String {
+    /// Where the gate of the "+ add a host" offer starts (its gate is the last one before the offer's words).
+    fn offer_gate(s: &str) -> Option<usize> {
+        let words = s.find("no other host watched yet")?;
+        let gate = "#{?#{e|>=|:#{client_width},";
+        let mut g = s[..words].rfind(gate)?;
+        // the offer's two gates, nested: from the outer one
+        let roomy = format!("{gate}{}}},", super::ROOMY);
+        if s[..g].ends_with(&roomy) {
+            g -= roomy.len();
+        }
+        Some(g)
+    }
+
+    pub(crate) fn shown_at(s: &str, columns: usize) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some(i) = rest.find(HIDES) {
@@ -893,9 +1113,7 @@ mod tests {
         }
         out.push_str(rest);
         // the offer after the chips has a gate of its own and is shown as it is
-        let cut = out
-            .find("#{?#{e|>=|:#{client_width},100},")
-            .unwrap_or(out.len());
+        let cut = offer_gate(&out).unwrap_or(out.len());
         at_width(&out[..cut], columns) + &out[cut..]
     }
 
@@ -908,6 +1126,7 @@ mod tests {
             label,
             counts: Some(Counts::default()),
             rejected: 0,
+            panes: 0,
             error: None,
             age: Some(Duration::from_secs(1)),
             stale: crate::Stale::DEFAULT,
@@ -929,7 +1148,7 @@ mod tests {
             b.hosts
         );
         assert!(
-            b.hosts.contains(" a#,b#}c "),
+            b.hosts.contains("a#,b#}c #[nobold]"),
             "escaped in its branch: {}",
             b.hosts
         );
@@ -944,6 +1163,7 @@ mod tests {
             label: "a#(x)%Y",
             counts: Some(Counts::default()),
             rejected: 0,
+            panes: 0,
             error: None,
             age: Some(Duration::from_secs(1)),
             stale: crate::Stale::DEFAULT,
@@ -954,14 +1174,14 @@ mod tests {
         };
         let b = bar(&[h], Some("host-a"), true);
         assert!(
-            b.hosts.contains(" a##(x)%%Y ") && !b.hosts.contains("a#(x)"),
+            b.hosts.contains("a##(x)%%Y #[nobold]") && !b.hosts.contains("a#(x)"),
             "{}",
             b.hosts
         );
     }
 
     /// What tmux draws of it, for lines with no formats in them.
-    fn plain(s: &str) -> String {
+    pub(crate) fn plain(s: &str) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some((before, after)) = rest.split_once("#[") {
@@ -1106,6 +1326,7 @@ mod tests {
                 blocked: 1,
             }),
             rejected: 0,
+            panes: 0,
             error,
             age: Some(Duration::from_secs(age)),
             stale: Stale::DEFAULT,
@@ -1121,6 +1342,7 @@ mod tests {
                 HostStatus {
                     counts: Some(Counts::default()),
                     rejected: 2,
+                    panes: 0,
                     ..host("host-b", None, 0)
                 },
                 host("host-c", Some(&gone), 59),
@@ -1168,16 +1390,12 @@ mod tests {
             "{shown_hosts}"
         );
         assert!(
-            !off.contains('◐') && off.contains(&format!("{dim},bg=#{:06x}]·", theme::HOST_CHIP)),
+            !off.contains('◐') && off.contains(&format!("{dim}]·")),
             "{off}"
         );
         let auth = part("host-e", "host-f");
         assert!(
-            auth.contains(&format!(
-                "fg=#{:06x},bg=#{:06x}]⚠ auth",
-                theme::ASKS,
-                theme::HOST_CHIP
-            )),
+            auth.contains(&format!("fg=#{:06x}]⚠ auth", theme::ASKS)),
             "{auth}"
         );
         // Those of the hosts that answer, or did until just now.
@@ -1223,6 +1441,7 @@ mod tests {
             label: "host-b",
             counts,
             rejected: 1,
+            panes: 0,
             error,
             age: Some(Duration::from_secs(5)),
             stale: Stale::DEFAULT,

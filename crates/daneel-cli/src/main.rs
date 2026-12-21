@@ -1490,10 +1490,7 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
         match (&e.value, e.from.split_first()) {
             (Some(v), Some((from, over))) => {
                 text.push_str(&format!(" = {v}  {}", file_at(from)));
-                if let Some(d) = meta(&e.key)
-                    .filter(|k| k.default.is_some())
-                    .and_then(config::keys::default_text)
-                {
+                if let Some(d) = meta(&e.key).and_then(|k| not_default(k, v)) {
                     text.push_str(&format!(" (not default {d})"));
                 }
                 if !over.is_empty() {
@@ -1534,6 +1531,15 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
         })
         .collect();
     Ok(Output::ok(text, Value::Array(json)))
+}
+
+/// The default in words, only when the value set differs from it: "(not default 4)" on a 4 would be untrue.
+fn not_default(k: &config::keys::Key, v: &Value) -> Option<&'static str> {
+    let d = k.default?;
+    if matches!(daneel_json::parse(d), Ok(ref p) if p == v) {
+        return None;
+    }
+    config::keys::default_text(k)
 }
 
 /// The registry's row of a key as `explain` names it (a host's name in place of `<name>`).
@@ -1635,7 +1641,7 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
     match (&e.value, files.first()) {
         (Some(v), Some(f)) => {
             text.push_str(&format!("{}  {f}", shown(v)));
-            if let Some(d) = config::keys::default_text(k).filter(|_| k.default.is_some()) {
+            if let Some(d) = not_default(k, v) {
                 text.push_str(&format!(" (not default {d})"));
             }
         }
@@ -2468,7 +2474,7 @@ fn init_write() -> Result<Output, Error> {
     let mut text = format!("wrote {} · {} · shared\n", shown(&file), found.written());
     if has_local {
         text.push_str(&format!(
-            "wrote {} · [self] name, panel.preset · never synced\n",
+            "wrote {} · [self] name · never synced\n",
             shown(&local_file)
         ));
     }
