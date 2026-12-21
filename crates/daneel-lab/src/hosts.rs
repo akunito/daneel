@@ -230,9 +230,14 @@ impl Hosts {
     }
 
     pub fn start_tmux(&self, host: &str) {
+        self.start_tmux_with(host, "tmux");
+    }
+
+    /// Starts the host's server from another tmux binary (a server of another version than the one on PATH); stop the old one first.
+    pub fn start_tmux_with(&self, host: &str, bin: &str) {
         assert_ok(
             &self
-                .tmux_command(host)
+                .tmux_command_of(host, bin)
                 .args([
                     "-f",
                     "/dev/null",
@@ -254,8 +259,12 @@ impl Hosts {
     }
 
     fn tmux_command(&self, host: &str) -> Command {
+        self.tmux_command_of(host, "tmux")
+    }
+
+    fn tmux_command_of(&self, host: &str, bin: &str) -> Command {
         assert!(self.names.iter().any(|n| n == host), "no host {host}");
-        let mut c = Command::new("tmux");
+        let mut c = Command::new(bin);
         crate::lab_env(&mut c, &self.path(host))
             .arg("-u")
             .arg("-S")

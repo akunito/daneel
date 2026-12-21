@@ -19,7 +19,7 @@ pub mod toast;
 
 pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, VIEW_HEADER};
 pub use clock::utc_offset;
-pub use doctor::{doctor, doctor_host, keys_check, theme_check};
+pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
 pub use list::{list, picker};
 pub use service::{
     Running, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now, running,

@@ -121,6 +121,54 @@ fn doctor_is_green_on_healthy_hosts() {
     );
 }
 
+/// A host whose tmux server is not the supported version gets one `warn  tmux:` line (rc 0); one that is gets none. host-b is restarted
+/// from DANEEL_TMUX_ALT, which is another version than the tmux on PATH.
+#[test]
+fn doctor_warns_of_a_tmux_server_of_another_version() {
+    let Some(h) = hosts("docv") else { return };
+    configure(&h, "");
+    let supported = daneel_client::supported_tmux().expect("supported tmux");
+    let alt = std::env::var("DANEEL_TMUX_ALT").ok();
+    if let Some(alt) = &alt {
+        h.stop_tmux("host-b");
+        h.start_tmux_with("host-b", alt);
+    }
+    let mut want = Vec::new();
+    for name in ["host-a", "host-b"] {
+        let v = h.tmux(name, &["display-message", "-p", "#{version}"]);
+        if v != supported {
+            want.push(name);
+        }
+    }
+    if alt.is_some() {
+        assert!(!want.is_empty(), "DANEEL_TMUX_ALT must be another version");
+    }
+    let (rc, v) = json(&h, &["doctor"]);
+    assert_eq!(rc, 0, "{v}");
+    let said = v
+        .get("data")
+        .and_then(|d| d.get("tmux_other"))
+        .and_then(Value::as_array)
+        .expect("tmux_other");
+    let said: Vec<&str> = said.iter().filter_map(Value::as_str).collect();
+    assert_eq!(said, want, "{v}");
+    let o = daneel(&h, &["doctor"]);
+    assert!(o.status.success());
+    let out = String::from_utf8_lossy(&o.stdout);
+    for name in ["host-a", "host-b"] {
+        let line = format!("warn  tmux: {name} runs tmux ");
+        assert_eq!(out.contains(&line), want.contains(&name), "{out}");
+    }
+    for l in out.lines().filter(|l| l.starts_with("warn  tmux:")) {
+        assert!(
+            l.contains(&format!(
+                "Daneel supports {supported} only: restart that tmux server"
+            )),
+            "{l}"
+        );
+    }
+}
+
 /// Board 39: a token under 4.5 is a `warn  theme:` line (one parenthesis, rc 0); `theme.contrast = "off"` says nothing.
 #[test]
 fn doctor_warns_of_a_low_token_unless_contrast_is_off() {

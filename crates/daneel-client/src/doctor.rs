@@ -6,6 +6,22 @@ use daneel_transport::Role;
 use std::fmt::Write;
 use std::path::Path;
 
+/// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-old` and `tmux-next` are other tools).
+pub fn supported_tmux() -> Option<&'static str> {
+    static FILE: &str = include_str!("../../../nix/versions.txt");
+    tmux_line(FILE)
+}
+
+fn tmux_line(file: &str) -> Option<&str> {
+    for l in file.lines() {
+        let mut w = l.split_whitespace();
+        if w.next() == Some("tmux") {
+            return w.next();
+        }
+    }
+    None
+}
+
 /// Checks that every enabled host can be reached, has a compatible agent, and has tmux running. It changes nothing on a host; a running
 /// service is told to try at once each host that answered (ANSWER d5a-park (b): one parked for a person may be mended).
 pub fn doctor(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
@@ -32,6 +48,9 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     let mut text = String::new();
     let mut checks = Vec::with_capacity(answers.len());
     let mut errors = Vec::new();
+    let mut skew = String::new();
+    let mut skewed = Vec::new();
+    let supported = supported_tmux();
     for (host, answer) in &answers {
         let result = answer
             .as_ref()
@@ -64,6 +83,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                     "ok    {}: agent {}, tmux {}",
                     host.name, r.agent.version, s.version
                 );
+                if let Some(v) = supported.filter(|v| *v != s.version) {
+                    skewed.push(Value::from(host.name.as_str()));
+                    let _ = writeln!(
+                        skew,
+                        "warn  tmux: {} runs tmux {}; Daneel supports {v} only: restart that tmux server after its package is {v} (it keeps its sessions only if a resurrect/continuum setup saves them)",
+                        host.name, s.version
+                    );
+                }
                 checks.push(Value::object([
                     name,
                     ("ok", Value::Bool(true)),
@@ -85,6 +112,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             }
         }
     }
+    text.push_str(&skew);
     // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
     let keyless: Vec<&str> = config.keys.keyless().collect();
     for (_, t) in config
@@ -111,6 +139,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
     }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
+        ("tmux_other", Value::Array(skewed)),
         (
             "keyless",
             Value::Array(keyless.iter().map(|n| Value::from(*n)).collect()),
@@ -209,4 +238,22 @@ pub fn theme_check(config: &Config) -> Report {
         ("low", Value::Array(rows)),
     ]);
     Report::new(text, data, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_supported_version_is_the_tmux_line_of_the_file() {
+        assert_eq!(supported_tmux(), Some("3.8"));
+    }
+
+    #[test]
+    fn only_the_line_named_tmux_counts() {
+        let f = "jq 1\ntmux-old 3.7b\ntmux 9.1\ntmux-next 9.2\n";
+        assert_eq!(tmux_line(f), Some("9.1"));
+        assert_eq!(tmux_line("tmux-old 3.7b\ntmuxx 1\n"), None);
+        assert_eq!(tmux_line(""), None);
+    }
 }
