@@ -14,9 +14,9 @@
  # host-a 0 review the change — asks permission                                                                 session |
  # host-b 0 agent — asks                                                                                        session |
  # host-a 4 ��31mevil — error                                                                                   session |
- # host-e 0 agent — error                                                                                       session |
+ # host-e main:0 agent %1 — error                                                                               session |
  # host-a 12 build — done                                                                                       session |
- # host-e 0 agent — done                                                                                        session |
+ # host-e main:0 agent %0 — done                                                                                session |
  # host-a 1 editor — working                                                                                    session |
  # host-b 1 vim — working                                                                                       session |
  # host-a 3 and a window that has one too — idle                                                                session |
@@ -45,9 +45,9 @@ aeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaajjjjjjjjjjjjjjjaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaaaajjjjaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaaaaaaaakkkkkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
-aeaaaaaaaaaaaaaaaaaakkkkkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
+aeaaaaaaaaaaaaaaaaaaaaaaaaaakkkkkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaaaaallllaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
-aeaaaaaaaaaaaaaaaaaallllaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
+aeaaaaaaaaaaaaaaaaaaaaaaaaaallllaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaaaaammmmmmmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaammmmmmmaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|
 aeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeea|

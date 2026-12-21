@@ -18,10 +18,10 @@
  a         next that needs you (prefix a)                       |
  b         back where it began (prefix b)                       |
  N         missed notifications                                 |
- mouse click: counts → panel by state · chip → panel by host ·… |
+ mouse click: counts → panel by state · chip → panel by host    |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
- esc back   / find   ⏎ on a found row: do it   one meaning per …|
+ esc back   / find   ⏎ on a found row: do it                    |
 
 abbbbbbaacccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaa|
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffd|
@@ -43,10 +43,10 @@ dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddd|
 diiiiiiiedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
-fkkkfggggfffkfggggfffkfgggggggggggggggggggggfffggggggggggggggggg|
+fkkkfggggfffkfggggfffkfgggggggggggggggggggggffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

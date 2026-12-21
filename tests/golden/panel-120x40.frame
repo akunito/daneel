@@ -6,9 +6,9 @@
        host-a · /srv/example/web · agent · last output now                                                              |
   ! host-b 0 agent                         asks · agent                                         stale, seen 5m ago      |
   ✗ host-a �[2J:4 ��31mevil                error · �[1;1Hᄀ�� host-b · done                                         now |
-  ✗ host-e 0 agent                         error · agent                                                                |
+  ✗ host-e 0 agent %1                      error · agent                                                                |
   ✓ host-a web:12 build                    done · agent                                                             now |
-  ✓ host-e 0 agent                         done · agent                                                             now |
+  ✓ host-e 0 agent %0                      done · agent                                                             now |
                                                                                                                         |
  host-a ● here                                                                                           !1 ✗1 ✓1 ⧗1 ·1 |
   ⧗ main:1 editor                   /srv/example/code         vim · an editor                                       now |
@@ -47,9 +47,9 @@ rsksttttttstttttttttttttttttttttttssssssssssssssssssssssssssssssssssssssssssssss
 fffffffqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 ffkfqqqqqqfqqqqqqqfffffffffffffffffffffffffqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqqffffff|
 fflfvvvvvvfvvvvvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
-fflfvvvvvvfvvvvvvvffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+fflfvvvvvvfvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 ffmfvvvvvvfvvvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
-ffmfvvvvvvfvvvvvvvffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
+ffmfvvvvvvfvvvvvvvvvvfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 fvvvvvvfmfqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffkffllfmmfnnfqqf|
 ffnfffffffffffffffffffffffffffffffffqqqqqqqqqqqqqqqqqfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffqqqf|

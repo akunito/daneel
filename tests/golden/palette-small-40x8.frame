@@ -2,18 +2,18 @@
  # host-a 0 review the change … session |
  # host-b 0 agent — asks        session |
  # host-a 4 ��31mevil — error   session |
- # host-e 0 agent — error       session |
+ # host-e main:0 agent %1 — er… session |
  # host-a 12 build — done       session |
- # host-e 0 agent — done        session |
+ # host-e main:0 agent %0 — do… session |
  ⏎ run   ↑↓ select   tab complete   esc |
 
 abbbbbbbacccccdccccccccccccccaaeeeeeeeea|
 fgfhhhhfffffffffffffffffffffffffgggggggf|
 aeaiiiiaaaaaaaaaaaaajjjjaaaaaaaaeeeeeeea|
 aeaiiiiaaaaaaaaaaaaaaaaakkkkkaaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaakkkkkaaaaaaaeeeeeeea|
+aeaiiiiaaaaaaaaaaaaaaaaaaaaakkaaeeeeeeea|
 aeaiiiiaaaaaaaaaaaaaallllaaaaaaaeeeeeeea|
-aeaiiiiaaaaaaaaaaaaallllaaaaaaaaeeeeeeea|
+aeaiiiiaaaaaaaaaaaaaaaaaaaaallaaeeeeeeea|
 amaeeeaaammaeeeeeeaaammmaeeeeeeeeaaammma|
 
 a: fg=#c9d1dc bg=#171b23

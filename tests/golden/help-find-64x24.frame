@@ -18,7 +18,7 @@
                                                                 |
                                                                 |
                                                                 |
- mouse click: counts → panel by state · chip → panel by host ·… |
+ mouse click: counts → panel by state · chip → panel by host    |
  legend ! asks  ✗ error  ✓ done  ⧗ working  ◷ snoozed           |
         ● online  ◐ reconnecting  · off  ⚠ a person must fix it |
  ⏎ on a found row: do it   ↑↓ the found ones   esc clear        |
@@ -43,7 +43,7 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiid|
+dhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiidddd|
 dhhhhhhhedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
 fkflllllllllllllllllllllfffkkfllllllllllllllfffkkkflllllffffffff|

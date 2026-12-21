@@ -1,6 +1,6 @@
  palette  >pa                                           6 of 23 |
 ────────────────────────────────────────────────────────────────|
- narrow with a first character:   > actions   @ hosts   # sessi…|
+ narrow with a first character:   > actions   @ hosts           |
 ────────────────────────────────────────────────────────────────|
  > Panel: only what asks                                 action |
  > Panel: only what failed                               action |
@@ -25,7 +25,7 @@
 
 abbbbbbbaccccdccccccccccccccccccccccccccccccccccccccccaaeeeeeeea|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-aeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaggaaaaaaaaaaggaaaaaaaaggaaaaaa|
+aeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaggaaaaaaaaaaggaaaaaaaaaaaaaaaa|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 hihjjhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhiiiiiih|
 aeakkaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeea|
