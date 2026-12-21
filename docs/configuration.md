@@ -214,8 +214,10 @@ Or install nothing, with `hosts.<name>.deliver = "streamed"`: that host then nee
 A key that can do nothing but read the list of panes, for the polling service, is one line in the host's `authorized_keys`:
 
 ```
-restrict,command="daneel-agent forced" ssh-ed25519 AAAA… daneel
+restrict,command="daneel-agent forced",from="ADDRESS" ssh-ed25519 AAAA… daneel
 ```
+
+`ADDRESS` is the one address the host sees the polling machine at, written out: no name, no pattern. It must be the only line of that user with this key: where `from=` does not match, sshd goes on to the next line and the files after it, so a copy of the key without it (in the user's own keys file in the home, for one) logs in from anywhere, as a full login. Where the host's configuration can say so, let sshd read that user's keys from the system's file alone (`AuthorizedKeysFile` in a `Match User` block). `daneel fix` prints this line with `ADDRESS` for you to fill in; left as it is, it matches no client.
 
 The verbs that read a pane's text or make a session (`history`, `view`, `new`, `dirs`) run over your own login only, never under that key. That holds for hosts with the agent installed: a streamed host's key has no forced command (see above), so there it is only as narrow as that key is.
 

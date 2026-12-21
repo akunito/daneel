@@ -187,14 +187,23 @@ pub fn explain(
             Some((path, Ok(public))) => {
                 lines[0].1.push_str(" (the service's key)");
                 if host.streamed {
-                    // configuration.md: a streamed host's key must be allowed to run anything; a forced line would stop it
+                    // A streamed host's key must be allowed to run anything (configuration.md), and the service's has nobody watching: never
+                    // offered as a plain line for a polled host.
                     lines.push((
                         Tone::Do,
-                        format!("add the public half of {path} to {name}'s authorized_keys (deliver = \"streamed\": no forced command)"),
+                        format!("install the agent on {name} (deliver = \"installed\"): a streamed host takes only a key that may run anything, and {path} is used with nobody watching"),
                     ));
                 } else if let Some(line) = forced_line(&host.agent, public) {
                     lines.push((Tone::Do, format!("add this line to {name}'s authorized_keys: the key may only read the list of panes")));
                     lines.push((Tone::Code, line.clone()));
+                    lines.push((
+                        Tone::Do,
+                        "ADDRESS: this machine's one address as that host sees it, written out (no name, no pattern); as it is, the key logs in from nowhere".to_owned(),
+                    ));
+                    lines.push((
+                        Tone::Note,
+                        "no other line of that user may have this key: where from= does not match, sshd goes on to the next line, and a copy without it logs in from anywhere".to_owned(),
+                    ));
                     copy = Some(line);
                 } else {
                     lines.push((
@@ -223,13 +232,15 @@ pub fn explain(
 }
 
 /// The poller's line for authorized_keys (configuration.md), only for an agent that is a plain path: sshd runs `command="…"` through the
-/// login shell, so `;`, a blank, `$` or a quote there would run more than the agent (D5a entry audit).
+/// login shell, so `;`, a blank, `$` or a quote there would run more than the agent (D5a entry audit). `from="ADDRESS"` is for the person to
+/// fill in: Daneel cannot know the address the host sees, and left as it is it matches no client (sshd reads it as a name, and UseDNS is off
+/// by default), so a forgotten one fails closed (measured on OpenSSH 10.6p2: "Permission denied", and with the real address it logs in).
 pub fn forced_line(agent: &str, public: &str) -> Option<String> {
     let plain = !agent.is_empty()
         && agent
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._/+-".contains(&b));
-    plain.then(|| format!("restrict,command=\"{agent} forced\" {public}"))
+    plain.then(|| format!("restrict,command=\"{agent} forced\",from=\"ADDRESS\" {public}"))
 }
 
 /// Key types whose public half is taken as it is.
@@ -315,7 +326,9 @@ mod tests {
         let k = "ssh-ed25519 AAAAC3Nza daneel";
         assert_eq!(
             forced_line("daneel-agent", k).as_deref(),
-            Some("restrict,command=\"daneel-agent forced\" ssh-ed25519 AAAAC3Nza daneel")
+            Some(
+                "restrict,command=\"daneel-agent forced\",from=\"ADDRESS\" ssh-ed25519 AAAAC3Nza daneel"
+            )
         );
         assert!(forced_line("/opt/d/bin/daneel-agent", k).is_some());
         for bad in [
@@ -464,13 +477,24 @@ mod tests {
         let f = explain(&host(false), &auth, None, Some(("/k/id", Ok(&public))));
         assert_eq!(
             f.copy.as_deref(),
-            Some("restrict,command=\"daneel-agent forced\" ssh-ed25519 AAAA daneel")
+            Some(
+                "restrict,command=\"daneel-agent forced\",from=\"ADDRESS\" ssh-ed25519 AAAA daneel"
+            )
         );
         assert!(
-            explain(&host(true), &auth, None, Some(("/k/id", Ok(&public))))
-                .copy
-                .is_none(),
-            "streamed"
+            text(&f).contains("ADDRESS: ") && text(&f).contains("goes on to the next line"),
+            "{}",
+            text(&f)
+        );
+        // a streamed host: no line to copy, and never the plain key
+        let f = explain(&host(true), &auth, None, Some(("/k/id", Ok(&public))));
+        assert!(
+            f.copy.is_none()
+                && text(&f).contains("deliver = \"installed\"")
+                && !text(&f).contains("authorized_keys")
+                && !text(&f).contains("AAAA"),
+            "{}",
+            text(&f)
         );
         assert!(
             explain(&host(false), &auth, None, None).copy.is_none(),
