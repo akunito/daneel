@@ -754,10 +754,12 @@ fn the_pane_menu_splits_a_lone_pane() {
         .lines()
         .find(|l| l.contains("MouseDown3Pane") && l.contains("Split ▸"))
         .expect("the pane menu's binding");
-    assert_eq!(pane_item_in_one_pane(bind, "Split ▸", false), "Split ▸");
-    assert_eq!(
-        pane_item_in_one_pane(bind, "Swap with…", false),
-        "-Swap with…"
-    );
-    assert_eq!(pane_item_in_one_pane(bind, "Split ▸", true), "-Split ▸");
+    // The words alone: without a UTF-8 locale (the Nix sandbox) tmux prints _ for ▸ and ….
+    let starts = |label: &str, view_tab: bool, want: &str| {
+        let is = pane_item_in_one_pane(bind, label, view_tab);
+        assert!(is.starts_with(want), "{is:?}, not {want:?}");
+    };
+    starts("Split ▸", false, "Split");
+    starts("Swap with…", false, "-Swap with");
+    starts("Split ▸", true, "-Split");
 }
