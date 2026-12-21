@@ -936,7 +936,20 @@ fn new_makes_a_session_on_a_host() {
             ],
         )
     };
-    let before = windows();
+    // By id: a window's name settles after its start (automatic-rename: "tmux" while the pane's shell starts, then "sh"), which the gate's
+    // sandbox once took for something made (3.8 and 3.8a).
+    let made = || {
+        h.tmux(
+            "host-a",
+            &[
+                "list-panes",
+                "-a",
+                "-F",
+                "#{session_id} #{window_id} #{pane_id}",
+            ],
+        )
+    };
+    let before = made();
     let (rc, v) = json(&h, &["--dry-run", "new", "--on", "host-a", folder, "shell"]);
     assert_eq!(rc, 0, "{v}");
     assert_eq!(
@@ -972,9 +985,10 @@ fn new_makes_a_session_on_a_host() {
         let (rc, v) = json(&h, &args);
         assert_eq!((rc, code(&v)), (3, Some(want)), "{args:?}: {v}");
     }
-    assert_eq!(windows(), before, "--dry-run made something");
+    assert_eq!(made(), before, "--dry-run made something");
     let (rc, v) = json(&h, &["new", "--on", "host-a", folder, "shell"]);
     assert_eq!(rc, 0, "{v}");
+    assert_ne!(made(), before, "the real run makes one, and it shows");
     let (rc, v2) = json(&h, &["new", "--on", "host-a", folder, "shell"]);
     assert_eq!(rc, 0, "{v2}");
     assert_eq!(
