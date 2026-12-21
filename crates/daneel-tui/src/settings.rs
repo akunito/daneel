@@ -4033,6 +4033,43 @@ pub(crate) mod tests {
         assert!(t.contains("3 deliver installed"), "{t}");
     }
 
+    /// Audit B4: what is typed is in sight also where the line has no room for the steps before it, and with more hosts than rows.
+    #[test]
+    fn the_add_form_shows_what_is_typed_at_every_size() {
+        for n in [0, 1, 3, 12, 40] {
+            for (w, h) in [
+                (140, 30),
+                (120, 30),
+                (90, 30),
+                (90, 14),
+                (64, 24),
+                (50, 20),
+                (40, 16),
+            ] {
+                let mut fields = vec![ex("hosts.<name>.alias", None, &[])];
+                fields.extend((0..n).map(|i| {
+                    let key = format!("hosts.box-{i:02}.enabled");
+                    ex(&key, Some(Json::Bool(true)), &["config.toml"])
+                }));
+                let mut s = Settings::new(fields, Vec::new(), Section::Hosts);
+                s.me = "host-a".to_owned();
+                s.key(Key::Char('+'));
+                assert_eq!(s.hosts().len(), n);
+                let at = format!("{n} hosts, {w}x{h}");
+                type_in(&mut s, "a-host-of-mine");
+                let t = screen_at(&s, w, h);
+                assert!(t.contains("of-mine█"), "{at}, the name:\n{t}");
+                s.key(Key::Enter);
+                type_in(&mut s, "a-host-of-mine.example.org");
+                let t = screen_at(&s, w, h);
+                assert!(t.contains("example.org█"), "{at}, ssh:\n{t}");
+                s.key(Key::Enter);
+                let t = screen_at(&s, w, h);
+                assert!(t.contains("3 deliver installed"), "{at}, deliver:\n{t}");
+            }
+        }
+    }
+
     /// F1: the ssh line starts as the name, unseen: the first typed character replaces it (a selection's rule); Backspace, Enter and the
     /// arrows keep it. One rule with hosts present too. Any other edit of this popup appends to its value: that is the rule of a stored value.
     #[test]
@@ -5376,6 +5413,16 @@ pub(crate) mod tests {
             before.split("yours").nth(1),
             "{valid} / {before}"
         );
+        // a token that nothing is measured on (audit B6): a colour is right, with no figure
+        let mut s = theme_sample(Vec::new());
+        for f in s.fields.iter_mut().filter(|f| f.key == "theme.tokens.dim") {
+            f.key = "theme.tokens.line".to_owned();
+            f.value = Some("#445566".to_owned());
+        }
+        on_token(&mut s, "line");
+        let t = screen_at(&s, 120, 30);
+        let line = t.lines().find(|l| l.contains("↳ line")).expect("its line");
+        assert!(line.contains('✓') && !line.contains('✗'), "{line}");
         // after ⏎ the invalid value is pending and wrong: its row says so too
         let mut s = theme_sample(Vec::new());
         on_token(&mut s, "dim");

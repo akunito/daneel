@@ -122,7 +122,8 @@ pub fn open(
                 &["display-message", "-p", "-t", w, "#{pane_current_path}"],
                 DEADLINE,
             )
-            .map(|p| p.trim_end_matches('\n').to_owned())
+            // tmux ends its answer with one newline; the others are the name's
+            .map(|p| p.strip_suffix('\n').unwrap_or(&p).to_owned())
             .filter(|p| p.starts_with('/'))
         } else {
             None
@@ -408,7 +409,7 @@ pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
 }
 
 /// The new-session popup as tmux's own argv (no run-shell expansion, so no `#` to double), for a tab's machine and folder. The folder goes into
-/// the popup's shell line between '…', its own ' closed and reopened.
+/// the popup's shell line, quoted.
 fn new_popup_argv(
     client: &str,
     pane: &str,
@@ -417,13 +418,9 @@ fn new_popup_argv(
     folder: Option<&str>,
 ) -> Vec<String> {
     let c = |v: u32| format!("#{v:06x}");
-    let mut cmd = format!(
-        "'{program}' new --popup --on '{}'",
-        host.replace('\'', "'\\''")
-    );
-    if let Some(f) = folder {
-        cmd.push_str(&format!(" '{}'", f.replace('\'', "'\\''")));
-    }
+    // quoted for whatever default-shell is: in fish's '…' a \' is an escape, and a folder's name ran as a command (audit B2)
+    let args = [program, "new", "--popup", "--on", host];
+    let cmd = daneel_core::quote::join(args.into_iter().chain(folder));
     [
         "display-popup".to_owned(),
         "-c".to_owned(),
@@ -713,6 +710,26 @@ mod tests {
 
     /// Board 27's table: each state's items, shown (false), greyed (true) or hidden (absent). n is greyed everywhere until D5; w (asleep)
     /// has no model; r H , until D4e and D6.
+    /// Audit B2: the folder's name is one word to sh and to fish, whatever is in it.
+    #[test]
+    fn a_folder_goes_quoted_into_the_new_session_popup() {
+        let line = |f: Option<&str>| {
+            super::new_popup_argv("/dev/pts/3", "%1", "/bin/daneel", "host-a", f)
+                .pop()
+                .expect("the shell line")
+        };
+        assert_eq!(line(None), "/bin/daneel new --popup --on host-a");
+        assert_eq!(
+            line(Some("/srv/x")),
+            "/bin/daneel new --popup --on host-a /srv/x"
+        );
+        assert_eq!(
+            line(Some(r"/srv/q\';touch $PWN;#")),
+            r"/bin/daneel new --popup --on host-a '/srv/q'\\''\'';touch $PWN;#'",
+            "no \\' inside the quotes: fish takes it for an escape"
+        );
+    }
+
     #[test]
     fn a_host_menu_by_state() {
         let cases = [

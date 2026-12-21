@@ -553,6 +553,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         ["palette"] if !a.json => {
             let c = match load(a) {
                 Ok(c) => c,
+                Err(e) if first_run(a, &e) => return setup(1),
                 Err(e) => match unloaded(a, "palette", e)? {
                     Some(c) => c,
                     None => return Ok(Output::ok(String::new(), Value::Null)),
@@ -1420,23 +1421,21 @@ fn load(a: &Args) -> Result<Config, Error> {
 fn unloaded(a: &Args, what: &str, mut e: Error) -> Result<Option<Config>, Error> {
     use daneel_tui::unloaded::{Pick, ask};
     loop {
-        match ask(what, &e)? {
+        match ask(what, &e, a.config.is_none())? {
             Pick::Close => return Ok(None),
             Pick::Again => match load(a) {
                 Ok(c) => return Ok(Some(c)),
                 Err(again) => e = again,
             },
             Pick::Settings => {
-                if a.config.is_none() {
-                    let (offers, unread) = ssh_offers(&dir()?);
-                    let _ = daneel_tui::settings::popup(
-                        &dir()?,
-                        daneel_tui::settings::Section::General,
-                        offers,
-                        unread,
-                        runtime().as_deref(),
-                    );
-                }
+                let (offers, unread) = ssh_offers(&dir()?);
+                daneel_tui::settings::popup(
+                    &dir()?,
+                    daneel_tui::settings::Section::General,
+                    offers,
+                    unread,
+                    runtime().as_deref(),
+                )?;
                 match load(a) {
                     Ok(c) => return Ok(Some(c)),
                     Err(again) => e = again,

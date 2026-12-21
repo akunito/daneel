@@ -827,6 +827,27 @@ fn prefix_a_passes_no_ask_that_still_waits() {
     redraw(&panes[0]);
     a_to(&panes[1]);
     a_to(&panes[2]);
+    // answered, and it asks again while the client is elsewhere by hand (audit B1): the asks come first, not the error that is left of the round
+    let state = |s: &str| on(&["set-option", "-p", "-t", &panes[2], "@claude", s]);
+    let asks = |n: usize| {
+        d.lab.wait("so many ask", |v| {
+            v.to_string().matches("\"state\":\"blocked\"").count() == n
+        });
+    };
+    d.here(&["select-window", "-t", "main:0"]);
+    state("busy");
+    asks(2);
+    state("ask");
+    asks(3);
+    d.press(0, &["C-b", "a"]);
+    d.wait(&["display-message", "-p", "#{@daneel_target}"], |t| {
+        !t.trim().is_empty()
+    });
+    let at = d.here(&["display-message", "-p", "#{@daneel_target}"]);
+    assert!(
+        !at.trim().ends_with(&format!("/{}", &panes[3][1..])),
+        "{at}"
+    );
 }
 
 /// Audit A7: the oldest ask is on a machine whose tabs cannot be opened (streamed). It is said once, and the next `prefix a` goes on.

@@ -266,19 +266,21 @@ pub fn serve(
         news: Mutex::new(Vec::new()),
         missed: Mutex::new(crate::missed::List::default()),
     };
+    let leaving = crate::desktop::Leaving::default();
     std::thread::scope(|s| {
         if config.notify.desktop
-            && let Ok(mut signals) = daneel_sys::catch_signals(&[
+            && let Ok(mut signals) = daneel_sys::catch_unless_ignored(&[
                 daneel_sys::SIGTERM,
                 daneel_sys::SIGINT,
                 daneel_sys::SIGHUP,
             ])
         {
-            // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in one second at most
+            // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in two seconds at most
+            let leaving = &leaving;
             s.spawn(move || {
                 let mut b = [0u8; 1];
                 while matches!(std::io::Read::read(&mut signals, &mut b), Err(e) if e.kind() == std::io::ErrorKind::Interrupted) {}
-                crate::desktop::close_on_exit(runtime);
+                crate::desktop::close_on_exit(runtime, leaving);
                 std::process::exit(0);
             });
         }
@@ -288,7 +290,17 @@ pub fn serve(
         }
         if config.notify.desktop {
             // notify-send and busctl wait on D-Bus: apart from the bar too
-            s.spawn(|| keep_notify(config, &hosts, &states, runtime, &log, &toasting, &changed));
+            s.spawn(|| {
+                keep_notify(
+                    config,
+                    &hosts,
+                    &states,
+                    (runtime, &leaving),
+                    &log,
+                    &toasting,
+                    &changed,
+                )
+            });
         }
         for (host, state) in hosts.iter().zip(&states) {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
@@ -483,7 +495,7 @@ fn keep_notify(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
-    runtime: &Path,
+    (runtime, leaving): (&Path, &crate::desktop::Leaving),
     log: &Log,
     toasting: &Toasting,
     changed: &Changed,
@@ -570,7 +582,7 @@ fn keep_notify(
                 && items
                     .iter()
                     .any(|i| i.key == keys[0] && i.kind == Kind::Asks);
-            let (level, ev, v) = match desktop.apply(&a, &keys, ask) {
+            let (level, ev, v) = match leaving.unless(|| desktop.apply(&a, &keys, ask)) {
                 crate::desktop::Done::Shown(id) => {
                     // what the notification lists and did not before is what the person was told of now
                     // or what it listed in another kind (asks → error): one entry a pane, the newer one on top. Keys adopted after a restart have
@@ -745,18 +757,22 @@ fn waiting(
                 Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
             )
         };
+        // a session group lists its panes once a session: each once, or it would read like itself (audit B9)
+        let once: Vec<&daneel_proto::Pane> = r
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| !r.panes[..*i].iter().any(|q| q.pane_id == p.pane_id))
+            .map(|(_, p)| p)
+            .collect();
         // the panes the text is told apart from: those that wait, and one for each window that has none waiting (a split's quiet pane
         // does not make its window read like another)
-        let known: Vec<daneel_core::place::Spot> = r
-            .panes
+        let known: Vec<daneel_core::place::Spot> = once
             .iter()
             .filter(|p| {
                 waits(p)
-                    || !r
-                        .panes
-                        .iter()
-                        .any(|q| q.window_id == p.window_id && waits(q))
-                        && r.panes
+                    || !once.iter().any(|q| q.window_id == p.window_id && waits(q))
+                        && once
                             .iter()
                             .find(|q| q.window_id == p.window_id)
                             .is_some_and(|q| q.pane_id == p.pane_id)
@@ -2486,6 +2502,23 @@ mod tests {
         let mut odd = items[0].clone();
         odd.key = "no key".into();
         assert!(entry_of_item(&odd, 1).is_none());
+    }
+
+    /// Audit B9: a session group lists its pane in each session; it is no other pane, so its text needs no session.
+    #[test]
+    fn a_pane_of_a_session_group_reads_like_itself_only() {
+        let (config, host) = missed_config();
+        let mut r = reply(42, 99, "blocked");
+        let mut twin = r.panes[0].clone();
+        twin.session = "twin".into();
+        r.panes.push(twin);
+        let states = [Mutex::new(State {
+            last: Some((r, since_boot())),
+            ..State::default()
+        })];
+        let (items, _) = waiting(&config, &[&host], &states, 600, false);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].apart, daneel_core::place::Apart::Alone);
     }
 
     /// `see_views` asks tmux at most once per bar renewal, and not again where `tell_news` has just asked.

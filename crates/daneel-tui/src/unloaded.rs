@@ -19,11 +19,12 @@ pub enum Pick {
 }
 
 /// The error and the keys, in a terminal, until one of them is pressed. `Err(e)` when there is no terminal to ask in: the caller prints it as before.
-pub fn ask(what: &str, e: &Error) -> Result<Pick, Error> {
+/// `settings`: S has a popup to open (not with `--config`: that one is about the user's own files).
+pub fn ask(what: &str, e: &Error, settings: bool) -> Result<Pick, Error> {
     let mut terminal = Terminal::open().map_err(|_| e.clone())?;
     loop {
         let (w, h) = terminal.size();
-        if terminal.show(frame(what, e, w, h)).is_err() {
+        if terminal.show(frame(what, e, settings, (w, h))).is_err() {
             return Ok(Pick::Close);
         }
         for ev in terminal.wait(None, Duration::from_secs(60)) {
@@ -32,14 +33,14 @@ pub fn ask(what: &str, e: &Error) -> Result<Pick, Error> {
                     return Ok(Pick::Close);
                 }
                 Event::Key(Key::Char('R' | 'r')) => return Ok(Pick::Again),
-                Event::Key(Key::Char('S' | 's')) => return Ok(Pick::Settings),
+                Event::Key(Key::Char('S' | 's')) if settings => return Ok(Pick::Settings),
                 _ => {}
             }
         }
     }
 }
 
-pub(crate) fn frame(what: &str, e: &Error, w: usize, h: usize) -> Frame {
+pub(crate) fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize)) -> Frame {
     if too_small(w, h) {
         return small(w, h);
     }
@@ -69,7 +70,11 @@ pub(crate) fn frame(what: &str, e: &Error, w: usize, h: usize) -> Frame {
     put_hints(
         &mut f,
         (1, h - 1, w - 2),
-        &hints_of("R read it again · S settings · esc close"),
+        &hints_of(if settings {
+            "R read it again · S settings · esc close"
+        } else {
+            "R read it again · esc close"
+        }),
         1,
         dim_style(),
     );
@@ -92,11 +97,11 @@ mod tests {
             "a/b/config.toml:3: bogus: unknown key; known here: self, hosts, tmux, panel, poll, ssh",
         );
         for (w, h) in [(60, 12), (30, 10), (24, 6)] {
-            let t = text(&frame("panel", &e, w, h));
+            let t = text(&frame("panel", &e, true, (w, h)));
             assert!(t.contains("esc"), "{w}x{h}\n{t}");
             assert!(t.contains("known"), "{w}x{h}\n{t}");
         }
-        let t = text(&frame("palette", &e, 60, 12));
+        let t = text(&frame("palette", &e, true, (60, 12)));
         assert!(
             t.contains("R read it again · S settings · esc close"),
             "{t}"

@@ -4,9 +4,9 @@ use daneel_term::{Key, Style, styled};
 use std::borrow::Cow;
 use std::time::Instant;
 
-/// Said instead of acting on what news put under the cursor (F0).
 /// How long what x or z did may take to show: a poll of the service and the panel's own.
 const ACTED: std::time::Duration = std::time::Duration::from_secs(10);
+/// Said instead of acting on what news put under the cursor (F0).
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
 /// What comes after a key.

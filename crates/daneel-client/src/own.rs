@@ -678,7 +678,8 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
     let chain = me
         .as_ref()
         .is_some_and(|m| in_chain(&last, &m.at, now, config.next_chain));
-    let Some((to, been)) = turn(&ids, here, been(&last, now, config.next_chain)) else {
+    let at = me.as_ref().map_or("", |m| m.at.as_str());
+    let Some((to, been)) = turn(&ids, here, been(&last, at, now, config.next_chain)) else {
         // An a that goes nowhere changes nothing.
         tell(
             config,
@@ -700,18 +701,15 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
         if moved && !chain {
             set(config, &format!("DANEEL_BACK_{}", m.pid), Some(&m.at));
         }
-        // one that cannot be opened has had its turn: it was chosen again each time (audit A7). No place where that began a chain: the client
-        // has not moved yet, and the first one that moves it keeps where it was
-        let at = if moved || chain {
-            after.at.as_str()
-        } else {
-            "-"
-        };
+        // one that cannot be opened has had its turn: it was chosen again each time (audit A7). `-` where that began a chain: the client has
+        // not moved yet, and the first one that moves it keeps where it was
+        let mark = if moved || chain { "" } else { "-" };
+        let at = &after.at;
         if moved || shown.is_err() {
             set(
                 config,
                 &format!("DANEEL_NEXT_{}", m.pid),
-                Some(&format!("{at} {now} {}", been.join(" "))),
+                Some(&format!("{mark}{at} {now} {}", been.join(" "))),
             );
         }
     }
@@ -741,14 +739,21 @@ fn turn<'a>(
     Some((to, had))
 }
 
-/// What the last chain has been at (`PANE:KIND`), for `next.chain_s`, wherever the client went since; after that a new round begins at the top.
-fn been(recorded: &str, now: u64, chain: Duration) -> impl Iterator<Item = &str> {
-    let mut f = recorded.split(' ').skip(1);
-    let recent = f
-        .next()
-        .and_then(|t| t.parse().ok())
-        .is_some_and(|t| now.saturating_sub(t) < chain.as_secs());
-    f.filter(move |_| recent)
+/// What the chain has been at (`PANE:KIND`), while it goes on; else a new round begins at the top. Not longer, wherever the client went (audit
+/// B1): a pane that was answered and asks again would wait behind all the others, as nothing here saw it answered.
+fn been<'a>(
+    recorded: &'a str,
+    at: &str,
+    now: u64,
+    chain: Duration,
+) -> impl Iterator<Item = &'a str> {
+    let goes_on = in_chain(
+        recorded.strip_prefix('-').unwrap_or(recorded),
+        at,
+        now,
+        chain,
+    );
+    recorded.split(' ').skip(2).filter(move |_| goes_on)
 }
 
 /// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME PANE:KIND…`, the panes the chain has been at) recorded: the client is where
@@ -1415,23 +1420,29 @@ mod tests {
         );
     }
 
-    /// What the chain has been at is known for next.chain_s wherever the client went since (audit A8), also for one that could not be opened, which
-    /// did not move the client (A7: it was chosen again each time).
+    /// What the chain has been at is known while it goes on, also after one that could not be opened, which did not move the client (audit A7: it
+    /// was chosen again each time); not after the client went elsewhere by hand (B1: a pane that asks again would wait behind the others).
     #[test]
     fn what_a_chain_has_been_at() {
         let s = Duration::from_secs(600);
+        let at = "$1:@2.%3";
         let v = "$1:@2.%3 1000 %4:0 host-b/1-2/3:1";
         assert_eq!(
-            been(v, 1100, s).collect::<Vec<_>>(),
+            been(v, at, 1100, s).collect::<Vec<_>>(),
             ["%4:0", "host-b/1-2/3:1"]
         );
-        assert_eq!(been(v, 1700, s).count(), 0, "long ago: a new round");
-        assert_eq!(been("", 1100, s).count(), 0);
-        assert_eq!(been("$1:@2.%3 1000", 1100, s).count(), 0, "an older one's");
-        // a failed first one: no chain, so the next one that moves keeps where the client was
-        let failed = "- 1000 host-a/1-2/3:0";
-        assert!(!in_chain(failed, "$1:@2.%3", 1001, s));
-        assert_eq!(been(failed, 1001, s).count(), 1);
+        assert_eq!(been(v, "$1:@9.%9", 1100, s).count(), 0, "elsewhere by hand");
+        assert_eq!(been(v, at, 1700, s).count(), 0, "long ago");
+        assert_eq!(been("", at, 1100, s).count(), 0);
+        assert_eq!(
+            been("$1:@2.%3 1000", at, 1100, s).count(),
+            0,
+            "an older one's"
+        );
+        // a failed first one: known, but no chain yet, so the next one that moves keeps where the client was
+        let failed = "-$1:@2.%3 1000 host-a/1-2/3:0";
+        assert!(!in_chain(failed, at, 1001, s));
+        assert_eq!(been(failed, at, 1001, s).count(), 1);
     }
 
     /// next.chain_s: how long after the last `next` another one still goes on with its chain.

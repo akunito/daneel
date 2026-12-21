@@ -271,6 +271,24 @@ pub fn catch_signals(signals: &[u8]) -> io::Result<io::PipeReader> {
     Ok(from)
 }
 
+/// `catch_signals`, but a signal that was ignored when the program started stays so (nohup: SIGHUP; a shell's background job: SIGINT).
+pub fn catch_unless_ignored(signals: &[u8]) -> io::Result<io::PipeReader> {
+    const SIG_IGN: usize = 1;
+    let kept: Vec<u8> = signals
+        .iter()
+        .copied()
+        .filter(|s| {
+            // SAFETY: SIG_IGN is a valid disposition for these signals, and `signal` only returns the one before; it is put back at once.
+            unsafe {
+                let was = signal((*s).into(), SIG_IGN);
+                signal((*s).into(), was);
+                was != SIG_IGN
+            }
+        })
+        .collect();
+    catch_signals(&kept)
+}
+
 /// Time since the machine started, counting the time it was suspended, which `Instant` leaves out.
 pub fn since_boot() -> Duration {
     let mut t = Timespec { sec: 0, nsec: 0 };

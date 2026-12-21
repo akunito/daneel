@@ -12,6 +12,8 @@ use daneel_infra::notify::{Action, Pressed, buttons, close, notify_send, pressed
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -127,6 +129,11 @@ fn read_lines(serial: u64, group: bool, out: impl Read, err: impl Read, tx: &Sen
     let _ = tx.send((serial, Msg::Ended(said.trim().to_owned())));
 }
 
+/// In daneel's own folder there (0700, made by the service's lock before this), not beside everybody's.
+fn file_in(runtime: &Path) -> PathBuf {
+    runtime.join("daneel/notify")
+}
+
 /// What a call did, for the log.
 pub enum Done {
     Shown(u32),
@@ -139,7 +146,7 @@ pub enum Done {
 impl Desktop {
     /// What a service before this one showed: `ID` on the first line, then the items' keys.
     pub fn open(runtime: &Path, snooze_minutes: i64) -> Desktop {
-        let file = runtime.join("notify");
+        let file = file_in(runtime);
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines();
         let id = lines.next().and_then(|l| l.parse().ok());
@@ -309,11 +316,43 @@ impl Desktop {
     }
 }
 
+/// The service is on its way out: nothing more is shown, and what is being shown is waited for (audit B3: a stop while notify-send had not
+/// said its id yet closed nothing, and a Show could follow the close).
+#[derive(Default)]
+pub struct Leaving {
+    now: AtomicBool,
+    busy: Mutex<()>,
+}
+
+impl Leaving {
+    /// `f`, the provider's call, unless the service is leaving.
+    pub fn unless(&self, f: impl FnOnce() -> Done) -> Done {
+        let _busy = self
+            .busy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.now.load(Ordering::SeqCst) {
+            return Done::Nothing;
+        }
+        f()
+    }
+}
+
 /// On the way out of the service (SIGTERM, SIGINT, SIGHUP): closes the notification the file in `runtime` says is shown, so that no
-/// notification stays on the screen with buttons nobody serves. busctl gets one second whatever the bus does; the notify-send child ends
-/// with the process (Linux: PDEATHSIG, `new_session`) or when the server closes its notification. The file goes too: nothing is adopted.
-pub fn close_on_exit(runtime: &Path) {
-    let file = runtime.join("notify");
+/// notification stays on the screen with buttons nobody serves. A call in flight gets one second to end, busctl one more, whatever the bus
+/// does; the notify-send child ends with the process (Linux: PDEATHSIG, `new_session`) or when the server closes its notification. The file
+/// goes too: nothing is adopted.
+pub fn close_on_exit(runtime: &Path, leaving: &Leaving) {
+    leaving.now.store(true, Ordering::SeqCst);
+    let until = Instant::now() + EXIT_DEADLINE;
+    // held to the end of the process: no call begins after this
+    let mut held = leaving.busy.try_lock();
+    while held.is_err() && Instant::now() < until {
+        // sleep: a mutex has no wait with a deadline
+        std::thread::sleep(Duration::from_millis(10));
+        held = leaving.busy.try_lock();
+    }
+    let file = file_in(runtime);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let Some(id) = text.lines().next().and_then(|l| l.parse().ok()) else {
         return;

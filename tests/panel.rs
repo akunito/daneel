@@ -1442,6 +1442,15 @@ fn a_configuration_that_does_not_load_keeps_the_popup() {
         press("Escape");
         wait_for(&s, |t| t.contains("rc "));
     }
+    // with --config there is no settings popup to open: S is not offered (audit B7)
+    std::fs::write(&file, broken).expect("write");
+    go(&format!("--config {} palette", file.display()));
+    let t = wait_for(&s, |t| t.contains("R read it again"));
+    assert!(t.contains("esc close") && !t.contains("S settings"), "{t}");
+    // no configuration at all: the first run, from the palette as from the panel
+    std::fs::remove_file(&file).expect("remove");
+    go("palette");
+    wait_for(&s, |t| t.contains("first run on"));
     // esc closes the error screen
     std::fs::write(&file, broken).expect("write");
     go("panel");

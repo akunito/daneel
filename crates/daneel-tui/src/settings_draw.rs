@@ -763,14 +763,16 @@ impl Settings {
                     (Some(e), true) => e.as_str(),
                     _ => o.value.as_deref().unwrap_or_default(),
                 };
-                let r = edit_colour(value).and_then(|c| {
+                let colour = edit_colour(value);
+                let r = colour.and_then(|c| {
                     let mut t = t;
                     t.set(row.token, c);
                     t.lowest(row.token).or_else(|| t.lowest_on(row.token))
                 });
                 let (mark, st) = match r {
                     Some(r) if r < theme::FLOOR => (theme::glyph("✗"), trouble_style()),
-                    None => (theme::glyph("✗"), trouble_style()),
+                    None if colour.is_none() => (theme::glyph("✗"), trouble_style()),
+                    // also a token that nothing is measured on (line)
                     _ => (theme::glyph("✓"), words_style()),
                 };
                 let text = match r {
@@ -881,9 +883,15 @@ impl Settings {
                 widths[i].saturating_sub(1),
             );
         }
+        // the add form keeps its rows (its own, the line under the table, the step's two): what is typed is never below the end
+        let rows_end = if adding.is_some() {
+            end.saturating_sub(4).max(head + 1)
+        } else {
+            end
+        };
         for (n, h) in hosts.iter().enumerate() {
             let y = head + 1 + n;
-            if y >= end {
+            if y >= rows_end {
                 break;
             }
             let on = self.row == n;
@@ -968,7 +976,7 @@ impl Settings {
             }
         }
         if let Some(a) = adding {
-            let y = head + 1 + hosts.len();
+            let y = (head + 1 + hosts.len()).min(rows_end);
             if y < end {
                 let ssh = if a.ssh.is_empty() { &a.name } else { &a.ssh };
                 let deliver = Settings::deliver_word(a.deliver);
@@ -1006,7 +1014,10 @@ impl Settings {
                 }
             }
         }
-        let below = head + 1 + hosts.len() + usize::from(adding.is_some());
+        let below = match adding {
+            Some(_) => (head + 1 + hosts.len()).min(rows_end) + 1,
+            None => head + 1 + hosts.len(),
+        };
         if below < end
             && let Some(key) = self.cell_key()
         {
@@ -1104,8 +1115,20 @@ impl Settings {
                 t.push_str(Settings::deliver_word(a.deliver));
             }
         }
-        if a.step == 2 {
-            t.push_str("   ssh from ~/.ssh/config");
+        if columns(&t) > w {
+            // no room for the steps before: the one that is typed, its end in sight (audit B4)
+            let (name, typed) = match a.step {
+                1 => ("1 name ", format!("{}█", a.name)),
+                2 => ("2 ssh ", format!("{}█", a.ssh)),
+                _ => ("3 deliver ", Settings::deliver_word(a.deliver).to_owned()),
+            };
+            dim_from = Some(columns(name));
+            t = [name, &tail(&typed, w.saturating_sub(columns(name)))].concat();
+        } else if a.step == 2 {
+            const FROM: &str = "   ssh from ~/.ssh/config";
+            if columns(&t) + columns(FROM) <= w {
+                t.push_str(FROM);
+            }
         }
         if y < end {
             f.put(x, y, &t, head_style(), w);

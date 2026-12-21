@@ -1767,9 +1767,10 @@ fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBu
     let calls = l.h.path("calls-fifo");
     std::fs::create_dir_all(&calls).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\necho 7\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
+        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\nif [ -f '{slow}' ]; then sleep 0.4; fi\necho 7\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
         said = said.display(),
         fail = l.h.path("fail-next").display(),
+        slow = l.h.path("slow-id").display(),
         dir = calls.display()
     );
     // records its calls; while `busctl-hangs` exists it does not answer in time
@@ -2166,6 +2167,17 @@ fn a_stop_does_not_wait_for_a_silent_bus() {
     l.wait("both hosts", served);
     l.set_state("host-a", "ask");
     wait_said(&said, "the ask shown", |t| t.contains("-- host-a"));
+    // the call is logged before its id is known to the service: the file says that it is
+    daneel_lab::until(
+        "the service knows the id",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let t =
+                std::fs::read_to_string(l.h.runtime().join("daneel/notify")).unwrap_or_default();
+            if t.starts_with('7') { Ok(()) } else { Err(t) }
+        },
+    );
     std::fs::write(l.h.path("busctl-hangs"), "").expect("write");
     let took = stop_with(&mut service, "-TERM");
     assert!(took < Duration::from_millis(2500), "{took:?}");
@@ -2204,6 +2216,57 @@ fn alike_panes_are_told_apart_in_the_notification() {
     wait_said(&said, "the group tells the two apart", |t| {
         t.contains("host-c · tab main:1 agent asks") && t.contains("host-c · tab work:1 agent asks")
     });
+}
+
+/// Audit B3: stopped while notify-send has not said its id yet: the stop waits for it a little, and closes what then is on the screen.
+#[test]
+fn a_stop_during_a_show_closes_what_it_shows() {
+    let Some((l, said, _)) = buttons_lab("btn-stop-show") else {
+        return;
+    };
+    std::fs::write(l.h.path("slow-id"), "").expect("write");
+    let mut service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    wait_said(&said, "notify-send was started", |t| {
+        t.contains("-- host-a")
+    });
+    let took = stop_with(&mut service, "-TERM");
+    let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert!(t.contains("CloseNotification u 7"), "{t:?} after {took:?}");
+    assert!(took < Duration::from_millis(2500), "{took:?}");
+}
+
+/// Audit B5: a service that was started with SIGHUP ignored (nohup) keeps that, also with the desktop's notifications on.
+#[test]
+fn a_service_under_nohup_outlives_its_terminal() {
+    let Some((l, _, _)) = buttons_lab("btn-nohup") else {
+        return;
+    };
+    let d = l.daneel(&["client", "run"]);
+    let mut c = std::process::Command::new("/bin/sh");
+    c.env_clear()
+        .args(["-c", "trap '' HUP; exec \"$@\"", "sh"])
+        .arg(d.get_program())
+        .args(d.get_args());
+    for (k, v) in d.get_envs() {
+        if let Some(v) = v {
+            c.env(k, v);
+        }
+    }
+    let null = std::process::Stdio::null;
+    c.stdin(null()).stdout(null()).stderr(null());
+    let mut service = Service(c.spawn().expect("spawn"));
+    l.wait("both hosts", served);
+    let status = std::process::Command::new("kill")
+        .args(["-HUP", &service.0.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(status.success());
+    std::thread::sleep(Duration::from_millis(500)); // sleep: that nothing happens has no event to wait for; without the fix it ended in 11 ms
+    assert!(matches!(service.0.try_wait(), Ok(None)), "it ended");
+    let took = stop_with(&mut service, "-TERM");
+    assert!(took < Duration::from_millis(2500), "{took:?}");
 }
 
 /// A new child that fails leaves the old one, and its buttons, alone: the old one is killed only once the new one gave its id.
@@ -3241,11 +3304,15 @@ fn the_bar_menu_opens_with_a_configuration_that_does_not_load() {
     );
     let ms = Duration::from_millis;
     let s = daneel_lab::until("the bar menu", ms(3000), ms(20), || {
-        let s = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
-        if s.contains("Settings") {
-            Ok(s)
-        } else {
-            Err(s)
+        // two clients are attached, and which of them tmux lists first is its own affair
+        let both: Vec<String> = (0..2)
+            .map(|w| {
+                l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+            })
+            .collect();
+        match both.iter().find(|s| s.contains("Settings")) {
+            Some(s) => Ok(s.clone()),
+            None => Err(both.join("\n")),
         }
     });
     assert!(s.contains("the configuration does not load"), "{s}");
