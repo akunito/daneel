@@ -1147,9 +1147,20 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
 }
 
 fn say(config: &Config, client: &str, how: &[&str], what: &str) {
-    let what = message(what);
-    let to = ["-c", client, "-l", "--", &what];
-    let _ = local_tmux(config, &[&["display-message"], how, &to].concat(), DEADLINE);
+    let argv = said(client, how, what);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let _ = local_tmux(config, &argv, DEADLINE);
+}
+
+fn said(client: &str, how: &[&str], what: &str) -> Vec<String> {
+    let to = ["-c", client, "-l", "--"];
+    let mut a: Vec<String> = [&["display-message"], how, &to]
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    a.push(message(what));
+    a
 }
 
 /// Text for `display-message -l --`: no format in it, but tmux draws it, and `#[bg=red]` was a style (audit of hc5); a window's name may begin
@@ -1161,7 +1172,17 @@ fn message(what: &str) -> String {
 #[cfg(test)]
 #[test]
 fn a_message_is_plain_text() {
-    assert_eq!(message("a #[bg=red]b;"), r"a ##[bg=red]b\;");
+    let argv = [
+        "display-message",
+        "-d",
+        "4000",
+        "-c",
+        "c",
+        "-l",
+        "--",
+        r"a ##[bg=red]b\;",
+    ];
+    assert_eq!(said("c", &["-d", "4000"], "a #[bg=red]b;"), argv);
 }
 
 /// A result led by its verb in the glyph's place (board 43: `next nothing needs you`).
@@ -1256,6 +1277,10 @@ mod tests {
         );
         assert!(has(&at(140), "66%", "68%"));
         assert!(at(200).contains(&"-S".to_owned()) && at(200).contains(&"-s".to_owned()));
+        assert!(
+            !at(200).contains(&"-T".to_owned()),
+            "the panel draws its own title"
+        );
     }
 
     /// The machine is looked for before the client: an unknown one is said so where there is no tmux client at all.

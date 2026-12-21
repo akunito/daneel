@@ -861,6 +861,7 @@ mod tests {
             nix_str("${builtins.readFile /x}"),
             "\"\\${builtins.readFile /x}\""
         );
+        assert_eq!(nix_str("a\r\nb"), r#""a\r\nb""#);
         assert_eq!(nix_str("plain"), "\"plain\"");
         assert_eq!(
             nix_str("\u{e0b6} a\"b\\ $x\n\t"),

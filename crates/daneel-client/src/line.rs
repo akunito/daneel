@@ -1,7 +1,8 @@
 //! What a shell or tmux reads as a command, and text that tmux shows: made here and nowhere else (audit of 2026-12-21, R3: quotes glued by hand
 //! ran what was in a folder's name in fish, and tmux expanded what was in an alias). Whoever opens a popup or a menu takes a `ShellLine` or a
 //! `TmuxLine`; the one way to make either from a string is `of_the_bar`, for the commands that the bar's own configuration has in its options.
-//! Not made here: what nix/tmux writes, the hooks of agent/daneel-agent (ids only), a host's command line for ssh (daneel-core's quote.rs).
+//! Not made here: what nix/tmux writes, the hooks of agent/daneel-agent (ids only), own.rs `seen`'s set-option for if-shell (an id), a host's command
+//! line for ssh (daneel-core's quote.rs).
 //!
 //! Measured on tmux 3.8, with `a#b c##d e#[bg=red]f g##[h #{pid} i###j k###[l` arriving whole each time:
 //! - an expansion halves a run of `#`, but leaves one directly before `[` as it is, whatever its length;
@@ -293,7 +294,20 @@ mod tests {
     /// The lines of a source with a command for tmux to parse in a string: its name (or, with an option after it, its short one) at the start of
     /// a string, or after `;`, `{` or a quote in one. An argv has the name alone in its string.
     fn glued(source: &str) -> Vec<&str> {
-        const NAMES: [&str; 10] = [
+        const NAMES: [&str; 23] = [
+            "pipe-pane ",
+            "rename-window ",
+            "rename-session ",
+            "set-option ",
+            "set-environment ",
+            "display-message ",
+            "kill-window ",
+            "kill-pane ",
+            "kill-session ",
+            "new-session ",
+            "bind-key ",
+            "send-keys ",
+            "switch-client ",
             "run-shell ",
             "display-popup ",
             "display-menu ",
@@ -305,7 +319,9 @@ mod tests {
             "respawn-pane ",
             "set-hook ",
         ];
-        const SHORT: [&str; 7] = [
+        const SHORT: [&str; 9] = [
+            "run '",
+            "run {",
             "run -",
             "popup -",
             "menu -",
@@ -341,7 +357,8 @@ mod tests {
         }
     }
 
-    /// R3: such a command is made in this file only. It sees what is written in one string; what is put together from pieces it does not.
+    /// R3: such a command is made in this file only. It sees the names above at a command's place in one string; not another command's name, nor
+    /// what is put together from pieces.
     #[test]
     fn no_other_file_builds_a_command() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -360,8 +377,13 @@ mod tests {
         {
             let text = std::fs::read_to_string(f).expect("read");
             let mut found = glued(&text);
-            // the bar's own layout command, from its option: a constant
-            found.retain(|l| l.trim() != r##""run-shell -b \"#{@daneel_rows}\"","##);
+            // two constants of the bar's (bar.rs), and `seen` with an id (own.rs)
+            let known = [
+                r##""run-shell -b \"#{@daneel_rows}\"","##,
+                r#""set-environment -gu DANEEL_FRAME","#,
+                r#"let unset = format!("set-option -p -u -t {id} @claude");"#,
+            ];
+            found.retain(|l| !known.contains(&l.trim()));
             assert!(found.is_empty(), "{}: {found:?}", f.display());
         }
         for by_hand in [
@@ -371,6 +393,10 @@ mod tests {
             r#"format!("set -g x y ; run-shell '{p}'")"#,
             r#"format!("confirm-before {p}")"#,
             r#"format!("new-window -n '{p}'")"#,
+            r#"format!("pipe-pane '{p}'")"#,
+            r#"format!("run '{p}'")"#,
+            r#"format!("set-option -g @x '{p}'")"#,
+            r#"format!("bind-key x '{p}'")"#,
         ] {
             assert_eq!(glued(by_hand).len(), 1, "{by_hand}");
         }
