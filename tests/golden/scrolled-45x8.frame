@@ -1,25 +1,25 @@
+    done                                     |
                                              |
- host-a ● here                !1 ✗1 ✓1 ⧗1 ·1 |
+ host-a ● here                   !1 ✗1 ✓1 ⧗1 |
   ⧗ main:1 editor                        now |
     a session with quite a long name:3…      |
  host-b ◐ stale, seen 5m ago · the host did …|
 ◆ ⧗ 1 vim                                now |
-       host-b · /srv/example · vim · last ou…|
- ⏎ open   x seen   ? keys   preview hidden   |
+ ⏎ open · . menu · ? keys                    |
 
+aaaabbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-abbbbbbacaddddaaaaaaaaaaaaaaaaeaaffaccaggadda|
-aagaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaddda|
+accccccadabbbbaaaaaaaaaaaaaaaaaaaeaaffaddagga|
+aagaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbba|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-abbbbbbagaggggggggggggggggggddddddddddddddddd|
+accccccagaggggggggggggggggggbbbbbbbbbbbbbbbbb|
 hijikkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiikkki|
-aaaaaaadddddddddddddddddddddddddddddddddddddd|
-lmlnnnnlllmlnnnnlllmlnnnnlllnnnnnnnnnnnnnnlll|
+lmlnnnnnnnmlnnnnnnnmlnnnnllllllllllllllllllll|
 
 a: fg=#c9d1dc bg=#171b23
-b: fg=#c9d1dc bg=#171b23 bold
-c: fg=#8fd18b bg=#171b23
-d: fg=#949dad bg=#171b23
+b: fg=#949dad bg=#171b23
+c: fg=#c9d1dc bg=#171b23 bold
+d: fg=#8fd18b bg=#171b23
 e: fg=#14181f bg=#ff9e64 bold
 f: fg=#f27a80 bg=#171b23
 g: fg=#e6c07b bg=#171b23

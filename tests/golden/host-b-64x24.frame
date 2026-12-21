@@ -2,7 +2,7 @@
  /  @host-b                              2 of 12   all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-◆ ! host-b 0 agent   asks · agent                               |
+◆ ! host-b 0 agent   asks · stale                               |
        host-b · /srv/example · agent                            |
                                                                 |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
                                                                 |
- ⏎ open   x seen   z snooze   ! state   ? keys   preview hidden |
+ ⏎ open · . menu · / filter · ? keys · preview hidden           |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfghhhhhhffffffffffffffffffffffffffffffiiiiiiifdjjjjjdkdldmdnd|
@@ -46,7 +46,7 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fvfiiiifffvfiiiifffvfiiiiiifffvfiiiiifffvfiiiifffiiiiiiiiiiiiiif|
+fvfiiiiiiivfiiiiiiivfiiiiiiiiivfiiiiiiiiiiiiiiiiiiiiifffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

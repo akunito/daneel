@@ -1,16 +1,15 @@
  daneel  6 need you · 5 hosts · 3 online                    esc |
- /  filter by host, project or state               all  ! x + * |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-> ! host-a web:0 review th…  asks permission · may it run…  now |
+> ! host-a 0 review the ch…  asks permission                now |
        host-a · /srv/example/web · agent · last output now      |
-  ! host-b 0 agent           asks · agent                       |
-  x host-a �[2J:4 ��31mevil  error · �[1;1Hᄀ�� host-b · …  now |
-  x host-e 0 agent           error · agent                      |
-  + host-a web:12 build      done · agent                   now |
-  + host-e 0 agent           done · agent                   now |
+  ! host-b 0 agent           asks · stale                       |
+  x host-a 4 ��31mevil       error                          now |
+  x host-e 0 agent           error                              |
+  + host-a 12 build          done                           now |
+  + host-e 0 agent           done                           now |
                                                                 |
- host-a ● here                                   !1 x1 +1 *1 ·1 |
+ host-a ● here                                      !1 x1 +1 *1 |
   * main:1 editor     vim · an editor                       now |
     a session with …  agent                                     |
  host-b ~ stale, seen 5m ago · the host did not answer within 5…|
@@ -21,51 +20,50 @@
                                                                 |
                                                                 |
                                                                 |
- Enter open   x seen   z snooze   ? keys   preview hidden       |
+                                                                |
+ Enter open · . menu · / filter · ? keys · preview hidden       |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
-dedfggggggggggggggggggggggggggggggggfffffffffffffdhhhhhdidjdkdld|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-dnnnnnnnnooooooooooooooooooooooooooooooooooooddddddddddddddddddd|
-pqiqrrrrrrqrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsssq|
-dddddddooooooooooooooooooooooooooooooooooooooooooooooooooodddddd|
-ddidoooooodooooooodddddddddddooooooooooooddddddddddddddddddddddd|
-ddjdttttttdttttttttttttttttdddddddddddddddddddddddddddddddddoood|
-ddjdttttttdtttttttdddddddddddddddddddddddddddddddddddddddddddddd|
-ddkdttttttdttttttttttttdddddddddddddddddddddddddddddddddddddoood|
-ddkdttttttdtttttttddddddddddddddddddddddddddddddddddddddddddoood|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dttttttdkdoooodddddddddddddddddddddddddddddddddddiddjjdkkdlldood|
-ddldddddddddddddddddddddddddddddddddddddddddddddddddddddddddoood|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dttttttdldlllllllllllllllllloooooooooooooooooooooooooooooooooooo|
-ddldooooodddddddddddddooodddddddddddddddddddddddddddddddddddoood|
-dttttttdoooooooooooooooddddddddddddddddddddddddddddddddddddddddd|
-dttttttdkdoooooooooooooodddddddddddddddddddddddddddddddddddddddd|
-dttttttdkdooddddddddddddddddddddddddddddddddddddddddddddddjjdkkd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fuuuuufggggfffufggggfffufggggggfffufggggfffggggggggggggggfffffff|
+effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
+hijikkkkkkikkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
+eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
+eejeggggggegggggggeeeeeeeeeeeggggggggggggeeeeeeeeeeeeeeeeeeeeeee|
+eemennnnnnennnnnnnnnnneeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eemennnnnnennnnnnneeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeoennnnnnennnnnnnneeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeoennnnnnennnnnnneeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+ennnnnneoeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeejeemmeooeppe|
+eepeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+ennnnnnepeppppppppppppppppppgggggggggggggggggggggggggggggggggggg|
+eepegggggeeeeeeeeeeeeegggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+ennnnnnegggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+ennnnnneoeggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+ennnnnneoeggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeemmeooe|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+qrrrrrqsssssssrqsssssssrqsssssssssrqsssssssssssssssssssssqqqqqqq|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
 c: fg=#949dad bg=#211b30
-d: fg=#c9d1dc bg=#171b23
-e: fg=#c49bff bg=#171b23 bold
-f: fg=#c9d1dc bg=#1b2029
-g: fg=#949dad bg=#1b2029
-h: fg=#14181f bg=#82aaff bold
-i: fg=#14181f bg=#ff9e64 bold
-j: fg=#f27a80 bg=#171b23
-k: fg=#8fd18b bg=#171b23
-l: fg=#e6c07b bg=#171b23
-m: fg=#2f3644 bg=#171b23
-n: fg=#c49bff bg=#171b23
-o: fg=#949dad bg=#171b23
-p: fg=#c49bff bg=#2a3242
-q: fg=#c9d1dc bg=#2a3242
-r: fg=#c9d1dc bg=#2a3242 bold
-s: fg=#949dad bg=#2a3242
-t: fg=#c9d1dc bg=#171b23 bold
-u: fg=#c9d1dc bg=#1b2029 bold
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#c49bff bg=#171b23
+g: fg=#949dad bg=#171b23
+h: fg=#c49bff bg=#2a3242
+i: fg=#c9d1dc bg=#2a3242
+j: fg=#14181f bg=#ff9e64 bold
+k: fg=#c9d1dc bg=#2a3242 bold
+l: fg=#949dad bg=#2a3242
+m: fg=#f27a80 bg=#171b23
+n: fg=#c9d1dc bg=#171b23 bold
+o: fg=#8fd18b bg=#171b23
+p: fg=#e6c07b bg=#171b23
+q: fg=#c9d1dc bg=#1b2029
+r: fg=#c9d1dc bg=#1b2029 bold
+s: fg=#949dad bg=#1b2029

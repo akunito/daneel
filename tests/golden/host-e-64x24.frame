@@ -2,9 +2,9 @@
  /  @host-e                              2 of 12   all  ! ✗ ✓ ⧗ |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-◆ ✗ host-e 0 agent   error · agent                              |
+◆ ✗ host-e 0 agent   error                                      |
        host-e · /srv/example · agent                            |
-  ✓ host-e 0 agent   done · agent                           now |
+  ✓ host-e 0 agent   done                                   now |
                                                                 |
  host-e ● ?3                                              ✗1 ✓1 |
                                                                 |
@@ -21,7 +21,7 @@
                                                                 |
                                                                 |
                                                                 |
- ⏎ open   x seen   z snooze   ! state   ? keys   preview hidden |
+ ⏎ open · . menu · / filter · ? keys · preview hidden           |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dedfghhhhhhffffffffffffffffffffffffffffffiiiiiiifdjjjjjdkdldmdnd|
@@ -46,7 +46,7 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-fwfiiiifffwfiiiifffwfiiiiiifffwfiiiiifffwfiiiifffiiiiiiiiiiiiiif|
+fwfiiiiiiiwfiiiiiiiwfiiiiiiiiiwfiiiiiiiiiiiiiiiiiiiiifffffffffff|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

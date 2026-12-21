@@ -1,5 +1,4 @@
  daneel  nothing needs you                esc|
- /  filter by host, project or state         |
 ─────────────────────────────────────────────|
  restart the service: its settings are old   |
                                              |
@@ -17,36 +16,36 @@
                                              |
                                              |
                                              |
- ⏎ open   x seen   ? keys   preview hidden   |
+                                             |
+ ⏎ open · . menu · ? keys                    |
 
 abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
-dedfggggggggggggggggggggggggggggggggffffffffd|
-hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
-diiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiddd|
 ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-ddddddddddddddddddddddddddddddddddddddddddddd|
-fjfggggfffjfggggfffjfggggfffggggggggggggggfff|
+efffffffffffffffffffffffffffffffffffffffffeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+ghgiiiiiiihgiiiiiiihgiiiigggggggggggggggggggg|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
 c: fg=#949dad bg=#211b30
-d: fg=#c9d1dc bg=#171b23
-e: fg=#c49bff bg=#171b23 bold
-f: fg=#c9d1dc bg=#1b2029
-g: fg=#949dad bg=#1b2029
-h: fg=#2f3644 bg=#171b23
-i: fg=#949dad bg=#171b23
-j: fg=#c9d1dc bg=#1b2029 bold
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#949dad bg=#171b23
+g: fg=#c9d1dc bg=#1b2029
+h: fg=#c9d1dc bg=#1b2029 bold
+i: fg=#949dad bg=#1b2029
