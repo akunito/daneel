@@ -130,18 +130,21 @@ fn main() -> ExitCode {
     let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Known before the arguments are checked: the caller gets its error in the form it asked for.
     let json = raw.iter().take_while(|a| *a != "--").any(|a| a == "--json");
-    let (out, exit) = match args(raw).and_then(|a| run(&a)) {
+    let (out, exit) = match args(raw).map_err(|e| (e, false)).and_then(|a| {
+        let writes = matches!(
+            a.words.iter().map(String::as_str).collect::<Vec<_>>()[..],
+            ["config", "set" | "unset" | "import", ..]
+        );
+        run(&a).map_err(|e| (e, writes))
+    }) {
         Ok(o) if json => (line(&o.json), o.exit),
         Ok(o) => (o.text, o.exit),
-        Err(e) => {
+        Err((e, writes)) => {
             let exit = e.code.exit();
             if json {
                 (line(&envelope_err(&e)), exit)
             } else {
-                let mut err = format!("daneel: {e}\n");
-                if let Some(h) = &e.human {
-                    err.push_str(&format!("for you to do: {h}\n"));
-                }
+                let err = failure_text(&e, writes);
                 // Nothing is left to report a failure to.
                 let _ = std::io::stderr().write_all(err.as_bytes());
                 (String::new(), exit)
@@ -158,6 +161,41 @@ fn main() -> ExitCode {
         return ExitCode::from(Code::Output.exit() as u8);
     }
     ExitCode::from(exit as u8)
+}
+
+/// Board 41/42's failure lines: a person's fix says "fix (a person)" and a linked file is named without its directory; a refused change says
+/// that nothing was written; `config_invalid` and `file_exists` lead with their code word.
+fn failure_text(e: &Error, writes: bool) -> String {
+    let mut err = if e.code == Code::ManagedFile {
+        let dir = dir()
+            .map(|d| format!("{}/", d.display()))
+            .unwrap_or_default();
+        format!("daneel: {}\n", e.message.replace(&dir, ""))
+    } else if e.code == Code::ConfigInvalid && writes {
+        format!("daneel: config_invalid {e} · nothing written\n")
+    } else if e.code == Code::FileExists {
+        format!("daneel: file_exists {e}\n")
+    } else {
+        format!("daneel: {e}\n")
+    };
+    if let Some(h) = &e.human {
+        if e.code == Code::ManagedFile {
+            // the board lines the alternative up under the fix
+            let (fix, here) = h
+                .split_once("; or here: ")
+                .map_or((h.as_str(), None), |(f, r)| (f, Some(r)));
+            err.push_str(&format!(
+                "fix (a person): {fix}{}\n",
+                if here.is_some() { ";" } else { "" }
+            ));
+            if let Some(r) = here {
+                err.push_str(&format!("         or here: {r}\n"));
+            }
+        } else {
+            err.push_str(&format!("for you to do: {h}\n"));
+        }
+    }
+    err
 }
 
 fn line(v: &Value) -> String {
@@ -1456,7 +1494,13 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
         text.push_str(&e.key);
         match (&e.value, e.from.split_first()) {
             (Some(v), Some((from, over))) => {
-                text.push_str(&format!(" = {v}  {from}"));
+                text.push_str(&format!(" = {v}  {}", file_at(from)));
+                if let Some(d) = meta(&e.key)
+                    .filter(|k| k.default.is_some())
+                    .and_then(config::keys::default_text)
+                {
+                    text.push_str(&format!(" (not default {d})"));
+                }
                 if !over.is_empty() {
                     text.push_str(&format!(" (not {})", over.join(", ")));
                 }
@@ -1529,6 +1573,18 @@ fn file_of(from: &str) -> String {
         .as_deref()
         .and_then(|d| Path::new(path).strip_prefix(d).ok());
     rel.map_or_else(|| path.to_owned(), |r| r.display().to_string())
+}
+
+/// `file:line` of explain: the file relative to the configuration directory, with the line where one is known.
+fn file_at(from: &str) -> String {
+    let line = from
+        .rsplit_once(':')
+        .filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        .map(|(_, n)| n);
+    match line {
+        Some(n) => format!("{}:{n}", file_of(from)),
+        None => file_of(from),
+    }
 }
 
 /// A file somebody else writes: as for `config set`, any link is one; Home Manager's point into the store.
@@ -1813,10 +1869,15 @@ fn config_diff(a: &Args) -> Result<Output, Error> {
     let word = |v: &Option<Value>| v.as_ref().map_or_else(|| "nothing".to_owned(), shown);
     let mut text = format!("configured, against the service that runs (since {ago})\n");
     let wk = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
-    for (key, running, configured, file, apply) in &rows {
-        let change = format!("{} → {}", word(running), word(configured));
+    let changes: Vec<String> = rows
+        .iter()
+        .map(|r| format!("{} → {}", word(&r.1), word(&r.2)))
+        .collect();
+    let wc = changes.iter().map(|c| c.chars().count()).max().unwrap_or(0);
+    let wf = rows.iter().map(|r| r.3.chars().count()).max().unwrap_or(0);
+    for ((key, _, _, file, apply), change) in rows.iter().zip(&changes) {
         text.push_str(&format!(
-            "● {key:wk$}  {change}  {file}  {}\n",
+            "● {key:wk$}  {change:wc$}  {file:wf$}  {}\n",
             apply.name()
         ));
     }
@@ -1843,10 +1904,14 @@ fn config_diff(a: &Args) -> Result<Output, Error> {
 /// `config export [--section S]`: what the configuration sets there, as TOML with a line that says where it comes from, or the tree with --json.
 fn config_export(a: &Args) -> Result<Output, Error> {
     let l = layers(a)?;
-    let me = l
-        .config()?
-        .self_name
-        .unwrap_or_else(|| "this machine".to_owned());
+    // this machine's name as init proposes it: the first label of the hostname
+    let me = l.config()?.self_name.unwrap_or_else(|| {
+        let h = daneel_sys::hostname();
+        match h.split('.').next() {
+            Some(n) if !n.is_empty() => n.to_owned(),
+            _ => "this machine".to_owned(),
+        }
+    });
     let (toml, tree) = config::edit::export(&l, a.section.as_deref())?;
     let what = a.section.as_deref().unwrap_or("configuration");
     let text =
@@ -1980,6 +2045,10 @@ fn config_import(a: &Args, file: &str) -> Result<Output, Error> {
             ("to", new_v.unwrap_or(Value::Null)),
         ]));
     }
+    // the keys go through the same check as keys pressed in the settings popup (Config::load refuses what the keymap refuses)
+    if changed.iter().any(|k| k.starts_with("panel.keys.")) {
+        text.push_str("checked like keys pressed in daneel settings › keys\n");
+    }
     Ok(Output::ok(
         text,
         Value::object([
@@ -1997,10 +2066,14 @@ fn config_list(a: &Args) -> Result<Output, Error> {
     let mut all = layers(a)?.explain(a.section.as_deref())?;
     all.sort_by_key(|e| rank(&e.key));
     let mut rows = Vec::new();
+    let mut more = 0;
     for e in &all {
         let Some(k) = meta(&e.key) else { continue };
-        if (a.changed && e.value.is_none()) || (!a.all && e.value.is_none() && k.default.is_none())
-        {
+        if a.changed && e.value.is_none() {
+            continue;
+        }
+        if !a.all && e.value.is_none() && k.default.is_none() {
+            more += 1;
             continue;
         }
         let value = e.value.as_ref().map_or_else(
@@ -2032,6 +2105,11 @@ fn config_list(a: &Args) -> Result<Output, Error> {
             e.key,
             k.scope.name(),
             k.apply.name()
+        ));
+    }
+    if more > 0 && !a.changed {
+        text.push_str(&format!(
+            "… {more} more · --all lists every key there is, set or not\n"
         ));
     }
     let json = rows
@@ -2361,12 +2439,14 @@ fn init_write() -> Result<Output, Error> {
         .unwrap_or_default();
     let found = here::detect_resolving(&daneel_sys::hostname(), &ssh);
     let file = daneel_core::detect::write(&dir()?, &found)?;
-    let shown = match std::env::var_os("HOME").map(PathBuf::from) {
-        Some(h) if h.is_absolute() && file.starts_with(&h) => {
-            format!("~/{}", file.strip_prefix(&h).unwrap_or(&file).display())
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let shown = |f: &Path| match &home {
+        Some(h) if h.is_absolute() && f.starts_with(h) => {
+            format!("~/{}", f.strip_prefix(h).unwrap_or(f).display())
         }
-        _ => file.display().to_string(),
+        _ => f.display().to_string(),
     };
+    let local_file = file.with_file_name("local.toml");
     let next = match found.hosts.first() {
         Some((n, _)) => {
             format!(
@@ -2376,20 +2456,30 @@ fn init_write() -> Result<Output, Error> {
         None => "next: add a host with daneel config set hosts.NAME.ssh ALIAS · then daneel doctor"
             .to_owned(),
     };
+    let has_local = found.self_name.is_some();
     let json = Value::object([
         ("file", Value::from(file.display().to_string())),
         ("hosts", Value::Int(found.hosts.len() as i64)),
+        (
+            "local",
+            if has_local {
+                Value::from(local_file.display().to_string())
+            } else {
+                Value::Null
+            },
+        ),
     ]);
-    // this machine's name went to local.toml (ANSWER d5d-self-name)
-    let local = if found.self_name.is_some() {
-        " (and local.toml: this machine's name)"
-    } else {
-        ""
-    };
-    Ok(Output::ok(
-        format!("wrote {shown}{local} · {}\n{next}\n", found.written()),
-        json,
-    ))
+    // this machine's name and preset went to local.toml (ANSWER d5d-self-name)
+    let mut text = format!("wrote {} · {} · shared\n", shown(&file), found.written());
+    if has_local {
+        text.push_str(&format!(
+            "wrote {} · [self] name, panel.preset · never synced\n",
+            shown(&local_file)
+        ));
+    }
+    text.push_str(&next);
+    text.push('\n');
+    Ok(Output::ok(text, json))
 }
 
 /// What cannot be read is as good as not there.
@@ -2425,6 +2515,7 @@ fn detect() -> Output {
             ),
         ),
         ("not_read", Value::Int(found.not_read as i64)),
+        ("not_read_files", list(found.not_read_files)),
         ("toml", Value::from(toml.as_str())),
     ]);
     Output::ok(toml, json)

@@ -541,16 +541,19 @@ fn a_first_configuration() {
     assert_eq!(rc, Some(0), "{said}");
     assert!(
         said.starts_with(
-            "wrote ~/c/daneel/config.toml (and local.toml: this machine's name) · 3 hosts, all off\nnext: daneel config set hosts.host-b.enabled true --scope shared"
+            "wrote ~/c/daneel/config.toml · 3 hosts, all off · shared\nwrote ~/c/daneel/local.toml · [self] name, panel.preset · never synced\nnext: daneel config set hosts.host-b.enabled true --scope shared"
         ),
         "{said}"
     );
     // the same text without the printed markers, this machine's name in local.toml and the hosts in config.toml (ANSWER d5d-self-name)
-    assert!(text.starts_with("# → local.toml\n[self]") && text.contains("\n# → config.toml\n"));
+    assert!(
+        text.starts_with("# → local.toml: this machine only, never synced\n[self]")
+            && text.contains("\n# → config.toml: shared settings\n")
+    );
     assert_eq!(
         h.get("local.toml") + &h.get("config.toml"),
-        text.replace("# → local.toml\n", "")
-            .replace("# → config.toml\n", "")
+        text.replace("# → local.toml: this machine only, never synced\n", "")
+            .replace("# → config.toml: shared settings\n", "")
     );
     assert!(!h.get("config.toml").contains("[self]"));
     // a key of one machine is never written to the shared file
@@ -592,12 +595,14 @@ fn a_first_configuration() {
         hosts,
         [
             ("hosts.host-b.enabled".to_owned(), off.clone()),
+            ("hosts.host-b.ssh".to_owned(), "host-b".into()),
             ("hosts.host-c-example-org.enabled".to_owned(), off.clone()),
             (
                 "hosts.host-c-example-org.ssh".to_owned(),
                 "host-c.example.org".into()
             ),
             ("hosts.host-d.enabled".to_owned(), off),
+            ("hosts.host-d.ssh".to_owned(), "host-d".into()),
         ]
     );
     // And where there is nothing to find.
@@ -1373,4 +1378,183 @@ fn key_warnings_follow_the_effect_not_the_scope() {
     bin(&["config", "set", "panel.keys.down", "Enter"]);
     let (_, err) = bin(&["config", "unset", "panel.keys.open"]);
     assert!(err.contains("open is left with no key"), "{err}");
+}
+
+/// `daneel …` in a home of its own: how it ended, stdout and stderr.
+fn cli(h: &Home, args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+        .args(args)
+        .env_clear()
+        .env("HOME", &h.0)
+        .env("XDG_CONFIG_HOME", h.0.join("c"))
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .output()
+        .expect("spawn");
+    (
+        o.status.code().expect("a code"),
+        String::from_utf8(o.stdout).expect("utf-8"),
+        String::from_utf8(o.stderr).expect("utf-8"),
+    )
+}
+
+/// Board 42: every host block says its ssh name; a name left out says why, in the board's words; the markers say what each part is for;
+/// the included files are named in --json.
+#[test]
+fn init_detect_names_each_part_and_each_left_out_name() {
+    let h = Home::new("initwords");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    let me = daneel_sys::hostname();
+    let me = me.trim().split('.').next().unwrap().to_owned();
+    let doc = std::net::Ipv4Addr::new(192, 0, 2, 7);
+    std::fs::write(
+        h.0.join(".ssh/config"),
+        format!(
+            "Include ~/.ssh/work.conf\nHost laptop\n  HostName {doc}\nHost git.example.org\n  HostName git.example.org\n  User git\nHost {me}-unlock\n  HostName {doc}\n  Port 2222\n"
+        ),
+    )
+    .expect("write");
+    let (rc, text, _) = cli(&h, &["init", "--detect"]);
+    assert_eq!(rc, 0);
+    for want in [
+        "# → local.toml: this machine only, never synced\n",
+        "# → config.toml: shared settings\n",
+        "[hosts.laptop]\nssh = \"laptop\"\nenabled = false\n",
+        "# Not a name for another host here: \"git.example.org\"\n",
+        &format!("# This machine: {me}-unlock\n"),
+        "[panel]\npreset = \"default\"\n",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert!(!text.contains("left out:"), "{text}");
+    let (_, json, _) = cli(&h, &["--json", "init", "--detect"]);
+    assert!(
+        json.contains(r#""not_read_files":["~/.ssh/work.conf"]"#),
+        "{json}"
+    );
+}
+
+/// Board 42: `--write` says each file it wrote and what is in it; over a file that is there it says `file_exists` and exits 3.
+#[test]
+fn init_write_says_each_file_and_file_exists() {
+    let h = Home::new("initwrite");
+    std::fs::create_dir(h.0.join(".ssh")).expect("mkdir");
+    std::fs::write(h.0.join(".ssh/config"), "Host laptop\nHost server\n").expect("write");
+    let (rc, said, _) = cli(&h, &["init", "--detect", "--write"]);
+    assert_eq!(rc, 0, "{said}");
+    assert_eq!(
+        said,
+        "wrote ~/c/daneel/config.toml · 2 hosts, both off · shared\nwrote ~/c/daneel/local.toml · [self] name, panel.preset · never synced\nnext: daneel config set hosts.laptop.enabled true --scope shared · then daneel doctor\n"
+    );
+    assert!(h.get("local.toml").contains("preset = \"default\""));
+    let (rc, out, err) = cli(&h, &["init", "--detect", "--write"]);
+    assert_eq!((rc, out.as_str()), (3, ""));
+    assert!(
+        err.starts_with("daneel: file_exists ") && err.contains("is already there"),
+        "{err}"
+    );
+}
+
+/// Board 41: a refused value says its code, the key and why, and that nothing was written; and the range reads as the board's.
+#[test]
+fn a_refused_change_says_config_invalid_and_nothing_written() {
+    let h = Home::new("invalidword");
+    let (rc, out, err) = cli(&h, &["config", "set", "bar.ctx.warn_pct", "120"]);
+    assert_eq!((rc, out.as_str()), (1, ""));
+    assert_eq!(
+        err,
+        "daneel: config_invalid bar.ctx.warn_pct: must be 50 to 99 · nothing written\n"
+    );
+    assert!(!h.dir().join("local.toml").exists());
+    // validate is no change: no claim about what was written
+    h.put("local.toml", "[bar.ctx]\nwarn_pct = 120\n");
+    let (_, _, err) = cli(&h, &["config", "validate"]);
+    assert!(!err.contains("nothing written"), "{err}");
+}
+
+/// Board 41: explain names the file without its directory, with the line, and what the default was; a list says how many keys it leaves out.
+#[test]
+fn explain_and_list_follow_the_board() {
+    let h = Home::new("explainboard");
+    h.put("config.toml", "# c\n[bar]\nrows_max = 3\n");
+    let (rc, out, _) = cli(&h, &["config", "explain", "bar.rows_max"]);
+    assert_eq!(rc, 0);
+    assert!(
+        out.starts_with("bar.rows_max = 3  config.toml:3 (not default 4)\n"),
+        "{out}"
+    );
+    let (_, out, _) = cli(&h, &["config", "list"]);
+    let last = out.lines().last().unwrap_or("");
+    assert!(
+        last.starts_with("… ")
+            && last.ends_with(" more · --all lists every key there is, set or not"),
+        "{out}"
+    );
+    let (_, all, _) = cli(&h, &["config", "list", "--all"]);
+    assert!(!all.contains(" more · --all"), "{all}");
+    // a section with nothing left out says nothing of it
+    let (_, bar, _) = cli(&h, &["config", "list", "--section", "bar"]);
+    assert!(!bar.contains(" more · --all"), "{bar}");
+}
+
+/// Board 41: a linked file is named without its directory, the fix is the person's, and the other way is lined up under it; exit 3.
+#[test]
+fn a_linked_file_says_fix_a_person() {
+    let h = Home::new("linkedfix");
+    symlink(
+        "/nix/store/x-daneel-config.json",
+        h.dir().join("config.json"),
+    )
+    .expect("symlink");
+    h.put("local.toml", "[self]\nname = \"desk\"\n");
+    let (rc, out, err) = cli(
+        &h,
+        &["config", "set", "away.show_s", "12", "--scope", "machine"],
+    );
+    assert_eq!((rc, out.as_str()), (3, ""));
+    assert_eq!(
+        err,
+        "daneel: config.json is a link: Home Manager writes it\nfix (a person): programs.daneel.settings.machine.<self.name>.away.show_s = 12;\n         or here: daneel config set away.show_s 12 --scope local\n"
+    );
+}
+
+/// Board 41: the export's first line names this machine, by its self name or else by its hostname.
+#[test]
+fn an_export_names_this_machine() {
+    let h = Home::new("exportname");
+    h.put("local.toml", "[log]\nlevel = \"debug\"\n");
+    let full = daneel_sys::hostname();
+    let me = full.trim().split('.').next().unwrap().to_owned();
+    let (rc, out, err) = cli(&h, &["config", "export", "--section", "keys"]);
+    assert_eq!(rc, 0, "{err}");
+    assert_eq!(
+        out.lines().next(),
+        Some(
+            format!("# daneel keys · exported from {me} · import with daneel config import")
+                .as_str()
+        ),
+        "{out}"
+    );
+}
+
+/// Board 41: an import of keys says how they were checked.
+#[test]
+fn an_import_of_keys_says_how_it_was_checked() {
+    let h = Home::new("importkeys");
+    h.put("local.toml", "[log]\nlevel = \"debug\"\n");
+    let file = h.0.join("keys.toml");
+    std::fs::write(
+        &file,
+        "[panel]\npreset = \"vim\"\n[panel.keys]\nopen = \"o\"\n",
+    )
+    .expect("write");
+    let (rc, out, err) = cli(
+        &h,
+        &["config", "import", file.to_str().unwrap(), "--dry-run"],
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert!(
+        out.starts_with("local.toml would change 2 keys:\n")
+            && out.ends_with("checked like keys pressed in daneel settings › keys\n"),
+        "{out}"
+    );
 }

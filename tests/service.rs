@@ -947,6 +947,15 @@ fn diff_says_what_the_service_does_not_run_yet() {
     let (_, v) = diff();
     let rows = v.get("data").map(Value::to_string).unwrap_or_default();
     assert!(rows.contains(r#"{"key":"hosts.host-z","running":"absent","configured":"present","file":"config.d/more.toml","apply":"reload"}"#), "{v}");
+    // board 41: the rows are a table, each column under its own head
+    let o = l.daneel(&["config", "diff"]).output().expect("spawn");
+    let table = String::from_utf8(o.stdout).expect("utf-8");
+    let at: Vec<usize> = table
+        .lines()
+        .filter(|r| r.starts_with("● "))
+        .map(|r| r.rfind("reload").expect("apply"))
+        .collect();
+    assert!(at.len() == 2 && at[0] == at[1], "{table}");
     std::fs::remove_file(l.h.path("c/daneel/config.d/more.toml")).expect("rm");
     // board 41: since when it runs, as a time of this machine
     let o = l.daneel(&["config", "diff"]).output().expect("spawn");

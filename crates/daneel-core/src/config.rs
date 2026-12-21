@@ -1064,10 +1064,7 @@ impl<'a> Table<'a> {
             .ok_or_else(|| wrong(&self.at(key), "a whole number", v))?;
         match u64::try_from(n) {
             Ok(n) if (min..=max).contains(&n) => Ok(Some(n)),
-            _ => Err(invalid(
-                &self.at(key),
-                &format!("must be from {min} to {max}"),
-            )),
+            _ => Err(invalid(&self.at(key), &format!("must be {min} to {max}"))),
         }
     }
 }

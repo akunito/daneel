@@ -18,8 +18,10 @@ pub struct Found {
     pub unfit: Vec<String>,
     /// Hosts left out on purpose: the ssh name and why ("this machine", "git").
     pub left_out: Vec<(String, &'static str)>,
-    /// The files that the ssh configuration includes and that may hold more hosts. Only how many: their names can be anybody's business.
+    /// How many files the ssh configuration includes and that may hold more hosts (patterns count one each).
     pub not_read: usize,
+    /// Their names as written in the Include lines, cleaned for a terminal: shown on this machine only, never written to a file.
+    pub not_read_files: Vec<String>,
 }
 
 /// What a lookup says of a name. Only `Mine` names this machine: a loopback address is any machine's own, and says nothing of what this one is
@@ -36,12 +38,12 @@ type Block = (Vec<String>, String, String, bool, String);
 
 /// One entry per Host line: its aliases, and the HostName and User of the block that follows (they may come after the line); and how many
 /// included files there are.
-fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
+fn blocks(ssh_config: &[u8]) -> (Vec<Block>, Vec<String>) {
     let text = String::from_utf8_lossy(&ssh_config[..ssh_config.len().min(MAX_SIZE)]);
     let mut blocks: Vec<Block> = Vec::new();
     // every word of each Host line, patterns too: ssh takes a keyword's first value from all the blocks that match, in order
     let mut patterns: Vec<Vec<String>> = Vec::new();
-    let mut not_read = 0;
+    let mut not_read: Vec<String> = Vec::new();
     for line in text.lines() {
         let mut words = words(line).into_iter();
         let Some(keyword) = words.next() else {
@@ -100,7 +102,7 @@ fn blocks(ssh_config: &[u8]) -> (Vec<Block>, usize) {
                     b.4 = words.next().unwrap_or_default();
                 }
             }
-            "include" => not_read += words.count(),
+            "include" => not_read.extend(words.map(|w| clean(&w))),
             _ => {}
         }
     }
@@ -192,7 +194,8 @@ pub fn detect(hostname: &str, ssh_config: &[u8], is_me: &dyn Fn(&str) -> Me) -> 
         ..Found::default()
     };
     let (blocks, not_read) = blocks(ssh_config);
-    found.not_read = not_read;
+    found.not_read = not_read.len();
+    found.not_read_files = not_read;
     // an ssh name that reaches this machine is the name it is known by elsewhere (board 42): the first one, in the file's order
     let alias_of_me = blocks
         .iter()
@@ -350,16 +353,20 @@ impl Found {
         let mut t = String::new();
         let local = self.local_toml();
         if !local.is_empty() {
-            t.push_str("# → local.toml\n");
+            t.push_str("# → local.toml: this machine only, never synced\n");
             t.push_str(&local);
         }
         let shared = self.shared_toml();
         if !shared.is_empty() || !self.left_out.is_empty() {
-            t.push_str("# → config.toml\n");
+            t.push_str("# → config.toml: shared settings\n");
             t.push_str(&shared);
         }
-        if !self.left_out.is_empty() {
-            let _ = writeln!(t, "# {}", self.left_out_text());
+        for (n, why) in &self.left_out {
+            if *why == "git" {
+                let _ = writeln!(t, "# Not a name for another host here: {}", quote(n));
+            } else {
+                let _ = writeln!(t, "# This machine: {n}");
+            }
         }
         t
     }
@@ -379,7 +386,10 @@ impl Found {
     /// This machine's name: a key of local.toml, never of a config.toml that other machines share (ANSWER d5d-self-name).
     pub fn local_toml(&self) -> String {
         self.self_name.as_ref().map_or(String::new(), |n| {
-            format!("[self]\nname = {}\n\n", quote(n))
+            format!(
+                "[self]\nname = {}\n\n[panel]\npreset = \"default\"\n\n",
+                quote(n)
+            )
         })
     }
 
@@ -393,9 +403,7 @@ impl Found {
         }
         for (name, alias) in &self.hosts {
             let _ = writeln!(t, "[hosts.{name}]");
-            if name != alias {
-                let _ = writeln!(t, "ssh = {}", quote(alias));
-            }
+            let _ = writeln!(t, "ssh = {}", quote(alias));
             t.push_str("enabled = false\n\n");
         }
         for n in &self.unfit {
@@ -642,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             f.to_toml(),
-            "# → local.toml\n[self]\nname = \"host-a\"\n\n# → config.toml\n# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n[hosts.web]\nenabled = false\n\n[hosts.db]\nenabled = false\n\n# left out: host-a (this machine), local (this machine), localhost (this machine), gh (git), forge (git), gitea.example.org (git)\n"
+            "# → local.toml: this machine only, never synced\n[self]\nname = \"host-a\"\n\n[panel]\npreset = \"default\"\n\n# → config.toml: shared settings\n# From ~/.ssh/config. Switched off: a host that is on is logged in to every two seconds, so leave out what is not yours to poll.\n\n[hosts.web]\nssh = \"web\"\nenabled = false\n\n[hosts.db]\nssh = \"db\"\nenabled = false\n\n# This machine: host-a\n# This machine: local\n# This machine: localhost\n# Not a name for another host here: \"gh\"\n# Not a name for another host here: \"forge\"\n# Not a name for another host here: \"gitea.example.org\"\n"
         );
         assert!(!f.shared_toml().contains("→") && !f.local_toml().contains("→"));
         // a short name against a full one, either way
@@ -824,7 +832,10 @@ mod tests {
         );
         // this machine's name in local.toml, never in the shared file (ANSWER d5d-self-name)
         let local = std::fs::read_to_string(dir.join("daneel/local.toml")).expect("local.toml");
-        assert_eq!(local, "[self]\nname = \"desk\"\n\n");
+        assert_eq!(
+            local,
+            "[self]\nname = \"desk\"\n\n[panel]\npreset = \"default\"\n\n"
+        );
         assert_eq!(f.written(), "3 hosts, all off");
         // a name that starts with a digit is no Nix identifier: quoted in the lines for Home Manager
         assert!(

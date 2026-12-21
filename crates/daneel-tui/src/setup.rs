@@ -65,6 +65,8 @@ pub struct Setup {
     /// Hosts left out on purpose (this machine, git-only), with the reason.
     pub left_out: Vec<(String, &'static str)>,
     pub not_read: usize,
+    /// The included files as the Include lines name them (shown here, never written).
+    pub not_read_files: Vec<String>,
     pub at: usize,
     pub checks: Vec<(String, Checked)>,
     /// A doctor run or the change is being made: said, and ⏎ waits.
@@ -107,6 +109,7 @@ impl Setup {
             unfit: Vec::new(),
             left_out: Vec::new(),
             not_read: 0,
+            not_read_files: Vec::new(),
             at: 0,
             checks: Vec::new(),
             busy: None,
@@ -260,9 +263,10 @@ impl Setup {
         }
         let mut f = Frame::new(w, h);
         let last = h - 1;
+        f.put(1, 0, "daneel", head_style(), w);
         f.put(
             1,
-            0,
+            1,
             &if self.name.is_empty() {
                 format!("first run · step {} of 5", self.step)
             } else {
@@ -272,9 +276,9 @@ impl Setup {
             w,
         );
         if w > 16 {
-            f.put(w - 4, 0, "esc", dim_style(), w);
+            f.put(w - 4, 1, "esc", dim_style(), w);
         }
-        let mut y = 2;
+        let mut y = 3;
         macro_rules! line {
             ($x:expr, $text:expr, $style:expr) => {
                 if y < last {
@@ -299,7 +303,7 @@ impl Setup {
                 ),
                 3 => format!("{title} daneel doctor on what you ticked"),
                 4 => format!("{title} ▸ {}", self.presets.join(" ")),
-                _ => format!("{title} {} · the change first", self.dir),
+                _ => format!("{title} config.toml (shared) + local.toml (this machine)"),
             };
             line!(1, &format!("{mark} {n} {what}"), style);
             if n != self.step {
@@ -333,22 +337,38 @@ impl Setup {
                             dim_style()
                         );
                     }
-                    if !self.left_out.is_empty() {
-                        let list: Vec<String> = self
-                            .left_out
-                            .iter()
-                            .map(|(n, why)| format!("{n} ({why})"))
-                            .collect();
-                        line!(5, &format!("· left out: {}", list.join(", ")), dim_style());
+                    for (n, why) in &self.left_out {
+                        let why = if *why == "git" {
+                            "not a host name here"
+                        } else {
+                            why
+                        };
+                        line!(5, &format!("· {n} {why} · left out"), dim_style());
                     }
                     if self.not_read > 0 {
-                        let s = if self.not_read == 1 { "" } else { "s" };
+                        let (what, its) = if self.not_read_files.is_empty() {
+                            (
+                                format!(
+                                    "{} included file{} not read",
+                                    self.not_read,
+                                    if self.not_read == 1 { "" } else { "s" }
+                                ),
+                                "their",
+                            )
+                        } else {
+                            (
+                                format!("{} included, not read", self.not_read_files.join(", ")),
+                                if self.not_read_files.len() == 1 {
+                                    "its"
+                                } else {
+                                    "their"
+                                },
+                            )
+                        };
+                        let its = if self.not_read == 1 { "its" } else { its };
                         line!(
                             5,
-                            &format!(
-                                "· {} included file{s} not read · add their hosts by hand",
-                                self.not_read
-                            ),
+                            &format!("· {what} · add {its} hosts by hand"),
                             dim_style()
                         );
                     }
@@ -734,6 +754,7 @@ pub fn popup(
     s.unfit = found.unfit;
     s.left_out = found.left_out;
     s.not_read = found.not_read;
+    s.not_read_files = found.not_read_files;
     s.every_s = base.poll_interval.as_secs().max(1);
     s.dir = shown(dir);
     // at the hosts (board 43 B's "+ add a host") only with a name for this machine
@@ -1107,7 +1128,8 @@ mod tests {
         s.key(Key::Enter);
         let t = text(&s.render(100, 24));
         assert!(
-            t.contains("· left out: gh (git), host-a (this machine)"),
+            t.contains("· gh not a host name here · left out")
+                && t.contains("· host-a this machine · left out"),
             "{t}"
         );
     }
@@ -1126,19 +1148,45 @@ mod tests {
         assert_eq!(shown_in(None, f), "/u/dev/.config/daneel");
     }
 
-    /// The header names the directory the popup writes to, not a fixed ~/.config/daneel.
+    /// Board 42: the popup's title is `daneel` above the step line, and step 5 names the two files it writes.
     #[test]
-    fn the_header_shows_the_real_directory() {
+    fn the_title_and_the_two_files() {
         let mut s = setup();
         s.step = 5;
-        assert!(text(&s.render(100, 24)).contains("write ~/.config/daneel · the change first"));
-        s.dir = "/srv/xdg/daneel".into();
         let t = text(&s.render(100, 24));
+        let mut lines = t.lines();
+        assert_eq!(lines.next().map(str::trim), Some("daneel"), "{t}");
         assert!(
-            t.contains("write /srv/xdg/daneel · the change first"),
+            lines.next().is_some_and(|l| l
+                .trim_start()
+                .starts_with("first run on desk · step 5 of 5")
+                && l.trim_end().ends_with("esc")),
             "{t}"
         );
-        assert!(!t.contains("~/.config/daneel"), "{t}");
+        assert!(
+            t.contains("▸ 5 write config.toml (shared) + local.toml (this machine)"),
+            "{t}"
+        );
+    }
+
+    /// Board 42: a name left out of the offers says why, one row each; an included file is named, in the singular or the plural.
+    #[test]
+    fn left_out_and_included_rows_follow_the_board() {
+        let mut s = setup();
+        s.not_read_files = vec!["~/.ssh/work.conf".into()];
+        s.key(Key::Enter);
+        let t = text(&s.render(100, 24));
+        assert!(
+            t.contains("· ~/.ssh/work.conf included, not read · add its hosts by hand"),
+            "{t}"
+        );
+        s.not_read = 2;
+        s.not_read_files = vec!["a.conf".into(), "b.conf".into()];
+        let t = text(&s.render(100, 24));
+        assert!(
+            t.contains("· a.conf, b.conf included, not read · add their hosts by hand"),
+            "{t}"
+        );
     }
 
     /// r changes the name, which must be one Daneel takes; a run under way waits, except for esc.
