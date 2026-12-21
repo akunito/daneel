@@ -368,8 +368,16 @@ mod tests {
                 .ok(&[&["send-keys", "-t", "lab:0"], keys].concat());
         }
 
+        /// Nothing over the pane any more: a program is done before its popup goes, and tmux opens none over one that is there, without a word
+        /// (6 of 20 slowed rounds).
+        fn clear(&self) {
+            let see = ["capture-pane", "-p", "-t", "lab:0"];
+            self.eyes.wait(&see, |s| !s.contains(['╭', '┌']));
+        }
+
         /// The item chosen from a menu of its own.
         fn choose(&self, run: &TmuxLine) {
+            self.clear();
             let label = drawn(&format!("choose {HOSTILE}"), 1);
             let menu = [
                 "display-menu",
@@ -471,9 +479,11 @@ mod tests {
             want,
             "{shell}: an item's popup"
         );
+        s.clear();
         let on = TmuxLine::popup_on(&popup(), client);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         assert_eq!(given(&out, "a popup later"), want, "{shell}: a popup later");
+        s.clear();
         let argv = popup().argv(client, None, 80);
         s.t.ok(&argv.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
@@ -495,6 +505,7 @@ mod tests {
                 if later { &named } else { &who },
                 &asks,
             );
+            s.clear();
             if later {
                 s.t.ok(&["run-shell", "-b", "-C", p.as_str()]);
             } else {
@@ -512,6 +523,7 @@ mod tests {
         }
 
         // what tmux draws
+        s.clear();
         s.t.ok(&[
             "display-message",
             "-c",
