@@ -3,7 +3,8 @@
 # Works on a temporary worktree of HEAD with flake.nix's `tmux-next` and nix/versions.txt's `tmux-next` line set to VERSION/HASH (nothing is committed,
 # the repository is not touched), diffs the stock key bindings of the supported tmux against the candidate's, and builds
 # .#candidate.test-tmux-next and .#candidate.tmux-bar-next. Everything goes to ${TMPDIR:-/tmp}/daneel-tmux-upgrade-VERSION-<time>-<random>/: report.md and one log per step.
-# Both builds run locally (--option builders ''): tmux-bar is a timing check. Exit 0 only when both builds passed.
+# tmux-bar-next always runs locally, it is a timing check. The candidate's tmux and test-tmux-next run locally too, or on the remote builders of
+# DANEEL_BUILDERS (nix's `builders`, as scripts/land takes it) when that is set. Exit 0 only when both builds passed.
 set -eu
 if [ "$#" -ne 2 ]; then
 	echo "usage: scripts/tmux-upgrade VERSION HASH   (VERSION like 3.9 or 3.9a, HASH an SRI sha256-...)" >&2
@@ -93,7 +94,7 @@ git -C "$wt" add -A
 # the candidate's tmux binary, from the same recipe as tmuxAt in flake.nix
 echo "tmux-upgrade: building tmux $ver"
 rc=0
-nix build --no-link --print-out-paths --impure --option builders '' --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; }" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
+nix build --no-link --print-out-paths --impure --option builders "${DANEEL_BUILDERS-}" --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; }" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
 out=$(tail -n 1 "$dir/tmux-build.out" 2>/dev/null || true)
 if [ "$rc" -ne 0 ] || [ ! -x "$out/bin/tmux" ]; then
 	{
@@ -156,14 +157,24 @@ echo "## Candidate builds" >>"$rep"
 for check in test-tmux-next tmux-bar-next; do
 	echo "tmux-upgrade: building $check"
 	rc=0
-	nice -n 10 nix build -L --no-link --option builders '' "$wt#candidate.$check" >"$dir/$check.log" 2>&1 || rc=$?
+	began=$(date +%s)
+	builders=
+	if [ "$check" = test-tmux-next ]; then builders=${DANEEL_BUILDERS-}; fi
+	nice -n 10 nix build -L --no-link --option builders "$builders" --option builders-use-substitutes true "$wt#candidate.$check" >"$dir/$check.log" 2>&1 || rc=$?
+	took="$(($(date +%s) - began)) s"
 	if [ "$rc" -eq 0 ]; then
-		{ echo; echo "- $check: PASS (log $check.log)"; } >>"$rep"
+		{
+			echo
+			# an earlier run's result has no log: nix has it already and runs nothing
+			if grep -q '> ' "$dir/$check.log"; then echo "- $check: PASS in $took (log $check.log)"; else echo "- $check: PASS, built before (nothing ran now)"; fi
+			awk '/test result: ok/ { for (i = 1; i <= NF; i++) if ($i == "passed;") n += $(i - 1) } END { if (n) print "    " n " tests passed" }' "$dir/$check.log"
+			sed -n 's/^.*> .*\(a redraw .*\)$/    \1/p' "$dir/$check.log"
+		} >>"$rep"
 	else
 		fail=1
 		{
 			echo
-			echo "- $check: FAIL, nix exit $rc (log $check.log)"
+			echo "- $check: FAIL in $took, nix exit $rc (log $check.log)"
 			grep -E '\.\.\. FAILED|panicked at|^error:' "$dir/$check.log" | sort -u | head -n 40 | sed 's/^/    /' || true
 		} >>"$rep"
 	fi
@@ -178,9 +189,10 @@ cat >>"$rep" <<EOT
 ## Still to do by a person
 
 1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf updated (the undo's copy of tmux's own pane keys; tmux-bar-next stops where they differ): commit the new keys on the bump's branch and run this again there.
-2. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
-3. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.
-4. Every host's tmux server is restarted on the new version (daneel doctor names the ones that were not): the old one is not supported from that bump on.
+2. Run the test suites of the configuration that uses Daneel's bar with this tmux: what it adds to the bar is not in the two builds above.
+3. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
+4. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.
+5. Every host's tmux server is restarted on the new version (daneel doctor names the ones that were not): the old one is not supported from that bump on.
 EOT
 if [ "$fail" -eq 0 ]; then
 	echo "Result: both candidate builds passed." | tee -a "$rep"
