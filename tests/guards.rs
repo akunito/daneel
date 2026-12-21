@@ -378,6 +378,24 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     assert_ok(&push(&one));
     assert_ok(&push(&git(&["rev-parse", "v"])));
     assert_ok(&push(&"0".repeat(40)));
+    // what a later commit took away goes out all the same, and so does a message, a tag's too
+    let term = &private_samples()[0];
+    s.stage("gone", term);
+    git(&["commit", "-qm", "adds it"]);
+    s.stage("gone", "nothing");
+    git(&["commit", "-qm", "takes it away"]);
+    write_down("HEAD");
+    let out = push(&git(&["rev-parse", "HEAD"]));
+    assert_fails_with(&out, "private terms found");
+    git(&["checkout", "-q", &two]);
+    git(&["commit", "-q", "--allow-empty", "-m", &format!("on {term}")]);
+    write_down("HEAD");
+    assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "private terms found");
+    git(&["checkout", "-q", &two]);
+    write_down(&two);
+    git(&["tag", "-a", "-m", &format!("of {term}"), "told"]);
+    assert_fails_with(&push(&git(&["rev-parse", "told"])), "private terms found");
+    write_down(&one);
     // work that goes on is not in the push
     std::fs::write(s.0.join("dirty"), "x").expect("write");
     assert_ok(&push(&one));
@@ -388,12 +406,50 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     git(&["commit", "-qm", "three"]);
     let three = git(&["rev-parse", "HEAD"]);
     write_down(&three);
+    // that commit is compiled, whatever is in this tree by then
+    std::fs::write(s.0.join("scripts/check-darwin"), "#!/bin/sh\nexit 0\n").expect("write");
     assert_fails_with(&push(&three), "reached darwin");
-    std::fs::write(s.0.join("dirty"), "x").expect("write");
-    assert_fails_with(&push(&three), "check that commit out");
-    std::fs::remove_file(s.0.join("dirty")).expect("rm");
-    git(&["checkout", "-q", &two]);
-    assert_fails_with(&push(&three), "check that commit out");
+    git(&["checkout", "-q", "-f", &two]);
+    assert_fails_with(&push(&three), "reached darwin");
+    let trees = git(&["worktree", "list"]);
+    assert_eq!(trees.lines().count(), 1, "one is left: {trees}");
+    // one that takes the file away is macOS code too
+    assert_ok(&s.git(&["update-ref", "refs/remotes/origin/main", &three]));
+    git(&["checkout", "-q", "-f", &three]);
+    git(&["rm", "-q", "crates/daneel-sys/src/lib.rs"]);
+    git(&["commit", "-qm", "four"]);
+    write_down("HEAD");
+    assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "reached darwin");
+}
+
+/// The owner's list is in the main checkout alone; what is committed in a linked worktree is held to it too.
+#[test]
+fn a_worktree_is_held_to_the_owners_list() {
+    let s = Scratch::new("wt");
+    std::fs::write(s.0.join(".private-terms"), "acme-secret\n").expect("write");
+    assert_ok(&s.git(&["add", "scripts", ".private-terms.example"]));
+    let commit = [
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x",
+        "commit",
+        "-qm",
+        "one",
+    ];
+    assert_ok(&s.git(&commit));
+    assert_ok(&s.git(&["worktree", "add", "-q", "--detach", "w"]));
+    let staged = |text: &str| {
+        std::fs::write(s.0.join("w/a.txt"), text).expect("write");
+        assert_ok(&s.git(&["-C", "w", "add", "a.txt"]));
+        s.cmd("sh")
+            .current_dir(s.0.join("w"))
+            .args(["scripts/scan-private-terms", "--staged"])
+            .output()
+            .expect("spawn scan")
+    };
+    assert_ok(&staged("host-a"));
+    assert_fails_with(&staged("the Acme-Secret plan"), "private terms found");
 }
 
 /// A change of a golden file is a commit of its own, with its reason.

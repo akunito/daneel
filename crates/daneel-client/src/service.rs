@@ -224,7 +224,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 type Log = Mutex<Logger<std::io::Stderr>>;
 
 /// A thread of the service. Each has work that nothing else does (a host nobody would watch, a bar nobody would draw), so without one the service
-/// ends and says why; systemd starts it again (Restart=on-failure). It exits here: a return from inside the scope waits for the threads that run, for good.
+/// ends and says why; systemd starts it again (Restart=on-failure, five times in a minute: a shortage that lasts leaves it failed, and the bar says
+/// that daneel is not running). It exits here: a return from inside the scope waits for the threads that run, for good.
 fn start<'s, T: Send + 's>(
     s: &'s std::thread::Scope<'s, '_>,
     log: &Log,

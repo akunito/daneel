@@ -152,6 +152,8 @@ in
         ];
         Restart = "on-failure";
         RestartSec = 5;
+        # `daneel client reload` waits 30 s for the restart (daneel-cli)
+        TimeoutStopSec = 10;
       };
       Install.WantedBy = [ "default.target" ];
     };

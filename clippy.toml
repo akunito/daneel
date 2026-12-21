@@ -5,5 +5,6 @@ disallowed-methods = [
   { path = "std::thread::spawn", reason = "it panics when the system has no thread left, and the release aborts on a panic: std::thread::Builder::new().spawn(), and say what the user sees without it" },
   { path = "std::thread::Scope::spawn", reason = "it panics when the system has no thread left, and the release aborts on a panic: std::thread::Builder::new().spawn_scoped(), and say what the user sees without it" },
   { path = "std::process::Command::output", reason = "it waits for ever: daneel_transport::run has a deadline and kills what the program started" },
+  { path = "std::process::Child::wait_with_output", reason = "it waits for ever: daneel_transport::run has a deadline and kills what the program started" },
   { path = "std::process::Command::status", reason = "it waits for ever: daneel_transport::run has a deadline and kills what the program started" },
 ]

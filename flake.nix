@@ -1232,6 +1232,10 @@
             tmux set -g @x 1|1 set-option -g @x 1
             env -u TMUX_TMPDIR tmux list-sessions >&2|1 list-sessions
             tmux kill-server|it is gone
+            tmux show-messages >/dev/null|show-messages
+            tmux set -g @x 1; for i in $(seq 1100); do tmux show-messages; done >/dev/null|the log lost the first
+            tmux set -g @x 1; tmux set -g message-limit 1; tmux show-messages >/dev/null|the log lost the first
+            tmux kill-server; tmux new-session -d -s live /bin/sh|another server
             daneel-agent hello; true|1 daneel-agent hello
             EOF
             [ ! -e "/tmp/tmux-$(id -u)/default" ] || { echo "the decoy's link is left" >&2; exit 1; }
@@ -1275,6 +1279,7 @@
             daneel-client disallowed_methods std::thread::scope(|s| drop(s.spawn(|| 1)))
             daneel-client disallowed_methods let _ = std::process::Command::new("x").output()
             daneel-client disallowed_methods let _ = std::process::Command::new("x").status()
+            daneel-client disallowed_methods let _ = std::process::Command::new("x").spawn().map(|c| c.wait_with_output())
             daneel-client allow_attributes_without_reason #[allow(dead_code)] fn canary() {}
             daneel-client ignore_without_reason #[test] #[ignore] fn canary() {}
             daneel-proto indexing_slicing let v = vec![1]; let _ = v[std::env::args().count()]

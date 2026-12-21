@@ -6,29 +6,32 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 
 # stdin: <local ref> <local sha> <remote ref> <remote sha>; all zeros = deletion.
-while read -r ref sha _; do
-	case $sha in *[!0]*) ;; *) continue ;; esac
+while read -r ref obj _; do
+	case $obj in *[!0]*) ;; *) continue ;; esac
 	# An annotated tag is its own object; what counts is the commit it points to.
-	sha=$(git rev-parse --verify --quiet "$sha^{commit}") || { echo "pre-push: $ref is not a commit" >&2; exit 1; }
+	sha=$(git rev-parse --verify --quiet "$obj^{commit}") || { echo "pre-push: $ref is not a commit" >&2; exit 1; }
 	# The remotes are public: nothing goes there whose full check was not green on this very tree (a push once went out red).
 	scripts/check-flake-green "$(git rev-parse "$sha^{tree}")"
-	# What is already on a remote has been judged.
+	# What is already on a remote has been judged. All of what goes out, not only its last tree: a term that a later commit took away again, a
+	# message, a tag's (the hooks of a commit can be skipped).
+	scripts/scan-private-terms --commits "$sha" --not --remotes
+	[ "$obj" = "$sha" ] || scripts/scan-private-terms --tag "$obj"
 	scripts/check-golden --commits "$sha" --not --remotes
 	# macOS (CLAUDE.md): a push that touches daneel-sys, a target_os cfg or a Linux-only call is checked for both Macs too (about a minute).
 	# Prefixes and colour fixed here: a user's diff.noprefix, diff.mnemonicPrefix or color.ui=always would hide the paths (audit).
-	if git -c color.ui=never log -p --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not --remotes |
-		grep -qE '^[+-].*(target_os|std::os::linux|/proc/|prctl|memfd)|^\+\+\+ b/crates/daneel-sys/'; then
-		# It compiles what is checked out, so that has to be what is pushed.
-		if [ "$sha" != "$(git rev-parse HEAD)" ] || [ -n "$(git status --porcelain)" ]; then
-			echo "pre-push: $ref touches macOS code, and check-darwin compiles the working tree: check that commit out, with nothing changed" >&2
-			exit 1
-		fi
-		# In the devShell: a cargo of the machine's own is another version. Git exports GIT_DIR and friends to hooks: not for a build.
-		if [ -n "${DANEEL_RUST_SRC:-}" ]; then
-			env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX scripts/check-darwin
-		else
-			env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX nix develop --quiet -c scripts/check-darwin
-		fi
+	if git -c color.ui=never log -p --diff-merges=first-parent --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not --remotes |
+		grep -qE '^[+-].*(target_os|std::os::linux|/proc/|prctl|memfd)|^(\+\+\+ b|--- a)/crates/daneel-sys/'; then
+		# That commit, in a tree of its own: work may go on in this one. In the devShell: a cargo of the machine's own is another version.
+		tree=$(mktemp -d "${TMPDIR:-/tmp}/daneel-push.XXXXXX")
+		trap 'git worktree remove --force "$tree/w" 2>/dev/null || true; rm -rf "$tree"' EXIT
+		git worktree add -q --detach "$tree/w" "$sha"
+		# Git exports GIT_DIR and friends to hooks: not for a build.
+		(
+			unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+			export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+			cd "$tree/w"
+			if [ -n "${DANEEL_RUST_SRC:-}" ]; then scripts/check-darwin; else nix develop --quiet -c scripts/check-darwin; fi
+		) </dev/null
 	fi
 done
 # Of the tests run by hand here: none left a server or a lock in the live tmux dirs.

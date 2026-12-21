@@ -3,6 +3,8 @@
 #   scan-private-terms --staged     staged content and names of added/changed files (pre-commit)
 #   scan-private-terms --tree DIR   every file under DIR (flake check)
 #   scan-private-terms --message F  a commit message (commit-msg)
+#   scan-private-terms --commits R  each commit of `git rev-list R...`: its message, and the files it adds or changes, whole (pre-push)
+#   scan-private-terms --tag OBJ    an annotated tag's message, and those of the tags it points to (pre-push)
 # Anything that cannot be read (for example a name with a newline) fails the scan instead of passing it.
 set -eu
 cd "$(dirname "$0")/.."
@@ -11,13 +13,17 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 pat=$tmp/pat
 : >"$pat"
+# The owner's list is one, in the main checkout: a linked worktree has none, and until 2026-12-21 what was committed there was held to the generic
+# patterns alone.
+own=.private-terms
+if [ ! -f "$own" ] && main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then own=${main%/.git}/.private-terms; fi
 # Blank lines would match everything; comments are not patterns.
-for f in .private-terms.example .private-terms; do
+for f in .private-terms.example "$own"; do
 	[ -f "$f" ] || continue
 	# A CRLF list would put a CR in every pattern, and none would ever match.
 	tr -d '\r' <"$f" | grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' >>"$pat" || true
 done
-[ -f .private-terms ] || echo "scan-private-terms: note: no .private-terms here, only the generic patterns apply" >&2
+[ -f "$own" ] || echo "scan-private-terms: note: no .private-terms here, only the generic patterns apply" >&2
 [ -s "$pat" ] || { echo "scan-private-terms: no patterns" >&2; exit 1; }
 # An invalid pattern makes grep exit 2, which would read as "no match" below.
 rc=0
@@ -72,10 +78,8 @@ scan_name() {
 	match "private term in file name" "$tmp/name" >&2
 }
 
-case ${1:-} in
---staged)
-	# -z: without it git C-quotes odd names and `git show` then finds nothing to scan.
-	git diff --cached --name-only --diff-filter=ACMRT -z | tr '\0' '\n' >"$tmp/list"
+# scan_blobs WHERE: the files that $tmp/list names, as `git show WHERE:NAME` has them; no WHERE is the index.
+scan_blobs() {
 	while IFS= read -r f; do
 		case $f in
 		.private-terms.example) continue ;;
@@ -86,9 +90,43 @@ case ${1:-} in
 			;;
 		esac
 		scan_name "$f"
-		git show ":$f" >"$tmp/blob"
-		scan_file "$f" "$tmp/blob"
+		git show "$1:$f" >"$tmp/blob"
+		scan_file "${1:+$1:}$f" "$tmp/blob"
 	done <"$tmp/list"
+}
+# scan_message LABEL FILE. The attribution trailer is the one address allowed (bracketed so that this line does not match itself).
+scan_message() {
+	LC_ALL=C grep -av '^Co-Authored-By: Claude .*<noreply[@]anthropic\.com>$' "$2" >"$tmp/msg" || true
+	scan_file "$1" "$tmp/msg"
+}
+
+case ${1:-} in
+--staged)
+	# -z: without it git C-quotes odd names and `git show` then finds nothing to scan.
+	git diff --cached --name-only --diff-filter=ACMRT -z | tr '\0' '\n' >"$tmp/list"
+	scan_blobs ""
+	;;
+--commits)
+	shift
+	[ $# -gt 0 ] || { echo "usage: scan-private-terms --commits REVISION..." >&2; exit 2; }
+	git rev-list "$@" >"$tmp/commits"
+	while IFS= read -r c; do
+		git log -1 --format=%B "$c" >"$tmp/said"
+		scan_message "message of $c" "$tmp/said"
+		# -m: a merge's own changes too, against each parent
+		git diff-tree -r -m --root --no-commit-id --name-only --diff-filter=ACMRT -z "$c" | tr '\0' '\n' | sort -u >"$tmp/list"
+		scan_blobs "$c"
+	done <"$tmp/commits"
+	;;
+--tag)
+	obj=${2:?usage: scan-private-terms --tag OBJECT}
+	while [ "$(git cat-file -t "$obj")" = tag ]; do
+		git cat-file tag "$obj" >"$tmp/tag"
+		sed '1,/^$/d' "$tmp/tag" >"$tmp/said"
+		sed -n 's/^tag //p;/^$/q' "$tmp/tag" >>"$tmp/said"
+		scan_message "message of a tag" "$tmp/said"
+		obj=$(sed -n 's/^object //p;/^$/q' "$tmp/tag")
+	done
 	;;
 --tree)
 	dir=${2:?usage: scan-private-terms --tree DIR}
@@ -106,10 +144,8 @@ case ${1:-} in
 	done <"$tmp/list"
 	;;
 --message)
-	# The attribution trailer is the one address allowed (bracketed so that this line does not match itself).
 	[ -r "${2:?usage: scan-private-terms --message FILE}" ] || { echo "scan-private-terms: cannot read $2" >&2; exit 1; }
-	LC_ALL=C grep -av '^Co-Authored-By: Claude .*<noreply[@]anthropic\.com>$' "$2" >"$tmp/msg" || true
-	scan_file "commit message" "$tmp/msg"
+	scan_message "commit message" "$2"
 	;;
 *)
 	echo "usage: scan-private-terms --staged | --tree DIR | --message FILE" >&2

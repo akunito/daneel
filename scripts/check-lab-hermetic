@@ -19,6 +19,7 @@ canary=$(mktemp -d "${TMPDIR:-/tmp}/daneel-canary.XXXXXX")
 sock=$(mktemp -d /tmp/dtc-XXXXXX) # short: sun_path has 108 bytes
 uid=$(id -u)
 live=$sock/tmux-$uid/default
+name=live-${sock##*-} # nobody else makes a session of that name: its line in the log is proof that nothing was pushed out
 link=
 # shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
@@ -41,7 +42,7 @@ asked() { tmux -S "$live" show-messages | grep ' command: '; }
 decoy=
 if command -v tmux >/dev/null 2>&1; then
 	mkdir -m 700 "$sock/tmux-$uid"
-	env -i PATH="$PATH" HOME="$canary/live" SHELL=/bin/sh TERM=xterm-256color tmux -S "$live" -f /dev/null new-session -d -s live /bin/sh
+	env -i PATH="$PATH" HOME="$canary/live" SHELL=/bin/sh TERM=xterm-256color tmux -S "$live" -f /dev/null new-session -d -s "$name" /bin/sh
 	decoy=1
 	if [ -n "${DANEEL_DECOY_TMP:-}" ]; then
 		[ -d "/tmp/tmux-$uid" ] || mkdir -m 700 "/tmp/tmux-$uid"
@@ -73,10 +74,14 @@ if [ -e "$canary/called" ]; then
 	bad=1
 fi
 if [ -n "$decoy" ]; then
-	if got=$(asked); then
-		got=$(printf '%s\n' "$got" | grep -v -e ': new-session -d -s live /bin/sh$' -e ': show-messages$' || true)
-	else
+	# All that is in it is what was put there above, and two show-messages, both from here. The log holds 1000 lines (message-limit).
+	if ! got=$(asked); then
 		got="x command: (it is gone)"
+	elif ! printf '%s\n' "$got" | grep -q "new-session -d -s $name /bin/sh\$"; then
+		got="x command: (another server, or so many commands that the log lost the first)"
+	else
+		got=$(printf '%s\n' "$got" | grep -v "new-session -d -s $name /bin/sh\$" || true)
+		if [ "$(printf '%s\n' "$got" | grep -c ': show-messages$')" -eq 2 ]; then got=$(printf '%s\n' "$got" | grep -v ': show-messages$' || true); fi
 	fi
 	if [ -n "$got" ]; then
 		echo "check-lab-hermetic: the tests reached the developer's tmux server (the default socket):" >&2

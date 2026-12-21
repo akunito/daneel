@@ -1707,14 +1707,18 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
             cmd.env(k, v);
         }
     }
-    // it waits for the stop too; the service closes what it shows in 2 s (a manager that hangs held this for ever)
+    // It waits for the stop too: 2 s for the service to close what it shows, 10 at most (TimeoutStopSec in nix/home-manager.nix; a unit written by
+    // hand has systemd's 90). A manager that hangs held this for ever.
     let deadline = std::time::Duration::from_secs(30);
     let o = daneel_client::run(&mut cmd, deadline, 64 * 1024).map_err(|e| match e {
         daneel_client::RunError::Timeout => Error::new(
             Code::NoService,
-            format!("systemctl did not end in {} s", deadline.as_secs()),
+            format!(
+                "the restart takes over {} s; systemd goes on with it",
+                deadline.as_secs()
+            ),
         )
-        .human(by_hand),
+        .human("see `systemctl --user status daneel`"),
         daneel_client::RunError::Spawn(e) => {
             Error::new(Code::Spawn, format!("cannot run systemctl: {e}")).human(by_hand)
         }
@@ -1728,7 +1732,7 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
         )));
     }
     // Back when it answers again; it binds its socket before it asks any host.
-    let end = start + std::time::Duration::from_secs(10);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
     // One older than this binary answers nothing to `config`: it is back all the same (closing audit L10).
     while matches!(
         daneel_client::running(&runtime),

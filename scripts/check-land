@@ -82,7 +82,7 @@ echo "check-land: red check stops before the push, and writes nothing down ok"
 
 log=$(sed -n 's/^flake-check: log //p' "$t/red.out" | head -n 1)
 [ -f "$log" ] || fail "no log file $log"
-has "fake nix: flake check git+file://$t/w?rev=$(git rev-parse HEAD) -L" "$log"
+has "fake nix: flake check git+file://$t/w?rev=$(git rev-parse HEAD) --no-update-lock-file -L" "$log"
 has 'error: fake check failed' "$log"
 echo "check-land: log file holds the output ok"
 
@@ -129,6 +129,30 @@ if grep -q "$(git rev-parse 'HEAD^{tree}')" "$green"; then fail "a tree nobody c
 scripts/flake-check >"$t/fc.out" 2>&1 || { cat "$t/fc.out"; fail "flake-check with a dirty tree"; }
 has 'they are not checked' "$t/fc.out"
 has "rev=$(git rev-parse HEAD)" "$(sed -n 's/^flake-check: log //p' "$t/fc.out" | head -n 1)"
+for flag in --no-build "--system aarch64-darwin" "-L --keep-going"; do
+	# shellcheck disable=SC2086 # two words are two arguments
+	if scripts/flake-check $flag >"$t/fc.out" 2>&1; then fail "flake-check took $flag"; fi
+	has 'only -L goes to nix' "$t/fc.out"
+done
+printf '#!/bin/sh\necho Darwin\n' >"$t/bin/uname"; chmod +x "$t/bin/uname"
+n=$(wc -l <"$green")
+if scripts/flake-check >"$t/fc.out" 2>&1; then fail "flake-check wrote a green down where there are no checks"; fi
+rm "$t/bin/uname"
+has 'the checks are for Linux' "$t/fc.out"
+[ "$(wc -l <"$green")" = "$n" ] || fail "something was written down"
+echo "check-land: no flag and no system that checks less gets a record ok"
+# side by side, both are written down; and a path that is no URL
+for d in 'a [ó]' 'b "%20"'; do
+	git worktree add -q --detach "$t/$d" && (cd "$t/$d" && echo "$d" >>f && git commit -qam "$d")
+	(cd "$t/$d" && scripts/flake-check >"$t/fc-${d%% *}.out" 2>&1) &
+done
+wait
+for d in 'a [ó]' 'b "%20"'; do
+	grep -qx "$(git -C "$t/$d" rev-parse 'HEAD^{tree}')" "$green" || { cat "$t/fc-${d%% *}.out"; fail "$d: not written down"; }
+	git worktree remove --force "$t/$d"
+done
+has 'file:///[^ ]*%62%20%22%25%32%30%22?rev=' "$(sed -n 's/^flake-check: log //p' "$t/fc-b.out" | head -n 1)"
+echo "check-land: two checks at once are both written down, odd paths too ok"
 git reset -q --hard "$sha"
 echo "check-land: work that goes on during a land is neither checked nor pushed ok"
 

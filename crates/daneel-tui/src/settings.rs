@@ -2455,10 +2455,11 @@ pub fn popup(
                         let _ = tx.send(Heard::Said(said));
                         let _ = wake.write_all(&[1]);
                     });
-                    if let Err(e) = started {
-                        s.said = Some(format!("not reloaded, no thread for it: {e}"));
+                    match started {
+                        Ok(_) => s.reload.clear(),
+                        // still to do: R tries again
+                        Err(e) => s.said = Some(format!("not reloaded, no thread for it: {e}")),
                     }
-                    s.reload.clear();
                 }
             }
         }
