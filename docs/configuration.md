@@ -75,7 +75,7 @@ The same in JSON:
 | `poll.timeout_ms` | `5000` | how long a host has to answer (100 to 60000) |
 | `ssh.program` | `ssh` | the ssh to run |
 | `ssh.config` | the user's own | `ssh -F`; an absolute path |
-| `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd. With it, ssh logs in by a key only: a host that wants hostbased or Kerberos besides refuses the login |
+| `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd. With it, ssh logs in by a key only: a host that wants hostbased or Kerberos besides refuses the login, and a key on a hardware token (PKCS11Provider) is not taken |
 | `stale.after_s` | `600` | a host that has not answered for this long is off on its chip (`· off since HH:MM`); until then what it last said still holds (`◐ since HH:MM`, from the second poll it missed) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |
