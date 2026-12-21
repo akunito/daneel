@@ -284,9 +284,10 @@
               # and every DANEEL_ variable that the service or the bar sets in the server (one a client has its pid behind an underscore); the two
               # excepted are a process's own environment
               matches = re: text: map builtins.head (builtins.filter builtins.isList (builtins.split re text));
-              kept = text: lib.filter (v: !(builtins.elem v [ "DANEEL_CLIENT" "DANEEL_UPDATE_GOLDEN" ]) && !(lib.hasInfix "set-environment -gu ${v}" (lib.concatLines (bar.undrag ++ bar.unpane)))) (lib.unique (
-                matches "\"(DANEEL_[A-Z_]+)\"" (builtins.readFile ./crates/daneel-client/src/bar.rs)
-                ++ matches "\"(DANEEL_[A-Z_]+)[\"{]" (builtins.readFile ./crates/daneel-client/src/own.rs)
+              undone = v: let l = "set-environment -gu ${v}"; in builtins.elem l (bar.undrag ++ bar.unpane) || (lib.hasSuffix "_" v && lib.hasInfix "${l}#{client_pid} " (lib.concatLines bar.undrag));
+              set = map (f: matches "\"(DANEEL_[A-Z_]+)[\"{]" (builtins.readFile f)) [ ./crates/daneel-client/src/bar.rs ./crates/daneel-client/src/own.rs ./crates/daneel-client/src/service.rs ];
+              kept = text: lib.filter (v: !(builtins.elem v [ "DANEEL_CLIENT" "DANEEL_UPDATE_GOLDEN" ]) && !(undone v)) (lib.unique (
+                lib.concatLists set
                 ++ matches "set-environment -ghF? (DANEEL_[A-Z_]+)" text
               ));
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
@@ -299,7 +300,8 @@
             in
             assert missing read == [ ] && missing (read ++ [ "nope" ]) == [ "nope" ];
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
-            assert kept onText == [ ] && kept "$onText set-environment -gh DANEEL_QQ 1" == [ "DANEEL_QQ" ];
+            assert kept onText == [ ] && kept "${onText} set-environment -gh DANEEL_QQ 1" == [ "DANEEL_QQ" ];
+            assert builtins.length (lib.unique (builtins.elemAt set 0)) >= 25 && builtins.length (lib.unique (builtins.elemAt set 1)) >= 4 && !(undone "DANEEL_COUNT");
             assert selectAfterRenumber onText == 0 && selectAfterRenumber "{ join-pane -h -s \"$1:@2\" -t \"$1:@3\" ; select-window -t \"$1:@3\" }" == 1;
             assert builtins.length (dnd used) >= 20;
             # no colour of another theme anywhere in a bar's text, drawn by the check below or not (a view tab's header, a menu)
@@ -681,14 +683,25 @@
                   col() { echo $(( $(printf '%s' "''${line%%"$1"*}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
                   xt=$(col " two"); xf=$(col "3 four")
                   m() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$y" "$3")"; }
-                  m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 20)) M; sleep 0.1; m 32 $((xf + 1)) M
-                  sleep 0.26; j=$(ti show-environment -gh DND_J 2>/dev/null || true); tt=$(ti show-environment -gh DND_T 2>/dev/null || true)
-                  sleep 0.3; t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
-                  # cancel before the release, so that no drop menu opens over the client
-                  ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m; sleep 0.3
-                  want=; [ "$mode" = full ] && want=DND_J=3
-                  [ "$j" = "$want" ] && [ -z "$tt" ] && [ "$t2" = DND_T=3 ] || { echo "$t: $mode: at 260 ms J=[$j] T=[$tt], at 560 ms T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
-                  sleep 1; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
+                  want=:; [ "$mode" = full ] && want=3:
+                  # J and T in one read, judged only where the clock puts it between the two steps, whenever the motion and the read took
+                  # place within their commands: on a loaded machine `sleep 0.26` ends past 350 ms and T is there (red in a gate). Else again.
+                  inside=
+                  for try in 1 2 3 4 5 6 7 8 9 10; do
+                    m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 20)) M; sleep 0.1
+                    m0=$(date +%s%3N); m 32 $((xf + 1)) M; m1=$(date +%s%3N)
+                    sleep 0.24; r0=$(date +%s%3N); jt=$(ti display -p '#{DND_J}:#{DND_T}'); r1=$(date +%s%3N)
+                    sleep 0.3; t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
+                    # cancel before the release, so that no drop menu opens over the client
+                    ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m; sleep 0.3
+                    sleep 1; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
+                    [ "$t2" = DND_T=3 ] || { echo "$t: $mode: more than 540 ms on a tab, T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                    [ $((r0 - m1)) -gt 190 ] && [ $((r1 - m0)) -lt 345 ] || { echo "$t: $mode: try $try read $((r0 - m1)) to $((r1 - m0)) ms after the motion, not judged" >&2; continue; }
+                    inside=1
+                    [ "$jt" = "$want" ] || { echo "$t: $mode: $((r0 - m1)) to $((r1 - m0)) ms after the motion J:T=[$jt], not [$want]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+                    break
+                  done
+                  [ -n "$inside" ] || { echo "$t: $mode: no read fell between the two steps in 10 drags" >&2; exit 1; }
                 done
                 # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
                 # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it
@@ -1010,6 +1023,22 @@
                 printf '%s\n' "$seen" | tail -1 | grep -qE ' alien [1-9]' || { echo "$t: a light bar passed as one of the dark theme: $seen" >&2; exit 1; }
                 seen=$(drawn ${onLightLow} "${ownColours "light"}")
                 printf '%s\n' "$seen" | tail -1 | grep -qE '^runs [1-9][0-9]* low [1-9]' || { echo "$t: a light bar with its text in the status colour passed the contrast check: $seen" >&2; exit 1; }
+                # The undo holds with a client that draws, also where a configuration resets its status-format after it: line 0's #() runs the
+                # layout once more meanwhile, and that run must not write its options again (14 of 15 before its guard; audit, tmux 3.8).
+                ui=$TMPDIR/ui uo=$TMPDIR/uo; tu() { "$t" -S "$ui" "$@"; }
+                tu -f /dev/null new-session -d -s main -x 140 -y 10 /bin/sh; tu set -g default-shell /bin/sh
+                { cat ${off}; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >$TMPDIR/off-then-formats.conf
+                printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/uo.conf
+                "$t" -S "$uo" -f $TMPDIR/uo.conf new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
+                left() { tu show -t main | grep -E '^@(hint|room|daneel_nrows) ' || true; }
+                for i in 1 2 3 4 5; do
+                  tu source-file ${on}; for _ in $(seq 100); do [ -n "$(left)" ] && break; tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')"; sleep 0.05; done
+                  [ -n "$(left)" ] || { echo "$t: the layout never ran for a client" >&2; exit 1; }
+                  sleep 1.2 # tmux runs a #() again only a second after its last run
+                  tu source-file $TMPDIR/off-then-formats.conf; sleep 0.8
+                  [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
+                done
+                "$t" -S "$uo" kill-server; tu kill-server; rm -f "$ui" "$uo"
                 # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
                 # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
                 # its own, a window as high as the menu (3.7b opens no menu taller than the terminal, measured).
@@ -1021,7 +1050,8 @@
                 for _ in $(seq 100); do [ -n "$(tr2 list-clients -F x)" ] && break; sleep 0.05; done
                 rc=$(tr2 list-clients -F '#{client_name}')
                 ro2() { "$t" -S "$ro" "$@"; }
-                for _ in $(seq 100); do ro2 capture-pane -p -t lab | grep -q ' two' && break; sleep 0.05; done
+                # both lines: the hosts line comes after the tabs' and moves them up by one, and a click on the row of before found no tab
+                for _ in $(seq 200); do ro2 capture-pane -p -t lab >$TMPDIR/rcap; grep -q ' two' $TMPDIR/rcap && grep -q 'daneel is not running' $TMPDIR/rcap && break; sleep 0.05; done
                 cap=$(ro2 capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "''${y}p")
                 xt=$(( $(printf '%s' "''${line%%" two"*}" | LC_ALL=C.UTF-8 wc -m) + 1 ))
                 before=$(tr2 list-windows -t main -F '#W' | tr '\n' ' ')

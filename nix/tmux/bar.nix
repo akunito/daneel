@@ -208,7 +208,9 @@ let
         for o in "@dense $dense" "@hint $hint" "@room $room" "@scroll_l $sl" "@scroll_r $sr" "@daneel_nrows $nrows" "status $((nrows + 1 + extra))"; do
           [ "''${cur[''${o% *}]:-}" = "''${o#* }" ] || cmd+=(set -q -t "$s" "''${o% *}" "''${o#* }" \;)
         done
-        (( ''${#cmd[@]} == 0 )) || $T "''${cmd[@]}"
+        # not after the undo: line 0's #() can start this once more while a configuration takes the bar away (@daneel_rows goes with it). Asked
+        # only when there is something to write.
+        (( ''${#cmd[@]} == 0 )) || [ -z "$($T show -gqv @daneel_rows)" ] || $T "''${cmd[@]}"
       done
     done
     # What this layout was for, once it is in place (the arrows and the service's push read it), and only when it changed: setting an option
@@ -379,9 +381,11 @@ let
   # tmux's own menu (3.7b and 3.8a, list-keys), for when Daneel's is off and for the undo
   stockMenuBody = ''display-menu -T "#[align=centre]#{window_index}:#{window_name}" -t = -x W -y W "#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } "#{?pane_marked_set,,-}Swap Marked" s { swap-window } "" Kill X { kill-window } Respawn R { respawn-window -k } "#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -F -I "#W" { rename-window -t "#{window_id}" "%%" } } "" "New After" w { new-window -a } "New At End" W { new-window }'';
 
-  # What the service and the bar leave in the server's hidden environment, and the layout's options on each session: nothing reads them
-  # with Daneel off, but a server it has left has nothing of it (tmux-bar holds the list to what the crates and these files set). DANEEL_NEXT_,
-  # _BACK_ and _ALIAS_IN_ are one a client, by its pid. The service must have stopped before, or it sets its own again.
+  # What the service and the bar leave in the server's hidden environment, and the options of this layout alone on each session: nothing reads
+  # them with Daneel off. DANEEL_NEXT_, _BACK_ and _ALIAS_IN_ are one a client, by its pid: those of the clients that are there (one that has
+  # left keeps its few bytes until the server ends). Hidden machines (DANEEL_HIDDEN) are shown again after an off and on. The service must have
+  # stopped before, or it sets its own again within 10 s. Not here: status, @row, @dense and @scroll_*, which the configuration's own layout
+  # has too and sets again. tmux-bar holds the list to what the crates and these files set.
   traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
