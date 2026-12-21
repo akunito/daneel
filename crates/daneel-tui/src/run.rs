@@ -82,7 +82,8 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
 }
 
 /// Why the panel ended, written when it does, whichever way: `daneel/panel-end` under the runtime directory, one line (unix time, why),
-/// the last ending only. A popup that closes before it has drawn (seen in the gate, 3.7b and 3.8a) leaves nothing else to read.
+/// the last ending only: a popup that has closed leaves nothing else to read. What it was made for, a panel said to end before it drew, was a
+/// test's keys lost in a popup that was closing (tests/panel.rs).
 struct End {
     file: std::path::PathBuf,
     why: &'static str,

@@ -763,15 +763,16 @@ fn the_panes_of_this_machine() {
     wait_for(&s, |t| t.contains("rc 0"));
 
     // Two people look at it, and each goes where they say.
-    // Each popup's script says in panel.log that it started, how the panel ended and why (its daneel/panel-end), the h key that it was pressed, and a panel that ends with
-    // an error stays on the screen with its code. The gate on 3.8a (bar conf) twice showed only the shell's "$ x" 5 s after prefix h, with
-    // nothing to tell whether the key, the popup or the panel failed; not reproduced in 80 runs here (20 of them on one busy CPU).
+    // Each popup's script says in panel.log that it started, how the panel ended and why (its daneel/panel-end), the h key that it was pressed;
+    // a panel that ends with an error stays on the screen with its code. Its last `sleep` keeps the popup up after the panel has ended, as a
+    // loaded machine does: keys sent then go to the popup that is closing and are lost. For weeks that was one gate in many red with only the
+    // shell's "$ x" on the screen, read as a panel that ended by itself; `closed` waits for it, and without one of those this is red each time.
     let log = s.root().join("panel.log");
     let script = s.root().join("panel.sh");
     std::fs::write(
         &script,
         format!(
-            "echo start >>{3}\nHOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nrc=$?\necho \"rc $rc: $(cat {1}/daneel/panel-end 2>/dev/null)\" >>{3}\n[ $rc = 0 ] || {{ echo \"panel rc $rc\"; sleep 30; }}\n",
+            "echo start >>{3}\nHOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nrc=$?\necho \"rc $rc: $(cat {1}/daneel/panel-end 2>/dev/null)\" >>{3}\n[ $rc = 0 ] || {{ echo \"panel rc $rc\"; sleep 30; }}\nsleep 0.3\n",
             s.root().display(),
             runtime.display(),
             env!("CARGO_BIN_EXE_daneel"),
@@ -841,6 +842,23 @@ fn the_panes_of_this_machine() {
             },
         );
     };
+    // no popup on that screen any more (its border's corner)
+    let closed = |i: usize| {
+        let w = format!("lab:{i}");
+        daneel_lab::until(
+            &format!("{w} to have no popup"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let t = out.ok(&["capture-pane", "-p", "-t", &w]);
+                if t.contains(['┌', '╭']) {
+                    Err(t)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+    };
     press(1, &["C-b", "g"]);
     sees(1, "NEED YOU");
     // The other one was the last to do anything, which is whom tmux would take.
@@ -873,6 +891,7 @@ fn the_panes_of_this_machine() {
         );
     };
     logged("closed by a key", &[" closed by a key"]);
+    closed(0);
     press(0, &["C-b", "h"]);
     sees(0, "NEED YOU");
     // Closed from outside, the popup's shell goes too (no "rc" line): the panel's own file says it.
@@ -891,6 +910,7 @@ fn the_panes_of_this_machine() {
             }
         },
     );
+    closed(0);
     // In a pane it is whoever looks at that pane.
     press(0, &["C-u", "clear; ", &bare, "Enter"]);
     sees(0, "NEED YOU");
@@ -907,6 +927,7 @@ fn the_panes_of_this_machine() {
     press(0, &["Enter"]);
     at(0, "twin:1");
     at(1, "lab:1");
+    closed(0);
     // One that somebody looks at from another machine is also in the session of that view, which is not one to be in.
     s.ok(&["switch-client", "-c", &ttys[0], "-t", "=a:"]);
     s.ok(&["new-session", "-d", "-s", "_dnl_1", "exec sleep 1000"]);
