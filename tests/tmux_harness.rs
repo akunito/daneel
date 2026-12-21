@@ -178,3 +178,18 @@ fn only_the_labs_own_servers_are_stopped() {
     assert_fails_with(&out, "was not started on");
     assert_eq!(decoy.ok(&["display-message", "-p", "alive"]), "alive");
 }
+
+/// R7: the key is not sent before what it waits for is there: the program counts what came before it was ready.
+#[test]
+fn a_press_waits_for_its_screen() {
+    if !tmux_present() {
+        return;
+    }
+    let s = Server::start("presswhen");
+    let program = "stty -echo -icanon min 0 time 0; sleep 0.4; n=$(dd bs=1 count=9 2>/dev/null | wc -c); stty icanon; echo \"early $n, ready\"; read x; echo \"got $x\"; exec sleep 1000";
+    s.ok(&["respawn-pane", "-k", "-t", "lab:0", program]);
+    let seen = s.press_when("lab:0", "ready", &["x", "Enter"]);
+    assert!(seen.contains("early 0,"), "{seen}");
+    let see = ["capture-pane", "-p", "-t", "lab:0"];
+    s.wait(&see, |t| t.contains("got x"));
+}

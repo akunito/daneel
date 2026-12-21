@@ -704,3 +704,61 @@ fn golden_files_change_alone_and_with_a_reason() {
     s.stage(golden, "10");
     commit("No reason", Some(reason));
 }
+
+/// Presses that do not say what must be on the screen first, by file: the tests' own calls of send-keys. It only goes down (audit of 2026-12-21, R7: a key
+/// sent before the screen was ready was the commonest bug of the tests, seen on slow machines only).
+const BLIND_PRESSES: [(&str, usize); 9] = [
+    ("bar.rs", 12),
+    ("newpopup.rs", 3),
+    ("open.rs", 3),
+    ("panel.rs", 31),
+    ("settings.rs", 2),
+    ("terminal.rs", 10),
+    ("threads.rs", 1),
+    ("tmux_facts.rs", 2),
+    ("view.rs", 2),
+];
+
+/// In two parts, so that this file has none.
+const CALL: &str = concat!("\"send", "-keys\"");
+
+/// What is wrong with a file's number of them, if anything.
+fn blind(file: &str, text: &str) -> Option<String> {
+    let n = text.matches(CALL).count();
+    let allowed = BLIND_PRESSES
+        .iter()
+        .find(|b| b.0 == file)
+        .map_or(0, |b| b.1);
+    match n.cmp(&allowed) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(format!(
+            "{file}: {n} times send-keys, {allowed} allowed: a new press says what must be on the screen first, Server::press_when"
+        )),
+        std::cmp::Ordering::Less => Some(format!(
+            "{file}: only {n} left: write that into BLIND_PRESSES"
+        )),
+    }
+}
+
+#[test]
+fn a_new_key_press_names_its_screen() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let mut wrong = Vec::new();
+    let mut read = 0;
+    for f in std::fs::read_dir(&dir).expect("tests") {
+        let f = f.expect("a file").path();
+        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if f.extension().is_some_and(|e| e == "rs") {
+            read += 1;
+            wrong.extend(blind(name, &std::fs::read_to_string(&f).expect("read")));
+        }
+    }
+    assert!(read > BLIND_PRESSES.len(), "{read} files read");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // it can fail: a new file, one more, one less
+    let press = &format!("s.ok(&[{CALL}, k]);");
+    assert!(blind("new.rs", press).is_some_and(|w| w.contains("press_when")));
+    assert!(blind("view.rs", &press.repeat(3)).is_some_and(|w| w.contains("3 times")));
+    assert!(blind("view.rs", press).is_some_and(|w| w.contains("only 1")));
+    assert_eq!(blind("view.rs", &press.repeat(2)), None);
+}

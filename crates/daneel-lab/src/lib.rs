@@ -215,6 +215,16 @@ impl Server {
             .to_owned()
     }
 
+    /// Keys for a pane, once `when` is on its screen: what the program shows when it is ready for them. A key sent before that went nowhere, or
+    /// to the wrong place, in at least five tests that were red only on a slow machine (audit of 2026-12-21, R7). Returns that screen.
+    #[track_caller]
+    pub fn press_when(&self, pane: &str, when: &str, keys: &[&str]) -> String {
+        assert!(!when.trim().is_empty(), "press_when waits for nothing");
+        let seen = self.wait(&["capture-pane", "-p", "-t", pane], |t| t.contains(when));
+        self.ok(&[&["send-keys", "-t", pane], keys].concat());
+        seen
+    }
+
     /// Polls a tmux command until its output satisfies `pred` (frames and hooks are asynchronous); panics with the last output after 5 s.
     #[track_caller]
     pub fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) -> String {

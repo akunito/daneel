@@ -1,0 +1,37 @@
+#!/bin/sh
+# Driven tests, over and over on two CPUs that something else keeps busy: what a test expects too early is red here and green in the gate (audit of
+# 2026-12-21, R7; twice on that day a new test was red in 6 of 20 rounds, and in 6 of 8, after a green gate). A new or changed driven test runs
+# 20 rounds before it lands.
+#   slow-rounds [ROUNDS] 'FILE:FILTER,FILTER;FILE:FILTER'   of HEAD, committed; FILE is a file of tests/ without .rs, or lib-NAME for the tests in
+#                                                           crates/daneel-NAME; e.g. slow-rounds 20 'settings:apply_reloads;lib-client:line'
+# DANEEL_BUILDERS (nix's `builders`, as scripts/land takes it): there and not here. The log is where it says; the exit code is 0 only when each
+# round of each FILE ran some test and all were green.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+rounds=20
+case "${1:-}" in
+*[!0-9]* | '') ;;
+*) rounds=$1; shift ;;
+esac
+tests=${1:?slow-rounds: which tests? FILE:FILTER,FILTER;FILE:FILTER}
+if printf '%s' "$tests" | LC_ALL=C grep -q '[^a-z0-9_:;,-]' || printf ';%s;' "$tests" | grep -Eq ';[^:;]*;|;:|:;'; then
+	echo "slow-rounds: '$tests' is not FILE:FILTER,FILTER;FILE:FILTER" >&2
+	exit 2
+fi
+DANEEL_ROUNDS_REPO=$PWD DANEEL_ROUNDS_REV=$(git rev-parse HEAD) DANEEL_ROUNDS=$rounds DANEEL_ROUNDS_TESTS=$tests
+export DANEEL_ROUNDS_REPO DANEEL_ROUNDS_REV DANEEL_ROUNDS DANEEL_ROUNDS_TESTS
+dir=$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs
+mkdir -p "$dir"
+log=$dir/rounds-$(git rev-parse --short HEAD)-$(date +%s).log
+echo "slow-rounds: log $log"
+if [ -n "${DANEEL_BUILDERS-}" ]; then
+	set -- --option builders "$DANEEL_BUILDERS" --option builders-use-substitutes true --max-jobs 0
+else
+	set --
+fi
+rc=0
+nix build --impure --no-link -L "$@" -f nix/slow-rounds.nix >"$log" 2>&1 || rc=$?
+# only its own lines: nix prints the last ones once more
+echo "slow-rounds: $(grep -c '^daneel-slow-rounds> ok ' "$log" || :) green, $(grep -c '^daneel-slow-rounds> RED ' "$log" || :) red, nix exit code $rc"
+grep -E '^daneel-slow-rounds> (RED |.*panicked at)' "$log" | head -10 || :
+exit "$rc"

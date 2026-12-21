@@ -276,8 +276,7 @@ fn the_selection_stays_on_its_pane() {
                 .any(|l| l.trim_end() == format!("       host-a · / · c{id}"))
         })
     };
-    wait_for(&s, |t| t.contains("w3"));
-    s.ok(&["send-keys", "-t", PANE, "Down"]);
+    s.press_when(PANE, "w3", &["Down"]);
     selected(2);
     // It goes up and others come in between.
     fake.says(&answer(
@@ -377,18 +376,15 @@ fn every_way_to_close_it() {
     // In the help another key only goes back.
     open();
     s.ok(&["send-keys", "-t", PANE, "?"]);
-    wait_for(&s, |t| t.contains("find a key or what it does"));
-    s.ok(&["send-keys", "-t", PANE, "x"]);
-    wait_for(&s, |t| t.contains("? keys"));
-    s.ok(&["send-keys", "-t", PANE, "x"]);
+    s.press_when(PANE, "find a key or what it does", &["x"]);
+    s.press_when(PANE, "? keys", &["x"]);
     wait_for(&s, |t| t.contains("rc 0"));
     // Not its key any more, and a paste is not typed.
     open();
     s.ok(&["send-keys", "-t", PANE, "q"]);
     s.ok(&["set-buffer", "x\nx"]);
     s.ok(&["paste-buffer", "-p", "-t", PANE]);
-    wait_for(&s, |t| t.contains("/  xx"));
-    s.ok(&["send-keys", "-t", PANE, "Escape"]);
+    s.press_when(PANE, "/  xx", &["Escape"]);
     wait_for(&s, |t| t.contains("? keys") && !t.contains("/  xx"));
     s.ok(&["send-keys", "-t", PANE, "x"]);
     wait_for(&s, |t| t.contains("rc 0"));
@@ -632,8 +628,7 @@ fn a_host_that_is_not_known_yet_keeps_its_panes() {
     let hosts = |b: &str| format!(r#"{{"hosts":[{},{b}]}}"#, up("host-a", 1));
     let fake = Fake::start(&runtime, &hosts(&up("host-b", 1)));
     run(&s, s.root(), &runtime);
-    wait_for(&s, |t| t.contains("of-host-b"));
-    s.ok(&["send-keys", "-t", PANE, "End"]);
+    s.press_when(PANE, "of-host-b", &["End"]);
     wait_for(&s, |t| t.contains("host-b · / · c"));
     // Other panes come in before it.
     let more = up("host-a", 1).replace(r#""panes":["#, r#""panes":[{"session":"a","window":1,"pane_id":8,"window_name":"x","command":"d","state":"idle","path":"/","title":""},{"session":"a","window":2,"pane_id":9,"window_name":"x","command":"d","state":"idle","path":"/","title":""},"#);
@@ -1280,8 +1275,7 @@ fn a_streamed_host_does_not_open_here() {
     let answer = r#"{"hosts":[{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{"pid":1,"start_time":1},"panes":[]},{"host":"host-b","ok":true,"current":true,"age_ms":1,"server":{"pid":42,"start_time":99},"panes":[{"session":"lab","window":1,"pane_id":5,"window_name":"remote","command":"claude","state":"blocked","path":"/","title":"t","activity":5}]}]}"#;
     let _fake = Fake::start(&runtime, answer);
     run(&s, s.root(), &runtime);
-    wait_for(&s, |t| t.contains("remote"));
-    s.ok(&["send-keys", "-t", PANE, "Enter"]);
+    s.press_when(PANE, "remote", &["Enter"]);
     wait_for(&s, |t| {
         t.contains("its agent is sent along with every call")
     });
@@ -1323,10 +1317,8 @@ fn first_run_opens_the_setup() {
         "esc wrote something"
     );
     run(&s, &root, &runtime);
-    wait_for(&s, |t| t.contains("step 1 of 5"));
-    s.ok(&["send-keys", "-t", PANE, "Enter"]);
-    wait_for(&s, |t| t.contains("[ ] laptop"));
-    s.ok(&["send-keys", "-t", PANE, "Space", "Enter"]);
+    s.press_when(PANE, "step 1 of 5", &["Enter"]);
+    s.press_when(PANE, "[ ] laptop", &["Space", "Enter"]);
     let t = wait_for(&s, |t| t.contains("⚠ laptop"));
     assert!(
         t.contains("step 3 of 5") && t.contains("C checks again"),
