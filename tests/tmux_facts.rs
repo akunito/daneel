@@ -1,5 +1,5 @@
 //! Characterisation of the installed tmux: facts the design relies on. A test that goes red here means tmux changed, so the design note that cites it must be revisited.
-//! Measured on 3.7b and 3.7c (identical).
+//! Measured on 3.7b, 3.7c, 3.8 and 3.8a (identical, but for the menu that ends the server of 3.8).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -258,4 +258,106 @@ fn frozen_server_holds_the_output_of_a_dead_client() {
         "the pipe closed: tmux no longer passes its output to the server"
     );
     assert_eq!(filed.as_deref(), Some("rc=124\n"));
+}
+
+/// Is the server gone after the program of a pane ended while a menu that was opened for that pane is open? `tmux`: the program for the server and
+/// its client, which is in a pane of `out`.
+fn dies_under_a_menu(out: &Server, tmux: &str, round: usize) -> bool {
+    let sock = out.root().join(format!("m{round}"));
+    let sock = sock.to_str().expect("UTF-8");
+    let go = out.root().join(format!("go{round}"));
+    // no core of the server that is to die
+    let run = |args: &[&str]| {
+        let mut c = Command::new("sh");
+        daneel_lab::lab_env(&mut c, out.root())
+            .args(["-c", "ulimit -c 0; exec \"$0\" -u -S \"$@\"", tmux, sock])
+            .args(args)
+            .output()
+            .expect("spawn")
+    };
+    let ok = |args: &[&str]| {
+        let o = run(args);
+        daneel_lab::assert_ok(&o);
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    ok(&[
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        "m",
+        "-x",
+        "100",
+        "-y",
+        "20",
+        "exec cat",
+    ]);
+    ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    let ends = format!("until [ -e {} ]; do sleep 0.02; done", go.display()); // sleep: the step of a loop in a pane
+    let pane = ok(&["split-window", "-h", "-P", "-F", "#{pane_id}", &ends]);
+    let attach = format!("exec env -u TMUX TERM=xterm-256color {tmux} -u -S {sock} attach");
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    let (secs, step) = (Duration::from_secs(5), Duration::from_millis(10));
+    daneel_lab::until("a client", secs, step, || {
+        let c = ok(&["list-clients", "-F", "#{client_name}"]);
+        if c.is_empty() { Err(c) } else { Ok(()) }
+    });
+    let client = ok(&["list-clients", "-F", "#{client_name}"]);
+    let menu = [
+        "display-menu",
+        "-c",
+        &client,
+        "-t",
+        &pane,
+        "-x",
+        "P",
+        "-y",
+        "P",
+    ];
+    ok(&[&menu[..], &["first item", "a", "", "second item", "b", ""]].concat());
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("second item")
+    });
+    std::fs::write(&go, "").expect("write");
+    // the pane goes, or the server; then what redraws the menu, a few times
+    daneel_lab::until("the pane's end", secs, step, || {
+        let o = run(&["list-panes", "-a", "-F", "#{pane_id}"]);
+        let all = String::from_utf8_lossy(&o.stdout).into_owned();
+        if o.status.success() && all.lines().any(|p| p == pane) {
+            Err(all)
+        } else {
+            Ok(())
+        }
+    });
+    for _ in 0..5 {
+        run(&["refresh-client", "-t", &client]);
+    }
+    let gone = !run(&["display-message", "-p", "#{pid}"]).status.success();
+    run(&["kill-server"]);
+    gone
+}
+
+/// tmux 3.8's server, with every session in it, died when the program of a pane ended while a menu opened for that pane was open: the menu kept the
+/// pane it was opened for and read it, freed, at its next drawing (menu.c, menu_reapply_styles; tmux's issue 5722, repaired in 3.8a). On private
+/// servers, 2026-12-21: 23 of 25 on 3.8, tmux's own menus too, 0 of 50 on 3.8a. It is why the supported one is 3.8a.
+#[test]
+fn a_menu_outlives_the_pane_it_was_opened_for() {
+    if !tmux_present() {
+        return;
+    }
+    let out = Server::start("menuend");
+    out.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    for round in 0..10 {
+        assert!(!dies_under_a_menu(&out, "tmux", round), "round {round}");
+    }
+    // the check can fail: it does on 3.8 itself, while that is the other version at hand
+    let alt = std::env::var("DANEEL_TMUX_ALT").unwrap_or_default();
+    let version = Command::new(&alt).arg("-V").output();
+    if version.is_ok_and(|v| v.stdout == b"tmux 3.8\n") {
+        let died = (10..30).any(|round| dies_under_a_menu(&out, &alt, round));
+        assert!(died, "20 rounds on 3.8, and its server lived");
+    } else {
+        eprintln!("note: DANEEL_TMUX_ALT is not 3.8, the crash itself not seen");
+    }
 }

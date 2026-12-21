@@ -13,8 +13,8 @@ procps 4.0.7
 rustc 1.97.1
 rustfmt 1.97.1
 shellcheck 0.11.0
-tmux 3.8
-tmux-next 3.8a
+tmux 3.8a
+tmux-next 3.8
 toml-test 2.2.0
 util-linux 2.42.2
 zsh 5.9.2

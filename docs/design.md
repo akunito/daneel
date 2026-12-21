@@ -25,7 +25,7 @@ To be plain about how that work is done, for tmux's maintainers and everyone els
 
 The patches live in their own directory of this repository, `tmux-patches/`, under tmux's own ISC licence rather than the GPL, so they can be submitted as they are. Upstream comes first: a patch is carried as a short patch list on top of the latest tmux release only until upstream ships it, and then it leaves the list.
 
-Today almost nothing needs a patch: the design is meant to work on stock tmux 3.8. The candidates are a one-line change to `wait-for` (needed only if live push ends up using it, see [Concepts](concepts.md#tmux)) and an optional mouse-movement binding that would allow a real hover preview. Every tmux upgrade restarts the tmux server on each machine, so upgrades are planned, not automatic.
+Today almost nothing needs a patch: the design is meant to work on stock tmux 3.8a. The candidates are a one-line change to `wait-for` (needed only if live push ends up using it, see [Concepts](concepts.md#tmux)) and an optional mouse-movement binding that would allow a real hover preview. Every tmux upgrade restarts the tmux server on each machine, so upgrades are planned, not automatic.
 
 ## Verification-first development
 
@@ -36,7 +36,7 @@ The design was reviewed by several independent AI audits (each finding checked i
 | L0 static | format, lints, the crate graph (no registry crates; host-only crates never in the thin client; `unsafe` in one crate only) |
 | L1 unit and properties | unit tests, golden frames, the TOML (toml-test) and JSON corpora, property tests with saved failing seeds, random-input tests, and a secret-redactor corpus that keeps every bypass an audit found |
 | L1r replay | recorded inputs to the pure core with a fake clock: waits, retries and lease timeouts replayed deterministically |
-| L2 real tmux | real tmux servers on private sockets, on tmux 3.8; panel frames captured through an outer tmux |
+| L2 real tmux | real tmux servers on private sockets, on tmux 3.8a; panel frames captured through an outer tmux |
 | L2.5 several hosts on one machine | one unprivileged `sshd` per fake host on loopback plus one private tmux server per host; freezing a host is a `SIGSTOP`, a crash is a killed connection: multi-host scenarios in seconds, no second machine |
 | L3 terminal and desktop | a headless nested compositor running a real terminal, tmux and Daneel: clipboard, notifications, real key encoding |
 | L4 virtual machines | NixOS VM tests with two or three nodes: reboots, network loss, clock skew, mixed versions |
@@ -45,7 +45,7 @@ The design was reviewed by several independent AI audits (each finding checked i
 
 What exists today, and where it runs:
 
-- L0, L1, L2 and L2.5 run in `nix flake check`, on the one supported tmux (3.8), with the lab's own home, and decoys of what a developer's machine has and no test may touch: a tmux server at the default socket, an installed agent (`scripts/check-lab-hermetic`). The gate builds the commit, not the working tree, and the pre-push hook lets a commit out on the record of that run: nothing is tested twice. The next tmux is a candidate whose checks run on demand, never in the gate (`docs/tmux-versions.md`).
+- L0, L1, L2 and L2.5 run in `nix flake check`, on the one supported tmux (3.8a), with the lab's own home, and decoys of what a developer's machine has and no test may touch: a tmux server at the default socket, an installed agent (`scripts/check-lab-hermetic`). The gate builds the commit, not the working tree, and the pre-push hook lets a commit out on the record of that run: nothing is tested twice. The next tmux is a candidate whose checks run on demand, never in the gate (`docs/tmux-versions.md`).
 - In L1, property tests with saved seeds exist for the panel, the palette and the rename editor (`crates/daneel-tui/src/props.rs`), and property tests without one yet for the JSON parser; random-input tests for the terminal input parser and the secret redactor; one table of hostile names for every way Daneel passes them on (`tests/hostile.rs`). Mutation testing covers the secret redactor and shell quoting: `scripts/check-mutants` (about half an hour on a laptop, so in a night window, not in a hook) fails when a mutant survives that `nix/mutants-baseline.txt` does not list (24 today, each judged equivalent, unreachable or not worth a test); the flake checks its comparison, with a new survivor as the negative.
 - One L4 test exists (`nix build .#vm-test`, two NixOS virtual machines) and runs by hand: it needs KVM.
 - L1r, L3 and L5 to L8 do not exist yet.

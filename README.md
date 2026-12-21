@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Status: in development, no release yet" src="https://img.shields.io/badge/status-in%20development-c7ae95?style=for-the-badge&labelColor=1c2023">
-  <img alt="Linux, tmux 3.8" src="https://img.shields.io/badge/Linux-tmux%203.8-95aec7?style=for-the-badge&labelColor=1c2023">
+  <img alt="Linux, tmux 3.8a" src="https://img.shields.io/badge/Linux-tmux%203.8a-95aec7?style=for-the-badge&labelColor=1c2023">
   <img alt="Transport: OpenSSH, no relay, no cloud" src="https://img.shields.io/badge/transport-OpenSSH%20only-95c7ae?style=for-the-badge&labelColor=1c2023">
   <img alt="Rust, standard library only" src="https://img.shields.io/badge/Rust-std%20only-c79595?style=for-the-badge&labelColor=1c2023">
   <a href="LICENSE"><img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-ae95c7?style=for-the-badge&labelColor=1c2023"></a>
@@ -58,7 +58,7 @@ New in this project:
 - **Your existing tmux sessions** — no new multiplexer and no new session format: the sessions you already have, restored by resurrect and continuum, are the ones you see and open.
 - **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, asleep or off. A pill shows the most urgent state of its panes: asks > error > done (unseen) > working > idle.
 - **Remote tabs in your own bar** — a session of another machine opens as a tab of your tmux, with a host chip on its pill and the remote agent's state on it. The tab is a client that does not resize your windows while your desktop's own terminal is attached.
-- **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.8 the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
+- **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.8a the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
 - **An attention queue across machines** — <kbd>prefix</kbd> <kbd>a</kbd> jumps to the next agent that needs you, on any machine; answering one offers the next.
 - **New session on a chosen machine** — pick the machine and the project folder; the session opens there and shows up in every bar.
 - **Move a session between machines** — the Claude Code session closes on one machine and resumes on the other with the same session id, with a handoff card: last prompt, last reply, branch, and what stays behind.
@@ -124,10 +124,10 @@ New in this project:
 ## Requirements
 
 - Linux on every machine that hosts sessions or runs the client (Windows through WSL and a container client come later). macOS builds and passes its tests in an on-demand CI run (`.github/workflows/macos.yml`), and `scripts/check-darwin` compiles it for both Macs from any system; it is not yet used on a Mac.
-- **tmux 3.8** on every machine: Daneel supports and tests one tmux version at a time ([why, and how it moves](docs/tmux-versions.md#upgrading-tmux)). `daneel doctor` names a machine whose tmux server runs another.
+- **tmux 3.8a** on every machine: Daneel supports and tests one tmux version at a time ([why, and how it moves](docs/tmux-versions.md#upgrading-tmux)). `daneel doctor` names a machine whose tmux server runs another.
 - **OpenSSH**: the client everywhere, `sshd` on the machines that host sessions, key authentication, host keys declared rather than accepted on first use.
 - A private network in which the machines reach each other's `sshd`: Tailscale, Headscale, WireGuard, any VPN, or a LAN. Daneel does not provide one.
-- Optional: Claude Code or OpenCode for the agent states on tmux 3.8, through hooks that Daneel plans to ship in `integrations/` (your own work too if they write the same pane options); any agent that emits OSC 7501 (Codex, for example) in tmux's development version, expected in 3.9. Moving and continuing sessions work for Claude Code only, and need the project at the same path and commit on both machines plus a lease-based sync of the session files.
+- Optional: Claude Code or OpenCode for the agent states on tmux 3.8a, through hooks that Daneel plans to ship in `integrations/` (your own work too if they write the same pane options); any agent that emits OSC 7501 (Codex, for example) in tmux's development version, expected in 3.9. Moving and continuing sessions work for Claude Code only, and need the project at the same path and commit on both machines plus a lease-based sync of the session files.
 - Optional, for plugins: bubblewrap, and local model servers (whisper.cpp, llama.cpp or similar).
 
 ## The interface
@@ -268,7 +268,7 @@ Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
 
 ## Status and roadmap
 
-**What works today**, in the lab: real tmux 3.8 servers, several fake hosts on one machine and a NixOS virtual machine.
+**What works today**, in the lab: real tmux 3.8a servers, several fake hosts on one machine and a NixOS virtual machine.
 
 - **`daneel ls`** lists the tmux panes of every machine with the state of their agents, for people, for programs (`--json`) or for `fzf`. **`daneel doctor`** checks the configuration and every machine and says what a person has to fix.
 - **The service** (`daneel client run`) asks every machine over SSH every 2 seconds; a frozen one does not delay the others. Its key can be limited on each host to reading the list of panes.

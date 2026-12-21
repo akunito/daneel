@@ -44,16 +44,16 @@
       # The one tmux Daneel supports, here and nowhere else: what is developed and gated on, exported (lib.tmux) for a configuration that
       # pins its hosts' tmux to it. Moving it is scripts/tmux-upgrade's procedure, then one bump with the configuration's pin.
       tmuxSupported = {
-        version = "3.8";
-        hash = "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
+        version = "3.8a";
+        hash = "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
       };
 
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
         tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
-        # The next candidate, not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
+        # The next candidate (while there is none, the version just left: 3.8, whose crash tests/tmux_facts.rs shows), not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
         # only as DANEEL_TMUX_ALT, the server of another version that two tests need (client/server skew, doctor's warning).
-        tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
+        tmux-next = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
         inherit (pkgs)
           bash
           cargo
