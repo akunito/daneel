@@ -1,4 +1,10 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // Test code: a panic is the test failing (Cargo.toml lints).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
 //! Boards 37 to 40 against the popup: each test is one row of the fidelity table (docs/design-fidelity.md).
 
 use daneel_core::config::Explained;
