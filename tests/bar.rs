@@ -2252,8 +2252,8 @@ fn notifications_do_not_pile_up_when_none_can_be_closed() {
     the_fake(&calls, 1);
     wait_said(
         &l.h.runtime().join("daneel/notify"),
-        "the second is noted",
-        |t| t.starts_with("8\n"),
+        "the second is noted, and the one left behind",
+        |t| t.starts_with("8 7\n"),
     );
     l.set_state("host-b", "ask");
     wait_said(&said, "the third replaces the second", |t| {
