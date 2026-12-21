@@ -263,7 +263,7 @@ fn frozen_server_holds_the_output_of_a_dead_client() {
 /// Is the server gone after the program of a pane ended while a menu that was opened for that pane is open? `tmux`: the program for the server and
 /// its client, which is in a pane of `out`.
 fn dies_under_a_menu(out: &Server, tmux: &str, round: usize) -> bool {
-    let sock = out.root().join(format!("m{round}"));
+    let sock = out.root().join(format!("s.m{round}")); // `s.*`: a panic's clean-up finds it
     let sock = sock.to_str().expect("UTF-8");
     let go = out.root().join(format!("go{round}"));
     // no core of the server that is to die
@@ -334,13 +334,19 @@ fn dies_under_a_menu(out: &Server, tmux: &str, round: usize) -> bool {
         run(&["refresh-client", "-t", &client]);
     }
     let gone = !run(&["display-message", "-p", "#{pid}"]).status.success();
+    if !gone {
+        // still drawn, without its pane: that is what was to be survived
+        out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            t.contains("second item")
+        });
+    }
     run(&["kill-server"]);
     gone
 }
 
 /// tmux 3.8's server, with every session in it, died when the program of a pane ended while a menu opened for that pane was open: the menu kept the
 /// pane it was opened for and read it, freed, at its next drawing (menu.c, menu_reapply_styles; tmux's issue 5722, repaired in 3.8a). On private
-/// servers, 2026-12-21: 23 of 25 on 3.8, tmux's own menus too, 0 of 50 on 3.8a. It is why the supported one is 3.8a.
+/// servers, 2026-12-21: 23 of 25 on 3.8, tmux's own menus too, 0 of 75 on 3.8a. It is why the supported one is 3.8a.
 #[test]
 fn a_menu_outlives_the_pane_it_was_opened_for() {
     if !tmux_present() {
@@ -348,16 +354,21 @@ fn a_menu_outlives_the_pane_it_was_opened_for() {
     }
     let out = Server::start("menuend");
     out.ok(&["set-option", "-g", "remain-on-exit", "on"]);
-    for round in 0..10 {
+    // a round sees it on 3.8 in a third to nearly all cases, by the machine: 25 do not all miss it
+    for round in 0..25 {
         assert!(!dies_under_a_menu(&out, "tmux", round), "round {round}");
     }
-    // the check can fail: it does on 3.8 itself, while that is the other version at hand
-    let alt = std::env::var("DANEEL_TMUX_ALT").unwrap_or_default();
-    let version = Command::new(&alt).arg("-V").output();
-    if version.is_ok_and(|v| v.stdout == b"tmux 3.8\n") {
-        let died = (10..30).any(|round| dies_under_a_menu(&out, &alt, round));
+    // The check can fail: it does on 3.8 itself, which is there as long as nix/versions.txt says that the other version is 3.8. When that moves, this
+    // half goes, and the commit says so (docs/tmux-versions.md, Upgrading tmux).
+    let versions = include_str!("../nix/versions.txt");
+    if versions.lines().any(|l| l == "tmux-next 3.8") {
+        let Ok(alt) = std::env::var("DANEEL_TMUX_ALT") else {
+            eprintln!("note: DANEEL_TMUX_ALT unset, the crash itself not seen");
+            return;
+        };
+        let version = Command::new(&alt).arg("-V").output().expect("tmux -V");
+        assert_eq!(version.stdout, b"tmux 3.8\n", "DANEEL_TMUX_ALT is {alt}");
+        let died = (25..45).any(|round| dies_under_a_menu(&out, &alt, round));
         assert!(died, "20 rounds on 3.8, and its server lived");
-    } else {
-        eprintln!("note: DANEEL_TMUX_ALT is not 3.8, the crash itself not seen");
     }
 }
