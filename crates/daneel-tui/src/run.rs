@@ -81,6 +81,25 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
     redraw
 }
 
+/// Why the panel ended, written when it does, whichever way: `daneel/panel-end` under the runtime directory, one line (unix time, why),
+/// the last ending only. A popup that closes before it has drawn (seen in the gate, 3.7b and 3.8a) leaves nothing else to read.
+struct End {
+    file: std::path::PathBuf,
+    why: &'static str,
+}
+
+impl Drop for End {
+    fn drop(&mut self) {
+        if let Some(dir) = self.file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let _ = std::fs::write(&self.file, format!("{now} {}\n", self.why));
+    }
+}
+
 /// Until somebody closes it. `reload`: the configuration as it is by then.
 pub fn run(
     config: &Config,
@@ -96,6 +115,10 @@ pub fn run(
             "the configuration has no enabled hosts",
         ));
     }
+    let mut end = End {
+        file: runtime.join("daneel/panel-end"),
+        why: "an action of the panel",
+    };
     let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let (mut woken, mut waker) = std::io::pipe().map_err(failed)?;
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
@@ -113,7 +136,13 @@ pub fn run(
     panel.help = keys;
     panel.utc_offset(daneel_client::utc_offset());
     let service = runtime.to_owned();
-    let mut terminal = Terminal::open().map_err(failed)?;
+    let mut terminal = match Terminal::open() {
+        Ok(t) => t,
+        Err(e) => {
+            end.why = "no terminal";
+            return Err(failed(e));
+        }
+    };
     // board 29: a right click on a row opens its menu (a popup passes the mouse only once asked); without it the keys still do all
     let _ = terminal.mouse();
     let news = Arc::new(Mutex::new(News::default()));
@@ -183,6 +212,7 @@ pub fn run(
             let (w, h) = terminal.size();
             // Gone, and nobody left to tell.
             if terminal.show(panel.render(w, h)).is_err() {
+                end.why = "a draw failed";
                 return Ok(());
             }
             // Nothing is captured while the preview is hidden (under 80 columns): the worker would keep asking for it on every selection.
@@ -200,6 +230,7 @@ pub fn run(
             for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
                 match e {
                     Event::Quit => {
+                        end.why = terminal.quit_why();
                         return Ok(());
                     }
                     Event::Key(_) | Event::Mouse(_) => match match e {
@@ -209,6 +240,7 @@ pub fn run(
                     } {
                         Then::Stay => {}
                         Then::Close => {
+                            end.why = "closed by a key";
                             return Ok(());
                         }
                         Then::Open { server, pane } => match own::open(&mine, server, pane) {

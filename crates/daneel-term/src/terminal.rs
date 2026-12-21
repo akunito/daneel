@@ -48,6 +48,8 @@ pub struct Terminal {
     out: String,
     /// Asked for the mouse (`mouse`): asked again after the terminal was somebody else's.
     mouse: bool,
+    /// Why `wait` last said Quit (`quit_why`).
+    why: &'static str,
 }
 
 impl Terminal {
@@ -73,6 +75,7 @@ impl Terminal {
             shown: None,
             out: String::new(),
             mouse: false,
+            why: "",
         };
         let mut out = io::stdout().lock();
         out.write_all(ENTER.as_bytes())?;
@@ -107,6 +110,11 @@ impl Terminal {
         out.flush()
     }
 
+    /// Why the last Quit of `wait` came: a hangup, another signal, end of input, a failed read or poll; empty before one.
+    pub fn quit_why(&self) -> &'static str {
+        self.why
+    }
+
     /// Waits for something to happen, for `limit` at most.
     pub fn wait(&mut self, also: Option<BorrowedFd<'_>>, limit: Duration) -> Vec<Event> {
         let mut events = Vec::new();
@@ -127,6 +135,7 @@ impl Terminal {
             ];
             let ms = left.as_micros().div_ceil(1000).min(60_000) as i32;
             if daneel_sys::poll_fds(&mut fds, ms).is_err() {
+                self.why = "poll failed";
                 return vec![Event::Quit];
             }
             let [keys, signals, ready] = fds.map(|f| f.ready());
@@ -146,7 +155,21 @@ impl Terminal {
                         events.push(Event::Resize);
                         self.shown = None;
                     }
-                    _ => return vec![Event::Quit],
+                    Ok(n) => {
+                        let s = b[..n].iter().find(|s| !matches!(**s, SIGWINCH | SIGCONT));
+                        self.why = match s.copied() {
+                            Some(SIGHUP) => "hangup (SIGHUP)",
+                            Some(SIGTERM) => "SIGTERM",
+                            Some(SIGINT) => "SIGINT",
+                            Some(SIGQUIT) => "SIGQUIT",
+                            _ => "the signal pipe ended",
+                        };
+                        return vec![Event::Quit];
+                    }
+                    Err(_) => {
+                        self.why = "the signal pipe failed";
+                        return vec![Event::Quit];
+                    }
                 }
             }
             if keys {
@@ -158,7 +181,14 @@ impl Terminal {
                     }
                     Err(e) if e.kind() == ErrorKind::Interrupted => {}
                     // The popup is closed, or the window.
-                    _ => return vec![Event::Quit],
+                    Ok(_) => {
+                        self.why = "end of input (EOF)";
+                        return vec![Event::Quit];
+                    }
+                    Err(_) => {
+                        self.why = "a read of the terminal failed";
+                        return vec![Event::Quit];
+                    }
                 }
             } else if due.is_some_and(|d| d <= Instant::now()) {
                 self.input.flush(&mut got);

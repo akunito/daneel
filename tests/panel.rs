@@ -759,7 +759,7 @@ fn the_panes_of_this_machine() {
     wait_for(&s, |t| t.contains("rc 0"));
 
     // Two people look at it, and each goes where they say.
-    // Each popup's script says in panel.log that it started and how the panel ended, the h key that it was pressed, and a panel that ends with
+    // Each popup's script says in panel.log that it started, how the panel ended and why (its daneel/panel-end), the h key that it was pressed, and a panel that ends with
     // an error stays on the screen with its code. The gate on 3.8a (bar conf) twice showed only the shell's "$ x" 5 s after prefix h, with
     // nothing to tell whether the key, the popup or the panel failed; not reproduced in 80 runs here (20 of them on one busy CPU).
     let log = s.root().join("panel.log");
@@ -767,7 +767,7 @@ fn the_panes_of_this_machine() {
     std::fs::write(
         &script,
         format!(
-            "echo start >>{3}\nHOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nrc=$?\necho \"rc $rc\" >>{3}\n[ $rc = 0 ] || {{ echo \"panel rc $rc\"; sleep 30; }}\n",
+            "echo start >>{3}\nHOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nrc=$?\necho \"rc $rc: $(cat {1}/daneel/panel-end 2>/dev/null)\" >>{3}\n[ $rc = 0 ] || {{ echo \"panel rc $rc\"; sleep 30; }}\n",
             s.root().display(),
             runtime.display(),
             env!("CARGO_BIN_EXE_daneel"),
@@ -851,6 +851,42 @@ fn the_panes_of_this_machine() {
     press(0, &["Enter"]);
     sees(0, "DANEEL_CLIENT is not set");
     press(0, &["q"]);
+    // The panel says why it ended: a key here; a popup closed from outside is a hangup or the end of its input, never an action.
+    let logged = |what: &str, ends: &[&str]| {
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let log = std::fs::read_to_string(&log).unwrap_or_default();
+                let last = log.lines().last().unwrap_or("");
+                if last.starts_with("rc 0: ") && ends.iter().any(|e| last.ends_with(e)) {
+                    Ok(())
+                } else {
+                    Err(format!("{log:?}"))
+                }
+            },
+        );
+    };
+    logged("closed by a key", &[" closed by a key"]);
+    press(0, &["C-b", "h"]);
+    sees(0, "NEED YOU");
+    // Closed from outside, the popup's shell goes too (no "rc" line): the panel's own file says it.
+    s.ok(&["display-popup", "-C", "-c", ttys[0].trim()]);
+    let end = runtime.join("daneel/panel-end");
+    daneel_lab::until(
+        "the panel to say it was hung up",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(5),
+        || {
+            let why = std::fs::read_to_string(&end).unwrap_or_default();
+            if why.ends_with(" hangup (SIGHUP)\n") || why.ends_with(" end of input (EOF)\n") {
+                Ok(())
+            } else {
+                Err(format!("{why:?}"))
+            }
+        },
+    );
     // In a pane it is whoever looks at that pane.
     press(0, &["C-u", "clear; ", &bare, "Enter"]);
     sees(0, "NEED YOU");
