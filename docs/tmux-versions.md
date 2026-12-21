@@ -4,6 +4,16 @@
 
 Daneel supports one tmux, 3.8 (`tmuxSupported` in `flake.nix`, `nix/versions.txt`: `tmux`); 3.7b (`tmux-old`) stays in the gate until the last host's server from before 3.8 has restarted, and 3.8a (`tmux-next`) is the next candidate, run on demand. What the code relies on that was measured on the tmux versions the project has tested (3.7b, 3.8, 3.8a; 3.7c in `tests/tmux_facts.rs`). Nothing here is general knowledge about tmux: each item is one measurement recorded in this repository, with the date it was recorded and where to read it. "measured DATE" is the date of the commit that wrote the measurement down (or the date the source itself gives); the version is the one the source names. When a tmux is bumped, re-measure the items of the version concerned and edit the item the same day. Short hashes are commits (`git show HASH`); `file:line` is the line of the comment at the time of writing.
 
+## Upgrading tmux
+
+Daneel supports one tmux: `tmuxSupported` in `flake.nix` (mirrored by the `tmux` line of `nix/versions.txt`). The gate (`nix flake check`) runs on it, and on `tmux-old` for as long as hosts still run a server from before it. A candidate (`tmux-next`) is never in the gate: its checks are built on demand, so a new tmux release never turns the gate red by itself.
+
+To try a candidate, run `scripts/tmux-upgrade VERSION HASH` inside `nix develop`, with a clean working tree. Get the HASH with `nix-prefetch-url --unpack https://github.com/tmux/tmux/archive/refs/tags/VERSION.tar.gz`, then `nix hash convert --to sri --hash-algo sha256 <the hash it printed>` (checked on 3.8a: it gives the `tmux-next` hash of `flake.nix`). The script works on a temporary worktree of HEAD with `tmux-next` set to that version, so the repository is never edited.
+
+It builds the candidate, compares the stock key bindings of a fresh server of the supported tmux and of the candidate (a difference is information, not a failure), then builds `candidate.test-tmux-next` (the whole workspace with the candidate as server, which re-measures `tests/tmux_facts.rs`) and `candidate.tmux-bar-next` (the bar configuration loaded and probed on it), both locally because tmux-bar is a timing check. It prints the path of a report (`report.md` in a temporary directory, with one log per step beside it): the pin, the candidate's `tmux -V`, the keys diff, pass or fail per build with the names of failing tests, and the checklist below. It exits 0 only when both builds passed.
+
+What a person still does: read the keys diff; re-measure every item of this file that the candidate's run changed and edit it the same day; then move `tmuxSupported`, `nix/versions.txt` and the consuming configuration's own pin together in one bump (that configuration refuses a pair that disagrees). The old version becomes `tmux-old` only if hosts still run it.
+
 ## Formats and escaping
 
 1. `new-window -n`, `new-window -c` and `rename-window` expand formats in their argument: `#{pane_id}r` became `%0r` and `#(…)` became nothing, so every `#` is doubled. Measured 2026-12-14 on 3.7b and 3.8a. `crates/daneel-transport/src/local.rs:87`, `agent/daneel-agent:207`, `2c0ea9b`, `1d182d8`.

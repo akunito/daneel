@@ -1,0 +1,185 @@
+#!/bin/sh
+# Runs the next tmux candidate through everything the gate does not: `tmux-upgrade VERSION HASH` inside `nix develop`, e.g. 3.9 sha256-...=
+# Works on a temporary worktree of HEAD with flake.nix's `tmux-next` and nix/versions.txt's `tmux-next` line set to VERSION/HASH (nothing is committed,
+# the repository is not touched), diffs the stock key bindings of the supported tmux against the candidate's, and builds
+# .#candidate.test-tmux-next and .#candidate.tmux-bar-next. Everything goes to ${TMPDIR:-/tmp}/daneel-tmux-upgrade-VERSION-<time>-<random>/: report.md and one log per step.
+# Both builds run locally (--option builders ''): tmux-bar is a timing check. Exit 0 only when both builds passed.
+set -eu
+if [ "$#" -ne 2 ]; then
+	echo "usage: scripts/tmux-upgrade VERSION HASH   (VERSION like 3.9 or 3.9a, HASH an SRI sha256-...)" >&2
+	exit 2
+fi
+ver=$1
+hash=$2
+case $ver in
+[0-9]*.[0-9]* | [0-9]*.[0-9]*[a-z]) ;;
+*) echo "tmux-upgrade: VERSION '$ver' is not like 3.9 or 3.9a" >&2; exit 2 ;;
+esac
+case $ver in *[!0-9a-z.]* | *..*) echo "tmux-upgrade: VERSION '$ver' is not like 3.9 or 3.9a" >&2; exit 2 ;; esac
+case $hash in
+sha256-?*) ;;
+*) echo "tmux-upgrade: HASH must start with sha256-" >&2; exit 2 ;;
+esac
+case $hash in *[!A-Za-z0-9+/=-]*) echo "tmux-upgrade: HASH has characters outside base64" >&2; exit 2 ;; esac
+
+cd "$(git rev-parse --show-toplevel)"
+if [ -n "$(git status --porcelain)" ]; then
+	echo "tmux-upgrade: the working tree is dirty: commit or stash first, so that the candidate is tested on a commit" >&2
+	exit 1
+fi
+supported=$(sed -n 's/^tmux \(.*\)$/\1/p' nix/versions.txt)
+if [ "$(tmux -V 2>/dev/null)" != "tmux $supported" ]; then
+	echo "tmux-upgrade: 'tmux -V' is not 'tmux $supported' (the tmux line of nix/versions.txt): run it inside 'nix develop'" >&2
+	exit 1
+fi
+
+repo=$PWD
+dir=$(mktemp -d "${TMPDIR:-/tmp}/daneel-tmux-upgrade-$ver-$(date +%Y%m%d-%H%M%S)-XXXXXX")
+wt=$dir/wt
+rep=$dir/report.md
+sock=$dir/s
+# shellcheck disable=SC2329 # runs from the EXIT trap
+cleanup() {
+	rc=$?
+	trap - EXIT INT TERM
+	for s in "$sock/cur" "$sock/next"; do
+		if [ -S "$s" ]; then
+			tmux -S "$s" kill-server >/dev/null 2>&1 || true
+		fi
+	done
+	rm -rf "$sock"
+	git -C "$repo" worktree remove --force "$wt" >/dev/null 2>&1 || true
+	git -C "$repo" worktree prune
+	echo "tmux-upgrade: report $rep (exit $rc)"
+	exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+echo "tmux-upgrade: report $rep"
+{
+	echo "# tmux upgrade: $ver"
+	echo
+	echo "Supported tmux $supported, candidate $ver ($hash), commit $(git rev-parse --short HEAD), $(date -u +%Y-%m-%dT%H:%M:%SZ). Logs beside this file."
+} >"$rep"
+
+fail=0
+# the worktree with the candidate's pin
+git worktree add --detach "$wt" HEAD >"$dir/worktree.log" 2>&1
+subst() {
+	# subst FILE GREP-PATTERN SED-EXPR: the line must exist exactly once
+	n=$(grep -c -e "$2" "$1" || true)
+	if [ "$n" -ne 1 ]; then
+		echo "tmux-upgrade: $1 has $n lines matching '$2', expected exactly 1" >&2
+		return 1
+	fi
+	sed -i "$3" "$1"
+}
+subst "$wt/flake.nix" '^ *tmux-next = tmuxAt pkgs "[^"]*" "[^"]*";$' \
+	"s|^\\( *tmux-next = tmuxAt pkgs \\)\"[^\"]*\" \"[^\"]*\";\$|\\1\"$ver\" \"$hash\";|"
+subst "$wt/nix/versions.txt" '^tmux-next ' "s|^tmux-next .*\$|tmux-next $ver|"
+git -C "$wt" add -A
+{
+	echo
+	echo "## Pin"
+	echo
+	git -C "$wt" diff --cached -U0 -- flake.nix nix/versions.txt | grep '^[-+][^-+]' | sed 's/^/    /' || true
+} >>"$rep"
+
+# the candidate's tmux binary, from the same recipe as tmuxAt in flake.nix
+echo "tmux-upgrade: building tmux $ver"
+rc=0
+nix build --no-link --print-out-paths --impure --option builders '' --expr "let f = builtins.getFlake \"git+file://$wt\"; p = f.inputs.nixpkgs.legacyPackages.x86_64-linux; in p.tmux.overrideAttrs { version = \"$ver\"; src = p.fetchFromGitHub { owner = \"tmux\"; repo = \"tmux\"; rev = \"$ver\"; hash = \"$hash\"; }; }" >"$dir/tmux-build.out" 2>"$dir/tmux-build.log" || rc=$?
+out=$(tail -n 1 "$dir/tmux-build.out" 2>/dev/null || true)
+if [ "$rc" -ne 0 ] || [ ! -x "$out/bin/tmux" ]; then
+	{
+		echo
+		echo "## Candidate tmux: FAILED to build (log tmux-build.log; a wrong HASH shows as a hash mismatch there)"
+		echo
+		grep -E 'error:|specified:|got:' "$dir/tmux-build.log" | sed 's/^/    /' || true
+	} >>"$rep"
+	echo "tmux-upgrade: the candidate tmux did not build, see $dir/tmux-build.log" >&2
+	exit 1
+fi
+cand=$out/bin/tmux
+got=$("$cand" -V)
+{
+	echo
+	echo "## Candidate tmux"
+	echo
+	echo "    $cand: $got"
+} >>"$rep"
+if [ "$got" != "tmux $ver" ]; then
+	echo "- FAIL: expected 'tmux $ver'" >>"$rep"
+	echo "tmux-upgrade: the candidate says '$got', not 'tmux $ver'" >&2
+	exit 1
+fi
+
+# stock keys, a fresh server of each; the socket path must stay under sun_path's 108 bytes
+echo "tmux-upgrade: stock keys"
+if [ "${#dir}" -gt 70 ]; then
+	sock=$(mktemp -d /tmp/dtu-XXXXXX)
+fi
+mkdir -p "$sock"
+for which in cur next; do
+	if [ "$which" = cur ]; then bin=tmux; else bin=$cand; fi
+	"$bin" -S "$sock/$which" -f /dev/null new-session -d
+	"$bin" -S "$sock/$which" set -g default-shell /bin/sh
+	"$bin" -S "$sock/$which" list-keys >"$dir/keys-$which.txt"
+	"$bin" -S "$sock/$which" kill-server
+	rm -f "$sock/$which"
+done
+rm -rf "$sock"
+diff -u "$dir/keys-cur.txt" "$dir/keys-next.txt" >"$dir/keys.diff" || true
+nd=$(grep -c '^[-+][^-+]' "$dir/keys.diff" || true)
+{
+	echo
+	echo "## Stock keys (list-keys of a fresh server, supported against candidate)"
+	echo
+	echo "$(wc -l <"$dir/keys-cur.txt") bindings now, $(wc -l <"$dir/keys-next.txt") on the candidate, $nd changed lines (information, not a failure; full diff keys.diff)."
+	if [ "$nd" -gt 0 ]; then
+		echo
+		grep '^[-+][^-+]' "$dir/keys.diff" | sed 's/^/    /'
+	fi
+} >>"$rep"
+"$repo/lab/check-live-tmux-dir" >"$dir/live-dir.log" 2>&1 || {
+	echo "- FAIL: lab/check-live-tmux-dir (live-dir.log)" >>"$rep"
+	fail=1
+}
+
+echo >>"$rep"
+echo "## Candidate builds" >>"$rep"
+for check in test-tmux-next tmux-bar-next; do
+	echo "tmux-upgrade: building $check"
+	rc=0
+	nice -n 10 nix build -L --no-link --option builders '' "$wt#candidate.$check" >"$dir/$check.log" 2>&1 || rc=$?
+	if [ "$rc" -eq 0 ]; then
+		{ echo; echo "- $check: PASS (log $check.log)"; } >>"$rep"
+	else
+		fail=1
+		{
+			echo
+			echo "- $check: FAIL, nix exit $rc (log $check.log)"
+			grep -E '\.\.\. FAILED|panicked at|^error:' "$dir/$check.log" | sort -u | head -n 40 | sed 's/^/    /' || true
+		} >>"$rep"
+	fi
+done
+"$repo/lab/check-live-tmux-dir" >"$dir/live-dir-after.log" 2>&1 || {
+	echo "- FAIL: lab/check-live-tmux-dir after the builds (live-dir-after.log)" >>"$rep"
+	fail=1
+}
+
+cat >>"$rep" <<EOT
+
+## Still to do by a person
+
+1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf (and a pane-stock-VERSION.conf) and the bar's comparison updated.
+2. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
+3. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees.
+4. The old version becomes tmux-old only if hosts still run it; otherwise drop it.
+EOT
+if [ "$fail" -eq 0 ]; then
+	echo "Result: both candidate builds passed." | tee -a "$rep"
+else
+	echo "Result: FAILED, see the report." | tee -a "$rep"
+fi
+exit "$fail"
