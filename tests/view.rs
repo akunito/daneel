@@ -194,6 +194,53 @@ fn it_shows_the_window_and_passes_the_keys() {
     assert_eq!(t.views(), 0);
 }
 
+/// A third word, `where`, puts the window's index and its folder after its name; without it, or with a word that this agent does not know (one of a
+/// later client), the title is what it was. A folder's name is anybody's: no `|` of it, nor a control character, which tmux writes as it is.
+#[test]
+fn the_title_says_where_to_who_asks() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vwhere", AGENT);
+    let dir = t.there.root().join("a|b\x1b]2;x\x07c");
+    std::fs::create_dir(&dir).expect("mkdir");
+    let run = format!("cd {}/a*c && exec cat", t.there.root().display());
+    t.there.ok(&["respawn-pane", "-k", "-t", "lab:1", &run]);
+    t.there.ok(&["rename-window", "-t", "lab:1", "web"]);
+    t.there.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "lab:1",
+            "#{pane_current_command}",
+        ],
+        |c| c == "cat",
+    );
+    for (word, want) in [
+        ("", "|web"),
+        (" later", "|web"),
+        (" where", "|web|1 a_b_]2;x_c"),
+    ] {
+        let pane = t.pane("lab:1");
+        let line = t.line(&t.server(), &pane);
+        let line = line.replace(&format!(" {pane};"), &format!(" {pane}{word};"));
+        t.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+        t.here.wait(
+            &["display-message", "-p", "-t", "lab:0", "#{pane_title}"],
+            |g| g == want,
+        );
+    }
+    // the index as it is there now, once tmux looks at the title again: a state or a name that changes (the output of a program is not enough)
+    t.there.ok(&["move-window", "-s", "lab:1", "-t", "lab:7"]);
+    t.there
+        .ok(&["set-option", "-p", "-t", "lab:7", "@claude", ""]);
+    t.here.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{pane_title}"],
+        |g| g == "|web|7 a_b_]2;x_c",
+    );
+}
+
 /// Opens and closes a view in every way there is; gives what ran of the hooks of whoever uses that server while it was closed.
 fn hooks(test: &str, script: &str) -> String {
     let t = Two::new(test, script);

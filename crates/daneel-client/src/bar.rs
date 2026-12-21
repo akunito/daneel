@@ -52,11 +52,11 @@ macro_rules! view_input {
         view_room!("59", "3")
     };
 }
-/// "viewed from SELF" besides.
+/// "viewed from SELF" besides, with 30 columns for the place and the name.
 macro_rules! view_self {
     () => {
         concat!(
-            "#{&&:#{DANEEL_SELF},#{e|>=|:#{pane_width},#{e|+|:#{e|+|:74,#{w:DANEEL_SELF}},#{e|*|:3,#{w:@daneel_host}}}}}"
+            "#{&&:#{DANEEL_SELF},#{e|>=|:#{pane_width},#{e|+|:#{e|+|:92,#{w:DANEEL_SELF}},#{e|*|:3,#{w:@daneel_host}}}}}"
         )
     };
 }
@@ -73,12 +73,23 @@ macro_rules! view_left {
     };
 }
 
-/// The header of a view tab (its pane-border-format, board 45): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME`
-/// while the view is live and `off|HOST` after it ended (matched whole: the remote's state word cannot claim it), and anything without a `|` is a view
+/// Does the title say where the window is, and is there room for all of it: `FOLDER › INDEX:NAME`, two columns more than `NAME|INDEX FOLDER`?
+macro_rules! view_where {
+    () => {
+        concat!(
+            "#{&&:#{m/r:[|][0-9]+ [^|]*$,#{pane_title}},#{e|>=|:",
+            view_left!(),
+            ",#{e|+|:2,#{w:#{s/^[^|]*[|]//:#{q/h:pane_title}}}}}}"
+        )
+    };
+}
+
+/// The header of a view tab (its pane-border-format, board 45): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME`,
+/// or `STATE|NAME|INDEX FOLDER` from an agent that knows `where`, while the view is live and `off|HOST` after it ended (matched whole: the remote's state word cannot claim it), and anything without a `|` is a view
 /// still connecting. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
 /// The line under it is the board's: purple live, yellow connecting, grey and dashed lost; an underline of its own colour over the row, which the
 /// blanks at the end fill (tmux cuts them at the pane's width, and draws them in place of its border; measured on 3.8). A terminal without
-/// coloured underlines has it in the text's colour. What does not fit goes in this order: "viewed from", "input goes to" with the machine's name in
+/// coloured underlines has it in the text's colour. What does not fit goes in this order: "viewed from", the folder and the index, "input goes to" with the machine's name in
 /// the state (the chip has it), the end of the tab's name down to 8 columns. The state is whole from 36 columns and the machine's name on.
 pub const VIEW_HEADER: &str = concat!(
     "#{?#{==:#{pane_title},off|#{@daneel_host}},",
@@ -86,11 +97,13 @@ pub const VIEW_HEADER: &str = concat!(
     "\u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes",
     ",#{?#{m:*|*,#{pane_title}},",
     view_chip!("#[underscore]#[us=#c49bff]"),
-    "#[fg=#eef2f7]#[bold]#{=/#{?#{e|<|:",
+    "#{?",
+    view_where!(),
+    ",#{s/^[0-9]+ //:#{s/^.*[|]//:#{q/h:pane_title}}} \u{203a} #[fg=#eef2f7]#[bold]#{s/ .*$//:#{s/^.*[|]//:#{q/h:pane_title}}}:,#[fg=#eef2f7]#[bold]}#{=/#{?#{e|<|:",
     view_left!(),
     ",8},8,",
     view_left!(),
-    "}/\u{2026}:#{s/^[^|]*[|]//:#{q/h:pane_title}}}#[nobold]#[fg=#949dad]",
+    "}/\u{2026}:#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:#{q/h:pane_title}}}#[nobold]#[fg=#949dad]",
     "#{?",
     view_self!(),
     ", \u{b7} viewed from #{DANEEL_SELF},}",

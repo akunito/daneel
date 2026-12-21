@@ -3722,6 +3722,21 @@ fn the_view_header_says_where_and_what() {
             live("a,b}c", " \u{b7} \u{2713} host-b: done"),
             None,
         ),
+        // the window's index and its folder after the name, from an agent that was asked for them (board 45: host, project, window)
+        (
+            "ask|web|4 mobile",
+            live("mobile \u{203a} 4:web", " \u{b7} ! host-b: asks"),
+            Some(plate.clone()),
+        ),
+        (
+            "|a|b|12 two words",
+            live("two words \u{203a} 12:a|b", ""),
+            None,
+        ),
+        // the window is in another session by now: no index
+        ("|web| mobile", live("web", ""), None),
+        // a name that ends in a | and something else than those two
+        ("|a|b c", live("a|b c", ""), None),
         // the remote's state word cannot claim the lost line: only the tab's own `off|HOST` is it
         ("off|mobile", live("mobile", ""), None),
         (
@@ -3768,19 +3783,29 @@ fn the_view_header_says_where_and_what() {
     // the one `#[` more is the name's own, as `##[`: text to the style parser
     assert_eq!(plain.matches("#[").count() + 1, bad.matches("#[").count());
 
-    // what does not fit goes, the state last: 74 columns of words, three times host-b and host-a leave 12 for the name; without "viewed from" 59
+    // what does not fit goes, the state last: 92 columns of words, three times host-b and host-a leave 30 for the place; without "viewed from" 59
+    // leave 12 for the name
     let at = |w: &str, title: &str| {
         wide(w);
         said(title)
     };
     let rest = "\u{b7} input goes to host-b \u{b7} ! host-b: asks";
-    assert!(at("98", "ask|web").contains("viewed from host-a"));
-    assert_eq!(at("97", "ask|web"), format!(" host-b  \u{203a} web {rest}"));
+    assert!(at("116", "ask|web").contains("viewed from host-a"));
+    assert_eq!(
+        at("115", "ask|web"),
+        format!(" host-b  \u{203a} web {rest}")
+    );
     assert_eq!(at("77", "ask|web"), format!(" host-b  \u{203a} web {rest}"));
     assert_eq!(at("76", "ask|web"), " host-b  \u{203a} web \u{b7} ! asks");
+    // the project and the index go as one, before "input goes to", and never in part: 47 and three times host-b leave 18 for them and the name
+    let place = "ask|web|4 mobile";
+    let full = format!(" host-b  \u{203a} mobile \u{203a} 4:web {rest}");
+    assert_eq!(at("115", place), full);
+    assert_eq!(at("79", place), full);
+    assert_eq!(at("78", place), format!(" host-b  \u{203a} web {rest}"));
     // the longest state and name the agent sends, at every width (tmux's border takes two columns): the state is whole
     let name = "a".repeat(40);
-    let title = format!("blocked:permission|{name}");
+    let title = format!("blocked:permission|{name}|123 {}", "p".repeat(20));
     raw(&title);
     for w in 42..=170 {
         wide(&w.to_string());
@@ -3789,6 +3814,8 @@ fn the_view_header_says_where_and_what() {
         assert!(text.chars().count() <= w - 2, "{w}: {text}");
         let shown = text.chars().filter(|c| *c == 'a').count();
         assert!(shown >= 7, "{w}: {text}");
+        let folder = text.chars().filter(|c| *c == 'p').count();
+        assert!([1, 2, 21, 22].contains(&folder), "{w}: {text}");
     }
     wide("170");
     assert!(said(&title).contains(&name));

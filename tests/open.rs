@@ -280,7 +280,7 @@ fn a_tab_for_each_and_only_one() {
     // Its name and what its agent does are the title, as they are there.
     d.wait(
         &["display-message", "-p", "-t", "main:1", "#{pane_title}"],
-        |t| t == "|x'$(x) #{pid}",
+        |t| t.starts_with("|x'$(x) #{pid}|1 "),
     );
     // The same again: the tab that there is.
     d.here(&["select-window", "-t", "main:0"]);

@@ -268,7 +268,8 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
     ] {
         c.arg("-o").arg(o);
     }
-    let call = quote::join([host.agent.as_str(), "view", server, pane]);
+    // `where`: its window's index and folder in the title too; an agent of before ignores the word
+    let call = quote::join([host.agent.as_str(), "view", server, pane, "where"]);
     c.arg("--").arg(&host.ssh).arg(call);
     // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
     // write, no passthrough). ssh keeps the terminal on stdin: raw mode and the window's size are read there (OpenSSH 10.5p1: sshtty.c

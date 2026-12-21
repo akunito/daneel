@@ -4,7 +4,8 @@
 #   daneel-agent hello | snapshot [NONCE]
 #   daneel-agent view SERVER PANE     shows the pane's window in this terminal; SERVER is `<pid>-<start time>`, so that it is never another pane with the
 #                                     same number. Exit status: 0 the window is gone or the client was detached, 20 another server by now, 21 no such
-#                                     pane, 22 no server answers, 1 its server ended
+#                                     pane, 22 no server answers, 1 its server ended. A third word `where`: the terminal's title says where the window
+#                                     is too, `|INDEX FOLDER`; any other is ignored, as an agent of before ignores this one
 #   daneel-agent history SERVER PANE ANSI FROM NONCE
 #                                     the pane's whole history (FROM `-`) or its last FROM lines, with colours when ANSI is 1, for `daneel export`: the
 #                                     server's id, the pane's windows (1 where it is the user's own, 0 in a view), `daneel-history-NONCE`, the text and
@@ -110,6 +111,9 @@ ask() {
 # What the terminal's title says, for the tab that shows it: the state of the pane's agent, and its window's name. Not that of other programs: with no
 # status line the title is only looked at again when something is drawn, which the end of a program need not do.
 VIEW_TITLE='#{?#{m/r:^(claude|opencode|bwrap)$,#{pane_current_command}},#{@claude},}|#{=40:window_name}'
+# For a client that asks for it (one of before would show it as part of the name), after a `|`: the window's index, a blank and its folder, without
+# a `|` or a control character, which tmux writes as they are in a title. Real bytes, by printf, as the generated formats.
+VIEW_FOLDER=$(printf '#{=20;s/[|\001-\037\177]/_/;b:pane_current_path}')
 VIEW_SEEN='#{m/r:^(done|wait)$,#{@claude}}'
 
 # A session of its own, which has that one window in common with the pane's, and ends with its client. Not a session group: that has every window, and
@@ -136,6 +140,9 @@ view_on() {
 	window=${found%% *}
 	from=${found#* }
 	view=_dnl_$$
+	# the index as it is now in the session that has the pane: in the view's own the window is always the first
+	[ "$asked" != where ] ||
+		VIEW_TITLE="$VIEW_TITLE|#{S:#{?#{==:#{session_id},$from},#{W:#{?#{==:#{window_id},$window},#{window_index},}},}} $VIEW_FOLDER"
 	# A hangup (its terminal or ssh goes) reaches this shell with the client: tmux's client takes it as it takes TERM (client.c, 3.7b and 3.8: MSG_EXITING,
 	# exit 1), when client-detached often finds no session; the rename below is then what closes the view, so this shell must live through it. tmux
 	# sets its own handler (libevent's signal_add), so the client still goes. Without it a view stayed now and then (tests/view.rs, the HUP way).
@@ -170,6 +177,7 @@ view_on() {
 view() {
 	case $1 in '' | *[!0-9-]*) fail bad_server 2 ;; esac
 	case $2 in '' | *[!0-9]*) fail bad_pane 2 ;; esac
+	asked=$3
 	limits
 	NL='
 '
@@ -491,7 +499,7 @@ main() {
 	# set here, never from the environment: a real new is never only a check
 	check_only=0
 	if [ "$verb" = view ]; then
-		view "${2-}" "${3-}" <&4
+		view "${2-}" "${3-}" "${4-}" <&4
 	fi
 	# Before the forced key's branch, as view: under that key the first word is always `forced`.
 	if [ "$verb" = history ]; then

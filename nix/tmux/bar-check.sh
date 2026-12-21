@@ -236,6 +236,9 @@ for t in $TMUXES; do
   }
   # the tab's mark with the cursor in either: what the agent in the pane of here waits for; nothing of a view that has not said it yet
   # (its title may have a | too)
+  # and the tab's name is the window's there, without the index and the folder that the view's title has after it
+  tm select-pane -t "$vp" -T 'busy|web|4 mobile'; nm=$(tm display -p -t "$vp" '#{E:window-status-format}'); tm select-pane -t "$vp" -T ''
+  case $nm in *'|4'*|*mobile*) echo "$t: a view tab's name: $nm" >&2; exit 1 ;; *' web'*) ;; *) echo "$t: a view tab without its name: $nm" >&2; exit 1 ;; esac
   tm set -p -t "$sp" @claude blocked:permission; tm select-pane -t "$sp" -T 'docs | api'
   marks="$(tm display -p -t "$vp" '#{E:@daneel_tab_state}')/$(tm display -p -t "$sp" '#{E:@daneel_tab_state}')"
   g=; for p in "$vp" "$sp"; do for i in Split Close; do g="$g$(greyed "$p" "$i")"; done; done
