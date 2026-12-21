@@ -955,12 +955,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 .find(|h| h.name == name)
                 .ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
             let f = daneel_client::fix::fix(&c, host, runtime().as_deref());
-            let mut text = String::new();
-            for (_, l) in &f.lines {
-                text.push_str(l);
-                text.push('\n');
-            }
-            Ok(Output::ok(text, f.to_json()))
+            Ok(Output::ok(f.text(), f.to_json()))
         }
         // Board 27's "Connect now": the service tries that host at once.
         #[cfg(feature = "client")]

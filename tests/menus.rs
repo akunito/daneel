@@ -18,11 +18,11 @@ const HOSTS: [&str; 5] = ["host-a", "host-b", "host-c", "host-d", "host-e"];
 
 /// The bar's panel popup as bar.nix writes it (two sizes, `@ARGS@` after the subcommand), and the palette's, which is that with `palette`.
 const PANEL: &str = concat!(
-    r##"if -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E -E -b rounded -w 96% -h 90% -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL panel @ARGS@'" } "##,
+    r##"if -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E -E -b rounded -w #{?#{e|<|:#{client_width},80},100%,96%} -h 90% -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL panel @ARGS@'" } "##,
     r##"{ run-shell -C "display-popup -E -E -b rounded -w 60% -h 70% -y '##{e|+|:##{popup_height},3}' -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL panel @ARGS@'" }"##
 );
 const PALETTE: &str = concat!(
-    r##"if -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E -E -b rounded -w 96% -h 90% -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL palette'" } "##,
+    r##"if -F "#{e|<|:#{client_width},140}" { run-shell -C "display-popup -E -E -b rounded -w #{?#{e|<|:#{client_width},80},100%,96%} -h 90% -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL palette'" } "##,
     r##"{ run-shell -C "display-popup -E -E -b rounded -w 60% -h 70% -y '##{e|+|:##{popup_height},3}' -e DANEEL_CLIENT=#{client_name} '/bin/DANEEL palette'" }"##
 );
 

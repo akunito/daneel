@@ -128,7 +128,13 @@ impl Panel {
         for y in 0..h {
             f.paint(y, on(text_style(), theme::panel()));
         }
-        let head = if h >= 10 && w >= 30 { 3 } else { 0 };
+        // board 48: under 80 columns the filter row shows only while a filter is typed or set
+        let search = w >= 80 || self.typing || self.narrowed() || self.help || self.missed_open;
+        let head = if h >= 10 && w >= 30 {
+            2 + usize::from(search)
+        } else {
+            0
+        };
         let foot = usize::from(h >= 2);
         // 22 rows for 6 lines: the list keeps 16 whatever the preview takes. Under 80 columns there is no room for it.
         let look = if self.preview_drawn(w, h) {
@@ -139,8 +145,10 @@ impl Panel {
         let body = h - head - foot - look;
         if head > 0 {
             self.title(&mut f);
-            self.search(&mut f, 1);
-            rule(&mut f, 2);
+            if search {
+                self.search(&mut f, 1);
+            }
+            rule(&mut f, head - 1);
         }
         self.page = body;
         if self.help {
@@ -171,6 +179,11 @@ impl Panel {
             }
         }
         f
+    }
+
+    /// The selected row's detail line: 1 where the body has 6 rows or more, and the panel 56 columns (board 48 draws no third line under it).
+    pub(crate) fn detail_rows(&self, body: usize, w: usize) -> usize {
+        usize::from(body >= 6 && w >= 56 && self.selected().is_some())
     }
 
     /// Whether the preview is drawn: some lines asked for, 80 columns or more, tall enough for them, and not the help. One predicate for
@@ -417,7 +430,12 @@ impl Panel {
         let hosts = self.hosts.len();
         let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
-        let mut rest = format!(" · {hosts} host{s} · {online} online");
+        // board 43: every host online is no news
+        let mut rest = if online == hosts {
+            format!(" · {hosts} host{s}")
+        } else {
+            format!(" · {hosts} host{s} · {online} online")
+        };
         // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
         let room = f.width().saturating_sub(6);
         if x + columns(&rest) > room
@@ -621,7 +639,8 @@ impl Panel {
         // a page is what the list has left
         self.page = body;
         // More about the selected one takes a line of its own, below it.
-        let more = usize::from(body >= 6 && self.selected().is_some());
+        // (under 56 columns a queue row already has its words on a line of their own: board 48 draws no third)
+        let more = self.detail_rows(body, w);
         let first = match self.lines.get(self.at.wrapping_sub(1)) {
             Some(Line::Pane { .. }) | None => self.at,
             // With the heading, where that is right above.
@@ -907,7 +926,7 @@ impl Panel {
                 if waiting {
                     c.host = c.host.max(columns(self.label(&h.name)));
                 }
-                c.place = c.place.max(columns(&place(h, p, w >= 80)));
+                c.place = c.place.max(columns(&place(h, p, Say::row(waiting, w))));
                 c.path = c.path.max(columns(&self.path(h, p)));
             }
         }
@@ -962,7 +981,8 @@ impl Panel {
         let age = self.age(p);
         // Its number last, where the line ends.
         let end = if w > 30 { w - 6 } else { w };
-        let place = place(h, p, w >= 80);
+        let narrow = waiting && w < 80;
+        let place = place(h, p, Say::row(waiting, w));
         if !c.text {
             f.put(x, y, &place, name, end.saturating_sub(x));
         } else {
@@ -973,6 +993,7 @@ impl Panel {
                 x += c.path + 2;
             }
             let mut end = end;
+            let mut stale_said = false;
             if waiting
                 && !fresh
                 && let Some(a) = h.age
@@ -982,9 +1003,14 @@ impl Panel {
                 if x + 20 + wide < end {
                     f.put(end - wide, y, &t, faint_style(), wide);
                     end -= wide + 2;
+                    stale_said = true;
                 }
             }
-            let (what, style) = work(p, waiting, self.now, self.utc_offset);
+            let (mut what, style) = work(p, waiting, narrow, self.now, self.utc_offset);
+            // board 48: the state of a stale host's row says so after the words, where the right edge has not said it
+            if narrow && !fresh && !stale_said {
+                what.push_str(" · stale");
+            }
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
@@ -1014,7 +1040,7 @@ impl Panel {
         f.put(4, y, self.label(&h.name), name, c.host);
         let x = 4 + c.host + 1;
         let end = if w > 30 { w - 6 } else { w };
-        f.put(x, y, &place(h, p, false), name, end.saturating_sub(x));
+        f.put(x, y, &place(h, p, Say::Short), name, end.saturating_sub(x));
         if let Some(t) = self.age(p).filter(|_| w > 30) {
             f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
         }
@@ -1027,7 +1053,7 @@ impl Panel {
         }
         let h = &self.hosts[at.0];
         let p = &h.panes[at.1];
-        let (what, _) = work(p, true, self.now, self.utc_offset);
+        let (what, _) = work(p, true, true, self.now, self.utc_offset);
         f.put(4, y, &what, faint_style(), f.width().saturating_sub(4));
     }
 
@@ -1064,7 +1090,7 @@ impl Panel {
         }
     }
 
-    fn path(&self, h: &HostPanes, p: &PaneRow) -> String {
+    pub(crate) fn path(&self, h: &HostPanes, p: &PaneRow) -> String {
         let own = self.own.name.as_deref() == Some(&h.name);
         let rest = self.own.home.as_deref().filter(|_| own);
         match rest.and_then(|home| p.path.strip_prefix(home)) {
@@ -1171,7 +1197,7 @@ impl Panel {
                 Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
                 // a shell is no row and no count unless panel.show_shells (ANSWER panel-shells (b))
-                None if p.state.is_some() || self.show_shells => idle += 1,
+                None if (p.state.is_some() || self.show_shells) && w >= 80 => idle += 1,
                 None => {}
             }
         }
@@ -1214,7 +1240,13 @@ impl Panel {
             faint_style(),
             w,
         );
-        let x = f.put(x, y + 1, &place(h, p, w >= 80), faint_style(), w / 2);
+        let x = f.put(
+            x,
+            y + 1,
+            &place(h, p, Say::row(false, w)),
+            faint_style(),
+            w / 2,
+        );
         let Some((server, pane)) = self.local() else {
             f.put(
                 x,
@@ -1345,6 +1377,39 @@ impl Panel {
             }
             return;
         }
+        // board 43 A: nothing to open; the way on is a new session
+        if self.calm && !self.lines.is_empty() {
+            let close = if self.has_key("close", "Esc") {
+                "esc".to_owned()
+            } else {
+                self.key_of("close")
+            };
+            let all = [
+                (self.key_of("new"), "new session on a host…"),
+                (self.key_of("help"), "keys"),
+                (close, "close"),
+            ];
+            let gap = 3;
+            let need = |skip: usize| {
+                all.iter()
+                    .enumerate()
+                    .filter(|(i, k)| *i >= skip && !k.0.is_empty())
+                    .map(|(_, k)| columns(&k.0) + 1 + columns(k.1) + gap)
+                    .sum::<usize>()
+            };
+            let skip = usize::from(x + need(0) > w);
+            let last = all.iter().rposition(|k| !k.0.is_empty());
+            for (i, (k, label)) in all.iter().enumerate() {
+                if i >= skip && !k.is_empty() {
+                    x = hint(f, x, y, k, label);
+                    // board 48: under 80 columns the hints are apart by a dot
+                    if w < 80 && Some(i) != last {
+                        f.put(x - 2, y, "·", faint_style(), w);
+                    }
+                }
+            }
+            return;
+        }
         // A very narrow panel: only open and keys; the keys hint always, open only where its key is bound.
         if w < 45 {
             let mut x = 1;
@@ -1360,6 +1425,9 @@ impl Panel {
                 f.put(x + 1, y, "keys", faint_style(), w);
             }
             return;
+        }
+        if w < 80 {
+            return self.status_narrow(f, y, x);
         }
         // In this order, as many as there is room for; never without the last.
         // Board Panel's footer, of what is built: ⏎ open · x seen · z snooze · / filter · ! state · ? keys · ←→ hosts. As many as there is
@@ -1418,6 +1486,68 @@ impl Panel {
         if !preview.is_empty() {
             f.put(x, y, preview, faint_style(), w);
         }
+    }
+
+    /// Board 48's footers, 45 to 79 columns: `⏎ open · . menu · / filter · ? keys · preview hidden`. Whole hints, ` · ` between them; the
+    /// filter hint and the preview note go together, and go first when there is no room for both.
+    fn status_narrow(&self, f: &mut Frame, y: usize, mut x: usize) {
+        let w = f.width();
+        let note = if self.preview_lines > 0 {
+            "preview hidden"
+        } else {
+            ""
+        };
+        let pair = |k: &str, label: &str| columns(k) + 1 + label.len();
+        let (open, menu, filter, help) = (
+            self.key_of("open"),
+            self.key_of("menu"),
+            self.key_of("filter"),
+            self.key_of("help"),
+        );
+        let must = [(&open, "open"), (&menu, "menu"), (&help, "keys")];
+        let used: usize = must
+            .iter()
+            .filter(|m| !m.0.is_empty())
+            .map(|m| pair(m.0, m.1) + 3)
+            .sum();
+        let more = if filter.is_empty() {
+            0
+        } else {
+            pair(&filter, "filter") + 3
+        } + if note.is_empty() { 0 } else { note.len() + 3 };
+        let all = x + used + more <= w;
+        let mut first = x == 1;
+        let mut one = |f: &mut Frame, x: usize, k: &str, label: &str| {
+            let mut x = x;
+            if !first {
+                x = f.put(x, y, " · ", faint_style(), w);
+            }
+            first = false;
+            let x = f.put(x, y, k, head_style(), w);
+            f.put(x + 1, y, label, faint_style(), w)
+        };
+        for (k, label) in [
+            (&open, "open"),
+            (&menu, "menu"),
+            (&filter, "filter"),
+            (&help, "keys"),
+        ] {
+            if k.is_empty() || (label == "filter" && !all) {
+                continue;
+            }
+            if label != "keys"
+                && label != "open"
+                && x + pair(k, label) + 3 + pair(&help, "keys") > w
+            {
+                continue;
+            }
+            x = one(f, x, k, label);
+        }
+        if all && !note.is_empty() {
+            f.put(x, y, " · ", faint_style(), w);
+            f.put(x + 3, y, note, faint_style(), w);
+        }
+        let _ = x;
     }
 
     fn has_key(&self, name: &str, key: &str) -> bool {
@@ -1621,15 +1751,34 @@ struct Columns {
     text: bool,
 }
 
-/// The number and the name of its window, and the session where there are several. `wide` (80 columns and more, where the row has room): the
-/// pane too (`%4`) when another pane of that window reads the same.
-fn place(h: &HostPanes, p: &PaneRow, wide: bool) -> String {
-    let mut s = if h.panes.iter().any(|o| o.session != p.session) {
+/// How a row names its pane.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Say {
+    /// A queue row under 80 columns (board 48): `4 mobile`, never the session.
+    Short,
+    Plain,
+    /// 80 columns and more, where the row has room: the pane too (`%4`) when another pane of that window reads the same.
+    Apart,
+}
+
+impl Say {
+    fn row(waiting: bool, w: usize) -> Say {
+        match (w >= 80, waiting) {
+            (true, _) => Say::Apart,
+            (false, true) => Say::Short,
+            (false, false) => Say::Plain,
+        }
+    }
+}
+
+/// The number and the name of its window, and the session where there are several.
+fn place(h: &HostPanes, p: &PaneRow, say: Say) -> String {
+    let mut s = if say != Say::Short && h.panes.iter().any(|o| o.session != p.session) {
         format!("{}:{} {}", p.session, p.window, p.window_name)
     } else {
         format!("{} {}", p.window, p.window_name)
     };
-    if wide
+    if say == Say::Apart
         && h.panes.iter().any(|o| {
             o.pane_id != p.pane_id
                 && o.session == p.session
@@ -1645,7 +1794,8 @@ fn place(h: &HostPanes, p: &PaneRow, wide: bool) -> String {
 const SHELLS: [&str; 7] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
 
 /// What goes on in it.
-fn work(p: &PaneRow, waiting: bool, now: i64, offset: i64) -> (String, Style) {
+/// `narrow`: a queue row under 80 columns (board 48): the state's words, never the agent's title; snoozed is `snoozed · back HH:MM`.
+fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (String, Style) {
     // Agents put a mark of their own before the title.
     let title = match p.title.split_once(' ') {
         Some((m, rest)) if m.chars().count() == 1 && !m.is_ascii() => rest,
@@ -1661,7 +1811,12 @@ fn work(p: &PaneRow, waiting: bool, now: i64, offset: i64) -> (String, Style) {
     };
     let (what, why) = says(s);
     let title = if title.is_empty() { &p.command } else { title };
-    let t = if waiting && p.snoozed > 0 {
+    let t = if waiting && narrow && p.snoozed > 0 {
+        let at = (p.snoozed + offset).rem_euclid(86_400) / 60;
+        format!("snoozed · back {:02}:{:02}", at / 60, at % 60)
+    } else if waiting && narrow {
+        format!("{what}{why}")
+    } else if waiting && p.snoozed > 0 {
         // Board Panel: "asks a question · snoozed 15 m, back at 17:05".
         let left = ((p.snoozed - now).max(0) + 59) / 60;
         let at = (p.snoozed + offset).rem_euclid(86_400) / 60;
@@ -1895,8 +2050,10 @@ mod tests {
             host("host-c", true, &[]),
         );
         let t = text(&mut with(&answer), 64, 20);
+        assert!(!t.contains("online"), "every host online is no news:\n{t}");
         for want in [
-            "nothing needs you · 3 hosts · 3 online",
+            "nothing needs you · 3 hosts",
+            "n new session on a host… · ? keys · esc close",
             "Nothing needs you, and no agent is running.",
             "3 tabs · no agent in them",
             "1 tab · no agent in it",
@@ -1914,7 +2071,10 @@ mod tests {
             ),
         );
         let t = text(&mut with(&answer), 64, 20);
-        assert!(t.contains("1 needs you · 1 host · 1 online"), "{t}");
+        assert!(
+            t.contains("1 needs you · 1 host") && !t.contains("online"),
+            "{t}"
+        );
         assert!(!t.contains("no agent"), "{t}");
         // board 43 B: one host, no ←→ hosts in the footer
         assert!(!t.contains("hosts "), "{t}");
@@ -2158,15 +2318,20 @@ mod tests {
             "the footer says the preview is hidden, no preview area:\n{t64}"
         );
         let t50 = text(&mut p, 50, 20);
+        // board 48: 45 to 55 columns say `⏎ open · . menu · ? keys`; the filter hint and the note come where both fit
         assert!(
-            t50.contains("preview hidden") && !t50.contains("preview ·"),
+            t50.contains("⏎ open · . menu · ? keys") && !t50.contains("preview ·"),
             "{t50}"
+        );
+        assert!(
+            t64.contains("⏎ open · . menu · / filter · ? keys · preview hidden"),
+            "{t64}"
         );
         // Under 56 columns a queue row is two lines: the host and window first, the state words on the next.
         let lines: Vec<&str> = t50.lines().collect();
         let words = lines
             .iter()
-            .position(|l| l.contains("asks · zsh"))
+            .position(|l| l.trim() == "asks")
             .expect("the ask's words");
         assert!(
             lines[words - 1].contains("host-a") && lines[words - 1].contains("w1"),
@@ -2866,5 +3031,177 @@ mod tests {
             "{f}"
         );
         assert!(!f.contains('⏎') && !f.contains("esc"), "{f}");
+    }
+
+    /// Board 48: a pane with its own title, in a session of its own.
+    fn titled(id: u32, session: &str, state: &str, title: &str) -> String {
+        format!(
+            r#"{{"session":"{session}","window":{id},"pane_id":{id},"window_name":"w{id}","command":"claude","state":{state},"path":"/srv/x","title":"{title}","activity":5}}"#
+        )
+    }
+
+    /// Board 48, under 80 columns: the filter row only while a filter is typed or set (and always from 80); the rule moves up.
+    #[test]
+    fn under_80_the_filter_row_shows_only_with_a_filter() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[titled(1, "s", r#""blocked""#, "may it run")]
+            )
+        );
+        let mut p = with(&answer);
+        for (w, h) in [(64, 24), (45, 20), (79, 24)] {
+            let t = text(&mut p, w, h);
+            assert!(!t.contains("filter by host"), "{w}:\n{t}");
+            assert!(
+                t.lines().nth(1).is_some_and(|l| l.starts_with('─')),
+                "{w}:\n{t}"
+            );
+        }
+        assert!(text(&mut p, 80, 24).contains("filter by host"));
+        p.key(daneel_term::Key::Char('/'));
+        p.key(daneel_term::Key::Char('x'));
+        let t = text(&mut p, 64, 24);
+        assert!(t.lines().nth(1).is_some_and(|l| l.contains("/  x")), "{t}");
+    }
+
+    /// Board 48, under 80 columns: a queue row is the host, the window's number and name, the state's words and the age; no session, no title.
+    #[test]
+    fn under_80_a_queue_row_is_host_window_words() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    titled(1, "s1", r#""blocked""#, "may it run the tests"),
+                    titled(2, "s2", r#""done""#, "footer links")
+                ]
+            )
+        );
+        let mut p = with(&answer);
+        let wide = text(&mut p, 100, 24);
+        assert!(
+            wide.contains("s1:1 w1") && wide.contains("may it run the tests"),
+            "{wide}"
+        );
+        let t = text(&mut p, 64, 24);
+        let row = t.lines().find(|l| l.contains("w1")).expect("the ask");
+        assert!(!row.contains("s1:") && !row.contains("may it run"), "{t}");
+        assert!(row.contains("host-a 1 w1") && row.contains("asks"), "{t}");
+        let narrow = text(&mut p, 45, 20);
+        assert!(
+            !narrow.contains("may it run") && !narrow.contains("s1:"),
+            "{narrow}"
+        );
+    }
+
+    /// Board 48: a snoozed row says `snoozed · back HH:MM` under 80 columns; a host heading there leaves out the idle count.
+    #[test]
+    fn under_80_snoozed_says_when_it_is_back_and_the_heading_has_no_idle() {
+        let mut snoozed = titled(1, "s", r#""blocked""#, "t");
+        snoozed = snoozed.replace(r#""activity":5"#, r#""activity":5,"snoozed_until":1000"#);
+        let idle = titled(2, "s", r#""idle""#, "t");
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[snoozed, idle])
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 64, 24);
+        assert!(t.contains("snoozed · back 00:16"), "{t}");
+        let heading = t
+            .lines()
+            .find(|l| l.contains("host-a ● here"))
+            .expect("heading");
+        assert!(!heading.contains('·'), "no idle count under 80: {heading}");
+        let wide = text(&mut p, 100, 24);
+        let heading = wide
+            .lines()
+            .find(|l| l.contains("host-a ● here"))
+            .expect("heading");
+        assert!(heading.contains("·1"), "idle counted from 80: {heading}");
+    }
+
+    /// Board 48: no third line under the selected row under 56 columns.
+    #[test]
+    fn no_detail_line_under_56() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[titled(1, "s", r#""blocked""#, "t")])
+        );
+        let mut p = with(&answer);
+        assert!(text(&mut p, 64, 24).contains("last output"));
+        assert!(!text(&mut p, 50, 24).contains("last output"));
+    }
+
+    /// Board 48: a stale host's row says `· stale` after its words, where the right edge does not.
+    #[test]
+    fn a_stale_hosts_row_says_so_after_its_words() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", false, &[titled(1, "s", r#""blocked""#, "t")])
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 64, 24);
+        let row = t.lines().find(|l| l.contains("w1")).expect("the ask");
+        assert!(row.contains("asks · stale"), "{t}");
+    }
+
+    /// Board 48's footers: `⏎ open · . menu · / filter · ? keys · preview hidden` at 64, `⏎ open · . menu · ? keys` at 45; whole hints.
+    #[test]
+    fn the_narrow_footers_are_the_boards() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[titled(1, "s", r#""blocked""#, "t")])
+        );
+        let mut p = with(&answer);
+        p.preview_lines = 6;
+        let last = |t: &str| t.lines().last().unwrap_or_default().trim().to_owned();
+        assert_eq!(
+            last(&text(&mut p, 64, 24)),
+            "⏎ open · . menu · / filter · ? keys · preview hidden"
+        );
+        assert_eq!(last(&text(&mut p, 45, 20)), "⏎ open · . menu · ? keys");
+        for w in 45..80 {
+            let l = last(&text(&mut p, w, 20));
+            assert!(
+                l.starts_with("⏎ open · . menu") && l.contains("? keys"),
+                "{w}: {l}"
+            );
+        }
+    }
+
+    /// Board 43 A + 46: `n` on a row is a new session on its host and in its folder; where there is no row, on any host.
+    #[test]
+    fn n_is_a_new_session_on_the_rows_host_and_folder() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[titled(1, "s", r#""blocked""#, "t")])
+        );
+        let mut p = with(&answer);
+        assert_eq!(
+            p.key(Key::Char('n')),
+            Then::NewAt(Some("host-a".to_owned()), "/srv/x".to_owned())
+        );
+        let mut calm = with(&format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, "null")])
+        ));
+        // the heading of a host is selected: that host, and no folder
+        assert_eq!(
+            calm.key(Key::Char('n')),
+            Then::NewAt(Some("host-a".to_owned()), "~/".to_owned())
+        );
+        let t = text(&mut calm, 100, 20);
+        assert!(
+            t.lines()
+                .last()
+                .is_some_and(|l| l.trim() == "n new session on a host…   ? keys   esc close"),
+            "{t}"
+        );
     }
 }

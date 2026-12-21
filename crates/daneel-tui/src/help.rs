@@ -82,7 +82,7 @@ pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
         "a host · daneel",
         &[
             e(D(Do::Host), "host ▸", true),
-            e(T("n"), "new session on…", false),
+            e(D(Do::New), "new session on…", true),
             e(D(Do::Wake), "wake", false),
             e(T("C"), "connect now", true),
             e(T("D"), "doctor", true),

@@ -159,7 +159,7 @@ fn panel() {
                     return Err(format!("line {} selected of {}", p.at, p.lines.len()));
                 }
                 let body = p.page;
-                let more = usize::from(body >= 6 && p.selected().is_some());
+                let more = p.detail_rows(body, w);
                 // in screen rows: a queue row under 56 columns is two (board 48)
                 let start = p.line_offset(p.at, w);
                 let seen = start >= p.top && start + p.line_height(p.at, w) + more <= p.top + body;
@@ -180,7 +180,7 @@ fn panel() {
             }
             // What the marks above are for: Enter on a pane in sight opens it, or says why not (the bug of c02b1c8 was a silent Enter).
             let body = p.page;
-            let more = usize::from(body >= 6 && p.selected().is_some());
+            let more = p.detail_rows(body, w);
             let start = p.line_offset(p.at, w);
             let seen = start >= p.top && start + p.line_height(p.at, w) + more <= p.top + body;
             // in the row menu and its rename line Enter is theirs

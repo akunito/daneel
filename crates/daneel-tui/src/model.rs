@@ -61,6 +61,8 @@ pub enum Then {
     Connect(String),
     /// The host menu's New session on…: board 46's dialog for that host, in the panel's place.
     New(String),
+    /// Board 46 from a row: the dialog on the row's host (`None`: where there is no row) and in its folder.
+    NewAt(Option<String>, String),
     /// The host menu's Doctor: in a popup of its own, once the panel's has closed.
     Doctor,
     /// The host menu's Rename (alias)…: tmux's prompt for that host, once the panel's popup has closed.
@@ -496,6 +498,18 @@ impl Panel {
             Do::Filter => self.typing = true,
             Do::Help => self.help = true,
             Do::Missed => self.missed_show(),
+            Do::New => {
+                return match self.lines.get(self.at) {
+                    Some(Line::Pane { host, pane, .. }) => {
+                        let h = &self.hosts[*host];
+                        Then::NewAt(Some(h.name.clone()), self.path(h, &h.panes[*pane]))
+                    }
+                    Some(Line::Host(i)) => {
+                        Then::NewAt(Some(self.hosts[*i].name.clone()), "~/".to_owned())
+                    }
+                    _ => Then::NewAt(None, "~/".to_owned()),
+                };
+            }
             Do::Down => self.step(1),
             Do::Up => self.step(-1),
             Do::PageDown => self.page_step(true),

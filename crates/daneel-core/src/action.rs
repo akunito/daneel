@@ -258,6 +258,13 @@ pub static ACTIONS: &[Action] = &[
         panel: true,
     },
     Action {
+        id: "panel.new",
+        args: &[],
+        risk: Risk::None,
+        summary: "a new session on the selected row's host, in its folder",
+        panel: true,
+    },
+    Action {
         id: "panel.next_group",
         args: &[],
         risk: Risk::None,

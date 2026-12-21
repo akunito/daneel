@@ -516,7 +516,7 @@ impl Panel {
                     s,
                     HostState::Reconnecting | HostState::Auth | HostState::Off
                 ) {
-                    v.push(it("C", Cow::Borrowed("Connect now"), Does::Connect));
+                    v.push(it("C", Cow::Borrowed("Retry now"), Does::Connect));
                 }
                 v.push(it("D", Cow::Borrowed("Doctor"), Does::Doctor));
                 v.push(it("r", Cow::Borrowed("Rename (alias)…"), Does::Alias));
@@ -1180,7 +1180,7 @@ mod tests {
         assert!(
             t.contains("host-b — online")
                 && t.contains("Doctor")
-                && !t.contains("Connect now")
+                && !t.contains("Retry now")
                 && t.contains("Hide from bar"),
             "{t}"
         );
@@ -1202,9 +1202,7 @@ mod tests {
         a.key(Key::Char('@'));
         let t = text(&mut a, 100, 40);
         assert!(
-            t.contains("host-a — here")
-                && !t.contains("Hide from bar")
-                && !t.contains("Connect now"),
+            t.contains("host-a — here") && !t.contains("Hide from bar") && !t.contains("Retry now"),
             "{t}"
         );
         // a click on an item of the submenu does it
@@ -1268,7 +1266,7 @@ mod tests {
             from_wire(&daneel_json::parse(&down).expect("JSON")).expect("an answer"),
             0,
         );
-        assert!(text(&mut b, 100, 40).contains("Connect now"));
+        assert!(text(&mut b, 100, 40).contains("Retry now"));
         assert_eq!(b.key(Key::Enter), Then::Doctor);
         // a click drawn for the submenu is not read against the menu: esc, then a click, before anything is drawn
         let mut b = on("host-b", 5);
@@ -1315,8 +1313,8 @@ mod tests {
     fn a_low_panel_still_has_the_chosen_item() {
         // 60 columns: a queue row is one line there. 50: it is two (board 48), so the selected row is a row taller and the box below it
         // needs one more row of height: the group separators from 27 rows, the detail line from 26. The box under the row and its detail
-        // line (hand check D4: it covered it) is the title, search and rule, NEED YOU, the row, its detail, the box, the footer.
-        for (w, sep, detail) in [(60, 26, 25), (50, 27, 26)] {
+        // line (hand check D4: it covered it) is the title and rule (the search row only while a filter is set, board 48), NEED YOU, the row, its detail, the box, the footer.
+        for (w, sep, detail) in [(60, 25, 24), (50, 25, usize::MAX)] {
             for h in [3, 6, 12, 17, 19, 24, 25, 26, 27, 40] {
                 let mut p = on("host-a", 1);
                 p.key(Key::Char('.'));

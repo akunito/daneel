@@ -563,7 +563,8 @@ fn every_machine_can_be_seen() {
     for k in ["End", "/", "l", "o", "w", "Enter"] {
         key(k);
     }
-    wait_for(&s, |t| t.contains("mid · / · c0low") && !t.contains("w9"));
+    // (40 columns draw no detail line under the row, board 48: the selection is the first match, w0, and w9 is not listed)
+    wait_for(&s, |t| t.contains("◆   0 w0") && !t.contains("w9"));
     key("Escape");
     wait_for(&s, |t| !t.contains("/low"));
     // Nothing at all to select.

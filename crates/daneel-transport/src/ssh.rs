@@ -142,8 +142,9 @@ impl<'a> Ssh<'a> {
                     return Err(failure(&String::from_utf8_lossy(&f.stderr)));
                 }
                 answer(&f, &nonce, &host.name).map_err(|e| match e.human {
-                    Some(_) => e.at(format!("hosts.{}", host.name)),
-                    None => e,
+                    // the message says where itself
+                    Some(_) if e.code != Code::AgentMissing => e.at(format!("hosts.{}", host.name)),
+                    _ => e,
                 })
             }
             Err(RunError::Spawn(e)) => Err(Error::new(
@@ -155,10 +156,7 @@ impl<'a> Ssh<'a> {
                 self.disconnect(host);
                 Err(Error::new(
                     Code::HostTimeout,
-                    format!(
-                        "no answer within {} ms",
-                        self.config.poll_timeout.as_millis()
-                    ),
+                    "the host did not answer in time",
                 ))
             }
             Err(RunError::TooLarge) => {
@@ -246,7 +244,11 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
     if host.streamed {
         let m =
             "its agent is sent along with every call: to show a pane it has to be installed there";
-        return Ended::Gone(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
+        return Ended::Gone(
+            Error::new(Code::AgentMissing, m)
+                .at(format!("hosts.{}", host.name))
+                .human("install the agent on that host and set deliver = \"installed\""),
+        );
     }
     let mut c = Command::new(&config.ssh_program);
     if let Some(f) = &config.ssh_config {
@@ -380,7 +382,7 @@ pub fn history(
         Err(RunError::Timeout) => {
             return Err(Error::new(
                 Code::HostTimeout,
-                format!("no answer within {} s", deadline.as_secs()),
+                "the host did not answer in time",
             ));
         }
         Err(RunError::TooLarge) => {
@@ -488,9 +490,9 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
         // What a shell says when there is no such program.
         Err(WireError::NotAgent) if matches!(f.status.code(), Some(126 | 127)) => Err(Error::new(
             Code::AgentMissing,
-            "daneel-agent is not installed on the host",
+            format!("daneel-agent is not installed on the host at hosts.{host}"),
         )
-        .human("install daneel-agent there, the same version as here, or set its deliver = \"streamed\"")),
+        .human(format!("install daneel-agent there (same version as here), or set hosts.{host}.deliver = \"streamed\""))),
         // Board 44's setup gap, ⚠: only this one of the wire's faults says what to do; an answer cut short may mend itself.
         // board 44: doctor names the side to update, and to what
         Err(e @ WireError::Protocol(p)) => {
@@ -735,5 +737,33 @@ mod offered_tests {
         assert!(!jumps("proxycommand nc %h %p\n"));
         assert!(!jumps("proxycommand /x/sshd -i -f c\n"));
         assert!(!jumps("hostname x\nport 22\n"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    /// Board 44: a host without the agent says where in the configuration, and the two ways out; a timeout says what happened, no number.
+    #[test]
+    fn no_agent_names_the_host_in_the_configuration() {
+        let f = Finished {
+            status: std::process::ExitStatus::from_raw(127 << 8),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        let e = answer(&f, "n", "host-b").expect_err("no agent");
+        assert_eq!(e.code, Code::AgentMissing);
+        assert_eq!(
+            e.message,
+            "daneel-agent is not installed on the host at hosts.host-b"
+        );
+        assert_eq!(
+            e.human.as_deref(),
+            Some(
+                "install daneel-agent there (same version as here), or set hosts.host-b.deliver = \"streamed\""
+            )
+        );
     }
 }

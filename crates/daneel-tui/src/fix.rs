@@ -8,7 +8,7 @@ use crate::view::{
 use daneel_client::fix::{Fix, Tone};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
-use daneel_term::{Event, Frame, Key, Terminal};
+use daneel_term::{Event, Frame, Key, Terminal, columns};
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,6 +27,8 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         Some(Code::AgentProtocol) => "⚠ version · a person must act",
         Some(_) => "⚠ a person must act",
     };
+    // how it was opened, and esc at the right, where there is room for both
+    let how = " · from the chip menu: What to do…";
     x = fr.put(
         x + 1,
         0,
@@ -38,9 +40,24 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         },
         w,
     );
-    let _ = x;
+    if f.code.is_some() && x + columns(how) + 6 <= w {
+        x = fr.put(x, 0, how, dim_style(), w);
+    }
+    if x + 6 <= w {
+        fr.put(w - 4, 0, "esc", head_style(), 3);
+    }
     let mut y = 2;
     let foot = h - 1;
+    // board 44: a label has a column of its own, the longest of them and two blanks, where the popup is wide enough; else it is a line above
+    let col = f
+        .lines
+        .iter()
+        .filter(|l| l.0 == Tone::Label)
+        .map(|l| columns(&l.1))
+        .max()
+        .map_or(1, |m| 1 + m + 2);
+    let beside = w >= 56 && col <= w / 3;
+    let mut label: Option<&str> = None;
     for (tone, text) in &f.lines {
         let style = match tone {
             Tone::Says => head_style(),
@@ -48,13 +65,33 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
             Tone::Do => words_style(),
             Tone::Code => code_style(),
             Tone::Note => dim_style(),
+            Tone::Label => {
+                label = Some(text);
+                continue;
+            }
         };
         if y >= foot {
             break;
         }
         // a command is copied as it is: indented, on its own lines
-        let at = if *tone == Tone::Code { 3 } else { 1 };
-        y += wrapped(&mut fr, at, y, text, style, foot - y);
+        let named = label.take();
+        let mut at = if *tone == Tone::Code && named.is_none() {
+            3
+        } else {
+            1
+        };
+        if let Some(l) = named {
+            if beside {
+                fr.put(1, y, l, dim_style(), col - 1);
+                at = col;
+            } else {
+                y += wrapped(&mut fr, 1, y, l, dim_style(), foot - y);
+                at = 3;
+            }
+        }
+        if y < foot {
+            y += wrapped(&mut fr, at, y, text, style, foot - y);
+        }
     }
     if let Some(s) = said {
         let room = w.saturating_sub(2);
@@ -63,7 +100,7 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         }
         return fr;
     }
-    // the board's words where they fit, shorter where not; esc close always
+    // the board's words where they fit, shorter where not; esc close always, a dot between
     let keys: [(&str, &str, &str, bool); 3] = [
         ("C", "check again", "again", f.code.is_some()),
         ("y", "copy the command", "copy", f.copy.is_some()),
@@ -75,11 +112,15 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         .map(|k| k.0.chars().count() + k.1.len() + 4)
         .sum();
     let mut x = 1;
-    for (k, long, short, shown) in keys {
+    let last = keys.iter().rposition(|k| k.3);
+    for (i, (k, long, short, shown)) in keys.into_iter().enumerate() {
         if shown {
             let label = if wide < w { long } else { short };
             x = fr.put(x, foot, k, head_style(), w);
             x = fr.put(x + 1, foot, label, dim_style(), w) + 3;
+            if Some(i) != last {
+                fr.put(x - 2, foot, "·", dim_style(), w);
+            }
         }
     }
     fr
@@ -174,7 +215,8 @@ mod tests {
                 joined.contains(fp.trim_start_matches("SHA256:")),
                 "{w}:\n{t}"
             );
-            assert!(!t.contains('…'), "{w}:\n{t}");
+            // (the title's "What to do…" is the only one)
+            assert!(!t.lines().skip(1).any(|l| l.contains('…')), "{w}:\n{t}");
             assert!(
                 t.contains("C ") && t.contains("y copy") && t.contains("esc close"),
                 "{w}:\n{t}"
@@ -182,7 +224,7 @@ mod tests {
         }
         assert!(
             text(&frame(&f, None, 100, 20))
-                .contains("C check again   y copy the command   esc close")
+                .contains("C check again · y copy the command · esc close")
         );
         let none = Fix {
             copy: None,
@@ -191,5 +233,58 @@ mod tests {
         assert!(!text(&frame(&none, None, 80, 20)).contains("y copy"));
         assert!(text(&frame(&f, Some("copied"), 80, 20)).contains("copied"));
         assert!(text(&frame(&f, None, 20, 5)).contains("too small"));
+    }
+
+    /// Board 44: the title says how it was opened and has esc at the right; each label has a column, or a line above where it is narrow.
+    #[test]
+    fn the_popup_has_a_title_and_a_label_column() {
+        let f = Fix {
+            host: "host-b".to_owned(),
+            code: Some(Code::HostKeyUnknown),
+            lines: vec![
+                (
+                    Tone::Says,
+                    "the host's SSH key is not in known_hosts".to_owned(),
+                ),
+                (Tone::Label, "ssh was offered".to_owned()),
+                (Tone::Note, "ED25519 SHA256:abc (unchecked)".to_owned()),
+                (Tone::Label, "on host-b itself".to_owned()),
+                (
+                    Tone::Code,
+                    "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub".to_owned(),
+                ),
+            ],
+            copy: None,
+        };
+        let wide = text(&frame(&f, None, 100, 12));
+        let lines: Vec<&str> = wide.lines().collect();
+        assert!(
+            lines[0].contains(
+                "host-b ⚠ host key · a person must act · from the chip menu: What to do…"
+            ) && lines[0].trim_end().ends_with("esc"),
+            "{wide}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.trim() == "ssh was offered   ED25519 SHA256:abc (unchecked)"),
+            "{wide}"
+        );
+        assert!(
+            lines.iter().any(|l| l
+                .trim_start()
+                .starts_with("on host-b itself  ssh-keygen -lf")),
+            "{wide}"
+        );
+        let narrow = text(&frame(&f, None, 40, 14));
+        let lines: Vec<&str> = narrow.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.trim() == "ssh was offered")
+            .expect("label line");
+        assert!(
+            lines[at + 1].trim_start().starts_with("ED25519 SHA256:abc"),
+            "{narrow}"
+        );
     }
 }

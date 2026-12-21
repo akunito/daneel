@@ -166,7 +166,7 @@ fn join_as(
     if host.streamed {
         // Its ssh holds the terminal, so the agent cannot come along on stdin (found by the two-host VM test of the dotfiles that use this).
         return Err(
-            "its agent is sent along with every call: to show a pane it has to be installed there (hosts.<name>.deliver)",
+            "its agent is sent along with every call: to show a pane it has to be installed there · install the agent on that host and set deliver = \"installed\"",
         );
     }
     // Nothing that another machine says goes into a tmux command: it would expand formats in it.
@@ -321,7 +321,12 @@ fn panel_popup(program: &str, client: &str, width: u32, size: (u8, u8)) -> Optio
     if !crate::menu::shell_safe(program) || program.contains('#') {
         return None;
     }
-    let (w, h) = if width < 140 { (96, 90) } else { size };
+    // board 48: under 80 columns a popup takes the whole width
+    let (w, h) = match width {
+        0..80 => (100, 90),
+        80..140 => (96, 90),
+        _ => size,
+    };
     let c = |v: u32| format!("#{v:06x}");
     Some(
         [
@@ -1237,6 +1242,11 @@ mod tests {
                 .any(|x| x[0] == "-w" && x[1] == w && x[2] == "-h" && x[3] == h)
         };
         assert!(has(&at(139), "96%", "90%"));
+        assert!(has(&at(80), "96%", "90%"));
+        assert!(
+            has(&at(79), "100%", "90%"),
+            "board 48: the whole width under 80"
+        );
         assert!(has(&at(140), "66%", "68%"));
         assert!(at(200).contains(&"-S".to_owned()) && at(200).contains(&"-s".to_owned()));
     }

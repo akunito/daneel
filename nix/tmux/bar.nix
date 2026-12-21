@@ -295,7 +295,7 @@ let
   # Near the top; -y says where its bottom edge is. On a small screen: nearly all of it.
   # `state`: a format that is one of Daneel's state names, or nothing; from a closed list, as it goes into a command.
   popup = state: size: "run-shell -C \"display-popup -E -E -b rounded -S fg=${ui},bg=${panel} -s bg=${panel},fg=${text} ${size} -e DANEEL_CLIENT=#{client_name} '${program} panel${state}'\"";
-  panelWith = state: ''if -F "#{e|<|:#{client_width},140}" { ${popup state "-w 96% -h 90%"} } { ${popup state "-w ${pushedSize "PANEL_W" 0}% -h ${pushedSize "PANEL_H" 1}% -y '##{e|+|:##{popup_height},3}'"} }'';
+  panelWith = state: ''if -F "#{e|<|:#{client_width},140}" { ${popup state "-w #{?#{e|<|:#{client_width},80},100%,96%} -h 90%"} } { ${popup state "-w ${pushedSize "PANEL_W" 0}% -h ${pushedSize "PANEL_H" 1}% -y '##{e|+|:##{popup_height},3}'"} }'';
   panelCommand = panelWith "";
   # board Palette: the same popup with the palette, which may put the panel in its own place
   paletteCommand = lib.replaceStrings [ " panel'" ] [ " palette'" ] panelCommand;

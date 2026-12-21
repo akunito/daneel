@@ -222,6 +222,12 @@ pub(crate) fn shell_safe(path: &str) -> bool {
     !path.bytes().any(|b| b"'\"$`\\\n".contains(&b))
 }
 
+/// A popup's width: all of the client under 80 columns (board 48), else `pct` of it. A format that display-popup and run-shell -C expand
+/// (measured: tmux 3.7b, a client of 70 columns got a popup of 70, one of 100 got `pct`).
+fn wide(pct: u8) -> String {
+    format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}}")
+}
+
 fn hash(s: &str) -> String {
     s.replace('#', "##")
 }
@@ -367,11 +373,12 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
 pub(crate) fn fix_popup(program: &str, at: usize) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 60% -T ' what to do ' -e DANEEL_CLIENT=#{{client_name}} '{} fix --popup @{at}'\"",
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 60% -T ' what to do ' -e DANEEL_CLIENT=#{{client_name}} '{} fix --popup @{at}'\"",
         c(theme::ui()),
         c(theme::panel()),
         c(theme::panel()),
         c(theme::text()),
+        wide(80),
         hash(program)
     )
 }
@@ -385,11 +392,12 @@ pub(crate) fn settings_popup(program: &str, section: &str) -> String {
         format!(" {section}")
     };
     format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 80% -h 84% -T ' settings ' -e DANEEL_CLIENT=#{{client_name}} '{} settings{at}'\"",
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 84% -T ' settings ' -e DANEEL_CLIENT=#{{client_name}} '{} settings{at}'\"",
         c(theme::ui()),
         c(theme::panel()),
         c(theme::panel()),
         c(theme::text()),
+        wide(80),
         hash(program)
     )
 }
@@ -399,11 +407,12 @@ pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
     let c = |v: u32| format!("#{v:06x}");
     let on = at.map_or(String::new(), |at| format!(" --on @{at}"));
     format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' new session ' -e DANEEL_CLIENT=#{{client_name}} '{} new --popup{on}'\"",
+        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 80% -T ' new session ' -e DANEEL_CLIENT=#{{client_name}} '{} new --popup{on}'\"",
         c(theme::ui()),
         c(theme::panel()),
         c(theme::panel()),
         c(theme::text()),
+        wide(90),
         hash(program)
     )
 }
@@ -451,11 +460,12 @@ fn new_popup_argv(
 pub(crate) fn doctor_popup(program: &str) -> String {
     let c = |v: u32| format!("#{v:06x}");
     format!(
-        "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w 90% -h 80% -T ' doctor ' \"'{}' doctor\"",
+        "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 80% -T ' doctor ' \"'{}' doctor\"",
         c(theme::ui()),
         c(theme::panel()),
         c(theme::panel()),
         c(theme::text()),
+        wide(90),
         hash(program)
     )
 }
@@ -524,7 +534,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         s,
         HostState::Reconnecting | HostState::Auth | HostState::Off
     ) {
-        entries.push(item("Connect now", "C", r.run(&format!("connect @{at}"))));
+        entries.push(item("Retry now", "C", r.run(&format!("connect @{at}"))));
     }
     entries.push(item("Doctor", "D", doctor_popup(r.program)));
     entries.push(Entry::Line);
@@ -662,6 +672,20 @@ mod tests {
     use crate::panel::PaneRow;
     use daneel_core::state::Block;
     use std::time::Duration;
+
+    /// Board 48: every popup of the menus takes the client's whole width under 80 columns, and its own share from there.
+    #[test]
+    fn popups_take_the_whole_width_under_80_columns() {
+        for (popup, pct) in [
+            (fix_popup("/bin/daneel", 1), 80),
+            (settings_popup("/bin/daneel", ""), 80),
+            (new_popup("/bin/daneel", None), 90),
+            (doctor_popup("/bin/daneel"), 90),
+        ] {
+            let want = format!("-w #{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}} ");
+            assert!(popup.contains(&want), "{popup}");
+        }
+    }
 
     const R: Reach = Reach {
         panel: "PANEL @ARGS@ #{x}",

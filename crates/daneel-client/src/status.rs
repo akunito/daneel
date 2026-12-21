@@ -155,8 +155,27 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
         // between two ranges is one cell late).
         let here = own == Some(h.host);
         let mut one = format!("#[range=user|h{}] ", i + 1);
-        chip(&mut one, h, here);
-        one.push_str("#[norange]");
+        let mut calm = String::new();
+        chip(&mut one, h, here, &mut calm);
+        // board 48: under 80 columns a chip is the name and a glyph (the counts are in the pill). One branch per client, as the hidden one:
+        // the commas and braces of each variant are written #, and #} for it, and the hidden branch holds it without more of them.
+        let mut short = format!("#[range=user|h{}] ", i + 1);
+        short_chip(&mut short, h);
+        short.push_str("#[norange]");
+        // board 43: a calm host says so where there is room for the words (ROOMY columns): one more branch in the wide one
+        let wide = if calm.is_empty() {
+            escaped(&format!("{one}#[norange]"))
+        } else {
+            format!(
+                "#{{?#{{e|>=|:#{{client_width}},{ROOMY}}},{},{}}}",
+                escaped(&format!("{one}{calm}#[norange]")),
+                escaped(&format!("{one}#[norange]"))
+            )
+        };
+        let one = format!(
+            "#{{?#{{e|<|:#{{client_width}},{NARROW}}},{},{wide}}}",
+            escaped(&short)
+        );
         if here {
             chips.push_str(&one);
         } else {
@@ -167,7 +186,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
                 "#{{?#{{m:*␞{} {}␞*,#{{DANEEL_HIDDEN}}}},,{}}}",
                 crate::client_key!(),
                 h.host,
-                one.replace(',', "#,").replace('}', "#}")
+                one
             );
         }
     }
@@ -177,7 +196,7 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
     // out), as a branch per client: a , in its styles is written #, there
     if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.host)) {
         let offer = format!(
-            "{} · the only machine · {}#[range=user|setup]+ add a host#[norange]",
+            "{} · no other host watched yet · {}#[range=user|setup]+ add a host#[norange]",
             ink(theme::dim(), theme::status()),
             ink(theme::text(), theme::status())
         );
@@ -310,6 +329,17 @@ fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
     }
 }
 
+/// Under this many columns the host chips shrink to a name and a glyph.
+pub(crate) const NARROW: usize = 80;
+
+/// From this many columns a calm host's chip says `· nothing running`.
+pub(crate) const ROOMY: usize = 120;
+
+/// A text inside a tmux conditional's branch: what tmux reads there (`,` and `}`) is escaped.
+fn escaped(s: &str) -> String {
+    s.replace(',', "#,").replace('}', "#}")
+}
+
 /// What a person has to fix on a host, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
 pub(crate) fn human_word(code: Code) -> &'static str {
     match code {
@@ -330,7 +360,34 @@ fn fail_word(code: Code) -> &'static str {
     }
 }
 
-fn chip(out: &mut String, h: &HostStatus, own: bool) {
+/// `desk●`, `server◐`, `tablet⚠`, `old·`, `new…`: the name and one glyph (board 48, under 80 columns).
+fn short_chip(out: &mut String, h: &HostStatus) {
+    let paper = if h.back {
+        theme::tint_done()
+    } else {
+        theme::host_chip()
+    };
+    let of = |color| ink(color, paper);
+    let label = if h.label.contains(['#', '%']) {
+        h.label.replace('#', "##").replace('%', "%%")
+    } else {
+        h.label.to_owned()
+    };
+    let _ = write!(out, "{}#[bold] {label}#[nobold]", of(theme::text()));
+    let _ = match (h.error, h.counts) {
+        (Some(e), _) if e.needs_person() => write!(out, "{}⚠ ", of(theme::asks())),
+        (Some(_), _) if is_stale(h) => {
+            write!(out, "{}{} ", of(theme::working()), theme::glyph("◐"))
+        }
+        (Some(_), _) if h.age.is_some() => write!(out, "{}· ", of(theme::dim())),
+        (Some(_), _) => write!(out, "{}{} ", of(theme::working()), theme::glyph("◐")),
+        (None, None) => write!(out, "{}… ", of(theme::dim())),
+        (None, Some(_)) => write!(out, "{}● ", of(theme::done())),
+    };
+}
+
+/// `calm`: what a host with nothing to count adds where there is room.
+fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
     let paper = if h.back {
         theme::tint_done()
     } else {
@@ -411,6 +468,15 @@ fn chip(out: &mut String, h: &HostStatus, own: bool) {
                 let _ = write!(out, "{}● ", of(theme::done()));
             }
             marks(out, c, paper, true, false);
+            // board 43: a calm host says so
+            if c.blocked + c.error + c.done + c.working == 0 && h.rejected == 0 {
+                let said = if c.idle > 0 {
+                    "nothing running"
+                } else {
+                    "nothing open"
+                };
+                let _ = write!(calm, "{}· {said} ", of(theme::dim()));
+            }
             if h.rejected > 0 {
                 let _ = write!(out, "{}?{} ", of(theme::dim()), h.rejected);
             }
@@ -453,7 +519,7 @@ mod tests {
         // this machine alone: said, and the setup offered as a range of its own
         let alone = shown(&bar(&[ok("host-a")], Some("host-a"), true).hosts);
         assert!(
-            alone.contains(" · the only machine · ")
+            alone.contains(" · no other host watched yet · ")
                 && alone.contains("#[range=user|setup]+ add a host#[norange]"),
             "{alone}"
         );
@@ -468,6 +534,72 @@ mod tests {
             "{offer}"
         );
         assert!(!shown(&bar(&[], Some("host-a"), true).hosts).contains("add a host"));
+    }
+
+    /// Board 48: under 80 columns a chip is the name and a glyph; board 43: a calm host says so from ROOMY columns. One line, three clients.
+    #[test]
+    fn a_chip_shrinks_under_80_columns_and_a_calm_one_speaks_where_there_is_room() {
+        let ok = |host, counts| HostStatus {
+            host,
+            label: host,
+            counts: Some(counts),
+            rejected: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let gone = Error::new(Code::HostAuth, "x").human("y");
+        let mut lost = ok("host-c", Counts::default());
+        lost.error = Some(&gone);
+        let busy = Counts {
+            working: 2,
+            idle: 1,
+            ..Counts::default()
+        };
+        let calm = Counts {
+            idle: 3,
+            ..Counts::default()
+        };
+        let b = bar(
+            &[
+                ok("host-a", calm),
+                ok("host-b", busy),
+                lost,
+                ok("host-d", Counts::default()),
+            ],
+            Some("host-a"),
+            true,
+        );
+        let at = |w| plain(&shown_at(&b.hosts, w));
+        let narrow = at(70);
+        assert!(
+            narrow.contains(" host-a● ")
+                && narrow.contains(" host-b● ")
+                && narrow.contains(" host-c⚠ ")
+                && narrow.contains(" host-d● "),
+            "{narrow}"
+        );
+        assert!(
+            !narrow.contains("working") && !narrow.contains("nothing"),
+            "{narrow}"
+        );
+        let wide = at(100);
+        assert!(
+            wide.contains("host-b ●  ⧗2 working") && wide.contains("host-c ⚠ auth"),
+            "{wide}"
+        );
+        assert!(!wide.contains("nothing"), "{wide}");
+        let roomy = at(130);
+        assert!(
+            roomy.contains("host-a here · nothing running")
+                && roomy.contains("host-d ● · nothing open"),
+            "{roomy}"
+        );
+        assert!(!roomy.contains("working · nothing"), "{roomy}");
     }
 
     /// Audit D3a: `◐ m:ss` only for a host that answered lately and that a retry may bring back; one that never answered, one off since
@@ -676,22 +808,95 @@ mod tests {
 
     const HIDES: &str = concat!("#{?#{m:*␞", crate::client_key!(), " ");
 
-    /// The hosts line as a client that hides nothing gets it (#{E:DANEEL_HOSTS}): each hidden-or-not branch taken, #, and #} unescaped.
+    /// The index of the `}` that ends what `s` starts inside, past braces opened and escapes (`#,` `#}` …) in it.
+    fn close(s: &str) -> usize {
+        let b = s.as_bytes();
+        let (mut depth, mut i) = (0, 0);
+        while i < b.len() {
+            match (b[i], b.get(i + 1)) {
+                (b'#', Some(b'{')) => {
+                    depth += 1;
+                    i += 2;
+                }
+                (b'#', Some(b',' | b'#' | b'}' | b':')) => i += 2,
+                (b'}', _) if depth == 0 => return i,
+                (b'}', _) => {
+                    depth -= 1;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        panic!("no end in {s}");
+    }
+
+    /// Each `marker` branch of `s`, the first where `first`, else the second; what is inside it is left as it is.
+    fn pick(s: &str, marker: &str, first: bool) -> String {
+        let (mut out, mut rest) = (String::new(), s);
+        while let Some(i) = rest.find(marker) {
+            out.push_str(&rest[..i]);
+            let body = &rest[i + marker.len()..];
+            let end = close(body);
+            let b = body.as_bytes();
+            let mut split = 0;
+            let mut depth = 0;
+            while !(depth == 0 && b[split] == b',') {
+                match (b[split], b.get(split + 1)) {
+                    (b'#', Some(b'{')) => {
+                        depth += 1;
+                        split += 2;
+                    }
+                    (b'#', Some(b',' | b'#' | b'}' | b':')) => split += 2,
+                    (b'}', _) => {
+                        depth -= 1;
+                        split += 1;
+                    }
+                    _ => split += 1,
+                }
+            }
+            out.push_str(if first {
+                &body[..split]
+            } else {
+                &body[split + 1..end]
+            });
+            rest = &body[end + 1..];
+        }
+        out + rest
+    }
+
+    /// Each chip's width branches, as a client of `columns` columns gets them, its escapes undone.
+    fn at_width(s: &str, columns: usize) -> String {
+        let narrow = format!("#{{?#{{e|<|:#{{client_width}},{}}},", super::NARROW);
+        let roomy = format!("#{{?#{{e|>=|:#{{client_width}},{}}},", super::ROOMY);
+        let s = pick(s, &narrow, columns < super::NARROW);
+        pick(&s, &roomy, columns >= super::ROOMY)
+            .replace("#,", ",")
+            .replace("#}", "}")
+    }
+
+    /// The hosts line as a client of 100 columns that hides nothing gets it (#{E:DANEEL_HOSTS}): each hidden-or-not branch taken, the width
+    /// branch of a wide one, `#,` and `#}` unescaped.
     fn shown(s: &str) -> String {
+        shown_at(s, 100)
+    }
+
+    fn shown_at(s: &str, columns: usize) -> String {
         let mut out = String::new();
         let mut rest = s;
         while let Some(i) = rest.find(HIDES) {
             out.push_str(&rest[..i]);
             let body = &rest[i..];
             let body = &body[body.find("},,").expect("the test's end") + 3..];
-            let b = body.as_bytes();
-            let end = (0..b.len())
-                .find(|&e| b[e] == b'}' && (e == 0 || b[e - 1] != b'#'))
-                .expect("the branch's end");
-            out.push_str(&body[..end].replace("#,", ",").replace("#}", "}"));
+            let end = close(body);
+            out.push_str(&body[..end]);
             rest = &body[end + 1..];
         }
-        out + rest
+        out.push_str(rest);
+        // the offer after the chips has a gate of its own and is shown as it is
+        let cut = out
+            .find("#{?#{e|>=|:#{client_width},100},")
+            .unwrap_or(out.len());
+        at_width(&out[..cut], columns) + &out[cut..]
     }
 
     /// Board 27's Hide from bar: every chip but this machine's is a branch that a client's record in DANEEL_HIDDEN takes away; what tmux
@@ -985,9 +1190,11 @@ mod tests {
                 "{s}"
             );
         }
+        // and the width branch of each chip: #{?, #{e|<|: and #{client_width}
+        let width = format!("#{{?#{{e|<|:#{{client_width}},{}}},", super::NARROW);
         assert_eq!(
             b.hosts.matches("#{").count(),
-            5 * b.hosts.matches(HIDES).count(),
+            5 * b.hosts.matches(HIDES).count() + 3 * b.hosts.matches(&width).count(),
             "{}",
             b.hosts
         );

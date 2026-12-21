@@ -34,6 +34,8 @@ pub enum Do {
     CloseView,
     /// Board 47: the notifications that were missed, in place of the queue.
     Missed,
+    /// Board 46: a new session, on the selected row's host and in its folder.
+    New,
 }
 
 /// What it does, its name under `panel.keys` (and, after `panel.`, in the action registry), its keys, and the ones it has besides in `vim`.
@@ -74,6 +76,7 @@ const ALL: &[Entry] = &[
     (Do::Wake, "wake", &["w"], &[]),
     (Do::CloseView, "close_view", &["X"], &[]),
     (Do::Missed, "missed", &["N"], &[]),
+    (Do::New, "new", &["n"], &[]),
 ];
 
 pub const PRESETS: &[&str] = &["default", "vim"];
@@ -313,6 +316,7 @@ mod tests {
                 ("w", Do::Wake),
                 ("X", Do::CloseView),
                 ("N", Do::Missed),
+                ("n", Do::New),
             ] {
                 assert_eq!(k.find(key), Some(d), "{preset} {key}");
             }

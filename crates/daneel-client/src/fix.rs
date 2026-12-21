@@ -20,6 +20,8 @@ pub enum Tone {
     Note,
     /// A warning (a changed key).
     Alarm,
+    /// The name of the line that follows, drawn in a column of its own (board 44); where there is no room, above it.
+    Label,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,25 @@ pub struct Fix {
 }
 
 impl Fix {
+    /// The lines as text, a label and its line together (`daneel fix`).
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        let mut label = None;
+        for (tone, l) in &self.lines {
+            if *tone == Tone::Label {
+                label = Some(l.as_str());
+                continue;
+            }
+            if let Some(k) = label.take() {
+                text.push_str(k);
+                text.push_str("  ");
+            }
+            text.push_str(l);
+            text.push('\n');
+        }
+        text
+    }
+
     pub fn to_json(&self) -> Value {
         let tone = |t: Tone| match t {
             Tone::Says => "says",
@@ -40,6 +61,7 @@ impl Fix {
             Tone::Code => "code",
             Tone::Note => "note",
             Tone::Alarm => "alarm",
+            Tone::Label => "label",
         };
         Value::object([
             ("host", Value::from(self.host.as_str())),
@@ -118,20 +140,27 @@ pub fn explain(
             }
             match offered {
                 Some(Offered::Key { kind, sha256 }) => {
-                    lines.push((
-                        Tone::Note,
-                        format!("ssh was offered {kind} {sha256} (as {name} sent it: not checked)"),
-                    ));
+                    // board 44: the key's name as ssh-keygen prints it, ED25519
+                    let shown = kind
+                        .strip_prefix("ssh-")
+                        .or_else(|| kind.split('-').next())
+                        .unwrap_or(kind)
+                        .to_ascii_uppercase();
+                    lines.push((Tone::Label, "ssh was offered".to_owned()));
+                    lines.push((Tone::Note, format!("{shown} {sha256} (unchecked)")));
                     let file = daneel_transport::key_file(kind).unwrap_or("ed25519");
                     let cmd = format!("ssh-keygen -lf /etc/ssh/ssh_host_{file}_key.pub");
+                    lines.push((Tone::Label, "check it".to_owned()));
                     lines.push((
                         Tone::Do,
-                        format!("at {name}'s console, or over a channel you already trust — not over this ssh:"),
+                        "at its console, or over a channel you already trust — not over this ssh".to_owned(),
                     ));
+                    lines.push((Tone::Label, format!("on {name} itself")));
                     lines.push((Tone::Code, cmd.clone()));
+                    lines.push((Tone::Label, "if they match".to_owned()));
                     lines.push((
                         Tone::Do,
-                        "if they match, add the key to known_hosts (or to your nix known-hosts list)".to_owned(),
+                        "add the key to known_hosts (or to your nix known-hosts list)".to_owned(),
                     ));
                     copy = Some(cmd);
                 }
@@ -300,6 +329,59 @@ mod tests {
             .into_iter()
             .find(|h| h.name == "host-b")
             .expect("host-b")
+    }
+
+    /// Board 44: a streamed host cannot open a tab, and the tab says what to do about it.
+    #[test]
+    fn a_streamed_host_cannot_open_a_tab_and_says_what_to_do() {
+        let c = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-b":{"deliver":"streamed"}}}"#).expect("JSON"),
+        )
+        .expect("valid");
+        let host = c.hosts.iter().find(|h| h.name == "host-b").expect("host-b");
+        let daneel_transport::Ended::Gone(e) = daneel_transport::view(&c, host, "1-2", "3") else {
+            panic!("a streamed host shows nothing");
+        };
+        assert_eq!(e.code, Code::AgentMissing);
+        assert_eq!(
+            e.human.as_deref(),
+            Some("install the agent on that host and set deliver = \"installed\"")
+        );
+    }
+
+    /// Board 44: the key ssh was offered, its checks in a column of their own.
+    #[test]
+    fn the_host_key_lines_have_labels() {
+        let key = Offered::Key {
+            kind: "ssh-ed25519",
+            sha256: "SHA256:abc".to_owned(),
+        };
+        let unknown = Error::new(
+            Code::HostKeyUnknown,
+            "the host's SSH key is not in known_hosts",
+        );
+        let f = explain(&host(false), &unknown, Some(&key), None);
+        let labels: Vec<&str> = f
+            .lines
+            .iter()
+            .filter(|l| l.0 == Tone::Label)
+            .map(|l| l.1.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "ssh was offered",
+                "check it",
+                "on host-b itself",
+                "if they match"
+            ]
+        );
+        assert!(
+            f.text()
+                .contains("ssh was offered  ED25519 SHA256:abc (unchecked)\n"),
+            "{}",
+            f.text()
+        );
     }
 
     fn text(f: &Fix) -> String {

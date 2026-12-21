@@ -3499,7 +3499,7 @@ pub(crate) mod tests {
         s.key(Key::Backspace);
         assert_eq!(pend(&s, "panel.keys.open"), Some("[]"));
         assert!(s.capture.is_none());
-        assert_eq!(s.keymap().keyless().collect::<Vec<_>>(), ["open"]);
+        assert_eq!(s.keymap().keyless().collect::<Vec<_>>(), ["open", "new"]);
         let mut s = keyed();
         capture_on(&mut s, "panel.keys.open");
         s.key(Key::Char('o'));

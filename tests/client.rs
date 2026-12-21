@@ -279,7 +279,7 @@ fn doctor_reports_every_fault_as_itself() {
             && fp.starts_with("SHA256:")
             && data
                 .to_string()
-                .contains(&format!("ssh-ed25519 {fp} (as host-a sent it")),
+                .contains(&format!("ED25519 {fp} (unchecked)")),
         "{fp}: {v}"
     );
     assert_eq!(
@@ -750,6 +750,12 @@ fn helpers_of_ssh_have_no_terminal_and_do_not_stay() {
     .expect("write");
     let (rc, v) = json(&h, &["doctor"]);
     assert_eq!((rc, code(&v)), (4, Some("host_timeout")), "{v}");
+    // board 44: what happened, in words and no number
+    let said = host(&v, "host-a")
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str);
+    assert_eq!(said, Some("the host did not answer in time"), "{v}");
     let seen = std::fs::read_to_string(&seen).expect("the helper ran");
     // /proc/PID/stat: ... ppid pgrp session tty_nr, after the name in parentheses.
     let fields = |stat: &str| {

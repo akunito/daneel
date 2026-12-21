@@ -354,6 +354,15 @@ pub fn run(
                             drop(terminal);
                             return crate::newsession::popup(&mine, Some(&host), "~/", Some(&here));
                         }
+                        Then::NewAt(host, folder) => {
+                            drop(terminal);
+                            return crate::newsession::popup(
+                                &mine,
+                                host.as_deref(),
+                                &folder,
+                                Some(&here),
+                            );
+                        }
                         Then::Doctor => match own::doctor_later(&mine) {
                             Ok(()) => return Ok(()),
                             Err(why) => panel.say(why),

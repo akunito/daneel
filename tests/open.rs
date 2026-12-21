@@ -1067,10 +1067,11 @@ fn the_palette_finds_and_goes() {
     d.sees(0, "@host-a");
     // Esc: every machine; again: closed.
     d.press(0, &["Escape"]);
-    d.sees(0, "filter by host");
+    // (a popup of under 80 columns draws no filter row, board 48: every machine is the other host's heading coming back)
+    d.sees(0, "host-b ●");
     d.press(0, &["Escape"]);
     d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
-        !t.contains("filter by host")
+        !t.contains("2 hosts")
     });
     // Esc closes it and remembers nothing.
     d.press(0, &["C-b", "v"]);

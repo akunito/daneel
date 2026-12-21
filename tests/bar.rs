@@ -491,8 +491,8 @@ fn the_bar_menus_open_on_their_client() {
         &["host-a — online", "Panel for host-a", "Doctor"],
     );
     assert!(
-        !screens().contains("Connect now"),
-        "an online host has no Connect now"
+        !screens().contains("Retry now"),
+        "an online host has no Retry now"
     );
     key("Escape");
     // closed before the next opens: an Escape that came late would close that one (it failed so beside the other tests)
@@ -624,15 +624,15 @@ fn the_bar_menus_open_on_their_client() {
         env!("CARGO_BIN_EXE_daneel")
     );
     t(&["run-shell", "-b", "-C", &panel]);
-    shows("the panel", &["online"]);
+    shows("the panel", &["3 hosts"]);
     key("@");
     shows("its host menu", &["Doctor", "Panel for "]);
     key("D");
     shows("doctor's popup", &[" doctor "]);
     daneel_lab::until("the panel gone", ms(3000), ms(20), || {
         let s = screens();
-        // the panel's title ("nothing needs you · 3 hosts · 3 online"), which doctor never says
-        if s.contains(" online") {
+        // the panel's title ("nothing needs you · 3 hosts"), which doctor never says
+        if s.contains("3 hosts") {
             Err(s)
         } else {
             Ok(())
@@ -719,7 +719,7 @@ fn a_bar_menu_stays_after_the_release() {
         let f = frame(0);
         let y = f.lines().count();
         let last = f.lines().last().unwrap_or("");
-        let x = last[..last.find(" host-a ").expect("its chip")]
+        let x = last[..last.find(" host-a").expect("its chip")]
             .chars()
             .count()
             + 3;
@@ -1291,6 +1291,8 @@ fn a_click_on_each_count() {
                         || (hc.len() - x < name.len() && name.starts_with(&hc[x..])))
             })
             .collect();
+        // (the name of this machine at the right end is no chip)
+        let starts = &starts[..starts.len().min(3)];
         assert!(starts.len() >= 2, "the chips of {b:?}");
         let end = hc.iter().rposition(|c| *c != ' ').unwrap_or(0);
         let mut wrong = Vec::new();
@@ -1311,6 +1313,10 @@ fn a_click_on_each_count() {
                 }
             }
             if x > end {
+                want.push("-".into());
+            }
+            // 64 columns: a chip is its name and a glyph (board 48), so the blanks after one are the line's
+            if i.is_some_and(|i| x > starts[i] + 7 && (*c == ' ' || i + 1 == starts.len())) {
                 want.push("-".into());
             }
             let hit = click(x + 1, rows);
@@ -2579,7 +2585,8 @@ fn the_group_button_opens_the_panel() {
                 .iter()
                 .map(|w| l.h.tmux("outer", &["capture-pane", "-p", "-t", w]))
                 .collect();
-            if t.contains("filter by host") {
+            // (a popup of under 80 columns has no filter row, board 48)
+            if t.contains("NEED YOU") {
                 Ok(())
             } else {
                 Err(t)

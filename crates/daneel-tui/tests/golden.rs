@@ -150,7 +150,7 @@ fn keys_settings() -> Settings {
             explained("panel.keys.open", None, &[]),
             explained(
                 "panel.keys.down",
-                Some(Array(vec![Str("n".into())])),
+                Some(Array(vec![Str("u".into())])),
                 &["local.toml"],
             ),
             explained("panel.keys.up", None, &[]),
@@ -299,7 +299,7 @@ fn settings_frames() {
             "settings-capture-100x30" => {
                 s.key(Key::Down);
                 s.key(Key::Enter);
-                s.key(Key::Char('n'));
+                s.key(Key::Char('u'));
             }
             "settings-keyscheck-100x30" => {
                 s.key(Key::Down);
