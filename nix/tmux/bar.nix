@@ -349,7 +349,7 @@ let
     ''"#{?${ofTab "#{@daneel_host}"},,New tab after this}" t { new-window -a -t "#{session_id}:#{DANEEL_TAB}" }''
     ''"-New session on… · not built yet" n "" ""''
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
-    # measured on 3.7b, and checks.tmux-bar runs it on both tmux); none on a tab of this machine (hand check D4)
+    # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { kill-window -t "#{DANEEL_TAB}" }''
   ];
@@ -423,7 +423,7 @@ in
     + "bind -n MouseUp3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
-  # tmux's own (3.7b, list-keys): nothing in tmux puts a key back
+  # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8): nothing in tmux puts a key back
   stockMenu = "bind -n MouseDown3Status ${stockMenuBody}";
   # a press on the counts opens the panel; on a tab it may be the start of a drag
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)

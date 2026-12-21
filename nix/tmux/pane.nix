@@ -74,8 +74,8 @@ let
     ""
     ''"${grey "#{@daneel_host}"}Close pane" X { kill-pane -t "${id}" }''
   ];
-  # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys, 3.7b); flag off puts back
-  # 3.7b's (pane-stock.conf, below)
+  # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys); flag off puts back
+  # tmux's own (pane-stock.conf, below)
   mouse = {
     MouseDown1Pane = ''set-environment -gu DPD_A ; select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
     MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { paste-buffer -p }'';
@@ -94,13 +94,10 @@ let
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
   pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
   release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A'';
-  # tmux's own bindings of those keys, as list-keys prints them: nothing in tmux puts a key back. The SERVER's version decides, at the undo
-  # (#{version}): a client of 3.8 runs against a server of 3.7b that was started before NixOS 26.11 (measured on a host, 2026-12-14),
-  # and hosts are mixed for a while. 3.7b's for 3.7, 3.8's for any other (3.8 and 3.8a are the same, measured: MouseDown3Pane
-  # has Line Numbers, Refresh, Move, Tile, Float). checks.tmux-bar compares each file with a fresh server of its version.
-  # Sourced, not written into the block: tmux parses a { } block when it reads the file, even where it does not run, and 3.7b refuses 3.8's
-  # `move-pane -P` (measured: off.conf failed to load). A file's store path is its name and content: a copy of it elsewhere is the same path.
-  stock = [ ''if -F "#{m:3.7*,#{version}}" { source-file ${./pane-stock.conf} } { source-file ${./pane-stock-3.8.conf} }'' ];
+  # tmux's own bindings of those keys, as list-keys prints them on the supported tmux: nothing in tmux puts a key back. checks.tmux-bar
+  # compares the file with a fresh server. Sourced, not written into the block: tmux parses a { } block when it reads the file, even where
+  # it does not run. A file's store path is its name and content: a copy of it elsewhere is the same path.
+  stock = [ "source-file ${./pane-stock.conf}" ];
 in
 {
   lines = [

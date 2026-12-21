@@ -51,9 +51,8 @@
       # Every tool the build and the tests depend on. nix/versions.txt says which versions they must be.
       toolsFor = pkgs: {
         tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
-        # A host's server started before its NixOS 26.11 switch is still 3.7b until it restarts (2026-12-14): gated until the last one has.
-        tmux-old = tmuxAt pkgs "3.7b" "sha256-CTq06XP997M0ODxQihTq34dI9H6jSRLUXLYuTWOwDpc=";
-        # The next candidate, not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade).
+        # The next candidate, not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
+        # only as DANEEL_TMUX_ALT, the server of another version that two tests need (client/server skew, doctor's warning).
         tmux-next = tmuxAt pkgs "3.8a" "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
         inherit (pkgs)
           bash
@@ -93,7 +92,7 @@
           ./nix/settings-defaults.json
           # The view tab's header for pane.nix (crates/daneel-client/src/bar.rs's VIEW_HEADER keeps it in step).
           ./nix/view-header.txt
-          # The supported tmux, by name (tmux) and the gate's other one (tmux-old), for daneel-lab doctor and daneel doctor.
+          # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
           ./agent
           ./lab
@@ -281,7 +280,6 @@
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
               paneStock = ./nix/tmux/pane-stock.conf;
-              paneStock38 = ./nix/tmux/pane-stock-3.8.conf;
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
@@ -478,7 +476,7 @@
                 [ "$(bs main:0)" = off ] || { echo "$t: a floating pane gave a window of one pane a title row" >&2; exit 1; }
                 tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
                 # tmux 3.8 draws a border round a floating pane, inside the rect it was given (drag.nix borderless): the drags' shadows and
-                # flashes are made without one, so the rect is the pane, on every version; and each new-pane Daneel makes says so
+                # flashes are made without one, so the rect is the pane; and each new-pane Daneel makes says so
                 tm run-shell -C "new-pane -d ${bar.borderless} -t main:0 -x 20 -y 5 -X 3 -Y 2 /bin/sh"
                 fp=$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_left},#{pane_top} #{pane_width}x#{pane_height}')
                 tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
@@ -507,7 +505,7 @@
                 tm source-file ${off}
                 [ -z "$(tm show -pqv -t main:0.0 window-style)" ] || { echo "$t: the undo left a lifted pane's style" >&2; exit 1; }
                 [ -z "$(tm show -pqv -t main:0.1 @daneel_noclicks)" ] || { echo "$t: the undo left a pane's clicks switch" >&2; exit 1; }
-                # the undo: no window keeps the option, no hook, and tmux's own pane keys (of the version it runs on) are back
+                # the undo: no window keeps the option, no hook, and tmux's own pane keys are back
                 [ -z "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: the undo left a window's title row" >&2; exit 1; }
                 # a window hook: show-hooks -gw lists it, -g never does (measured, 3.7b and 3.8a; a check on -g passed with the hook left)
                 [ "$(hooks)" = 0 ] || { echo "$t: the undo left the title hook" >&2; exit 1; }
@@ -525,21 +523,18 @@
                 tm show-hooks -g | grep -q 'client-detached\[12\]' && [ -n "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: a pane drag hook or variable left behind passed the check" >&2; exit 1; }
                 tm set-hook -gu 'client-detached[12]'; tm set-environment -gu DPD_S
                 panes() { tm list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) '; }
-                # each version its own (the server's, #{version}: 3.7b's file for 3.7, 3.8's for the rest; 3.8 and 3.8a are the same, measured)
-                case $("$t" -V) in "tmux 3.7"*) own=${paneStock} ;; *) own=${paneStock38} ;; esac
-                if true; then
-                  panes >$TMPDIR/panes
-                  cmp -s $TMPDIR/panes $own || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff $TMPDIR/panes $own >&2; exit 1; }
-                  # and the file is tmux's own: a server that never had Daneel
-                  "$t" -S $TMPDIR/p -f /dev/null new-session -d /bin/sh
-                  "$t" -S $TMPDIR/p list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/own
-                  "$t" -S $TMPDIR/p kill-server
-                  cmp -s $TMPDIR/own $own || { echo "$t: $own is not tmux's own pane keys" >&2; diff $TMPDIR/own $own >&2; exit 1; }
-                  # negative: a pane key that is not tmux's own is seen
-                  tm bind -n MouseDown1Pane select-pane -t =; panes >$TMPDIR/panes
-                  if cmp -s $TMPDIR/panes $own; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
-                  tm source-file $own
-                fi
+                own=${paneStock}
+                panes >$TMPDIR/panes
+                cmp -s $TMPDIR/panes $own || { echo "$t: the undo did not put tmux's pane keys back" >&2; diff $TMPDIR/panes $own >&2; exit 1; }
+                # and the file is tmux's own: a server that never had Daneel
+                "$t" -S $TMPDIR/p -f /dev/null new-session -d /bin/sh
+                "$t" -S $TMPDIR/p list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/own
+                "$t" -S $TMPDIR/p kill-server
+                cmp -s $TMPDIR/own $own || { echo "$t: $own is not tmux's own pane keys" >&2; diff $TMPDIR/own $own >&2; exit 1; }
+                # negative: a pane key that is not tmux's own is seen
+                tm bind -n MouseDown1Pane select-pane -t =; panes >$TMPDIR/panes
+                if cmp -s $TMPDIR/panes $own; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi
+                tm source-file $own
                 # negatives: what each check above is to see, it sees (a hook left behind; a window of one pane with a row; a window's option)
                 tm set-hook -g 'window-layout-changed[12]' 'display-message x'
                 [ "$(hooks)" = 1 ] || { echo "$t: a title hook left behind passed the check" >&2; exit 1; }
@@ -560,17 +555,15 @@
                 printf 'bind -n\n' >$TMPDIR/bad.conf
                 if tm source-file ${on} $TMPDIR/bad.conf 2>/dev/null; then echo "$t: a broken line loaded" >&2; exit 1; fi
                 tm kill-server; rm -f "$s"
-                # A 3.8 client against a 3.7b server (a host after NixOS 26.11 until its server restarts, measured 2026-12-14): Daneel on and off
-                # through the client, and the server's own keys come back, not the client's.
-                if [ "$("$t" -V)" = "tmux 3.8" ]; then
-                  old=${lib.getExe tools.tmux-old}; cs=$TMPDIR/cs
-                  "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh
-                  "$t" -S "$cs" source-file ${on} && "$t" -S "$cs" source-file ${off} || { echo "$t: on and off through a 3.8 client to a 3.7b server failed" >&2; exit 1; }
-                  [ "$("$t" -S "$cs" display -p '#{version}')" = 3.7b ] || { echo "$t: the server is not 3.7b" >&2; exit 1; }
-                  "$old" -S "$cs" list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >$TMPDIR/cs-panes
-                  cmp -s $TMPDIR/cs-panes ${paneStock} || { echo "$t: a 3.8 client's undo did not put the 3.7b server's own pane keys back" >&2; diff $TMPDIR/cs-panes ${paneStock} >&2; exit 1; }
-                  # it can fail: the client's own keys are another file
-                  ! cmp -s ${paneStock} ${paneStock38} || { echo "the two stock files are the same: the check above proves nothing" >&2; exit 1; }
+                # The candidate's client against a server of the supported tmux (a host after an upgrade until its server restarts): Daneel on and
+                # off load through it, and the server's own pane keys come back. Not in the gate, whose tmux is both.
+                if [ "$("$t" -V)" != "tmux ${tools.tmux.version}" ]; then
+                  old=${lib.getExe tools.tmux}; cs=$TMPDIR/cs
+                  "$old" -S "$cs" -f /dev/null new-session -d -s main /bin/sh; "$old" -S "$cs" list-keys -T root | grep -F Pane >$TMPDIR/cs-own
+                  "$t" -S "$cs" source-file ${on} && "$t" -S "$cs" source-file ${off} || { echo "$t: on and off through this client to a ${tools.tmux.version} server failed" >&2; exit 1; }
+                  [ "$("$t" -S "$cs" display -p '#{version}')" = ${tools.tmux.version} ] || { echo "$t: the server is not ${tools.tmux.version}" >&2; exit 1; }
+                  "$old" -S "$cs" list-keys -T root | grep -F Pane >$TMPDIR/cs-back
+                  cmp -s $TMPDIR/cs-own $TMPDIR/cs-back || { echo "$t: the undo through this client did not put the ${tools.tmux.version} server's pane keys back" >&2; diff $TMPDIR/cs-own $TMPDIR/cs-back >&2; exit 1; }
                   "$old" -S "$cs" kill-server; rm -f "$cs"
                 fi
                 # bar.rows_max: the lines of tabs at most, the last one scrolling. The layout is a client's, so a client: attached in a pane of a
@@ -1069,15 +1062,7 @@
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
-            DANEEL_TMUX_ALT=${tools.tmux-old}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
-          '';
-
-          # 3.7b: a host's server from before its switch, until the last one has restarted (then this goes, with 3.7b's code paths)
-          test-tmux-old = mkCheck "test-tmux-old" (rust ++ testTools ++ [ tools.tmux-old ]) ''
-            ${sandboxSshd}
-            ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked -p daneel-lab -p daneel-cli --all-features
+            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
           '';
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
@@ -1249,14 +1234,13 @@
               same() { diff -u "$1" ${found}; }
               same ${./nix/versions.txt} >&2 || { echo "versions differ from nix/versions.txt" >&2; exit 1; }
               # It can fail, and these cannot drop off the list.
-              for t in nixpkgs home-manager tmux tmux-old tmux-next openssh rustc; do
+              for t in nixpkgs home-manager tmux tmux-next openssh rustc; do
                 sed "s/^$t .*/$t other/" ${./nix/versions.txt} > "$TMPDIR/other"
                 if same "$TMPDIR/other" >/dev/null; then echo "another $t would pass" >&2; exit 1; fi
               done
               # A fetched source has the version its name says.
               [ "$(${lib.getExe tools.tmux} -V)" = "tmux ${tools.tmux.version}" ]
               [ "$(${lib.getExe tools.tmux-next} -V)" = "tmux ${tools.tmux-next.version}" ]
-              [ "$(${lib.getExe tools.tmux-old} -V)" = "tmux ${tools.tmux-old.version}" ]
             '';
 
           home-manager =
@@ -1306,10 +1290,10 @@
               done
             '';
 
-          # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into both tmux releases,
+          # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into tmux,
           # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
           # line tmux refuses.
-          tmux-bar = tmuxBarOn "tmux-bar" [ tools.tmux tools.tmux-old ];
+          tmux-bar = tmuxBarOn "tmux-bar" [ tools.tmux ];
           # the candidate's (candidateChecks: not in the gate)
           tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
 
@@ -1384,7 +1368,6 @@
               removeAttrs tools (
                 [
                   "tmux-next"
-                  "tmux-old"
                   "nss_wrapper"
                   "toml-test"
                 ]
@@ -1394,7 +1377,7 @@
             DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
             # The pinned rustc's own library source, for scripts/check-darwin.
             DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
-            DANEEL_TMUX_ALT = lib.getExe tools.tmux-old;
+            DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
             shellHook = ''
               if [ -d .githooks ] && [ "$(git config core.hooksPath)" != .githooks ]; then
                 echo "daneel: git runs no checks in this clone: git config core.hooksPath .githooks" >&2
@@ -1404,7 +1387,12 @@
         }
       );
 
-      checks = forAll (pkgs: removeAttrs (allChecks pkgs) candidateChecks);
+      checks = forAll (
+        pkgs:
+        # two tests of the gate need a server of another version (DANEEL_TMUX_ALT): said here, not by them
+        assert lib.assertMsg ((toolsFor pkgs).tmux-next.version != tmuxSupported.version) "tmux-next is the supported tmux ${tmuxSupported.version} itself: until there is a new candidate, make it the version just left (docs/tmux-versions.md, Upgrading tmux)";
+        removeAttrs (allChecks pkgs) candidateChecks
+      );
 
       # The next candidate tmux's checks (tools.tmux-next), never in the gate: built on demand by scripts/tmux-upgrade, or
       # nix build .#candidate.test-tmux-next

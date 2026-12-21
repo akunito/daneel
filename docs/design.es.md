@@ -25,7 +25,7 @@ Para ser claros sobre cómo se hace ese trabajo, con los mantenedores de tmux y 
 
 Los parches viven en un directorio propio de este repositorio, `tmux-patches/`, bajo la licencia ISC del propio tmux en vez de la GPL, para poder enviarlos tal cual. Primero upstream: un parche se lleva como una lista corta de parches sobre la última versión de tmux solo hasta que upstream lo publica, y entonces sale de la lista.
 
-Hoy casi nada necesita un parche: el diseño está pensado para funcionar con tmux 3.7 y 3.8 de serie. Los candidatos son un cambio de una línea en `wait-for` (solo si el empuje en vivo acaba usándolo, ver [Conceptos](concepts.es.md#tmux)) y una asociación opcional del movimiento del ratón que permitiría una vista previa real al pasar el ratón. Cada actualización de tmux reinicia el servidor tmux de cada equipo, así que las actualizaciones se planifican, no son automáticas.
+Hoy casi nada necesita un parche: el diseño está pensado para funcionar con tmux 3.8 de serie. Los candidatos son un cambio de una línea en `wait-for` (solo si el empuje en vivo acaba usándolo, ver [Conceptos](concepts.es.md#tmux)) y una asociación opcional del movimiento del ratón que permitiría una vista previa real al pasar el ratón. Cada actualización de tmux reinicia el servidor tmux de cada equipo, así que las actualizaciones se planifican, no son automáticas.
 
 ## Desarrollo guiado por la verificación
 
@@ -36,7 +36,7 @@ El diseño pasó por varias auditorías independientes hechas por IA (cada halla
 | L0 estática | formato, lints, el grafo de crates (ningún crate del registro; los crates solo de host nunca en el cliente fino; `unsafe` en un solo crate) |
 | L1 unidad y propiedades | pruebas unitarias, fotogramas de referencia, los corpus de TOML (toml-test) y JSON, pruebas de propiedades que guardan las semillas que fallan, pruebas con entradas al azar y un corpus para el redactor de secretos que guarda cada fuga que encontró una auditoría |
 | L1r reproducción | entradas grabadas al núcleo puro con un reloj falso: esperas, reintentos y plazos de lease reproducidos de forma determinista |
-| L2 tmux real | servidores tmux reales en sockets privados, con tmux 3.7 y 3.8; fotogramas del panel capturados a través de un tmux exterior |
+| L2 tmux real | servidores tmux reales en sockets privados, con tmux 3.8; fotogramas del panel capturados a través de un tmux exterior |
 | L2.5 varios equipos en uno | un `sshd` sin privilegios por equipo falso en loopback más un servidor tmux privado por equipo; congelar un equipo es un `SIGSTOP`, una caída es matar la conexión: escenarios de varios equipos en segundos, sin un segundo equipo |
 | L3 terminal y escritorio | un compositor anidado sin pantalla con un terminal real, tmux y Daneel: portapapeles, avisos, codificación real de las teclas |
 | L4 máquinas virtuales | pruebas de VM de NixOS con dos o tres nodos: reinicios, pérdida de red, desfase de reloj, versiones mezcladas |
@@ -45,7 +45,7 @@ El diseño pasó por varias auditorías independientes hechas por IA (cada halla
 
 Lo que existe hoy, y dónde corre:
 
-- L0, L1, L2 y L2.5 corren en `nix flake check`, con el único tmux soportado (3.8; también 3.7b hasta que se haya reiniciado el último servidor anterior de un host), con un home propio del laboratorio (`scripts/check-lab-hermetic`); el hook de pre-push corre las pruebas del workspace en la máquina del desarrollador, dentro del entorno de desarrollo, con el tmux soportado como servidor. El siguiente tmux es un candidato cuyas comprobaciones se ejecutan a demanda, nunca en el gate (`docs/tmux-versions.md`).
+- L0, L1, L2 y L2.5 corren en `nix flake check`, con el único tmux soportado (3.8), con un home propio del laboratorio (`scripts/check-lab-hermetic`); el hook de pre-push corre las pruebas del workspace en la máquina del desarrollador, dentro del entorno de desarrollo, con el tmux soportado como servidor. El siguiente tmux es un candidato cuyas comprobaciones se ejecutan a demanda, nunca en el gate (`docs/tmux-versions.md`).
 - En L1 hay pruebas de propiedades con semillas guardadas para el panel, la paleta y el editor de nombres (`crates/daneel-tui/src/props.rs`), y pruebas de propiedades todavía sin ninguna para el parser de JSON; pruebas con entradas al azar para el parser de la entrada del terminal y para el redactor de secretos; y una tabla de nombres hostiles para cada camino por el que Daneel los pasa (`tests/hostile.rs`). Las pruebas de mutación cubren el redactor de secretos y el entrecomillado: `scripts/check-mutants` (una media hora en un portátil, así que en una ventana nocturna, no en un hook) falla cuando sobrevive un mutante que `nix/mutants-baseline.txt` no lista (24 hoy, cada uno juzgado equivalente, inalcanzable o sin valor para una prueba); el flake comprueba su comparación, con un superviviente nuevo como negativo.
 - Existe una prueba de L4 (`nix build .#vm-test`, dos máquinas virtuales de NixOS) y se corre a mano: necesita KVM.
 - L1r, L3 y de L5 a L8 todavía no existen.

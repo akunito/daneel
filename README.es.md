@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Estado: en desarrollo, sin versión publicada" src="https://img.shields.io/badge/estado-en%20desarrollo-c7ae95?style=for-the-badge&labelColor=1c2023">
-  <img alt="Linux, tmux 3.7 o posterior" src="https://img.shields.io/badge/Linux-tmux%20%E2%89%A5%203.7-95aec7?style=for-the-badge&labelColor=1c2023">
+  <img alt="Linux, tmux 3.8" src="https://img.shields.io/badge/Linux-tmux%203.8-95aec7?style=for-the-badge&labelColor=1c2023">
   <img alt="Transporte: OpenSSH, sin relé, sin nube" src="https://img.shields.io/badge/transporte-solo%20OpenSSH-95c7ae?style=for-the-badge&labelColor=1c2023">
   <img alt="Rust, solo la biblioteca estándar" src="https://img.shields.io/badge/Rust-solo%20std-c79595?style=for-the-badge&labelColor=1c2023">
   <a href="LICENSE"><img alt="Licencia: GPL-3.0" src="https://img.shields.io/badge/licencia-GPL--3.0-ae95c7?style=for-the-badge&labelColor=1c2023"></a>
@@ -58,7 +58,7 @@ Nuevo en este proyecto:
 - **Tus sesiones de tmux de siempre** — sin multiplexor nuevo ni formato de sesión nuevo: las sesiones que ya tienes, restauradas por resurrect y continuum, son las que ves y abres.
 - **Recuentos de agentes y fichas de equipo en tu barra** — un segmento cuenta los agentes que preguntan, fallaron, terminaron sin ver y trabajan en todos los equipos; una ficha por equipo dice si está en línea, reconectando, dormido o apagado. Una píldora muestra el estado más urgente de sus paneles: pregunta > error > terminado (sin ver) > trabajando > inactivo.
 - **Pestañas remotas en tu propia barra** — una sesión de otro equipo se abre como pestaña de tu tmux, con la ficha del equipo en su píldora y el estado del agente remoto. La pestaña es un cliente que entra sin cambiar el tamaño de tus ventanas mientras el propio terminal del sobremesa esté conectado.
-- **Estado del agente por panel** — pregunta (permiso, pregunta o autenticación), error, terminado, trabajando, inactivo, con el vocabulario del protocolo de estado de programas OSC 7501. En tmux 3.7 y 3.8 lo dan los hooks de Claude Code y OpenCode; en la versión en desarrollo de tmux (prevista para 3.9), que expone OSC 7501 como formato, aparece también cualquier agente que lo emita (Codex, por ejemplo).
+- **Estado del agente por panel** — pregunta (permiso, pregunta o autenticación), error, terminado, trabajando, inactivo, con el vocabulario del protocolo de estado de programas OSC 7501. En tmux 3.8 lo dan los hooks de Claude Code y OpenCode; en la versión en desarrollo de tmux (prevista para 3.9), que expone OSC 7501 como formato, aparece también cualquier agente que lo emita (Codex, por ejemplo).
 - **Una cola de atención entre equipos** — <kbd>prefijo</kbd> <kbd>a</kbd> salta al siguiente agente que te necesita, en cualquier equipo; al contestar uno te ofrece el siguiente.
 - **Sesión nueva en el equipo que elijas** — eliges el equipo y la carpeta del proyecto; la sesión se abre allí y aparece en todas las barras.
 - **Mover una sesión entre equipos** — la sesión de Claude Code se cierra en un equipo y se reanuda en el otro con el mismo identificador, con una tarjeta de traspaso: último prompt, última respuesta, rama y lo que se queda atrás.
@@ -124,10 +124,10 @@ Nuevo en este proyecto:
 ## Requisitos
 
 - Linux en cada equipo que aloje sesiones o corra el cliente (Windows por WSL y un cliente en contenedor llegan después).
-- **tmux 3.7 o posterior** en cada equipo; se recomienda la misma versión en todos.
+- **tmux 3.8** en cada equipo: Daneel soporta y prueba una sola versión de tmux a la vez ([por qué, y cómo se cambia](docs/tmux-versions.md#upgrading-tmux), en inglés). `daneel doctor` nombra el equipo cuyo servidor tmux corre otra.
 - **OpenSSH**: el cliente en todos, `sshd` en los equipos que alojan sesiones, autenticación por clave, claves de equipo declaradas en vez de aceptadas la primera vez.
 - Una red privada en la que los equipos lleguen al `sshd` de los demás: Tailscale, Headscale, WireGuard, cualquier VPN o una red local. Daneel no la proporciona.
-- Opcional: Claude Code u OpenCode para el estado de los agentes en tmux 3.7 y 3.8, mediante hooks que Daneel prevé incluir en `integrations/` (los tuyos también sirven si escriben las mismas opciones del panel); cualquier agente que emita OSC 7501 (Codex, por ejemplo) en la versión en desarrollo de tmux, prevista para 3.9. Mover y continuar sesiones funciona solo con Claude Code, y necesita el proyecto en la misma ruta y el mismo commit en los dos equipos más una sincronización con leases de los ficheros de sesión.
+- Opcional: Claude Code u OpenCode para el estado de los agentes en tmux 3.8, mediante hooks que Daneel prevé incluir en `integrations/` (los tuyos también sirven si escriben las mismas opciones del panel); cualquier agente que emita OSC 7501 (Codex, por ejemplo) en la versión en desarrollo de tmux, prevista para 3.9. Mover y continuar sesiones funciona solo con Claude Code, y necesita el proyecto en la misma ruta y el mismo commit en los dos equipos más una sincronización con leases de los ficheros de sesión.
 - Opcional, para los plugins: bubblewrap y servidores de modelos locales (whisper.cpp, llama.cpp o parecidos).
 
 ## La interfaz
@@ -268,7 +268,7 @@ Los detalles, las capas de pruebas y la estructura de crates: [docs/design.es.md
 
 ## Estado y hoja de ruta
 
-**Qué funciona hoy**, en el laboratorio: servidores tmux 3.7 y 3.8 reales, varios equipos falsos en una sola máquina y una máquina virtual de NixOS.
+**Qué funciona hoy**, en el laboratorio: servidores tmux 3.8 reales, varios equipos falsos en una sola máquina y una máquina virtual de NixOS.
 
 - **`daneel ls`** lista los paneles de tmux de cada equipo con el estado de sus agentes, para personas, para programas (`--json`) o para `fzf`. **`daneel doctor`** comprueba la configuración y cada equipo y dice qué tiene que arreglar una persona.
 - **El servicio** (`daneel client run`) pregunta a cada equipo por SSH cada 2 segundos; uno congelado no retrasa a los demás. Su clave se puede limitar en cada equipo a leer la lista de paneles.

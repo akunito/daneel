@@ -6,7 +6,7 @@ use daneel_transport::Role;
 use std::fmt::Write;
 use std::path::Path;
 
-/// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-old` and `tmux-next` are other tools).
+/// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-next` is the candidate).
 pub fn supported_tmux() -> Option<&'static str> {
     static FILE: &str = include_str!("../../../nix/versions.txt");
     tmux_line(FILE)
@@ -252,9 +252,9 @@ mod tests {
 
     #[test]
     fn only_the_line_named_tmux_counts() {
-        let f = "jq 1\ntmux-old 3.7b\ntmux 9.1\ntmux-next 9.2\n";
+        let f = "jq 1\ntmux-next 9.2\ntmux 9.1\n";
         assert_eq!(tmux_line(f), Some("9.1"));
-        assert_eq!(tmux_line("tmux-old 3.7b\ntmuxx 1\n"), None);
+        assert_eq!(tmux_line("tmux-next 9.2\ntmuxx 1\n"), None);
         assert_eq!(tmux_line(""), None);
     }
 }

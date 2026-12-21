@@ -1,5 +1,5 @@
 # macOS (DD24), on demand only: the Actions tab, or `gh workflow run macos`. Never on a push. About 5-10 minutes.
-# Builds and tests on Apple silicon with the pinned toolchain and tmux 3.7b of `nix develop`, and compiles for both Macs (scripts/check-darwin;
+# Builds and tests on Apple silicon with the pinned toolchain and the supported tmux of `nix develop`, and compiles for both Macs (scripts/check-darwin;
 # nixpkgs 26.11 has no x86_64-darwin, so Intel is compile-only). The sshd tests need nss_wrapper, which is Linux's: they are skipped here.
 name: macos
 on:

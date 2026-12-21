@@ -557,14 +557,14 @@ fn doctor() -> Result<Value, String> {
     let alt = std::env::var("DANEEL_TMUX_ALT")
         .ok()
         .and_then(|t| version(&t));
-    // nix/versions.txt names them: tmux, the supported one; tmux-old, what DANEEL_TMUX_ALT is in `nix develop`
+    // nix/versions.txt names them: tmux, the supported one; tmux-next, what DANEEL_TMUX_ALT is in `nix develop`
     let pinned = |name: &str| {
         include_str!("../../../../nix/versions.txt")
             .lines()
             .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
             .map(|v| format!("tmux {v}"))
     };
-    let (want, want_alt) = (pinned("tmux"), pinned("tmux-old"));
+    let (want, want_alt) = (pinned("tmux"), pinned("tmux-next"));
     if main.is_none() || main != want {
         bad.push(format!("tmux is {main:?}, not {want:?}: nix develop"));
     }

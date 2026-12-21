@@ -33,6 +33,11 @@ if [ "$(tmux -V 2>/dev/null)" != "tmux $supported" ]; then
 	exit 1
 fi
 
+if [ "$ver" = "$supported" ]; then
+	echo "tmux-upgrade: $ver is the supported tmux already: the gate runs on it" >&2
+	exit 2
+fi
+
 repo=$PWD
 dir=$(mktemp -d "${TMPDIR:-/tmp}/daneel-tmux-upgrade-$ver-$(date +%Y%m%d-%H%M%S)-XXXXXX")
 wt=$dir/wt
@@ -172,10 +177,10 @@ cat >>"$rep" <<EOT
 
 ## Still to do by a person
 
-1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf (and a pane-stock-VERSION.conf) and the bar's comparison updated.
+1. Read the stock-keys diff above (keys.diff): a binding that moved or went away may need nix/tmux/pane-stock.conf updated (the undo's copy of tmux's own pane keys; tmux-bar-next stops where they differ): commit the new keys on the bump's branch and run this again there.
 2. For each item of docs/tmux-versions.md that this run changed, re-measure on $ver and edit the item the same day.
-3. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees.
-4. The old version becomes tmux-old only if hosts still run it; otherwise drop it.
+3. Move tmuxSupported (flake.nix), the tmux line of nix/versions.txt and the consuming configuration's own pin together in ONE bump: that configuration refuses a pair that disagrees. In the same bump tmux-next becomes another version than the supported one (flake.nix refuses the same): the version just left, until there is a new candidate.
+4. Every host's tmux server is restarted on the new version (daneel doctor names the ones that were not): the old one is not supported from that bump on.
 EOT
 if [ "$fail" -eq 0 ]; then
 	echo "Result: both candidate builds passed." | tee -a "$rep"

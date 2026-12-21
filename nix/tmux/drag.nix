@@ -28,10 +28,9 @@ let
   pad = n: "#{p/${n}/:}";
   # a command with values in it: run-shell expands it and tmux then parses it. Ids and numbers of tmux only, never a name.
   do = c: "run-shell -C \"${c}\"";
-  # tmux 3.8 draws a border round a floating pane, and its pane_left/width are the inside (measured: a shadow made at 0,0 119x27 read
-  # 1,1 117x25): -B none makes it what 3.7b draws, which has no -B (its new-pane refuses it; through run-shell -C, as the flag is read at
-  # run time). The server's version decides.
-  borderless = "#{?#{m:3.7*,#{version}},,-B none}";
+  # tmux draws a border round a floating pane, and its pane_left/width are the inside (measured on 3.8: a shadow made at 0,0 119x27 read
+  # 1,1 117x25): -B none makes them the pane's own.
+  borderless = "-B none";
 
   on = "#{&&:#{client_name},${same "#{client_name}" "#{?${var "L"},${var "C"},}"}}";
   isSource = same "#{window_id}" (var "S");

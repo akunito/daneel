@@ -15,7 +15,6 @@ rustfmt 1.97.1
 shellcheck 0.11.0
 tmux 3.8
 tmux-next 3.8a
-tmux-old 3.7b
 toml-test 2.2.0
 util-linux 2.42.2
 zsh 5.9.2
