@@ -342,7 +342,7 @@ fn the_hosts_table_has_the_boards_lines() {
     assert!(t.contains("hosts from config.toml"), "{t}");
     assert!(t.contains("built in"), "{t}");
     assert!(
-        t.contains("⏎ edit a cell · + add host · D doctor · X remove"),
+        t.contains("⏎ edit a cell · tab cell · + add host · D doctor · X remove"),
         "{t}"
     );
     assert!(!t.contains("w wake"), "{t}");

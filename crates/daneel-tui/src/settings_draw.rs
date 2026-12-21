@@ -775,7 +775,7 @@ impl Settings {
             })
             .flatten();
         // board 37: rows that do not fit give their last line to a count of what is left (not under the token table, which follows the rows)
-        let lines = shown.len() + notes.len() + usize::from(group.is_some());
+        let lines = shown.len() + notes.len() + usize::from(group.is_some()) + unbuilt.len();
         let cut = !self.theme_table() && lines > room;
         let limit = if cut { end - 1 } else { end };
         // the selected row and its notes stay in sight
@@ -783,7 +783,7 @@ impl Settings {
             0
         } else {
             (row + 1 + notes.len() + usize::from(group.is_some_and(|g| g <= row)))
-                .saturating_sub(limit - first)
+                .saturating_sub(limit.saturating_sub(first))
                 .min(row)
         };
         // board 38: a panel key with no own value shows the preset's keys, dim (once a frame, and only where there are such rows)
@@ -892,7 +892,13 @@ impl Settings {
                 f.put(vx, y, text, vstyle, vw.saturating_sub(1));
             }
             if with_source {
-                f.put(sx, y, &sources[n], dim, sw.saturating_sub(1));
+                f.put(
+                    sx,
+                    y,
+                    source_fit(&sources[n], sw.saturating_sub(1)),
+                    dim,
+                    sw.saturating_sub(1),
+                );
             }
             if with_scope {
                 let s = match self.locked(fld.scope) {
@@ -912,32 +918,55 @@ impl Settings {
                 }
             }
         }
-        if let (true, Some(n)) = (cut, undrawn) {
-            let mut t = format!("↓ {} more", shown.len() - n);
-            for &i in shown.iter().skip(n).take(2) {
-                let fld = &self.fields[i];
-                t.push_str(&format!(" · {} {}", fld.key, fld.shown()));
+        // the rows of what is not built are rows of the list for the count, though nothing selects them
+        let mut left: Vec<(String, &str)> = Vec::new();
+        if let Some(n) = undrawn {
+            for &i in &shown[n..] {
+                left.push((self.fields[i].key.clone(), ""));
             }
-            f.put(kx, end - 1, &theme::keys_text(&t), dim_style(), mw - 2);
-        } else if prefix && y < end {
+        }
+        if prefix {
             // board 38: what the panel will have and has not built yet, dim and with no row to select
             for ((_, keys), key) in unbuilt.iter().zip(&unbuilt_keys) {
-                if y >= end {
-                    break;
+                if undrawn.is_none() && y < limit {
+                    f.put(
+                        kx,
+                        y,
+                        &middle(&key[strip..], kw.saturating_sub(1)),
+                        dim_style(),
+                        kw.saturating_sub(1),
+                    );
+                    f.put(vx, y, keys, dim_style(), vw.saturating_sub(1));
+                    if sw >= 14 {
+                        f.put(sx, y, "not built yet", dim_style(), sw.saturating_sub(1));
+                    }
+                    y += 1;
+                } else {
+                    left.push((key.clone(), keys.as_str()));
                 }
-                f.put(
-                    kx,
-                    y,
-                    &middle(&key[strip..], kw.saturating_sub(1)),
-                    dim_style(),
-                    kw.saturating_sub(1),
-                );
-                f.put(vx, y, keys, dim_style(), vw.saturating_sub(1));
-                if sw >= 14 {
-                    f.put(sx, y, "not built yet", dim_style(), sw.saturating_sub(1));
-                }
-                y += 1;
             }
+        }
+        // the count goes on a line the table and the offers do not use, and over nothing that was written there
+        if cut && !left.is_empty() && end > first {
+            fill(f, x, end - 1, mw, words_style());
+            let mut t = format!("↓ {} more", left.len());
+            for (k, v) in left.iter().take(2) {
+                let v = if v.is_empty() {
+                    let fld = self.fields.iter().find(|f| f.key == *k);
+                    match (&km, fld) {
+                        (Some(km), Some(f)) if f.value.is_none() => k
+                            .strip_prefix("panel.keys.")
+                            .and_then(|n| km.all().find(|(m, _)| *m == n))
+                            .map_or_else(|| f.shown(), |(_, keys)| keys.join(" ")),
+                        (_, Some(f)) => f.shown(),
+                        _ => String::new(),
+                    }
+                } else {
+                    (*v).to_owned()
+                };
+                t.push_str(&format!(" · {k} {v}"));
+            }
+            f.put(kx, end - 1, &theme::keys_text(&t), dim_style(), mw - 2);
         }
         if self.theme_table() {
             self.token_table(f, x, mw, y + 1, end);
@@ -968,7 +997,13 @@ impl Settings {
         }
         let light = self.theme_name() == "light";
         let (w_tok, w_val) = (10, 10);
-        let w_con = if mw >= 80 { 21 } else { 11 };
+        let w_con = if mw >= 80 {
+            21
+        } else if mw >= 66 {
+            15
+        } else {
+            11
+        };
         let (tx, dx, lx) = (x + 2, x + 2 + w_tok, x + 2 + w_tok + w_val);
         let ux = lx + w_val;
         let cx = (x + mw).saturating_sub(w_con).max(ux + 1);
@@ -1046,7 +1081,14 @@ impl Settings {
                     f.put(vx + 2, y, text, if used { base } else { faint }, w_val - 2);
                 }
                 f.put(ux, y, row.doc, base, cx.saturating_sub(ux + 1));
-                f.put(cx, y, &row.contrast, faint, (x + mw).saturating_sub(cx));
+                let room = (x + mw).saturating_sub(cx);
+                // the figures alone where the words before them do not fit
+                let contrast = if columns(&row.contrast) > room {
+                    row.contrast.strip_prefix("on it ").unwrap_or(&row.contrast)
+                } else {
+                    &row.contrast
+                };
+                f.put(cx, y, contrast, faint, room);
                 y += 1;
             }
             line += 1;
@@ -1112,6 +1154,7 @@ impl Settings {
                 ("ssh", None) if h == self.me => {
                     ("this machine · no ssh".to_owned(), Cellular::Dim)
                 }
+                ("enabled", _) if h == self.me => ("on".to_owned(), Cellular::Dim),
                 ("enabled", Some("false")) => ("off".to_owned(), Cellular::Plain),
                 ("enabled", Some(_)) => ("on".to_owned(), Cellular::Plain),
                 ("enabled", None) => ("on".to_owned(), Cellular::Dim),
@@ -1187,8 +1230,25 @@ impl Settings {
         } else {
             end
         };
-        for (n, h) in hosts.iter().enumerate() {
-            let y = head + 1 + n;
+        // the rows that fit; cut, the last of them is the count, and the window follows the cursor's host (under the hosts, the cursor is on a
+        // field: the table gives it `FIELD_LINES` lines and shows the first hosts)
+        const FIELD_LINES: usize = 7;
+        let cap = rows_end.saturating_sub(head + 1);
+        let cap = if self.row >= hosts.len() && adding.is_none() {
+            cap.saturating_sub(FIELD_LINES).max(2)
+        } else {
+            cap
+        };
+        let cut = hosts.len() > cap;
+        let vis = if cut { cap - 1 } else { hosts.len() };
+        let skip = if cut && self.row < hosts.len() {
+            (self.row + 1).saturating_sub(vis).min(hosts.len() - vis)
+        } else {
+            0
+        };
+        let used = vis + usize::from(cut);
+        for (n, h) in hosts.iter().enumerate().skip(skip).take(vis) {
+            let y = head + 1 + n - skip;
             if y >= rows_end {
                 break;
             }
@@ -1273,8 +1333,28 @@ impl Settings {
                 );
             }
         }
+        if cut {
+            let (above, below) = (skip, hosts.len() - skip - vis);
+            let mut t = String::new();
+            if above > 0 {
+                t.push_str(&format!("↑ {above} hosts above"));
+            }
+            if below > 0 {
+                if above > 0 {
+                    t.push_str(" · ");
+                }
+                t.push_str(&format!("↓ {below} more hosts"));
+            }
+            f.put(
+                x + 2,
+                head + 1 + vis,
+                &theme::keys_text(&t),
+                dim_style(),
+                mw.saturating_sub(2),
+            );
+        }
         if let Some(a) = adding {
-            let y = (head + 1 + hosts.len()).min(rows_end);
+            let y = (head + 1 + used).min(rows_end);
             if y < end {
                 let ssh = if a.ssh.is_empty() { &a.name } else { &a.ssh };
                 let deliver = Settings::deliver_word(a.deliver);
@@ -1313,15 +1393,15 @@ impl Settings {
             }
         }
         let below = match adding {
-            Some(_) => (head + 1 + hosts.len()).min(rows_end) + 1,
-            None => head + 1 + hosts.len(),
+            Some(_) => (head + 1 + used).min(rows_end) + 1,
+            None => head + 1 + used,
         };
         if below < end {
             // board 40: wake and reorder are not built, so they are not in the line
             f.put(
                 x + 2,
                 below,
-                &theme::keys_text("⏎ edit a cell · + add host · D doctor · X remove"),
+                &theme::keys_text("⏎ edit a cell · tab cell · + add host · D doctor · X remove"),
                 dim_style(),
                 mw.saturating_sub(2),
             );
@@ -1759,6 +1839,19 @@ fn token_rows() -> &'static [TokenRow] {
             })
             .collect()
     })
+}
+
+/// A source that does not fit is a shorter whole word (`config` of `config.toml`), never a cut one.
+fn source_fit(text: &str, room: usize) -> &str {
+    if columns(text) <= room {
+        return text;
+    }
+    let head = text.split(" · ").next().unwrap_or(text);
+    let stem = head.split('.').next().unwrap_or(head);
+    [head, stem]
+        .into_iter()
+        .find(|t| columns(t) <= room)
+        .unwrap_or(text)
 }
 
 /// What of `rest` columns the key may take, the gap after it included: 55%, or all but 8 for the value.

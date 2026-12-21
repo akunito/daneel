@@ -718,7 +718,7 @@ impl Settings {
     fn go_back(&mut self, on: Spot) {
         match on {
             Spot::Host(h) => {
-                if let Some(i) = self.host_list.iter().position(|x| *x == h) {
+                if let Some(i) = self.hosts().iter().position(|x| *x == h) {
                     self.row = i;
                 }
             }
@@ -901,6 +901,18 @@ impl Settings {
         self.row = self.row.min(self.rows().saturating_sub(1));
     }
 
+    /// Whether the cursor is on a cell of this machine's own row that is not its alias.
+    fn own_cell(&self) -> bool {
+        self.host_at().is_some_and(|h| h == self.me) && CELLS[self.cell] != "alias"
+    }
+
+    fn own_reason(&self) -> String {
+        format!(
+            "{} is this machine: on, ssh and deliver are built in; only the alias changes",
+            self.me
+        )
+    }
+
     /// The cursor's cell as a field: the one there is, or one built from the registry's `<name>` key (not set anywhere, Shared) and added after
     /// its host's others. `None`, with why in `said`, when it cannot be changed.
     fn host_cell(&mut self) -> Option<Field> {
@@ -909,9 +921,7 @@ impl Settings {
             && h == self.me
             && CELLS[self.cell] != "alias"
         {
-            self.said = Some(format!(
-                "{h} is this machine: on, ssh and deliver are built in; only the alias changes"
-            ));
+            self.said = Some(self.own_reason());
             return None;
         }
         if let Some(h) = self.host_at()
@@ -1395,6 +1405,10 @@ impl Settings {
                 });
                 return Some(Ask::Doctor(h));
             }
+            Key::Char('E' | 'Z' | 'y' | 'I') if self.own_cell() => {
+                self.said = Some(self.own_reason());
+                return None;
+            }
             Key::Char('X') if self.host_at().is_some() => return self.remove_host(),
             Key::Char(c @ ('e' | 'P')) if self.section == Section::Keys => {
                 self.prompt = Some(if c == 'e' {
@@ -1825,13 +1839,20 @@ impl Settings {
             scope,
             wrong: None,
         });
-        self.said = (dropped > 0).then(|| {
-            format!(
+        self.said = if dropped > 0 {
+            Some(format!(
                 "{dropped} pending change{} of {h} dropped: the removal replaces {}",
                 if dropped == 1 { "" } else { "s" },
                 if dropped == 1 { "it" } else { "them" }
-            )
-        });
+            ))
+        } else if h == self.me {
+            Some(format!(
+                "{h} is this machine: removes its table hosts.{h} from {} (its alias and the rest it sets there); the machine stays",
+                scope_file(scope)
+            ))
+        } else {
+            None
+        };
         Some(Ask::Check)
     }
 
@@ -1839,6 +1860,9 @@ impl Settings {
     fn toggle(&mut self) -> Option<Ask> {
         if self.host_at().is_some() {
             if !matches!(CELLS[self.cell], "enabled" | "deliver") {
+                if self.own_cell() {
+                    self.said = Some(self.own_reason());
+                }
                 return None;
             }
             self.host_cell()?;
@@ -4143,6 +4167,295 @@ pub(crate) mod tests {
         }
     }
 
+    /// Fidelity H2: with many hosts the cursor on a field under the table underflowed, the count line was written over a host row or the ssh
+    /// offers, and the table did not scroll to the cursor's host.
+    #[test]
+    fn many_hosts_scroll_and_the_cursor_row_is_drawn() {
+        for n in [0, 1, 3, 12, 24, 60] {
+            for (w, h) in [(140, 30), (120, 30), (90, 24), (90, 14), (64, 24), (50, 20)] {
+                for adding in [false, true] {
+                    let mut fields = vec![ex("hosts.<name>.alias", None, &[])];
+                    fields.extend((0..n).map(|i| {
+                        let key = format!("hosts.hh{i:02}.enabled");
+                        ex(&key, Some(Json::Bool(true)), &["config.toml"])
+                    }));
+                    fields.push(ex(
+                        "poll.interval_ms",
+                        Some(Json::Int(2111)),
+                        &["config.toml"],
+                    ));
+                    fields.push(ex(
+                        "ssh.connect_timeout_ms",
+                        Some(Json::Int(3222)),
+                        &["config.toml"],
+                    ));
+                    let mut s = Settings::new(fields, Vec::new(), Section::Hosts);
+                    s.me = "hh00".to_owned();
+                    if adding {
+                        s.key(Key::Char('+'));
+                        type_in(&mut s, "zz");
+                    }
+                    let hosts: Vec<String> = s.hosts().iter().map(|h| (*h).to_owned()).collect();
+                    for r in 0..s.rows() {
+                        s.row = r;
+                        let at = format!("{n} hosts, {w}x{h}, row {r}, adding {adding}");
+                        let t = screen_at(&s, w, h);
+                        if let Some(host) = hosts.get(r) {
+                            assert!(t.contains(host.as_str()), "{at}, the host:\n{t}");
+                        } else if !adding {
+                            let v = ["2111", "3222"][r - hosts.len()];
+                            assert!(t.contains(v), "{at}, the field:\n{t}");
+                        }
+                        if !adding
+                            && r < hosts.len()
+                            && hosts.iter().skip(1).any(|h| !t.contains(h.as_str()))
+                        {
+                            assert!(
+                                t.contains(" more hosts") || t.contains(" hosts above"),
+                                "{at}, hosts cut with no count:\n{t}"
+                            );
+                        }
+                        for l in t.lines().filter(|l| l.contains('↓')) {
+                            assert!(
+                                !l.contains("hh") && !l.contains('—') && !l.contains("adding"),
+                                "{at}, a count line over another text:\n{t}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fidelity H3: `panel.keys.new` and seven more built actions had a key in the keymap and none in the registry, so `config set` said
+    /// "unknown key" and rebinding their key warned with no way out. Every built action has its registry key; one not built has none.
+    #[test]
+    fn every_keymap_action_has_its_registry_key() {
+        let mut seen = Vec::new();
+        for (_, entries) in crate::help::SECTIONS {
+            for e in *entries {
+                let crate::help::K::Do(d) = e.keys else {
+                    continue;
+                };
+                let name = daneel_core::keymap::name(d);
+                seen.push(name);
+                let key = format!("panel.keys.{name}");
+                assert_eq!(
+                    keys::find(&key).is_some(),
+                    e.built,
+                    "{key}, built: {}",
+                    e.built
+                );
+            }
+        }
+        for name in daneel_core::keymap::names() {
+            if !seen.contains(&name) {
+                assert!(
+                    keys::find(&format!("panel.keys.{name}")).is_some(),
+                    "{name}"
+                );
+            }
+        }
+        for k in keys::ALL
+            .iter()
+            .filter(|k| k.name.starts_with("panel.keys."))
+        {
+            let name = &k.name["panel.keys.".len()..];
+            assert!(
+                daneel_core::keymap::names().any(|n| n == name),
+                "{}",
+                k.name
+            );
+        }
+    }
+
+    /// Fidelity H4: this machine's on, ssh and deliver are built in. Its row said `off` where the file said so while the refusal said `on`, and
+    /// E, Z, y and I still acted on its cells; every key refuses them with one reason, only the alias is editable.
+    #[test]
+    fn this_machines_cells_are_refused_by_every_key_and_it_reads_on() {
+        let mut s = hosts_in(&[
+            (
+                "hosts.host-a.alias",
+                Some(Json::Str("mine".into())),
+                &["config.toml"],
+                false,
+            ),
+            (
+                "hosts.host-a.enabled",
+                Some(Json::Bool(false)),
+                &["config.toml"],
+                false,
+            ),
+            (
+                "hosts.host-a.ssh",
+                Some(Json::Str("host-a.example.org".into())),
+                &["config.toml"],
+                false,
+            ),
+            (
+                "hosts.host-a.deliver",
+                Some(Json::Str("streamed".into())),
+                &["config.toml"],
+                false,
+            ),
+            (
+                "hosts.host-b.enabled",
+                Some(Json::Bool(true)),
+                &["config.toml"],
+                false,
+            ),
+        ]);
+        s.me = "host-a".to_owned();
+        s.set_order(vec!["host-a".to_owned(), "host-b".to_owned()]);
+        assert_eq!(s.host_at(), Some("host-a"));
+        let shown = screen_at(&s, 140, 30);
+        let line = shown
+            .lines()
+            .find(|l| l.contains("host-a") && l.contains("mine"))
+            .expect("its row");
+        assert!(!line.contains(" off"), "its on is built in:\n{line}");
+        assert!(line.contains(" on "), "{line}");
+        for cell in 1..4 {
+            for k in [
+                Key::Char('E'),
+                Key::Char('Z'),
+                Key::Char('y'),
+                Key::Char('I'),
+                Key::Enter,
+                Key::Char(' '),
+            ] {
+                s.cell = cell;
+                s.said = None;
+                let ask = s.key(k);
+                assert!(
+                    ask.is_none() && s.pending.is_empty(),
+                    "cell {cell}, {k:?}: {ask:?}"
+                );
+                assert!(
+                    s.said
+                        .as_deref()
+                        .is_some_and(|t| t.contains("is this machine")),
+                    "cell {cell}, {k:?}: {:?}",
+                    s.said
+                );
+            }
+        }
+        // its alias stays editable
+        s.cell = 0;
+        s.said = None;
+        s.key(Key::Enter);
+        assert!(s.edit.is_some(), "{:?}", s.said);
+        s.key(Key::Esc);
+        // X: its table is in a file, and the line says what goes
+        s.said = None;
+        assert_eq!(s.key(Key::Char('X')), Some(Ask::Check));
+        assert!(
+            s.said
+                .as_deref()
+                .is_some_and(|t| t.contains("this machine") && t.contains("removes")),
+            "{:?}",
+            s.said
+        );
+    }
+
+    /// Fidelity H5: nothing else on the hosts screen says that tab moves between the cells.
+    #[test]
+    fn the_hosts_hint_says_tab_moves_between_cells() {
+        let s = table();
+        assert!(screen_at(&s, 140, 30).contains("tab cell"));
+    }
+
+    /// Fidelity H6: in Settings > keys at 120x30 the rows of what is not built were cut with no count (wake was missing, no "more" line).
+    #[test]
+    fn cut_keys_rows_say_how_many_are_left() {
+        for (w, h) in [(140, 40), (120, 30), (100, 30), (90, 24), (64, 24)] {
+            let fields: Vec<Explained> = keys::ALL
+                .iter()
+                .filter(|k| k.name.starts_with("panel.keys.") || k.name == "panel.preset")
+                .map(|k| ex(k.name, None, &[]))
+                .collect();
+            let n = fields.len();
+            let mut s = Settings::new(fields, Vec::new(), Section::Keys);
+            for r in [0, n / 2, n - 1] {
+                s.row = r;
+                let t = screen_at(&s, w, h);
+                assert!(
+                    t.contains("wake") || t.contains(" more"),
+                    "{w}x{h}, row {r}: rows cut with no count:\n{t}"
+                );
+            }
+        }
+    }
+
+    /// Fidelity H6: the count is exact: the rows drawn and the rows it says are cut make all of them, the actions not built among them.
+    #[test]
+    fn the_keys_count_is_exact() {
+        let all: Vec<&str> = keys::ALL
+            .iter()
+            .map(|k| k.name)
+            .filter(|n| n.starts_with("panel.keys.") || *n == "panel.preset")
+            .collect();
+        let unbuilt: Vec<String> = daneel_core::keymap::names()
+            .filter(|n| keys::find(&format!("panel.keys.{n}")).is_none())
+            .map(|n| format!("panel.keys.{n}"))
+            .collect();
+        assert!(!unbuilt.is_empty());
+        // fewer fields: the ones that fit while the actions not built do not are where the count goes missing
+        for take in [all.len(), 18, 14, 10, 6] {
+            let fields: Vec<Explained> = all[..take].iter().map(|k| ex(k, None, &[])).collect();
+            let names: Vec<String> = fields
+                .iter()
+                .map(|e| e.key.clone())
+                .chain(unbuilt.iter().cloned())
+                .collect();
+            let s = Settings::new(fields, Vec::new(), Section::Keys);
+            for (w, h) in [(120, 30), (140, 24), (100, 20), (120, 18)] {
+                let t = screen_at(&s, w, h);
+                let drawn = names
+                    .iter()
+                    .filter(|n| {
+                        t.lines()
+                            .filter(|l| !l.contains('↓'))
+                            .any(|l| l.split_whitespace().any(|x| x == n.as_str()))
+                    })
+                    .count();
+                let more = t
+                    .lines()
+                    .find_map(|l| {
+                        let r = l.split("↓ ").nth(1)?;
+                        r.split_whitespace().next()?.parse::<usize>().ok()
+                    })
+                    .unwrap_or(0);
+                assert_eq!(drawn + more, names.len(), "{take} fields, {w}x{h}:\n{t}");
+            }
+        }
+    }
+
+    /// Fidelity H6: a source that does not fit is a whole shorter word, never `config…`.
+    #[test]
+    fn a_source_that_does_not_fit_is_a_shorter_whole_word() {
+        let mut s = Settings::new(
+            vec![
+                ex(
+                    "panel.preset",
+                    Some(Json::Str("vim".into())),
+                    &["config.toml"],
+                ),
+                ex(
+                    "panel.keys.down",
+                    Some(Json::Str("u".into())),
+                    &["local.toml"],
+                ),
+            ],
+            Vec::new(),
+            Section::Keys,
+        );
+        s.row = 0;
+        let t = screen_at(&s, 100, 30);
+        assert!(!t.contains("config…") && !t.contains("local.…"), "{t}");
+        assert!(t.contains("config ") || t.contains("config.toml"), "{t}");
+    }
+
     /// F1: the ssh line starts as the name, unseen: the first typed character replaces it (a selection's rule); Backspace, Enter and the
     /// arrows keep it. One rule with hosts present too. Any other edit of this popup appends to its value: that is the rule of a stored value.
     #[test]
@@ -4851,6 +5164,60 @@ pub(crate) mod tests {
                 .as_ref()
                 .is_some_and(|d| d.done && d.text.contains("new"))
         );
+    }
+
+    /// Fidelity H1: the rows are `hosts()` (this machine first) everywhere; with this machine in the middle of the files' order the cursor stayed on the same index, not on the same host.
+    #[test]
+    fn the_cursor_keeps_its_host_with_this_machine_in_the_middle() {
+        let order = || {
+            vec![
+                "host-b".to_owned(),
+                "host-a".to_owned(),
+                "host-c".to_owned(),
+            ]
+        };
+        let mine = || {
+            let mut s = table();
+            s.me = "host-a".to_owned();
+            s.set_order(order());
+            s
+        };
+        let s = mine();
+        assert_eq!(s.hosts(), ["host-a", "host-b", "host-c"]);
+        assert_eq!(s.host_at(), Some("host-a"), "opening: the first row");
+        for r in 0..3 {
+            let want = mine().hosts()[r].to_owned();
+            let on = |what: &str, s: &Settings| {
+                assert_eq!(s.host_at(), Some(want.as_str()), "row {r}: {what}");
+            };
+            let mut s = mine();
+            s.row = r;
+            s.applied(&[], None, None);
+            on("applied", &s);
+            s.set_order(order());
+            on("set_order", &s);
+            s.set_order(vec![
+                "host-c".to_owned(),
+                "host-a".to_owned(),
+                "host-b".to_owned(),
+            ]);
+            on("another order", &s);
+            s.key(Key::Char('+'));
+            s.key(Key::Esc);
+            on("+ cancelled", &s);
+            s.key(Key::Char('X'));
+            s.applied(&[], None, None);
+            on("X, applied", &s);
+        }
+        // the sequence of the audit: Home Down Tab Space A switches host-b off, the cursor stays on it
+        let mut s = mine();
+        s.row = 2;
+        s.key(Key::Home);
+        s.key(Key::Down);
+        s.key(Key::Tab);
+        s.key(Key::Char(' '));
+        s.applied(&[], None, None);
+        assert_eq!(s.host_at(), Some("host-b"));
     }
 
     /// Re-review 5: the kept host list follows adds, cancels, removals, the order and Apply.

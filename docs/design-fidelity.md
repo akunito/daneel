@@ -131,7 +131,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | An enum shows its choices in the row, the current one marked (`wrap scroll cut`, `index-name ▾`) | Yes: the choices side by side, the current one bold and underlined; a row too narrow for them shows the current one and `▾` | |
 | The source column: `config.json · nix`, `local.toml ●`, `config.d/team.toml` | Yes: a file Home Manager links reads `config.toml · nix`; a `config.d` file shows its own name; a field with a change pending shows the file it goes to and ` ●` | The linked file is `config.toml`, not the board's `config.json` |
 | A list of states shows `! ✗ ✓ ⧗` | Yes for the lists of states (`notify.on`, `notify.quiet_allow`); `bar.counts.include` is not a key yet | The key itself |
-| `↓ 2 more · phone.narrow_cols 64 · bar.counts_fixed on` when rows are cut | Yes: the last line of the list says how many are cut and the next two keys with their values | |
+| `↓ 2 more · phone.narrow_cols 64 · bar.counts_fixed on` when rows are cut | Yes: the last line of the list says how many rows are cut (the actions that are not built count too) and the next two with their values; not under the token table, which follows the rows. In the hosts table the table itself scrolls to the cursor's host and its last line says how many hosts are cut | |
 | `→ local.toml` with `config.json is Home Manager's` under it | Yes, as `config.toml is Home Manager's` | |
 | `running now: on · 85 · 8` | No | The running service's values: the popup would ask the service, which today only answers `reload` |
 | The preview of the bar with the pending values | No | A model of the bar per field, drawn by the popup |
@@ -145,7 +145,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | `keys 38 fields · prefix, root, panel and phone keys` | `keys N fields · panel keys`: the groups that exist | The prefix, root and phone groups, with their keys |
 | A key that is also tmux-yank's: `y is tmux-yank's` | No | The prefix and root keys are the Nix module's; they are read here only when daneel owns them |
 | `panel · panel.keys.*  apply: open · dim = not built yet · vim keys in grey` | Yes, above the first panel key; a narrow popup keeps the part that fits | |
-| Actions that are not built, dim | Yes: `view`, `peek`, `move`, `fork`, `continue`, `wake` with their keys, dim, below the panel keys | The actions themselves |
+| Actions that are not built, dim | Yes, where there is room: `view`, `peek`, `move`, `fork`, `continue`, `wake` with their keys, dim, below the panel keys; where the list is cut they are counted in its `↓ N more` line. Every built action has a registry key (`panel.keys.menu`, `rename`, `export`, `copy_id`, `host`, `close_view`, `missed`, `new` too); the six not built have none | The actions themselves |
 | A refused capture: `snooze: tried x · ✗ x is also the key of panel.keys.seen · refused, z kept` | Yes, for a key another action holds in a file that cannot be written and for a key that cannot be one | |
 | `PHONE.FKEYS  F1 next  F2 panel  F3 back  shared` | No | The phone's keys: the phone phase |
 | `keys check  live · daneel keys check` | Yes | |
@@ -158,7 +158,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 |---|---|---|
 | `Theme 24` in the rail | Yes: the four settings and the twenty tokens | |
 | `theme.no_color  auto on off`, `theme.glyphs  unicode ascii`, `theme.contrast  warn refuse off` | Yes: the choices side by side, the current one marked | |
-| A token measured on its own ground: `on it 6.8 · 5.2` (`host_tag`) | Yes, as `on it`, and the two figures | |
+| A token measured on its own ground: `on it 6.8 · 5.2` (`host_tag`) | Yes, as `on it` and the two figures where the column has 15 columns (a popup of 120 columns has); narrower, the two figures alone | |
 | The header says `✗1 under 4.5` | Yes, in this section: the tokens under the floor, not the pairs; `✗N wrong` stays for wrong values | |
 | Four previews: dark, light, no colour, ascii glyphs, with a bar slice and a toast line each | No | A preview drawn with each theme installed in turn: with the effect tints |
 | The table of effect tints, light theme (done, asks, error, fail toast, back chip, drop flash, drag slot, target arm) | No | The tints as settings and their contrast: with the previews |
@@ -172,11 +172,11 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | The rail: `config.json · nix` | Yes, as `config.toml · nix` (and `local.toml · nix` when that is linked) | |
 | `4 hosts · order, alias, on, ssh, deliver, wake, colour · every one shared` and `hosts from config.json · nix` | Yes: the count with the ones being added; `every one shared` when every filed host is in the shared file; `hosts from <file>[ · nix]` beside it or under it | |
 | The `↕` handle and `alt+↑↓ or drag ↕ to reorder` | No | Reordering: the order is the file's |
-| This machine's row first, with `this machine · no ssh` and `built in` | Yes: this machine is the first row; `deliver` reads `built in`; only its alias changes (the others say why) | A host that is this machine and is in no file is not a row |
+| This machine's row first, with `this machine · no ssh` and `built in` | Yes: this machine is the first row; `deliver` reads `built in`; only its alias changes: `on` always reads `on`, and ⏎, space, `E`, `Z`, `y` and `I` on the other cells all give the same reason; `X` is allowed when its table is in a file and says what it removes | A host that is this machine and is in no file is not a row |
 | `wake` column: `wol via desk` | `—` | Wake: not built |
 | `colour` column: `host` | `—` | Colours of hosts: not built |
 | `now` column: `● here`, `● 21 ms`, `◐ 0:12` | `—`, and `adding` for a new host | The live state of each host: it needs the service |
-| The hint line under the table: `⏎ edit a cell · + add host · D doctor · X remove` | Yes (no `w wake`, no reorder: not built); the cell's own help is the line under it | |
+| The hint line under the table: `⏎ edit a cell · + add host · D doctor · X remove` | Yes, with `tab cell` after the first (no `w wake`, no reorder: not built); the cell's own help is the line under it. With more hosts than rows the table scrolls to the cursor's host and a line says how many are above and below; with the cursor on a field under it the table gives that field seven lines | |
 | The pending box wraps a key | Yes | |
 | Add host, steps 3 and 4: `3 deliver ✓ installed › 4 doctor` | Yes | |
 | Add host's footers: `⏎ add, off for now`, `D doctor again`, `esc cancel`, `joins off until the doctor passes` | Yes; whole hints go from the right when it is narrow, and esc stays | |
