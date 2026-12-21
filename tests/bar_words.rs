@@ -171,3 +171,51 @@ fn a_dead_pane_runs_nothing() {
     d.here.ok(&["refresh-client", "-S"]);
     d.out.wait(&SEE, |t| t.contains("1 tab\u{e0b4}"));
 }
+
+/// Rename on a client under 24 columns is tmux's own prompt, and rename-window expands formats: a name with `#{pid}` or `#[` in it changed
+/// as it was kept, and what was typed changed too (audit of R3, 8).
+#[test]
+fn a_narrow_rename_keeps_a_name_as_it_is() {
+    let Some(d) = desk("barrename") else { return };
+    let (w, _) = d.tab("exec cat");
+    // the name goes through @daneel_rename, and that is gone after (audit: a version that left it lived)
+    let left = |w: &str| {
+        d.here
+            .ok(&["show-options", "-wqv", "-t", w, "@daneel_rename"])
+    };
+    let name = || {
+        d.here
+            .ok(&["display-message", "-p", "-t", &w, "#{window_name}"])
+    };
+    d.size(22, 20);
+    // kept: Enter on the old name
+    d.choose("Rename", "r");
+    d.out.press_when("lab:0", "rename", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("rename"));
+    assert_eq!(name(), "web #[bg=red], #{pid}");
+    assert_eq!(left(&w), "");
+    // typed
+    d.choose("Rename", "r");
+    d.out.press_when("lab:0", "rename", &["C-u"]);
+    d.out.press_when(
+        "lab:0",
+        "rename",
+        &["-l", "--", "-x#{pid}y;z %% '\"$~ #[bg=red]"],
+    );
+    d.out.press_when("lab:0", "rename", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("rename"));
+    // no backslash: tmux stores one in any name as two, after every rename (docs/tmux-versions.md, 5)
+    assert_eq!(name(), "-x#{pid}y;z %% '\"$~ #[bg=red]");
+    assert_eq!(left(&w), "");
+    // the same by the mouse, whose menu goes through run-shell -C: one escape more
+    let (x, y) = d.at("-x#");
+    d.right_click(x + 1, y, "Rename");
+    d.click("Rename", 2);
+    d.out.press_when("lab:0", "rename", &["C-u"]);
+    d.out
+        .press_when("lab:0", "rename", &["-l", "--", "-m#{pid};'\"%%"]);
+    d.out.press_when("lab:0", "rename", &["Enter"]);
+    d.out.wait(&SEE, |t| !t.contains("rename"));
+    assert_eq!(name(), "-m#{pid};'\"%%");
+    assert_eq!(left(&w), "");
+}

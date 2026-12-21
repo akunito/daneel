@@ -326,9 +326,15 @@ let
   # another window, which closing the view would then close (measured).
   # Daneel's own line editor (board Rename), in a popup of one line over the hosts line; tmux's prompt in the same
   # colours where that is too narrow for it. display-popup -E holds what comes after it until it closes (measured). Ids only.
+  # rename-window expands formats in a name, and tmux's prompt gives it what was typed: through an option, which set-option takes as it is
+  # and a format does not expand again (audit of R3: `#{pid}` in a name became a number as it was kept). Its command is a quoted string: in
+  # braces `%%` made a ' into '\'' and `%%%` left its backslashes in; in a string "%%%" is what was typed, at any depth (measured on 3.8a: docs/tmux-versions.md, 79).
+  # tmux puts it in for the template's first `%%` or `%%%` only. A backslash is stored as two, by any rename, and so doubles each time a name
+  # with one is kept (docs/tmux-versions.md, 5): tmux's own Rename does the same. The double click reaches this and renames nothing below 24
+  # columns: its target is a format that nothing expands (older than this; BACKLOG).
   # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
   rename = id: index: old: lib.concatStringsSep " ; " [
-    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} { rename-window -t "${id}" -- "%%" } }''
+    ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
   ];
   # the panel's Y (target id): a view tab's @daneel_target, or this machine's HOST/PID-START/PANE
   target = "#{?#{@daneel_target},#{@daneel_target},#{DANEEL_SELF}/#{pid}-#{start_time}/#{s/%//:pane_id}}";
