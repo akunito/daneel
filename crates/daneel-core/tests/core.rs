@@ -474,9 +474,44 @@ fn quoting_survives_every_shell() {
             .into_iter()
             .chain(words.iter().map(String::as_str)),
     );
+    in_each_shell(&script, &want);
+}
+
+/// Audit of 2026-12-21 (R3): a command that is shown to be pasted is one word a value in fish too, where \' inside quotes is an escape and
+/// `x\';echo RAN;#` ran the echo.
+#[test]
+fn a_command_to_paste_runs_nothing_of_its_value() {
+    for v in [
+        r"x\';echo RAN;#",
+        "it's",
+        r"\",
+        r"a\",
+        "$HOME `id` $(id)",
+        "a;b|c&d",
+        "#{pane_id} #[bold]",
+        "one\ntwo",
+        "",
+        "~/x",
+        "plain",
+    ] {
+        let line = daneel_core::config::edit::set_command("bar.key", v);
+        let want: String = ["daneel", "config", "set", "bar.key", v, "--scope", "local"]
+            .iter()
+            .map(|w| format!("<{w}>"))
+            .collect();
+        in_each_shell(&format!("printf '<%s>' {line}"), &want);
+    }
+}
+
+/// `script` says `want` in every shell there is.
+fn in_each_shell(script: &str, want: &str) {
     let mut tested = 0;
     // A home of their own: fish makes its directories under XDG_* even with --no-config (scripts/check-lab-hermetic).
-    let home = std::env::temp_dir().join(format!("dt-shells-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!(
+        "dt-shells-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::create_dir_all(&home).expect("mkdir");
     for shell in ["sh", "dash", "bash", "zsh", "fish"] {
         let mut c = Command::new(shell);
@@ -495,7 +530,7 @@ fn quoting_survives_every_shell() {
             "fish" => c.arg("--no-config"),
             _ => &mut c,
         };
-        let Ok(o) = c.args(["-c", &script]).output() else {
+        let Ok(o) = c.args(["-c", script]).output() else {
             assert!(
                 std::env::var_os("DANEEL_REQUIRE_SHELLS").is_none(),
                 "{shell} is missing"

@@ -255,7 +255,7 @@ pub fn text_of(v: &Json) -> String {
             let items: Vec<String> = a
                 .iter()
                 .map(|x| match x {
-                    Json::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+                    Json::Str(s) => daneel_core::config::edit::toml_str(s),
                     other => text_of(other),
                 })
                 .collect();
@@ -423,7 +423,7 @@ fn keys_text(keys: &[String]) -> String {
     }
     let items: Vec<String> = keys
         .iter()
-        .map(|k| format!("\"{}\"", k.replace('\\', "\\\\").replace('"', "\\\"")))
+        .map(|k| daneel_core::config::edit::toml_str(k))
         .collect();
     format!("[{}]", items.join(", "))
 }
@@ -2825,6 +2825,19 @@ pub(crate) mod tests {
     }
 
     /// Every key of the registry is in one section; Plugins has none yet (board 11).
+    /// Audit R3: an item of a list goes back as TOML reads it, control characters too (two copies by hand left them out).
+    #[test]
+    fn list_items_are_typed_back_as_toml() {
+        for v in ["a\tb", "one\ntwo", "q\"\\", "\u{1b}[2J", "plain"] {
+            let list = Json::Array(vec![Json::Str(v.to_owned()), Json::Str("z".to_owned())]);
+            let typed = super::text_of(&list);
+            assert_eq!(typed, super::keys_text(&[v.to_owned(), "z".to_owned()]));
+            let back = daneel_core::config::edit::typed("panel.keys.new", &typed);
+            assert!(!typed.contains(char::is_control), "{typed:?}");
+            assert_eq!(format!("{back:?}").matches("Str(").count(), 2, "{back:?}");
+        }
+    }
+
     #[test]
     fn every_key_has_a_section() {
         for k in keys::ALL {

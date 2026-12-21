@@ -630,30 +630,31 @@ fn nix_line(path: &[&str], value: Option<&Value>, key: &str) -> String {
         Some(v) => {
             // Nix writes these as TOML does; a list or a table is shown as Nix would need it written by hand.
             let (nix, plain) = match v {
-                // As a shell reads it: quoted unless it is a plain word.
-                Value::Str(s)
-                    if s.is_empty()
-                        || !s
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"._/:@+-".contains(&c)) =>
-                {
-                    (nix_str(s), format!("'{}'", s.replace('\'', "'\\''")))
-                }
-                Value::Str(s) => (nix_str(s), s.clone()),
-                Value::Int(n) => (n.to_string(), n.to_string()),
-                Value::Float(f) => (f.to_string(), f.to_string()),
-                Value::Bool(b) => (b.to_string(), b.to_string()),
-                _ => ("…".to_owned(), "…".to_owned()),
+                Value::Str(s) => (nix_str(s), Some(s.clone())),
+                Value::Int(n) => (n.to_string(), Some(n.to_string())),
+                Value::Float(f) => (f.to_string(), Some(f.to_string())),
+                Value::Bool(b) => (b.to_string(), Some(b.to_string())),
+                _ => ("…".to_owned(), None),
             };
-            format!(
-                "programs.daneel.settings.{path} = {nix}; or here: daneel config set {key} {plain} --scope local"
-            )
+            let here = plain.map_or_else(
+                || format!("daneel config set {key} … --scope local"),
+                |v| set_command(key, &v),
+            );
+            format!("programs.daneel.settings.{path} = {nix}; or here: {here}")
         }
         None => format!(
             "take programs.daneel.settings.{path} out; or set {key} here with --scope local"
         ),
     }
 }
+
+/// `daneel config set KEY VALUE --scope local` as a person pastes it into their shell.
+pub fn set_command(key: &str, value: &str) -> String {
+    crate::quote::join(["daneel", "config", "set", key, value, "--scope", "local"])
+}
+
+/// A TOML string.
+pub use daneel_toml::quote as toml_str;
 
 /// A Nix string: quoted as Rust quotes it, and `${` kept from starting an interpolation (DeepSeek audit).
 pub fn nix_str(s: &str) -> String {
