@@ -6,13 +6,19 @@
 set -eu
 [ $# -gt 0 ] || set -- nix/tmux/bar-check.sh
 sources=$(find crates/*/src -name '*.rs' ! -path 'crates/daneel-lab/*')
+# the modules that are tests in a file of their own: `#[cfg(test)]` before `mod NAME;`
+# shellcheck disable=SC2086 # paths of this repository, without blanks
+apart=$(awk 'was && /^(pub(\(crate\))? )?mod [a-z_]+;/ { n = $0; sub(/;.*/, "", n); sub(/.* /, "", n); d = FILENAME; sub(/[^\/]*$/, "", d); print d n ".rs" } { was = /^#\[cfg\(test\)\]/ }' $sources)
+tests=$(find tests crates/*/tests crates/daneel-lab/src -name '*.rs' ! -path 'crates/daneel-lab/src/wait.rs')
+# read nothing, found nothing
+[ "$(printf '%s\n' "$sources" "$tests" | wc -l)" -ge 100 ] || { echo "check-test-sleeps: too few sources: not in the root of the repository?" >&2; exit 1; }
 bad=$({
-	grep -rn --include='*.rs' -E '(^|[^_[:alnum:]])sleep\(' tests crates/*/tests crates/daneel-lab/src 2>/dev/null |
-		grep -v '^crates/daneel-lab/src/wait\.rs:' | grep -v '// sleep: [^ ]' || true
-	# shellcheck disable=SC2086 # paths of this repository, without blanks
+	# shellcheck disable=SC2086
+	grep -nE '(^|[^_[:alnum:]])sleep\(' $tests $apart | grep -v '// sleep: [^ ]' || true
+	# shellcheck disable=SC2086
 	awk 'FNR == 1 { t = 0 } /^(pub(\(crate\))? )?mod [a-z_]*tests? \{/ { t = 1 } t && /(^|[^_[:alnum:]])sleep\(/ && !/\/\/ sleep: [^ ]/ { print FILENAME ":" FNR ":" $0 }' $sources
-	# a command, not the word: at the start of one
-	awk '/(^|[;&|{(]|do|then) *sleep [0-9.$"]/ && !/# sleep: [^ ]/ { print FILENAME ":" FNR ":" $0 }' "$@"
+	# the command, not the word (in quotes, in a comment); each of a line needs the reason, so only one can have it
+	awk '!/^[ \t]*#/ { l = $0; r = /# sleep: [^ ]/; sub(/# sleep: .*/, "", l); n = gsub(/(^|[ \t;&|(){}!])sleep[ \t]+["\047$0-9.]/, "", l); if (n > r) print FILENAME ":" FNR ":" $0 }' "$@"
 })
 if [ -n "$bad" ]; then
 	printf '%s\n' "$bad" >&2

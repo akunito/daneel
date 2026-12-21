@@ -56,9 +56,11 @@ let
   # pane gave it a title row; measured on 3.7b and 3.8a)
   # A view tab (a window with @daneel_host) always has the row, one pane or not: its header is the view's line (board 45, ANSWER d5b-header (a)).
   titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
-  # What a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost). `-` with Daneel's
-  # title format there already: what the window has is Daneel's then (the lines loaded again, or over a Daneel from before this).
-  keep = "#{?#{m:*control|3*,#{pane-border-format}},-,#{pane-border-status}}";
+  # @daneel_border: what a window had for pane-border-status before Daneel, for the undo (hand check of b5b1d7c, N1: a person's own was lost);
+  # `-` where it had none of its own. A change that a person makes while Daneel is on is not kept.
+  # With Daneel's title format there already (the lines loaded again, or over a Daneel from before this) what a window has is Daneel's.
+  mine = "#{m:*control|3*,#{pane-border-format}}";
+  perWindow = commands: ''run-shell -C "#{S:#{W:${commands}}}"'';
   # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
   # It is written in theme.rs's dark colours; here each becomes this bar's (tmux-bar refuses one that stays).
   viewHeader =
@@ -111,12 +113,15 @@ let
 in
 {
   lines = [
-    # each window's own value is kept first (keep, below), once: -o sets nothing where there is one
-    ''set-hook -g 'window-layout-changed[12]' 'set -woqF @daneel_border "${keep}" ; set -wF pane-border-status "${titled}"' ''
+    # a window made from now on has none of its own; -o sets nothing where there is something
+    ''set-hook -g 'window-layout-changed[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
     # A view tab is made by one list, new-window then set-option -w @daneel_host (own.rs): window-layout-changed does not fire after it, and
     # window-linked runs after the set-option, with the new window as its target (measured on 3.7b and 3.8, 2026-12-15).
-    ''set-hook -g 'window-linked[12]' 'set -woqF @daneel_border "${keep}" ; set -wF pane-border-status "${titled}"' ''
-    ''run-shell -C "#{S:#{W:set -woq -t #{window_id} @daneel_border ${keep} ; set -w -t #{window_id} pane-border-status ${titled} ; }}"''
+    ''set-hook -g 'window-linked[12]' 'set -woq @daneel_border - ; set -wF pane-border-status "${titled}"' ''
+    # What each has is kept and taken off; then what is still there without it was the global one's (a format cannot tell a window's own from it).
+    (perWindow "#{?${mine},set -woq -t #{window_id} @daneel_border - ; ,set -w -t #{window_id} @daneel_border #{pane-border-status} ; set -uw -t #{window_id} pane-border-status ; }")
+    (perWindow "#{?${mine},,#{?#{==:#{@daneel_border},#{pane-border-status}},set -w -t #{window_id} @daneel_border - ; ,}}")
+    (perWindow "set -w -t #{window_id} pane-border-status ${titled} ; ")
     ''set -g pane-border-format "#{?#{@daneel_host},${viewHeader},${title}}"''
     # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
     ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
@@ -130,9 +135,8 @@ in
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
     "set-hook -gu 'window-linked[12]'"
-    # none first, then what each window had, where that is not what it has without one (formats tell no window's own value from a global one)
-    ''run-shell -C "#{S:#{W:set -uw -t #{window_id} pane-border-status ; }}"''
-    ''run-shell -C "#{S:#{W:#{?#{||:#{==:#{@daneel_border},},#{||:#{==:#{@daneel_border},-},#{==:#{@daneel_border},#{pane-border-status}}}},,set -w -t #{window_id} pane-border-status #{@daneel_border} ; }set -uw -t #{window_id} @daneel_border ; }}"''
+    # Only what Daneel set: the undo may be loaded twice, or where there never was one (audit: that took a person's own away).
+    (perWindow "#{?#{||:#{!=:#{@daneel_border},},${mine}},set -uw -t #{window_id} pane-border-status ; #{?#{||:#{==:#{@daneel_border},},#{==:#{@daneel_border},-}},,set -w -t #{window_id} pane-border-status #{@daneel_border} ; }set -uw -t #{window_id} @daneel_border ; ,}")
     # and the menu's switch, which is the pane's (audit: it stayed)
     ''run-shell -C "#{S:#{W:#{P:set -pu -t #{pane_id} @daneel_noclicks ; }}}"''
     "set -gu pane-border-format"

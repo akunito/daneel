@@ -24,7 +24,7 @@ grep -qF "run-shell -b '/bin/daneel-save-probe'" "$BAR_ON"
 if grep -qE "run-shell -b ['\"]['\"]" "$BAR_NO_SAVE"; then echo "with no command to save with, the drag runs an empty one" >&2; exit 1; fi
 [ "$(grep -o 'run-shell -b' "$BAR_NO_SAVE" | wc -l)" -gt 0 ]
 # await WHAT SECONDS COMMAND...: until COMMAND succeeds; when it does not, the check fails and says WHAT never came. (The loops here before
-# went on in silence when their time was up.)
+# went on in silence when their time was up.) Not inside a $( ) whose exit code nobody looks at: it can only end that.
 await() {
   local what=$1 end=$((SECONDS + $2)); was=; shift 2
   until "$@"; do
@@ -616,12 +616,16 @@ for t in $TMUXES; do
   bcell() { set -- $(geo "$1") "$2" "$3"; echo "$(( $1 + 1 + $3 * $5 / 8 )) $(( $2 + soff + 1 + $4 * $6 / 8 ))"; }
   # A press within 300 ms of the last one is a double click to tmux (KEYC_CLICK_TIMEOUT; SecondClick1Control3), which lifts nothing. Nor did one
   # right after the split that made the title (3 of 3; 90 ms later it did, every state read being right both times): not explained.
-  lift() { sleep 0.31 # sleep: past both
-    set -- $(tcell "$1"); mm 0 "$1" "$2" M; mm 32 $(( $1 + 2 )) "$2" M; }
+  # Lifted is seen, or a drop that moves nothing would pass where nothing was lifted (audit).
+  press_and_move() {
+    sleep 0.31 # sleep: past both
+    set -- $(tcell "$1"); mm 0 "$1" "$2" M; mm 32 $(( $1 + 2 )) "$2" M
+  }
+  lift() { press_and_move "$1"; await "the lift of a title that is dragged" 3 eq "$1" dpd; }
   drop() { mm 32 "${1% *}" "${1#* }" M; mm 0 "${1% *}" "${1#* }" m; }
   dpd() { ti display -p '#{DPD_S}'; }
   ti set-environment -gh DANEEL_MOTION off
-  lift "$p3"; await "the lift of a title that is dragged" 3 eq "$p3" dpd; redraw
+  lift "$p3"; redraw
   cap=$("$t" -S "$o" capture-pane -p -t lab)
   printf '%s' "$cap" | grep -q 'moving…' || { echo "$t: the lifted title does not say moving…" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
@@ -666,7 +670,7 @@ for t in $TMUXES; do
   if [ "$1" -le "$l2" ]; then
     echo "$t: a drop on p2's right edge with ui.motion reduced: p3 at $(geo "$p3"), p2 at $(geo "$p2")" >&2; exit 1; fi
   # mouse.drag.enabled off: no lift
-  ti set-environment -gh DANEEL_DRAG_ON 0; lift "$p3"
+  ti set-environment -gh DANEEL_DRAG_ON 0; press_and_move "$p3"
   sleep 0.2 # sleep: nothing is to come
   [ -z "$(dpd)" ] || { echo "$t: a pane was lifted with mouse.drag.enabled off" >&2; exit 1; }
   set -- $(tcell "$p3"); mm 0 $(( $1 + 4 )) "$2" m; ti set-environment -gu DANEEL_DRAG_ON
@@ -771,6 +775,8 @@ for t in $TMUXES; do
   # a window with a pane-border-status of its own gets it back, one without gets none (hand check of b5b1d7c, N1)
   tu new-window -d -t main -n own /bin/sh; tu set -w -t main:own pane-border-status bottom
   borders() { tu list-windows -t main -F '#{window_id}' | while read -r w; do echo "$(tu show -wqv -t "$w" pane-border-status)/$(tu show -wqv -t "$w" @daneel_border)"; done | tr '\n' ' '; }
+  # the undo on a server that never had Daneel (a configuration may load it each time) leaves them alone
+  tu source-file "$BAR_OFF"; eq "/ bottom/ " borders || { echo "$t: the undo where there was no Daneel: $was" >&2; exit 1; }
   { cat "$BAR_OFF"; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >"$TMPDIR/off-then-formats.conf"
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/uo.conf"
   "$t" -S "$uo" -f "$TMPDIR/uo.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
@@ -784,6 +790,7 @@ for t in $TMUXES; do
     sleep 0.8 # sleep: the layout that was on its way ends
     [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
     eq "/ bottom/ " borders || { echo "$t: after the undo ($i) the windows' own pane-border-status and what was kept of it: $was" >&2; exit 1; }
+    tu source-file "$BAR_OFF"; eq "/ bottom/ " borders || { echo "$t: after the undo ($i) once more: $was" >&2; exit 1; }
     # and one started after it (a hook that was on its way) writes nothing at all
     # (@row is the configuration's own layout's too, so it is only looked at here); and one of the away script's
     tu set -uw -t main:0 @row; TMUX=$ui,1,0 "$ROWS_SCRIPT"; [ -z "$(tu show -wqv -t main:0 @row)" ] || { echo "$t: a layout run after the undo wrote @row" >&2; exit 1; }
@@ -792,6 +799,12 @@ for t in $TMUXES; do
     done
     [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
   done
+  # a global one that changes while Daneel is on: a window without its own goes on following it, one with its own (the global's now) keeps it
+  tu source-file "$BAR_ON"; tu set -gw pane-border-status bottom; tu source-file "$BAR_ON"; tu source-file "$BAR_OFF"
+  eq "/ bottom/ " borders || { echo "$t: after a change of the global one: $was" >&2; exit 1; }
+  tu source-file "$BAR_ON"; tu set -gw pane-border-status top; tu source-file "$BAR_OFF"
+  eq "/ / " borders || { echo "$t: a window with the global's value and a change of it: $was" >&2; exit 1; }
+  tu set -gwu pane-border-status
   # a server where the Daneel before this one is on: what its windows have is Daneel's, not theirs; and lines loaded twice keep the first
   tu source-file "$BAR_ON"; for w in main:0 main:own; do tu set -uw -t "$w" @daneel_border; done
   tu source-file "$BAR_ON"; tu source-file "$BAR_ON"; eq "off/- off/- " borders || { echo "$t: over an older Daneel: $was" >&2; exit 1; }

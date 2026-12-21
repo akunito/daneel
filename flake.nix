@@ -389,7 +389,7 @@
             scripts/check-test-sleeps "$TMPDIR/bar.sh"
             # in a test inside src, and in the script: at the start of a line, after a ;, after a do
             cp "$TMPDIR/bar.sh" "$TMPDIR/keep.sh"
-            for bad in 'sleep 0.3' 'x; sleep 0.3 # sleep:' 'while y; do sleep "$n"; done'; do
+            for bad in 'sleep 0.3' 'x; sleep 0.3 # sleep:' 'while y; do sleep "$n"; done' '	sleep 1' 'if x; then y; else sleep 1; fi' '! sleep 1' 'timeout 9 sleep 1' "sleep '1'" 'sleep 1; sleep 2 # sleep: one of them'; do
               { cat "$TMPDIR/keep.sh"; printf '%s\n' "$bad"; } >"$TMPDIR/bar.sh"
               if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>"$TMPDIR/err"; then echo "check-test-sleeps passed with, in the script: $bad" >&2; exit 1; fi
               grep -qF -- "$bad" "$TMPDIR/err"; echo "rejected as expected: $bad"
@@ -399,6 +399,11 @@
             printf '\n#[cfg(test)]\nmod nap_tests {\n    fn n() {\n        std::thread::sleep(D);\n    }\n}\n' >>crates/daneel-client/src/lib.rs
             if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>/dev/null; then echo "check-test-sleeps passed with a sleep in a test of src" >&2; exit 1; fi
             cp "$TMPDIR/lib.rs" crates/daneel-client/src/lib.rs
+            cp crates/daneel-tui/src/props.rs "$TMPDIR/props.rs"; printf '\nfn n() {\n    std::thread::sleep(D);\n}\n' >>crates/daneel-tui/src/props.rs
+            if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>/dev/null; then echo "check-test-sleeps passed with a sleep in a test module's own file" >&2; exit 1; fi
+            cp "$TMPDIR/props.rs" crates/daneel-tui/src/props.rs
+            mkdir -p "$TMPDIR/none/crates/x/src" "$TMPDIR/none/crates/x/tests" "$TMPDIR/none/crates/daneel-lab/src" "$TMPDIR/none/tests"
+            if (cd "$TMPDIR/none" && ${./scripts/check-test-sleeps} "$TMPDIR/bar.sh") 2>/dev/null; then echo "check-test-sleeps passed with nothing to read" >&2; exit 1; fi
             for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
               printf '\nfn napping() {\n    %s\n}\n' "$bad" >> "$TMPDIR/m/tests/open.rs"
