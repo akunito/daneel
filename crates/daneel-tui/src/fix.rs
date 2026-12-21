@@ -49,13 +49,15 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     let foot = h - 1;
     // Never cut without saying so (audit of fix-from: at 80x24 the poller line's warnings fell off): when the lines do not fit, the row above
     // the keys says where all of it is. Drawn twice then; a popup, not a hot path.
-    if !body(&mut Frame::new(w, h), f, w, foot) {
-        body(&mut fr, f, w, foot - 1);
-        let more = format!("… more than fits: daneel fix {} prints all of it", f.host);
+    // `y` copies only a line the person can read here (re-review: at 40x10 it copied one that was not drawn)
+    let copyable = if !body(&mut Frame::new(w, h), f, w, foot).0 {
+        let (_, shown) = body(&mut fr, f, w, foot - 1);
+        let more = format!("… more: daneel fix {}", f.host);
         fr.put(1, foot - 1, &more, dim_style(), w.saturating_sub(2));
+        shown
     } else {
-        body(&mut fr, f, w, foot);
-    }
+        body(&mut fr, f, w, foot).1
+    };
     if let Some(s) = said {
         let room = w.saturating_sub(2);
         if let Some(line) = lines_of(s, room).next() {
@@ -66,7 +68,7 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     // the board's words where they fit, shorter where not; esc close always, a dot between
     let keys: [(&str, &str, &str, bool); 3] = [
         ("C", "check again", "again", f.code.is_some()),
-        ("y", "copy the command", "copy", f.copy.is_some()),
+        ("y", "copy the command", "copy", copyable),
         ("esc", "close", "close", true),
     ];
     let wide: usize = keys
@@ -89,9 +91,11 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     fr
 }
 
-/// The lines from row 2 down to `foot` (not drawn); false: they did not all fit, and what did not is left out.
-fn body(fr: &mut Frame, f: &Fix, w: usize, foot: usize) -> bool {
+/// The lines from row 2 down to `foot` (not drawn), each whole or not at all, a label with its text. `.0` false: they did not all fit, and
+/// what did not is left out; `.1`: the line that `y` copies is on the screen.
+fn body(fr: &mut Frame, f: &Fix, w: usize, foot: usize) -> (bool, bool) {
     let mut y = 2;
+    let mut shown = false;
     // board 44: a label has a column of its own, the longest of them and two blanks, where the popup is wide enough; else it is a line above
     let col = f
         .lines
@@ -115,7 +119,7 @@ fn body(fr: &mut Frame, f: &Fix, w: usize, foot: usize) -> bool {
             }
         };
         if y >= foot {
-            return false;
+            return (false, shown);
         }
         // a command is copied as it is: indented, on its own lines
         let named = label.take();
@@ -124,24 +128,39 @@ fn body(fr: &mut Frame, f: &Fix, w: usize, foot: usize) -> bool {
         } else {
             1
         };
+        let above = match named {
+            Some(l) if !beside => rows(w, 1, l),
+            _ => 0,
+        };
         if let Some(l) = named {
+            at = if beside { col } else { 3 };
+            // never a label without its text (re-review)
+            if above + rows(w, at, text) > foot - y {
+                return (false, shown);
+            }
             if beside {
                 fr.put(1, y, l, dim_style(), col - 1);
-                at = col;
             } else {
-                if rows(w, 1, l) > foot - y {
-                    return false;
-                }
                 y += wrapped(fr, 1, y, l, dim_style(), foot - y);
-                at = 3;
             }
         }
         if rows(w, at, text) > foot.saturating_sub(y) {
-            return false;
+            return (false, shown);
         }
         y += wrapped(fr, at, y, text, style, foot - y);
+        shown |= *tone == Tone::Code && f.copy.as_deref() == Some(text.as_str());
     }
-    true
+    (true, shown)
+}
+
+/// Whether the line that `y` copies is on the screen at this size, as `frame` draws it.
+fn on_screen(f: &Fix, w: usize, h: usize) -> bool {
+    if too_small(w, h) {
+        return false;
+    }
+    let foot = h - 1;
+    let (all, shown) = body(&mut Frame::new(w, h), f, w, foot);
+    all && shown || !all && body(&mut Frame::new(w, h), f, w, foot - 1).1
 }
 
 /// Rows that `wrapped` takes for `text` at column `x`.
@@ -184,7 +203,11 @@ pub fn popup(config: &Config, host: &Host, runtime: Option<&Path>) -> Result<(),
                     said = None;
                 }
                 Event::Key(Key::Char('y')) => {
+                    let (w, h) = terminal.size();
                     said = Some(match &f.copy {
+                        Some(_) if !on_screen(&f, w, h) => {
+                            format!("not on the screen: daneel fix {} prints it", f.host)
+                        }
                         Some(c) => match daneel_client::own::copy(config, c) {
                             Ok(()) => "copied".to_owned(),
                             Err(why) => why.to_owned(),
@@ -282,7 +305,7 @@ mod tests {
                 .is_some_and(|l| l.contains("from=\"ADDRESS\"")),
             "{f:?}"
         );
-        let more = "more than fits: daneel fix host-b prints all of it";
+        let more = "… more: daneel fix host-b";
         for (w, h) in [(62, 12), (64, 12)] {
             let t = text(&frame(&f, None, w, h));
             assert!(t.contains(more), "{w}x{h}:\n{t}");
@@ -297,6 +320,36 @@ mod tests {
             !t.contains(more) && t.contains("goes on to the next line"),
             "\n{t}"
         );
+        assert!(on_screen(&f, 100, 30) && t.contains("y copy"), "\n{t}");
+        // too small for the line itself: no `y`, and the key refuses (re-review: at 40x10 it copied a line not drawn)
+        let t = text(&frame(&f, None, 40, 10));
+        assert!(
+            !on_screen(&f, 40, 10) && !t.contains("y copy") && !t.contains("restrict,"),
+            "\n{t}"
+        );
+        // never a label without its text, at any size (re-review: "if they match" stood alone at 60x9)
+        let changed = Error::new(Code::HostKeyChanged, "the host's key changed");
+        let offered = daneel_transport::Offered::Key {
+            kind: "ssh-ed25519",
+            sha256: "SHA256:/xu59ymcHvOfPo0IGhzo9sX8wH5JtKNtdbKFMQa5s6o".to_owned(),
+        };
+        let k = daneel_client::fix::explain(&host, &changed, Some(&offered), None);
+        for w in 24..100 {
+            for h in 6..30 {
+                let t = text(&frame(&k, None, w, h));
+                for (label, then) in [
+                    ("if they match", "add the key"),
+                    ("on host-b itself", "ssh-keygen"),
+                    ("check it", "at its console"),
+                    ("ssh was offered", "ED25519"),
+                ] {
+                    assert!(
+                        !t.contains(label) || t.contains(then),
+                        "{w}x{h}: {label}\n{t}"
+                    );
+                }
+            }
+        }
     }
 
     /// Board 44: the title says how it was opened and has esc at the right; each label has a column, or a line above where it is narrow.

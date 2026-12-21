@@ -896,6 +896,88 @@ fn a_host_without_an_agent_is_sent_one() {
     assert_eq!(String::from_utf8_lossy(&o.stdout), "ERR unknown_verb\n");
 }
 
+/// The line `daneel fix` prints for a refused service key, as it is, in the host's keys file: refused, since ADDRESS is no address; with the
+/// address sshd sees put in, the key logs in. The lab's sshd runs on a pipe (`sshd -i`), where it sees the client as UNKNOWN (measured on
+/// 10.5p1): a real address is matched the same way (measured by hand on a socket, see fix.rs).
+#[test]
+fn the_line_fix_prints_lets_in_only_from_its_address() {
+    let Some(h) = hosts("fixline") else { return };
+    configure(&h, "");
+    let svc = h.path("svc");
+    let o = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "svc", "-f"])
+        .arg(&svc)
+        .output()
+        .expect("ssh-keygen");
+    assert!(o.status.success(), "{o:?}");
+    // the service's key alone: not the one the hosts know
+    let good = std::fs::read_to_string(h.ssh_config()).expect("read");
+    let line = good
+        .lines()
+        .find(|l| l.contains("IdentityFile"))
+        .expect("a key")
+        .to_owned();
+    std::fs::write(h.ssh_config(), good.replace(&line, "  IdentityFile none")).expect("write");
+    let text = std::fs::read_to_string(h.path("config.json")).expect("read");
+    let ssh = format!(r#""ssh":{{"identity":"{}","#, svc.display());
+    std::fs::write(h.path("config.json"), text.replace(r#""ssh":{"#, &ssh)).expect("write");
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(
+        (rc, code(host(&v, "host-a"))),
+        (3, Some("host_auth")),
+        "{v}"
+    );
+    let (rc, v) = json(&h, &["fix", "host-a"]);
+    let copy = v
+        .get("data")
+        .and_then(|d| d.get("copy"))
+        .and_then(Value::as_str)
+        .expect("a line to copy")
+        .to_owned();
+    assert!(
+        rc == 0
+            && copy.starts_with("restrict,command=")
+            && copy.contains(r#",from="ADDRESS" ssh-ed25519 "#),
+        "{v}"
+    );
+    // host-a reads its keys from a file of its own
+    let keys = h.path("host-a/keys");
+    let conf = h.path("host-a/sshd_config");
+    let sshd = std::fs::read_to_string(&conf).expect("read");
+    let shared = format!(
+        "AuthorizedKeysFile {}\n",
+        h.path("client_key.pub").display()
+    );
+    assert!(sshd.contains(&shared), "{sshd}");
+    std::fs::write(
+        &conf,
+        sshd.replace(&shared, &format!("AuthorizedKeysFile {}\n", keys.display())),
+    )
+    .expect("write");
+    std::fs::write(&keys, format!("{copy}\n")).expect("write");
+    let (rc, v) = json(&h, &["ls"]);
+    assert_eq!(
+        (rc, code(host(&v, "host-a"))),
+        (3, Some("host_auth")),
+        "{v}"
+    );
+    let log = std::fs::read_to_string(h.path("host-a/sshd.log")).expect("log");
+    assert!(
+        log.contains("not from a permitted host") && log.contains("required=ADDRESS"),
+        "{log}"
+    );
+    std::fs::write(
+        &keys,
+        format!(
+            "{}\n",
+            copy.replace(r#"from="ADDRESS""#, r#"from="UNKNOWN""#)
+        ),
+    )
+    .expect("write");
+    let (_, v) = json(&h, &["ls"]);
+    assert!(is_ok(host(&v, "host-a")), "{v}");
+}
+
 /// `ssh.identity` is the key that logs in, and changing it does not reuse the connection another key made.
 #[test]
 fn the_poller_logs_in_with_its_own_key() {
