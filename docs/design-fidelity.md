@@ -278,7 +278,7 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 | Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
 | The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, never connecting by itself, a deaf first second | |
 | View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
-| One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. When the view ends, in whatever way, that pane stays and the tab is one of here again. While the view is there, an agent in the split pane is not listed | |
+| One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. When the view ends, in whatever way, that pane stays and the tab is one of here again. An agent in the split pane is listed, counted and marked on the tab as any of this machine's, there and from other machines | |
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
 | Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
 | `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |

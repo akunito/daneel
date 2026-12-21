@@ -42,7 +42,7 @@ pub const US: char = '\u{1f}';
 /// tmux options the agent reads the state and session ids from.
 pub const STATE_OPTION: &str = "@claude";
 pub const SESSION_OPTIONS: [&str; 2] = ["@claude_session", "@opencode_session"];
-/// Set on mirror panes (they show another host's session); they never appear in a snapshot.
+/// Set on the window of a view (it shows another host's session), which never appears in a snapshot.
 pub const MIRROR_OPTION: &str = "@daneel_host";
 
 /// The fields of a P line, as tmux formats; the single definition the agent's script is generated from.
@@ -64,5 +64,11 @@ pub const FIELDS: [&str; 15] = [
     "pane_title",
 ];
 
-/// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, no mirrors.
-pub const PANE_FILTER: &str = "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{@daneel_host}}}";
+/// Is this pane the view itself? The options of a view tab are its window's, so a pane that somebody splits off in it has them too; this is told by
+/// the command that daneel-client's `own::join` starts, which tmux keeps. nix/tmux/bar.nix has the same words (tests/menus.rs holds them equal).
+pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
+
+/// `list-panes -f`: no views (`_dnl_*`), no bootstrap session, no view tab, but for a pane that is there beside the view's own (an agent that
+/// somebody started next to it is one of this machine). Where no pane of a window with the option is known as the view, none is listed. The loop
+/// over the panes runs in those windows alone.
+pub const PANE_FILTER: &str = "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{?#{@daneel_host},#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},,#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}},1}}";

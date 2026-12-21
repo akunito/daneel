@@ -16,12 +16,10 @@ const DEADLINE: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "tmux does not answer";
 /// Of the window of a tab that shows another machine's pane: which one.
 const TARGET: &str = "@daneel_target";
-/// Is this pane the view itself? The options of a view tab are its window's, so a pane that somebody splits off in it has them too; this is told by
-/// the command that `join` starts, which tmux keeps. nix/tmux/pane.nix has the same words for the title rows (tests/menus.rs holds them equal).
-pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
+pub use daneel_proto::VIEW_PANE;
 
 /// The target of the tab a client is in, while its view is there: with that ended and a pane of here left beside it, nobody there looks at the
-/// other machine's pane (audit: its asks were hidden, from prefix a and from the toasts).
+/// other machine's pane (audit: its asks were hidden from the toasts).
 pub const SHOWN_TARGET: &str =
     "#{?#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}},#{@daneel_target},}";
 
@@ -760,7 +758,8 @@ struct Place {
     at: String,
     /// The tmux server's.
     server: String,
-    /// The tab's `@daneel_target`, where it shows another machine's pane.
+    /// The other machine's pane, where the client is in a view of one: not in a pane beside it, which may be in the queue itself (`next` took the
+    /// client for being at the one that comes first, and stayed).
     target: String,
 }
 
@@ -775,7 +774,7 @@ impl Place {
 /// answer, which is not a client in no queue.
 fn place(config: &Config, client: &str) -> Result<Option<Place>, &'static str> {
     let fmt = format!(
-        "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t{SHOWN_TARGET}"
+        "#{{client_name}}\t#{{client_pid}}\t#{{session_id}}:#{{window_id}}.#{{pane_id}}\t#{{pid}}\t#{{?{VIEW_PANE},#{{{TARGET}}},}}"
     );
     let all = local_tmux(config, &["list-clients", "-F", &fmt], DEADLINE).ok_or(NO_ANSWER)?;
     Ok(all

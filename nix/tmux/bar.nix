@@ -41,13 +41,14 @@ let
   # what the active pane of a tab is doing: the agent's state, or busy for any other program that is not a shell
   # (@claude alone: `agent` is true wherever it is set, and the regex it would add costs on every redraw)
   # of a tab that shows another machine (@daneel_host) the title says it, `STATE|NAME` (docs/configuration.md of Daneel). It is
-  # that machine's to choose: the state is only compared, and q/h keeps the name from being a style.
+  # that machine's to choose: the state is only compared, and q/h keeps the name from being a style. A pane of here that somebody split off
+  # in it says its own agent's, when it is the active one.
   shows = "#{m:*|*,#{pane_title}}";
   # @claude as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy (hand check D4, round 3: the bar knew
   # only ask). Globs, not s/…/: a regex is compiled at each evaluation (≈ 13 µs in a #{W:} loop, bar.nix's measure above). A view's title
   # carries the bar's words already.
   claudeState = "#{?#{m:blocked*,#{@claude}},ask,#{?#{==:#{@claude},working},busy,#{@claude}}}";
-  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},},#{?#{@claude},${claudeState},#{?${quiet},,busy}}}";
+  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,busy}}}";
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
   # @daneel_tab_state, not @daneel_state: that name is for an option of a mirror's window (docs/concepts.md), which tmux would find first

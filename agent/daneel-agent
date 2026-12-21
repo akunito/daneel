@@ -34,9 +34,9 @@ DANEEL_AGENT_VERSION=0.0.0
 # BEGIN GENERATED
 PROTO=1
 CAPABILITIES=hello,snapshot,view,history,new,new-check,dirs
-PANE_FILTER='#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{@daneel_host}}}'
+PANE_FILTER='#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{?#{@daneel_host},#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},,#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}},1}}'
 PANE_FORMAT=$(printf '\037#{=512;s/[\001-\037\177]/_/:session_name}\037#{=512;s/[\001-\037\177]/_/:window_index}\037#{=512;s/[\001-\037\177]/_/:window_id}\037#{=512;s/[\001-\037\177]/_/:pane_id}\037#{=512;s/[\001-\037\177]/_/:window_name}\037#{=512;s/[\001-\037\177]/_/:pane_current_command}\037#{=512;s/[\001-\037\177]/_/:@claude}\037#{=512;s/[\001-\037\177]/_/:@claude_session}\037#{=512;s/[\001-\037\177]/_/:@opencode_session}\037#{=512;s/[\001-\037\177]/_/:window_active}\037#{=512;s/[\001-\037\177]/_/:pane_active}\037#{=512;s/[\001-\037\177]/_/:session_attached}\037#{=512;s/[\001-\037\177]/_/:window_activity}\037#{=512;s/[\001-\037\177]/_/:pane_current_path}\037#{=512;s/[\001-\037\177]/_/:pane_title}')
-HISTORY_ROW=$(printf '#{?#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{@daneel_host}}},1,0}\t#{window_index}\t#{=512;s/[\001-\037\177]/_/:window_name}')
+HISTORY_ROW=$(printf '#{?#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{?#{@daneel_host},#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},,#{P:#{?#{m:* view #{@daneel_host} *,#{pane_start_command}},1,}}},1}},1,0}\t#{window_index}\t#{=512;s/[\001-\037\177]/_/:window_name}')
 WIDTH_ROW=$(printf 'w\t#{pane_width}')
 # END GENERATED
 

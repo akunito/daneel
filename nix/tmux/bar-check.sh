@@ -234,10 +234,14 @@ for t in $TMUXES; do
     g=$(tm list-keys -T root MouseDown3Control3 | grep -oE "#\{\?[^\"]*,-,\}$2" | head -1 || :); [ -n "$g" ] || { echo "$t: no $2 in a title's menu" >&2; exit 1; }
     case $(tm display -p -t "$1" "$g") in -*) echo 1 ;; *) echo 0 ;; esac
   }
+  # the tab's mark with the cursor in either: what the agent in the pane of here waits for; nothing of a view that has not said it yet
+  tm set -p -t "$sp" @claude blocked:permission
+  marks="$(tm display -p -t "$vp" '#{E:@daneel_tab_state}')/$(tm display -p -t "$sp" '#{E:@daneel_tab_state}')"
   g=; for p in "$vp" "$sp"; do for i in Split Close; do g="$g$(greyed "$p" "$i")"; done; done
   tm kill-window -t main:v; tm select-window -t main:0
   if printf '%s' "$sh_" | grep -q 'connecting' || ! printf '%s' "$sh_" | grep -qF 'range=control|3'; then echo "$t: a pane split off in a view tab has the view's header: $sh_" >&2; exit 1; fi
   printf '%s' "$vh2" | grep -q ' hostb #\[bg=default\].* connecting' || { echo "$t: the view's own pane lost its header by a split: $vh2" >&2; exit 1; }
+  [ "$marks" = /ask ] || { echo "$t: the mark of a view tab, with the cursor in the view / in a pane of here that asks: $marks" >&2; exit 1; }
   [ "$g" = 1100 ] || { echo "$t: Split and Close of the view's pane, then of a pane of here beside it, greyed: $g" >&2; exit 1; }
   # (ASCII only: the sandbox has no UTF-8 locale, and display -p prints › as _)
   printf '%s' "$vh" | grep -q ' hostb #\[bg=default\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }

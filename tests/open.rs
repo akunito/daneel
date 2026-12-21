@@ -356,6 +356,122 @@ fn a_pane_split_off_beside_a_view_is_not_the_view() {
     assert!(left.lines().any(|p| p == own), "{own} is gone: {left}");
 }
 
+/// The panes of a host that `ls` lists, as `%N state`.
+fn listed(v: &daneel_json::Value, name: &str) -> Vec<String> {
+    use daneel_json::Value;
+    let panes = host(v, name)
+        .and_then(|h| h.get("panes"))
+        .and_then(Value::as_array);
+    let line = |p: &Value| {
+        let id = p.get("pane_id").map(ToString::to_string);
+        let state = p.get("state").and_then(Value::as_str);
+        format!("%{} {}", id.unwrap_or_default(), state.unwrap_or(""))
+    };
+    panes.unwrap_or_default().iter().map(line).collect()
+}
+
+/// An agent in a pane that somebody split off beside a view is one of that machine (the owner's answer, 2026-12-21): listed and counted from
+/// another machine, over its ssh and its agent, and opened from there; the view beside it is not.
+#[test]
+fn an_agent_beside_a_view_is_listed_from_another_machine() {
+    let Some(d) = Desk::new("obeside") else {
+        return;
+    };
+    let b = |a: &[&str]| d.lab.h.tmux("host-b", a);
+    let view = b(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "main:5"]);
+    daneel_lab::view_tab(b, "main:5", "host-c/1-1/7");
+    let split = [
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "main:5",
+    ];
+    let own = b(&[&split[..], &["printf 'BESIDE IT'; exec cat"]].concat());
+    b(&["set-option", "-p", "-t", &own, "@claude", "ask"]);
+    b(&["set-option", "-p", "-t", &view, "@claude", "ask"]);
+    let _service = d.lab.service();
+    let asks = format!("{own} blocked");
+    d.lab.wait("the pane beside the view", |v| {
+        listed(v, "host-b").contains(&asks)
+    });
+    // whichever of the two is the tab's active one
+    for active in [&own, &view] {
+        b(&["select-pane", "-t", active]);
+        let (_, v) = d.lab.ls();
+        let all = listed(&v, "host-b");
+        assert!(all.contains(&asks), "{all:?}");
+        assert!(
+            !all.iter().any(|l| l.starts_with(&format!("{view} "))),
+            "{all:?}"
+        );
+    }
+    let line = format!(
+        "clear; {} open host-b {} {}",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-b"),
+        own.trim_start_matches('%')
+    );
+    d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+    d.sees(0, "BESIDE IT");
+}
+
+/// The same on this machine: prefix a goes to it, and from it to the view beside it that asks too, and to neither where the client is already.
+#[test]
+fn prefix_a_tells_a_view_from_the_pane_beside_it() {
+    let Some(d) = Desk::with("oaside", true) else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    let at = || d.here(&["display-message", "-p", "-t", "main:", "#{pane_id}"]);
+    let view = at();
+    let own = d.here(&[
+        "split-window",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &view,
+        "exec cat",
+    ]);
+    // the view's asks first: ahead of the other in the queue
+    let ask = ["set-option", "-p", "-t", "main:1", "@claude", "ask"];
+    d.lab.h.tmux("host-b", &ask);
+    d.lab.wait("host-b's asks", |v| {
+        listed(v, "host-b").iter().any(|l| l.ends_with(" blocked"))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: tmux's times are whole seconds, and the queue goes by them
+    d.here(&["send-keys", "-t", &own, "x", "Enter"]);
+    d.here(&["set-option", "-p", "-t", &own, "@claude", "ask"]);
+    let mine = format!("{own} blocked");
+    d.lab
+        .wait("both ask", |v| listed(v, "here").contains(&mine));
+    let me = d.here(&["list-clients", "-F", "#{client_name}"]);
+    let tmux = d.here(&["display-message", "-p", "#{socket_path},#{pid},0"]);
+    let next = || {
+        let mut c = d.lab.daneel(&["next"]);
+        c.env("DANEEL_CLIENT", &me).env("TMUX", &tmux);
+        let o = c.output().expect("spawn");
+        let said = String::from_utf8_lossy(&o.stderr).into_owned();
+        (at(), said)
+    };
+    assert_eq!(at(), own);
+    assert_eq!(next().0, view, "from the pane beside it to the view");
+    // that chain has been at both; another one from the view goes to the pane beside it
+    d.here(&["select-window", "-t", "main:0"]);
+    d.here(&["select-window", "-t", "main:host-b"]);
+    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
+    d.here(&["set-environment", "-gu", &format!("DANEEL_NEXT_{pid}")]);
+    assert_eq!(at(), view);
+    let (to, said) = next();
+    assert_eq!(to, own, "from the view to the pane beside it: {said}");
+}
+
 #[test]
 fn what_breaks_says_so_and_waits() {
     let Some(d) = Desk::new("obreak") else { return };
