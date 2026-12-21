@@ -536,7 +536,7 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
             Code::AgentMissing,
             format!("daneel-agent is not installed on the host at hosts.{host}"),
         )
-        .human(format!("install daneel-agent there (same version as here), or set hosts.{host}.deliver = \"streamed\""))),
+        .human(format!("install daneel-agent there (same version as here); or set hosts.{host}.deliver = \"streamed\" where you log in with your own key, not ssh.identity's (streamed, a key must be allowed to run anything)"))),
         // Board 44's setup gap, ⚠: only this one of the wire's faults says what to do; an answer cut short may mend itself.
         // board 44: doctor names the side to update, and to what
         Err(e @ WireError::Protocol(p)) => {
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(
             e.human.as_deref(),
             Some(
-                "install daneel-agent there (same version as here), or set hosts.host-b.deliver = \"streamed\""
+                "install daneel-agent there (same version as here); or set hosts.host-b.deliver = \"streamed\" where you log in with your own key, not ssh.identity's (streamed, a key must be allowed to run anything)"
             )
         );
         // a poll's error keeps `error.path` in --json, and the text names the place once

@@ -46,52 +46,15 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
     if x + 6 <= w {
         fr.put(w - 4, 0, "esc", head_style(), 3);
     }
-    let mut y = 2;
     let foot = h - 1;
-    // board 44: a label has a column of its own, the longest of them and two blanks, where the popup is wide enough; else it is a line above
-    let col = f
-        .lines
-        .iter()
-        .filter(|l| l.0 == Tone::Label)
-        .map(|l| columns(&l.1))
-        .max()
-        .map_or(1, |m| 1 + m + 2);
-    let beside = w >= 56 && col <= w / 3;
-    let mut label: Option<&str> = None;
-    for (tone, text) in &f.lines {
-        let style = match tone {
-            Tone::Says => head_style(),
-            Tone::Alarm => alarm_style(),
-            Tone::Do => words_style(),
-            Tone::Code => code_style(),
-            Tone::Note => dim_style(),
-            Tone::Label => {
-                label = Some(text);
-                continue;
-            }
-        };
-        if y >= foot {
-            break;
-        }
-        // a command is copied as it is: indented, on its own lines
-        let named = label.take();
-        let mut at = if *tone == Tone::Code && named.is_none() {
-            3
-        } else {
-            1
-        };
-        if let Some(l) = named {
-            if beside {
-                fr.put(1, y, l, dim_style(), col - 1);
-                at = col;
-            } else {
-                y += wrapped(&mut fr, 1, y, l, dim_style(), foot - y);
-                at = 3;
-            }
-        }
-        if y < foot {
-            y += wrapped(&mut fr, at, y, text, style, foot - y);
-        }
+    // Never cut without saying so (audit of fix-from: at 80x24 the poller line's warnings fell off): when the lines do not fit, the row above
+    // the keys says where all of it is. Drawn twice then; a popup, not a hot path.
+    if !body(&mut Frame::new(w, h), f, w, foot) {
+        body(&mut fr, f, w, foot - 1);
+        let more = format!("… more than fits: daneel fix {} prints all of it", f.host);
+        fr.put(1, foot - 1, &more, dim_style(), w.saturating_sub(2));
+    } else {
+        body(&mut fr, f, w, foot);
     }
     if let Some(s) = said {
         let room = w.saturating_sub(2);
@@ -124,6 +87,66 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         }
     }
     fr
+}
+
+/// The lines from row 2 down to `foot` (not drawn); false: they did not all fit, and what did not is left out.
+fn body(fr: &mut Frame, f: &Fix, w: usize, foot: usize) -> bool {
+    let mut y = 2;
+    // board 44: a label has a column of its own, the longest of them and two blanks, where the popup is wide enough; else it is a line above
+    let col = f
+        .lines
+        .iter()
+        .filter(|l| l.0 == Tone::Label)
+        .map(|l| columns(&l.1))
+        .max()
+        .map_or(1, |m| 1 + m + 2);
+    let beside = w >= 56 && col <= w / 3;
+    let mut label: Option<&str> = None;
+    for (tone, text) in &f.lines {
+        let style = match tone {
+            Tone::Says => head_style(),
+            Tone::Alarm => alarm_style(),
+            Tone::Do => words_style(),
+            Tone::Code => code_style(),
+            Tone::Note => dim_style(),
+            Tone::Label => {
+                label = Some(text);
+                continue;
+            }
+        };
+        if y >= foot {
+            return false;
+        }
+        // a command is copied as it is: indented, on its own lines
+        let named = label.take();
+        let mut at = if *tone == Tone::Code && named.is_none() {
+            3
+        } else {
+            1
+        };
+        if let Some(l) = named {
+            if beside {
+                fr.put(1, y, l, dim_style(), col - 1);
+                at = col;
+            } else {
+                if rows(w, 1, l) > foot - y {
+                    return false;
+                }
+                y += wrapped(fr, 1, y, l, dim_style(), foot - y);
+                at = 3;
+            }
+        }
+        if rows(w, at, text) > foot.saturating_sub(y) {
+            return false;
+        }
+        y += wrapped(fr, at, y, text, style, foot - y);
+    }
+    true
+}
+
+/// Rows that `wrapped` takes for `text` at column `x`.
+fn rows(w: usize, x: usize, text: &str) -> usize {
+    lines_of(text, w.saturating_sub(x + 1)).count()
 }
 
 /// Until esc. `name` is a configured host.
@@ -233,6 +256,47 @@ mod tests {
         assert!(!text(&frame(&none, None, 80, 20)).contains("y copy"));
         assert!(text(&frame(&f, Some("copied"), 80, 20)).contains("copied"));
         assert!(text(&frame(&f, None, 20, 5)).contains("too small"));
+    }
+
+    /// The poller's line and its warnings, as `fix` explains a refused service key: at the size of an 80x24 terminal's popup they do not all
+    /// fit, and the row above the keys says so and where all of it is (audit of fix-from); where they fit, no such row.
+    #[test]
+    fn a_popup_that_cannot_show_all_says_so() {
+        let c = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-b":{"agent":"/opt/daneel/bin/daneel-agent"}}}"#)
+                .expect("JSON"),
+        )
+        .expect("config");
+        let host = c
+            .hosts
+            .iter()
+            .find(|h| h.name == "host-b")
+            .expect("host-b")
+            .clone();
+        let public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHk2b3VGx9P2c6m0L1o0w2b1cY9qPjzv1x5vQm8N0aAb daneel".to_owned();
+        let auth = Error::new(Code::HostAuth, "the host refused the SSH login");
+        let f = daneel_client::fix::explain(&host, &auth, None, Some(("/k/id", Ok(&public))));
+        assert!(
+            f.copy
+                .as_deref()
+                .is_some_and(|l| l.contains("from=\"ADDRESS\"")),
+            "{f:?}"
+        );
+        let more = "more than fits: daneel fix host-b prints all of it";
+        for (w, h) in [(62, 12), (64, 12)] {
+            let t = text(&frame(&f, None, w, h));
+            assert!(t.contains(more), "{w}x{h}:\n{t}");
+            // the keys stay, below it
+            assert!(
+                t.lines().last().is_some_and(|l| l.contains("esc")),
+                "{w}x{h}:\n{t}"
+            );
+        }
+        let t = text(&frame(&f, None, 100, 30));
+        assert!(
+            !t.contains(more) && t.contains("goes on to the next line"),
+            "\n{t}"
+        );
     }
 
     /// Board 44: the title says how it was opened and has esc at the right; each label has a column, or a line above where it is narrow.

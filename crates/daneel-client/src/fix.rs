@@ -198,11 +198,11 @@ pub fn explain(
                     lines.push((Tone::Code, line.clone()));
                     lines.push((
                         Tone::Do,
-                        "ADDRESS: this machine's one address as that host sees it, written out (no name, no pattern); as it is, the key logs in from nowhere".to_owned(),
+                        "ADDRESS: this machine's address as that host sees it, written out (no name; behind a ProxyJump, the jump host's, which lets in all of its users); as it is, the key logs in from nowhere".to_owned(),
                     ));
                     lines.push((
                         Tone::Note,
-                        "no other line of that user may have this key: where from= does not match, sshd goes on to the next line, and a copy without it logs in from anywhere".to_owned(),
+                        "no line of that user may have this key without from= (or with a wider one): where from= does not match, sshd goes on to the next line, and a copy without it is a full login from anywhere".to_owned(),
                     ));
                     copy = Some(line);
                 } else {
@@ -234,7 +234,8 @@ pub fn explain(
 /// The poller's line for authorized_keys (configuration.md), only for an agent that is a plain path: sshd runs `command="…"` through the
 /// login shell, so `;`, a blank, `$` or a quote there would run more than the agent (D5a entry audit). `from="ADDRESS"` is for the person to
 /// fill in: Daneel cannot know the address the host sees, and left as it is it matches no client (sshd reads it as a name, and UseDNS is off
-/// by default), so a forgotten one fails closed (measured on OpenSSH 10.6p2: "Permission denied", and with the real address it logs in).
+/// by default), so a forgotten one fails closed (measured on OpenSSH 10.5p1 and 10.6p2: "Permission denied", "not from a permitted host";
+/// with the real address it logs in, to the forced command only).
 pub fn forced_line(agent: &str, public: &str) -> Option<String> {
     let plain = !agent.is_empty()
         && agent
