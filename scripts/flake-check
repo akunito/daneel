@@ -32,12 +32,14 @@ path=$(pwd)
 # in a URL: every byte as %XX once there is one that may not be there as it is
 case $path in *[!A-Za-z0-9/._~+-]*) path=$(printf %s "$path" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g; s/%2f/\//g') ;; esac
 url="git+file://$path?rev=$sha"
+# this machine's, whatever a nix.conf or NIX_CONFIG says: another system may have no checks, and is green at once
+system=$(uname -m)-linux
 logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
 rc=0
-nix flake check "$url" --no-update-lock-file "$@" >"$log" 2>&1 || rc=$?
+nix flake check "$url" --no-update-lock-file --system "$system" "$@" >"$log" 2>&1 || rc=$?
 # newest first, the 21st on goes; log names have no spaces
 # shellcheck disable=SC2012
 ls -1t "$logdir"/*.log | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
@@ -48,7 +50,7 @@ echo "flake-check: log $log"
 if [ "$rc" -ne 0 ]; then
 	exit "$rc"
 fi
-green="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green"
+green="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green-2" # 2: a branch from before 2026-12-21 has a flake-check that wrote down more than it ran
 # the last 200 are enough to push from
 write_down() {
 	new=$(mktemp "$green.XXXXXX")

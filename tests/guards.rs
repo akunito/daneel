@@ -337,24 +337,26 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
         assert_ok(&o);
         String::from_utf8_lossy(&o.stdout).trim().to_owned()
     };
-    let push = |sha: &str| {
+    let push_as = |sha: &str, name: &str| {
         let mut c = s
             .cmd("sh")
             .arg(format!("{REPO}/.githooks/pre-push"))
+            .args(["origin", "url"])
             .env("DANEEL_RUST_SRC", "x")
             .stdin(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
             .expect("spawn hook");
-        let line = format!("refs/x {sha} refs/x {}\n", "0".repeat(40));
+        let line = format!("refs/x {sha} {name} {}\n", "0".repeat(40));
         std::io::Write::write_all(&mut c.stdin.take().expect("stdin"), line.as_bytes())
             .expect("write");
         c.wait_with_output().expect("hook")
     };
+    let push = |sha: &str| push_as(sha, "refs/heads/x");
     let green =
         s.0.join(git(&["rev-parse", "--git-common-dir"]))
-            .join("daneel-flake-green");
+            .join("daneel-flake-green-2");
     let write_down = |sha: &str| {
         let tree = git(&["rev-parse", &format!("{sha}^{{tree}}")]);
         std::fs::write(&green, format!("{tree}\n")).expect("write");
@@ -395,6 +397,22 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     write_down(&two);
     git(&["tag", "-a", "-m", &format!("of {term}"), "told"]);
     assert_fails_with(&push(&git(&["rev-parse", "told"])), "private terms found");
+    write_down(&two);
+    assert_fails_with(
+        &push_as(&two, &format!("refs/heads/{term}")),
+        "in the name of a ref",
+    );
+    // what another remote has is judged for this one; what this one has is not judged again
+    git(&["checkout", "-q", &two]);
+    git(&["commit", "-q", "--allow-empty", "-m", &format!("at {term}")]);
+    write_down("HEAD");
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/elsewhere/main", &head]);
+    assert_fails_with(&push(&head), "private terms found");
+    git(&["update-ref", "refs/remotes/origin/main", &head]);
+    assert_ok(&push(&head));
+    git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    git(&["checkout", "-q", &two]);
     write_down(&one);
     // work that goes on is not in the push
     std::fs::write(s.0.join("dirty"), "x").expect("write");
@@ -413,6 +431,33 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     assert_fails_with(&push(&three), "reached darwin");
     let trees = git(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "one is left: {trees}");
+    // two refs, two trees: both go away again
+    git(&["checkout", "-q", "-f", &three]);
+    let bad = s.0.join("scripts/check-darwin");
+    std::fs::write(&bad, "#!/bin/sh\necho once >>\"$DONE\"\n").expect("write");
+    git(&["add", "scripts/check-darwin"]);
+    git(&["commit", "-qm", "three, checked"]);
+    write_down("HEAD");
+    let head = git(&["rev-parse", "HEAD"]);
+    let mut c = s
+        .cmd("sh")
+        .arg(format!("{REPO}/.githooks/pre-push"))
+        .args(["origin", "url"])
+        .env("DANEEL_RUST_SRC", "x")
+        .env("DONE", s.0.join("done"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hook");
+    let line = format!("refs/x {head} refs/heads/x {}\n", "0".repeat(40)).repeat(2);
+    std::io::Write::write_all(&mut c.stdin.take().expect("stdin"), line.as_bytes()).expect("write");
+    assert!(c.wait().expect("hook").success());
+    assert_eq!(
+        std::fs::read_to_string(s.0.join("done")).expect("done"),
+        "once\nonce\n"
+    );
+    let trees = git(&["worktree", "list"]);
+    assert_eq!(trees.lines().count(), 1, "one is left: {trees}");
+    git(&["checkout", "-q", "-f", &three]);
     // one that takes the file away is macOS code too
     assert_ok(&s.git(&["update-ref", "refs/remotes/origin/main", &three]));
     git(&["checkout", "-q", "-f", &three]);
@@ -420,6 +465,69 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     git(&["commit", "-qm", "four"]);
     write_down("HEAD");
     assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "reached darwin");
+}
+
+/// The files of a commit are all scanned, also two whose names a locale takes for the same, and what cannot be read is no pass.
+#[test]
+fn no_file_of_a_commit_is_left_out() {
+    use std::os::unix::ffi::OsStrExt;
+    let s = Scratch::new("leftout");
+    let id = ["-c", "user.name=x", "-c", "user.email=x"];
+    let commit = |message: &str| {
+        assert_ok(&s.git(&["add", "-A"]));
+        assert_ok(&s.git(&[&id[..], &["commit", "-qm", message]].concat()));
+    };
+    let scan = |path: Option<&str>| {
+        let mut c = s.cmd("sh");
+        c.args(["scripts/scan-private-terms", "--commits", "HEAD"])
+            .env("LC_ALL", "en_US.UTF-8");
+        if let Some(p) = path {
+            c.env("PATH", p);
+        }
+        c.output().expect("spawn scan")
+    };
+    let file = |name: &[u8], text: &str| {
+        std::fs::write(s.0.join(std::ffi::OsStr::from_bytes(name)), text).expect("write");
+    };
+    file(b"caf\xe9.txt", "clean\n");
+    commit("one");
+    assert_ok(&scan(None));
+    let host = ["-c", "user.name=x", "-c", "user.email=x@host-a"];
+    let made_up = ["commit", "-q", "--allow-empty", "-m", "two"];
+    assert_ok(&s.git(&[&host[..], &made_up].concat()));
+    assert_fails_with(&scan(None), "made up by git");
+    assert_ok(&s.git(&["reset", "-q", "--hard", "HEAD~1"]));
+    // a git that cannot list the files
+    let real = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join("git"))
+        .find(|f| f.is_file())
+        .expect("git");
+    let bin = s.0.join("bin");
+    std::fs::create_dir(&bin).expect("mkdir");
+    let fake = format!(
+        "#!/bin/sh\ncase $1 in diff-tree) exit 128 ;; esac\nexec {} \"$@\"\n",
+        real.display()
+    );
+    std::fs::write(bin.join("git"), fake).expect("write");
+    std::fs::set_permissions(
+        bin.join("git"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
+    assert!(!scan(Some(&path)).status.success());
+    std::fs::remove_dir_all(&bin).expect("rm");
+    // a name that would be read as two others
+    file(b"code\ncode2", "x");
+    file(b"code", "x");
+    file(b"code2", "x");
+    commit("two");
+    assert_fails_with(&scan(None), "with a newline");
+    assert_ok(&s.git(&["reset", "-q", "--hard", "HEAD~1"]));
+    file(b"caf\xea.txt", &private_samples()[0]);
+    file(b"caf\xe8.txt", "clean\n");
+    commit("three");
+    assert_fails_with(&scan(None), "private terms found");
 }
 
 /// The owner's list is in the main checkout alone; what is committed in a linked worktree is held to it too.

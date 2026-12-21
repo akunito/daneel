@@ -3,7 +3,9 @@
 #   scan-private-terms --staged     staged content and names of added/changed files (pre-commit)
 #   scan-private-terms --tree DIR   every file under DIR (flake check)
 #   scan-private-terms --message F  a commit message (commit-msg)
-#   scan-private-terms --commits R  each commit of `git rev-list R...`: its message, and the files it adds or changes, whole (pre-push)
+#   scan-private-terms --commits R  each commit of `git rev-list R...`: its message, the files it adds or changes, whole, and that the
+#                                   addresses of who made it are none that git made up, user@host (pre-push)
+#   scan-private-terms --name N     the name of a branch or a tag (pre-push)
 #   scan-private-terms --tag OBJ    an annotated tag's message, and those of the tags it points to (pre-push)
 # Anything that cannot be read (for example a name with a newline) fails the scan instead of passing it.
 set -eu
@@ -16,7 +18,10 @@ pat=$tmp/pat
 # The owner's list is one, in the main checkout: a linked worktree has none, and until 2026-12-21 what was committed there was held to the generic
 # patterns alone.
 own=.private-terms
-if [ ! -f "$own" ] && main=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then own=${main%/.git}/.private-terms; fi
+if [ ! -f "$own" ]; then
+	main=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+	[ -z "$main" ] || own=$main/.private-terms
+fi
 # Blank lines would match everything; comments are not patterns.
 for f in .private-terms.example "$own"; do
 	[ -f "$f" ] || continue
@@ -78,6 +83,14 @@ scan_name() {
 	match "private term in file name" "$tmp/name" >&2
 }
 
+# names <NUL-separated names in $tmp/raw>: one a line in $tmp/list. A name with a newline would be two others: it cannot be read here.
+names() {
+	tr '\0' '\n' <"$tmp/raw" | LC_ALL=C sort -u >"$tmp/list" # C: other locales take some different names for the same (audit)
+	if [ "$(tr -dc '\0' <"$tmp/raw" | wc -c)" -ne "$(tr '\0' '\n' <"$tmp/raw" | wc -l)" ]; then
+		echo "scan-private-terms: cannot read a file name with a newline" >&2
+		exit 1
+	fi
+}
 # scan_blobs WHERE: the files that $tmp/list names, as `git show WHERE:NAME` has them; no WHERE is the index.
 scan_blobs() {
 	while IFS= read -r f; do
@@ -103,7 +116,8 @@ scan_message() {
 case ${1:-} in
 --staged)
 	# -z: without it git C-quotes odd names and `git show` then finds nothing to scan.
-	git diff --cached --name-only --diff-filter=ACMRT -z | tr '\0' '\n' >"$tmp/list"
+	git diff --cached --name-only --diff-filter=ACMRT -z >"$tmp/raw"
+	names
 	scan_blobs ""
 	;;
 --commits)
@@ -113,14 +127,25 @@ case ${1:-} in
 	while IFS= read -r c; do
 		git log -1 --format=%B "$c" >"$tmp/said"
 		scan_message "message of $c" "$tmp/said"
+		# (not held to the owner's list: the name and address that all of this is published under are in it)
+		git log -1 --format='%ae%n%ce' "$c" >"$tmp/said"
+		if grep -qaEi '@[^.]*$|\.(local|lan|home|internal|localdomain|arpa|\(none\))$|@\[?[0-9.:]+\]?$' "$tmp/said"; then
+			echo "who made $c: an address with the name of a machine, made up by git (set user.email)" >&2
+			hits=1
+		fi
 		# -m: a merge's own changes too, against each parent
-		git diff-tree -r -m --root --no-commit-id --name-only --diff-filter=ACMRT -z "$c" | tr '\0' '\n' | sort -u >"$tmp/list"
+		git diff-tree -r -m --root --no-commit-id --name-only --diff-filter=ACMRT -z "$c" >"$tmp/raw"
+		names
 		scan_blobs "$c"
 	done <"$tmp/commits"
 	;;
+--name)
+	printf '%s\n' "${2:?usage: scan-private-terms --name NAME}" >"$tmp/name"
+	match "private term in the name of a ref" "$tmp/name" >&2
+	;;
 --tag)
 	obj=${2:?usage: scan-private-terms --tag OBJECT}
-	while [ "$(git cat-file -t "$obj")" = tag ]; do
+	while kind=$(git cat-file -t "$obj") || exit 1; [ "$kind" = tag ]; do
 		git cat-file tag "$obj" >"$tmp/tag"
 		sed '1,/^$/d' "$tmp/tag" >"$tmp/said"
 		sed -n 's/^tag //p;/^$/q' "$tmp/tag" >>"$tmp/said"
@@ -148,7 +173,7 @@ case ${1:-} in
 	scan_message "commit message" "$2"
 	;;
 *)
-	echo "usage: scan-private-terms --staged | --tree DIR | --message FILE" >&2
+	echo "usage: scan-private-terms --staged | --tree DIR | --message FILE | --commits REVISION... | --tag OBJECT | --name NAME" >&2
 	exit 2
 	;;
 esac

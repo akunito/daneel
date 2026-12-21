@@ -5,33 +5,46 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
+tree=
+clean_up() {
+	[ -z "$tree" ] || { git worktree remove --force "$tree/w" 2>/dev/null || true; rm -rf "$tree"; }
+	tree=
+}
+trap clean_up EXIT
+trap 'exit 130' INT TERM HUP
+# What this remote has has been judged; what another one has (a private one, one pushed to without this hook) has not. $1: its name, or a URL,
+# which excludes nothing.
+on_it=--remotes=${1:-none}
+
 # stdin: <local ref> <local sha> <remote ref> <remote sha>; all zeros = deletion.
-while read -r ref obj _; do
+while read -r ref obj remote_ref _; do
 	case $obj in *[!0]*) ;; *) continue ;; esac
 	# An annotated tag is its own object; what counts is the commit it points to.
 	sha=$(git rev-parse --verify --quiet "$obj^{commit}") || { echo "pre-push: $ref is not a commit" >&2; exit 1; }
 	# The remotes are public: nothing goes there whose full check was not green on this very tree (a push once went out red).
 	scripts/check-flake-green "$(git rev-parse "$sha^{tree}")"
-	# What is already on a remote has been judged. All of what goes out, not only its last tree: a term that a later commit took away again, a
-	# message, a tag's (the hooks of a commit can be skipped).
-	scripts/scan-private-terms --commits "$sha" --not --remotes
+	# All of what goes out, not only its last tree: a term that a later commit took away again, a message, a tag's (the hooks of a commit can be
+	# skipped), the name it gets there.
+	scripts/scan-private-terms --name "$remote_ref"
+	scripts/scan-private-terms --commits "$sha" --not "$on_it"
 	[ "$obj" = "$sha" ] || scripts/scan-private-terms --tag "$obj"
-	scripts/check-golden --commits "$sha" --not --remotes
+	scripts/check-golden --commits "$sha" --not "$on_it"
 	# macOS (CLAUDE.md): a push that touches daneel-sys, a target_os cfg or a Linux-only call is checked for both Macs too (about a minute).
 	# Prefixes and colour fixed here: a user's diff.noprefix, diff.mnemonicPrefix or color.ui=always would hide the paths (audit).
-	if git -c color.ui=never log -p --diff-merges=first-parent --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not --remotes |
+	if git -c color.ui=never log -p --diff-merges=first-parent --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not "$on_it" |
 		grep -qE '^[+-].*(target_os|std::os::linux|/proc/|prctl|memfd)|^(\+\+\+ b|--- a)/crates/daneel-sys/'; then
 		# That commit, in a tree of its own: work may go on in this one. In the devShell: a cargo of the machine's own is another version.
 		tree=$(mktemp -d "${TMPDIR:-/tmp}/daneel-push.XXXXXX")
-		trap 'git worktree remove --force "$tree/w" 2>/dev/null || true; rm -rf "$tree"' EXIT
 		git worktree add -q --detach "$tree/w" "$sha"
-		# Git exports GIT_DIR and friends to hooks: not for a build.
+		# Git exports GIT_DIR and friends to hooks: not for a build. The target directory is its own too: cargo goes by the files' times, and in
+		# this clone's one a commit that does not compile passed, after a check of the tree beside it (audit).
 		(
 			unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
-			export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+			export CARGO_TARGET_DIR="$tree/target"
 			cd "$tree/w"
 			if [ -n "${DANEEL_RUST_SRC:-}" ]; then scripts/check-darwin; else nix develop --quiet -c scripts/check-darwin; fi
 		) </dev/null
+		clean_up
 	fi
 done
 # Of the tests run by hand here: none left a server or a lock in the live tmux dirs.

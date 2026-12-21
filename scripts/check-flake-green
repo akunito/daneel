@@ -4,7 +4,7 @@
 #   check-flake-green [TREE]   default: HEAD's tree
 set -eu
 tree=${1:-$(git rev-parse 'HEAD^{tree}')}
-green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+green="$(git rev-parse --git-common-dir)/daneel-flake-green-2"
 if [ -f "$green" ] && grep -qx "$tree" "$green"; then
 	exit 0
 fi

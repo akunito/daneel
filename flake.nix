@@ -1302,7 +1302,7 @@
             echo a >f; git add f; git commit -qm a
             if ${./scripts/check-flake-green} 2>"$TMPDIR/err"; then echo "green with no record" >&2; exit 1; fi
             grep -q "no green nix flake check" "$TMPDIR/err"
-            git rev-parse 'HEAD^{tree}' >"$(git rev-parse --git-common-dir)/daneel-flake-green"
+            git rev-parse 'HEAD^{tree}' >"$(git rev-parse --git-common-dir)/daneel-flake-green-2"
             ${./scripts/check-flake-green}
             echo b >f; git commit -qam b
             if ${./scripts/check-flake-green} 2>/dev/null; then echo "green for a tree that was not checked" >&2; exit 1; fi

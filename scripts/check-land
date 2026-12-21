@@ -77,12 +77,12 @@ has '^error: fake check failed' "$t/red.out"
 has 'panicked at' "$t/red.out"
 [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse origin/main)" ] || fail "red check pushed"
 [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ] || fail "red check pushed (origin/main == HEAD)"
-if [ -f "$(git rev-parse --git-common-dir)/daneel-flake-green" ] && grep -q "$(git rev-parse 'HEAD^{tree}')" "$(git rev-parse --git-common-dir)/daneel-flake-green"; then fail "a red run wrote the tree down as green"; fi
+if [ -f "$(git rev-parse --git-common-dir)/daneel-flake-green-2" ] && grep -q "$(git rev-parse 'HEAD^{tree}')" "$(git rev-parse --git-common-dir)/daneel-flake-green-2"; then fail "a red run wrote the tree down as green"; fi
 echo "check-land: red check stops before the push, and writes nothing down ok"
 
 log=$(sed -n 's/^flake-check: log //p' "$t/red.out" | head -n 1)
 [ -f "$log" ] || fail "no log file $log"
-has "fake nix: flake check git+file://$t/w?rev=$(git rev-parse HEAD) --no-update-lock-file -L" "$log"
+has "fake nix: flake check git+file://$t/w?rev=$(git rev-parse HEAD) --no-update-lock-file --system $(uname -m)-linux -L" "$log"
 has 'error: fake check failed' "$log"
 echo "check-land: log file holds the output ok"
 
@@ -123,7 +123,7 @@ FAKE_EDIT=1 scripts/land >"$t/edit.out" 2>&1 || { cat "$t/edit.out"; fail "a lan
 [ "$(git rev-parse HEAD)" != "$sha" ] || fail "the fake nix did not commit"
 has "land: pushed $sha" "$t/edit.out"
 [ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$sha" ] || fail "main is not the commit that was checked"
-green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+green="$(git rev-parse --git-common-dir)/daneel-flake-green-2"
 [ "$(tail -n 1 "$green")" = "$(git rev-parse "$sha^{tree}")" ] || fail "the tree written down is not the one that was checked"
 if grep -q "$(git rev-parse 'HEAD^{tree}')" "$green"; then fail "a tree nobody checked was written down"; fi
 scripts/flake-check >"$t/fc.out" 2>&1 || { cat "$t/fc.out"; fail "flake-check with a dirty tree"; }
