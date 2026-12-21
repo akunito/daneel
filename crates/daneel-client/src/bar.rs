@@ -141,7 +141,7 @@ pub const VIEW_HEADER: &str = concat!(
 const VALID: Duration = Duration::from_secs(30);
 pub(crate) const RENEW: Duration = Duration::from_secs(10);
 
-const DEADLINE: Duration = Duration::from_secs(1);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(1);
 
 /// All that is shown, at once, always, and every bar drawn again: a server that has only just started has neither, and a bar drawn while the line was out of
 /// date says so until it is drawn again. Not with `run-shell -C '#{L:refresh-client …}'`, which needs no list: on 3.7b each one leaves 0.7 KB in the server.
@@ -463,6 +463,49 @@ pub(crate) fn show(
     let (theme, clients) = said.split_once('\n').unwrap_or((&said, ""));
     let (theme, clients) = (theme_of(config, Some(theme)), clients_of(clients));
     redraw(config, &clients).then_some((clients, theme))
+}
+
+/// How long the line of a service that was told to stop is still believed: a restart (a reload, Apply) is over in that time, and shows no gap.
+/// DANEEL_UNTIL holds whole seconds, so it is 2 to 3 s.
+const LEFT: u64 = 3;
+
+/// The end of a service that was told to stop: its line is good for `LEFT` more, and tmux itself draws each bar then, by its name, when this process
+/// is gone (not with `#{L:}`, as `RENEW`'s note says). Before, the old counts stayed for `VALID` and until tmux next drew by itself. A service that is
+/// killed leaves them so. A frozen tmux holds it up for `DEADLINE`, as the first call does not come back.
+pub(crate) fn leave(config: &Config) {
+    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return;
+    };
+    let until = (now.as_secs() + LEFT).to_string();
+    // set in the call that lists: a frozen tmux runs it when it goes on, and the line goes at its next drawing (audit, measured)
+    let first = [
+        "set-environment",
+        "-gh",
+        "DANEEL_UNTIL",
+        &until,
+        ";",
+        "list-clients",
+        "-F",
+        LISTING,
+    ];
+    let Some(listed) = local_tmux(config, &first, DEADLINE) else {
+        return;
+    };
+    let mut later = String::new();
+    for c in clients_of(&listed) {
+        // a name of a client is its terminal's path: no quote in it, and one that had one would be no command
+        if !c.name.contains(['\'', '"', '\\', ';', '{', '}', '#']) {
+            later.push_str(&format!("refresh-client -S -t '{}' ; ", c.name));
+        }
+    }
+    if !later.is_empty() {
+        let after = LEFT.to_string();
+        let _ = local_tmux(
+            config,
+            &["run-shell", "-b", "-C", "-d", &after, &later],
+            DEADLINE,
+        );
+    }
 }
 
 #[cfg(test)]

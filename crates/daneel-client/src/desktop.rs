@@ -363,16 +363,33 @@ pub struct Leaving {
 }
 
 impl Leaving {
-    /// `f`, the provider's call, unless the service is leaving.
-    pub fn unless(&self, f: impl FnOnce() -> Done) -> Done {
+    /// `f`, a call that shows something, unless the service is leaving: then `or`.
+    pub fn unless<T>(&self, or: T, f: impl FnOnce() -> T) -> T {
         let _busy = self
             .busy
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.now.load(Ordering::SeqCst) {
-            return Done::Nothing;
+            return or;
         }
         f()
+    }
+
+    /// Nothing begins after this, for as long as what it returns is held. A call in flight gets that long to end (None: it did not).
+    pub fn leave(&self, wait: Duration) -> Option<std::sync::MutexGuard<'_, ()>> {
+        self.now.store(true, Ordering::SeqCst);
+        let until = Instant::now() + wait;
+        loop {
+            match self.busy.try_lock() {
+                Ok(held) => return Some(held),
+                Err(std::sync::TryLockError::Poisoned(held)) => return Some(held.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                    // sleep: a mutex has no wait with a deadline
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+            }
+        }
     }
 }
 
@@ -381,15 +398,8 @@ impl Leaving {
 /// does; the notify-send child ends with the process (Linux: PDEATHSIG, `new_session`) or when the server closes its notification. The file
 /// goes too: nothing is adopted.
 pub fn close_on_exit(runtime: &Path, leaving: &Leaving) {
-    leaving.now.store(true, Ordering::SeqCst);
-    let until = Instant::now() + EXIT_DEADLINE;
     // held to the end of the process: no call begins after this
-    let mut held = leaving.busy.try_lock();
-    while held.is_err() && Instant::now() < until {
-        // sleep: a mutex has no wait with a deadline
-        std::thread::sleep(Duration::from_millis(10));
-        held = leaving.busy.try_lock();
-    }
+    let _held = leaving.leave(EXIT_DEADLINE);
     let file = file_in(runtime);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let (Some(id), left) = ids(text.lines().next().unwrap_or_default()) else {

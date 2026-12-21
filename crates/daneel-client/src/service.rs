@@ -289,23 +289,34 @@ pub fn serve(
         news: Mutex::new(Vec::new()),
         missed: Mutex::new(crate::missed::List::default()),
     };
-    let leaving = crate::desktop::Leaving::default();
+    // the notification's, and the bar's
+    let (leaving, bar_leaving) = (
+        crate::desktop::Leaving::default(),
+        crate::desktop::Leaving::default(),
+    );
     std::thread::scope(|s| {
-        if config.notify.desktop
+        if (config.notify.desktop || config.tmux_push)
             && let Ok(mut signals) = daneel_sys::catch_unless_ignored(&[
                 daneel_sys::SIGTERM,
                 daneel_sys::SIGINT,
                 daneel_sys::SIGHUP,
             ])
         {
-            // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in two seconds at most
-            let leaving = &leaving;
+            // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in two seconds at most, and
+            // then the bar's line, in two more: what that leaves counts from the end of the process
+            let (leaving, bar_leaving) = (&leaving, &bar_leaving);
             start(s, &log, "stop", move || {
                 let mut b = [0u8; 1];
                 while matches!(std::io::Read::read(&mut signals, &mut b), Err(e) if e.kind() == std::io::ErrorKind::Interrupted)
                 {
                 }
-                crate::desktop::close_on_exit(runtime, leaving);
+                if config.notify.desktop {
+                    crate::desktop::close_on_exit(runtime, leaving);
+                }
+                if config.tmux_push {
+                    let _held = bar_leaving.leave(bar::DEADLINE);
+                    bar::leave(config);
+                }
                 #[expect(
                     clippy::exit,
                     reason = "it is asked to end, and what is on the screen is closed"
@@ -316,7 +327,15 @@ pub fn serve(
         if config.tmux_push {
             // Apart from everything else: a frozen tmux server holds up only this.
             start(s, &log, "bar", || {
-                keep_bar(config, &hosts, &states, &changed, &log, &toasting)
+                keep_bar(
+                    config,
+                    &hosts,
+                    &states,
+                    &changed,
+                    &log,
+                    &toasting,
+                    &bar_leaving,
+                )
             });
         }
         if config.notify.desktop {
@@ -360,6 +379,7 @@ fn keep_bar(
     changed: &Changed,
     log: &Log,
     toasting: &Toasting,
+    leaving: &crate::desktop::Leaving,
 ) -> std::convert::Infallible {
     let mut shown: Option<(String, status::Bar)> = None;
     let mut renewed = Instant::now();
@@ -429,7 +449,9 @@ fn keep_bar(
         }
         if shown.as_ref() != Some(&now) || renewed.elapsed() >= bar::RENEW {
             renewed = Instant::now();
-            let clients = bar::show(config, now.0.trim_end(), &now.1, &toasts);
+            let clients = leaving.unless(None, || {
+                bar::show(config, now.0.trim_end(), &now.1, &toasts)
+            });
             let ok = clients.is_some();
             if let Some((c, now_in)) = clients {
                 if now_in != theme {
@@ -625,7 +647,9 @@ fn keep_notify(
                 && items
                     .iter()
                     .any(|i| i.key == keys[0] && i.kind == Kind::Asks);
-            let (level, ev, v) = match leaving.unless(|| desktop.apply(&a, &keys, ask)) {
+            let (level, ev, v) = match leaving.unless(crate::desktop::Done::Nothing, || {
+                desktop.apply(&a, &keys, ask)
+            }) {
                 crate::desktop::Done::Shown(id) => {
                     // what the notification lists and did not before is what the person was told of now
                     // or what it listed in another kind (asks → error): one entry a pane, the newer one on top. Keys adopted after a restart have

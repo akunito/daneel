@@ -1556,6 +1556,105 @@ fn the_line_is_only_as_good_as_its_service() {
     l.both_show("daneel ?");
 }
 
+/// Release check of f893cde: after a stop the bar had the old counts for half a minute. A service that is told to stop takes them away at once,
+/// with a tmux that draws by itself every 15 s only; one that is killed cannot. A restart (a reload, Apply) shows no gap.
+#[test]
+fn a_service_that_is_stopped_takes_its_line_away() {
+    let Some(l) = Lab::bar("barstop", POLL, true) else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    l.h.tmux("host-c", &["set-option", "-g", "status-interval", "15"]);
+    let mut s = l.service();
+    l.both_show("!1");
+    // the next one comes at once
+    stop_with(&mut s, "-TERM");
+    drop(s);
+    let mut s = l.service();
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_secs(4) {
+        for w in 0..2 {
+            let bar = l.bar_of(w);
+            assert_ne!(
+                bar.as_deref(),
+                Some("daneel ?"),
+                "after {:?}",
+                from.elapsed()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20)); // sleep: looks at the bar again, for the whole of what the last service left
+    }
+    l.both_show("!1");
+    // nobody comes
+    let took = stop_with(&mut s, "-TERM");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let from = Instant::now();
+    l.both_show("daneel ?");
+    assert!(
+        from.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        from.elapsed()
+    );
+    // a killed one leaves its line, for as long as it is good
+    drop(s);
+    let mut s = l.service();
+    l.both_show("!1");
+    s.0.kill().expect("kill");
+    std::thread::sleep(Duration::from_millis(2500)); // sleep: longer than a stop leaves it
+    l.both_show("!1");
+}
+
+/// The same without the desktop's notifications: the stop is heard for the bar alone (audit: a mutation that heard it only for the desktop
+/// lived).
+#[test]
+fn a_service_without_the_desktop_takes_its_line_away_too() {
+    let Some(l) = Lab::with("barstopnd", POLL, &["host-c", "outer"], |h| {
+        format!("{},\"notify\":{{\"providers\":[\"tmux\"]}}", own(true)(h))
+    }) else {
+        return;
+    };
+    l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+    l.h.tmux("outer", &["new-window", "-d"]);
+    l.attach();
+    l.set_state("host-a", "ask");
+    l.h.tmux("host-c", &["set-option", "-g", "status-interval", "15"]);
+    let mut s = l.service();
+    l.both_show("!1");
+    let took = stop_with(&mut s, "-TERM");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let from = Instant::now();
+    l.both_show("daneel ?");
+    assert!(
+        from.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        from.elapsed()
+    );
+}
+
+/// A tmux server that does not answer holds up a stop for seconds, not for the ten that systemd waits before it kills (a push in flight and the
+/// last word each wait one).
+#[test]
+fn a_frozen_tmux_does_not_hold_a_stop() {
+    let Some(l) = Lab::bar("barfrozen", POLL, true) else {
+        return;
+    };
+    let mut s = l.service();
+    l.wait_bar(0, "a line", |b| b != Some("daneel ?"));
+    let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+    let signal = |s: &str| {
+        daneel_lab::assert_ok(
+            &std::process::Command::new("kill")
+                .args([s, pid.trim()])
+                .output()
+                .expect("kill"),
+        )
+    };
+    signal("-STOP");
+    let took = stop_with(&mut s, "-TERM");
+    signal("-CONT");
+    assert!(took < Duration::from_secs(4), "{took:?}");
+}
+
 /// ANSWER d5e (2), board 47: an ask or error that is new is a toast on the hosts line, "· prefix a goes there", for each client that
 /// does not look at that pane: not the client whose window is this machine's pane, nor the one whose window is a view tab of another
 /// machine's pane (@daneel_target); notify.on leaves a kind out (and only that kind).
