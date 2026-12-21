@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// notify-send waits for the notification server; its D-Bus call gives up after 25 s by default.
 const DEADLINE: Duration = Duration::from_secs(5);
+/// What the way out gives busctl.
+const EXIT_DEADLINE: Duration = Duration::from_secs(1);
 /// After a failure of a program (none, no session bus): that program is tried again after this; the engine asks again each step, as an
 /// action that was not done is worked out again.
 const BACKOFF: Duration = Duration::from_secs(600);
@@ -305,6 +307,21 @@ impl Desktop {
         }
         done
     }
+}
+
+/// On the way out of the service (SIGTERM, SIGINT, SIGHUP): closes the notification the file in `runtime` says is shown, so that no
+/// notification stays on the screen with buttons nobody serves. busctl gets one second whatever the bus does; the notify-send child ends
+/// with the process (Linux: PDEATHSIG, `new_session`) or when the server closes its notification. The file goes too: nothing is adopted.
+pub fn close_on_exit(runtime: &Path) {
+    let file = runtime.join("notify");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(id) = text.lines().next().and_then(|l| l.parse().ok()) else {
+        return;
+    };
+    let mut c = Command::new("busctl");
+    c.args(close(id));
+    let _ = daneel_transport::run(&mut c, EXIT_DEADLINE, 256);
+    let _ = std::fs::remove_file(&file);
 }
 
 impl Drop for Desktop {

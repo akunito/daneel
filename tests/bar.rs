@@ -1758,7 +1758,16 @@ fn buttons_lab(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBu
         fail = l.h.path("fail-next").display(),
         dir = calls.display()
     );
-    for (name, body) in [("notify-send", script.as_str()), ("busctl", "#!/bin/sh\n")] {
+    // records its calls; while `busctl-hangs` exists it does not answer in time
+    let busctl = format!(
+        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\n",
+        l.h.path("busctl-said").display(),
+        l.h.path("busctl-hangs").display()
+    );
+    for (name, body) in [
+        ("notify-send", script.as_str()),
+        ("busctl", busctl.as_str()),
+    ] {
         let file = l.h.path("guard").join(name);
         std::fs::write(&file, body).expect("write");
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -1852,7 +1861,7 @@ fn the_desktop_buttons_open_the_pane() {
     let _service = l.service();
     wait_said(&said, "the ask shown with its buttons", |t| {
         t.contains(
-            "-A default=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-c · tab 5",
+            "-A default=Open -A open=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-c · tab 5",
         )
     });
     let pid = the_fake(&calls, 0);
@@ -1919,7 +1928,7 @@ fn a_replace_kills_the_old_child_and_the_service_the_last() {
     assert!(alive(first));
     l.set_state("host-b", "ask");
     wait_said(&said, "the group", |t| {
-        t.contains("-A default=Go to the next -A panel=Open the panel -a daneel -p -u critical -r 7 -- 2 need you")
+        t.contains("-A default=Go to the next -A next=Go to the next -A panel=Open the panel -a daneel -p -u critical -r 7 -- 2 need you")
     });
     let second = the_fake(&calls, 1);
     daneel_lab::until(
@@ -1951,17 +1960,235 @@ fn a_replace_kills_the_old_child_and_the_service_the_last() {
     );
 }
 
-/// Only an ask has a Snooze button: an error has Open alone.
-#[test]
-fn the_desktop_buttons_of_an_error_are_open_alone() {
-    let Some((l, said, _)) = buttons_lab("btn-error") else {
+/// The `-A` list that went to notify-send, exactly (argv as the fake logged it): `default` is only the body's click and swaync draws no button
+/// for it, so `open` is named too. Only an ask has a Snooze button.
+fn sent_exactly(test: &str, state: &str, want: &str) {
+    let Some((l, said, _)) = buttons_lab(test) else {
         return;
     };
     let _service = l.service();
     l.wait("both hosts", served);
-    l.set_state("host-a", "error");
-    wait_said(&said, "the error shown with Open alone", |t| {
-        t.contains("notify-send -A default=Open -a daneel -p -u normal -- host-a · tab 0 sh error")
+    l.set_state("host-a", state);
+    wait_said(&said, "the notification was sent", |t| {
+        t.lines()
+            .any(|r| r.ends_with(want.rsplit_once(" tab ").map_or("", |w| w.1)))
+    });
+    let t = std::fs::read_to_string(&said).unwrap_or_default();
+    let line = t.lines().find(|r| r.contains("host-a")).unwrap_or("");
+    assert_eq!(line, want, "{t}");
+}
+
+#[test]
+fn the_buttons_sent_for_an_ask() {
+    sent_exactly(
+        "btn-argv-ask",
+        "ask",
+        "notify-send -A default=Open -A open=Open -A snooze=Snooze 15 m -a daneel -p -u critical -- host-a · tab 0 sh asks",
+    );
+}
+
+#[test]
+fn the_buttons_sent_for_an_error() {
+    sent_exactly(
+        "btn-error",
+        "error",
+        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 sh error",
+    );
+}
+
+#[test]
+fn the_buttons_sent_for_a_done_one() {
+    sent_exactly(
+        "btn-argv-done",
+        "done",
+        "notify-send -A default=Open -A open=Open -a daneel -p -u normal -- host-a · tab 0 sh done",
+    );
+}
+
+#[test]
+fn the_buttons_sent_for_a_group() {
+    let Some((l, _, _, _s)) = group_up("btn-argv-group") else {
+        return;
+    };
+    let t = std::fs::read_to_string(l.h.path("notified")).unwrap_or_default();
+    let line = t.lines().find(|r| r.contains("-A")).unwrap_or("");
+    assert!(
+        line.starts_with("notify-send -A default=Go to the next -A next=Go to the next -A panel=Open the panel -a daneel -p -u critical -- 2 need you"),
+        "{t}"
+    );
+}
+
+/// `open` is what swaync shows as a button: it does what the body's click does, also for the second pane of a split window.
+#[test]
+fn the_open_button_goes_to_the_pane_that_asks() {
+    let Some((l, said, calls)) = buttons_lab("btn-open-split") else {
+        return;
+    };
+    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:5"]);
+    l.h.tmux("host-c", &["split-window", "-d", "-t", "main:5"]);
+    let panes = l.h.tmux(
+        "host-c",
+        &["list-panes", "-t", "main:5", "-F", "#{pane_id}"],
+    );
+    let second = panes.lines().nth(1).expect("a second pane").to_owned();
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", &second, "@claude", "ask"],
+    );
+    let _service = l.service();
+    wait_said(&said, "the ask of the second pane", |t| {
+        t.contains("-- host-c · tab 5")
+    });
+    let t = std::fs::read_to_string(&said).unwrap_or_default();
+    assert!(
+        !t.contains("main:5") && !t.contains('%'),
+        "a quiet sibling pane makes the text say more: {t}"
+    );
+    press(&calls, the_fake(&calls, 0), "open");
+    daneel_lab::until(
+        "every client is at the window, the asking pane active",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let w =
+                l.h.tmux("host-c", &["list-clients", "-F", "#{window_index}"]);
+            let p = l.h.tmux(
+                "host-c",
+                &["display-message", "-p", "-t", "main:5", "#{pane_id}"],
+            );
+            if w.lines().all(|w| w == "5") && p.trim() == second {
+                Ok(())
+            } else {
+                Err(format!("{w} {p} want {second}"))
+            }
+        },
+    );
+}
+
+/// `next` is the group's button as swaync draws it: it goes to the first of the queue, as the body's click does.
+#[test]
+fn the_next_button_goes_to_the_next() {
+    let Some((l, calls, pid, _service)) = group_up("btn-next-named") else {
+        return;
+    };
+    press(&calls, pid, "next");
+    daneel_lab::until(
+        "every client is at one of the asking windows",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let s =
+                l.h.tmux("host-c", &["list-clients", "-F", "#{window_index}"]);
+            if s.lines().all(|w| w == "5" || w == "6") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+}
+
+/// Waits for the service to end after `signal` and returns how long that took.
+fn stop_with(service: &mut Service, signal: &str) -> Duration {
+    let t = Instant::now();
+    let status = std::process::Command::new("kill")
+        .args([signal, &service.0.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(status.success());
+    daneel_lab::until(
+        "the service ended",
+        Duration::from_secs(15),
+        Duration::from_millis(10),
+        || match service.0.try_wait() {
+            Ok(Some(_)) => Ok(()),
+            other => Err(format!("{other:?}")),
+        },
+    );
+    t.elapsed()
+}
+
+/// A stopped service closes the notification it shows (busctl CloseNotification of its id) and leaves no notify-send behind.
+#[test]
+fn a_stopped_service_closes_its_notification() {
+    let Some((l, said, calls)) = buttons_lab("btn-stop") else {
+        return;
+    };
+    let mut service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    wait_said(&said, "the ask shown", |t| t.contains("-- host-a"));
+    let fake = the_fake(&calls, 0);
+    let busctl = l.h.path("busctl-said");
+    assert!(
+        !std::fs::read_to_string(&busctl)
+            .unwrap_or_default()
+            .contains("CloseNotification")
+    );
+    stop_with(&mut service, "-TERM");
+    let t = std::fs::read_to_string(&busctl).unwrap_or_default();
+    assert!(t.contains("CloseNotification u 7"), "{t}");
+    daneel_lab::until(
+        "no notify-send is left",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if alive(fake) {
+                Err(format!("{fake} is still there"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+}
+
+/// A bus that does not answer holds the stop for a second, not for ever.
+#[test]
+fn a_stop_does_not_wait_for_a_silent_bus() {
+    let Some((l, said, _)) = buttons_lab("btn-stop-hang") else {
+        return;
+    };
+    let mut service = l.service();
+    l.wait("both hosts", served);
+    l.set_state("host-a", "ask");
+    wait_said(&said, "the ask shown", |t| t.contains("-- host-a"));
+    std::fs::write(l.h.path("busctl-hangs"), "").expect("write");
+    let took = stop_with(&mut service, "-TERM");
+    assert!(took < Duration::from_millis(2500), "{took:?}");
+    let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert!(t.contains("CloseNotification u 7"), "{t}");
+}
+
+/// Two sessions, each with a window 1 "agent" that asks: the group's lines read differently (the missed list's rule). One asking while
+/// another session's window 1 has the same name: its text names the session.
+#[test]
+fn alike_panes_are_told_apart_in_the_notification() {
+    let Some((l, said, _)) = buttons_lab("btn-alike") else {
+        return;
+    };
+    l.h.tmux(
+        "host-c",
+        &["new-window", "-d", "-t", "main:1", "-n", "agent"],
+    );
+    l.h.tmux("host-c", &["new-session", "-d", "-s", "work", "-n", "x"]);
+    l.h.tmux(
+        "host-c",
+        &["new-window", "-d", "-t", "work:1", "-n", "agent"],
+    );
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", "main:1", "@claude", "ask"],
+    );
+    let _service = l.service();
+    wait_said(&said, "the single ask names its session", |t| {
+        t.contains("-- host-c · tab main:1 agent asks")
+    });
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-p", "-t", "work:1", "@claude", "ask"],
+    );
+    wait_said(&said, "the group tells the two apart", |t| {
+        t.contains("host-c · tab main:1 agent asks") && t.contains("host-c · tab work:1 agent asks")
     });
 }
 
@@ -2012,7 +2239,7 @@ fn group_up(test: &str) -> Option<(Lab, std::path::PathBuf, u32, Service)> {
         l.h.tmux("host-c", &["set-option", "-p", "-t", w, "@claude", "ask"]);
     }
     wait_said(&said, "the group", |t| {
-        t.contains("-A default=Go to the next -A panel=Open the panel")
+        t.contains("-A default=Go to the next -A next=Go to the next -A panel=Open the panel")
     });
     let pid = the_fake(&calls, 0);
     Some((l, calls, pid, service))

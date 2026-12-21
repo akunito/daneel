@@ -724,7 +724,7 @@ impl Panel {
         let spots: Vec<Spot> = self
             .missed_rows
             .iter()
-            .map(|&(h, m)| Spot::of(self.label(&self.hosts[h].name), &self.hosts[h].missed[m]))
+            .map(|&(h, m)| spot_of(self.label(&self.hosts[h].name), &self.hosts[h].missed[m]))
             .collect();
         let places: Vec<String> = spots
             .iter()
@@ -1519,57 +1519,15 @@ fn hint(f: &mut Frame, x: usize, y: usize, key: &str, label: &str) -> usize {
     f.put(x + 1, y, label, faint_style(), f.width()) + 3
 }
 
-/// Where a missed entry was, for the list's label.
-#[derive(Clone, Copy)]
-struct Spot<'a> {
-    label: &'a str,
-    window: i64,
-    name: &'a str,
-    session: &'a str,
-    pane: i64,
-}
+use daneel_core::place::Spot;
 
-impl<'a> Spot<'a> {
-    fn of(label: &'a str, e: &'a daneel_client::panel::Missed) -> Self {
-        Spot {
-            label,
-            window: e.window,
-            name: &e.name,
-            session: &e.session,
-            pane: e.pane,
-        }
-    }
-
-    /// `host 1 zsh`; where another listed entry reads the same, the session too (`host main:1 zsh`), and where that still reads the same
-    /// (or the session is not known), the pane (`host main:1 zsh %4`). `all` holds this entry as well.
-    fn place<'b>(&self, all: impl Iterator<Item = Spot<'b>>) -> String {
-        let (mut same, mut same_session) = (0, 0);
-        for o in all {
-            if o.label == self.label && o.window == self.window && o.name == self.name {
-                same += 1;
-                if o.session == self.session {
-                    same_session += 1;
-                }
-            }
-        }
-        if same <= 1 {
-            format!("{} {} {}", self.label, self.window, self.name)
-        } else if same_session <= 1 && !self.session.is_empty() {
-            format!(
-                "{} {}:{} {}",
-                self.label, self.session, self.window, self.name
-            )
-        } else if self.session.is_empty() {
-            format!(
-                "{} {} {} %{}",
-                self.label, self.window, self.name, self.pane
-            )
-        } else {
-            format!(
-                "{} {}:{} {} %{}",
-                self.label, self.session, self.window, self.name, self.pane
-            )
-        }
+fn spot_of<'a>(label: &'a str, e: &'a daneel_client::panel::Missed) -> Spot<'a> {
+    Spot {
+        label,
+        window: e.window,
+        name: &e.name,
+        session: &e.session,
+        pane: e.pane,
     }
 }
 
@@ -2515,7 +2473,7 @@ mod tests {
     /// The label rule: unique stays; the same label reads the session; the same session too reads the pane; no session known, the pane.
     #[test]
     fn a_label_that_collides_reads_the_session_and_then_the_pane() {
-        use super::Spot;
+        use daneel_core::place::Spot;
         let spot = |session: &'static str, pane: i64| Spot {
             label: "host-a",
             window: 1,

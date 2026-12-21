@@ -6,6 +6,7 @@ pub mod detect;
 pub mod error;
 pub mod keymap;
 pub mod log;
+pub mod place;
 pub mod quote;
 pub mod redact;
 pub mod state;

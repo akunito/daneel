@@ -44,6 +44,10 @@ pub struct Item {
     pub window: i64,
     /// The tmux session the window is in: what tells two windows of one label apart.
     pub session: String,
+    /// The pane's number, and how much the text must say for another pane of the host with the same window number and name to read
+    /// differently (`daneel_core::place`, as the panel's missed list does).
+    pub pane: i64,
+    pub apart: daneel_core::place::Apart,
     /// Its name, control characters already replaced (the wire's).
     pub name: String,
     pub kind: Kind,
@@ -315,25 +319,31 @@ pub enum Pressed {
     Panel,
 }
 
-/// notify-send's `-A` arguments: the first button is the `default` action, so a click on the body does the same (DECISION d5e-buttons).
-/// `group`: more than one item in the notification; `ask`: the one item asks (Snooze is for an ask only).
+/// notify-send's `-A` arguments. `default` is the click on the body; swaync draws NO button for it (measured by hand check 1b8b944), so each
+/// button is also named explicitly: `open`, `snooze`, `next`, `panel` (DECISION d5e-buttons). `group`: more than one item in the
+/// notification; `ask`: the one item asks (Snooze is for an ask only).
 pub fn buttons(group: bool, snooze_minutes: i64, ask: bool) -> Vec<String> {
-    if !group && !ask {
-        // an error or a done item cannot be snoozed (board 47): Open alone
-        return vec!["-A".to_owned(), "default=Open".to_owned()];
-    }
-    let (first, second) = if group {
-        (
-            "default=Go to the next".to_owned(),
-            "panel=Open the panel".to_owned(),
-        )
-    } else {
-        (
+    let list: Vec<String> = if group {
+        [
+            "default=Go to the next",
+            "next=Go to the next",
+            "panel=Open the panel",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    } else if ask {
+        vec![
             "default=Open".to_owned(),
+            "open=Open".to_owned(),
             format!("snooze=Snooze {snooze_minutes} m"),
-        )
+        ]
+    } else {
+        // an error or a done item cannot be snoozed (board 47)
+        ["default=Open", "open=Open"].map(str::to_owned).to_vec()
     };
-    ["-A".to_owned(), first, "-A".to_owned(), second].to_vec()
+    list.into_iter()
+        .flat_map(|b| ["-A".to_owned(), b])
+        .collect()
 }
 
 /// What notify-send printed after the id: the invoked action's name on its own line (libnotify 0.8.8, measured against a notification server
@@ -341,9 +351,9 @@ pub fn buttons(group: bool, snooze_minutes: i64, ask: bool) -> Vec<String> {
 /// server's CloseNotification, or a dismissal) prints the id only. `None`: not a name of this group's buttons.
 pub fn pressed(group: bool, name: &str) -> Option<Pressed> {
     match (group, name.trim_end()) {
-        (false, "default") => Some(Pressed::Open),
+        (false, "default" | "open") => Some(Pressed::Open),
         (false, "snooze") => Some(Pressed::Snooze),
-        (true, "default") => Some(Pressed::Next),
+        (true, "default" | "next") => Some(Pressed::Next),
         (true, "panel") => Some(Pressed::Panel),
         _ => None,
     }
@@ -441,7 +451,18 @@ fn what(i: &Item) -> String {
     } else {
         format!(" {name}{cut}")
     };
-    format!("{} · tab {}{name} {}", i.host, i.window, i.kind.word())
+    use daneel_core::place::Apart;
+    let tab = if i.apart == Apart::Alone || i.session.is_empty() {
+        i.window.to_string()
+    } else {
+        format!("{}:{}", i.session, i.window)
+    };
+    let pane = if i.apart == Apart::Pane {
+        format!(" %{}", i.pane)
+    } else {
+        String::new()
+    };
+    format!("{} · tab {tab}{name}{pane} {}", i.host, i.kind.word())
 }
 
 #[cfg(test)]
@@ -454,6 +475,8 @@ mod tests {
             host: host.into(),
             window,
             session: "main".into(),
+            pane: 0,
+            apart: Default::default(),
             name: "mobile".into(),
             kind,
             watched: false,
@@ -694,20 +717,32 @@ mod tests {
             ["-a", "daneel", "-p", "-u", "normal", "--", "t"]
         );
         let one = notify_send("t", "", false, None, &buttons(false, 15, true));
-        assert_eq!(one[..4], ["-A", "default=Open", "-A", "snooze=Snooze 15 m"]);
-        assert_eq!(one[4..], ["-a", "daneel", "-p", "-u", "normal", "--", "t"]);
+        assert_eq!(
+            one[..6],
+            [
+                "-A",
+                "default=Open",
+                "-A",
+                "open=Open",
+                "-A",
+                "snooze=Snooze 15 m"
+            ]
+        );
+        assert_eq!(one[6..], ["-a", "daneel", "-p", "-u", "normal", "--", "t"]);
         assert_eq!(
             buttons(false, 15, false),
-            ["-A", "default=Open"],
+            ["-A", "default=Open", "-A", "open=Open"],
             "error or done"
         );
-        assert_eq!(buttons(false, 15, true).len(), 4, "ask");
+        assert_eq!(buttons(false, 15, true).len(), 6, "ask");
         assert_eq!(buttons(true, 15, false), buttons(true, 15, true), "a group");
         assert_eq!(
-            notify_send("2 need you", "", true, Some(7), &buttons(true, 15, true))[..6],
+            notify_send("2 need you", "", true, Some(7), &buttons(true, 15, true))[..8],
             [
                 "-A",
                 "default=Go to the next",
+                "-A",
+                "next=Go to the next",
                 "-A",
                 "panel=Open the panel",
                 "-a",
@@ -721,6 +756,10 @@ mod tests {
     fn what_the_child_prints_after_the_id() {
         assert_eq!(pressed(false, "default"), Some(Pressed::Open));
         assert_eq!(pressed(false, "snooze\n"), Some(Pressed::Snooze));
+        assert_eq!(pressed(false, "open"), Some(Pressed::Open));
+        assert_eq!(pressed(true, "next"), Some(Pressed::Next));
+        assert_eq!(pressed(true, "open"), None);
+        assert_eq!(pressed(false, "next"), None);
         assert_eq!(pressed(false, "panel"), None);
         assert_eq!(pressed(true, "default"), Some(Pressed::Next));
         assert_eq!(pressed(true, "panel"), Some(Pressed::Panel));

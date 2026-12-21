@@ -267,6 +267,21 @@ pub fn serve(
         missed: Mutex::new(crate::missed::List::default()),
     };
     std::thread::scope(|s| {
+        if config.notify.desktop
+            && let Ok(mut signals) = daneel_sys::catch_signals(&[
+                daneel_sys::SIGTERM,
+                daneel_sys::SIGINT,
+                daneel_sys::SIGHUP,
+            ])
+        {
+            // the stop (systemd's SIGTERM too): the notification on the screen is closed before the process ends, in one second at most
+            s.spawn(move || {
+                let mut b = [0u8; 1];
+                while matches!(std::io::Read::read(&mut signals, &mut b), Err(e) if e.kind() == std::io::ErrorKind::Interrupted) {}
+                crate::desktop::close_on_exit(runtime);
+                std::process::exit(0);
+            });
+        }
         if config.tmux_push {
             // Apart from everything else: a frozen tmux server holds up only this.
             s.spawn(|| keep_bar(config, &hosts, &states, &changed, &log, &toasting));
@@ -714,6 +729,36 @@ fn waiting(
         }
         let own = config.self_name.as_deref() == Some(h.name.as_str());
         let server = r.server.as_ref().map_or((0, 0), |v| (v.pid, v.start_time));
+        let waits = |p: &daneel_proto::Pane| {
+            matches!(
+                AgentState::from_wire(&p.state),
+                Some(AgentState::Blocked(_) | AgentState::Error | AgentState::Done)
+            )
+        };
+        // the panes the text is told apart from: those that wait, and one for each window that has none waiting (a split's quiet pane
+        // does not make its window read like another)
+        let known: Vec<daneel_core::place::Spot> = r
+            .panes
+            .iter()
+            .filter(|p| {
+                waits(p)
+                    || !r
+                        .panes
+                        .iter()
+                        .any(|q| q.window_id == p.window_id && waits(q))
+                        && r.panes
+                            .iter()
+                            .find(|q| q.window_id == p.window_id)
+                            .is_some_and(|q| q.pane_id == p.pane_id)
+            })
+            .map(|p| daneel_core::place::Spot {
+                label: &label,
+                window: i64::from(p.window_index),
+                name: &p.window_name,
+                session: &p.session,
+                pane: i64::from(p.pane_id),
+            })
+            .collect();
         for p in &r.panes {
             let kind = match AgentState::from_wire(&p.state) {
                 Some(AgentState::Blocked(_)) => Kind::Asks,
@@ -721,6 +766,14 @@ fn waiting(
                 Some(AgentState::Done) => Kind::Done,
                 _ => continue,
             };
+            let apart = daneel_core::place::Spot {
+                label: &label,
+                window: i64::from(p.window_index),
+                name: &p.window_name,
+                session: &p.session,
+                pane: i64::from(p.pane_id),
+            }
+            .apart(known.iter().copied());
             let key = crate::missed::item_key(&h.name, server, p.pane_id);
             if items.iter().any(|i| i.key == key) {
                 continue;
@@ -734,6 +787,8 @@ fn waiting(
                 host: label.clone(),
                 window: i64::from(p.window_index),
                 session: p.session.clone(),
+                pane: i64::from(p.pane_id),
+                apart,
                 name: p.window_name.clone(),
                 kind,
                 watched: shown && (kind == Kind::Done || own && typing),
@@ -2466,6 +2521,8 @@ mod tests {
             host: "host-a".into(),
             window: 3,
             session: "main".into(),
+            pane: i64::from(pane),
+            apart: Default::default(),
             name: "w".into(),
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,
@@ -2539,6 +2596,8 @@ mod tests {
             host: "host-a".into(),
             window: 3,
             session: "main".into(),
+            pane: i64::from(pane),
+            apart: Default::default(),
             name: "w".into(),
             kind: daneel_infra::notify::Kind::Asks,
             watched: false,
