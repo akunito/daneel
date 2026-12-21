@@ -191,7 +191,7 @@ fn it_reads_a_linked_file_only_and_overrides_in_local() {
     let before = std::fs::read_to_string(&target).unwrap();
     // a link that is not into /nix/store is somebody else's, not Home Manager's: read-only all the same (audit D6a 13)
     let s = p.sees("read-only");
-    assert!(s.contains("host-b · files"), "{s}");
+    assert!(s.contains("host-b · 1 host"), "{s}");
     goto(&p, "poll.interval_ms");
     p.send(&["Enter"]);
     p.sees("2000█");
@@ -390,7 +390,7 @@ fn it_shows_the_keys_check_on_k() {
     p.sees("daneel settings › keys");
     goto(&p, "panel.keys.snooze");
     p.text("K");
-    let s = p.sees("keys check\n");
+    let s = p.sees("keys check  live · daneel keys check");
     assert!(s.contains("no key on two actions"), "{s}");
 }
 
@@ -449,7 +449,7 @@ fn it_shows_the_keys_check_on_k_after_an_apply() {
     p.sees("applied 1");
     p.send(&["Home"]);
     p.text("K");
-    let s = p.sees("keys check\n");
+    let s = p.sees("keys check  live · daneel keys check");
     assert!(s.contains("no key on two actions"), "{s}");
 }
 

@@ -329,17 +329,23 @@ pub struct Doctored {
     pub done: bool,
 }
 
-/// `N checks · K ok · F not ok`, counted from a doctor report's `ok` and `FAIL` lines (a `warn` line is none of them).
+/// `N checks · K ok · P need a person · O optional` (board 40), counted from a doctor report: an `ok` line is ok, a `FAIL` one needs a person,
+/// a `warn` one is optional.
 pub fn doctor_summary(text: &str) -> String {
-    let (mut ok, mut fail) = (0, 0);
+    let (mut ok, mut need, mut optional) = (0, 0, 0);
     for l in text.lines() {
         if l.starts_with("ok ") {
             ok += 1;
         } else if l.starts_with("FAIL ") {
-            fail += 1;
+            need += 1;
+        } else if l.starts_with("warn ") {
+            optional += 1;
         }
     }
-    format!("{} checks · {ok} ok · {fail} not ok", ok + fail)
+    format!(
+        "{} checks · {ok} ok · {need} need a person · {optional} optional",
+        ok + need + optional
+    )
 }
 
 /// Board 38: a key being captured for one `panel.keys.*` field.
@@ -373,8 +379,18 @@ pub struct OwnToken {
 const KEYS_PREFIX: &str = "panel.keys.";
 const HOSTS_PREFIX: &str = "hosts.";
 pub(crate) const TOKEN_PREFIX: &str = "theme.tokens.";
+/// The keys every host shares, in board 40's order.
+const EVERY_HOST: [&str; 4] = [
+    "poll.interval_ms",
+    "ssh.identity",
+    "poll.timeout_ms",
+    "ssh.config",
+];
 /// The hosts table's cells the cursor visits: `hosts.<h>.<this>`.
 pub const CELLS: [&str; 4] = ["alias", "enabled", "ssh", "deliver"];
+
+/// What another panel key becomes when its key is taken: the key, its keys, and the scope the change goes to.
+type Others = (String, String, Option<Scope>);
 
 /// A terminal key as keymap names it.
 fn key_name(k: Key) -> String {
@@ -666,7 +682,12 @@ impl Settings {
                 .eq(self.scan_hosts()),
             "the host list is stale: rehost()"
         );
-        self.host_list.iter().map(String::as_str).collect()
+        let mut out: Vec<&str> = self.host_list.iter().map(String::as_str).collect();
+        // board 40: this machine's own row is the first
+        if let Some(i) = out.iter().position(|h| *h == self.me) {
+            out[..=i].rotate_right(1);
+        }
+        out
     }
 
     /// The host list again, after fields, pending changes or the order changed.
@@ -769,6 +790,11 @@ impl Settings {
         }
     }
 
+    /// The one scope a filed host lives in; `None` when no file sets it, or several do.
+    pub(crate) fn host_scope(&self, h: &str) -> Option<Scope> {
+        self.host_home(h).ok().flatten()
+    }
+
     /// Hosts being added: the pending ones, in the table's order.
     pub fn being_added(&self) -> usize {
         self.hosts().iter().filter(|h| !self.filed(h)).count()
@@ -831,14 +857,24 @@ impl Settings {
             _ => {
                 let table = self.table();
                 let tokens = self.theme_table();
-                (0..self.fields.len())
+                let mut out: Vec<usize> = (0..self.fields.len())
                     .filter(|&i| {
                         let k = &self.fields[i].key;
                         Section::of(k) == self.section
                             && !(table && k.starts_with(HOSTS_PREFIX))
                             && !(tokens && k.starts_with(TOKEN_PREFIX))
                     })
-                    .collect()
+                    .collect();
+                if table {
+                    // board 40's order of the keys every host shares; the others keep the registry's
+                    out.sort_by_key(|&i| {
+                        EVERY_HOST
+                            .iter()
+                            .position(|k| *k == self.fields[i].key)
+                            .unwrap_or(EVERY_HOST.len())
+                    });
+                }
+                out
             }
         }
     }
@@ -869,6 +905,15 @@ impl Settings {
     /// its host's others. `None`, with why in `said`, when it cannot be changed.
     fn host_cell(&mut self) -> Option<Field> {
         let key = self.cell_key()?;
+        if let Some(h) = self.host_at()
+            && h == self.me
+            && CELLS[self.cell] != "alias"
+        {
+            self.said = Some(format!(
+                "{h} is this machine: on, ssh and deliver are built in; only the alias changes"
+            ));
+            return None;
+        }
         if let Some(h) = self.host_at()
             && self.removing(h)
         {
@@ -921,6 +966,16 @@ impl Settings {
             .iter()
             .filter(|f| Section::of(&f.key) == s)
             .count();
+        // board 39: the rail counts the tokens too (Theme 24), the registry's own fields or not
+        let n = if s == Section::Theme {
+            self.fields
+                .iter()
+                .filter(|f| Section::of(&f.key) == s && !f.key.starts_with(TOKEN_PREFIX))
+                .count()
+                + daneel_core::theme::TOKENS.len()
+        } else {
+            n
+        };
         let p = self
             .pending
             .iter()
@@ -1086,7 +1141,8 @@ impl Settings {
             Key::Enter => return self.take(),
             Key::Tab => {
                 if let Some((Claim::Unfit(why), _)) = self.claim() {
-                    self.said = Some(why.to_owned());
+                    self.said =
+                        Some(self.refused(&self.capture.as_ref()?.field.clone(), &last, why));
                     return None;
                 }
                 if let Some(c) = &mut self.capture {
@@ -1114,7 +1170,7 @@ impl Settings {
         skip: &[&str],
         given: &[String],
         into: Option<Scope>,
-    ) -> Result<Vec<(String, String, Option<Scope>)>, String> {
+    ) -> Result<Vec<Others>, (String, String)> {
         let mut others = Vec::new();
         for f in &self.fields {
             if skip.contains(&f.key.as_str()) || !f.key.starts_with(KEYS_PREFIX) {
@@ -1132,32 +1188,49 @@ impl Settings {
             let at = self.target(f);
             let scope = into.filter(|_| self.locked(at).is_some());
             if let Some(why) = self.why_not(f, scope.unwrap_or(at)) {
-                return Err(why);
+                return Err((f.key.clone(), why));
             }
             others.push((f.key.clone(), keys_text(&had), scope));
         }
         Ok(others)
     }
 
+    /// Board 38's note of a refused capture: what was tried, why not, and what the action keeps.
+    fn refused(&self, field: &str, tried: &str, why: &str) -> String {
+        let name = field.strip_prefix(KEYS_PREFIX).unwrap_or(field);
+        let kept = self
+            .keymap()
+            .all()
+            .find(|(n, _)| *n == name)
+            .map(|(_, k)| k.join(" "))
+            .filter(|k| !k.is_empty())
+            .unwrap_or_else(|| "none".to_owned());
+        format!(
+            "{name}: tried {tried} · {} {why} · refused, {kept} kept",
+            daneel_core::theme::glyph("✗")
+        )
+    }
+
     fn take(&mut self) -> Option<Ask> {
         let (claim, _) = self.claim()?;
         let c = self.capture.clone()?;
+        let k = c.last.clone()?;
         if let Claim::Unfit(why) = claim {
-            self.said = Some(why.to_owned());
+            self.said = Some(self.refused(&c.field, &k, why));
             return None;
         }
-        let k = c.last?;
         let mut mine = c.got;
         if !mine.contains(&k) {
-            mine.push(k);
+            mine.push(k.clone());
         }
         // every key given (those kept with tab too, audit D6b 2) leaves the other actions that have it as their own: two own keys on one key
         // are an error of the configuration. What is left is written, [] when nothing is: an unset would bring the preset's keys back, and
         // fails where the value is in the shared file under a machine-scoped key (audit D6b 1, measured: "not set in config.toml").
         let others = match self.without(&[c.field.as_str()], &mine, c.scope) {
             Ok(o) => o,
-            Err(why) => {
-                self.said = Some(why);
+            Err((other, _)) => {
+                let why = format!("{k} is also the key of {other}");
+                self.said = Some(self.refused(&c.field, &k, &why));
                 return None;
             }
         };
@@ -1855,7 +1928,7 @@ impl Settings {
         }
         let others = match self.without(&skip, &given, None) {
             Ok(o) => o,
-            Err(why) => {
+            Err((_, why)) => {
                 self.said = Some(format!("nothing imported: {why}"));
                 return;
             }
@@ -2574,7 +2647,7 @@ pub(crate) mod tests {
         assert_eq!(s.section, Section::Hosts);
     }
 
-    /// Board 40: three hosts in the file's order; host-a is this machine.
+    /// Board 40: three hosts in the file's order; this machine is none of them (it would be the first row).
     fn table() -> Settings {
         let mut s = Settings::new(
             vec![
@@ -2605,7 +2678,7 @@ pub(crate) mod tests {
             Vec::new(),
             Section::Hosts,
         );
-        s.me = "host-a".to_owned();
+        s.me = "host-z".to_owned();
         s
     }
 
@@ -4319,10 +4392,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_doctor_summary_counts_ok_and_fail_lines() {
+    fn the_doctor_summary_counts_ok_need_a_person_and_optional_lines() {
         let text = "ok    host-a: agent 0.1, tmux 3.7b\nFAIL  host-b: no route\n      for you to do: start it\nwarn  keys: x\nok    host-c: agent 0.1, tmux 3.7b\n";
-        assert_eq!(doctor_summary(text), "3 checks · 2 ok · 1 not ok");
-        assert_eq!(doctor_summary(""), "0 checks · 0 ok · 0 not ok");
+        assert_eq!(
+            doctor_summary(text),
+            "4 checks · 2 ok · 1 need a person · 1 optional"
+        );
+        assert_eq!(
+            doctor_summary(""),
+            "0 checks · 0 ok · 0 need a person · 0 optional"
+        );
     }
 
     #[test]
@@ -4338,7 +4417,8 @@ pub(crate) mod tests {
         assert!(s.removing("host-c"));
         let text = screen(&s);
         assert!(text.contains("− host-c"), "{text}");
-        assert!(text.contains("hosts.host-c  table → (rem"), "{text}");
+        assert!(text.contains("● hosts.host-c  table →"), "{text}");
+        assert!(text.contains("(removed)"), "{text}");
         // its cells are not edited meanwhile
         s.key(Key::Enter);
         assert!(
@@ -4662,7 +4742,8 @@ pub(crate) mod tests {
         assert!(s.said.is_none());
         let text = screen(&s);
         assert!(
-            text.contains("daneel doctor --host host-a   1 checks · 1 ok · 0 not ok"),
+            text.contains("daneel doctor --host host-a")
+                && text.contains("1 checks · 1 ok · 0 need a person · 0 optional"),
             "{text}"
         );
         s.key(Key::Esc);
@@ -5115,7 +5196,12 @@ pub(crate) mod tests {
             for w in [64, 80] {
                 for s in [sample(), table()] {
                     let rows = last_rows(&s, w);
-                    assert!(rows[1].contains("esc close"), "{ascii} {w}: {rows:?}");
+                    let want = if s.table() {
+                        "esc back · close"
+                    } else {
+                        "esc close"
+                    };
+                    assert!(rows[1].contains(want), "{ascii} {w}: {rows:?}");
                     assert!(
                         rows.iter().all(|r| !r.contains('…')),
                         "{ascii} {w}: {rows:?}"
@@ -5169,11 +5255,11 @@ pub(crate) mod tests {
                 .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain(['\n']))
                 .collect::<String>()
         };
-        assert!(drawn(&s).contains("ok ✓ tmux"));
+        assert!(drawn(&s).contains("✓ ✓ tmux"));
         theme::install(&theme::DARK, "dark", false, true);
         let t = drawn(&s);
         theme::install(&theme::DARK, "dark", false, false);
-        assert!(t.contains("ok + tmux") && t.contains("FAIL ! agent"), "{t}");
+        assert!(t.contains("+ + tmux") && t.contains("! ! agent"), "{t}");
     }
 
     /// ⏎ ⏎ on a token with no value of its own commits the preset's colour that ⏎ offered: that is no change.
