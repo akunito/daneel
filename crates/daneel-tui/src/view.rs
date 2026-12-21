@@ -2579,7 +2579,7 @@ mod tests {
             news(&mut p, &one);
             p
         };
-        for k in [Key::Enter, Key::Char('z')] {
+        for k in [Key::Enter, Key::Char('z'), Key::Char('n')] {
             let mut p = start();
             assert_eq!(p.key(k), Then::Stay, "{k:?}");
             assert_eq!(p.message.as_deref(), Some(crate::model::SLID));

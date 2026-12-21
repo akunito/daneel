@@ -461,6 +461,7 @@ impl Panel {
             }
             Do::Close => return Then::Close,
             d @ (Do::Menu
+            | Do::New
             | Do::Open
             | Do::Seen
             | Do::Snooze
@@ -484,6 +485,18 @@ impl Panel {
                     self.open_menu();
                     return Then::Stay;
                 }
+                if d == Do::New {
+                    return match self.lines.get(self.at) {
+                        Some(Line::Pane { host, pane, .. }) => {
+                            let h = &self.hosts[*host];
+                            Then::NewAt(Some(h.name.clone()), self.path(h, &h.panes[*pane]))
+                        }
+                        Some(Line::Host(i)) => {
+                            Then::NewAt(Some(self.hosts[*i].name.clone()), "~/".to_owned())
+                        }
+                        _ => Then::NewAt(None, "~/".to_owned()),
+                    };
+                }
                 return self.act(d);
             }
             Do::State => {
@@ -498,18 +511,6 @@ impl Panel {
             Do::Filter => self.typing = true,
             Do::Help => self.help = true,
             Do::Missed => self.missed_show(),
-            Do::New => {
-                return match self.lines.get(self.at) {
-                    Some(Line::Pane { host, pane, .. }) => {
-                        let h = &self.hosts[*host];
-                        Then::NewAt(Some(h.name.clone()), self.path(h, &h.panes[*pane]))
-                    }
-                    Some(Line::Host(i)) => {
-                        Then::NewAt(Some(self.hosts[*i].name.clone()), "~/".to_owned())
-                    }
-                    _ => Then::NewAt(None, "~/".to_owned()),
-                };
-            }
             Do::Down => self.step(1),
             Do::Up => self.step(-1),
             Do::PageDown => self.page_step(true),
