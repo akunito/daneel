@@ -46,10 +46,10 @@ let
   # Board 21: the pane being dragged (drag.nix keeps it in DPD_S): the drag's colour, its name dim, moving…
   moving = "#[range=control|3]#[fill=${slot}]#[bg=${slot}]#[fg=${dim}] ≡ #[bg=${selection}]#[bold] #{pane_index} #[nobold]#[bg=${slot}] ${program} · ${folder} #[fg=${ui}]moving… #[norange]#[default]";
   title = "#{?#{==:#{pane_id},#{DPD_S}},${moving},${resting}}";
-  # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ in a view (a pane
-  # of another machine's tab).
+  # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ on a view's own
+  # pane.
   # The view's own pane in a tab of another machine (@daneel_host is the window's, and somebody may split it): by the command that own.rs starts
-  # it with, which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A pane that a
+  # it with (VIEW_PANE there), which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A pane that a
   # person splits off has none, or another one. No state to set, and a view that is open already is told too.
   view = "#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}}";
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too

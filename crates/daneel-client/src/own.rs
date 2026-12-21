@@ -16,6 +16,14 @@ const DEADLINE: Duration = Duration::from_secs(3);
 const NO_ANSWER: &str = "tmux does not answer";
 /// Of the window of a tab that shows another machine's pane: which one.
 const TARGET: &str = "@daneel_target";
+/// Is this pane the view itself? The options of a view tab are its window's, so a pane that somebody splits off in it has them too; this is told by
+/// the command that `join` starts, which tmux keeps. nix/tmux/pane.nix has the same words for the title rows (tests/menus.rs holds them equal).
+pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
+
+/// The view's pane of the tab for that target (`host/server/pane`), as a filter of `list-panes`.
+fn view_of(target: &str) -> String {
+    format!("#{{&&:#{{==:#{{{TARGET}}},{target}}},{VIEW_PANE}}}")
+}
 
 /// What the pane shows, as `tmux capture-pane -e` has it. `None`: it is gone, or that server is.
 pub fn capture(config: &Config, server: i64, pane: i64) -> Option<String> {
@@ -171,7 +179,7 @@ fn join_as(
     }
     // Nothing that another machine says goes into a tmux command: it would expand formats in it.
     let target = format!("{}/{server}/{pane}", host.name);
-    let filter = format!("#{{==:#{{{TARGET}}},{target}}}");
+    let filter = view_of(&target);
     let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
     let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
     if let Some(tab) = all.lines().next() {
@@ -237,7 +245,9 @@ pub fn copy(config: &Config, text: &str) -> Result<(), &'static str> {
 /// The panes of another machine's that a tab here shows, as `host/server/pane` (their `@daneel_target`): Close view is dim on the others.
 /// `None`: tmux does not answer, so it is not known.
 pub fn views(config: &Config) -> Option<Vec<String>> {
-    let all = ["list-panes", "-a", "-F", &format!("#{{{TARGET}}}")];
+    let filter = format!("#{{&&:#{{{TARGET}}},{VIEW_PANE}}}");
+    let what = format!("#{{{TARGET}}}");
+    let all = ["list-panes", "-a", "-f", &filter, "-F", &what];
     let all = local_tmux(config, &all, DEADLINE)?;
     Some(
         all.lines()
@@ -558,7 +568,7 @@ pub fn close_view(
     pane: i64,
 ) -> Result<(), &'static str> {
     let target = format!("{host}/{server}/{pane}");
-    let filter = format!("#{{==:#{{{TARGET}}},{target}}}");
+    let filter = view_of(&target);
     let all = ["list-panes", "-a", "-f", &filter, "-F", "#{window_id}"];
     let all = local_tmux(config, &all, DEADLINE).ok_or("tmux does not answer")?;
     let window = all.lines().next().ok_or("not open here")?;

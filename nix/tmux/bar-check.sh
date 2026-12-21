@@ -231,7 +231,7 @@ for t in $TMUXES; do
   vp=$(tm display -p -t main:v '#{pane_id}'); tm split-window -b -t main:v /bin/sh; sp=$(tm display -p -t main:v '#{pane_id}')
   sh_=$(tm display -p -t "$sp" '#{E:pane-border-format}'); vh2=$(tm display -p -t "$vp" '#{E:pane-border-format}')
   greyed() { # PANE ITEM: is it greyed in the title's menu, as its template says
-    g=$(tm list-keys -T root MouseDown3Control3 | grep -oE "#\{\?[^\"]*,-,\}$2" | head -1); [ -n "$g" ] || { echo "$t: no $2 in a title's menu" >&2; exit 1; }
+    g=$(tm list-keys -T root MouseDown3Control3 | grep -oE "#\{\?[^\"]*,-,\}$2" | head -1 || :); [ -n "$g" ] || { echo "$t: no $2 in a title's menu" >&2; exit 1; }
     case $(tm display -p -t "$1" "$g") in -*) echo 1 ;; *) echo 0 ;; esac
   }
   g=; for p in "$vp" "$sp"; do for i in Split Close; do g="$g$(greyed "$p" "$i")"; done; done

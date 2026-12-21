@@ -973,7 +973,7 @@ fn the_row_menu_acts() {
         s.sock()
     );
     std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
-    // a tab of this machine's to rename, and one that shows host-b's pane 5 (as `daneel` opens one: @daneel_target)
+    // a tab of this machine's to rename, and one that shows host-b's pane 5 (as `daneel` opens one: its command, @daneel_host, @daneel_target)
     s.ok(&["new-window", "-d", "-t", "lab:", "-n", "mine", "sleep 1000"]);
     s.ok(&[
         "new-window",
@@ -982,7 +982,21 @@ fn the_row_menu_acts() {
         "lab:",
         "-n",
         "view-b",
-        "sleep 1000",
+        "/bin/sh",
+        "-c",
+        "exec sleep 1000",
+        "view",
+        "host-b",
+        "42-99",
+        "5",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:view-b",
+        "@daneel_host",
+        "host-b",
     ]);
     s.ok(&[
         "set-option",

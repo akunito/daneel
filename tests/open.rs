@@ -307,6 +307,46 @@ fn a_tab_for_each_and_only_one() {
     });
 }
 
+/// A pane of here that somebody splits off beside a view, before it in tmux's order, is not the view (audit of the split's title row): opening
+/// goes to the view's own pane, not to a shell of this machine; and once the view has ended, the pane left over is no view that is open.
+#[test]
+fn a_pane_split_off_beside_a_view_is_not_the_view() {
+    let Some(d) = Desk::new("osplit") else { return };
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    let panes = || d.here(&["list-panes", "-t", "main:host-b", "-F", "#{pane_id}"]);
+    let view = panes().trim().to_owned();
+    d.here(&["split-window", "-hb", "-t", &view, "exec cat"]);
+    let two = panes();
+    let own = two.lines().next().expect("a pane").to_owned();
+    assert_ne!(own, view, "the split is not first: {two}");
+    let at = |want: &str| {
+        d.wait(
+            &["display-message", "-p", "-t", "main:", "#{pane_id}"],
+            |p| p.trim() == want,
+        )
+    };
+    at(&own);
+    d.here(&["select-window", "-t", "main:0"]);
+    d.open("host-b");
+    at(&view);
+    assert_eq!(
+        d.tabs().iter().filter(|t| t.ends_with(" host-b")).count(),
+        1
+    );
+    // the view ends, the pane beside it stays: that host's pane opens again, in a tab of its own
+    d.here(&["kill-pane", "-t", &view]);
+    d.here(&["select-window", "-t", "main:0"]);
+    d.open("host-b");
+    d.wait(
+        &["list-windows", "-t", "main", "-F", "#{@daneel_host}"],
+        |w| w.lines().filter(|l| *l == "host-b").count() == 2,
+    );
+    d.sees(0, "THIS IS host-b");
+    let left = d.here(&["list-panes", "-a", "-F", "#{pane_id}"]);
+    assert!(left.lines().any(|p| p == own), "{own} is gone: {left}");
+}
+
 #[test]
 fn what_breaks_says_so_and_waits() {
     let Some(d) = Desk::new("obreak") else { return };
@@ -558,9 +598,9 @@ fn prefix_a_goes_down_the_queue() {
         a_to(want, within);
         let _ = std::fs::remove_file(&slow);
         d.sees(0, &format!("THIS IS {want}"));
-        // pane.nix's `view`: what tells the pane that `own.rs` opens from one that somebody splits off beside it
-        let view = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
-        assert_eq!(d.here(&["display-message", "-p", view]).trim(), "1");
+        // what tells the pane that `own.rs` opens from one that somebody splits off beside it
+        let view = d.here(&["display-message", "-p", daneel_client::own::VIEW_PANE]);
+        assert_eq!(view.trim(), "1");
     }
     assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
     // prefix b: back to where the first a of the chain started (this machine's own window, no host), not to the stop before; and from there back
