@@ -1549,6 +1549,7 @@ fn entry_of_news(n: &News, unix: i64) -> crate::missed::Entry {
         name,
         kind,
         at: unix,
+        left: false,
     }
 }
 
@@ -1613,6 +1614,7 @@ fn entry_of_item(i: &daneel_infra::notify::Item, unix: i64) -> Option<crate::mis
         name: i.name.clone(),
         kind: i.kind,
         at: unix,
+        left: false,
     })
 }
 

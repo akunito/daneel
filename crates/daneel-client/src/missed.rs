@@ -22,6 +22,8 @@ pub struct Entry {
     pub kind: Kind,
     /// Unix seconds.
     pub at: i64,
+    /// A poll saw the item out of `kind` since (answered, idle): the same kind again is a new event, not this one.
+    pub left: bool,
 }
 
 pub struct List {
@@ -112,9 +114,24 @@ impl List {
     }
 
     /// One entry per item: a newer one for the same host, server and pane takes the older one's place, at the top.
+    /// One entry per pane. The same event (that pane, that kind, never left since) keeps its entry, its id, its time and its place: a toast and
+    /// the desktop notification ~10 s later both list one ask, and a list that moved under the panel's cursor sent Enter to another pane (F0).
     pub fn add(&mut self, mut e: Entry) {
+        if let Some(o) = self
+            .items
+            .iter_mut()
+            .find(|o| o.host == e.host && o.server == e.server && o.pane == e.pane)
+            && o.kind == e.kind
+            && !o.left
+        {
+            o.window = e.window;
+            o.name = e.name;
+            o.session = e.session;
+            return;
+        }
         self.next += 1;
         e.id = self.next;
+        e.left = false;
         self.items
             .retain(|o| !(o.host == e.host && o.server == e.server && o.pane == e.pane));
         self.items.insert(0, e);
@@ -135,7 +152,7 @@ impl List {
             return;
         }
         let server = r.server.as_ref().map(|s| (s.pid, s.start_time));
-        self.items.retain(|e| {
+        self.items.retain_mut(|e| {
             if e.host != host || Some(e.server) != server {
                 return true;
             }
@@ -146,7 +163,11 @@ impl List {
                 .panes
                 .iter()
                 .any(|q| q.window_id == p.window_id && q.window_active && q.attached > 0);
-            let unmarked = e.kind == Kind::Done && state_word(&p.state) == "idle";
+            let now = state_word(&p.state);
+            let unmarked = e.kind == Kind::Done && now == "idle";
+            if now != kind_word(e.kind) {
+                e.left = true;
+            }
             !(shown || unmarked)
         });
     }
@@ -260,6 +281,46 @@ mod tests {
         }
     }
 
+    /// Hand check (F0): a toast made the entry and the desktop notification listed the same ask ~10 s later; the entry was made again, moved
+    /// to the top, and the panel's list slid under its cursor. The same event keeps its entry, its id, its time and its place.
+    #[test]
+    fn the_same_event_keeps_its_entry_and_its_place() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Asks, 12));
+        let before: Vec<(u32, u64, i64)> = l.items.iter().map(|e| (e.pane, e.id, e.at)).collect();
+        // the notification lists pane 1's ask again, later
+        l.add(entry("host-a", 1, Kind::Asks, 20));
+        let after: Vec<(u32, u64, i64)> = l.items.iter().map(|e| (e.pane, e.id, e.at)).collect();
+        assert_eq!(before, after);
+        // another kind is another event: it is new and goes first
+        l.add(entry("host-a", 1, Kind::Error, 30));
+        assert_eq!(l.items[0].pane, 1);
+        assert_eq!(l.items[0].kind, Kind::Error);
+        assert_eq!(l.items.len(), 2);
+    }
+
+    /// The same kind after the item left it (answered, then asks again) is a new event.
+    #[test]
+    fn an_ask_after_an_answer_is_a_new_entry() {
+        let mut l = List::default();
+        l.add(entry("host-a", 1, Kind::Asks, 10));
+        l.add(entry("host-a", 2, Kind::Asks, 12));
+        let first = l.items.iter().find(|e| e.pane == 1).map(|e| e.id);
+        // answered: the poll sees it working
+        l.seen(
+            "host-a",
+            &reply(
+                100,
+                vec![pane(1, 4, "busy", false), pane(2, 5, "blocked", false)],
+            ),
+        );
+        l.add(entry("host-a", 1, Kind::Asks, 40));
+        assert_eq!(l.items[0].pane, 1, "moved up");
+        assert_ne!(Some(l.items[0].id), first, "a new id");
+        assert_eq!(l.items[0].at, 40);
+    }
+
     fn entry(host: &str, pane: u32, kind: Kind, at: i64) -> Entry {
         Entry {
             id: 0,
@@ -271,6 +332,7 @@ mod tests {
             name: "mobile".into(),
             kind,
             at,
+            left: false,
         }
     }
 
@@ -377,11 +439,14 @@ mod tests {
         l.add(entry("host-a", 2, Kind::Asks, 11));
         let shown: Vec<u64> = l.entries().iter().map(|e| e.id).collect();
         l.add(entry("host-a", 3, Kind::Error, 12));
-        // the same item again while the list was open: a new id, so it is not lost either
+        // the same event again while the list was open is the entry that was shown (F0): it goes with them
         l.add(entry("host-a", 1, Kind::Asks, 13));
+        // a new event of a shown pane (answered, asks again) has a new id: it stays
+        l.seen("host-a", &reply(100, vec![pane(2, 5, "busy", false)]));
+        l.add(entry("host-a", 2, Kind::Asks, 14));
         l.clear(&shown);
         let left: Vec<u32> = l.entries().iter().map(|e| e.pane).collect();
-        assert_eq!(left, [1, 3]);
+        assert_eq!(left, [2, 3]);
     }
 
     #[test]

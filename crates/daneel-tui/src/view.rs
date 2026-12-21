@@ -2294,6 +2294,50 @@ mod tests {
         assert_eq!(p.key(Key::Char('q')), Then::Close);
     }
 
+    /// Hand check (F0): the list changed its order under the cursor (an entry made again ~10 s after its toast) and Enter opened another pane.
+    /// The cursor follows its entry, by id, through news that reorders the list or puts a new one on top.
+    #[test]
+    fn the_cursor_follows_its_entry_through_news() {
+        use crate::model::Then;
+        use daneel_term::Key;
+        let mut p = missed_panel();
+        p.key(Key::Char('N'));
+        p.key(Key::Down);
+        p.key(Key::Down);
+        // the third, newest first: id 7, this machine's pane 6
+        let news = |p: &mut Panel, answer: &str| {
+            p.news(
+                from_wire(&daneel_json::parse(answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+        };
+        // id 7 becomes the newest; and a new entry 10 goes on top
+        let reordered = MISSED
+            .replacen(r#""id": 7, "host": "host-a", "server": {"pid": 10, "start_time": 100}, "pane": 6, "window": 4, "name": "evil", "kind": "error", "at": 1800030000"#,
+                r#""id": 7, "host": "host-a", "server": {"pid": 10, "start_time": 100}, "pane": 6, "window": 4, "name": "evil", "kind": "error", "at": 1800039000"#, 1)
+            .replacen(r#""missed": ["#, r#""missed": [{"id": 10, "host": "host-e", "server": {"pid": 12, "start_time": 102}, "pane": 1, "window": 0, "name": "agent", "kind": "error", "at": 1800039999, "now": "error"}, "#, 1);
+        assert_ne!(reordered.matches("1800039").count(), 0);
+        assert_eq!(
+            reordered.matches("1800039").count(),
+            2,
+            "both edits applied"
+        );
+        news(&mut p, &reordered);
+        assert_eq!(
+            p.key(Key::Enter),
+            Then::Open {
+                server: 10,
+                pane: 6
+            }
+        );
+        // an entry that left the list: the cursor stays in the list, on a row that is there
+        news(
+            &mut p,
+            &MISSED.replacen(r#"{"id": 7, "#, r#"{"id": 70, "#, 1),
+        );
+        assert!(p.missed_at < p.missed_rows.len());
+    }
+
     /// An empty list says so, and the queue's footer has no `N missed`.
     #[test]
     fn nothing_missed_says_so() {

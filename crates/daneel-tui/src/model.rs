@@ -192,6 +192,8 @@ pub struct Panel {
     /// The listed entries, newest first: host and entry, as indexes into `hosts`.
     pub(crate) missed_rows: Vec<(usize, usize)>,
     pub(crate) missed_at: usize,
+    /// The id of the entry under the cursor: news that reorders the list moves the cursor with it (F0, an index alone slid to another pane).
+    missed_id: Option<u64>,
     pub(crate) missed_top: usize,
 }
 
@@ -248,6 +250,7 @@ impl Panel {
             missed_seen: Vec::new(),
             missed_rows: Vec::new(),
             missed_at: 0,
+            missed_id: None,
             missed_top: 0,
         }
     }
@@ -830,8 +833,26 @@ impl Panel {
             std::cmp::Reverse((e.at, e.id))
         });
         if self.missed_open {
-            self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
+            let hosts = &self.hosts;
+            let id = self.missed_id;
+            if let Some(i) = self
+                .missed_rows
+                .iter()
+                .position(|&(h, m)| Some(hosts[h].missed[m].id) == id)
+            {
+                self.missed_at = i;
+            } else {
+                self.missed_at = self.missed_at.min(self.missed_rows.len().saturating_sub(1));
+            }
+            self.missed_pin();
         }
+    }
+
+    fn missed_pin(&mut self) {
+        self.missed_id = self
+            .missed_rows
+            .get(self.missed_at)
+            .map(|&(h, m)| self.hosts[h].missed[m].id);
     }
 
     fn missed_show(&mut self) {
@@ -841,6 +862,7 @@ impl Panel {
         self.missed_open = true;
         self.missed_seen.clear();
         self.missed_at = 0;
+        self.missed_id = None;
         self.missed_top = 0;
         self.missed_arrange();
     }
@@ -870,6 +892,12 @@ impl Panel {
     }
 
     fn missed_key(&mut self, k: Key) -> Then {
+        let then = self.missed_move(k);
+        self.missed_pin();
+        then
+    }
+
+    fn missed_move(&mut self, k: Key) -> Then {
         let last = self.missed_rows.len().saturating_sub(1);
         let page = self.page.saturating_sub(1).max(1);
         match with_name(k, |n| self.keys.find(n)) {
