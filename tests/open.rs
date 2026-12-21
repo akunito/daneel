@@ -558,6 +558,9 @@ fn prefix_a_goes_down_the_queue() {
         a_to(want, within);
         let _ = std::fs::remove_file(&slow);
         d.sees(0, &format!("THIS IS {want}"));
+        // pane.nix's `view`: what tells the pane that `own.rs` opens from one that somebody splits off beside it
+        let view = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
+        assert_eq!(d.here(&["display-message", "-p", view]).trim(), "1");
     }
     assert_eq!(d.tabs().len(), 3, "{:?} {}", d.tabs(), current());
     // prefix b: back to where the first a of the chain started (this machine's own window, no host), not to the stop before; and from there back

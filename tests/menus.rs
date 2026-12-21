@@ -745,6 +745,11 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
     s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
     if view_tab {
         s.ok(&["set-option", "-w", "-t", "lab:0", "@daneel_host", "host-b"]);
+        // the view's pane is told by its command (pane.nix `view`; open.rs has a real one)
+        let sleep = ["/bin/sh", "-c", "exec sleep 600"];
+        let view = ["view", "host-b", "1-1", "7"];
+        let respawn = ["respawn-pane", "-k", "-t", "lab:0.0"];
+        s.ok(&[&respawn[..], &sleep, &view].concat());
     }
     s.ok(&["display-message", "-p", "-t", "lab:0.0", name])
         .trim_end()

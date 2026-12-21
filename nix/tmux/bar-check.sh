@@ -222,9 +222,23 @@ for t in $TMUXES; do
   [ "$n" -gt 0 ] && [ "$n" = "$b" ] || { echo "$t: $((n - b)) of $n new-pane in on.conf without borderless" >&2; exit 1; }
   # A view tab, made the way own.rs makes it (new-window, then set-option -w @daneel_host in the same list, current): its row on
   # with one pane, and its line the view header (board 45), while a window of here keeps its title; red with no window-linked hook
-  view() { tm new-window -t main: -n v /bin/sh \; set-option -w -t main: @daneel_host hostb; }
+  # and with its command, by which its pane is told from one that somebody splits off
+  mkdir -p "$TMPDIR/a dir"; printf '#!/bin/sh\nexec sleep 600\n' >"$TMPDIR/a dir/daneel"; chmod +x "$TMPDIR/a dir/daneel" # sleep: a program that stays
+  view() { tm new-window -t main: -n v "$TMPDIR/a dir/daneel" view hostb 1-1 7 \; set-option -w -t main: @daneel_host hostb; }
   view; await "the title row of a view tab of one pane" 3 eq top bs main:v; vh=$(tm display -p -t main:v '#{E:pane-border-format}'); lh=$(tm display -p -t main:0 '#{E:pane-border-format}')
+  # A pane split off in it is one of here: its own title row (it said "connecting" for good), and its menu's Split and Close work; the
+  # view's pane keeps its header and has them greyed.
+  vp=$(tm display -p -t main:v '#{pane_id}'); tm split-window -b -t main:v /bin/sh; sp=$(tm display -p -t main:v '#{pane_id}')
+  sh_=$(tm display -p -t "$sp" '#{E:pane-border-format}'); vh2=$(tm display -p -t "$vp" '#{E:pane-border-format}')
+  greyed() { # PANE ITEM: is it greyed in the title's menu, as its template says
+    g=$(tm list-keys -T root MouseDown3Control3 | grep -oE "#\{\?[^\"]*,-,\}$2" | head -1); [ -n "$g" ] || { echo "$t: no $2 in a title's menu" >&2; exit 1; }
+    case $(tm display -p -t "$1" "$g") in -*) echo 1 ;; *) echo 0 ;; esac
+  }
+  g=; for p in "$vp" "$sp"; do for i in Split Close; do g="$g$(greyed "$p" "$i")"; done; done
   tm kill-window -t main:v; tm select-window -t main:0
+  if printf '%s' "$sh_" | grep -q 'connecting' || ! printf '%s' "$sh_" | grep -qF 'range=control|3'; then echo "$t: a pane split off in a view tab has the view's header: $sh_" >&2; exit 1; fi
+  printf '%s' "$vh2" | grep -q ' hostb #\[bg=default\].* connecting' || { echo "$t: the view's own pane lost its header by a split: $vh2" >&2; exit 1; }
+  [ "$g" = 1100 ] || { echo "$t: Split and Close of the view's pane, then of a pane of here beside it, greyed: $g" >&2; exit 1; }
   # (ASCII only: the sandbox has no UTF-8 locale, and display -p prints › as _)
   printf '%s' "$vh" | grep -q ' hostb #\[bg=default\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }
   if printf '%s' "$lh" | grep -q 'connecting' || ! printf '%s' "$lh" | grep -qF 'range=control|3'; then echo "$t: a window of here lost its title: $lh" >&2; exit 1; fi

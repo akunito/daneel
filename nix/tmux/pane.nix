@@ -48,8 +48,12 @@ let
   title = "#{?#{==:#{pane_id},#{DPD_S}},${moving},${resting}}";
   # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ in a view (a pane
   # of another machine's tab).
+  # The view's own pane in a tab of another machine (@daneel_host is the window's, and somebody may split it): by the command that own.rs starts
+  # it with, which tmux keeps through a respawn and writes with its words apart, quoted where they need it (measured on 3.8). A pane that a
+  # person splits off has none, or another one. No state to set, and a view that is open already is told too.
+  view = "#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}}";
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too
-  alone = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},#{@daneel_host}}";
+  alone = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},${view}}";
   grey = c: "#{?${c},-,}";
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
@@ -82,10 +86,10 @@ let
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
     ''"${grey alone}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"${grey "#{@daneel_host}"}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x P -y P "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
     ''"${grey alone}Break out to a tab" t { break-pane -s "${id}" }''
     ""
-    ''"${grey "#{@daneel_host}"}Close pane" X { kill-pane -t "${id}" }''
+    ''"${grey view}Close pane" X { kill-pane -t "${id}" }''
   ];
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys); flag off puts back
   # tmux's own (pane-stock.conf, below)
@@ -124,7 +128,7 @@ in
     (perWindow "#{?#{||:${mine},#{!=:#{@daneel_border},}},set -woq -t #{window_id} @daneel_border - ; ,set -w -t #{window_id} @daneel_border new:#{pane-border-status} ; set -uw -t #{window_id} pane-border-status ; }")
     (perWindow "#{?#{m:new:*,#{@daneel_border}},set -w -t #{window_id} @daneel_border #{?#{==:#{@daneel_border},new:#{pane-border-status}},-,#{s/^new.//:@daneel_border}} ; ,}")
     (perWindow "set -w -t #{window_id} pane-border-status ${titled} ; ")
-    ''set -g pane-border-format "#{?#{@daneel_host},${viewHeader},${title}}"''
+    ''set -g pane-border-format "#{?${view},${viewHeader},${title}}"''
     # the press arms the pane drag (drag.nix, DPD_A); any other press and any release take it
     ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
     "bind -n MouseDown3Control3 { ${unpressed} ; set-environment -gu DPD_A ; ${menu} }"
