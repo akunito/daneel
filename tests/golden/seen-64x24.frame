@@ -1,18 +1,18 @@
  daneel  6 need you · 5 hosts · 3 online                    esc |
 ────────────────────────────────────────────────────────────────|
  NEED YOU · asks, errors, done · oldest first                   |
-  ! host-a 0 review the ch…  asks permission                now |
-  ! host-b 0 agent           asks · stale                       |
-  ✗ host-a 4 ��31mevil       error                          now |
-  ✗ host-e 0 agent           error                              |
-  ✓ host-a 12 build          done                           now |
-  ✓ host-e 0 agent           done                           now |
+  ! host-a 0 review the change  asks permission             now |
+  ! host-b 0 agent              asks · stale                    |
+  ✗ host-a 4 ��31mevil          error                       now |
+  ✗ host-e 0 agent              error                           |
+  ✓ host-a 12 build             done                        now |
+  ✓ host-e 0 agent              done                        now |
                                                                 |
  host-a ● here                                      !1 ✗1 ✓1 ⧗1 |
-  ⧗ main:1 editor     vim · an editor                       now |
-    a session with …  agent                                     |
+  ⧗ main:1 editor        vim · an editor                    now |
+    a session with qui…  agent                                  |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5…|
-◆ ⧗ 1 vim             vim                                   now |
+◆ ⧗ 1 vim                vim                                now |
        host-b · /srv/example · vim · last output now            |
  host-c … not known yet                                         |
  host-d ● no tmux server                                        |
@@ -26,8 +26,8 @@
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
-eeheiiiiiieiiiiiiiiiiiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
-eeheggggggegggggggeeeeeeeeeeeggggggggggggeeeeeeeeeeeeeeeeeeeeeee|
+eeheiiiiiieiiiiiiiiiiiiiiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeheggggggegggggggeeeeeeeeeeeeeeggggggggggggeeeeeeeeeeeeeeeeeeee|
 eejeiiiiiieiiiiiiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
 eejeiiiiiieiiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eekeiiiiiieiiiiiiiieeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
@@ -37,7 +37,7 @@ eiiiiiiekeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeheejjekkelle|
 eeleeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eiiiiiielellllllllllllllllllgggggggggggggggggggggggggggggggggggg|
-mnonpppppnnnnnnnnnnnnnpppnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnpppn|
+mnonpppppnnnnnnnnnnnnnnnnpppnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnpppn|
 eeeeeeegggggggggggggggggggggggggggggggggggggggggggggeeeeeeeeeeee|
 eiiiiiiegggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eiiiiiiekeggggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|

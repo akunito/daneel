@@ -26,7 +26,7 @@
                                                   @         host ▸                                                                                    |
                                                   n         new session on…                                                                           |
                                                   w         wake                                                                                      |
-                                                  C         connect now                                                                               |
+                                                  C         Retry now                                                                                 |
                                                   D         doctor                                                                                    |
                                                   H         hide from bar · show                                                                      |
                                                   ,         settings                                                                                  |

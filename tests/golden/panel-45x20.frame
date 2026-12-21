@@ -4,7 +4,7 @@
 ◆ ! host-a 0 review the change           now |
     asks permission                          |
   ! host-b 0 agent                           |
-    asks                                     |
+    asks · stale                             |
   ✗ host-a 4 ��31mevil                   now |
     error                                    |
   ✗ host-e 0 agent                           |
@@ -25,7 +25,7 @@ effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
 hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
 iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
 eejeggggggegggggggeeeeeeeeeeeeeeeeeeeeeeeeeee|
-eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeggggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eemennnnnnennnnnnnnnnneeeeeeeeeeeeeeeeeeeggge|
 eeeegggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eemennnnnnennnnnnneeeeeeeeeeeeeeeeeeeeeeeeeee|
