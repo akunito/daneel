@@ -85,6 +85,8 @@ impl<'a> Ssh<'a> {
         }
         if let Some(key) = &self.config.ssh_identity {
             c.args(["-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none"]);
+            // ssh's own order has hostbased and GSSAPI (a Kerberos ticket) before any key: a login that is not this key's
+            c.args(["-o", "PreferredAuthentications=publickey"]);
             // Not -i: given a file that does not exist, that falls back to the user's default keys (measured with `ssh -G`, OpenSSH 10.5p1).
             c.arg("-o").arg(format!("IdentityFile=\"{key}\""));
         }
@@ -104,20 +106,24 @@ impl<'a> Ssh<'a> {
         c
     }
 
-    /// The keys that ssh would try after `ssh.identity`, because its own configuration names them for this host: as it writes them. When the key of
-    /// the poller is refused, one of these logs in, with all that it may do, and nothing says so (measured on 10.5p1 and 10.6p2; a `from=` that does
-    /// not match is such a refusal). ssh has no option that takes them out again. `None`: ssh did not say.
+    /// What ssh would log in to this host with besides `ssh.identity`, because its own configuration names it: as it writes them. A key is tried after
+    /// ours, so when the host refuses ours (a `from=` that does not match too) that one logs in, with all that it may do; a certificate is tried
+    /// before any key. The answer looks the same (measured on 10.5p1 and 10.6p2), and no option takes them out again: IdentityFile adds up.
+    /// `None`: ssh did not say.
     pub fn other_keys(&self, host: &Host) -> Option<Vec<String>> {
         let Some(own) = &self.config.ssh_identity else {
             return Some(Vec::new());
         };
-        // the options of the login itself: without them -G names ssh's default keys
+        // As the login itself: without its options -G names ssh's default keys, and without a command `Match command` and `Match sessiontype` are judged
+        // for a shell.
         let mut c = self.command(host);
-        c.arg("-G").arg("--").arg(&host.ssh);
+        let call = quote::join([host.agent.as_str(), "hello", "0"]);
+        c.arg("-G").arg("--").arg(&host.ssh).arg(call);
         match run(&mut c, self.config.poll_timeout, 1 << 20) {
             Ok(f) if f.status.success() => {
                 let home = std::env::var("HOME").unwrap_or_default();
-                others_in(&String::from_utf8_lossy(&f.stdout), own, &home)
+                let real = |p: &str| std::fs::canonicalize(p).ok();
+                others_in(&String::from_utf8_lossy(&f.stdout), own, &home, real)
             }
             _ => None,
         }
@@ -665,24 +671,41 @@ pub fn jumps(dash_g: &str) -> bool {
     })
 }
 
-/// The `identityfile` lines of `ssh -G` but for `own` and `none`; `None` when `own` is not among them, so that a changed output is no green answer.
-/// The path goes to the end of the line, blanks and all; one that ssh's configuration names twice, or that is `own`, is there once (10.5p1).
-fn others_in(dash_g: &str, own: &str, home: &str) -> Option<Vec<String>> {
-    let is_own = |k: &str| {
-        let rest = k.strip_prefix("~/").or_else(|| k.strip_prefix("%d/"));
-        k == own
-            || rest.is_some_and(|r| {
-                own.strip_prefix(home).and_then(|o| o.strip_prefix('/')) == Some(r)
-            })
-    };
+/// The `identityfile` and `certificatefile` lines of `ssh -G` but for `own`, `none` and files that are not there; `None` when `own` is not among them,
+/// so that a changed output is no green answer. ssh prints a path to the end of the line, blanks and all, with its tokens as they are written
+/// (10.5p1); one with a token of ssh's own is told, as only ssh knows the file.
+fn others_in(
+    dash_g: &str,
+    own: &str,
+    home: &str,
+    real: impl Fn(&str) -> Option<PathBuf>,
+) -> Option<Vec<String>> {
+    let own_file = real(own);
     let mut found = false;
     let mut others = Vec::new();
     for l in dash_g.lines() {
-        match l.trim_end_matches('\r').strip_prefix("identityfile ") {
-            Some(k) if is_own(k) => found = true,
-            None | Some("none") => {}
-            Some(k) => others.push(k.to_owned()),
+        let Some((word, k)) = l.trim_end_matches('\r').split_once(' ') else {
+            continue;
+        };
+        let key = word == "identityfile";
+        if !(key || word == "certificatefile") || k.eq_ignore_ascii_case("none") {
+            continue;
         }
+        if key && k == own {
+            found = true;
+            continue;
+        }
+        let at_home = ["~/", "%d/", "${HOME}/"];
+        let rest = at_home.iter().find_map(|h| k.strip_prefix(h));
+        let path = rest.map_or_else(|| k.to_owned(), |r| format!("{home}/{r}"));
+        if !path.contains(['%', '$']) && !path.starts_with('~') {
+            match real(&path) {
+                None => continue,
+                file if key && file == own_file => continue,
+                Some(_) => {}
+            }
+        }
+        others.push(k.to_owned());
     }
     found.then_some(others)
 }
@@ -749,24 +772,42 @@ mod offered_tests {
     /// As OpenSSH 10.5p1 prints them (measured).
     #[test]
     fn the_keys_that_ssh_would_try_besides() {
-        let of = |s: &str| others_in(s, "/k/a b", "/k");
+        // /k is the home; /k/link is a link to its own key, /k/gone is not there
+        let real = |p: &str| match p {
+            "/k/a b" | "/k/link" | "/k//a b" => Some(PathBuf::from("/k/a b")),
+            "/k/gone" => None,
+            _ => Some(PathBuf::from(p)),
+        };
         let own = "hostname x\nidentityfile /k/a b\n";
-        assert_eq!(of(own), Some(vec![]));
-        assert_eq!(of(&format!("{own}identityfile none\n")), Some(vec![]));
+        let more = |s: &str| others_in(&format!("{own}{s}"), "/k/a b", "/k", real);
+        for nothing in [
+            "",
+            "identityfile none\nidentityfile NONE\ncertificatefile none\n",
+            "identityfile ~/a b\r\nidentityfile %d/a b\nidentityfile ${HOME}/a b\nidentityfile /k//a b\n",
+            "identityfile /k/link\nidentityfile ~/link\nidentityfile ~/gone\n",
+            "identityfiles /other\nidentitiesonly yes\nidentityagent none\n",
+        ] {
+            assert_eq!(more(nothing), Some(vec![]), "{nothing}");
+        }
+        for one in ["~/other", "/x y", "%d/x-%h", "~else/key", "${SOME}/key"] {
+            assert_eq!(
+                more(&format!("identityfile {one}\n")),
+                Some(vec![one.to_owned()])
+            );
+        }
+        // a certificate goes before every key, and one for our own key is another login than ours
         assert_eq!(
-            of(&format!(
-                "{own}identityfile ~/other\r\nidentityfile %d/x-%h\ncertificatefile /c\n"
-            )),
-            Some(vec!["~/other".to_owned(), "%d/x-%h".to_owned()])
-        );
-        // its own again, as a person writes it
-        assert_eq!(
-            of(&format!("{own}identityfile ~/a b\nidentityfile %d/a b\n")),
-            Some(vec![])
+            more("certificatefile /k/a b\n"),
+            Some(vec!["/k/a b".to_owned()])
         );
         // its own is not said: nothing is known
-        assert_eq!(of("hostname x\nidentityfile /k/other\n"), None);
-        assert_eq!(of(""), None);
+        for unknown in [
+            "hostname x\nidentityfile /k/other\n",
+            "",
+            "certificatefile /k/a b\n",
+        ] {
+            assert_eq!(others_in(unknown, "/k/a b", "/k", real), None, "{unknown}");
+        }
     }
 
     const FP: &str = "SHA256:/xu59ymcHvOfPo0IGhzo9sX8wH5JtKNtdbKFMQa5s6o";

@@ -144,7 +144,14 @@ The same in JSON:
 
 The tmux bar, its menus, the pane titles and what the service pushes into them have the colours of `theme.name` too. The Nix module builds the bar in both palettes from `crates/daneel-core/src/theme.rs`, and a tmux configuration picks one when tmux reads it (tmux takes no format in menu and popup styles, so it cannot switch them while it runs): a change of `theme.name` shows on the bar at the next reload of the tmux configuration. Of `theme.tokens`, the bar takes those set in `programs.daneel.settings`; one set only in another file changes daneel's own drawing.
 
-Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`: when the host refuses that key, one of them logs in, with all it may do, and nothing in the answer says so. `daneel doctor` warns of such a host (`warn  ssh:`); give Daneel a `Host` entry without `IdentityFile`. And the key is not used to log in to a `ProxyJump` host.
+Keys that the ssh configuration itself names for a host are still tried after `ssh.identity`: when the host refuses that key, one of them logs in, with all it may do, and nothing in the answer says so. A certificate that it names is tried before any key, so it logs in each time. `daneel doctor` warns of such a host (`warn  ssh:`, and `other_keys` in `--json`). To keep them to your own logins, which open and read a pane there, put them under a `Match` that leaves the service's two questions out:
+
+```
+Match host host-b !command "*daneel-agent hello*,*daneel-agent snapshot*"
+  IdentityFile ~/.ssh/my_key
+```
+
+A second `Host` entry without a key is not enough where `Host *` names one: `IdentityFile` adds up. And `ssh.identity` is not used to log in to a `ProxyJump` host.
 
 One file can serve every machine, with `self.name` in the `local.toml` of each. `hosts.<name>.ssh` and `hosts.<name>.agent` are for the others: a machine reads itself with the agent built into `daneel`. To leave it out of its own list and of nobody else's, set `machine.<name>.hosts.<name>.enabled` to `false`.
 

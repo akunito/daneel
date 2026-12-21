@@ -1,5 +1,5 @@
-use crate::{Report, ask_all, verdict};
-use daneel_core::config::{Config, Contrast};
+use crate::{Answers, Report, ask_all, verdict};
+use daneel_core::config::{Config, Contrast, Host};
 use daneel_core::{Code, Error};
 use daneel_json::Value;
 use daneel_transport::{Agents, Role};
@@ -113,19 +113,32 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         }
     }
     text.push_str(&skew);
-    // A key that the ssh configuration names besides is a login without the forced command, which nobody would notice. A warning: the host answers.
-    let agents = Agents::new(config, Role::Check, None);
+    // Another key or certificate of the ssh configuration is a login without the forced command, which nobody would notice. A warning: the host answers.
     let mut besides = Vec::new();
-    for (host, _) in &answers {
-        let what = match agents.other_keys(host) {
+    for (host, keys) in other_keys(config, &answers) {
+        let (what, keys) = match keys {
             Some(k) if k.is_empty() => continue,
-            Some(k) => format!(
-                "when it refuses the key of ssh.identity, ssh logs in there with {}, which the ssh configuration names for it: give Daneel a Host entry without IdentityFile",
-                k.join(", ")
+            Some(k) => {
+                // out of a file that may be shared or included: no control characters to the terminal
+                let k: Vec<String> = k.iter().map(|k| daneel_proto::clean(k)).collect();
+                let what = format!(
+                    "ssh may log in there with {} too, not only with ssh.identity: its configuration names it for this host (docs/configuration.md, ssh.identity, keeps it to your own logins)",
+                    k.join(", ")
+                );
+                (
+                    what,
+                    Value::Array(k.iter().map(|k| Value::from(k.as_str())).collect()),
+                )
+            }
+            None => (
+                "ssh -G did not say what it would log in there with: not checked".to_owned(),
+                Value::Null,
             ),
-            None => "ssh -G did not say which keys it would try there: not checked".to_owned(),
         };
-        besides.push(Value::from(host.name.as_str()));
+        besides.push(Value::object([
+            ("host", Value::from(host.name.as_str())),
+            ("keys", keys),
+        ]));
         let _ = writeln!(text, "warn  ssh: {}: {what}", host.name);
     }
     // board 38: the keys check is doctor's too. A warning, not a failure: the panel works, that action is only out of reach of a key.
@@ -166,6 +179,25 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
         data,
         verdict(errors.iter(), answers.len()),
     ))
+}
+
+/// `Agents::other_keys` of each host, all at once: a `Match exec` of the ssh configuration may take its time.
+fn other_keys<'h>(config: &Config, answers: &Answers<'h>) -> Vec<(&'h Host, Option<Vec<String>>)> {
+    if config.ssh_identity.is_none() {
+        return Vec::new();
+    }
+    let agents = Agents::new(config, Role::Check, None);
+    let agents = &agents;
+    std::thread::scope(|s| {
+        let threads: Vec<_> = answers
+            .iter()
+            .map(|(h, _)| std::thread::Builder::new().spawn_scoped(s, move || agents.other_keys(h)))
+            .collect();
+        let said = threads
+            .into_iter()
+            .map(|t| t.ok().and_then(|t| t.join().ok()).flatten());
+        answers.iter().map(|(h, _)| *h).zip(said).collect()
+    })
 }
 
 /// `daneel keys check` (board 38): the panel's keys against their preset. Its warnings leave it green, as doctor's do: the panel works.
