@@ -898,7 +898,8 @@ fn a_host_without_an_agent_is_sent_one() {
 
 /// The line `daneel fix` prints for a refused service key, as it is, in the host's keys file: refused, since ADDRESS is no address; with the
 /// address sshd sees put in, the key logs in. The lab's sshd runs on a pipe (`sshd -i`), where it sees the client as UNKNOWN (measured on
-/// 10.5p1): a real address is matched the same way (measured by hand on a socket, see fix.rs).
+/// 10.5p1): a real address is matched the same way (measured by hand on a socket, see fix.rs). The lab's sshd_config has a ForceCommand of its
+/// own, which overrides the line's command=: this proves the line's options and its from=, not its forced command (a_restricted_key_can_only_read).
 #[test]
 fn the_line_fix_prints_lets_in_only_from_its_address() {
     let Some(h) = hosts("fixline") else { return };
