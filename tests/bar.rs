@@ -3220,24 +3220,18 @@ fn the_bar_menu_opens_with_a_configuration_that_does_not_load() {
         .next()
         .expect("a client")
         .to_owned();
-    // no configuration, no tmux.socket: tmux's default socket, which here is the lab's by a link
+    // no configuration, no tmux.socket: the server that ran the binding, as run-shell names it; the default place has none
     let file = l.h.path("c/daneel/config.json");
-    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&file).expect("stat"));
     let tmpdir = l.h.path("tmpdir");
-    let own_dir = tmpdir.join(format!("tmux-{uid}"));
-    std::fs::create_dir_all(&own_dir).expect("mkdir");
-    std::fs::set_permissions(
-        &own_dir,
-        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-    )
-    .expect("chmod");
-    std::os::unix::fs::symlink(l.h.path("host-c/tmux"), own_dir.join("default")).expect("link");
+    std::fs::create_dir_all(&tmpdir).expect("mkdir");
+    let tmux = format!("{},1,0", l.h.path("host-c/tmux").display());
     let good = std::fs::read_to_string(&file).expect("read");
     std::fs::write(&file, good.replacen('{', r#"{"bogus_key":1,"#, 1)).expect("write");
     let out = l
         .daneel(&["menu", "bar", "3"])
         .env("DANEEL_CLIENT", &client)
         .env("TMUX_TMPDIR", &tmpdir)
+        .env("TMUX", &tmux)
         .output()
         .expect("run");
     assert!(

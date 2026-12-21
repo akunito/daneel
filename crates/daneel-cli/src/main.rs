@@ -947,7 +947,13 @@ fn run(a: &Args) -> Result<Output, Error> {
             let (c, unloaded) = match load(a) {
                 Ok(c) => (c, false),
                 Err(_) if matches!(what, ["bar", _]) => {
-                    (daneel_core::config::from_value(Value::object([]))?, true)
+                    let mut c = daneel_core::config::from_value(Value::object([]))?;
+                    // tmux.socket is not known: the server that ran the binding (`SOCKET,PID,SESSION`)
+                    c.tmux_socket = std::env::var("TMUX")
+                        .ok()
+                        .and_then(|t| t.split(',').next().map(str::to_owned))
+                        .filter(|t| t.starts_with('/'));
+                    (c, true)
                 }
                 Err(e) => return Err(e),
             };
