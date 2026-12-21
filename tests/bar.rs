@@ -3466,11 +3466,13 @@ fn drawn(s: &str) -> String {
 
 #[test]
 fn the_view_header_says_where_and_what() {
-    use daneel_core::theme::{ASKS, DONE, ERROR, WORKING};
+    use daneel_core::theme::{ASKS, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING};
     if !tmux_present() {
         return;
     }
     let s = Server::start("vhead");
+    let wide = |w: &str| s.ok(&["resize-window", "-t", "0", "-x", w, "-y", "10"]);
+    wide("120");
     // -u: the flake sandbox has no UTF-8 locale, and tmux prints every non-ASCII character as _ without it (measured 2026-12-14, the
     // gate; the working tree passed with a UTF-8 locale)
     s.ok(&["set-option", "-w", "-t", "0", "@daneel_host", "host-b"]);
@@ -3498,38 +3500,42 @@ fn the_view_header_says_where_and_what() {
         );
         s.ok(&["-u", "display-message", "-p", "-t", &pane, VIEW_HEADER])
     };
-    let said = |title: &str| drawn(&raw(title));
+    // the blanks that fill the row are the line's, not words
+    let words = |r: &str| drawn(r).trim_end().to_owned();
+    let said = |title: &str| words(&raw(title));
     let live = |name: &str, tail: &str| {
         format!(
-            "host-b \u{203a} {name} \u{b7} viewed from host-a \u{b7} input goes to host-b{tail}"
+            " host-b  \u{203a} {name} \u{b7} viewed from host-a \u{b7} input goes to host-b{tail}"
         )
     };
     let colour = |c: u32, glyph: &str| format!("#[fg=#{c:06x}]{glyph}");
+    // board 45: the asks' mark on its plate, as on the bar
+    let plate = format!("#[bg=#{ASKS:06x}]#[fg=#{GROUND:06x}]#[bold]!");
     let cases = [
         (
             "blocked:permission|mobile",
             live("mobile", " \u{b7} ! host-b: asks permission"),
-            Some(colour(ASKS, "!")),
+            Some(plate.clone()),
         ),
         (
             "blocked:question|mobile",
             live("mobile", " \u{b7} ! host-b: asks question"),
-            Some(colour(ASKS, "!")),
+            Some(plate.clone()),
         ),
         (
             "blocked:auth|mobile",
             live("mobile", " \u{b7} ! host-b: asks auth"),
-            Some(colour(ASKS, "!")),
+            Some(plate.clone()),
         ),
         (
             "ask|mobile",
             live("mobile", " \u{b7} ! host-b: asks"),
-            Some(colour(ASKS, "!")),
+            Some(plate.clone()),
         ),
         (
             "blocked|mobile",
             live("mobile", " \u{b7} ! host-b: asks"),
-            Some(colour(ASKS, "!")),
+            Some(plate.clone()),
         ),
         (
             "error|api",
@@ -3568,20 +3574,32 @@ fn the_view_header_says_where_and_what() {
         ("off|mobile", live("mobile", ""), None),
         (
             "off|host-b",
-            "host-b \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes"
+            " host-b  \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes"
                 .to_owned(),
             None,
         ),
         // no `|`: a fresh pane (its title is the host name), connecting, an ssh prompt, an older agent
         (
             "plain",
-            "host-b \u{203a} connecting\u{2026}".to_owned(),
+            " host-b  \u{203a} connecting\u{2026}".to_owned(),
             None,
         ),
     ];
     for (title, want, glyph) in &cases {
         let r = raw(title);
-        assert_eq!(&drawn(&r), want, "{title}");
+        assert_eq!(&words(&r), want, "{title}");
+        // the machine as a chip, and the line under the whole row in the state's colour
+        assert!(
+            r.contains(&format!("#[bg=#{HOST_TAG:06x}]#[fg=#{HOST:06x}] host-b ")),
+            "{title}: {r}"
+        );
+        let line = match *title {
+            "off|host-b" => format!("#[dashed-underscore]#[us=#{DIM:06x}]"),
+            "plain" => format!("#[underscore]#[us=#{WORKING:06x}]"),
+            _ => format!("#[underscore]#[us=#{UI:06x}]"),
+        };
+        assert!(r.starts_with(&line), "{title}: {r}");
+        assert!(drawn(&r).ends_with(&" ".repeat(120)), "{title}: {r:?}");
         if let Some(g) = glyph {
             assert!(r.contains(g.as_str()), "{title}: {r}");
         }
@@ -3591,17 +3609,43 @@ fn the_view_header_says_where_and_what() {
     let hostile = "error|#[fg=red]#{pid}#";
     let (plain, bad) = (raw("error|api"), raw(hostile));
     assert_eq!(
-        drawn(&bad),
+        words(&bad),
         live("#[fg=red]#{pid}#", " \u{b7} \u{2717} host-b: error")
     );
     assert!(bad.contains("##[fg=red]##{pid}##"), "{bad}");
     // the one `#[` more is the name's own, as `##[`: text to the style parser
     assert_eq!(plain.matches("#[").count() + 1, bad.matches("#[").count());
 
+    // what does not fit goes, the state last: 74 columns of words, three times host-b and host-a leave 12 for the name; without "viewed from" 59
+    let at = |w: &str, title: &str| {
+        wide(w);
+        said(title)
+    };
+    let rest = "\u{b7} input goes to host-b \u{b7} ! host-b: asks";
+    assert!(at("98", "ask|web").contains("viewed from host-a"));
+    assert_eq!(at("97", "ask|web"), format!(" host-b  \u{203a} web {rest}"));
+    assert_eq!(at("77", "ask|web"), format!(" host-b  \u{203a} web {rest}"));
+    assert_eq!(at("76", "ask|web"), " host-b  \u{203a} web \u{b7} ! asks");
+    // the longest state and name the agent sends, at every width (tmux's border takes two columns): the state is whole
+    let name = "a".repeat(40);
+    let title = format!("blocked:permission|{name}");
+    raw(&title);
+    for w in 42..=170 {
+        wide(&w.to_string());
+        let text = words(&s.ok(&["-u", "display-message", "-p", "-t", &pane, VIEW_HEADER]));
+        assert!(text.ends_with("asks permission"), "{w}: {text}");
+        assert!(text.chars().count() <= w - 2, "{w}: {text}");
+        let shown = text.chars().filter(|c| *c == 'a').count();
+        assert!(shown >= 7, "{w}: {text}");
+    }
+    wide("170");
+    assert!(said(&title).contains(&name));
+    wide("120");
+
     s.ok(&["set-environment", "-gru", "DANEEL_SELF"]);
     assert_eq!(
         said("done|web"),
-        "host-b \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
+        " host-b  \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
     );
     s.ok(&["kill-server"]);
 }

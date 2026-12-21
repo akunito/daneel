@@ -67,7 +67,7 @@ let
   viewHeader =
     let
       dark = (import ./palette.nix { inherit lib; }).dark;
-      inks = [ "text" "dim" "working" "asks" "error" "done" ];
+      inks = [ "bright" "dim" "working" "asks" "error" "done" "ground" "host" "hostTag" "ui" ];
     in
     lib.replaceStrings (map (n: dark.${n}) inks) (map (n: bar.${n}) inks) (lib.removeSuffix "\n" (builtins.readFile ../view-header.txt));
   menu = lib.concatStringsSep " " [

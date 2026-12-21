@@ -23,23 +23,104 @@ pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2
 /// the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
 pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 
-/// The header of a view tab (its pane-border-format): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME` while the view is live and
-/// `off|HOST` after it ended (matched whole: the remote's state word cannot claim it), and anything without a `|` is a view still connecting. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
+/// The start of a view tab's header: the line under all of it (`$line`: a style and its colour), the machine as the bar's chip, and `›`.
+macro_rules! view_chip {
+    ($line:literal) => {
+        concat!(
+            $line,
+            "#[bg=#1f3d44]#[fg=#7fd4d9] #{@daneel_host} #[bg=default]#[fg=#949dad] \u{203a} "
+        )
+    };
+}
+
+/// Is there room for `$words` columns, the machine's name `$times` times and 12 of the tab's name?
+macro_rules! view_room {
+    ($words:literal, $times:literal) => {
+        concat!(
+            "#{e|>=|:#{pane_width},#{e|+|:",
+            $words,
+            ",#{e|*|:",
+            $times,
+            ",#{w:@daneel_host}}}}"
+        )
+    };
+}
+/// "input goes to HOST", and HOST once more in the state: 47 columns of words beside them (tmux's two of border, the chip, the longest state, and
+/// the `…` that tmux adds to what it has cut).
+macro_rules! view_input {
+    () => {
+        view_room!("59", "3")
+    };
+}
+/// "viewed from SELF" besides.
+macro_rules! view_self {
+    () => {
+        concat!(
+            "#{&&:#{DANEEL_SELF},#{e|>=|:#{pane_width},#{e|+|:#{e|+|:74,#{w:DANEEL_SELF}},#{e|*|:3,#{w:@daneel_host}}}}}"
+        )
+    };
+}
+/// The columns that are left for the tab's name.
+macro_rules! view_left {
+    () => {
+        concat!(
+            "#{e|-|:#{pane_width},#{?",
+            view_input!(),
+            ",#{e|+|:#{?",
+            view_self!(),
+            ",#{e|+|:62,#{w:DANEEL_SELF}},47},#{e|*|:3,#{w:@daneel_host}}},#{e|+|:28,#{w:@daneel_host}}}}"
+        )
+    };
+}
+
+/// The header of a view tab (its pane-border-format, board 45): where the pane is, whose it is, what its agent waits for. The title is `STATE|NAME`
+/// while the view is live and `off|HOST` after it ended (matched whole: the remote's state word cannot claim it), and anything without a `|` is a view
+/// still connecting. The name goes through q/h so a `#` in it shows as typed; the colours are the theme's (a test keeps them in step).
+/// The line under it is the board's: purple live, yellow connecting, grey and dashed lost; an underline of its own colour over the row, which the
+/// blanks at the end fill (tmux cuts them at the pane's width, and draws them in place of its border; measured on 3.8). A terminal without
+/// coloured underlines has it in the text's colour. What does not fit goes in this order: "viewed from", "input goes to" with the machine's name in
+/// the state (the chip has it), the end of the tab's name down to 8 columns. The state is whole from 36 columns and the machine's name on.
 pub const VIEW_HEADER: &str = concat!(
     "#{?#{==:#{pane_title},off|#{@daneel_host}},",
-    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} \u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes",
+    view_chip!("#[dashed-underscore]#[us=#949dad]"),
+    "\u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes",
     ",#{?#{m:*|*,#{pane_title}},",
-    "#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} #[fg=#c9d1dc]#{s/^[^|]*[|]//:#{q/h:pane_title}}",
-    "#{?#{DANEEL_SELF},#[fg=#949dad] \u{b7} #[fg=#c9d1dc]viewed from #{DANEEL_SELF},}",
-    "#[fg=#949dad] \u{b7} #[fg=#c9d1dc]input goes to #{@daneel_host}",
-    "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#e6c07b]\u{29d7} #{@daneel_host}: working,",
-    "#{?#{m:blocked:permission|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks permission,",
-    "#{?#{m:blocked:question|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks question,",
-    "#{?#{m:blocked:auth|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks auth,",
-    "#{?#{||:#{m:ask|*,#{pane_title}},#{m:blocked|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#ff9e64]! #{@daneel_host}: asks,",
-    "#{?#{m:error|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#f27a80]\u{2717} #{@daneel_host}: error,",
-    "#{?#{m:done|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#8fd18b]\u{2713} #{@daneel_host}: done,}}}}}}}",
-    ",#[fg=#c9d1dc]#[bold]#{@daneel_host}#[nobold]#[fg=#949dad] \u{203a} connecting\u{2026}}}#[default]"
+    view_chip!("#[underscore]#[us=#c49bff]"),
+    "#[fg=#eef2f7]#[bold]#{=/#{?#{e|<|:",
+    view_left!(),
+    ",8},8,",
+    view_left!(),
+    "}/\u{2026}:#{s/^[^|]*[|]//:#{q/h:pane_title}}}#[nobold]#[fg=#949dad]",
+    "#{?",
+    view_self!(),
+    ", \u{b7} viewed from #{DANEEL_SELF},}",
+    "#{?",
+    view_input!(),
+    ", \u{b7} input goes to #{@daneel_host},}",
+    "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#e6c07b]\u{29d7}#[fg=#e6c07b] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}working,",
+    "#{?#{m:blocked:permission|*,#{pane_title}},#[fg=#949dad] \u{b7} #[bg=#ff9e64]#[fg=#14181f]#[bold]!#[nobold]#[bg=default]#[fg=#ff9e64] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}asks permission,",
+    "#{?#{m:blocked:question|*,#{pane_title}},#[fg=#949dad] \u{b7} #[bg=#ff9e64]#[fg=#14181f]#[bold]!#[nobold]#[bg=default]#[fg=#ff9e64] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}asks question,",
+    "#{?#{m:blocked:auth|*,#{pane_title}},#[fg=#949dad] \u{b7} #[bg=#ff9e64]#[fg=#14181f]#[bold]!#[nobold]#[bg=default]#[fg=#ff9e64] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}asks auth,",
+    "#{?#{||:#{m:ask|*,#{pane_title}},#{m:blocked|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[bg=#ff9e64]#[fg=#14181f]#[bold]!#[nobold]#[bg=default]#[fg=#ff9e64] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}asks,",
+    "#{?#{m:error|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#f27a80]\u{2717}#[fg=#f27a80] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}error,",
+    "#{?#{m:done|*,#{pane_title}},#[fg=#949dad] \u{b7} #[fg=#8fd18b]\u{2713}#[fg=#8fd18b] #{?",
+    view_input!(),
+    ",#{@daneel_host}: ,}done,}}}}}}}",
+    ",",
+    view_chip!("#[underscore]#[us=#e6c07b]"),
+    "connecting\u{2026}}}#{R: ,#{pane_width}}#[default]"
 );
 
 /// How long a line may be shown, and how often it is renewed.
@@ -415,13 +496,25 @@ mod tests {
     /// The header's colours are the theme's.
     #[test]
     fn the_view_header_uses_the_theme() {
-        use daneel_core::theme::{ASKS, DIM, DONE, ERROR, TEXT, WORKING};
-        for c in [ASKS, DIM, DONE, ERROR, TEXT, WORKING] {
-            assert!(VIEW_HEADER.contains(&format!("fg=#{c:06x}]")), "{c:06x}");
+        use daneel_core::theme::{
+            ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
+        };
+        let mut want: Vec<String> = [
+            ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
+        ]
+        .iter()
+        .map(|c| format!("{c:06x}"))
+        .collect();
+        // every `fg=#`, `bg=#` and `us=#`
+        let mut colours: Vec<String> = VIEW_HEADER
+            .split("=#")
+            .skip(1)
+            .map(|r| r.chars().take(6).collect())
+            .collect();
+        for v in [&mut want, &mut colours] {
+            v.sort_unstable();
+            v.dedup();
         }
-        let mut colours: Vec<&str> = VIEW_HEADER.split("fg=#").skip(1).map(|r| &r[..6]).collect();
-        colours.sort_unstable();
-        colours.dedup();
-        assert_eq!(colours.len(), 6, "{colours:?}");
+        assert_eq!(colours, want);
     }
 }

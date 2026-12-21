@@ -269,14 +269,16 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 
 | In the picture | Today | What is missing |
 |---|---|---|
-| The header `laptop › mobile › 4:mobile` (host, project, window) | `laptop › <name>`: the host and the tab's name | The project and the `4:` window number: `VIEW_HEADER` (Nix module) |
+| The header `laptop › mobile › 4:mobile` (host, project, window) | `laptop › <name>`: the host as the bar's chip, and the tab's name in bold | The project and the `4:` window number: the title that the agent sends has the state and the name only |
 | `input goes to laptop`, changing with the state | `input goes to laptop`, always | A header that changes with the view's mode: `VIEW_HEADER` and a view-only mode |
-| The underline by state: purple live, yellow connecting, blue read-only, grey dashed lost | None | The style of `pane-border-format` per state: `VIEW_HEADER` |
+| The underline by state: purple live, yellow connecting, blue read-only, grey dashed lost | The same, but for read-only: an underline of its own colour along the whole row (a terminal without coloured underlines has it in the text's colour) | Read-only: there is no view-only mode yet |
+| `!` on its orange plate, then `laptop: asks permission` | The same, and the other states with their glyphs. What does not fit goes in this order: `viewed from`, `input goes to` and the host's name in the state with it (the chip has it), the end of the tab's name; the state stays whole down to 36 columns and the host's name | |
 | Connecting: `· connecting… 0.4 s · keys dropped`, and after 5 s `still connecting · esc closes` | `laptop › connecting…` | A timer in the header, and the keys dropped, not queued, while it connects: `VIEW_HEADER` and a drop window in the tab (only the 1 s deaf period after a loss exists) |
 | Lost: `· ◐ connection lost 0:14 · waits` | `laptop › ◐ connection lost · r tries again · Enter closes` | The counter and `waits`: `VIEW_HEADER` |
 | Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
 | The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, never connecting by itself, a deaf first second | |
 | View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
+| One pane, the view | A pane that somebody splits off in a view tab has the header too, and says `connecting…` for good | The header on the pane that is the view alone |
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
 | Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
 | `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |

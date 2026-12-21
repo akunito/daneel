@@ -226,7 +226,7 @@ for t in $TMUXES; do
   view; await "the title row of a view tab of one pane" 3 eq top bs main:v; vh=$(tm display -p -t main:v '#{E:pane-border-format}'); lh=$(tm display -p -t main:0 '#{E:pane-border-format}')
   tm kill-window -t main:v; tm select-window -t main:0
   # (ASCII only: the sandbox has no UTF-8 locale, and display -p prints › as _)
-  printf '%s' "$vh" | grep -q 'bold\]hostb#\[nobold\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }
+  printf '%s' "$vh" | grep -q ' hostb #\[bg=default\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }
   if printf '%s' "$lh" | grep -q 'connecting' || ! printf '%s' "$lh" | grep -qF 'range=control|3'; then echo "$t: a window of here lost its title: $lh" >&2; exit 1; fi
   [ "$(tm show-hooks -g | grep -c 'window-linked\[12\]')" = 1 ] || { echo "$t: no view tab hook" >&2; exit 1; }
   tm set-hook -gu 'window-linked[12]'; view
