@@ -160,7 +160,6 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
     let mut total = Counts::default();
     let mut chips = format!("{}hosts", ink(theme::dim(), theme::status()));
     // columns the wide chips take (80 and more) and what a calm one adds from ROOMY: where the offer below has to fit beside them
-    let (mut wide_w, mut calm_w) = (0, 0);
     for (i, h) in hosts.iter().enumerate() {
         if let (Some(c), true) = (
             h.counts,
@@ -177,8 +176,6 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
         let mut one = label.clone();
         let mut calm = String::new();
         chip(&mut one, h, here, &mut calm);
-        wide_w += plain_width(&head) + plain_width(&one);
-        calm_w += plain_width(&calm);
         // board 48: under 80 columns a chip is the name and a glyph (the counts are in the pill). One branch per client, as the hidden one,
         // and around the part that differs only: the head is the same (the line has a limit). The commas and braces of each variant are
         // written #, and #} for it, and the hidden branch holds it without more of them.
@@ -215,37 +212,6 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
                 escaped(&head),
             );
         }
-    }
-    // boards 42 B and 43 B: this machine alone says so, and offers the setup at its hosts (bar.nix: a click on user|setup); board 43's
-    // words (42's "no other host watched yet" says the same)
-    // Only where there is room for it: the offer's own width and the chips' beside the other columns of the bar (this machine's
-    // name, the clock; a fixed 100 let it push them out once the chip had three or four states), as a branch per client: a , in its
-    // styles is written #, there. From ROOMY the chip is longer by its calm words: when that moves the threshold past ROOMY, the
-    // offer is out between the two.
-    if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.host)) {
-        let offer = format!(
-            "{} · no other host watched yet · {}#[range=user|setup]+ add a host#[norange]",
-            ink(theme::dim(), theme::status()),
-            ink(theme::text(), theme::status())
-        );
-        let (at, roomy_at) = {
-            let w =
-                OFFER_OTHER + own.map_or(0, daneel_term::columns) + plain_width(&offer) + wide_w;
-            (w.max(OFFER_MIN), (w + calm_w).max(OFFER_MIN))
-        };
-        let offer = offer.replace(',', "#,");
-        let _ = if at >= ROOMY || roomy_at <= ROOMY {
-            write!(
-                chips,
-                "#{{?#{{e|>=|:#{{client_width}},{}}},{offer},}}",
-                if at >= ROOMY { roomy_at } else { at }
-            )
-        } else {
-            write!(
-                chips,
-                "#{{?#{{e|>=|:#{{client_width}},{ROOMY}}},#{{?#{{e|>=|:#{{client_width}},{roomy_at}}},{offer},}},#{{?#{{e|>=|:#{{client_width}},{at}}},{offer},}}}}"
-            )
-        };
     }
     chips.push_str("#[default]");
     Bar {
@@ -371,24 +337,9 @@ pub(crate) const NARROW: usize = 80;
 /// From this many columns a calm host's chip says `· nothing running`.
 pub(crate) const ROOMY: usize = 120;
 
-/// The other columns of the bar that the "+ add a host" offer must leave beside this machine's name (the blank before the line, `hosts` and the clock), and the least
-/// width it is shown at (from 100, before the chip's own width was counted).
-const OFFER_OTHER: usize = 14;
-const OFFER_MIN: usize = 100;
-
 /// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
 /// are the short ones only. Measured: 20 busy hosts with 25-character aliases take 9.6 KB.
 const HOSTS_MAX: usize = 12_000;
-
-/// What a text takes on the bar: its `#[…]` styles take nothing, a `#,` or `#}` is one character.
-fn plain_width(s: &str) -> usize {
-    let (mut n, mut rest) = (0, s);
-    while let Some((before, after)) = rest.split_once("#[") {
-        n += daneel_term::columns(before);
-        rest = after.split_once(']').map_or("", |r| r.1);
-    }
-    n + daneel_term::columns(rest)
-}
 
 /// A text inside a tmux conditional's branch: what tmux reads there (`,` and `}`) is escaped.
 fn escaped(s: &str) -> String {
@@ -577,22 +528,14 @@ pub(crate) mod tests {
         );
         assert_eq!(hosts.matches("#[norange]").count(), 2, "{hosts}");
         assert!(!hosts.contains("add a host"), "{hosts}");
-        // this machine alone: said, and the setup offered as a range of its own
-        let alone = shown(&bar(&[ok("host-a")], Some("host-a"), true).hosts);
+        // this machine alone is no more than its chip: a bar is for states (release check of f893cde)
+        let alone = shown_at(&bar(&[ok("host-a")], Some("host-a"), true).hosts, 200);
         assert!(
-            alone.contains(" · no other host watched yet · ")
-                && alone.contains("#[range=user|setup]+ add a host#[norange]"),
+            alone.contains("nothing open")
+                && !alone.contains("host watched")
+                && !alone.contains("add a host"),
             "{alone}"
         );
-        // only where there is room (re-audit), and a , of its styles written #, inside the branch
-        let at = offer_gate(&alone).expect("gate");
-        let offer = &alone[at + 33..];
-        assert!(
-            offer.matches(",bg=").count() == offer.matches("#,bg=").count()
-                && offer.contains("#,bg="),
-            "{offer}"
-        );
-        assert!(!shown(&bar(&[], Some("host-a"), true).hosts).contains("add a host"));
     }
 
     /// Board 48: under 80 columns a host that is off says `·` and one not known yet says `…`, never the green `●` of one that answers.
@@ -624,106 +567,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(1)),
         ));
         assert!(ok.contains("host-b●"), "{ok}");
-    }
-
-    /// Board 42 B: the "+ add a host" offer is shown only where the chip and the offer fit beside the rest of the bar: a chip with all four
-    /// states takes more room than a calm one, so its gate is further right (it was 100 for both, the offer 44 columns).
-    #[test]
-    fn the_offer_waits_for_the_room_the_chip_takes() {
-        let own = |counts| HostStatus {
-            host: "host-a",
-            label: "host-a",
-            counts: Some(counts),
-            rejected: 0,
-            panes: 0,
-            error: None,
-            age: Some(Duration::from_secs(1)),
-            stale: Stale::DEFAULT,
-            down: None,
-            utc: 0,
-            tick: None,
-            back: false,
-        };
-        let gate = |c| {
-            let b = bar(&[own(c)], Some("host-a"), true);
-            let g = offer_gate(&b.hosts).expect("gate");
-            // the gate that decides below ROOMY: the last of the offer's, ahead of its words
-            let words = b.hosts.find("no other host watched yet").expect("offer");
-            let n = &b.hosts[..words];
-            let n = &n[n.rfind("client_width},").expect("gate") + 14..];
-            let n: usize = n[..n.find('}').expect("end")].parse().expect("a width");
-            let chip = plain(&at_width(&b.hosts[..g], 100)).chars().count() - "hosts".len();
-            let offer = " · no other host watched yet · + add a host"
-                .chars()
-                .count();
-            (n, chip, offer)
-        };
-        let busy = Counts {
-            blocked: 1,
-            error: 1,
-            done: 1,
-            working: 1,
-            ..Counts::default()
-        };
-        let (calm_at, calm_chip, offer) = gate(Counts::default());
-        let (busy_at, busy_chip, _) = gate(busy);
-        assert!(offer > 40, "the offer is about 44 columns: {offer}");
-        // not later than it fits (second audit N4: 50 columns kept for some 20 hid it at 120 beside 70 blank ones)
-        assert_eq!(calm_at, 100);
-        assert!(
-            busy_at > calm_at && busy_at <= 25 + offer + busy_chip,
-            "{busy_at} {busy_chip} {offer}"
-        );
-        assert!(
-            busy_at >= 14 + "host-a".len() + offer + busy_chip,
-            "{busy_at} {busy_chip} {offer}"
-        );
-        assert!(calm_chip < busy_chip);
-    }
-
-    /// Third audit D1: the rest of the bar has this machine's whole name in it; a fixed 20 columns let the offer cover a longer one's end.
-    #[test]
-    fn the_offer_leaves_room_for_a_long_name() {
-        for name in ["me", "host-a", "a-name-of-20-letters", "日本語の名前"] {
-            let own = HostStatus {
-                host: name,
-                label: name,
-                counts: Some(Counts {
-                    blocked: 1,
-                    working: 2,
-                    ..Counts::default()
-                }),
-                rejected: 0,
-                panes: 3,
-                error: None,
-                age: Some(Duration::from_secs(1)),
-                stale: Stale::DEFAULT,
-                down: None,
-                utc: 0,
-                tick: None,
-                back: false,
-            };
-            let line = bar(&[own], Some(name), true).hosts;
-            for w in 80..200 {
-                // the offer's own gates too, each at its width
-                let mut line = line.clone();
-                let gate = "#{?#{e|>=|:#{client_width},";
-                while let Some(at) = line.find(gate) {
-                    let n: String = line[at + gate.len()..]
-                        .chars()
-                        .take_while(char::is_ascii_digit)
-                        .collect();
-                    let from: usize = n.parse().expect("a width");
-                    line = pick(&line, &format!("{gate}{n}}},"), w >= from);
-                }
-                let t = plain(&at_width(&line, w));
-                if t.contains("add a host") {
-                    // a blank before it and the clock's 8 columns (nix/tmux/bar.nix)
-                    let taken = 1 + daneel_term::columns(&t) + daneel_term::columns(name) + 8;
-                    assert!(taken <= w, "{name} at {w}: {taken} taken: {t}");
-                }
-            }
-        }
     }
 
     /// 20 busy hosts with long aliases: the pushed line stays far enough under tmux's 16 KB for a command (all of `bar::show`'s variables go
@@ -1138,19 +981,6 @@ pub(crate) mod tests {
         shown_at(s, 100)
     }
 
-    /// Where the gate of the "+ add a host" offer starts (its gate is the last one before the offer's words).
-    fn offer_gate(s: &str) -> Option<usize> {
-        let words = s.find("no other host watched yet")?;
-        let gate = "#{?#{e|>=|:#{client_width},";
-        let mut g = s[..words].rfind(gate)?;
-        // the offer's two gates, nested: from the outer one
-        let roomy = format!("{gate}{}}},", super::ROOMY);
-        if s[..g].ends_with(&roomy) {
-            g -= roomy.len();
-        }
-        Some(g)
-    }
-
     pub(crate) fn shown_at(s: &str, columns: usize) -> String {
         let mut out = String::new();
         let mut rest = s;
@@ -1163,9 +993,7 @@ pub(crate) mod tests {
             rest = &body[end + 1..];
         }
         out.push_str(rest);
-        // the offer after the chips has a gate of its own and is shown as it is
-        let cut = offer_gate(&out).unwrap_or(out.len());
-        at_width(&out[..cut], columns) + &out[cut..]
+        at_width(&out, columns)
     }
 
     /// Board 27's Hide from bar: every chip but this machine's is a branch that a client's record in DANEEL_HIDDEN takes away; what tmux

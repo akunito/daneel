@@ -56,7 +56,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   init --detect           propose a configuration
   init --detect --write   write it, every host off; never over a configuration that is there
   setup [hosts]           board 42's first run: this machine, hosts from ~/.ssh/config, doctor, keys, the change first;
-                          hosts: at the hosts (the bar's + add a host)
+                          hosts: at the hosts (the bar's menu, Add a host…)
   settings [SECTION]      boards 37-40: every key, where it comes from, pending changes and Apply; SECTION: general hosts bar
                           mouse keys theme motion notifications privacy plugins advanced
   config validate [FILE]  check the configuration

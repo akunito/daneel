@@ -840,13 +840,15 @@ impl Panel {
                 own,
             ];
         }
-        if self.calm {
-            return [
-                Some(("Nothing needs you, and no agent is running.", text_style())),
-                None,
-            ];
-        }
-        [None, None]
+        [
+            self.calm
+                .then_some(("Nothing needs you, and no agent is running.", text_style())),
+            // the boards have the offer on the bar, which is for states (release check of f893cde)
+            (self.alone && !self.narrowed()).then_some((
+                "No other host is watched yet: the bar's menu adds one.",
+                faint_style(),
+            )),
+        ]
     }
 
     /// No host has answered: there is nothing yet to count or to look in.
@@ -2357,6 +2359,29 @@ mod tests {
         );
         let t = text(&mut with(&answer), 80, 24);
         assert!(!t.contains("no agent is running"), "{t}");
+        // this machine alone: where the first host is added, over the agents too, and not while something is looked for
+        for state in ["null", r#""working""#] {
+            let one = host("host-a", true, &[pane(1, 1, state)]);
+            let mut p = with(&format!(r#"{{"hosts":[{one}]}}"#));
+            let t = text(&mut p, 80, 24);
+            assert!(
+                t.contains("No other host is watched yet: the bar's menu"),
+                "{t}"
+            );
+            p.key(daneel_term::Key::Char('/'));
+            p.key(daneel_term::Key::Char('p'));
+            let t = text(&mut p, 80, 24);
+            assert!(!t.contains("No other host"), "{t}");
+            // two hosts, one of them not heard from
+            let t = text(
+                &mut with(&format!(
+                    r#"{{"hosts":[{one},{{"host":"host-b","ok":true,"current":false}}]}}"#
+                )),
+                80,
+                24,
+            );
+            assert!(!t.contains("No other host"), "{t}");
+        }
         // the filter finds a host by the alias it is shown as
         let answer = format!(
             r#"{{"hosts":[{}]}}"#,

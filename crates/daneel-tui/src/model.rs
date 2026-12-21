@@ -184,6 +184,8 @@ pub struct Panel {
     pub(crate) tabs: Vec<usize>,
     /// Board 43 C: no other host answers; and what this machine's line says then.
     pub(crate) silent: bool,
+    /// Boards 42 B and 43 B: this machine is the only one there is.
+    pub(crate) alone: bool,
     pub(crate) own_line: String,
     /// The selected pane, and its line. The queue's and the missed list's slide each by itself: one is under the other.
     pub(crate) cur: Cursor<Id>,
@@ -255,6 +257,7 @@ impl Panel {
             counted: (0, 0),
             tabs: Vec::new(),
             silent: false,
+            alone: false,
             own_line: String::new(),
             cur: Cursor::default(),
             top: 0,
@@ -841,6 +844,7 @@ impl Panel {
         let remote = || hosts.iter().filter(|h| Some(h.name.as_str()) != own);
         self.silent = remote().next().is_some()
             && remote().all(|h| matches!(h.health, Health::Failed(_) | Health::Stuck(_)));
+        self.alone = own.is_some() && !hosts.is_empty() && remote().next().is_none();
         self.own_line.clear();
         if self.silent
             && let Some(o) =

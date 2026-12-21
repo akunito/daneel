@@ -618,8 +618,7 @@ fn the_nix_menus_run_through_the_parser() {
     eprintln!("subcommands: {verbs:?}");
     eprintln!("{found:?}");
     for verb in [
-        "menu", "panel", "palette", "next", "back", "rename", "seen", "snooze", "unsnooze",
-        "toast", "setup",
+        "menu", "panel", "palette", "next", "back", "rename", "seen", "snooze", "unsnooze", "toast",
     ] {
         assert!(verbs.contains(verb), "no invocation of `{verb}` found");
     }

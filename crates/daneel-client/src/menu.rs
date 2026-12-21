@@ -361,6 +361,11 @@ pub(crate) fn settings_popup(program: &str, section: &str) -> Popup {
     asks("settings", 80, 84, line)
 }
 
+/// Boards 42 and 43's setup, at its hosts.
+pub(crate) fn setup_popup(program: &str) -> Popup {
+    asks("setup", 90, 90, ShellLine::new([program, "setup", "hosts"]))
+}
+
 /// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast.
 pub(crate) fn new_popup(program: &str, at: Option<usize>) -> Popup {
     let at = at.map(|at| format!("@{at}"));
@@ -524,7 +529,7 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     let here = own.map_or(String::new(), |o| format!(" · {}", o));
     let s = if hosts.len() == 1 { "" } else { "s" };
     let title = format!("daneel{here} · {} host{s}, {online} online", hosts.len());
-    let entries = vec![
+    let mut entries = vec![
         item("Daneel panel", "", r.panel(PanelArgs::None)),
         item(
             "Command palette",
@@ -544,6 +549,13 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
             TmuxLine::popup(&settings_popup(r.program, "")),
         ),
     ];
+    // boards 42 B and 43 B have it on the bar itself, which is for states (release check of f893cde): the setup, at its hosts
+    if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.name.as_str())) {
+        entries.insert(
+            3,
+            item("Add a host…", "+", TmuxLine::popup(&setup_popup(r.program))),
+        );
+    }
     Menu { title, entries }
 }
 
@@ -969,6 +981,10 @@ mod tests {
                 ),
             ),
             (
+                of(setup_popup(p)),
+                (true, true, 90, 90, Some("setup"), line(&["setup", "hosts"])),
+            ),
+            (
                 of(new_popup(p, None)),
                 (
                     true,
@@ -1042,6 +1058,17 @@ mod tests {
             "a name's # doubled: {a:?}"
         );
         let ok = host("host-b", Health::Ok, Some(1), vec![]);
+        // with another host there is no offer; this machine alone has it, and opens the setup at its hosts
+        let adds = |own, hosts: &[HostPanes]| {
+            let a = bar(hosts, own, &R).argv("c", "1", "%3");
+            let at = a.iter().position(|s| s == "Add a host…")?;
+            Some((a[at + 1].clone(), a[at + 2].contains("setup hosts")))
+        };
+        let me = host("host-a", Health::Ok, Some(1), vec![]);
+        assert_eq!(adds(Some("host-a"), &[me.clone(), ok.clone()]), None);
+        assert_eq!(adds(None, std::slice::from_ref(&me)), None);
+        assert_eq!(adds(Some("host-a"), &[]), None);
+        assert_eq!(adds(Some("host-a"), &[me]), Some(("+".to_owned(), true)));
         let b = bar(&[ok], Some("host-a"), &R).argv("c", "1", "%3");
         assert!(b.contains(&String::new()), "a line");
         assert!(b.iter().any(|s| s == "New session…"), "board 46: {b:?}");

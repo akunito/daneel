@@ -1364,7 +1364,7 @@ fn first_run_opens_the_setup() {
         local.contains("[self]") && !local.contains("preset"),
         "{local}"
     );
-    // board 43 B's "+ add a host" (the bar's user|setup range): the setup at its hosts, now that this machine has a name
+    // board 43 B's "+ add a host" (the bar's menu now, Add a host…): the setup at its hosts, now that this machine has a name
     let cmd = format!(
         "cd /; HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} {2} setup hosts; echo rc $?; exec sleep 1000",
         root.display(),

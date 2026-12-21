@@ -226,7 +226,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | Step 5: `config.toml (shared) + local.toml (this machine)` above the diff | Yes; the diff names each file with its directory | |
 | Step 3 in the popup: `⚠ laptop the host's SSH key …`, `C checks again · ⏎ goes on: laptop stays on and shows ⚠ host key in the bar` | The same shape; the last line does not name the host and says `⚠` only | The host's name and `host key` in that line |
 | Bar A: the dashed `daneel ? · set up` chip, click or prefix g | Not built | The client draws the bar from counts; the chip needs the configuration's absence at the draw, and a click range of its own |
-| Bar B: `· no other host watched yet ·` and `+ add a host` | Yes, from 100 columns and where it fits beside this machine's chip (the offer is 42 columns, the rest of the bar keeps 14 and this machine's name): a chip with all four states pushes it further right; a click opens the setup |  |
+| Bar B: `· no other host watched yet ·` and `+ add a host` | Not on the bar. The bar's own menu (a right click on it) has `Add a host…`, which opens the setup at its hosts, and the panel says that no other host is watched and where one is added | a bar is for states, and this stayed on it for good on a machine alone (release check of f893cde) |
 | Bar C: `laptop ⚠ host key · click: what to do` | The chip of a host that a person must fix has `⚠` | A click on a chip opens the panel on that host, so the words would be untrue; What to do… is in its menu |
 
 ## Empty states (board 43)
@@ -239,7 +239,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | A: toast of `prefix a` on an empty queue: `nothing needs you · 2 working · 1 snoozed, listed in the panel` | `next nothing needs you · 2 working · 1 snoozed`; the tail does not fit in 48 cells | |
 | B: tab menu hides Move to ▸, Continue here, Fork here… on a lone machine | No | The three are not built (greyed "not built yet" in the panel row menu); they come with R1b |
 | B: panel row menu Move to ▸ greyed `no other host is configured`; palette `move` offers `+ add a host` | greyed "not built yet", which is true until Move is built | Move itself (R1b) |
-| B: `bar.hosts_line = auto`, `+ add a host` | The line says `· no other host watched yet · + add a host` where it fits (from 100 columns, further right with a longer chip), a click opens the setup | |
+| B: `bar.hosts_line = auto`, `+ add a host` | The line of a machine alone has its own chip and no offer: that is in the bar's menu and in the panel, as for 42 B | a bar is for states (release check of f893cde) |
 | C: `Searched host, project, branch, state and title on 3 hosts.` | `Searched host, tab, folder, program, state and title on N hosts.` names what is searched, which is not branch or project | |
 | C: the state button on: `✗ only · 0 of 7 · no error anywhere · all shows every state` | Yes | |
 | D: `> actions   @ hosts   # sessions   : commands` | `:` is absent on purpose (the palette has no command mode; see the palette section) | |
