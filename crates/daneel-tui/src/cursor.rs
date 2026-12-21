@@ -34,8 +34,11 @@ impl<I> Cursor<I> {
     }
 
     /// A key or a click went there. Where it already was, an item that slid there is still nobody's choice (↓ at the end of a list): a click says
-    /// `meant` as well.
+    /// `meant` as well. Nothing there (an empty list): it still waits for its own, else what comes next is opened by the next key (audit of R6).
     pub(crate) fn choose(&mut self, at: usize, on: Option<I>) {
+        if on.is_none() {
+            return;
+        }
         if self.at != at {
             self.slid = false;
         }

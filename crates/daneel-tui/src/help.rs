@@ -3,6 +3,7 @@
 //! Daneel's keys, whether something else took one, and the user's and plugins' keys apart from tmux's own, so that nothing collides.
 //! `/` finds; ⏎ on a found key of the panel does it.
 
+use crate::cursor::Cursor;
 use crate::model::{Panel, Then};
 use daneel_core::keymap::Do;
 use daneel_term::{BOLD, Frame, Key, Style, columns, rgb};
@@ -166,8 +167,8 @@ pub(crate) enum Row {
 pub(crate) struct Help {
     pub(crate) find: String,
     pub(crate) typing: bool,
-    /// The chosen one among the found rows.
-    pub(crate) at: usize,
+    /// The chosen one among the found rows, by its words and what it does.
+    pub(crate) cur: Cursor<(String, Option<Do>)>,
     pub(crate) top: usize,
     /// Read from tmux when the help opens (`None`: not yet, or tmux did not answer).
     pub(crate) prefix: Option<daneel_client::own::Prefix>,
@@ -443,6 +444,41 @@ impl Panel {
         lit(true).or_else(|| lit(false)).unwrap_or(0)
     }
 
+    /// The found rows' identities, in their order.
+    fn found_ids(&self) -> Vec<(String, Option<Do>)> {
+        let entry = |r| match r {
+            Row::Entry { words, does, .. } => Some((words, does)),
+            _ => None,
+        };
+        self.help_rows().into_iter().filter_map(entry).collect()
+    }
+
+    fn help_choose(&mut self, at: usize) {
+        let mut ids = self.found_ids();
+        let at = at.min(ids.len().saturating_sub(1));
+        let on = (at < ids.len()).then(|| ids.swap_remove(at));
+        self.help_state.cur.choose(at, on);
+    }
+
+    /// The find is another.
+    pub(crate) fn help_start(&mut self) {
+        self.help_state.cur = Cursor::default();
+        self.help_choose(self.best_found());
+    }
+
+    /// The configuration was read again, maybe with other keys, which are other rows for the same find (audit of R6).
+    pub(crate) fn help_follow(&mut self) {
+        if !self.help || self.help_state.find.is_empty() {
+            return;
+        }
+        let (ids, best) = (self.found_ids(), self.best_found());
+        self.help_state.cur.follow(
+            |on| ids.iter().position(|i| i == on),
+            |_| (!ids.is_empty()).then_some(best),
+            |i| ids.get(i).cloned(),
+        );
+    }
+
     /// The found rows' places, when there is a find.
     fn found(rows: &[Row]) -> Vec<usize> {
         rows.iter()
@@ -469,7 +505,7 @@ impl Panel {
                 _ => {}
             }
             h.top = 0;
-            self.help_state.at = self.best_found();
+            self.help_start();
             if !matches!(k, Key::Up | Key::Down) {
                 return Then::Stay;
             }
@@ -483,12 +519,12 @@ impl Panel {
             }
             (Key::Esc, _) if finding => {
                 self.help_state.find.clear();
-                self.help_state.at = 0;
+                self.help_state.cur = Cursor::default();
                 Then::Stay
             }
             (Key::Up, _) | (_, Some(Do::Up)) => {
                 if finding {
-                    self.help_state.at = self.help_state.at.saturating_sub(1);
+                    self.help_choose(self.help_state.cur.at().saturating_sub(1));
                 } else {
                     self.help_state.top = self.help_state.top.saturating_sub(1);
                 }
@@ -496,8 +532,7 @@ impl Panel {
             }
             (Key::Down, _) | (_, Some(Do::Down)) => {
                 if finding {
-                    let n = Self::found(&self.help_rows()).len();
-                    self.help_state.at = (self.help_state.at + 1).min(n.saturating_sub(1));
+                    self.help_choose(self.help_state.cur.at() + 1);
                 } else {
                     self.help_state.top = self.help_state.top.saturating_add(1);
                 }
@@ -520,31 +555,34 @@ impl Panel {
             }
             // the help lists them: they move in it, as on the list (hand check D4: they closed it)
             (Key::Home, _) | (_, Some(Do::First)) => {
-                self.help_state.at = 0;
+                self.help_choose(0);
                 self.help_state.top = 0;
                 Then::Stay
             }
             (Key::End, _) | (_, Some(Do::Last)) => {
                 if finding {
-                    self.help_state.at = Self::found(&self.help_rows()).len().saturating_sub(1);
+                    self.help_choose(usize::MAX);
                 } else {
                     // drawing keeps it within the rows
                     self.help_state.top = self.help_rows().len();
                 }
                 Then::Stay
             }
+            (Key::Enter, _) if finding && self.help_state.cur.takes_slid() => {
+                self.brief(crate::model::SLID.to_owned());
+                Then::Stay
+            }
             (Key::Enter, _) if finding => {
                 let rows = self.help_rows();
-                let does =
-                    Self::found(&rows)
-                        .get(self.help_state.at)
-                        .and_then(|&i| match &rows[i] {
-                            Row::Entry { does, .. } => *does,
-                            _ => None,
-                        });
+                let does = Self::found(&rows)
+                    .get(self.help_state.cur.at())
+                    .and_then(|&i| match &rows[i] {
+                        Row::Entry { does, .. } => *does,
+                        _ => None,
+                    });
                 let found = !Self::found(&rows).is_empty();
                 let dim = Self::found(&rows)
-                    .get(self.help_state.at)
+                    .get(self.help_state.cur.at())
                     .is_some_and(|&i| matches!(&rows[i], Row::Entry { dim: true, .. }));
                 match does {
                     // the selected pane is out of sight (`beyond`): the list's first key brings it back and does nothing else, so from here
@@ -606,7 +644,7 @@ impl Panel {
         let found = Self::found(&rows);
         let finding = !self.help_state.find.is_empty();
         let chosen = finding
-            .then(|| found.get(self.help_state.at).copied())
+            .then(|| found.get(self.help_state.cur.at()).copied())
             .flatten();
         // the legend and the mouse take the last lines, where there is room for them
         let tail = if body >= 16 { 3 } else { 0 };
@@ -1100,5 +1138,39 @@ mod tests {
                 .any(|(k, w, _)| k == "esc" && w == "close, back · q, C-c"),
             "{e:?}"
         );
+    }
+
+    /// Audit of R6: the configuration is read again with other keys while a find is open: the chosen row stays chosen, or ⏎ says that it is gone.
+    #[test]
+    fn a_found_row_is_followed_through_other_keys() {
+        let (mut moved, mut gone) = (0, 0);
+        for name in daneel_core::keymap::PRESETS {
+            for find in 'a'..='z' {
+                let mut p = panel();
+                p.key(Key::Char('?'));
+                typed(&mut p, &format!("/{find}"));
+                p.key(Key::Enter);
+                p.key(Key::Down);
+                let chosen = |p: &Panel| entries(p).get(p.help_state.cur.at()).map(|e| e.1.clone());
+                let was = chosen(&p);
+                let at = p.help_state.cur.at();
+                p.keys = Keymap::preset(name).expect("there is one");
+                p.help_follow();
+                let there = entries(&p).iter().any(|e| Some(&e.1) == was.as_ref());
+                if there {
+                    assert_eq!(chosen(&p), was, "{name} {find}");
+                } else if was.is_some() && chosen(&p).is_some() {
+                    gone += 1;
+                    assert!(matches!(p.key(Key::Enter), Then::Stay));
+                    assert_eq!(
+                        p.message.as_deref(),
+                        Some(crate::model::SLID),
+                        "{name} {find}"
+                    );
+                }
+                moved += usize::from(p.help_state.cur.at() != at);
+            }
+        }
+        assert!(moved > 0 && gone > 0, "{moved} moved, {gone} gone");
     }
 }

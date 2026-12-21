@@ -61,6 +61,7 @@ fn configure(panel: &mut Panel, config: &Config) {
     panel.export_dir(
         daneel_client::export::place_shown(config.open.export_dir.as_deref()).unwrap_or_default(),
     );
+    panel.help_follow();
 }
 
 /// What the main loop does with what came in: a configuration read again replaces `mine` and reaches the panel (keys, labels…), then the answer and

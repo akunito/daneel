@@ -245,6 +245,7 @@ fn palette() {
             );
             let (mut w, mut h) = (80, 24);
             for s in steps {
+                let on = p.cur.on().cloned();
                 match s {
                     Step::Key(k) => drop(p.key(*k)),
                     Step::Paste(t) => p.paste(t),
@@ -260,6 +261,10 @@ fn palette() {
                 let there = p.shown.get(p.cur.at()).map(|s| &p.items[s.1].id);
                 if there.is_some() && there != p.cur.on() {
                     return Err("the cursor's item is not the one at its index".to_owned());
+                }
+                let slid = on.is_some() && p.cur.on() != on.as_ref();
+                if matches!(s, Step::News(_)) && slid && !p.cur.slid() {
+                    return Err("news put another item under the cursor, silently".to_owned());
                 }
                 if !p.shown.is_empty() && p.cur.at() >= p.shown.len() {
                     return Err(format!("item {} selected of {}", p.cur.at(), p.shown.len()));
@@ -430,4 +435,110 @@ fn hostile_text_is_drawn_as_text() {
         p.paste(s);
         clean(&p.render(64, 24), "panel, filtered");
     }
+}
+
+/// The configuration's files as somebody else may leave them: some hosts of five, in any order, and some fields.
+fn files(seed: u64) -> Vec<daneel_core::config::Explained> {
+    use crate::settings::tests::ex;
+    let mut r = Rng::new(seed);
+    let mut names = vec!["host-a", "host-b", "host-c", "host-d", "host-e"];
+    let mut v = Vec::new();
+    while !names.is_empty() {
+        let h = names.swap_remove(r.below(names.len() as u64) as usize);
+        if r.below(3) != 0 {
+            let to = Some(daneel_json::Value::Str(h.to_owned()));
+            v.push(ex(&format!("hosts.{h}.ssh"), to, &["config.toml"]));
+        }
+    }
+    for k in [
+        "poll.interval_ms",
+        "ssh.connect_timeout_ms",
+        "bar.clock",
+        "bar.rows_max",
+        "theme.name",
+        "mouse.right_click_menu",
+    ] {
+        if r.below(4) != 0 {
+            v.push(ex(k, None, &[]));
+        }
+    }
+    v
+}
+
+/// Audit of R6: the settings had no random sequence, and that is where the false stops were. After each step the cursor's item is the one at its
+/// row; files that somebody else changed never put another one there silently; another section or search is a list where nothing slid.
+#[test]
+fn settings() {
+    use crate::settings::{Section, Settings};
+    use daneel_core::config::keys::Scope;
+    check(
+        "settings",
+        &[],
+        CASES,
+        |r| steps(r, "/uUZEyIDXKA+ hostbarclock.12", true),
+        |steps| {
+            let mut s = Settings::new(files(1), Vec::new(), Section::Hosts);
+            let mut slid_before = false;
+            for step in steps {
+                let (on, section, mut own) = (s.cursor().on().cloned(), s.section, false);
+                let key = match step {
+                    Step::Key(k) => {
+                        s.said = None;
+                        if s.key(*k) == Some(crate::settings::Ask::Apply) {
+                            own = true;
+                            let all = [Scope::Shared, Scope::Machine, Scope::Local];
+                            s.applied(&all, None, Some(files(7)));
+                        }
+                        Some(*k)
+                    }
+                    Step::Paste(t) => {
+                        s.paste(t);
+                        None
+                    }
+                    Step::News(seed) if seed % 2 == 0 => {
+                        s.set_order(vec!["host-c".to_owned(), "host-a".to_owned()]);
+                        None
+                    }
+                    Step::News(seed) => {
+                        s.applied(&[], None, Some(files(*seed)));
+                        None
+                    }
+                    Step::Size(..) | Step::Say(_) => None,
+                };
+                if !s.cursor_holds() {
+                    return Err(format!(
+                        "row {} is not the cursor's {:?}",
+                        s.row(),
+                        s.cursor()
+                    ));
+                }
+                let slid = s.cursor().slid();
+                let moved =
+                    on.is_some() && !crate::settings::tests::same(s.cursor().on(), on.as_ref());
+                let news = matches!(step, Step::News(_));
+                if news
+                    && !own
+                    && moved
+                    && !slid
+                    && !crate::settings::tests::undoing(&s, on.as_ref())
+                {
+                    return Err(format!(
+                        "the files put {:?} under the cursor for {on:?}, silently",
+                        s.cursor().on()
+                    ));
+                }
+                if s.section != section && slid {
+                    return Err("another section, and its first key is stopped".to_owned());
+                }
+                if key.is_some() && !own && slid && !slid_before {
+                    return Err(format!("{key:?} is one's own, and the next key is stopped"));
+                }
+                if key.is_some() && !slid_before && s.said.as_deref() == Some(crate::model::SLID) {
+                    return Err(format!("{key:?} was stopped, and nothing had slid"));
+                }
+                slid_before = slid;
+            }
+            Ok(())
+        },
+    );
 }

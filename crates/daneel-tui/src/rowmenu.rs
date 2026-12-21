@@ -1,7 +1,7 @@
 //! Board 29, the panel's row menu: drawn by the panel (display-menu does nothing over a popup), its items always there in the same place.
 //! One that cannot be done is dim, with why; its key on the list says why for 1.5 s. Every item's key works on the list too.
 
-use crate::model::{Panel, Then, with_name};
+use crate::model::{Panel, SLID, Then, with_name};
 use crate::rename::{Done, Rename};
 use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{HostPanes, PaneRow, ServerId};
@@ -624,7 +624,18 @@ impl Panel {
         let d = with_name(k, |n| self.keys.find(n));
         match (k, d) {
             (Key::Enter, _) => {
-                let at = Self::sub_place(&self.sub_items(sub), key);
+                let items = self.sub_items(sub);
+                let at = Self::sub_place(&items, key);
+                // news took it out (a host that is back has no "Retry now"): the first one is nobody's choice
+                let there = items.get(at).and_then(Option::as_ref).map(|it| it.key);
+                drop(items);
+                if there != Some(key) {
+                    if let (Some(m), Some(to)) = (&mut self.menu, there) {
+                        m.sub = Some((sub, to));
+                    }
+                    self.brief(SLID.to_owned());
+                    return Then::Stay;
+                }
                 self.sub_do(sub, at)
             }
             (Key::Esc, _) => {
@@ -1415,5 +1426,35 @@ mod tests {
             .unwrap_or_default()
             .to_owned();
         assert!(line.contains("◷1"), "{t}");
+    }
+
+    /// Audit of R6: news takes the chosen item out of the submenu: ⏎ says so, and does not do the first one.
+    #[test]
+    fn a_submenus_item_that_is_gone() {
+        let mut p = on("host-c", 7);
+        p.act(Do::Host);
+        p.key(Key::Down);
+        let chosen = |p: &Panel| p.menu.as_ref().and_then(|m| m.sub).map(|s| s.1);
+        assert_eq!(chosen(&p), Some("C"));
+        let back = ANSWER.replacen(
+            r#""ok":false,"error":{"code":"host_timeout","message":"no"},"current":true,"age_ms":90000000"#,
+            r#""current":true,"age_ms":1"#,
+            1,
+        );
+        assert_ne!(back, ANSWER);
+        p.news(
+            from_wire(&daneel_json::parse(&back).expect("JSON")).expect("an answer"),
+            0,
+        );
+        assert!(matches!(p.key(Key::Enter), Then::Stay));
+        assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
+        assert!(p.menu.is_some() && p.only_host.is_none());
+        assert_ne!(chosen(&p), Some("C"));
+        p.key(Key::Enter);
+        assert_eq!(
+            p.only_host.as_deref(),
+            Some("host-c"),
+            "the second one is meant"
+        );
     }
 }

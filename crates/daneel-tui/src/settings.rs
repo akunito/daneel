@@ -481,11 +481,11 @@ pub struct Settings {
 }
 
 /// What the cursor is on, whatever its row becomes.
-#[derive(Clone, Debug)]
-enum Row {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
     Host(String),
     /// A field or a token by its key, and how far below the hosts it is.
-    Below(Option<String>, usize),
+    Below(String, usize),
 }
 
 impl Settings {
@@ -716,13 +716,32 @@ impl Settings {
     pub fn go(&mut self, row: usize) {
         let row = row.min(self.rows().saturating_sub(1));
         let on = self.row_id(row);
-        self.cur.choose(row, Some(on));
+        self.cur.choose(row, on);
     }
 
-    fn row_id(&self, row: usize) -> Row {
+    /// In another list: a section, a search, its end. Nothing slid there.
+    fn start_at(&mut self, row: usize) {
+        self.cur = Cursor::default();
+        self.go(row);
+    }
+
+    /// R6, for the random sequence: the cursor's item is the one at its row.
+    #[cfg(test)]
+    pub(crate) fn cursor_holds(&self) -> bool {
+        let on = self.cur.on();
+        self.rows() == 0 || on.is_none() || self.row_id(self.row()).as_ref() == on
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cursor(&self) -> &Cursor<Row> {
+        &self.cur
+    }
+
+    /// None: there is no such row, as in a search that finds nothing.
+    fn row_id(&self, row: usize) -> Option<Row> {
         let hosts = self.host_rows();
         if row < hosts {
-            return Row::Host(self.hosts()[row].to_owned());
+            return Some(Row::Host(self.hosts()[row].to_owned()));
         }
         let below = row - hosts;
         let shown = self.shown();
@@ -733,7 +752,7 @@ impl Settings {
                 .map(|t| format!("{TOKEN_PREFIX}{t}")),
             None => None,
         };
-        Row::Below(key, below)
+        Some(Row::Below(key?, below))
     }
 
     /// The row of a field that is listed or of a token on the table.
@@ -764,13 +783,18 @@ impl Settings {
         cur.follow(
             |on| match on {
                 Row::Host(h) if self.table() => self.hosts().iter().position(|x| x == h),
-                Row::Below(Some(k), _) => self.row_of(k),
-                _ => None,
+                Row::Below(k, _) => self.row_of(k),
+                Row::Host(_) => None,
             },
-            |at| Some(below.map_or(at, |b| hosts + b).min(rows.saturating_sub(1))),
-            |i| Some(self.row_id(i)),
+            |at| {
+                let last = rows.checked_sub(1)?;
+                Some(below.map_or(at, |b| hosts + b).min(last))
+            },
+            |i| self.row_id(i),
         );
         self.cur = cur;
+        // how far below the hosts it is now
+        self.go(self.row());
         if own && !slid {
             self.cur.meant();
         }
@@ -1109,7 +1133,7 @@ impl Settings {
             t.push_str(&line);
         } else if let (Some(q), true) = (&mut self.search, self.typing) {
             q.push_str(&line);
-            self.go(0);
+            self.start_at(0);
         }
     }
 
@@ -1393,7 +1417,7 @@ impl Settings {
                 }
                 _ => {}
             }
-            self.go(0);
+            self.start_at(0);
             return None;
         }
         let acts = matches!(
@@ -1429,12 +1453,12 @@ impl Settings {
                     (i + 1) % n
                 };
                 self.section = Section::ALL[i];
-                self.go(0);
+                self.start_at(0);
             }
             Key::Char('/') => {
                 self.search = Some(String::new());
                 self.typing = true;
-                self.go(0);
+                self.start_at(0);
             }
             Key::Char('K') => self.keys_check = !self.keys_check,
             Key::Char('+') if self.table() => return self.start_adding(),
@@ -1499,7 +1523,7 @@ impl Settings {
                         }
                         _ => self.row_of(&key).unwrap_or(self.host_rows()),
                     };
-                    self.go(row);
+                    self.start_at(row);
                 }
             }
             Key::Enter if self.host_at().is_some() => {
@@ -2095,7 +2119,18 @@ impl Settings {
         failed: Option<&Error>,
         explained: Option<Vec<Explained>>,
     ) {
-        let own = matches!(self.cur.on(), Some(Row::Host(h)) if self.removing(h));
+        // before the first key the cursor is on what the popup opened with
+        if self.cur.on().is_none() {
+            self.go(self.row());
+        }
+        let own = match self.cur.on() {
+            Some(Row::Host(h)) => self.removing(h),
+            Some(Row::Below(k, _)) => {
+                self.pending_of(k).is_some_and(|p| p.to.is_none())
+                    || Self::host_of(k).is_some_and(|h| self.removing(h))
+            }
+            None => false,
+        };
         self.applied_in(written, failed, explained);
         self.relist(own);
     }
@@ -2808,7 +2843,7 @@ pub(crate) mod tests {
     use daneel_core::Code;
 
     /// A source as explain gives it: a path, with a line.
-    fn ex(key: &str, value: Option<Json>, from: &[&str]) -> Explained {
+    pub(crate) fn ex(key: &str, value: Option<Json>, from: &[&str]) -> Explained {
         Explained {
             key: key.to_owned(),
             value,
@@ -6485,5 +6520,202 @@ pub(crate) mod tests {
             30,
         ));
         assert!(!t.contains("validate shows all of it"), "{t}");
+    }
+
+    /// The same host or the same key, however far below the hosts.
+    pub(crate) fn same(a: Option<&Row>, b: Option<&Row>) -> bool {
+        match (a, b) {
+            (Some(Row::Below(a, _)), Some(Row::Below(b, _))) => a == b,
+            _ => a == b,
+        }
+    }
+
+    /// Whether what the cursor was on had a removal of one's own pending: the row that goes then is no slide.
+    pub(crate) fn undoing(s: &Settings, on: Option<&Row>) -> bool {
+        match on {
+            Some(Row::Host(h)) => s.removing(h),
+            Some(Row::Below(k, _)) => {
+                s.pending_of(k).is_some_and(|p| p.to.is_none())
+                    || Settings::host_of(k).is_some_and(|h| s.removing(h))
+            }
+            None => false,
+        }
+    }
+
+    fn left(names: &[&str]) -> Vec<Explained> {
+        let host = |h: &&str| {
+            ex(
+                &format!("hosts.{h}.ssh"),
+                Some(Json::Str((*h).into())),
+                &["config.toml"],
+            )
+        };
+        let mut v: Vec<Explained> = names.iter().map(host).collect();
+        v.push(ex(
+            "poll.interval_ms",
+            Some(Json::Int(2000)),
+            &["config.toml"],
+        ));
+        v.push(ex("ssh.connect_timeout_ms", None, &[]));
+        v.push(ex("bar.clock", None, &[]));
+        v
+    }
+
+    /// The first host is gone by somebody else's hand, and the cursor is on what slid there.
+    fn slid() -> Settings {
+        let mut s = table();
+        assert_eq!(s.host_at(), Some("host-b"));
+        s.go(0);
+        s.applied(&[], None, Some(left(&["host-a", "host-c"])));
+        assert_eq!((s.host_at(), s.cur.slid()), (Some("host-a"), true));
+        s.said = None;
+        s
+    }
+
+    /// Audit of R6: each key that acts on the row says so first, and the keys that do not leave it said for the next.
+    #[test]
+    fn every_key_that_acts_asks_first() {
+        for k in [Key::Enter]
+            .into_iter()
+            .chain(" uZEyIDX".chars().map(Key::Char))
+        {
+            let mut s = slid();
+            s.key(Key::Char('K'));
+            assert_eq!(s.key(k), None, "{k:?}");
+            assert_eq!(s.said.as_deref(), Some(crate::model::SLID), "{k:?}");
+            assert!(
+                s.pending.is_empty() && s.edit.is_none() && s.doctor.is_none(),
+                "{k:?}"
+            );
+        }
+    }
+
+    /// The same before any key was pressed.
+    #[test]
+    fn a_host_that_goes_before_the_first_key() {
+        let mut s = table();
+        s.applied(&[], None, Some(left(&["host-a", "host-c"])));
+        s.key(Key::Char('X'));
+        assert_eq!(s.said.as_deref(), Some(crate::model::SLID));
+    }
+
+    /// Audit of R6: another section, a search or its end is another list, where nothing slid (the first Space there was stopped).
+    #[test]
+    fn another_list_is_a_choice() {
+        let toggles = |mut s: Settings, how: &str| {
+            assert_eq!(
+                s.current().map(|f| f.key.as_str()),
+                Some("bar.clock"),
+                "{how}"
+            );
+            s.key(Key::Char(' '));
+            assert_eq!(s.pending.len(), 1, "{how}: {:?}", s.said);
+        };
+        let mut s = slid();
+        s.key(Key::Right);
+        toggles(s, "another section");
+        let mut s = slid();
+        s.key(Key::Char('/'));
+        type_in(&mut s, "bar.clock");
+        s.key(Key::Enter);
+        toggles(s, "a search");
+        let mut s = slid();
+        s.key(Key::Char('/'));
+        s.paste("bar.clock");
+        s.key(Key::Enter);
+        toggles(s, "a search pasted");
+        let mut s = slid();
+        s.key(Key::Char('/'));
+        type_in(&mut s, "bar.clock");
+        s.key(Key::Enter);
+        s.key(Key::Esc);
+        toggles(s, "the end of a search");
+    }
+
+    /// Audit of R6: a search that finds nothing has no item to be on; its end is at the top of the table, not at the field under it.
+    #[test]
+    fn a_search_that_finds_nothing() {
+        let mut s = table();
+        s.go(2);
+        s.key(Key::Char('/'));
+        type_in(&mut s, "zzzz");
+        s.key(Key::Enter);
+        assert!(s.cur.on().is_none());
+        s.applied(&[], None, Some(left(&["host-b", "host-c"])));
+        assert!(!s.cur.slid());
+        s.key(Key::Char('I'));
+        assert_ne!(
+            s.said.as_deref(),
+            Some(crate::model::SLID),
+            "there is no item"
+        );
+        s.key(Key::Esc);
+        assert_eq!(s.host_at(), Some("host-b"));
+        s.key(Key::Char('X'));
+        assert!(s.removing("host-b"), "{:?}", s.said);
+    }
+
+    /// Audit of R6: one's own Z or X, applied, takes the row away in a search too, and stops no key.
+    #[test]
+    fn ones_own_removal_is_no_slide_in_a_search_either() {
+        for whole in [false, true] {
+            let mut s = table();
+            if whole {
+                s.go(0);
+                s.key(Key::Char('X'));
+            }
+            s.key(Key::Char('/'));
+            type_in(&mut s, "hosts.");
+            s.key(Key::Enter);
+            while s.current().is_some_and(|f| f.key != "hosts.host-b.ssh") {
+                let row = s.row();
+                s.key(Key::Down);
+                assert_ne!(s.row(), row, "it is listed");
+            }
+            assert_eq!(
+                s.current().map(|f| f.key.as_str()),
+                Some("hosts.host-b.ssh")
+            );
+            if !whole {
+                s.key(Key::Char('Z'));
+            }
+            assert_eq!(s.pending.len(), 1);
+            s.applied(&[Scope::Shared], None, Some(left(&["host-a", "host-c"])));
+            assert!(s.current().is_some_and(|f| f.key != "hosts.host-b.ssh"));
+            assert!(!s.cur.slid(), "the whole host: {whole}");
+        }
+    }
+
+    /// A search that finds nothing any more waits for what it had found.
+    #[test]
+    fn a_found_field_that_comes_back() {
+        let mut s = table();
+        s.applied(&[], None, Some(left(&["host-a"])));
+        s.key(Key::Char('/'));
+        type_in(&mut s, "bar.clock");
+        s.key(Key::Enter);
+        let without = |v: Vec<Explained>| v.into_iter().filter(|e| e.key != "bar.clock").collect();
+        s.applied(&[], None, Some(without(left(&["host-a"]))));
+        assert!(s.current().is_none() && !s.cur.slid());
+        s.applied(&[], None, Some(left(&["host-a"])));
+        s.key(Key::Char(' '));
+        assert_eq!(s.pending.len(), 1, "{:?}", s.said);
+    }
+
+    /// A token's row is followed by its key when a field over the table comes or goes.
+    #[test]
+    fn a_token_row_is_followed() {
+        let rows = |more: bool| {
+            let mut v = vec![ex("theme.name", None, &[])];
+            if more {
+                v.push(ex("theme.contrast", None, &[]));
+            }
+            v
+        };
+        let mut s = Settings::new(rows(false), Vec::new(), Section::Theme);
+        s.go(4);
+        let token = s.token_at().expect("a token");
+        s.applied(&[], None, Some(rows(true)));
+        assert_eq!((s.token_at(), s.row()), (Some(token), 5));
     }
 }

@@ -376,7 +376,7 @@ impl Panel {
                         self.help_state.find.push(c);
                     }
                 }
-                self.help_state.at = 0;
+                self.help_start();
                 return;
             }
             self.close_help();
@@ -447,6 +447,7 @@ impl Panel {
                 self.only = None;
                 self.only_host = None;
                 self.arrange();
+                self.cur.meant();
             }
             Do::Close => return Then::Close,
             d @ (Do::Menu

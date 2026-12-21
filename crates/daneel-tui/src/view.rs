@@ -3424,4 +3424,134 @@ mod tests {
             "{t}"
         );
     }
+
+    /// Audit of R6: as in the palette, a movement key on the emptied list of missed ones.
+    #[test]
+    fn a_move_on_an_empty_missed_list_chooses_nothing() {
+        use daneel_term::Key;
+        let entry = |id: u64, pane: i64| {
+            format!(
+                r#"{{"host":"host-a","id":{id},"at":{id},"server":{{"pid":1,"start_time":2}},"pane":{pane},"window":1,"name":"w","kind":"asks","now":"asks"}}"#
+            )
+        };
+        let answer = |missed: &str| {
+            let panes = [pane(1, 1, r#""blocked""#), pane(2, 2, r#""blocked""#)];
+            let h = host("host-a", true, &panes);
+            let all = format!(r#"{{"hosts":[{h}],"missed":[{missed}]}}"#);
+            from_wire(&daneel_json::parse(&all).expect("JSON")).expect("an answer")
+        };
+        for k in [
+            None,
+            Some(Key::Down),
+            Some(Key::Up),
+            Some(Key::Home),
+            Some(Key::End),
+        ] {
+            let mut p = with(MISSED);
+            p.news(answer(&entry(1, 1)), 0);
+            p.key(Key::Char('N'));
+            assert_eq!(p.missed_rows.len(), 1);
+            p.news(answer(""), 0);
+            assert_eq!(p.missed_rows.len(), 0);
+            if let Some(k) = k {
+                p.key(k);
+            }
+            p.news(answer(&entry(2, 2)), 0);
+            assert_eq!(p.missed_rows.len(), 1);
+            assert!(
+                matches!(p.key(Key::Enter), crate::model::Then::Stay),
+                "{k:?}"
+            );
+            assert_eq!(p.message.as_deref(), Some(crate::model::SLID), "{k:?}");
+        }
+    }
+
+    /// Audit of R6: esc takes the filter away, typed or not: what is under the cursor then was asked for. And a filter starts at its first match.
+    #[test]
+    fn another_filter_is_a_choice() {
+        use daneel_term::Key;
+        let wire = |second: &str| {
+            let of = |state: &str, n| pane(n, n, state);
+            let all = [
+                of(r#""blocked""#, 1),
+                of(second, 2),
+                of(r#""done""#, 3),
+                of(r#""done""#, 4),
+            ];
+            from_wire(
+                &daneel_json::parse(&format!(r#"{{"hosts":[{}]}}"#, host("host-a", true, &all)))
+                    .expect("JSON"),
+            )
+            .expect("an answer")
+        };
+        for how in ["state", "typed", "entered"] {
+            let mut p = with(MISSED);
+            p.news(wire(r#""done""#), 0);
+            if how == "state" {
+                p.only("done");
+            } else {
+                for c in "/done".chars() {
+                    p.key(Key::Char(c));
+                }
+                if how == "entered" {
+                    p.key(Key::Enter);
+                }
+            }
+            let first = p.selected().map(|(_, r)| r.pane_id).expect("one");
+            assert_ne!(first, 1, "{how}: the first that matches");
+            p.news(wire(r#""working""#), 0);
+            p.key(Key::Esc);
+            assert!(
+                !matches!(p.key(Key::Enter), crate::model::Then::Stay),
+                "{how}: {:?}",
+                p.message
+            );
+        }
+    }
+
+    /// A filter starts at its first match, wherever the cursor was, unless what it is on matches too.
+    #[test]
+    fn a_filter_starts_at_its_first_match() {
+        use daneel_term::Key;
+        let (done, working) = (r#""done""#, r#""working""#);
+        let all = [
+            pane(1, 1, done),
+            pane(2, 2, done),
+            pane(3, 3, working),
+            pane(4, 4, working),
+        ];
+        let mut p = with(&format!(r#"{{"hosts":[{}]}}"#, host("host-a", true, &all)));
+        let on = |p: &Panel| p.selected().map(|(_, r)| r.pane_id).expect("one");
+        p.key(Key::Home);
+        let first = on(&p);
+        p.key(Key::Down);
+        let second = on(&p);
+        assert!(first < 3 && second < 3, "the done ones are first");
+        p.only("done");
+        assert_eq!(on(&p), second, "it matches too");
+        p.key(Key::Esc);
+        p.key(Key::End);
+        assert!(on(&p) > 2);
+        p.only("done");
+        assert_eq!(on(&p), first);
+    }
+
+    /// The same pane number on a server that was started anew is another pane.
+    #[test]
+    fn a_pane_of_another_server_is_another_one() {
+        use daneel_term::Key;
+        let h = host("host-a", true, &[pane(1, 1, r#""blocked""#)]);
+        let of = |h: &str| {
+            from_wire(&daneel_json::parse(&format!(r#"{{"hosts":[{h}]}}"#)).expect("JSON"))
+                .expect("an answer")
+        };
+        let mut p = with(&format!(r#"{{"hosts":[{h}]}}"#));
+        p.key(Key::Home);
+        assert!(!p.cur.slid());
+        let anew = h.replace(r#""start_time":2"#, r#""start_time":99"#);
+        assert_ne!(anew, h);
+        p.news(of(&anew), 0);
+        assert!(p.cur.slid());
+        assert!(matches!(p.key(Key::Enter), crate::model::Then::Stay));
+    }
 }

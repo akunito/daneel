@@ -477,8 +477,8 @@ impl Palette {
     /// The needle is another: whatever the cursor is on now was asked for.
     fn typed(&mut self) {
         self.refilter();
+        self.cur = Cursor::default();
         self.choose(0);
-        self.cur.meant();
     }
 
     pub fn key(&mut self, k: Key) -> Then {
@@ -1375,5 +1375,36 @@ mod tests {
         assert_eq!(p.needle, "mo[2Jbile");
         p.paste(&"x".repeat(200));
         assert_eq!(p.needle.len(), MAX_NEEDLE);
+    }
+
+    /// Audit of R6: a movement key on a list that is empty forgets nothing: what comes there later was chosen by nobody.
+    #[test]
+    fn a_move_on_an_empty_list_chooses_nothing() {
+        for k in [None, Some(Key::Down), Some(Key::Up)] {
+            let mut p = palette("", r#""ask""#);
+            typed(&mut p, "#mobile");
+            assert_eq!(p.shown.len(), 1);
+            p.news(&hosts(r#""ask""#)[..1]);
+            assert_eq!(p.shown.len(), 0);
+            if let Some(k) = k {
+                p.key(k);
+            }
+            let mut other = hosts(r#""ask""#);
+            other[1].panes[0].pane_id = 9;
+            p.news(&other);
+            assert_eq!(p.shown.len(), 1);
+            assert!(matches!(p.key(Key::Enter), Then::Stay), "{k:?}");
+            assert_eq!(p.said.as_deref(), Some(crate::model::SLID), "{k:?}");
+            // typing is a choice
+            p.news(&hosts(r#""ask""#)[..1]);
+            other[1].panes[0].pane_id = 10;
+            p.news(&other);
+            p.key(Key::Backspace);
+            assert!(
+                matches!(p.key(Key::Enter), Then::Run(..)),
+                "{k:?}: {:?}",
+                p.said
+            );
+        }
     }
 }
