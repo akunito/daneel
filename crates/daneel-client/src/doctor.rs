@@ -6,7 +6,7 @@ use daneel_transport::{Agents, Role};
 use std::fmt::Write;
 use std::path::Path;
 
-/// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-next` is the candidate).
+/// The one tmux version Daneel supports: the `tmux` line of `nix/versions.txt` (`tmux-next` is the candidate, or while there is none the version just left).
 pub fn supported_tmux() -> Option<&'static str> {
     static FILE: &str = include_str!("../../../nix/versions.txt");
     tmux_line(FILE)

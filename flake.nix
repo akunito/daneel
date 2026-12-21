@@ -52,7 +52,7 @@
       toolsFor = pkgs: {
         tmux = tmuxAt pkgs tmuxSupported.version tmuxSupported.hash;
         # The next candidate (while there is none, the version just left: 3.8, whose crash tests/tmux_facts.rs shows), not in the gate: its checks run on demand (legacyPackages.<system>.candidate, scripts/tmux-upgrade). The gate has it
-        # only as DANEEL_TMUX_ALT, the server of another version that two tests need (client/server skew, doctor's warning).
+        # only as DANEEL_TMUX_ALT, the server of another version that three tests need (client/server skew, doctor's warning, the 3.8 menu crash).
         tmux-next = tmuxAt pkgs "3.8" "sha256-pv2wlr3coo+E0pfpb58giJJQn9PGgMFqtVA6nk+9JdE=";
         inherit (pkgs)
           bash
@@ -764,7 +764,7 @@
 
       checks = forAll (
         pkgs:
-        # two tests of the gate need a server of another version (DANEEL_TMUX_ALT): said here, not by them
+        # three tests of the gate need a server of another version (DANEEL_TMUX_ALT): said here, not by them
         assert lib.assertMsg ((toolsFor pkgs).tmux-next.version != tmuxSupported.version) "tmux-next is the supported tmux ${tmuxSupported.version} itself: until there is a new candidate, make it the version just left (docs/tmux-versions.md, Upgrading tmux)";
         removeAttrs (allChecks pkgs) (candidateChecks ++ [ "slowRounds" ])
       );
