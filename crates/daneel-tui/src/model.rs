@@ -1,4 +1,5 @@
 use crate::cursor::Cursor;
+use crate::erase::erase;
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
 use daneel_term::{Key, Style, styled};
@@ -419,8 +420,6 @@ impl Panel {
             let before = self.filter.clone();
             match k {
                 Key::Char(c) => self.type_in(c),
-                Key::Backspace => drop(self.filter.pop()),
-                Key::Ctrl('u') => self.filter.clear(),
                 Key::Enter => self.typing = false,
                 Key::Esc => {
                     self.typing = false;
@@ -428,7 +427,7 @@ impl Panel {
                 }
                 Key::Up => self.step(-1),
                 Key::Down => self.step(1),
-                _ => {}
+                _ => drop(erase(&mut self.filter, k)),
             }
             if self.filter != before {
                 self.arrange_from_the_top();

@@ -2,6 +2,7 @@
 //! name begun, it first completes it), ↑↓ pick a folder, ←→ the host and the program, esc cancels. The model and its frame; what is asked
 //! of the hosts is the run loop's (Ask).
 
+use crate::erase::erase;
 use crate::view::{
     dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
 };
@@ -472,22 +473,6 @@ impl Dialog {
                     self.moved = true;
                 }
             }
-            Key::Backspace => match self.at {
-                Field::Folder => {
-                    self.folder.pop();
-                    return self.folder_changed();
-                }
-                Field::Name => {
-                    // from what is shown: the folder's name, one character less; empty is the folder's name again
-                    let mut n = self.name();
-                    n.pop();
-                    self.name = (!n.is_empty()).then_some(n);
-                    if matches!(self.error, Some((Field::Name, _))) {
-                        self.error = None;
-                    }
-                }
-                _ => {}
-            },
             Key::Char(c) if !c.is_control() => match self.at {
                 Field::Folder => {
                     self.folder.push(c);
@@ -501,7 +486,20 @@ impl Dialog {
                 }
                 _ => {}
             },
-            _ => {}
+            _ => match self.at {
+                Field::Folder if erase(&mut self.folder, k) => return self.folder_changed(),
+                Field::Name => {
+                    // from what is shown: the folder's name, less what is erased; empty is the folder's name again
+                    let mut n = self.name();
+                    if erase(&mut n, k) {
+                        self.name = (!n.is_empty()).then_some(n);
+                        if matches!(self.error, Some((Field::Name, _))) {
+                            self.error = None;
+                        }
+                    }
+                }
+                _ => {}
+            },
         }
         None
     }
@@ -1161,6 +1159,32 @@ mod tests {
                 folder: "~/a/b/".into()
             })
         );
+    }
+
+    /// Release check of f893cde: the folder is filled in, and Ctrl-U and Ctrl-W did nothing to it. What is suggested follows, as after a backspace.
+    #[test]
+    fn the_folder_is_cleared_and_goes_up_a_folder() {
+        let look = |folder: &str| {
+            Some(Ask::Look {
+                host: "laptop".into(),
+                folder: folder.into(),
+            })
+        };
+        let mut d = Dialog::new(offers(), None, None, "~/src/web", true);
+        d.key(Key::Ctrl('w'));
+        assert_eq!(d.folder, "~/src/");
+        assert_eq!(d.key(Key::Ctrl('w')), look("~/"));
+        assert_eq!(d.folder, "~/");
+        d.key(Key::Ctrl('u'));
+        assert_eq!(d.folder, "");
+        // the name too, from what is shown
+        let mut d = Dialog::new(offers(), None, None, "~/src/web", true);
+        d.at = Field::Name;
+        typed(&mut d, "two words");
+        d.key(Key::Ctrl('w'));
+        assert_eq!(d.name(), "two ");
+        d.key(Key::Ctrl('u'));
+        assert_eq!((d.name.as_deref(), d.name()), (None, "web".to_owned()));
     }
 
     /// Audit: the name's backspace, an empty name, "/" sent as "", no host at all, and a try that may have made the window.

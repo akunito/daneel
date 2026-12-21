@@ -2,6 +2,7 @@
 //! what is asked (a doctor run, the change, writing it) is the run loop's (Ask).
 
 use crate::cursor::Cursor;
+use crate::erase::erase;
 use crate::view::{
     dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
 };
@@ -211,9 +212,6 @@ impl Setup {
                         );
                     }
                 }
-                Key::Backspace => {
-                    self.name.pop();
-                }
                 Key::Char(c)
                     if self.name.len() < 32
                         && (c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
@@ -222,7 +220,7 @@ impl Setup {
                     self.name_from = "typed";
                     self.error = None;
                 }
-                _ => {}
+                _ => drop(erase(&mut self.name, k)),
             }
             return None;
         }

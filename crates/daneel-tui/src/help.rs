@@ -4,6 +4,7 @@
 //! `/` finds; ⏎ on a found key of the panel does it.
 
 use crate::cursor::Cursor;
+use crate::erase::erase;
 use crate::model::{Panel, Then};
 use daneel_core::keymap::Do;
 use daneel_term::{BOLD, Frame, Key, Style, columns, rgb};
@@ -499,14 +500,13 @@ impl Panel {
         if h.typing {
             match k {
                 Key::Char(c) if !c.is_control() && h.find.chars().count() < 40 => h.find.push(c),
-                Key::Backspace => drop(h.find.pop()),
                 Key::Enter => h.typing = false,
                 Key::Esc => {
                     h.typing = false;
                     h.find.clear();
                 }
                 Key::Up | Key::Down => h.typing = false,
-                _ => {}
+                _ => drop(erase(&mut h.find, k)),
             }
             h.top = 0;
             self.help_start();

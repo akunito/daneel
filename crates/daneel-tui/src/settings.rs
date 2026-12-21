@@ -2,6 +2,7 @@
 //! (config explain), what is pending, and Apply. The frame is draw's; what needs the disk (a check, Apply, a reload) is the popup loop's (Ask).
 
 use crate::cursor::Cursor;
+use crate::erase::erase;
 pub use crate::settings_draw::broken_frame;
 use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
@@ -1381,9 +1382,6 @@ impl Settings {
         if let Some(text) = &mut self.edit {
             match k {
                 Key::Char(c) if !c.is_control() => text.push(c),
-                Key::Backspace => {
-                    text.pop();
-                }
                 Key::Esc => {
                     self.edit = None;
                     self.edit_scope = None;
@@ -1399,7 +1397,7 @@ impl Settings {
                         }
                     };
                 }
-                _ => {}
+                _ => drop(erase(text, k)),
             }
             return None;
         }
@@ -1407,15 +1405,12 @@ impl Settings {
             let q = self.search.get_or_insert_with(String::new);
             match k {
                 Key::Char(c) if !c.is_control() => q.push(c),
-                Key::Backspace => {
-                    q.pop();
-                }
                 Key::Enter | Key::Down => self.typing = false,
                 Key::Esc => {
                     self.typing = false;
                     self.search = None;
                 }
-                _ => {}
+                _ => drop(erase(q, k)),
             }
             self.start_at(0);
             return None;
@@ -1783,9 +1778,7 @@ impl Settings {
                 return self.cancel_adding();
             }
             (1, Key::Char(c)) if !c.is_control() => a.name.push(c),
-            (1, Key::Backspace) => {
-                a.name.pop();
-            }
+            (1, k) if erase(&mut a.name, k) => {}
             (1, Key::Enter) => match self.name_problem(&a.name) {
                 Some(why) => self.said = Some(why),
                 None => {
@@ -1803,10 +1796,7 @@ impl Settings {
                 a.ssh.push(c);
                 a.offer = usize::MAX;
             }
-            (2, Key::Backspace) => {
-                a.ssh.pop();
-                a.offer = usize::MAX;
-            }
+            (2, k) if erase(&mut a.ssh, k) => a.offer = usize::MAX,
             (2, Key::Up | Key::Down) if n > 0 => {
                 a.offer = match (k, a.offer) {
                     (Key::Down, usize::MAX) => 0,

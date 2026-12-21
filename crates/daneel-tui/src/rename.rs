@@ -124,6 +124,13 @@ impl Rename {
                 self.text.drain(..self.at);
                 self.at = 0;
             }
+            Key::Ctrl('w') => {
+                self.all = false;
+                let before: String = self.text[..self.at].iter().collect();
+                let from = before[..crate::erase::last_word(&before)].chars().count();
+                self.text.drain(from..self.at);
+                self.at = from;
+            }
             Key::Left => {
                 self.at = if std::mem::take(&mut self.all) {
                     0
@@ -318,6 +325,29 @@ mod tests {
         let mut e = Rename::new("2 web", "web");
         typed(&mut e, "api");
         assert_eq!(e.key(Key::Enter), Some(Done::Save("api".into())));
+    }
+
+    #[test]
+    fn the_last_word_before_the_cursor() {
+        let mut e = Rename::new("2 web", "one été three");
+        for _ in 0..6 {
+            e.key(Key::Left);
+        }
+        // the first arrow keeps the name and goes to its start
+        assert_eq!(e.at, 0);
+        e.key(Key::Ctrl('w'));
+        assert_eq!(e.text(), "one été three");
+        e.key(Key::End);
+        for _ in 0..6 {
+            e.key(Key::Left);
+        }
+        e.key(Key::Ctrl('w'));
+        assert_eq!((e.text().as_str(), e.at), ("one  three", 4));
+        // all of it is chosen when it opens: the last word goes all the same
+        let mut e = Rename::new("2 web", "one two");
+        e.key(Key::Ctrl('w'));
+        typed(&mut e, "x");
+        assert_eq!(e.text(), "one x");
     }
 
     #[test]

@@ -11,6 +11,7 @@
 )]
 
 mod cursor;
+mod erase;
 mod fix;
 mod fuzzy;
 mod help;

@@ -2,6 +2,7 @@
 //! often and lately first. `prefix v`.
 
 use crate::cursor::Cursor;
+use crate::erase::erase;
 use crate::fuzzy::{score, whole};
 use crate::recent::Uses;
 use daneel_client::menu::{HostState, state_of};
@@ -650,15 +651,7 @@ impl Palette {
                 self.needle.push(c);
                 self.typed();
             }
-            Key::Backspace => {
-                if self.needle.pop().is_some() {
-                    self.typed();
-                }
-            }
-            Key::Ctrl('u') => {
-                self.needle.clear();
-                self.typed();
-            }
+            _ if !self.needle.is_empty() && erase(&mut self.needle, k) => self.typed(),
             Key::Up | Key::Ctrl('p') => self.choose(self.cur.at().saturating_sub(1)),
             Key::Down | Key::Ctrl('n') => match self.closest.take() {
                 // board 43 D: the closest is offered; ↓ takes it into the list, where ⏎ runs it
