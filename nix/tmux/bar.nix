@@ -106,7 +106,7 @@ let
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure; };
   };
 
   drag = import ./drag.nix {
@@ -346,6 +346,52 @@ let
   viewOfTab = "#{s| .*||:${ofTab "#{P:#{?${view},#{pane_id} ,}}"}}";
   ofTab = f: "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},${f},}}";
   menuTitle = ''-T "#[fg=${ui}]#[bold]${ofTab "#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{q/h:window_name}${says}"}"'';
+  # Kill, Respawn and the pane menu's Close ask first where something would be lost: any program that is not a shell, an agent whatever its
+  # state (one that is done keeps its conversation open), several panes (release check of f893cde: they acted at once). A second menu, as
+  # Split ▸ is one, that names what runs in each pane. At once goes only what is known to lose nothing (`alone`, below); all else is asked, a
+  # tab that went to another session meanwhile too (audit).
+  # Its formats are read when it opens, not with the menu before it (names are never parsed), so ## there; the tab's id is the menu's own.
+  late = lib.replaceStrings [ "#{DANEEL_TAB}" "#[" "#" ] [ "#{DANEEL_TAB}" "#[" "##" ];
+  # An agent by its program's name, where the program in front is the agent (its wrapper is a shell: `agent`, above).
+  runs =
+    let
+      by = "#{?#{&&:#{@claude},#{!:#{m:*:#{pane_current_command}:*,:claude:opencode:}}},agent,#{q/h:pane_current_command}}";
+      does = "#{?#{@claude}, #{?#{||:#{m:blocked*,#{@claude}},#{==:#{@claude},ask}},asks,#{?#{m:*:#{@claude}:*,:working:busy:},works,#{?#{m:*:#{@claude}:*,:done:error:},#{@claude},idle}}},}";
+    in
+    " · ${by}${does}";
+  # What a tab's one pane, or a pane, is: v, a view's own pane or a dead one: nothing is lost; s, a shell in front that no agent has
+  # said its state in; else nothing. By ==: a program's name is a pattern for m: (audit: one called `*` was a shell).
+  alone = "#{?#{||:${view},#{pane_dead}},v,#{?#{@claude},,#{?${lib.foldr (n: rest: "#{||:#{==:#{pane_current_command},${n}},${rest}}") "0" [ "zsh" "bash" "fish" "sh" "dash" "ksh" ]},s,}}}";
+  # KIND TTY PID: 0 where it is alone. `sh ./build.sh` and an agent's wrapper are `sh` for tmux too, so a shell is alone where nothing else is in
+  # front on its terminal (ps's +, the foreground group) and nothing is stopped (T: an editor put aside with Ctrl-Z). A job in the background is
+  # no reason to ask. By the session that the shell leads, not by
+  # the terminal: a container's or a build's pts/3 has the number of this machine's (measured; macOS has no such ones, and its ps no -s).
+  # No ps, no answer: not alone.
+  aloneCommand = pkgs.writeShellScript "daneel-alone" ''
+    case $1 in v) exit 0 ;; s) ;; *) exit 1 ;; esac
+    [ "$(${if pkgs.stdenv.hostPlatform.isDarwin then "/bin/ps -t \"$2\"" else "${pkgs.procps}/bin/ps -s \"$3\""} -o pid=,stat= | ${pkgs.gnugrep}/bin/grep '[+T]' | ${pkgs.coreutils}/bin/tr -d ' +A-Za-z<')" = "$3" ]
+  '';
+  # Cut to the window, which 3.8 draws a menu in: a wider one is without its right edge, where the keys are.
+  menuRoom = "#{e|-|:#{window_width},6}";
+  # `on`: a target, for a pane's; `what`: a format; `is`: of KIND TTY PID; `yes`: commands. -x L -y L: at the top of the menu it comes from. With the
+  # mouse an item is chosen as the button goes down (-O), and the release of that click closed the question under it, or answered it (audit).
+  # `asked`: a tab's panes when the question opened; y finds no other one in it, else it does nothing and says so (re-review: a pane split into
+  # the tab meanwhile went with it, unnamed), or where the question found no tab (it named nothing, and y ended the tab in the session it had gone
+  # to); one that ended meanwhile was named. An item's command is expanded as its menu opens, so `late`
+  # once is the question's moment and twice y's (the test too: unescaped, it ran as the tab menu opened).
+  sure = { on ? "", is, what, verb, yes, asked ? false }:
+    let
+      came = lib.replaceStrings [ "ASKED" ] [ (late (ofTab "#{P: #{pane_id} }")) ] (late (late "#{||:#{==:ASKED,},${ofTab "#{P:#{?#{m:* #{pane_id} *,ASKED},,x}}"}}"));
+      answer = if asked then ''if -F "${came}" { display-message -d 3000 "${lib.toLower verb}: the tab changed meanwhile, nothing was done" } { ${yes} }'' else yes;
+    in
+    ''if-shell ${on} "${aloneCommand} ${late is}" { ${yes} } { display-menu -O -M ${menuStyle} -T "#[fg=${ui}]#[bold]${late "#{=/${menuRoom}/…:${what}}"}" ${on} -x L -y L "Keep it" n "" "${verb}" y { ${answer} } }'';
+  aloneArgs = kind: "'${kind}' '#{s|^/dev/||:pane_tty}' '#{pane_pid}'";
+  sureTab = verb: yes: sure {
+    is = ofTab (aloneArgs "#{?#{==:#{window_panes},1},${alone},}");
+    what = "${lib.toLower verb} ${ofTab "#{window_index} #{=/24/…:#{q/h:window_name}}?#{P:${runs}}"}";
+    asked = true;
+    inherit verb yes;
+  };
   menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
@@ -373,7 +419,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" "kill-pane -t '${viewOfTab}'" "kill-window -t '#{DANEEL_TAB}'" }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { ${sureTab "Respawn" ''respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" { kill-pane -t "${viewOfTab}" } { ${sureTab "Kill" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab

@@ -15,7 +15,7 @@
 # and a window's own is put back by the undo.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view;
+  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -49,7 +49,7 @@ let
   # Board 21 and the letter table: M ␣ │ s | t │ X. s | t greyed in a window of one pane, and everything but M and ␣ on a view's own
   # pane.
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too
-  alone = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},${view}}";
+  single = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},${view}}";
   grey = c: "#{?${c},-,}";
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
@@ -107,11 +107,17 @@ let
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
-    ''"${grey alone}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
+    ''"${grey single}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
     ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x L -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
-    ''"${grey alone}Break out to a tab" t { break-pane -s "${id}" }''
+    ''"${grey single}Break out to a tab" t { break-pane -s "${id}" }''
     ""
-    ''"${grey view}Close pane" X { kill-pane -t "${id}" }''
+    ''"${grey view}Close pane" X { ${sure {
+      on = ''-t "${id}"'';
+      is = aloneArgs alone;
+      what = "close pane #{pane_index}?${runs}";
+      verb = "Close";
+      yes = ''kill-pane -t "${id}"'';
+    }} }''
   ];
   # tmux's own bindings of these, with mouse_any_flag where the program asks (tmux -f /dev/null list-keys); flag off puts back
   # tmux's own (pane-stock.conf, below)

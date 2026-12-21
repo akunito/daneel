@@ -53,6 +53,10 @@ name = "terminal"
 path = "../../tests/terminal.rs"
 
 [[test]]
+name = "kill"
+path = "../../tests/kill.rs"
+
+[[test]]
 name = "menu_clicks"
 path = "../../tests/menu_clicks.rs"
 

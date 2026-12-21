@@ -1,0 +1,201 @@
+//! The tmux bar's real configuration on a server whose client is in a pane of another one: what a person's keys, mouse and screen are.
+#![allow(dead_code, reason = "each test file uses its own part")]
+
+use daneel_lab::Server;
+use std::time::Duration;
+
+const CONF_VAR: &str = "DANEEL_TMUX_CONF";
+pub const SEE: [&str; 4] = ["capture-pane", "-p", "-t", "lab:0"];
+
+/// On the bar once it is all there: it gets its second line a moment after the client, and moves the tabs (a click before that was on another row).
+pub const READY: &str = "daneel is not running";
+
+pub struct Desk {
+    pub out: Server,
+    pub here: Server,
+}
+
+/// `None`: no configuration was built (the flake's packages.tmux-conf).
+pub fn desk(name: &str) -> Option<Desk> {
+    let Some(conf) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set");
+        return None;
+    };
+    let here = Server::start(&format!("{name}-in"));
+    here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    here.ok(&["source-file", conf.to_str().expect("UTF-8")]);
+    here.ok(&["set-option", "-g", "prefix", "C-b"]);
+    let out = Server::start(&format!("{name}-out"));
+    out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
+    let attach = format!("exec env -u TMUX tmux -u -S '{}' attach", here.sock());
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    here.wait(&["list-clients", "-F", "#{client_width}"], |t| {
+        t.trim() == "120"
+    });
+    out.wait(&SEE, |t| t.contains(READY));
+    Some(Desk { out, here })
+}
+
+impl Desk {
+    /// A tab of its own that runs `program`, current: its window and pane.
+    pub fn tab(&self, program: &str) -> (String, String) {
+        // new-window expands -n itself: ##{ is #{ in the name, and #[ stays (measured on 3.8)
+        let name = "web #[bg=red], ##{pid}";
+        let made = [
+            "new-window",
+            "-P",
+            "-F",
+            "#{window_id} #{pane_id}",
+            "-n",
+            name,
+            program,
+        ];
+        let ids = self.here.ok(&made);
+        let (w, p) = ids.split_once(' ').expect("two");
+        let is = ["display-message", "-p", "-t", w, "#{window_name}"];
+        assert_eq!(self.here.ok(&is), "web #[bg=red], #{pid}");
+        (w.to_owned(), p.to_owned())
+    }
+
+    pub fn runs(&self, pane: &str, program: &str) {
+        self.here.wait(
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{pane_current_command}",
+            ],
+            |t| t.trim() == program,
+        );
+    }
+
+    /// The tab menu by its key, then one of its items.
+    pub fn choose(&self, item: &str, key: &str) {
+        self.out.press_when("lab:0", READY, &["C-b", "u"]);
+        self.out.press_when("lab:0", item, &[key]);
+    }
+
+    /// The right button down and up there, for the menu with that item.
+    pub fn right_click(&self, x: usize, y: usize, item: &str) {
+        std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+        let press = |up| format!("\x1b[<2;{x};{y}{}", if up { 'm' } else { 'M' });
+        self.out.press_when("lab:0", READY, &["-l", &press(false)]);
+        self.out.press_when("lab:0", item, &["-l", &press(true)]);
+    }
+
+    /// Where that text is on the screen: column and row, from 1.
+    pub fn at(&self, text: &str) -> (usize, usize) {
+        let seen = self.out.wait(&SEE, |t| t.contains(text));
+        let found = seen
+            .lines()
+            .enumerate()
+            .find_map(|(y, l)| l.find(text).map(|b| (l[..b].chars().count(), y)));
+        let (x, y) = found.expect("just seen");
+        (x + 1, y + 1)
+    }
+
+    /// The pointer goes there, the left button down, and up one cell further on: a click as a hand makes it. (A press that no motion came before
+    /// chooses nothing: docs/tmux-versions.md, 75.)
+    pub fn click_at(&self, x: usize, y: usize, slip: isize, seen: &str) {
+        let to = |keys: String| self.out.press_when("lab:0", READY, &["-l", &keys]);
+        self.out
+            .press_when("lab:0", seen, &["-l", &format!("\x1b[<35;{x};{y}M")]);
+        to(format!("\x1b[<0;{x};{y}M"));
+        std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+        to(format!(
+            "\x1b[<32;{0};{1}M\x1b[<0;{0};{1}m",
+            x + 1,
+            y.saturating_add_signed(slip)
+        ));
+    }
+
+    pub fn click(&self, item: &str, dx: usize) {
+        self.click_slipping(item, dx, 0);
+    }
+
+    /// `slip`: rows that the hand slips down by before the button is let go.
+    pub fn click_slipping(&self, item: &str, dx: usize, slip: isize) {
+        let (x, y) = self.at(item);
+        self.click_at(x + dx, y, slip, item);
+    }
+
+    pub fn there(&self, window: &str) -> bool {
+        self.here
+            .ok(&["list-windows", "-a", "-F", "#{window_id}"])
+            .lines()
+            .any(|l| l == window)
+    }
+
+    pub fn gone(&self, window: &str) {
+        self.here
+            .wait(&["list-windows", "-a", "-F", "#{window_id}"], |t| {
+                !t.lines().any(|l| l == window)
+            });
+    }
+
+    /// The line of the question, once it is there.
+    pub fn asks(&self) -> String {
+        let seen = self.out.wait(&SEE, |t| t.contains("Keep it"));
+        let line = seen
+            .lines()
+            .find(|l| l.contains("? ·"))
+            .unwrap_or_else(|| panic!("no question in\n{seen}"));
+        line.to_owned()
+    }
+
+    pub fn closed(&self) {
+        self.out.wait(&SEE, |t| !t.contains("Keep it"));
+    }
+
+    /// The pane menu stays open under a right click at each of these places.
+    #[track_caller]
+    pub fn stays_open_at(&self, places: &[(usize, usize)], what: &str) {
+        for (n, &(x, row)) in places.iter().enumerate() {
+            self.right_click(x, row, "Close pane");
+            let mark = format!("{what}{n}.");
+            self.here.ok(&["rename-window", "-t", "lab:0", &mark]);
+            let seen = self.out.wait(&SEE, |t| t.contains(&mark));
+            assert!(seen.contains("Close pane"), "{what}, at {x},{row}:\n{seen}");
+            self.out.press_when("lab:0", "Close pane", &["Escape"]);
+            self.out.wait(&SEE, |t| !t.contains("Close pane"));
+        }
+    }
+
+    pub fn size(&self, w: usize, h: usize) {
+        self.out.ok(&[
+            "resize-window",
+            "-t",
+            "lab:0",
+            "-x",
+            &w.to_string(),
+            "-y",
+            &h.to_string(),
+        ]);
+        let is = format!("{w}x{h}");
+        self.here.wait(
+            &["list-clients", "-F", "#{client_width}x#{client_height}"],
+            |t| t.trim() == is,
+        );
+    }
+
+    /// The left button down there and moved, by columns to the right and rows up from there; it stays down.
+    pub fn drag(&self, from: (usize, usize), by: &[(usize, usize)]) {
+        std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+        let (x, y) = from;
+        let to = |keys: String| self.out.press_when("lab:0", READY, &["-l", &keys]);
+        to(format!("\x1b[<0;{x};{y}M"));
+        for (right, up) in by {
+            to(format!("\x1b[<32;{};{}M", x + right, y - up));
+        }
+    }
+
+    pub fn let_go(&self, x: usize, y: usize) {
+        self.out
+            .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{x};{y}m")]);
+    }
+}

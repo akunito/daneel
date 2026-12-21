@@ -227,6 +227,7 @@
             gitMinimal
             openssh
             procps
+            util-linux # tests/kill.rs: a terminal in a devpts of its own
           ];
           # sshd runs commands through the account's login shell, which is /noshell in the sandbox.
           sandboxSshd = ''

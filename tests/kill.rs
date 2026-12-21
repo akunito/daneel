@@ -1,0 +1,625 @@
+//! Kill, Respawn and Close pane ask first where something would be lost (release check of f893cde). The real configuration, on a server whose
+//! client is in a pane of another one; keys and the screen only.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
+
+#[path = "support/desk.rs"]
+mod desk;
+
+use desk::{READY, SEE, desk};
+use std::time::Duration;
+
+#[test]
+fn killing_a_tab_asks_where_something_runs() {
+    let Some(d) = desk("kill") else { return };
+    // a shell alone: at once, as before
+    let (w, p) = d.tab("exec sh");
+    d.runs(&p, "sh");
+    d.choose("Kill", "X");
+    d.gone(&w);
+    // an agent behind its wrapper's shell, whatever its state (a dozen that are done are kept for days), and any other program
+    for (state, program, says) in [
+        (Some("working"), "sh", "agent works"),
+        (Some("blocked:question"), "sh", "agent asks"),
+        (Some("blocked"), "sh", "agent asks"),
+        (Some("ask"), "sh", "agent asks"),
+        (Some("busy"), "sh", "agent works"),
+        (Some("done"), "sh", "agent done"),
+        (Some("error"), "sh", "agent error"),
+        (Some("idle"), "sh", "agent idle"),
+        (Some("#[bg=red]"), "sh", "agent idle"),
+        (None, "cat", "· cat"),
+    ] {
+        let (w, p) = d.tab(&format!("exec {program}"));
+        d.runs(&p, program);
+        if let Some(s) = state {
+            d.here.ok(&["set-option", "-p", "-t", &p, "@claude", s]);
+        }
+        d.choose("Kill", "X");
+        let line = d.asks();
+        assert!(
+            line.contains("web #[bg=red], #{pid}? ·")
+                && line.contains("kill ")
+                && line.contains(says),
+            "{line}"
+        );
+        // each way to say no
+        for no in ["Escape", "n", "q"] {
+            d.out.press_when("lab:0", "Keep it", &[no]);
+            d.closed();
+            assert!(d.there(&w), "{no}");
+            d.choose("Kill", "X");
+            d.asks();
+        }
+        d.out.press_when("lab:0", "Keep it", &["y"]);
+        d.gone(&w);
+    }
+    // several panes, of shells alone
+    let (w, p) = d.tab("exec sh");
+    d.here.ok(&["split-window", "-t", &p, "exec sh"]);
+    d.runs(&p, "sh");
+    d.choose("Kill", "X");
+    assert!(d.asks().contains("? · sh · sh"));
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+    // and all of them are named
+    let (w, p) = d.tab("exec sh");
+    d.here.ok(&["split-window", "-t", &p, "exec cat"]);
+    d.choose("Kill", "X");
+    let line = d.asks();
+    assert!(line.contains("· sh") && line.contains("· cat"), "{line}");
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+    // a view of another machine closes at once, and alone: a pane beside it stays (what tells a view is its command, as own.rs starts it)
+    for beside in [false, true] {
+        let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
+        d.runs(&view, "cat");
+        d.here
+            .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+        if beside {
+            d.here
+                .ok(&["split-window", "-d", "-t", &view, "exec sleep 99"]);
+        }
+        d.choose("Close view", "X");
+        d.here.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
+            !t.lines().any(|l| l == view)
+        });
+        assert_eq!(d.there(&w), beside);
+        if beside {
+            d.here.ok(&["kill-window", "-t", &w]);
+        }
+    }
+}
+
+/// Another client is narrower, and so is the window: tmux draws a menu in the window (3.8).
+#[test]
+fn the_question_fits_a_narrow_window() {
+    let Some(d) = desk("killsmall") else { return };
+    d.here.ok(&["set-option", "-g", "window-size", "manual"]);
+    let (w, p) = d.tab("exec cat");
+    d.here.ok(&[
+        "rename-window",
+        "-t",
+        &w,
+        "a rather long name of a tab that goes on",
+    ]);
+    for _ in 0..4 {
+        d.here.ok(&["split-window", "-t", &p, "exec sleep 99"]);
+        d.here.ok(&["select-layout", "-t", &w, "tiled"]);
+    }
+    d.here
+        .ok(&["resize-window", "-t", &w, "-x", "50", "-y", "30"]);
+    d.choose("Kill", "X");
+    let seen = d.out.wait(&SEE, |t| t.contains("Keep it"));
+    assert!(
+        seen.lines()
+            .any(|l| l.contains("Keep it") && l.contains("(n) │")),
+        "{seen}"
+    );
+}
+
+/// And the window is wider than the client: it opens all the same, drawn where the window is, as the first menu.
+#[test]
+fn the_question_fits_a_client_in_a_wide_window() {
+    let Some(d) = desk("killwide") else { return };
+    d.here.ok(&["set-option", "-g", "window-size", "manual"]);
+    let (w, p) = d.tab("exec cat");
+    d.here.ok(&[
+        "rename-window",
+        "-t",
+        &w,
+        "a rather long name of a tab that goes on",
+    ]);
+    for _ in 0..4 {
+        d.here.ok(&["split-window", "-t", &p, "exec sleep 99"]);
+        d.here.ok(&["select-layout", "-t", &w, "tiled"]);
+    }
+    d.here
+        .ok(&["resize-window", "-t", &w, "-x", "200", "-y", "40"]);
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "50", "-y", "40"]);
+    d.here
+        .wait(&["list-clients", "-F", "#{client_width}"], |t| {
+            t.trim() == "50"
+        });
+    // the first menu's last row in sight is Respawn
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    d.out.press_when("lab:0", "Respawn", &["X"]);
+    d.out.wait(&SEE, |t| {
+        t.contains("Keep it") && t.contains("kill 1 a rather")
+    });
+}
+
+/// Every shell goes at once, and what is no shell is asked about by its name: an agent that said its state too.
+#[test]
+fn a_shell_by_any_name() {
+    let Some(d) = desk("killnames") else { return };
+    let sh = d.here.sh("command -v sh");
+    let sh = String::from_utf8_lossy(&sh.stdout).trim().to_owned();
+    for (name, state, asks) in [
+        ("zsh", "", None),
+        ("bash", "", None),
+        ("fish", "", None),
+        ("dash", "", None),
+        ("ksh", "", None),
+        ("ssh", "", Some("· ssh")),
+        ("vim", "", Some("· vim")),
+        ("python3", "", Some("· python3")),
+        ("claude", "", Some("· claude")),
+        ("claude", "working", Some("· claude works")),
+        ("opencode", "done", Some("· opencode done")),
+    ] {
+        let at = d.here.root().join(name);
+        if !at.exists() {
+            std::fs::copy(&sh, &at).expect("copy");
+        }
+        let (w, p) = d.tab(&format!("exec '{}'", at.display()));
+        d.runs(&p, name);
+        if !state.is_empty() {
+            d.here.ok(&["set-option", "-p", "-t", &p, "@claude", state]);
+        }
+        d.choose("Kill", "X");
+        if let Some(asks) = asks {
+            let line = d.asks();
+            assert!(line.contains(asks), "{line}");
+            d.out.press_when("lab:0", "Keep it", &["y"]);
+        }
+        d.gone(&w);
+    }
+}
+
+/// Many panes and a long name on a narrow screen: the question is cut, not its right edge, where the keys are.
+#[test]
+fn the_question_fits_a_narrow_screen() {
+    let Some(d) = desk("killnarrow") else { return };
+    d.out
+        .ok(&["resize-window", "-t", "lab:0", "-x", "50", "-y", "40"]);
+    d.here
+        .wait(&["list-clients", "-F", "#{client_width}"], |t| {
+            t.trim() == "50"
+        });
+    let (w, p) = d.tab("exec cat");
+    d.here.ok(&[
+        "rename-window",
+        "-t",
+        &w,
+        "a rather long name of a tab that goes on",
+    ]);
+    for _ in 0..5 {
+        d.here.ok(&["split-window", "-t", &p, "exec sleep 99"]);
+        d.here.ok(&["select-layout", "-t", &w, "tiled"]);
+    }
+    d.choose("Kill", "X");
+    let seen = d.out.wait(&SEE, |t| t.contains("Keep it"));
+    let has = |a: &str, b: &str| seen.lines().any(|l| l.contains(a) && l.contains(b));
+    assert!(has("Keep it", "(n) │") && has("Kill ", "(y) │"), "{seen}");
+    assert!(
+        has("kill 1 a rather long name of", "? · cat") && has("kill 1", "…─╮"),
+        "{seen}"
+    );
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+}
+
+/// The question is of the tab whose menu it was, whatever tab somebody presses on meanwhile (DANEEL_TAB is the server's).
+#[test]
+fn the_answer_is_for_the_tab_that_was_asked_about() {
+    let Some(d) = desk("killwhich") else { return };
+    let (other, _) = d.tab("exec sh");
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let elsewhere = ["set-environment", "-gh", "DANEEL_TAB", &other];
+    // while the menu is open, and while the question is
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    d.out.wait(&SEE, |t| t.contains("Kill"));
+    d.here.ok(&elsewhere);
+    d.out.press_when("lab:0", "Kill", &["X"]);
+    let line = d.asks();
+    assert!(line.contains("· cat"), "{line}");
+    d.here.ok(&elsewhere);
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+    assert!(d.there(&other));
+}
+
+#[test]
+fn respawning_a_tab_asks_too() {
+    let Some(d) = desk("respawn") else { return };
+    let (_, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let pid = || {
+        d.here
+            .ok(&["display-message", "-p", "-t", &p, "#{pane_pid}"])
+    };
+    let was = pid();
+    d.choose("Respawn", "R");
+    assert!(d.asks().contains("respawn "));
+    d.out.press_when("lab:0", "Keep it", &["n"]);
+    d.closed();
+    assert_eq!(pid(), was);
+    d.choose("Respawn", "R");
+    d.asks();
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    daneel_lab::until(
+        "another program",
+        Duration::from_secs(5),
+        Duration::from_millis(20),
+        || {
+            if pid() == was {
+                Err(was.clone())
+            } else {
+                Ok(())
+            }
+        },
+    );
+}
+
+/// The pane menu, opened as a person does: a right click in the pane.
+#[test]
+fn closing_a_pane_asks_too() {
+    let Some(d) = desk("killpane") else { return };
+    let (w, first) = d.tab("exec sh");
+    let split = |program: &str| {
+        let made = [
+            "split-window",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            &first,
+            program,
+        ];
+        d.here.ok(&made)
+    };
+    let panes = || d.here.ok(&["list-panes", "-t", &w, "-F", "#{pane_id}"]);
+    let menu = || {
+        d.out.wait(&SEE, |t| {
+            !t.contains("Close pane") && !t.contains("Keep it")
+        });
+        d.right_click(10, 30, "Close pane");
+        d.out.press_when("lab:0", "Close pane", &["X"]);
+    };
+    for (program, state, asks) in [
+        ("sh", None, None),
+        ("sh", Some("done"), Some("agent done")),
+        ("sh", Some("working"), Some("agent works")),
+        ("cat", None, Some("· cat")),
+    ] {
+        let p = split(&format!("exec {program}"));
+        d.runs(&p, program);
+        if let Some(s) = state {
+            d.here.ok(&["set-option", "-p", "-t", &p, "@claude", s]);
+        }
+        menu();
+        if let Some(says) = asks {
+            let line = d.asks();
+            assert!(
+                line.contains("close pane 1?") && line.contains(says),
+                "{line}"
+            );
+            d.out.press_when("lab:0", "Keep it", &["n"]);
+            d.closed();
+            assert!(panes().contains(&p));
+            menu();
+            d.asks();
+            d.out.press_when("lab:0", "Keep it", &["y"]);
+        }
+        d.here
+            .wait(&["list-panes", "-t", &w, "-F", "#{pane_id}"], |t| {
+                t.trim() == first
+            });
+    }
+}
+
+/// A right click on a tab that is not the current one: the question opens on the current one, and is of the tab that was clicked.
+#[test]
+fn a_click_on_another_tab_asks_about_that_one() {
+    let Some(d) = desk("killclick") else { return };
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let (now, _) = d.tab("exec sh");
+    d.here.ok(&["rename-window", "-t", &now, "current"]);
+    let seen = d
+        .out
+        .wait(&SEE, |t| t.contains("web #[") && t.contains("current"));
+    let at = seen
+        .lines()
+        .enumerate()
+        .find_map(|(y, l)| l.find("web #[").map(|b| (l[..b].chars().count(), y)));
+    let (x, y) = at.expect("the tab");
+    d.right_click(x + 2, y + 1, "Kill");
+    d.out.press_when("lab:0", "Kill", &["X"]);
+    let line = d.asks();
+    assert!(
+        line.contains("web #[bg=red]") && line.contains("· cat"),
+        "{line}"
+    );
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+    assert!(d.there(&now));
+}
+
+/// Audit: with the mouse the item is chosen as the button goes down, and the release of that click landed in the question under it, which
+/// closed it, or answered it where the pointer had moved by a cell.
+#[test]
+fn the_click_that_asks_does_not_answer() {
+    let Some(d) = desk("killmouse") else { return };
+    for (w, h) in [(120, 40), (80, 24)] {
+        d.out.ok(&[
+            "resize-window",
+            "-t",
+            "lab:0",
+            "-x",
+            &w.to_string(),
+            "-y",
+            &h.to_string(),
+        ]);
+        d.here.wait(
+            &["list-clients", "-F", "#{client_width}x#{client_height}"],
+            |t| t.trim() == format!("{w}x{h}"),
+        );
+        let (tab, p) = d.tab("exec cat");
+        d.runs(&p, "cat");
+        for (item, says) in [("Kill ", "kill "), ("Respawn ", "respawn ")] {
+            for dx in [0, 8, 20] {
+                let (x, y) = d.at("web #[");
+                d.right_click(x + 1, y, "Kill");
+                d.click(item, dx);
+                assert!(d.asks().contains(says), "{item}{dx}");
+                // still there after the release was read
+                let mark = format!("after{w}{dx}");
+                d.here.ok(&["rename-window", "-t", "lab:0", &mark]);
+                let seen = d.out.wait(&SEE, |t| t.contains(&mark));
+                assert!(seen.contains("Keep it"), "{w}x{h} {item}{dx}:\n{seen}");
+                assert!(d.there(&tab));
+                d.click("Keep it", 1);
+                d.closed();
+            }
+        }
+        // and it is answered by a click too
+        let (x, y) = d.at("web #[");
+        d.right_click(x + 1, y, "Kill");
+        d.click("Kill ", 8);
+        d.asks();
+        let (x, y) = d.at("Keep it");
+        d.click_at(x, y + 1, 0, "Keep it");
+        d.gone(&tab);
+    }
+}
+
+/// The same of the pane menu, in every part of the pane.
+#[test]
+fn the_click_on_close_pane_does_not_answer() {
+    let Some(d) = desk("panemouse") else { return };
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let mut n = 0;
+    for (item, up, next) in [("Close pane", 0, "Keep it")] {
+        for row in [4, 12, 20, 24, 26, 28, 30, 34, 38] {
+            // at the left edge, where the pane's own corner is
+            d.right_click(8, row, "Close pane");
+            d.click_slipping(item, 3, up);
+            n += 1;
+            let mark = format!("after{n}");
+            d.out.wait(&SEE, |t| t.contains(next));
+            d.here.ok(&["rename-window", "-t", "lab:0", &mark]);
+            let seen = d.out.wait(&SEE, |t| t.contains(&mark));
+            assert!(seen.contains(next), "{item} row {row}:\n{seen}");
+            d.out.press_when("lab:0", next, &["Escape"]);
+            d.out.wait(&SEE, |t| !t.contains(next));
+        }
+    }
+    assert!(d.there(&w));
+    assert_eq!(d.here.ok(&["list-panes", "-t", &w]).lines().count(), 1);
+}
+
+/// Audit: `./build.sh` in a shell is `sh` for tmux too, and was ended without a question. What an idle shell started before is no reason to ask.
+#[test]
+fn a_script_is_no_idle_shell() {
+    let Some(d) = desk("killscript") else { return };
+    let script = d.here.root().join("build.sh");
+    // a builtin alone, so that there is no other program to see
+    let fifo = d.here.root().join("fifo");
+    let text = format!("#!/bin/sh\necho building\nread x <'{}'\n", fifo.display());
+    std::fs::write(&script, text).expect("write");
+    daneel_lab::assert_ok(&d.here.sh(&format!(
+        "chmod +x '{}'; mkfifo '{}'",
+        script.display(),
+        fifo.display()
+    )));
+    let line = script.to_str().expect("UTF-8");
+    // an editor that was put aside with Ctrl-Z is behind an idle shell, with what was not saved
+    for (typed, waits, stop, asks) in [
+        (line.to_owned(), "building", false, true),
+        (format!("sh {line}"), "building", false, true),
+        ("echo ope''n; cat".to_owned(), "open", true, true),
+        ("true; echo do''ne".to_owned(), "done", false, false),
+        (
+            "sleep 60 & echo star''ted".to_owned(),
+            "started",
+            false,
+            false,
+        ),
+    ] {
+        let (w, p) = d.tab("exec sh");
+        d.runs(&p, "sh");
+        d.here.press_when(&p, "$", &["-l", &typed]);
+        d.here.press_when(&p, "$", &["Enter"]);
+        d.here
+            .wait(&["capture-pane", "-p", "-t", &p], |t| t.contains(waits));
+        if stop {
+            d.runs(&p, "cat");
+            d.here.press_when(&p, "open", &["C-z"]);
+        }
+        d.runs(&p, "sh");
+        d.choose("Kill", "X");
+        if asks {
+            d.asks();
+            d.out.press_when("lab:0", "Keep it", &["y"]);
+        }
+        d.gone(&w);
+    }
+}
+
+/// An idle shell is asked about for nobody else's sake: a container's terminal has the same name as the pane's (found when a build ran beside
+/// these tests: `ps -t pts/3` had both).
+#[test]
+fn another_terminal_of_the_same_name_is_none_of_it() {
+    let Some(d) = desk("killns") else { return };
+    let (w, p) = d.tab("exec sh");
+    d.runs(&p, "sh");
+    let tty = d.here.ok(&[
+        "display-message",
+        "-p",
+        "-t",
+        &p,
+        "#{s|^/dev/pts/||:pane_tty}",
+    ]);
+    // a terminal of that number in a devpts of its own, with a program in front; where no user may do that (a build sandbox) there is none to see
+    let n: usize = tty.trim().parse().expect("a number");
+    let inner = format!(
+        "mount -t devpts -o newinstance,ptmxmode=0666 devpts /dev/pts && mount --bind /dev/pts/ptmx /dev/ptmx && i=0; while [ $i -lt {n} ]; do script -qc 'sleep 5' /dev/null & i=$((i+1)); sleep 0.05; done; exec script -qc 'sleep 5' /dev/null"
+    );
+    let mut other = std::process::Command::new("unshare")
+        .args(["-Urm", "--propagation", "private", "sh", "-c", &inner])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("unshare");
+    std::thread::sleep(Duration::from_millis(500 + 80 * n as u64)); // sleep: the other terminals open one after another
+    d.choose("Kill", "X");
+    let gone = ["list-windows", "-a", "-F", "#{window_id}"];
+    d.here.wait(&gone, |t| !t.lines().any(|l| l == w));
+    let _ = other.kill();
+    let _ = other.wait();
+}
+
+/// Audit: where it could not tell it acted. A tab that went to another session meanwhile, a view with a pane of this machine beside it, and
+/// programs whose names are patterns.
+#[test]
+fn it_asks_where_it_cannot_tell() {
+    let Some(d) = desk("killdoubt") else { return };
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let (now, _) = d.tab("exec sh");
+    d.here.ok(&["rename-window", "-t", &now, "current"]);
+    // of a tab that is not the current one: that one takes its menu along
+    d.out.wait(&SEE, |t| t.contains("current"));
+    let (x, y) = d.at("web #[");
+    d.right_click(x + 1, y, "Kill");
+    d.here.ok(&["new-session", "-d", "-s", "other"]);
+    d.here.ok(&["move-window", "-s", &w, "-t", "other:"]);
+    d.out.press_when("lab:0", "Kill", &["X"]);
+    d.out.wait(&SEE, |t| t.contains("Keep it"));
+    // it names nothing, and its y ends nothing (re-review: it ended the tab in the other session)
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.out.wait(&SEE, |t| t.contains("changed meanwhile"));
+    d.closed();
+    assert!(d.there(&w));
+    d.here.ok(&["kill-session", "-t", "other"]);
+
+    // a tab of another machine whose view is gone: what is left in it is this machine's
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    d.choose("Close view", "X");
+    assert!(d.asks().contains("cat"));
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.gone(&w);
+
+    let sh = d.here.sh("command -v sh");
+    let sh = String::from_utf8_lossy(&sh.stdout).trim().to_owned();
+    for name in ["*", "?sh", "zsh:bash", "#{pid}", "#[bg=red]x"] {
+        let at = d.here.root().join(name);
+        std::fs::copy(&sh, &at).expect("copy");
+        let (w, p) = d.tab(&format!("exec '{}' -c 'read x'", at.display()));
+        d.runs(&p, name);
+        d.choose("Kill", "X");
+        let line = d.asks();
+        assert!(line.contains(&format!("· {name}")), "{line}");
+        d.out.press_when("lab:0", "Keep it", &["y"]);
+        d.gone(&w);
+    }
+}
+
+/// The program that is asked about ends by itself while the question is there. tmux 3.8 lost its server in 2 of 25 of these (3.8a: none), and y
+/// has nothing left to end but what was asked about.
+#[test]
+fn what_ends_by_itself_meanwhile_takes_nothing_along() {
+    let Some(d) = desk("killends") else { return };
+    let (other, _) = d.tab("exec cat");
+    for beside in [true, false, true, true] {
+        let (w, p) = d.tab("echo open; exec cat");
+        d.runs(&p, "cat");
+        if beside {
+            d.here.ok(&["split-window", "-d", "-t", &p, "exec cat"]);
+        }
+        d.choose("Kill", "X");
+        d.asks();
+        // its end of input: cat ends by itself
+        d.here.press_when(&p, "open", &["C-d"]);
+        d.here.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
+            !t.lines().any(|l| l == p)
+        });
+        if beside {
+            d.out.press_when("lab:0", "Keep it", &["y"]);
+            d.gone(&w);
+        }
+        d.closed();
+        assert!(d.there(&other), "{beside}");
+    }
+}
+
+/// The question is about what the tab held when it was asked: a pane that came meanwhile is not ended by its y, which says so (re-review).
+/// Opened by keys and answered by the mouse: a question that heard no mouse there lived (re-review's mutation without -M).
+#[test]
+fn a_pane_that_came_meanwhile_is_not_in_the_answer() {
+    let Some(d) = desk("killlate") else { return };
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    d.choose("Kill", "X");
+    assert!(!d.asks().contains("sleep"));
+    d.here
+        .ok(&["split-window", "-d", "-t", &p, "exec sleep 99"]);
+    d.out.press_when("lab:0", "Keep it", &["y"]);
+    d.out.wait(&SEE, |t| t.contains("changed meanwhile"));
+    assert!(d.there(&w));
+    // asked again, it names both, and y ends them
+    d.choose("Kill", "X");
+    assert!(d.asks().contains("sleep"));
+    d.click("Kill ", 2);
+    d.gone(&w);
+    // by keys, answered by the mouse: Keep it keeps
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    d.choose("Kill", "X");
+    d.asks();
+    d.click("Keep it", 1);
+    d.closed();
+    assert!(d.there(&w));
+}
