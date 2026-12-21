@@ -1,0 +1,525 @@
+//! What a shell or tmux reads as a command, and text that tmux shows: made here and nowhere else (audit of 2026-12-21, R3: quotes glued by hand
+//! ran what was in a folder's name in fish, and tmux expanded what was in an alias). Whoever opens a popup or a menu takes a `ShellLine` or a
+//! `TmuxLine`, and neither can be made from a string.
+//!
+//! Measured on tmux 3.8, with `a#b c##d e#[bg=red]f g##[h #{pid} i###j k###[l` arriving whole each time:
+//! - an expansion halves a run of `#`, but leaves one directly before `[` as it is, whatever its length;
+//! - what tmux draws (a menu's labels and title, a message, a prompt's -p) has one more reading, in which `#[` is a style and every run of
+//!   `#` is halved; `display-message -l` is not expanded, but drawn all the same;
+//! - an argv of display-popup is not expanded, one of run-shell (-C or not) once; a menu's item is expanded once before it is parsed, and a
+//!   run-shell in it once more; command-prompt expands -I and -p once, and as a date
+//!   too: `%H` is the hour in them and `%%` a %.
+
+use daneel_core::quote;
+use std::fmt::Write as _;
+
+/// `s` as it is after `n` expansions.
+fn expanded(s: &str, n: u32) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut rest = s;
+    while let Some(at) = rest.find('#') {
+        out.push_str(&rest[..at]);
+        let run = rest[at..].bytes().take_while(|b| *b == b'#').count();
+        rest = &rest[at + run..];
+        let times = if rest.starts_with('[') { run } else { run << n };
+        out.extend(std::iter::repeat_n('#', times));
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `s` as plain text in what tmux draws after `n` expansions.
+pub(crate) fn drawn(s: &str, n: u32) -> String {
+    expanded(&s.replace('#', "##"), n)
+}
+
+/// One word of a tmux command: between "…", where \, ", $ and a first ~ are read (~ is a home directory there: cmd-parse.y, 3.7b; audit D4e:
+/// `~dev` failed to parse, `~` became $HOME).
+fn word(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    out.push('"');
+    for c in s.chars() {
+        if matches!(c, '\\' | '"' | '$' | '~') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// A command line for the shell that tmux starts (default-shell: sh, bash, zsh or fish), each word quoted for all of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShellLine(String);
+
+impl ShellLine {
+    pub(crate) fn new<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
+        ShellLine(quote::join(words))
+    }
+
+    /// As an argument of display-popup, which expands nothing in it.
+    pub(crate) fn into_arg(self) -> String {
+        self.0
+    }
+}
+
+/// What a variable of a line in the background is set to.
+#[derive(Clone, Copy)]
+pub(crate) enum Value<'a> {
+    Text(&'a str),
+    /// A format, expanded where the item or the prompt is chosen: what it gives is a client's name or number, which has nothing to quote.
+    Format(&'static str),
+}
+
+/// A command that tmux parses, escaped for the way it goes there: a menu's item, or the argument of `run-shell -C` in an argv.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TmuxLine(String);
+
+impl TmuxLine {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The bar's own command for a popup, as its option has it: tmux's text, to be parsed as it stands after the item's expansion.
+    /// ` @ARGS@` in it is where the panel's arguments go.
+    pub(crate) fn of_the_bar(option: &str, args: PanelArgs) -> Self {
+        let args = match args {
+            PanelArgs::None => String::new(),
+            PanelArgs::Asks => " asks".to_owned(),
+            PanelArgs::Keys => " --keys".to_owned(),
+            PanelArgs::Host(at) => format!(" --host @{at}"),
+        };
+        TmuxLine(expanded(&option.replace(" @ARGS@", &args), 1))
+    }
+
+    /// `line` in the background, from a menu's item. Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over
+    /// the active pane in view mode (hand check D4: an export's path took over an agent's pane).
+    pub(crate) fn background(env: &[(&str, Value)], line: &ShellLine) -> Self {
+        TmuxLine(format!("run-shell -b {}", word(&quiet(env, line, 2))))
+    }
+
+    /// A popup from a menu's item. Through run-shell -C, as display-popup does not expand #{client_name} (measured).
+    pub(crate) fn popup(p: &Popup) -> Self {
+        // its own words are read once more by tmux: within run-shell's
+        TmuxLine(format!(
+            "run-shell -C {}",
+            word(&p.command("#{client_name}", None, 2))
+        ))
+    }
+
+    /// The same popup, for `run-shell -C` in an argv, on the client named.
+    pub(crate) fn popup_on(p: &Popup, client: &str) -> Self {
+        TmuxLine(p.command(&expanded(client, 1), Some(client), 1))
+    }
+
+    /// tmux's prompt with `shown` in it. What is typed goes into the variable `into` as it is (%%% quotes it for "…": measured on 3.7b and 3.8a,
+    /// `a"b $(id) c;d \e ~f 'g' #{h}` arrived whole), and `line` runs in the background and takes it from there: no shell reads it.
+    /// `client`: whose prompt, for `run-shell -C` in an argv; None in a menu's item, which is expanded as often and runs for its client.
+    pub(crate) fn prompt(
+        client: Option<&str>,
+        (shown, asks): (&str, &str),
+        into: (&str, Value),
+        env: &[(&str, Value)],
+        line: &ShellLine,
+    ) -> Self {
+        // the prompt's own expansion of -I and -p, and that of the way to it; its template has none of its own, but its run-shell has
+        let n = 2;
+        let mut name = into.0.to_owned();
+        match into.1 {
+            Value::Text(t) => name.push_str(t),
+            Value::Format(f) => name.push_str(f),
+        }
+        // the template as one "…" string, not a { } block: tmux keeps a block as its commands printed again, which lost the quotes around
+        // %%% (measured on 3.7b: `a"b $(id) c` came to set-environment as three words, and daneel never saw it). A % of the line's own is not
+        // one of the prompt's (%1, %%): in quotes as every word with a % is, they are closed and opened again after it.
+        let run = quiet(env, line, n).replace('%', "%''");
+        let template = format!(
+            "set-environment -gh {name} \"%%%\" ; run-shell -b {}",
+            word(&run)
+        );
+        let mut s = "command-prompt ".to_owned();
+        if let Some(c) = client {
+            let _ = write!(s, "-t {} ", word(&expanded(c, 1)));
+        }
+        // -l: -I is not cut at a comma (audit D4e)
+        let _ = write!(
+            s,
+            "-l -I {} -p {} {}",
+            word(&expanded(&shown.replace('%', "%%"), n)),
+            word(&drawn(&asks.replace('%', "%%"), n)),
+            word(&template)
+        );
+        TmuxLine(s)
+    }
+}
+
+/// `NAME='…' … LINE`, silent, and never a failure to tmux; its text expanded `n` times, a format in it by the first.
+fn quiet(env: &[(&str, Value)], line: &ShellLine, n: u32) -> String {
+    let mut s = String::new();
+    for (name, v) in env {
+        let _ = match v {
+            Value::Text(t) => write!(s, "{name}={} ", expanded(&quote::join([*t]), n)),
+            Value::Format(f) => write!(s, "{name}='{f}' "),
+        };
+    }
+    s.push_str(&expanded(&line.0, n));
+    s.push_str(" >/dev/null 2>&1 || :");
+    s
+}
+
+/// What the panel's popup command of the bar can be given.
+#[derive(Clone, Copy)]
+pub(crate) enum PanelArgs {
+    None,
+    Asks,
+    Keys,
+    /// The host at that place on the bar, 1 first.
+    Host(usize),
+}
+
+/// A popup as the bar's (bar.nix `popup`), in the theme's colours.
+pub(crate) struct Popup {
+    /// -E -E: it closes with its program, unless that fails, to say why. Without, it stays when the program ends, and Escape or C-c closes it.
+    pub(crate) closes: bool,
+    /// In percent of the client; all of it under 80 columns (board 48).
+    pub(crate) wide: u8,
+    pub(crate) height: u32,
+    pub(crate) title: Option<&'static str>,
+    /// DANEEL_CLIENT is set for its program.
+    pub(crate) named: bool,
+    pub(crate) line: ShellLine,
+}
+
+impl Popup {
+    /// Its options but for the client's, each as it is to arrive.
+    fn options(&self, width: String) -> Vec<(&'static str, String)> {
+        use daneel_core::theme;
+        let c = |v: u32| format!("#{v:06x}");
+        let mut a = vec![
+            ("-b", "rounded".to_owned()),
+            (
+                "-S",
+                format!("fg={},bg={}", c(theme::ui()), c(theme::panel())),
+            ),
+            (
+                "-s",
+                format!("bg={},fg={}", c(theme::panel()), c(theme::text())),
+            ),
+        ];
+        a.push(("-w", width));
+        a.push(("-h", format!("{}%", self.height)));
+        if let Some(t) = self.title {
+            a.push(("-T", format!(" {t} ")));
+        }
+        a
+    }
+
+    /// display-popup's own arguments, for a client named, with a width in percent: a format there is "width invalid" (measured on 3.8).
+    pub(crate) fn argv(self, client: &str, pane: Option<&str>, width: u32) -> Vec<String> {
+        let mut a = vec![
+            "display-popup".to_owned(),
+            "-c".to_owned(),
+            client.to_owned(),
+        ];
+        if let Some(p) = pane {
+            a.extend(["-t".to_owned(), p.to_owned()]);
+        }
+        if self.closes {
+            a.extend(["-E".to_owned(), "-E".to_owned()]);
+        }
+        for (flag, v) in self.options(format!("{width}%")) {
+            a.extend([flag.to_owned(), v]);
+        }
+        if self.named {
+            a.extend(["-e".to_owned(), format!("DANEEL_CLIENT={client}")]);
+        }
+        a.push(self.line.into_arg());
+        a
+    }
+
+    /// As a command that is expanded `n` times before display-popup has it. `who`: the client, ready for that.
+    fn command(&self, who: &str, on: Option<&str>, n: u32) -> String {
+        let mut s = "display-popup ".to_owned();
+        if on.is_some() {
+            let _ = write!(s, "-c {} ", word(who));
+        }
+        if self.closes {
+            s.push_str("-E -E ");
+        }
+        // measured on 3.7b: a client of 70 columns got a popup of 70, one of 100 got the percentage
+        let wide = format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{}%}}", self.wide);
+        for (flag, v) in self.options(wide) {
+            // the first expansion is for the width; a colour's # is before no letter that tmux knows
+            let _ = write!(s, "{flag} {} ", word(&v));
+        }
+        if self.named {
+            let _ = write!(s, "-e {} ", word(&format!("DANEEL_CLIENT={who}")));
+        }
+        s.push_str(&word(&expanded(&self.line.0, n)));
+        s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daneel_lab::Server;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    /// Each thing that a shell, fish or tmux reads as more than itself.
+    const HOSTILE: &str =
+        "a'b\"c$HOME`id`\\d\\'e;f #{pid} #[bg=red]g ##{x ##[y #(id) %1 %H %% %%% ~ {z} \\";
+
+    #[test]
+    fn what_the_rules_make() {
+        assert_eq!(expanded("a#b ##{ #[ ###[x #", 1), "a##b ####{ #[ ###[x ##");
+        assert_eq!(expanded("a#b #[", 2), "a####b #[");
+        assert_eq!(drawn("#b #[x", 0), "##b ##[x");
+        assert_eq!(drawn("#b #[x", 1), "####b ##[x");
+        assert_eq!(word("~dev"), r#""\~dev""#);
+        assert_eq!(word(r#"a"b $x\"#), r#""a\"b \$x\\""#);
+    }
+
+    /// The lines of a source that begin a command for tmux to parse in a string of its own.
+    fn glued(source: &str) -> Vec<&str> {
+        let code = source
+            .split("#[cfg(test)]\nmod tests")
+            .next()
+            .unwrap_or(source);
+        let begins = [
+            "\"run-shell ",
+            "\"display-popup ",
+            "\"command-prompt ",
+            "\"display-menu ",
+        ];
+        let mut lines: Vec<&str> = code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect();
+        lines.retain(|l| begins.iter().any(|b| l.contains(b)));
+        lines
+    }
+
+    /// R3: such a command is made in this file only.
+    #[test]
+    fn no_other_file_builds_a_command() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut read = 0;
+        for name in ["daneel-client", "daneel-tui", "daneel-cli"] {
+            for f in std::fs::read_dir(crates.join(name).join("src")).expect("src") {
+                let f = f.expect("a file").path();
+                if f.extension().is_none_or(|e| e != "rs") || f.ends_with("line.rs") {
+                    continue;
+                }
+                read += 1;
+                let text = std::fs::read_to_string(&f).expect("read");
+                let mut found = glued(&text);
+                // the bar's own layout command, from its option: a constant
+                found.retain(|l| l.trim() != r##""run-shell -b \"#{@daneel_rows}\"","##);
+                assert!(found.is_empty(), "{}: {found:?}", f.display());
+            }
+        }
+        assert!(read > 20, "{read} files read");
+        assert_eq!(
+            glued("let s = format!(\"run-shell -b '{x}'\");\n// \"run-shell \"").len(),
+            1
+        );
+    }
+
+    /// A server, and a client of it in the pane of another one: menus, popups and prompts need somebody who looks.
+    struct Seen {
+        t: Server,
+        eyes: Server,
+        client: String,
+    }
+
+    impl Seen {
+        fn new(name: &str, shell: &Path) -> Self {
+            let t = Server::start(name);
+            let eyes = Server::start(&format!("{name}e"));
+            t.ok(&[
+                "set-option",
+                "-g",
+                "default-shell",
+                &shell.to_string_lossy(),
+            ]);
+            t.ok(&["set-option", "-g", "display-time", "4000"]);
+            eyes.ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "50"]);
+            let attach = format!(
+                "env -u TMUX TERM=xterm-256color tmux -u -S {} attach",
+                t.sock()
+            );
+            eyes.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+            let client = t.wait(&["list-clients", "-F", "#{client_name}"], |c| {
+                !c.trim().is_empty()
+            });
+            let client = client.trim().to_owned();
+            Seen { t, eyes, client }
+        }
+
+        fn screen(&self, what: &str) -> String {
+            let see = ["capture-pane", "-p", "-t", "lab:0"];
+            self.eyes.wait(&see, |s| s.contains(what))
+        }
+
+        fn keys(&self, keys: &[&str]) {
+            self.eyes
+                .ok(&[&["send-keys", "-t", "lab:0"], keys].concat());
+        }
+
+        /// The item chosen from a menu of its own.
+        fn choose(&self, run: &TmuxLine) {
+            let label = drawn(&format!("choose {HOSTILE}"), 1);
+            let menu = [
+                "display-menu",
+                "-c",
+                &self.client,
+                &label,
+                "x",
+                run.as_str(),
+            ];
+            let mut c = self.t.command();
+            let mut c = c.args(menu).spawn().expect("tmux");
+            self.screen(&format!("choose {HOSTILE}"));
+            self.keys(&["Enter"]);
+            c.wait().expect("the menu to close");
+        }
+    }
+
+    /// What the program was given: its client, then each argument.
+    fn given(out: &Path, how: &str) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(s) = std::fs::read_to_string(out)
+                && let Some(s) = s.strip_suffix("end\0")
+            {
+                std::fs::remove_file(out).expect("remove");
+                return s.split_terminator('\0').map(str::to_owned).collect();
+            }
+            assert!(Instant::now() < end, "{how}: the program did not run");
+            std::thread::sleep(Duration::from_millis(10)); // sleep: a poll for the program's file
+        }
+    }
+
+    /// R3: a program and an argument with everything in their names, by each way there is, for each shell.
+    #[test]
+    fn everything_arrives_whole() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let path = std::env::var_os("PATH").expect("PATH");
+        for shell in ["sh", "bash", "zsh", "fish"] {
+            let found = std::env::split_paths(&path)
+                .map(|p| p.join(shell))
+                .find(|p| p.exists());
+            let Some(shell_at) = found else {
+                assert!(
+                    std::env::var_os("DANEEL_REQUIRE_SHELLS").is_none(),
+                    "no {shell} on PATH"
+                );
+                continue;
+            };
+            arrives(shell, &shell_at);
+        }
+    }
+
+    fn arrives(shell: &str, at: &Path) {
+        let s = Seen::new(&format!("line{shell}"), at);
+        let (dir, out) = (s.t.root().join(HOSTILE), s.t.root().join("out"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let program = dir.join("say");
+        let text = format!(
+            "#!/bin/sh\n[ \"$1\" = ask ] && set -- \"$@\" \"$(tmux -S '{}' show-environment -gh TYPED_7)\"\nprintf '%s\\0' \"$DANEEL_CLIENT\" \"$@\" end >'{1}.new'\nmv '{1}.new' '{1}'\n",
+            s.t.sock(),
+            out.display()
+        );
+        std::fs::write(&program, text).expect("write");
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("chmod");
+        let program = program.to_str().expect("UTF-8");
+        let line = || ShellLine::new([program, "arg", HOSTILE]);
+        let popup = || Popup {
+            closes: true,
+            wide: 80,
+            height: 60,
+            title: Some("t"),
+            named: true,
+            line: line(),
+        };
+        let client = s.client.as_str();
+        let want = [client, "arg", HOSTILE];
+        let who = [("DANEEL_CLIENT", Value::Format("#{client_name}"))];
+
+        s.choose(&TmuxLine::background(&who, &line()));
+        assert_eq!(given(&out, "an item"), want, "{shell}: an item");
+        s.choose(&TmuxLine::background(
+            &[("DANEEL_CLIENT", Value::Text(HOSTILE))],
+            &line(),
+        ));
+        assert_eq!(
+            given(&out, "an item's variable"),
+            [HOSTILE, "arg", HOSTILE],
+            "{shell}"
+        );
+        s.choose(&TmuxLine::popup(&popup()));
+        assert_eq!(
+            given(&out, "an item's popup"),
+            want,
+            "{shell}: an item's popup"
+        );
+        let on = TmuxLine::popup_on(&popup(), client);
+        s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
+        assert_eq!(given(&out, "a popup later"), want, "{shell}: a popup later");
+        let argv = popup().argv(client, None, 80);
+        s.t.ok(&argv.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
+
+        // a prompt: what is in it, and what is typed
+        let asks = ShellLine::new([program, "ask", HOSTILE]);
+        for later in [false, true] {
+            let how = if later {
+                "a prompt later"
+            } else {
+                "an item's prompt"
+            };
+            let named = [("DANEEL_CLIENT", Value::Text(client))];
+            let shown = HOSTILE.replace("$HOME", "$H");
+            let p = TmuxLine::prompt(
+                later.then_some(client),
+                (&shown, "ask #{pid} #[bg=red] %H %%:"),
+                ("TYPED_", Value::Text("7")),
+                if later { &named } else { &who },
+                &asks,
+            );
+            if later {
+                s.t.ok(&["run-shell", "-b", "-C", p.as_str()]);
+            } else {
+                s.choose(&p);
+            }
+            let all = format!("ask #{{pid}} #[bg=red] %H %%:{shown}");
+            s.screen(&all);
+            s.keys(&["Enter"]);
+            let typed = format!("TYPED_7={shown}");
+            assert_eq!(
+                given(&out, how),
+                [client, "ask", HOSTILE, &typed],
+                "{shell}: {how}"
+            );
+        }
+
+        // what tmux draws
+        s.t.ok(&[
+            "display-message",
+            "-c",
+            client,
+            "-l",
+            "--",
+            &drawn(HOSTILE, 0),
+        ]);
+        s.screen(HOSTILE);
+    }
+}

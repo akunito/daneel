@@ -16,5 +16,8 @@ daneel-sys = { path = "../daneel-sys" }
 daneel-term = { path = "../daneel-term" }
 daneel-transport = { path = "../daneel-transport" }
 
+[dev-dependencies]
+daneel-lab = { path = "../daneel-lab" }
+
 [lints]
 workspace = true

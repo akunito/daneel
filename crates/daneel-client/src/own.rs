@@ -1,8 +1,8 @@
 //! What can be done with a pane of this machine.
 
+use crate::line::{Popup, ShellLine, TmuxLine, drawn};
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
-use daneel_core::theme;
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::{local_tmux, local_tmux_opened_child};
 use std::fmt::Write;
@@ -315,43 +315,23 @@ pub fn prefix(config: &Config) -> Option<Prefix> {
 /// tmux's arguments for the panel's popup on `client`: the bar's (nix/tmux/bar.nix `popup`, which exists only there) with its colours (the
 /// theme's, as menu.rs's popups have them) and its sizes, narrow client (`width` < 140): 96% × 90%; else `panel.size`. Not its `-y`, which is a
 /// format for the client's own popup height. `-c`, since the service has no client of its own, and DANEEL_CLIENT for what the panel does
-/// for it. `None`: a program a shell would misread.
-fn panel_popup(program: &str, client: &str, width: u32, size: (u8, u8)) -> Option<Vec<String>> {
-    // display-popup expands formats in its command: a # is no part of a path here
-    if !crate::menu::shell_safe(program) || program.contains('#') {
-        return None;
-    }
+/// for it.
+fn panel_popup(program: &str, client: &str, width: u32, size: (u8, u8)) -> Vec<String> {
     // board 48: under 80 columns a popup takes the whole width
     let (w, h) = match width {
         0..80 => (100, 90),
         80..140 => (96, 90),
         _ => size,
     };
-    let c = |v: u32| format!("#{v:06x}");
-    Some(
-        [
-            "display-popup",
-            "-c",
-            client,
-            "-E",
-            "-E",
-            "-b",
-            "rounded",
-            "-S",
-            &format!("fg={},bg={}", c(theme::ui()), c(theme::panel())),
-            "-s",
-            &format!("bg={},fg={}", c(theme::panel()), c(theme::text())),
-            "-w",
-            &format!("{w}%"),
-            "-h",
-            &format!("{h}%"),
-            "-e",
-            &format!("DANEEL_CLIENT={client}"),
-            &format!("'{program}' panel"),
-        ]
-        .map(str::to_owned)
-        .to_vec(),
-    )
+    Popup {
+        closes: true,
+        wide: 80,
+        height: h.into(),
+        title: None,
+        named: true,
+        line: ShellLine::new([program, "panel"]),
+    }
+    .argv(client, None, w.into())
 }
 
 /// Opens the panel's popup on the client named: a desktop notification's "Open the panel". display-popup run from outside tmux waits until
@@ -374,8 +354,7 @@ pub fn panel_for(config: &Config, name: &str) -> Result<Option<std::process::Chi
     )
     .and_then(|w| w.trim().parse().ok())
     .unwrap_or(0);
-    let args = panel_popup(program, &client.name, width, config.bar.panel_size)
-        .ok_or("daneel has a name a command would misread")?;
+    let args = panel_popup(program, &client.name, width, config.bar.panel_size);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     local_tmux_opened_child(config, &args, Duration::from_millis(300))
         .map_err(|_| "tmux did not take it")
@@ -388,15 +367,8 @@ pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
     let client = client(config)?;
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    if !crate::menu::shell_safe(program) || client.name.contains(['\'', '#']) {
-        return Err("daneel or its client has a name a command would misread");
-    }
-    let popup = crate::menu::doctor_popup(program).replacen(
-        "display-popup ",
-        &format!("display-popup -c '{}' ", client.name),
-        1,
-    );
-    let args = ["run-shell", "-b", "-C", "-d", "0.3", &popup];
+    let popup = TmuxLine::popup_on(&crate::menu::doctor_popup(program), &client.name);
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
         .ok_or("tmux did not take it")
@@ -544,9 +516,6 @@ pub fn alias_later(config: &Config, host: &str, label: &str) -> Result<(), &'sta
     let client = client(config)?;
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    if !crate::menu::shell_safe(program) || client.name.contains(['\'', '#', '"', '\\', '$']) {
-        return Err("daneel or its client has a name a command would misread");
-    }
     let pid = local_tmux(
         config,
         &["display-message", "-p", "-c", &client.name, "#{client_pid}"],
@@ -554,20 +523,8 @@ pub fn alias_later(config: &Config, host: &str, label: &str) -> Result<(), &'sta
     )
     .ok_or("that tmux client is gone")?;
     let pid = pid.trim();
-    let prompt = crate::menu::alias_prompt(
-        program,
-        &format!("'{}'", client.name),
-        pid,
-        label,
-        host,
-        host,
-    )
-    .replacen(
-        "command-prompt ",
-        &format!("command-prompt -t '{}' ", client.name),
-        1,
-    );
-    let args = ["run-shell", "-b", "-C", "-d", "0.3", &prompt];
+    let prompt = crate::menu::alias_prompt(program, Some((&client.name, pid)), label, host, host);
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", prompt.as_str()];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
         .ok_or("tmux did not take it")
@@ -1186,13 +1143,24 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
     if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
         return;
     }
-    // `-l`: as it is, no format in it; `--` and last_arg: a window's name may begin with `-` or the text end in `;` (audit D3 L5).
-    let what = daneel_transport::last_arg(what);
+    let what = message(what);
     let _ = local_tmux(
         config,
         &["display-message", "-c", client, "-l", "--", &what],
         DEADLINE,
     );
+}
+
+/// Text for `display-message -l --`: no format in it, but tmux draws it, and `#[bg=red]` was a style (audit of hc5); a window's name may begin
+/// with `-` or the text end in `;` (audit D3 L5).
+fn message(what: &str) -> String {
+    daneel_transport::last_arg(&drawn(what, 0)).into_owned()
+}
+
+#[cfg(test)]
+#[test]
+fn a_message_is_plain_text() {
+    assert_eq!(message("a #[bg=red]b;"), r"a ##[bg=red]b\;");
 }
 
 /// A result led by its verb in the glyph's place (board 43: `next nothing needs you`).
@@ -1208,7 +1176,7 @@ pub fn tell_led(config: &Config, client: &str, verb: &str, what: &str) {
         return;
     }
     let said = format!("{verb} {what}");
-    let what = daneel_transport::last_arg(&said);
+    let what = message(&said);
     let _ = local_tmux(
         config,
         &["display-message", "-c", client, "-l", "--", &what],
@@ -1220,7 +1188,7 @@ pub fn tell_led(config: &Config, client: &str, verb: &str, what: &str) {
 /// drawn while it is there (seen on 3.8: a panel opened after a key's message stayed blank until it went). No service is asked: with another
 /// configuration it takes nothing.
 pub fn tell_long(config: &Config, client: &str, what: &str) {
-    let what = daneel_transport::last_arg(what);
+    let what = message(what);
     let _ = local_tmux(
         config,
         &[
@@ -1280,16 +1248,20 @@ mod tests {
 
     #[test]
     fn the_panel_popup_names_its_client() {
-        let a = panel_popup("/bin/daneel", "/dev/pts/3", 200, (66, 68)).expect("safe");
+        let a = panel_popup("/bin/daneel", "/dev/pts/3", 200, (66, 68));
         assert_eq!(a[..4], ["display-popup", "-c", "/dev/pts/3", "-E"]);
         assert!(a.contains(&"DANEEL_CLIENT=/dev/pts/3".to_owned()), "{a:?}");
-        assert_eq!(a.last().map(String::as_str), Some("'/bin/daneel' panel"));
-        assert_eq!(panel_popup("/a'b/daneel", "c", 200, (66, 68)), None);
+        assert_eq!(a.last().map(String::as_str), Some("/bin/daneel panel"));
+        let a = panel_popup("/a'b/daneel", "c", 200, (66, 68));
+        assert_eq!(
+            a.last().map(String::as_str),
+            Some(r"'/a'\''b/daneel' panel")
+        );
     }
 
     #[test]
     fn the_panel_popup_is_the_bars_size() {
-        let at = |w| panel_popup("/bin/daneel", "c", w, (66, 68)).expect("safe");
+        let at = |w| panel_popup("/bin/daneel", "c", w, (66, 68));
         let has = |a: &[String], w: &str, h: &str| {
             a.windows(4)
                 .any(|x| x[0] == "-w" && x[1] == w && x[2] == "-h" && x[3] == h)

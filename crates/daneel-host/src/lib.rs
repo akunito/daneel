@@ -1,1 +1,1 @@
-//! Full role only: installed agent, `agentd`, tmux integration and host-side move primitives.
+//! Full role only. Empty so far: kept for what a host runs beside the agent (`agentd`, host-side move primitives); the agent is `agent/daneel-agent`.

@@ -28,6 +28,7 @@ dependencies = [
  "daneel-engine",
  "daneel-infra",
  "daneel-json",
+ "daneel-lab",
  "daneel-proto",
  "daneel-sys",
  "daneel-term",

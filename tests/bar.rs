@@ -1025,7 +1025,8 @@ fn a_host_alias_without_a_restart() {
     // these clients have no hosts line: the service tells them by tmux's message, which is in the client's log
     daneel_lab::until("the refusal told", ms(5000), ms(20), || {
         let said = t(&["show-messages", "-t", &client]);
-        if said.contains("without # or %") {
+        // the log has the command: its # doubled, as tmux draws a message
+        if said.contains("without ## or %") {
             Ok(())
         } else {
             Err(said)

@@ -114,7 +114,7 @@ fn plain(args: &str, whole: &str) {
     );
 }
 
-/// What may follow the cut: the redirect, or the closing quote of the run-shell string (then a space and `}`, `;` or the end of the line), or the
+/// What may follow the cut: the redirect, or the closing quote of the run-shell string or of a word in it (then that string's own, a space and `}`, `;` or the end of the line), or the
 /// closing `'` of a quoted program. A cut at an escaped quote inside the arguments (`alias \"x y\"`) is none of these, and would pass a shortened command.
 fn terminated(rest: &str, whole: &str) {
     let ok = rest.starts_with(" >/dev/null")
@@ -122,7 +122,7 @@ fn terminated(rest: &str, whole: &str) {
             .strip_prefix("\\\"")
             .or_else(|| rest.strip_prefix('"'))
             .is_some_and(|a| {
-                a.is_empty() || a.starts_with([';', '\n', '\r']) || a.starts_with(" }")
+                a.is_empty() || a.starts_with([';', '"', '\n', '\r']) || a.starts_with(" }")
             })
         || rest
             .strip_prefix('\'')
@@ -146,16 +146,17 @@ fn expanded(args: &str) -> String {
     s
 }
 
-/// Every argument list that follows this daneel in an item's command: after `'PROGRAM'` up to the redirect or the closing quote of
-/// the run-shell string, or inside `'PROGRAM args'` up to its closing quote.
+/// Every argument list that follows this daneel in an item's command: up to the redirect or the closing quote of the string it is in
+/// (line.rs), or, in the bar's own popup commands, inside `'PROGRAM args'` up to that quote.
 fn invocations(run: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     let mut rest = run;
     while let Some(at) = rest.find(PROGRAM) {
+        let quoted = rest[..at].ends_with('\'');
         rest = &rest[at + PROGRAM.len()..];
         let (tail, close): (&str, &[&str]) = match rest.strip_prefix('\'') {
-            Some(t) => (t, &[" >/dev/null", "\\\"", "\""]),
-            None => (rest, &["'"]),
+            None if quoted => (rest, &["'"]),
+            t => (t.unwrap_or(rest), &[" >/dev/null", "\\\"", "\""]),
         };
         let end = close.iter().filter_map(|c| tail.find(c)).min();
         let end = end.unwrap_or_else(|| panic!("no end of the arguments in {run:?}"));
@@ -282,10 +283,14 @@ fn walk(builder: &'static str, menus: &[Menu]) -> Covered {
             };
             c.items += 1;
             if *grey {
-                assert!(run.is_empty(), "a greyed item runs nothing: {label}");
+                assert!(
+                    run.as_str().is_empty(),
+                    "a greyed item runs nothing: {label}"
+                );
                 c.greyed += 1;
                 continue;
             }
+            let run = run.as_str();
             let got = invocations(run);
             assert!(
                 !got.is_empty(),

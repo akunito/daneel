@@ -15,6 +15,7 @@ mod desktop;
 mod doctor;
 pub mod export;
 pub mod fix;
+mod line;
 mod list;
 pub mod menu;
 pub mod missed;

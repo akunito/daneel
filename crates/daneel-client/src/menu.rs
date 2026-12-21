@@ -1,14 +1,14 @@
 //! Boards 26–28 (D4a): the menus of the bar that depend on what the service knows. The counts menu, a host chip's menu, and the bar's own
 //! menu (the background). Built here, pure, and opened by `daneel menu` with display-menu (an argv, no shell).
 //!
-//! tmux expands an item's label and command before it parses them (bar.nix, the tab menu, measured on 3.7b). So everything from outside
-//! (a host's name, the panel's popup command as the bar has it) has every # doubled, and a name that a shell or tmux would read as more
-//! than a name is not put in a command at all.
+//! tmux expands an item's label and command before it parses them. The commands are `line.rs`'s, which escapes what goes into one, and `argv`
+//! escapes the labels and the title, which are plain text here (line.rs `everything_arrives_whole`).
 //!
 //! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
 //! yet"): never a key that silently does nothing.
 //! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
+use crate::line::{PanelArgs, Popup, ShellLine, TmuxLine, Value, drawn};
 use crate::panel::{Health, HostPanes};
 use daneel_core::config::Config;
 use daneel_core::state::AgentState;
@@ -53,12 +53,6 @@ pub fn open(
     program: &str,
 ) -> Result<(), String> {
     let older = || "this bar has no Daneel menus: reload the tmux configuration".to_owned();
-    // it goes between '…' in a shell's command line: a path that a shell would read as more is refused (audit D4a; a nix store path never is)
-    if !shell_safe(program) {
-        return Err(format!(
-            "daneel runs from a path a shell would misread: {program}"
-        ));
-    }
     // One call, in the clicked client's context: its pane (an item runs there, not in the session used last: audit D4a, measured with
     // two clients) and the two popups as the bar stores them. An option that is not set reads as empty here (show-options -gv would
     // fail the call, and with it every menu: audit D4a).
@@ -173,10 +167,11 @@ pub fn open(
 #[derive(Debug, PartialEq, Eq)]
 pub enum Entry {
     Item {
+        /// Text, as the title is: `argv` escapes it.
         label: String,
         /// "" for ⏎ only (the first item, what a click does).
         key: &'static str,
-        run: String,
+        run: TmuxLine,
         grey: bool,
     },
     Line,
@@ -222,78 +217,49 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
     }
 }
 
-/// A path that goes between '…' in a shell's command line as it is: none of ' " $ ` \ or a newline.
-pub(crate) fn shell_safe(path: &str) -> bool {
-    !path.bytes().any(|b| b"'\"$`\\\n".contains(&b))
-}
-
-/// A popup's width: all of the client under 80 columns (board 48), else `pct` of it. A format that display-popup and run-shell -C expand
-/// (measured: tmux 3.7b, a client of 70 columns got a popup of 70, one of 100 got `pct`).
-fn wide(pct: u8) -> String {
-    format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}}")
-}
-
-fn hash(s: &str) -> String {
-    s.replace('#', "##")
-}
-
-/// Text between "…" in a tmux command: \\, " and $ are what such a string reads in it.
-fn tmux_quoted(s: &str) -> String {
-    // ~ first in "…" is a home directory to tmux (cmd-parse.y, 3.7b; audit D4e: `~dev` failed to parse, `~` became $HOME); \~ is ~
-    format!(
-        "\"{}\"",
-        s.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('$', "\\$")
-            .replace('~', "\\~")
-    )
-}
-
-/// Board 27's "Rename (alias)…": tmux's prompt with what is shown now in it. What is typed goes into DANEEL_ALIAS_IN as it is (%%% quotes it
-/// for "…": measured on 3.7b and 3.8a, `a"b $(id) c;d \e ~f 'g' #{h}` arrived whole), and `daneel alias HOST` takes it from there with
-/// DANEEL_PROMPTED: no shell reads it. `who`: DANEEL_CLIENT's value, between '…' (a format, or a client's name); `host`: @N or a name.
+/// Board 27's "Rename (alias)…": tmux's prompt with what is shown now in it; `daneel alias HOST` takes what was typed from DANEEL_ALIAS_IN_PID
+/// (one variable a client: two prompts at once took each other's text, audit D4e) with DANEEL_PROMPTED. `client`: the client's name and pid,
+/// None in a menu, where tmux knows it; `host`: @N or a name.
 pub(crate) fn alias_prompt(
     program: &str,
-    who: &str,
-    pid: &str,
+    client: Option<(&str, &str)>,
     label: &str,
     name: &str,
     host: &str,
-) -> String {
-    // the template as one "…" string, not a { } block: tmux keeps a block as its commands printed again, which lost the quotes around
-    // %%% (measured on 3.7b: `a"b $(id) c` came to set-environment as three words, and daneel never saw it)
-    // one variable a client (audit D4e: two prompts at once took each other's text); -l: -I is not cut at a comma (audit D4e)
-    let template = format!(
-        "set-environment -gh DANEEL_ALIAS_IN_{pid} \"%%%\" ; run-shell -b \"DANEEL_CLIENT={who} DANEEL_PROMPTED={pid} '{}' alias {host} >/dev/null 2>&1 || :\"",
-        hash(program)
-    );
-    format!(
-        "command-prompt -l -I {} -p {} {}",
-        tmux_quoted(&hash(label)),
-        tmux_quoted(&hash(&format!("alias of {name} (empty: the name):"))),
-        tmux_quoted(&template)
+) -> TmuxLine {
+    let (who, pid) = match client {
+        Some((name, pid)) => (Value::Text(name), Value::Text(pid)),
+        None => (
+            Value::Format("#{client_name}"),
+            Value::Format("#{client_pid}"),
+        ),
+    };
+    TmuxLine::prompt(
+        client.map(|c| c.0),
+        (label, &format!("alias of {name} (empty: the name):")),
+        ("DANEEL_ALIAS_IN_", pid),
+        &[("DANEEL_CLIENT", who), ("DANEEL_PROMPTED", pid)],
+        &ShellLine::new([program, "alias", host]),
     )
 }
 
 impl Reach<'_> {
     /// The panel's popup with these arguments (in both of its sizes: the bar has one popup for a narrow client and one for the rest).
-    fn panel(&self, args: &str) -> String {
-        hash(&self.panel.replace(" @ARGS@", args))
+    fn panel(&self, args: PanelArgs) -> TmuxLine {
+        TmuxLine::of_the_bar(self.panel, args)
     }
 
-    /// This daneel in the background, named the client (run-shell has none).
-    /// Nothing of what it prints, nor a failure's status, reaches tmux: run-shell shows those over the active pane in view mode (hand
-    /// check D4: an export's path took over an agent's pane). Each of these commands tells the client by a toast, failures too, once its
-    /// configuration is read (main.rs `told`); a configuration that does not load is said by `load` there, through the server that ran the item.
-    fn run(&self, args: &str) -> String {
-        format!(
-            "run-shell -b \"DANEEL_CLIENT='#{{client_name}}' '{}' {args} >/dev/null 2>&1 || :\"",
-            hash(self.program)
+    /// This daneel in the background, named the client (run-shell has none). Each of these commands tells the client by a toast, failures too,
+    /// once its configuration is read (main.rs `told`); one that does not load is said by `load` there, through the server that ran the item.
+    fn run(&self, args: &[&str]) -> TmuxLine {
+        TmuxLine::background(
+            &[("DANEEL_CLIENT", Value::Format("#{client_name}"))],
+            &ShellLine::new([self.program].iter().chain(args).copied()),
         )
     }
 }
 
-fn item(label: impl Into<String>, key: &'static str, run: String) -> Entry {
+fn item(label: impl Into<String>, key: &'static str, run: TmuxLine) -> Entry {
     Entry::Item {
         label: label.into(),
         key,
@@ -307,7 +273,7 @@ fn grey(label: impl Into<String>, key: &'static str) -> Entry {
     Entry::Item {
         label: label.into(),
         key,
-        run: String::new(),
+        run: TmuxLine::default(),
         grey: true,
     }
 }
@@ -341,23 +307,23 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     // greyed: why there is nothing to do it to
     let none = |what: &str, why: &str| format!("{what} · {}", unread.as_deref().unwrap_or(why));
     let mut entries = vec![
-        item("Panel", "", r.panel("")),
-        item("Only what asks", "!", r.panel(" asks")),
+        item("Panel", "", r.panel(PanelArgs::None)),
+        item("Only what asks", "!", r.panel(PanelArgs::Asks)),
         Entry::Line,
     ];
     entries.push(if asks + error + done > 0 {
-        item("Next that needs you", "a", r.run("next"))
+        item("Next that needs you", "a", r.run(&["next"]))
     } else {
         grey(none("Next that needs you", "nothing waits"), "a")
     });
-    entries.push(item("Back", "b", r.run("back")));
+    entries.push(item("Back", "b", r.run(&["back"])));
     entries.push(Entry::Line);
     // this machine's: another's done is marked through its service (R1b)
     entries.push(if done_here > 0 {
         item(
             format!("Mark all done seen ({done_here})"),
             "x",
-            r.run("seen --all"),
+            r.run(&["seen", "--all"]),
         )
     } else if done > 0 {
         grey("Mark all done seen · only this machine's (R1b)", "x")
@@ -366,67 +332,48 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     });
     entries.push(match (asks, snoozed) {
         (0, 0) => grey(none("Snooze all asks", "none asks"), "z"),
-        (0, s) => item(format!("Unsnooze all ({s})"), "z", r.run("unsnooze --all")),
-        (a, _) => item(format!("Snooze all asks ({a})"), "z", r.run("snooze --all")),
+        (0, s) => item(
+            format!("Unsnooze all ({s})"),
+            "z",
+            r.run(&["unsnooze", "--all"]),
+        ),
+        (a, _) => item(
+            format!("Snooze all asks ({a})"),
+            "z",
+            r.run(&["snooze", "--all"]),
+        ),
     });
     entries.push(Entry::Line);
     entries.push(grey("Notifications… · not built yet", "N"));
     Menu { title, entries }
 }
 
-/// Doctor in a popup, as the bar's popups; without -E it stays when doctor ends, and Escape or C-c closes it (also while doctor runs). A
-/// tmux command that tmux expands first: `#` doubled.
-/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`). As the bar's panel popup (bar.nix popup): through
-/// run-shell -C, as display-popup does not expand #{client_name} (measured there); -E -E: it stays open when the program fails, to say why.
-pub(crate) fn fix_popup(program: &str, at: usize) -> String {
-    let c = |v: u32| format!("#{v:06x}");
-    format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 60% -T ' what to do ' -e DANEEL_CLIENT=#{{client_name}} '{} fix --popup @{at}'\"",
-        c(theme::ui()),
-        c(theme::panel()),
-        c(theme::panel()),
-        c(theme::text()),
-        wide(80),
-        hash(program)
-    )
+/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`).
+pub(crate) fn fix_popup(program: &str, at: usize) -> Popup {
+    let line = ShellLine::new([program, "fix", "--popup", &format!("@{at}")]);
+    asks("what to do", 80, 60, line)
 }
 
-/// Boards 37-40's settings popup (80% × 84%, board 37), at a section or the first. As fix_popup.
-pub(crate) fn settings_popup(program: &str, section: &str) -> String {
-    let c = |v: u32| format!("#{v:06x}");
-    let at = if section.is_empty() {
-        String::new()
-    } else {
-        format!(" {section}")
-    };
-    format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 84% -T ' settings ' -e DANEEL_CLIENT=#{{client_name}} '{} settings{at}'\"",
-        c(theme::ui()),
-        c(theme::panel()),
-        c(theme::panel()),
-        c(theme::text()),
-        wide(80),
-        hash(program)
-    )
+/// Boards 37-40's settings popup (80% × 84%, board 37), at a section or the first.
+pub(crate) fn settings_popup(program: &str, section: &str) -> Popup {
+    let at = (!section.is_empty()).then_some(section);
+    let line = ShellLine::new([program, "settings"].into_iter().chain(at));
+    asks("settings", 80, 84, line)
 }
 
-/// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast. As fix_popup.
-pub(crate) fn new_popup(program: &str, at: Option<usize>) -> String {
-    let c = |v: u32| format!("#{v:06x}");
-    let on = at.map_or(String::new(), |at| format!(" --on @{at}"));
-    format!(
-        "run-shell -C \"display-popup -E -E -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 80% -T ' new session ' -e DANEEL_CLIENT=#{{client_name}} '{} new --popup{on}'\"",
-        c(theme::ui()),
-        c(theme::panel()),
-        c(theme::panel()),
-        c(theme::text()),
-        wide(90),
-        hash(program)
-    )
+/// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast.
+pub(crate) fn new_popup(program: &str, at: Option<usize>) -> Popup {
+    let at = at.map(|at| format!("@{at}"));
+    let on = at.as_deref().map(|at| ["--on", at]);
+    let line = ShellLine::new(
+        [program, "new", "--popup"]
+            .into_iter()
+            .chain(on.into_iter().flatten()),
+    );
+    asks("new session", 90, 80, line)
 }
 
-/// The new-session popup as tmux's own argv (no run-shell expansion, so no `#` to double), for a tab's machine and folder. The folder goes into
-/// the popup's shell line, quoted.
+/// The same for a tab's machine and folder, as an argv: a folder's name is anything.
 fn new_popup_argv(
     client: &str,
     pane: &str,
@@ -435,72 +382,59 @@ fn new_popup_argv(
     folder: Option<&str>,
     narrow: bool,
 ) -> Vec<String> {
-    let c = |v: u32| format!("#{v:06x}");
-    // quoted for whatever default-shell is: in fish's '…' a \' is an escape, and a folder's name ran as a command (audit B2)
     let args = [program, "new", "--popup", "--on", host];
-    let cmd = daneel_core::quote::join(args.into_iter().chain(folder));
-    [
-        "display-popup".to_owned(),
-        "-c".to_owned(),
-        client.to_owned(),
-        "-t".to_owned(),
-        pane.to_owned(),
-        "-E".to_owned(),
-        "-E".to_owned(),
-        "-b".to_owned(),
-        "rounded".to_owned(),
-        "-S".to_owned(),
-        format!("fg={},bg={}", c(theme::ui()), c(theme::panel())),
-        "-s".to_owned(),
-        format!("bg={},fg={}", c(theme::panel()), c(theme::text())),
-        "-w".to_owned(),
-        if narrow { "100%" } else { "90%" }.to_owned(),
-        "-h".to_owned(),
-        "80%".to_owned(),
-        "-T".to_owned(),
-        " new session ".to_owned(),
-        "-e".to_owned(),
-        format!("DANEEL_CLIENT={client}"),
-        cmd,
-    ]
-    .into()
+    asks(
+        "new session",
+        90,
+        80,
+        ShellLine::new(args.into_iter().chain(folder)),
+    )
+    .argv(client, Some(pane), if narrow { 100 } else { 90 })
 }
 
-pub(crate) fn doctor_popup(program: &str) -> String {
-    let c = |v: u32| format!("#{v:06x}");
-    format!(
-        "display-popup -b rounded -S fg={},bg={} -s bg={},fg={} -w {} -h 80% -T ' doctor ' \"'{}' doctor\"",
-        c(theme::ui()),
-        c(theme::panel()),
-        c(theme::panel()),
-        c(theme::text()),
-        wide(90),
-        hash(program)
-    )
+/// A popup of a program that asks something and acts: it closes with it, and knows its client.
+fn asks(title: &'static str, wide: u8, height: u32, line: ShellLine) -> Popup {
+    Popup {
+        closes: true,
+        wide,
+        height,
+        title: Some(title),
+        named: true,
+        line,
+    }
+}
+
+/// Doctor in a popup, which stays when doctor ends.
+pub(crate) fn doctor_popup(program: &str) -> Popup {
+    Popup {
+        closes: false,
+        named: false,
+        ..asks("doctor", 90, 80, ShellLine::new([program, "doctor"]))
+    }
 }
 
 /// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
-/// what is not built yet is greyed with why. `window` is shown only (its name is the program's: # doubled), `id` is `@N`.
+/// what is not built yet is greyed with why. `window` is shown only (its name is the program's), `id` is `@N`.
 pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
     Menu {
-        title: format!("export {} · {} as", hash(host), hash(window)),
+        title: format!("export {} · {} as", host, window),
         entries: vec![
             item(
                 "Plain text · the pane",
                 "1",
-                r.run(&format!("export {id} --format txt")),
+                r.run(&["export", id, "--format", "txt"]),
             ),
             grey("Markdown transcript · not built yet", "2"),
             item(
                 "Rebuilt screen · its colours",
                 "3",
-                r.run(&format!("export {id} --format ansi")),
+                r.run(&["export", id, "--format", "ansi"]),
             ),
             Entry::Line,
             grey("View it in a tab · not built yet", "v"),
             grey("Copy as Markdown · not built yet", "y"),
             Entry::Line,
-            grey(format!("saved to {}", hash(dir)), ""),
+            grey(format!("saved to {}", dir), ""),
         ],
     }
 }
@@ -509,7 +443,7 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
 /// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
 /// `label`: what is shown for it (hosts.<n>.alias, or its name).
 pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r: &Reach) -> Menu {
-    let n = hash(label);
+    let n = label;
     let said = match s {
         HostState::Here => "here",
         HostState::Online => "online",
@@ -521,18 +455,22 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
     let mut entries = vec![item(
         format!("Panel for {n}"),
         "",
-        r.panel(&format!(" --host @{at}")),
+        r.panel(PanelArgs::Host(at)),
     )];
     // board 44: only where a person must act; board 27 gives it no key
     if s == HostState::Auth {
-        entries.push(item("What to do…", "", fix_popup(r.program, at)));
+        entries.push(item(
+            "What to do…",
+            "",
+            TmuxLine::popup(&fix_popup(r.program, at)),
+        ));
     }
     // board 27: online and here; elsewhere greyed with why (the title)
     if matches!(s, HostState::Here | HostState::Online) {
         entries.push(item(
             format!("New session on {n}…"),
             "n",
-            new_popup(r.program, Some(at)),
+            TmuxLine::popup(&new_popup(r.program, Some(at))),
         ));
     } else {
         entries.push(grey(format!("New session on {n}…"), "n"));
@@ -543,35 +481,36 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         s,
         HostState::Reconnecting | HostState::Auth | HostState::Off
     ) {
-        entries.push(item("Retry now", "C", r.run(&format!("connect @{at}"))));
+        entries.push(item(
+            "Retry now",
+            "C",
+            r.run(&["connect", &format!("@{at}")]),
+        ));
     }
-    entries.push(item("Doctor", "D", doctor_popup(r.program)));
+    entries.push(item(
+        "Doctor",
+        "D",
+        TmuxLine::popup(&doctor_popup(r.program)),
+    ));
     entries.push(Entry::Line);
     entries.push(item(
         "Rename (alias)…",
         "r",
-        alias_prompt(
-            r.program,
-            "'#{client_name}'",
-            "#{client_pid}",
-            label,
-            &h.name,
-            &format!("@{at}"),
-        ),
+        alias_prompt(r.program, None, label, &h.name, &format!("@{at}")),
     ));
     // board 27: for this client only (own::hide); "here" has no H
     if s != HostState::Here {
         entries.push(if hidden {
-            item("Show in bar", "H", r.run(&format!("show @{at}")))
+            item("Show in bar", "H", r.run(&["show", &format!("@{at}")]))
         } else {
-            item("Hide from bar", "H", r.run(&format!("hide @{at}")))
+            item("Hide from bar", "H", r.run(&["hide", &format!("@{at}")]))
         });
     }
     // the hosts section; the host's own row comes with D6d's table
     entries.push(item(
         format!("Settings for {n}…"),
         ",",
-        settings_popup(r.program, "hosts"),
+        TmuxLine::popup(&settings_popup(r.program, "hosts")),
     ));
     Menu { title, entries }
 }
@@ -582,16 +521,28 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         .iter()
         .filter(|h| matches!(state_of(h, own), HostState::Here | HostState::Online))
         .count();
-    let here = own.map_or(String::new(), |o| format!(" · {}", hash(o)));
+    let here = own.map_or(String::new(), |o| format!(" · {}", o));
     let s = if hosts.len() == 1 { "" } else { "s" };
     let title = format!("daneel{here} · {} host{s}, {online} online", hosts.len());
     let entries = vec![
-        item("Daneel panel", "", r.panel("")),
-        item("Command palette", ":", hash(r.palette)),
-        item("New session…", "n", new_popup(r.program, None)),
+        item("Daneel panel", "", r.panel(PanelArgs::None)),
+        item(
+            "Command palette",
+            ":",
+            TmuxLine::of_the_bar(r.palette, PanelArgs::None),
+        ),
+        item(
+            "New session…",
+            "n",
+            TmuxLine::popup(&new_popup(r.program, None)),
+        ),
         Entry::Line,
-        item("Keys and help", "?", r.panel(" --keys")),
-        item("Settings…", ",", settings_popup(r.program, "")),
+        item("Keys and help", "?", r.panel(PanelArgs::Keys)),
+        item(
+            "Settings…",
+            ",",
+            TmuxLine::popup(&settings_popup(r.program, "")),
+        ),
     ];
     Menu { title, entries }
 }
@@ -602,7 +553,11 @@ pub fn bar_unloaded(r: &Reach) -> Menu {
     Menu {
         title: "daneel · the configuration does not load".to_owned(),
         entries: vec![
-            item("Settings…", "", settings_popup(r.program, "")),
+            item(
+                "Settings…",
+                "",
+                TmuxLine::popup(&settings_popup(r.program, "")),
+            ),
             Entry::Line,
             grey(format!("Daneel panel{WHY}"), "g"),
             grey(format!("Command palette{WHY}"), ":"),
@@ -649,7 +604,12 @@ impl Menu {
         .map(|s| (*s).to_owned())
         .collect();
         let mut t = String::new();
-        let _ = write!(t, "#[fg={}]#[bold]{}", c(theme::ui()), self.title);
+        let _ = write!(
+            t,
+            "#[fg={}]#[bold]{}",
+            c(theme::ui()),
+            drawn(&self.title, 1)
+        );
         a.push(t);
         for e in &self.entries {
             match e {
@@ -661,12 +621,12 @@ impl Menu {
                     grey,
                 } => {
                     a.push(if *grey {
-                        format!("-{label}")
+                        format!("-{}", drawn(label, 1))
                     } else {
-                        label.clone()
+                        drawn(label, 1)
                     });
                     a.push((*key).to_owned());
-                    a.push(run.clone());
+                    a.push(run.as_str().to_owned());
                 }
             }
         }
@@ -686,12 +646,13 @@ mod tests {
     #[test]
     fn popups_take_the_whole_width_under_80_columns() {
         for (popup, pct) in [
-            (fix_popup("/bin/daneel", 1), 80),
-            (settings_popup("/bin/daneel", ""), 80),
-            (new_popup("/bin/daneel", None), 90),
-            (doctor_popup("/bin/daneel"), 90),
+            (TmuxLine::popup(&fix_popup("/bin/daneel", 1)), 80),
+            (TmuxLine::popup(&settings_popup("/bin/daneel", "")), 80),
+            (TmuxLine::popup(&new_popup("/bin/daneel", None)), 90),
+            (TmuxLine::popup(&doctor_popup("/bin/daneel")), 90),
         ] {
-            let want = format!("-w #{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}} ");
+            let want = format!("-w \\\"#{{?#{{e|<|:#{{client_width}},80}},100%,{pct}%}}\\\" ");
+            let popup = popup.as_str();
             assert!(popup.contains(&want), "{popup}");
         }
         for (narrow, want) in [(true, "100%"), (false, "90%")] {
@@ -824,14 +785,17 @@ mod tests {
                 expect.push(("", false));
                 let m = host_menu(&h, s);
                 let run = m.entries.iter().find_map(|e| match e {
-                    Entry::Item { label, run, .. } if label == "What to do…" => Some(run.clone()),
+                    Entry::Item { label, run, .. } if label == "What to do…" => {
+                        Some(run.as_str())
+                    }
                     _ => None,
                 });
                 let run = run.expect("What to do…");
                 assert!(
                     run.starts_with("run-shell -C \"display-popup -E -E ")
-                        && run
-                            .contains("-e DANEEL_CLIENT=#{client_name} '/bin/daneel fix --popup @"),
+                        && run.contains(
+                            r#"-e \"DANEEL_CLIENT=#{client_name}\" \"/bin/daneel fix --popup @"#
+                        ),
                     "{run}"
                 );
             }
@@ -851,20 +815,12 @@ mod tests {
     /// Audit D4e: a ~ first in "…" is a home directory to tmux; the prompt's -I is not cut at a comma (-l); one variable a client.
     #[test]
     fn the_alias_prompt() {
-        assert_eq!(super::tmux_quoted("~dev"), r#""\~dev""#);
-        assert_eq!(super::tmux_quoted(r#"a"b $x\"#), r#""a\"b \$x\\""#);
-        let p = super::alias_prompt(
-            "/bin/daneel",
-            "'#{client_name}'",
-            "#{client_pid}",
-            "~a,b",
-            "host-a",
-            "@1",
-        );
+        let p = super::alias_prompt("/bin/daneel", None, "~a,b", "host-a", "@1");
+        let p = p.as_str();
         assert!(p.starts_with(r#"command-prompt -l -I "\~a,b" "#), "{p}");
         assert!(
             p.contains("DANEEL_ALIAS_IN_#{client_pid} ")
-                && p.contains("DANEEL_PROMPTED=#{client_pid} "),
+                && p.contains("DANEEL_PROMPTED='#{client_pid}' "),
             "{p}"
         );
     }
@@ -882,7 +838,7 @@ mod tests {
                         key,
                         run,
                         grey,
-                    } if *key == "H" && !grey => Some((label.clone(), run.clone())),
+                    } if *key == "H" && !grey => Some((label.clone(), run.as_str().to_owned())),
                     _ => None,
                 })
                 .collect()
@@ -979,21 +935,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_path_a_shell_would_misread_is_refused() {
-        assert!(shell_safe("/nix/store/abc-daneel-0.1/bin/daneel"));
-        for bad in [
-            "/tmp/x'; rm -rf ~; '",
-            "/a$b",
-            "/a`b`",
-            "/a\\b",
-            "/a\"b",
-            "/a\nb",
-        ] {
-            assert!(!shell_safe(bad), "{bad:?}");
-        }
-    }
-
     /// What reaches tmux: the panel's arguments in its popup, a name's # doubled in labels and titles, a greyed label after `-`, an empty
     /// label for a line, the clicked client's pane; no name in a command (the host goes as `@N`, its place on the bar).
     #[test]
@@ -1003,13 +944,16 @@ mod tests {
         let a = m.argv("client-1", "12", "%3");
         assert_eq!(&a[..4], ["display-menu", "-O", "-M", "-b"]);
         assert!(a.windows(2).any(|w| w == ["-t", "%3"]), "{a:?}");
-        assert!(a.iter().any(|s| s.ends_with("host-##x — online")), "{a:?}");
-        assert!(a.iter().any(|s| s == "New session on host-##x…"), "{a:?}");
+        assert!(
+            a.iter().any(|s| s.ends_with("host-####x — online")),
+            "{a:?}"
+        );
+        assert!(a.iter().any(|s| s == "New session on host-####x…"), "{a:?}");
         assert!(a.iter().any(|s| s == "PANEL --host @2 ##{x}"), "{a:?}");
         let off = host_menu(&h, HostState::Off).argv("client-1", "12", "%3");
         assert!(
             off.iter()
-                .any(|s| s.contains("' connect @2 >/dev/null 2>&1 || :\"")),
+                .any(|s| s.contains(" connect @2 >/dev/null 2>&1 || :\"")),
             "{off:?}"
         );
         assert!(

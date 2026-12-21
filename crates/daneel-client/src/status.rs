@@ -1502,7 +1502,9 @@ pub(crate) mod tests {
             back: true,
         };
         let b = bar(&[host(None, Some(c)), host(Some(&off), None)], None, true);
-        let popup = crate::menu::settings_popup("daneel", "bar");
+        let popup = crate::menu::settings_popup("daneel", "bar")
+            .argv("c", None, 80)
+            .join(" ");
         let all = [b.hosts, b.counts, counts(c, true, [true; 4]), popup].join("\n");
         theme::install(&DARK, "dark", false, false);
         let mut own_dark: Vec<u32> = DARK_EXTRAS.array().to_vec();

@@ -1003,7 +1003,8 @@ fn mark_seen_from_a_tab() {
     let cmd = format!("DANEEL_CLIENT='#{{client_name}}' {bin} seen {w}");
     d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
     d.press(0, &["C-b", "Y"]);
-    d.said("web #x · seen");
+    // the log has the command: its # doubled, as tmux draws a message
+    d.said("web ##x · seen");
     d.wait(&["display-message", "-p", "-t", &w, "[#{@claude}]"], |v| {
         v.trim() == "[]"
     });
