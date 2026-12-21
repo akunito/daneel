@@ -6,7 +6,7 @@
  Keys             0     host-b  hb      on  host-b.example.org  streamed   —             —        —             false → true                |
  Theme           20   ● host-c  host-c  on  host-c              installed  —             —        —                                         |
  Motion           0     ⏎ edit a cell · tab cell · + add host · D doctor · X remove                           A apply  U revert all         |
- Notifications    0     hosts.host-b.alias · what the bar, the panel and the menus show for it; the name sta… reload service after apply    |
+ Notifications    0     hosts.host-b.alias · what the bar, the panel and the menus show for it; the name sta… apply reloads · snoozes end   |
  Privacy & expo…  0                                                                                                                         |
  Plugins          0     every host             value                                     source      scope    writes are atomic, comments   |
  Advanced         0     poll.interval_ms       2000                                      config.toml shared   kept; a linked file is never  |
@@ -37,7 +37,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaccaaaaaaaaaaaaaaaaaaaaaaccccccccaaacaaaa
 aaaaaaaaaaaaaaaaaaaaaaddddddddddeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaabaaaaaaaaaccccccaabbaaaaaaaaaaaaaaaaaaaaaacccccccccaacaaaaaaaaaaaaacaaaaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccaccccccccccccccccccccccccccaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccacccccccccccccccccccccccccccaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaccccccccccaaaaaaaaaaaaacccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccaaaaaacccccaaaacccccccccccccccccccccccccccaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccaccccccaaaccccccccccccccccccccccccccccaa|
