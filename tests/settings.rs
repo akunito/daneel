@@ -427,7 +427,7 @@ fn it_captures_a_default_key_on_a_linked_config_into_local() {
     });
     p.sees("daneel settings › keys");
     goto(&p, "panel.keys.snooze");
-    p.sees("set in Nix · ⏎ or E writes local.toml · y copy as Nix");
+    p.sees("read-only here · ⏎ or E writes local.toml");
     p.send(&["Enter"]);
     p.sees("capturing · press the new key");
     p.text("W");

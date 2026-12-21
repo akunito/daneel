@@ -343,6 +343,28 @@ fn the_selection_stays_on_its_pane() {
     wait_for(&s, |t| t.contains("rc 0"));
 }
 
+/// Release check of f893cde: with the user unit there, what starts the service is systemd, and the panel says that, whole on 45 columns.
+#[test]
+#[cfg(target_os = "linux")]
+fn it_says_how_the_service_is_started_here() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("unit", 45, 12, r#"{"hosts":{"host-a":{}}}"#);
+    let runtime = s.root().join("r");
+    run(&s, s.root(), &runtime);
+    wait_for(&s, |t| {
+        t.contains("no service is running: daneel client run")
+    });
+    let units = s.root().join("c/systemd/user");
+    std::fs::create_dir_all(&units).expect("mkdir");
+    std::fs::write(units.join("daneel.service"), "").expect("write");
+    // the same panel sees it, too
+    wait_for(&s, |t| {
+        t.contains("no service: systemctl --user start daneel")
+    });
+}
+
 #[test]
 fn every_way_to_close_it() {
     if !tmux_present() {

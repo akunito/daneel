@@ -25,7 +25,7 @@ impl Answer {
     pub fn trouble(&self) -> Option<&'static str> {
         match self {
             Answer::Hosts(_) => None,
-            Answer::NoService => Some("no service is running: daneel client run"),
+            Answer::NoService => Some(crate::no_service()),
             Answer::OtherConfig => Some("old settings: daneel client reload"),
             Answer::OtherVersion => Some("another version: daneel client reload"),
             Answer::Silent => Some("the service does not answer"),

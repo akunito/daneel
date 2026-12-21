@@ -1711,9 +1711,12 @@ impl Settings {
     /// `+`: step 1. A key of the hosts' shared file, so a read-only one refuses here, not after the typing.
     fn start_adding(&mut self) -> Option<Ask> {
         if let Some(why) = self.locked(Scope::Shared) {
-            self.said = Some(format!(
-                "hosts are shared, and config.toml is read-only here: {why}"
-            ));
+            // where a host goes instead, for whoever has this popup before them: no option of the command line, and E is for a value
+            self.said = Some(if why.contains("Home Manager") {
+                "Home Manager writes config.toml: add the host there, programs.daneel.settings.hosts.NAME.ssh = \"ALIAS\";".to_owned()
+            } else {
+                "hosts go into config.toml, and that is not Daneel's to write here: add the host by hand".to_owned()
+            });
             return None;
         }
         let (_, default) = Self::deliver_words();
@@ -2651,7 +2654,9 @@ enum Turn {
 }
 
 /// Nothing to tell when the popup is gone: a service reads the files when it starts.
-const NO_SERVICE: &str = "no service is running";
+fn no_service() -> &'static str {
+    daneel_client::no_service()
+}
 
 /// The service reads the configuration again, in a thread that wakes the loop when it is done: one at a time (audit of hc5: the second of two at
 /// once found no service in the gap of the first one's restart, and the first one's own check met settings newer than its own).
@@ -2696,7 +2701,7 @@ impl Reloads<'_> {
                             matches!(daneel_client::running(&r), daneel_client::Running::None)
                         });
                     let result = if none {
-                        Err(NO_SERVICE.to_owned())
+                        Err(no_service().to_owned())
                     } else {
                         reload()
                     };
@@ -2776,7 +2781,11 @@ impl Reloads<'_> {
             };
             match heard {
                 Some(Heard::Reloaded(done, keys, result)) => {
-                    wrong = result.as_ref().err().filter(|e| *e != NO_SERVICE).cloned();
+                    wrong = result
+                        .as_ref()
+                        .err()
+                        .filter(|e| *e != no_service())
+                        .cloned();
                     self.heard(s, done, keys, result);
                 }
                 Some(Heard::Doctor(..)) => {}
@@ -3681,7 +3690,7 @@ pub(crate) mod tests {
     #[test]
     fn the_note_of_a_locked_row_says_what_writes_local() {
         let mut s = keyed();
-        s.locked = vec![(Scope::Machine, "set in Nix".to_owned())];
+        s.locked = vec![(Scope::Machine, "set it in Home Manager".to_owned())];
         select(&mut s, "panel.keys.up");
         let t = screen_at(&s, 140, 45);
         assert!(
@@ -4860,6 +4869,38 @@ pub(crate) mod tests {
     }
 
     /// `+` does nothing outside the table, while searching or typing.
+    /// Release check of f893cde: who writes the file decides the words, and the column has them whole.
+    #[test]
+    fn a_locked_file_is_said_as_what_it_is() {
+        for (why, column, note) in [
+            (
+                "set it in Home Manager",
+                " nix ",
+                "set in Nix · ⏎ or E writes local.toml · y copy as Nix",
+            ),
+            (
+                "change it there",
+                " read-only ",
+                "read-only here · ⏎ or E writes local.toml",
+            ),
+        ] {
+            let mut s = keyed();
+            s.locked = vec![(Scope::Machine, why.to_owned())];
+            select(&mut s, "panel.keys.open");
+            for w in [100, 140] {
+                let t = screen_at(&s, w, 45);
+                assert!(
+                    t.contains(column) && t.contains(note.split(" · y").next().unwrap_or(note)),
+                    "{w}:\n{t}"
+                );
+                assert!(
+                    !t.contains("read-on…") && (why.contains("Home") || !t.contains("Nix ·")),
+                    "{w}:\n{t}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn plus_is_for_the_table_only() {
         let mut s = table();
@@ -4871,15 +4912,20 @@ pub(crate) mod tests {
         s.key(Key::Char('+'));
         assert!(s.adding.is_none());
         assert_eq!(s.search.as_deref(), Some("+"));
-        let mut s = table();
-        s.locked = vec![(Scope::Shared, "linked".to_owned())];
-        s.key(Key::Char('+'));
-        assert!(s.adding.is_none());
-        assert!(
-            s.said.as_deref().is_some_and(|t| t.contains("read-only")),
-            "{:?}",
-            s.said
-        );
+        for (why, says) in [
+            (
+                "set it in Home Manager",
+                "programs.daneel.settings.hosts.NAME.ssh",
+            ),
+            ("change it there", "add the host by hand"),
+        ] {
+            let mut s = table();
+            s.locked = vec![(Scope::Shared, why.to_owned())];
+            s.key(Key::Char('+'));
+            assert!(s.adding.is_none());
+            let said = s.said.as_deref().unwrap_or_default();
+            assert!(said.contains(says) && !said.contains("--"), "{said}");
+        }
     }
 
     /// The ssh line starts as the name; the offers are the caller's names that are not hosts; up and down choose, typing leaves the choice.
@@ -5487,7 +5533,7 @@ pub(crate) mod tests {
     #[test]
     fn leaving_waits_for_the_reload() {
         for (says, told) in [
-            (Err(NO_SERVICE.to_owned()), None),
+            (Err(no_service().to_owned()), None),
             (Ok(()), None),
             (
                 Err("no answer".to_owned()),

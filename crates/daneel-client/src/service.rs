@@ -2152,10 +2152,7 @@ pub fn snooze(
     let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {
-            return Err(Error::new(
-                Code::NoService,
-                "no service is running: daneel client run",
-            ));
+            return Err(Error::new(Code::NoService, crate::no_service()));
         }
         // An older one reads 64 bytes and closes on the rest (the audit measured ECONNRESET on Linux).
         Err(e) if e.kind() == ConnectionReset => return Err(older()),

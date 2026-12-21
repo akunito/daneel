@@ -24,6 +24,7 @@ pub mod own;
 pub mod panel;
 mod pulse;
 mod service;
+mod start;
 mod status;
 pub mod toast;
 
@@ -36,6 +37,7 @@ pub use service::{
     Running, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now, running,
     serve, snooze, status_line, toast as send_toast,
 };
+pub use start::{no_service, start};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 
 use daneel_core::config::{Config, Host};

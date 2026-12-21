@@ -631,7 +631,13 @@ impl Settings {
         };
         let common = common_prefix(names());
         let longest = names().map(str::len).max().unwrap_or(0);
-        let scope = if mw >= 44 { 8 } else { 0 };
+        // "read-only" is a column longer than a scope's name (release check of f893cde: it was "read-on…")
+        let only = self.locked.iter().any(|(s, _)| !self.linked(*s));
+        let scope = if mw >= 44 {
+            8 + 2 * usize::from(only)
+        } else {
+            0
+        };
         let (strip, sw, cw) = [
             (0, wide, scope),
             (0, 12, scope),
@@ -761,12 +767,19 @@ impl Settings {
                 trouble_style(),
             ));
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
+            // the file may be somebody else's without being Nix's
+            let nix = sel.is_some_and(|s| self.linked(s.scope));
             notes.push((
-                if self.locked(Scope::Local).is_none() {
-                    theme::keys_text("set in Nix · ⏎ or E writes local.toml · y copy as Nix")
-                        .into_owned()
-                } else {
-                    "set in Nix · read-only here · y copy as Nix".to_owned()
+                match (nix, self.locked(Scope::Local).is_none()) {
+                    (true, true) => {
+                        theme::keys_text("set in Nix · ⏎ or E writes local.toml · y copy as Nix")
+                            .into_owned()
+                    }
+                    (true, false) => "set in Nix · read-only here · y copy as Nix".to_owned(),
+                    (false, true) => {
+                        theme::keys_text("read-only here · ⏎ or E writes local.toml").into_owned()
+                    }
+                    (false, false) => "read-only here".to_owned(),
                 },
                 dim_style(),
             ));
@@ -910,7 +923,7 @@ impl Settings {
             }
             if with_scope {
                 let s = match self.locked(fld.scope) {
-                    Some(why) if why.contains("Home Manager") => "nix",
+                    Some(_) if self.linked(fld.scope) => "nix",
                     Some(_) => "read-only",
                     None => scope_word(fld.scope),
                 };
@@ -1440,7 +1453,15 @@ impl Settings {
                     format!("{} {m} · Apply waits until it is", theme::glyph("✗")),
                     trouble_style(),
                 ),
-                (_, Some(_), _) => ("set in Nix · read-only here".to_owned(), dim_style()),
+                (_, Some(_), _) => (
+                    if scope.is_some_and(|s| self.linked(s)) {
+                        "set in Nix · read-only here"
+                    } else {
+                        "read-only here"
+                    }
+                    .to_owned(),
+                    dim_style(),
+                ),
                 (_, _, Some(k)) => {
                     let d = k
                         .default

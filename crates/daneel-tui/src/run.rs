@@ -294,7 +294,7 @@ pub fn run(
                                         "restart the service: it does not know snooze",
                                     ),
                                     Err(e) if e.code == Code::NoService => {
-                                        Cow::Borrowed("no service is running: daneel client run")
+                                        Cow::Borrowed(daneel_client::no_service())
                                     }
                                     Err(_) => Cow::Borrowed("the service did not take it"),
                                 },

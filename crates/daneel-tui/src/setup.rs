@@ -861,7 +861,11 @@ pub fn popup(
                                     file: format!("{}: what to add there instead", e.message),
                                     diff: nix_lines(&tree),
                                 });
-                                managed = Some(e);
+                                // import's own words name an option of the command line
+                                managed = Some(Error {
+                                    human: Some("the lines to add were shown: put them there, then daneel doctor".to_owned()),
+                                    ..e
+                                });
                             }
                             Err(e) => {
                                 let todo = e
@@ -920,7 +924,7 @@ pub fn popup(
                         Some(daneel_client::Running::Values(_) | daneel_client::Running::Older) => {
                             "daneel client reload"
                         }
-                        _ => "daneel client run",
+                        _ => daneel_client::start(),
                     };
                     let mut said = format!(
                         "configuration written · {} host{} on · {next}",

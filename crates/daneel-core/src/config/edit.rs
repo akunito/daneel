@@ -113,8 +113,8 @@ pub fn set_plan(dir: &Path, plan: &[(Scope, Edits)], dry: bool) -> Result<Planne
             Some(at) => at,
             None => {
                 let first = &edits[0].0;
-                let nix = || nix_line(&[first.as_str()], None, first);
-                let before = current(dir, &file, &nix).map_err(|e| e.at(first.clone()))?;
+                let before =
+                    current(dir, &file, &popup_nix, POPUP_ELSE).map_err(|e| e.at(first.clone()))?;
                 let text = before.clone().unwrap_or_default();
                 files.push((file.clone(), local, before, text));
                 files.len() - 1
@@ -130,7 +130,11 @@ pub fn set_plan(dir: &Path, plan: &[(Scope, Edits)], dry: bool) -> Result<Planne
                 )
                 .human("apply the machine keys before taking the name out, or set them in local.toml (E)"));
             }
-            (Scope::Machine, _) => machine_prefix(dir)?,
+            // the popup's words where it has no name; a configuration that does not load says its own
+            (Scope::Machine, _) => machine_prefix(
+                dir,
+                "give this machine a name (General, self.name), or override it here in local.toml (E)",
+            )?,
             _ => Vec::new(),
         };
         let mut text = std::mem::take(&mut files[at].3);
@@ -198,6 +202,12 @@ pub fn set_plan(dir: &Path, plan: &[(Scope, Edits)], dry: bool) -> Result<Planne
     })
 }
 
+/// The settings popup's words, where the command line names its options (release check of f893cde: "use --scope local" means nothing in a popup).
+fn popup_nix() -> String {
+    "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)".to_owned()
+}
+const POPUP_ELSE: &str = ", or override it here in local.toml (E)";
+
 /// Whether a scope's file may be written here, as set and Apply would find it: an error that says why not (Home Manager's link, a .json
 /// beside it), with what to do instead. The settings popup marks those fields read-only before anything is typed.
 pub fn writable(dir: &Path, scope: Scope) -> Result<(), Error> {
@@ -206,10 +216,13 @@ pub fn writable(dir: &Path, scope: Scope) -> Result<(), Error> {
     } else {
         "config"
     };
-    let nix = || {
-        "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)".to_owned()
-    };
-    current(dir, &dir.join(format!("{name}.toml")), &nix).map(|_| ())
+    current(
+        dir,
+        &dir.join(format!("{name}.toml")),
+        &popup_nix,
+        POPUP_ELSE,
+    )
+    .map(|_| ())
 }
 
 /// The line Home Manager needs for a key set to a text (the settings popup's y, D6): `programs.daneel.settings.KEY = VALUE;`, typed by kind.
@@ -402,7 +415,7 @@ pub fn import(
     };
     let (old, new) = (tree_of(c.before.as_deref()), tree_of(Some(&c.text)));
     let prefix: Vec<String> = match scope {
-        Scope::Machine => machine_prefix(dir)?,
+        Scope::Machine => machine_prefix(dir, CLI_UNNAMED)?,
         _ => Vec::new(),
     };
     let at = |t: &Json, k: &str| -> Option<Json> {
@@ -480,13 +493,16 @@ fn path_in(text: &str, path: &[&str]) -> bool {
     path.iter().try_fold(&tree, |v, k| v.get(k)).is_some()
 }
 
-fn machine_prefix(dir: &Path) -> Result<Vec<String>, Error> {
+const CLI_UNNAMED: &str = "set self.name in local.toml, or use --scope shared or local";
+
+/// `unnamed`: what to do where self.name is not set, in the words of where it is read; a configuration that does not load says its own.
+fn machine_prefix(dir: &Path, unnamed: &str) -> Result<Vec<String>, Error> {
     let me = Layers::load_any(dir)?.config()?.self_name.ok_or_else(|| {
         Error::new(
             Code::ConfigInvalid,
             "the machine scope is the table of self.name, which is not set",
         )
-        .human("set self.name in local.toml, or use --scope shared or local")
+        .human(unnamed)
     })?;
     Ok(vec!["machine".to_owned(), me])
 }
@@ -547,10 +563,10 @@ fn change_many(
     };
     // One key: the error is about it. An import: about the file, not its first key (closing audit L7).
     let about = |e: Error| if edits.len() == 1 { e.at(key) } else { e };
-    let before = current(dir, &file, &nix).map_err(about)?;
+    let before = current(dir, &file, &nix, ", or use --scope local").map_err(about)?;
     let mut layers = Layers::load_any(dir)?;
     let prefix = match scope {
-        Scope::Machine => machine_prefix(dir).map_err(about)?,
+        Scope::Machine => machine_prefix(dir, CLI_UNNAMED).map_err(about)?,
         _ => Vec::new(),
     };
     let mut text = before.clone().unwrap_or_default();
@@ -683,7 +699,13 @@ pub fn nix_str(s: &str) -> String {
 }
 
 /// What the file of a change says now; `None`: there is no such file. An error if it is not a file to write to.
-fn current(dir: &Path, file: &Path, nix: &dyn Fn() -> String) -> Result<Option<String>, Error> {
+/// `else_where`: what else to do where another file is in its place, in the caller's words.
+fn current(
+    dir: &Path,
+    file: &Path,
+    nix: &dyn Fn() -> String,
+    else_where: &str,
+) -> Result<Option<String>, Error> {
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("local");
     let json = dir.join(format!("{stem}.json"));
     if std::fs::symlink_metadata(&json).is_ok() {
@@ -700,7 +722,7 @@ fn current(dir: &Path, file: &Path, nix: &dyn Fn() -> String) -> Result<Option<S
             // A config.toml beside it would make the configuration fail to load: a person decides which file stays.
             (
                 format!("is there; a {stem}.toml beside it would make two"),
-                "change it there, or use --scope local".to_owned(),
+                format!("change it there{else_where}"),
             )
         };
         return Err(
@@ -765,7 +787,7 @@ impl Change {
         let temp = dir.join(format!(".{name}.{}", std::process::id()));
         let written = self.write_to(&temp).map_err(fail).and_then(|()| {
             // Somebody else may have been quicker.
-            if current(dir, &self.file, &String::new)? != self.before {
+            if current(dir, &self.file, &String::new, "")? != self.before {
                 return Err(Error::new(
                     Code::ConfigWrite,
                     format!("{} has just changed; nothing was done", self.file.display()),

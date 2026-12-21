@@ -1242,6 +1242,52 @@ fn a_plan_without_a_name_has_no_machine_table() {
     assert!(e.human.is_some());
 }
 
+/// Release check of f893cde: the settings popup said "use --scope local". What its checks and its Apply can say names no option of the command
+/// line; `config set`, which has them, does.
+#[test]
+fn the_popups_errors_name_no_option() {
+    use daneel_core::config::edit::{set_plan, writable};
+    use daneel_core::config::keys::Scope;
+    let one = |s, k: &str, v: &str| vec![(s, vec![(k.to_owned(), Some(v.to_owned()))])];
+    let d = Dir::new("popup-words");
+    d.put("config.json", "{}");
+    let mut said = vec![
+        writable(&d.0, Scope::Shared).expect_err("a json"),
+        set_plan(&d.0, &one(Scope::Shared, "hosts.host-a.ssh", "a"), true).expect_err("a json"),
+        set_plan(&d.0, &one(Scope::Shared, "self.name", "a"), true).expect_err("a json"),
+    ];
+    let d = Dir::new("popup-words-nix");
+    std::os::unix::fs::symlink("/nix/store/none/config.json", d.0.join("config.json"))
+        .expect("link");
+    said.push(writable(&d.0, Scope::Machine).expect_err("linked"));
+    said.push(
+        set_plan(&d.0, &one(Scope::Shared, "hosts.host-a.ssh", "a"), true).expect_err("linked"),
+    );
+    let d = Dir::new("popup-words-noname");
+    said.push(
+        set_plan(&d.0, &one(Scope::Machine, "bar.clock", "false"), true).expect_err("no name"),
+    );
+    said.push(
+        set_plan(&d.0, &one(Scope::Shared, "self.name", "a"), true).expect_err("this machine's"),
+    );
+    for e in &said {
+        let words = format!("{} {}", e.message, e.human.as_deref().unwrap_or_default());
+        assert!(
+            !words.contains("--") && !words.contains("daneel config"),
+            "{words}"
+        );
+    }
+    assert_eq!(
+        said.iter()
+            .filter(|e| e
+                .human
+                .as_deref()
+                .is_some_and(|h| h.contains("local.toml (E)")))
+            .count(),
+        6
+    );
+}
+
 /// Re-review 3: what the settings popup offers as an ssh value is what the configuration accepts as one.
 #[test]
 fn an_ssh_value_is_a_word_ssh_takes() {
