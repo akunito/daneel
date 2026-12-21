@@ -7,6 +7,9 @@ use std::time::Instant;
 /// How long what x or z did may take to show: a poll of the service and the panel's own.
 const ACTED: std::time::Duration = std::time::Duration::from_secs(10);
 /// Said instead of acting on what news put under the cursor (F0).
+/// Before the first answer.
+pub(crate) const ASKING: &str = "asking the service…";
+
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
 /// What comes after a key.
@@ -232,7 +235,7 @@ impl Panel {
             only_host: None,
             hosts: Vec::new(),
             hay: Vec::new(),
-            trouble: Some("asking the service…"),
+            trouble: Some(ASKING),
             filter: String::new(),
             typing: false,
             help: false,
@@ -321,10 +324,7 @@ impl Panel {
                 self.missed_arrange();
                 None
             }
-            Answer::NoService => Some("no service is running: daneel client run"),
-            Answer::OtherConfig => Some("restart the service: its settings are old"),
-            Answer::OtherVersion => Some("restart the service: it is another version"),
-            Answer::Silent => Some("the service does not answer"),
+            other => other.trouble(),
         };
         if self.trouble.is_some() {
             for h in &mut self.hosts {

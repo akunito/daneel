@@ -408,10 +408,10 @@ in
   unpane = pane.undo ++ drag.paneUndo;
   bind = "bind g { ${panelCommand} }";
   # the next agent that waits for somebody, on any machine (board Main); the client is named, as run-shell's has none
-  next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next" }'';
+  next = ''bind a { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} next >/dev/null 2>&1 || :" }'';
   # back to where the chain of prefix a began (daneel back); and the tab menu of the current tab from the keyboard (the right-click's twin)
   palette = "bind v { ${paletteCommand} }";
-  back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back" }'';
+  back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back >/dev/null 2>&1 || :" }'';
   # a double click on a tab renames it (board Rename)
   # mouse.double_click: rename, or off (tmux binds nothing there)
   doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${lib.replaceStrings [ "##{" ] [ "#{" ] (rename "#{window_id}" "#{window_index}" "")} } }'';

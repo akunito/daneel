@@ -1928,18 +1928,22 @@ fn buttons_lab_with(
     let calls = l.h.path("calls-fifo");
     std::fs::create_dir_all(&calls).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\nif [ -f '{slow}' ]; then sleep 0.4; fi\nv=\"$*\"; id=$((6+${{n:-1}}))\ncase \" $* \" in *' -r '*) id=${{v#* -r }}; id=${{id%% *}} ;; esac\necho $id\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
+        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\nif [ -f '{slow}' ]; then sleep 0.4; fi\nv=\"$*\"; id=$((6+${{n:-1}}))\ncase \" $* \" in *' -r '*) id=${{v#* -r }}; id=${{id%% *}} ;; esac\nif [ -f '{next}' ]; then id=$(cat '{next}'); fi\necho $id\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
         said = said.display(),
         fail = l.h.path("fail-next").display(),
         slow = l.h.path("slow-id").display(),
+        next = l.h.path("next-id").display(),
         dir = calls.display()
     );
-    // records its calls; while `busctl-hangs` exists it does not answer in time, while `busctl-fails` does it fails
+    // records its calls; while `busctl-hangs` exists it does not answer in time, while `busctl-fails` does it fails, and with
+    // `busctl-gone` it says what busctl prints for an error the bus answers (measured, systemd 260: `Call failed: …`, rc 1; without a bus
+    // `Failed to connect to …`)
     let busctl = format!(
-        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\n",
+        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\nif [ -f '{}' ]; then echo 'Call failed: no such notification' >&2; exit 1; fi\n",
         l.h.path("busctl-said").display(),
         l.h.path("busctl-hangs").display(),
-        l.h.path("busctl-fails").display()
+        l.h.path("busctl-fails").display(),
+        l.h.path("busctl-gone").display()
     );
     for (name, body) in [
         ("notify-send", script.as_str()),
@@ -2297,6 +2301,130 @@ fn a_notification_left_behind_is_closed_later() {
     let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
     assert!(t.contains("CloseNotification u 8"), "{t}");
     assert_eq!(t.matches("CloseNotification u 7").count(), 3, "{t}");
+}
+
+/// Third audit D2: a notification server that started again gives the id of the one left behind to the new one, which is not closed then.
+#[test]
+fn the_one_on_the_screen_is_never_taken_for_the_one_left_behind() {
+    let Some((l, said, calls, _, _service)) = one_shown("btn-same") else {
+        return;
+    };
+    let fails = l.h.path("busctl-fails");
+    std::fs::write(&fails, "").expect("write");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    let noted = |what: &str, want: &'static str| {
+        wait_said(&l.h.runtime().join("daneel/notify"), what, |t| {
+            t.starts_with(want)
+        });
+    };
+    noted("7 is left behind", "8 7\n");
+    std::fs::remove_file(&fails).expect("remove");
+    std::fs::write(l.h.path("next-id"), "7").expect("write");
+    let before = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third", |t| t.contains("-- 3 need you"));
+    noted("7 is on the screen, none is left", "7\n");
+    let after = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert_eq!(
+        after.matches("CloseNotification u 7").count(),
+        before.matches("CloseNotification u 7").count(),
+        "the new one was closed: {after}"
+    );
+}
+
+/// Third audit D3: an error the bus answers means that it is no longer there: nothing is left behind, and the next item is a new one again.
+#[test]
+fn an_error_of_the_bus_leaves_nothing_behind() {
+    let Some((l, said, calls, _, _service)) = one_shown("btn-err") else {
+        return;
+    };
+    std::fs::write(l.h.path("busctl-gone"), "").expect("write");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    wait_said(&l.h.path("busctl-said"), "7 is closed", |t| {
+        t.contains("CloseNotification u 7")
+    });
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third", |t| t.contains("-- 3 need you"));
+    let t = std::fs::read_to_string(&said).unwrap_or_default();
+    assert!(!t.contains(" -r "), "a new notification each: {t}");
+}
+
+/// Hand check b5b1d7c N2: a key's or a menu item's command whose configuration does not load says why to its client. It said nothing there,
+/// and prefix a put the pane into view mode with "returned 1".
+#[test]
+fn a_binding_says_why_when_the_configuration_does_not_load() {
+    let Some(l) = Lab::bar("bindbroken", POLL, true) else {
+        return;
+    };
+    let clients =
+        l.h.tmux("host-c", &["list-clients", "-F", "#{client_name}"]);
+    let client = clients.lines().next().expect("a client").to_owned();
+    let file = l.h.path("c/daneel/config.json");
+    let good = std::fs::read_to_string(&file).expect("read");
+    std::fs::write(&file, good.replacen('{', r#"{"bogus_key":1,"#, 1)).expect("write");
+    let tmpdir = l.h.path("tmpdir");
+    std::fs::create_dir_all(&tmpdir).expect("mkdir");
+    // SOCKET,PID,SESSION, as run-shell has it: the pid is looked at
+    let pid = l.h.tmux("host-c", &["display-message", "-p", "#{pid}"]);
+    let tmux = format!("{},{},0", l.h.path("host-c/tmux").display(), pid.trim());
+    let screens = || {
+        (0..2)
+            .map(|w| {
+                l.h.tmux("outer", &["capture-pane", "-p", "-t", &format!("main:{w}")])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    for args in [
+        &["next"][..],
+        &["back"],
+        &["seen", "@0"],
+        &["snooze", "@0"],
+        &["menu", "counts", "3"],
+        &["toast", "dismiss"],
+    ] {
+        // the message of the one before goes first
+        l.h.tmux(
+            "host-c",
+            &["display-message", "-c", &client, "-d", "1", "-"],
+        );
+        daneel_lab::until(
+            "a clean line",
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || {
+                let s = screens();
+                if s.contains("bogus_key") {
+                    Err(s)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let out = l
+            .daneel(args)
+            .env("DANEEL_CLIENT", &client)
+            .env("TMUX_TMPDIR", &tmpdir)
+            .env("TMUX", &tmux)
+            .output()
+            .expect("run");
+        assert!(!out.status.success(), "{args:?}");
+        daneel_lab::until(
+            &format!("{args:?} says why"),
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let s = screens();
+                if s.contains("bogus_key") {
+                    Ok(())
+                } else {
+                    Err(s)
+                }
+            },
+        );
+    }
 }
 
 /// One that was dismissed by hand (its child ends by itself) is not left behind, whatever closing it again answers.

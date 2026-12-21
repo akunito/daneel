@@ -417,6 +417,9 @@ impl Panel {
         let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
         let online = self.hosts.iter().filter(|h| h.health == Health::Ok).count();
         let need = match need {
+            // not read is not empty (hand check b5b1d7c N6)
+            _ if self.trouble == Some(crate::model::ASKING) => "asking…".to_owned(),
+            _ if self.trouble.is_some() => "what waits is not known".to_owned(),
             0 => "nothing needs you".to_owned(),
             1 => "1 needs you".to_owned(),
             n => format!("{n} need you"),
@@ -431,7 +434,9 @@ impl Panel {
         let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
         // board 43: every host online is no news
-        let mut rest = if online == hosts {
+        let mut rest = if self.trouble.is_some() {
+            String::new()
+        } else if online == hosts {
             format!(" · {hosts} host{s}")
         } else {
             format!(" · {hosts} host{s} · {online} online")
@@ -597,7 +602,7 @@ impl Panel {
         if self.lines.is_empty() {
             match self.trouble {
                 Some(t) => {
-                    f.put(1, above, t, faint_style(), f.width());
+                    wrapped(f, 1, above, t, faint_style(), body);
                 }
                 None if self.narrowed() => self.no_match(f, above, body),
                 None => {
@@ -1106,6 +1111,10 @@ impl Panel {
         let title = if w < WIDE { p.title.as_str() } else { "" };
         for t in [&path, &p.command, &age, title] {
             if !t.is_empty() {
+                // a piece that would be cut to a stump is left out, and what comes after it
+                if x + 3 + columns(t).min(10) > w {
+                    break;
+                }
                 x = f.put(x, y, " · ", faint_style(), w);
                 x = f.put(x, y, t, faint_style(), w);
             }
@@ -1888,6 +1897,66 @@ mod tests {
         (0..f.height())
             .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
             .collect()
+    }
+
+    /// Hand check b5b1d7c N6: a service with other settings answers no list, and the panel said "nothing needs you · 0 hosts" over it. What
+    /// could not be read is not empty: the title says so and the list says why and what to do, whole at every width.
+    #[test]
+    fn a_panel_that_could_not_read_does_not_say_that_nothing_waits() {
+        for had in [false, true] {
+            for w in [45, 64, 100] {
+                let mut p = Panel::new(
+                    Keymap::preset("default").expect("there is one"),
+                    Own {
+                        name: Some("host-a".to_owned()),
+                        home: None,
+                    },
+                );
+                if had {
+                    p.news(daneel_client::panel::Answer::Hosts(Vec::new()), 0);
+                }
+                p.news(daneel_client::panel::Answer::OtherConfig, 0);
+                let t = text(&mut p, w, 20);
+                assert!(
+                    !t.contains("nothing needs you") && !t.contains("0 hosts"),
+                    "{w}: {t}"
+                );
+                let words = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(
+                    words.contains("the service has its old settings: daneel client reload"),
+                    "{w}: {t}"
+                );
+            }
+        }
+    }
+
+    /// F6 of the same: a piece of the detail line that would be cut to a letter or two is left out.
+    #[test]
+    fn the_detail_line_ends_in_no_stump() {
+        let answer = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/srv/a/long/way","title":"new checkout and more words of it","activity":5}]}]}"#;
+        for w in 56..100 {
+            let mut p = Panel::new(
+                Keymap::preset("default").expect("there is one"),
+                Own {
+                    name: Some("host-a".to_owned()),
+                    home: None,
+                },
+            );
+            p.news(
+                from_wire(&daneel_json::parse(answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            let t = text(&mut p, w, 24);
+            let line = t
+                .lines()
+                .find(|l| l.contains("/srv/a/long/way · claude"))
+                .unwrap_or_else(|| panic!("{w}: no detail line\n{t}"));
+            let last = line.trim_end().rsplit(" · ").next().unwrap_or("");
+            assert!(
+                !last.ends_with('…') || last.chars().count() >= 10,
+                "{w}: {line}"
+            );
+        }
     }
 
     /// panel.preview_lines: as many lines as it says, none with 0, and the list keeps its 16 rows.

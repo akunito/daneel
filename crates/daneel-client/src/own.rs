@@ -1210,6 +1210,27 @@ pub fn tell_led(config: &Config, client: &str, verb: &str, what: &str) {
     );
 }
 
+/// `tell` for what is to be read before anything else works: 4 s, not display-time's 750 ms. Only for that: a popup under a message is not
+/// drawn while it is there (seen on 3.8: a panel opened after a key's message stayed blank until it went). No service is asked: with another
+/// configuration it takes nothing.
+pub fn tell_long(config: &Config, client: &str, what: &str) {
+    let what = daneel_transport::last_arg(what);
+    let _ = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-d",
+            "4000",
+            "-c",
+            client,
+            "-l",
+            "--",
+            &what,
+        ],
+        DEADLINE,
+    );
+}
+
 /// The client that this is run for, to tell it something; `None` outside of tmux.
 pub fn whose(config: &Config) -> Option<String> {
     client(config).ok().map(|c| c.name)

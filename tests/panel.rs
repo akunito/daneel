@@ -155,7 +155,7 @@ fn tmux_shows_the_golden_frames() {
             !t.contains("asking")
                 && (t.contains("host-")
                     || t.contains("ho…")
-                    || t.contains("restart")
+                    || t.contains("its old settings")
                     // board 44: a popup under 24×6 says only that
                     || t.contains("too small"))
         });
@@ -504,7 +504,7 @@ fn a_frozen_host_delays_no_key() {
     // Here it is the service that has not.
     std::fs::write(&config, &text).expect("write");
     run(&s, &l.h.path(""), &l.h.runtime());
-    wait_for(&s, |t| t.contains("restart the service"));
+    wait_for(&s, |t| t.contains("its old settings"));
     drop(svc);
     let _svc = l.service();
     wait_for(&s, |t| !t.contains("service") && !t.contains("not known"));
@@ -584,7 +584,7 @@ fn every_machine_can_be_seen() {
     wait_for(&s, |t| t.starts_with(" a0"));
     // One from before there was a panel.
     fake.says("");
-    wait_for(&s, |t| t.contains("restart the service: it is"));
+    wait_for(&s, |t| t.contains("the service is another version"));
 }
 
 /// Home on the first row, End on the last, when everything is in sight: nothing scrolls, so the Enter after them opens (it was spent on bringing back a
@@ -1403,9 +1403,9 @@ fn a_key_changed_in_the_configuration_works_after_the_reload() {
     .expect("write");
     fake.says(scenes::OTHER);
     // the configuration reaches the loop before the answer that came after it
-    wait_for(&s, |t| t.contains("restart the service"));
+    wait_for(&s, |t| t.contains("its old settings"));
     fake.says(HOSTS);
-    wait_for(&s, |t| !t.contains("restart the service"));
+    wait_for(&s, |t| !t.contains("its old settings"));
     let press = |k: &str| {
         s.ok(&["send-keys", "-t", PANE, k]);
     };

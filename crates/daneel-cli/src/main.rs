@@ -564,10 +564,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                     .map_err(|e| told(&c, "next", e))?;
                 match daneel_client::panel_now(&c, &runtime) {
                     daneel_client::panel::Answer::Hosts(h) => daneel_client::own::next(&c, &h),
-                    daneel_client::panel::Answer::NoService => {
-                        Err("the service is not running: daneel client run")
-                    }
-                    _ => Err("the service does not answer as this daneel expects"),
+                    other => Err(other.trouble().unwrap_or_default()),
                 }
             };
             match done {
@@ -981,18 +978,13 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["menu", what @ ..] if !a.json => {
             // F5 a: a bar menu is wanted even when the configuration does not load (the client is the one that clicked)
-            let (c, unloaded) = match load(a) {
-                Ok(c) => (c, false),
-                Err(_) if matches!(what, ["bar", _]) => {
-                    let mut c = daneel_core::config::from_value(Value::object([]))?;
-                    // tmux.socket is not known: the server that ran the binding (`SOCKET,PID,SESSION`)
-                    c.tmux_socket = std::env::var("TMUX")
-                        .ok()
-                        .and_then(|t| t.split(',').next().map(str::to_owned))
-                        .filter(|t| t.starts_with('/'));
-                    (c, true)
+            let (c, unloaded) = if matches!(what, ["bar", _]) {
+                match loaded(a) {
+                    Ok(c) => (c, false),
+                    Err(_) => (bare()?, true),
                 }
-                Err(e) => return Err(e),
+            } else {
+                (load(a)?, false)
             };
             daneel_client::install_bar_theme(&c);
             use daneel_client::menu::{At, What};
@@ -1434,19 +1426,50 @@ fn alias_with(
 fn hosts_now(c: &Config, runtime: &Path) -> Result<Vec<daneel_client::panel::HostPanes>, Error> {
     match daneel_client::panel_now(c, runtime) {
         daneel_client::panel::Answer::Hosts(h) => Ok(h),
-        daneel_client::panel::Answer::NoService => Err(Error::new(
+        other => Err(Error::new(
             Code::NoService,
-            "the service is not running: daneel client run",
-        )),
-        _ => Err(Error::new(
-            Code::NoService,
-            "the service does not answer as this daneel expects",
+            other.trouble().unwrap_or_default(),
         )),
     }
 }
 
 /// Every command that draws loads its configuration here first: the theme it draws with is the configuration's.
+/// Where it does not load, a key binding's or a menu item's client hears why (hand check b5b1d7c N2): nobody reads what those print.
 fn load(a: &Args) -> Result<Config, Error> {
+    let c = loaded(a);
+    #[cfg(feature = "client")]
+    if let Err(e) = &c
+        && std::env::var_os("DANEEL_CLIENT").is_some()
+        && !std::io::IsTerminal::is_terminal(&std::io::stderr())
+        && let Ok(bare) = bare()
+        && let Some(client) = daneel_client::own::whose(&bare)
+    {
+        daneel_client::own::tell_long(&bare, &client, &unloaded_line(e));
+    }
+    c
+}
+
+/// The key and the reason first, the file after them: a tmux message is one line, cut at the client's width.
+#[cfg(feature = "client")]
+fn unloaded_line(e: &Error) -> String {
+    let key = e.path.as_ref().map_or(String::new(), |p| format!("{p}: "));
+    let file = e.file.as_ref().map_or(String::new(), |f| format!(" · {f}"));
+    format!("the configuration does not load: {key}{}{file}", e.message)
+}
+
+/// The defaults, for a command whose configuration does not load. tmux.socket is not known then: the server that ran the binding
+/// (`SOCKET,PID,SESSION`).
+#[cfg(feature = "client")]
+fn bare() -> Result<Config, Error> {
+    let mut c = daneel_core::config::from_value(Value::object([]))?;
+    c.tmux_socket = std::env::var("TMUX")
+        .ok()
+        .and_then(|t| t.split(',').next().map(str::to_owned))
+        .filter(|t| t.starts_with('/'));
+    Ok(c)
+}
+
+fn loaded(a: &Args) -> Result<Config, Error> {
     let c = layers(a)?.config()?;
     daneel_client::install_theme(&c.theme);
     Ok(c)
@@ -1745,6 +1768,17 @@ fn client_reload(a: &Args) -> Result<Output, Error> {
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // the one that answers may be another than the user service's (`daneel client run` by hand holds the lock): it keeps its settings
+    while daneel_client::panel_now(&c, &runtime) == daneel_client::panel::Answer::OtherConfig {
+        if std::time::Instant::now() > start + std::time::Duration::from_secs(5) {
+            return Err(Error::new(
+                Code::NoService,
+                "the service that answers still has its old settings",
+            )
+            .human(by_hand));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let ms = start.elapsed().as_millis();
     Ok(Output::ok(

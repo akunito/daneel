@@ -540,16 +540,7 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
                         }
                         Some(Answer::Hosts(_)) | None => {}
                         Some(other) => {
-                            let why = match other {
-                                Answer::NoService => {
-                                    "the service is not running: daneel client run"
-                                }
-                                Answer::Silent => "the service does not answer",
-                                // The panel takes up the new configuration itself; this one is gone in a moment.
-                                _ => {
-                                    "the service runs another configuration or version: daneel client run"
-                                }
-                            };
+                            let why = other.trouble().unwrap_or_default();
                             if down != Some(why) {
                                 hosts.clear();
                                 p.no_hosts(why);

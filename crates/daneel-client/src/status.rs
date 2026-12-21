@@ -229,7 +229,8 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
             ink(theme::text(), theme::status())
         );
         let (at, roomy_at) = {
-            let w = OFFER_OTHER + plain_width(&offer) + wide_w;
+            let w =
+                OFFER_OTHER + own.map_or(0, |n| n.chars().count()) + plain_width(&offer) + wide_w;
             (w.max(OFFER_MIN), (w + calm_w).max(OFFER_MIN))
         };
         let offer = offer.replace(',', "#,");
@@ -370,9 +371,9 @@ pub(crate) const NARROW: usize = 80;
 /// From this many columns a calm host's chip says `· nothing running`.
 pub(crate) const ROOMY: usize = 120;
 
-/// The other columns of the bar that the "+ add a host" offer must leave, and the least width it is shown at (from 100, before the chip's
-/// own width was counted).
-const OFFER_OTHER: usize = 20;
+/// The other columns of the bar that the "+ add a host" offer must leave beside this machine's name (`hosts` and the clock), and the least
+/// width it is shown at (from 100, before the chip's own width was counted).
+const OFFER_OTHER: usize = 13;
 const OFFER_MIN: usize = 100;
 
 /// tmux refuses a command over 16 KB and `bar::show` sends the hosts line with the other variables in one: over this many bytes the chips
@@ -674,10 +675,55 @@ pub(crate) mod tests {
             "{busy_at} {busy_chip} {offer}"
         );
         assert!(
-            busy_at >= 20 + offer + busy_chip,
+            busy_at >= 13 + "host-a".len() + offer + busy_chip,
             "{busy_at} {busy_chip} {offer}"
         );
         assert!(calm_chip < busy_chip);
+    }
+
+    /// Third audit D1: the rest of the bar has this machine's whole name in it; a fixed 20 columns let the offer cover a longer one's end.
+    #[test]
+    fn the_offer_leaves_room_for_a_long_name() {
+        for name in ["me", "host-a", "a-name-of-20-letters"] {
+            let own = HostStatus {
+                host: name,
+                label: name,
+                counts: Some(Counts {
+                    blocked: 1,
+                    working: 2,
+                    ..Counts::default()
+                }),
+                rejected: 0,
+                panes: 3,
+                error: None,
+                age: Some(Duration::from_secs(1)),
+                stale: Stale::DEFAULT,
+                down: None,
+                utc: 0,
+                tick: None,
+                back: false,
+            };
+            let line = bar(&[own], Some(name), true).hosts;
+            for w in 80..200 {
+                // the offer's own gates too, each at its width
+                let mut line = line.clone();
+                let gate = "#{?#{e|>=|:#{client_width},";
+                while let Some(at) = line.find(gate) {
+                    let n: String = line[at + gate.len()..]
+                        .chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect();
+                    let from: usize = n.parse().expect("a width");
+                    line = pick(&line, &format!("{gate}{n}}},"), w >= from);
+                }
+                let t = plain(&at_width(&line, w));
+                if t.contains("add a host") {
+                    // the clock takes 8 columns (nix/tmux/bar.nix)
+                    let taken = t.chars().count() + name.len() + 8;
+                    assert!(taken <= w, "{name} at {w}: {taken} taken: {t}");
+                }
+            }
+        }
     }
 
     /// 20 busy hosts with long aliases: the pushed line stays far enough under tmux's 16 KB for a command (all of `bar::show`'s variables go

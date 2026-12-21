@@ -1088,8 +1088,12 @@ impl Settings {
                 }
                 f.put(ux, y, row.doc, base, cx.saturating_sub(ux + 1));
                 let room = (x + mw).saturating_sub(cx);
+                // what is typed is no colour yet: no figures beside it
+                let typing = on && no_colour_typed(self.edit.as_deref(), self.prompt.is_none());
                 // the figures alone where the words before them do not fit
-                let contrast = if columns(&row.contrast) > room {
+                let contrast = if typing {
+                    ""
+                } else if columns(&row.contrast) > room {
                     row.contrast.strip_prefix("on it ").unwrap_or(&row.contrast)
                 } else {
                     &row.contrast
@@ -1805,6 +1809,11 @@ fn trouble_on(on: bool) -> Style {
     } else {
         trouble_style()
     }
+}
+
+/// Whether a text that is no colour is being typed.
+fn no_colour_typed(edit: Option<&str>, in_cell: bool) -> bool {
+    in_cell && edit.is_some_and(|e| edit_colour(e).is_none())
 }
 
 /// What a token row says of the presets, which never changes: formatted once.

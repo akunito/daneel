@@ -69,6 +69,15 @@ impl Pop {
         )
     }
 
+    /// The pane's program again, with ENV (`K=V …`) before it.
+    fn again(&self, env: &str) {
+        let line = format!(
+            "{env} {} settings bar; echo rc $?; exec sleep 1000",
+            env!("CARGO_BIN_EXE_daneel")
+        );
+        self.t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+    }
+
     /// tmux key names, one send-keys each.
     fn send(&self, keys: &[&str]) {
         for k in keys {
@@ -565,4 +574,105 @@ fn q_closes_the_screen_of_a_configuration_that_does_not_load() {
     p.sees("the configuration does not load");
     p.send(&["q"]);
     p.sees("rc 0");
+}
+
+/// Hand check b5b1d7c N6: Apply makes the running service read what it needs, without R; until then it answered nobody. Where no service runs
+/// none is started, and where it cannot be reloaded that is said and R stays.
+#[test]
+fn apply_reloads_a_running_service_by_itself() {
+    use std::io::{BufRead, BufReader, Write};
+    if !tmux_present() {
+        return;
+    }
+    let p = Pop::new("setreload", "bar", |d| {
+        std::fs::write(d.join("config.toml"), SHARED).expect("write");
+        std::fs::write(d.join("local.toml"), LOCAL).expect("write");
+    });
+    let root = p.t.root().to_path_buf();
+    let (runtime, bin) = (root.join("rt"), root.join("bin"));
+    for d in [
+        runtime.join("systemd"),
+        runtime.join("daneel/s"),
+        bin.clone(),
+    ] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    std::fs::write(runtime.join("systemd/private"), "").expect("write");
+    let calls = root.join("systemctl-said");
+    let fake = bin.join("systemctl");
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\necho \"$*\" >>'{}'\n", calls.display()),
+    )
+    .expect("write");
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let env = format!(
+        "XDG_RUNTIME_DIR='{}' PATH='{}':$PATH",
+        runtime.display(),
+        bin.display()
+    );
+    let toggle = |want: &str| {
+        p.again(&env);
+        p.sees("daneel settings › bar");
+        goto(&p, "bar.clock");
+        p.send(&["Space"]);
+        p.sees("●1 pending");
+        p.send(&["A"]);
+        p.sees(want)
+    };
+    // no service: nothing to reload, and none is started
+    let s = toggle("no service is running");
+    assert!(s.contains("applied 1"), "{s}");
+    assert!(!calls.exists(), "a service was started");
+    // one that answers `config`, as the service does; the panel's question is answered with other settings until the restart
+    let l = std::os::unix::net::UnixListener::bind(runtime.join("daneel/s/client")).expect("bind");
+    let (restarted, keeps) = (calls.clone(), root.join("keeps"));
+    let old = keeps.clone();
+    std::thread::spawn(move || {
+        for peer in l.incoming() {
+            let mut peer = peer.expect("a peer");
+            let mut line = String::new();
+            let _ = BufReader::new(&peer).read_line(&mut line);
+            let _ = peer.write_all(
+                match (
+                    line.starts_with("panel "),
+                    restarted.exists() && !old.exists(),
+                ) {
+                    (true, true) => br#"{"hosts":[]}"#,
+                    (true, false) => br#"{"other_config":true}"#,
+                    _ => b"{}",
+                },
+            );
+        }
+    });
+    let s = toggle("the service read the configuration again");
+    assert!(s.contains("applied 1"), "{s}");
+    let t = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert_eq!(t, "--user restart daneel.service\n");
+    // the one that answers is not the user service's and keeps its settings: said, and R stays
+    std::fs::write(&keeps, "").expect("write");
+    p.again(&env);
+    p.sees("daneel settings › bar");
+    goto(&p, "bar.clock");
+    p.send(&["Space"]);
+    p.sees("●1 pending");
+    p.send(&["A"]);
+    let s = until(
+        "the reload to give up",
+        Duration::from_secs(20),
+        Duration::from_millis(20),
+        || {
+            let s = p.screen();
+            if s.contains("still has its old settings") {
+                Ok(s)
+            } else {
+                Err(s)
+            }
+        },
+    );
+    assert!(
+        s.contains("applied 1 · not reloaded") && s.contains("R reload"),
+        "{s}"
+    );
 }

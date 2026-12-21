@@ -2377,7 +2377,22 @@ pub fn popup(
                     let _ = woken.read(&mut [0; 16]);
                     for heard in rx.try_iter() {
                         match heard {
-                            Heard::Said(said) => s.said = Some(said),
+                            Heard::Reloaded(done, keys, result) => {
+                                let said = match result {
+                                    Ok(()) => "the service read the configuration again".to_owned(),
+                                    Err(e) => {
+                                        // still to be read: R stays
+                                        for k in keys {
+                                            if !s.reload.contains(&k) {
+                                                s.reload.push(k);
+                                            }
+                                        }
+                                        format!("not reloaded: {e}")
+                                    }
+                                };
+                                s.said =
+                                    Some(done.map_or(said.clone(), |d| format!("{d} · {said}")));
+                            }
                             Heard::Doctor(run, text) => s.doctored(run, text),
                         }
                     }
@@ -2404,6 +2419,12 @@ pub fn popup(
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
                     s.applied(&written, failed.as_ref(), explain().ok());
                     s.set_order(host_order(dir));
+                    // until the service reads it, it answers nobody who did (hand check b5b1d7c N6: an empty panel): not left to R
+                    if failed.is_none() && !s.reload.is_empty() {
+                        let n = s.said.as_deref().and_then(|t| t.split(" · ").next());
+                        let done = n.unwrap_or("applied").to_owned();
+                        reloading(&mut s, &wake, &tx, runtime, Some(done));
+                    }
                 }
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
@@ -2440,27 +2461,7 @@ pub fn popup(
                         Err(e) => s.doctored(run, format!("no doctor, no thread for it: {e}")),
                     }
                 }
-                Some(Ask::Reload) => {
-                    let mut wake = match wake.try_clone() {
-                        Ok(w) => w,
-                        Err(e) => {
-                            s.said = Some(format!("not reloaded: {e}"));
-                            continue;
-                        }
-                    };
-                    s.said = Some("reloading the service… (about 2 s)".to_owned());
-                    let tx = tx.clone();
-                    let started = std::thread::Builder::new().spawn(move || {
-                        let said = reload();
-                        let _ = tx.send(Heard::Said(said));
-                        let _ = wake.write_all(&[1]);
-                    });
-                    match started {
-                        Ok(_) => s.reload.clear(),
-                        // still to do: R tries again
-                        Err(e) => s.said = Some(format!("not reloaded, no thread for it: {e}")),
-                    }
-                }
+                Some(Ask::Reload) => reloading(&mut s, &wake, &tx, runtime, None),
             }
         }
     }
@@ -2524,7 +2525,8 @@ fn join_doctors(
 
 /// What a thread of the popup tells its loop.
 enum Heard {
-    Said(String),
+    /// What Apply had said (None: R), the keys that waited for it, and how it went.
+    Reloaded(Option<String>, Vec<String>, Result<(), String>),
     Doctor(u64, String),
 }
 
@@ -2554,28 +2556,65 @@ fn name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// `daneel client reload`, this daneel's own, and what it said.
-fn reload() -> String {
-    let Ok(me) = std::env::current_exe() else {
-        return "not reloaded: this daneel cannot be found; run daneel client reload".to_owned();
-    };
+/// Reloads the service in a thread, which wakes the loop when it is done. `done`: an Apply's own reload, with what it said: that one starts no
+/// service where none runs.
+fn reloading(
+    s: &mut Settings,
+    wake: &std::io::PipeWriter,
+    tx: &std::sync::mpsc::Sender<Heard>,
+    runtime: Option<&Path>,
+    done: Option<String>,
+) {
+    use std::io::Write;
+    let keys = std::mem::take(&mut s.reload);
+    let now = "reloading the service… (about 2 s)";
+    s.said = Some(
+        done.as_ref()
+            .map_or(now.to_owned(), |d| format!("{d} · {now}")),
+    );
+    let (tx, runtime, kept) = (tx.clone(), runtime.map(Path::to_path_buf), keys.clone());
+    let started = wake.try_clone().and_then(|mut wake| {
+        let done = done.clone();
+        std::thread::Builder::new()
+            .name("reload".to_owned())
+            .spawn(move || {
+                let none = done.is_some()
+                    && runtime.is_none_or(|r| {
+                        matches!(daneel_client::running(&r), daneel_client::Running::None)
+                    });
+                let result = if none {
+                    Err("no service is running".to_owned())
+                } else {
+                    reload()
+                };
+                let _ = tx.send(Heard::Reloaded(done, keys, result));
+                let _ = wake.write_all(&[1]);
+            })
+    });
+    if let Err(e) = started {
+        s.said = Some(format!("not reloaded: {e}"));
+        s.reload = kept;
+    }
+}
+
+/// `daneel client reload`, this daneel's own, or why it did not.
+fn reload() -> Result<(), String> {
+    let me = std::env::current_exe()
+        .map_err(|_| "this daneel cannot be found; run daneel client reload".to_owned())?;
     // longer than what it waits for itself (daneel-cli: systemctl, then the service's answer)
     let end = std::time::Duration::from_secs(60);
     let mut c = std::process::Command::new(me);
     match daneel_transport::run(c.args(["client", "reload"]), end, 64 * 1024) {
-        Ok(o) if o.status.success() => "the service read the configuration again".to_owned(),
+        Ok(o) if o.status.success() => Ok(()),
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
-            let line = err
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("it failed");
-            format!("not reloaded: {}", line.trim())
+            let line = err.lines().find(|l| !l.trim().is_empty());
+            Err(line.unwrap_or("it failed").trim().to_owned())
         }
         Err(daneel_transport::RunError::Timeout) => {
-            format!("not reloaded: no answer in {} s", end.as_secs())
+            Err(format!("no answer in {} s", end.as_secs()))
         }
-        Err(e) => format!("not reloaded: {e:?}"),
+        Err(e) => Err(format!("{e:?}")),
     }
 }
 
@@ -5936,10 +5975,20 @@ pub(crate) mod tests {
             "{line}"
         );
         assert!(line.contains("#ff00"), "{line}");
+        // hand check b5b1d7c F6: nor has its row the presets' figures while what is typed is no colour
+        let row = |s: &Settings| {
+            screen_at(s, 120, 30)
+                .lines()
+                .find(|l| l.contains(" dim ") && !l.contains('↳'))
+                .expect("the token's row")
+                .to_owned()
+        };
+        assert!(!row(&s).contains(" · "), "{}", row(&s));
         for _ in 0..4 {
             s.key(Key::Backspace);
         }
         type_in(&mut s, "ffffff");
+        assert!(row(&s).contains(" · "), "{}", row(&s));
         let valid = own_line(&s);
         assert!(valid.contains("#ffffff"), "{valid}");
         assert!(valid.contains("yours") && !valid.contains('✗'), "{valid}");

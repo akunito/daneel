@@ -775,6 +775,40 @@ fn every_popup_of_the_configuration_is_full_width_when_narrow() {
     assert!(narrow > 0 && narrow >= wide, "{narrow} narrow, {wide} wide");
 }
 
+/// Hand check b5b1d7c N2, as a class: whatever a run-shell of the configuration makes daneel print, and a failure's status, would go over the
+/// active pane in view mode: each says nothing and ends well (what there is to say the client hears from daneel).
+#[test]
+fn every_run_shell_of_the_configuration_is_quiet() {
+    let Some(path) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set (the flake's packages.tmux-conf)");
+        return;
+    };
+    let conf = std::fs::read_to_string(&path).expect("read the configuration");
+    let program = conf_program(&conf);
+    let (mut quiet, mut loud) = (0, Vec::new());
+    for call in conf.split("run-shell ").skip(1) {
+        // a popup's command is the popup's
+        if !call.starts_with("-b ") || call.starts_with("-b -C") {
+            continue;
+        }
+        let line = call.lines().next().unwrap_or(call);
+        let Some(at) = line.find(program) else {
+            continue;
+        };
+        if line[at..].contains(">/dev/null 2>&1 || :") {
+            quiet += 1;
+        } else {
+            loud.push(line[at..].chars().take(120).collect::<String>());
+        }
+    }
+    assert!(loud.is_empty(), "{}", loud.join("\n"));
+    assert!(quiet >= 5, "only {quiet} found");
+}
+
 /// A window of one pane: Split ▸ works (it makes the second), Swap with… has no other pane to swap with; a view tab splits nothing.
 #[test]
 fn the_pane_menu_splits_a_lone_pane() {

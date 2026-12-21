@@ -20,6 +20,19 @@ pub enum Answer {
     Silent,
 }
 
+impl Answer {
+    /// Why there is no list, and what to do; None: there is one.
+    pub fn trouble(&self) -> Option<&'static str> {
+        match self {
+            Answer::Hosts(_) => None,
+            Answer::NoService => Some("no service is running: daneel client run"),
+            Answer::OtherConfig => Some("the service has its old settings: daneel client reload"),
+            Answer::OtherVersion => Some("the service is another version: daneel client reload"),
+            Answer::Silent => Some("the service does not answer"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostPanes {
     pub name: String,

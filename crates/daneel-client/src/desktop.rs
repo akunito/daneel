@@ -295,12 +295,13 @@ impl Desktop {
                         // before the close, which may take its time: a stop meanwhile closes the new one
                         self.note(shown);
                         if let Some(old) = old.filter(|o| *o != id) {
-                            if run("busctl", &close(old)).is_err() && !gone {
+                            if closing(old, DEADLINE).is_err() && !gone {
                                 self.left = Some(old);
                                 self.note(shown);
                             }
                         } else if let Some(l) = self.left
-                            && closed(l)
+                            // a server that started again gives the ids again: the one on the screen is not the one left behind
+                            && (l == id || closing(l, EXIT_DEADLINE).is_ok())
                         {
                             self.left = None;
                             self.note(shown);
@@ -313,17 +314,17 @@ impl Desktop {
             // the id goes only once it is closed: a later Show replaces it then, instead of a second one beside it (audit D5e)
             Action::Close => match self.id {
                 None => Done::Closed(0),
-                Some(id) => match run("busctl", &close(id)) {
+                Some(id) => match closing(id, DEADLINE) {
                     Ok(_) => {
                         self.id = None;
                         self.stop();
                         if let Some(old) = self.left.take() {
-                            closed(old);
+                            let _ = closing(old, EXIT_DEADLINE);
                         }
                         self.note(shown);
                         Done::Closed(id)
                     }
-                    Err(e) => Done::Failed(e),
+                    Err(e) => Done::Failed(e.said()),
                 },
             },
         };
@@ -395,10 +396,10 @@ pub fn close_on_exit(runtime: &Path, leaving: &Leaving) {
         return;
     };
     // a bus that does not answer is not asked twice
-    if closed(id)
+    if !matches!(closing(id, EXIT_DEADLINE), Err(NotClosed::Silent))
         && let Some(left) = left
     {
-        closed(left);
+        let _ = closing(left, EXIT_DEADLINE);
     }
     let _ = std::fs::remove_file(&file);
 }
@@ -415,23 +416,40 @@ fn ids(line: &str) -> (Option<u32>, Option<u32>) {
     (ids.next().flatten(), ids.next().flatten())
 }
 
-/// Closes one that has waited for it already: with the short deadline.
-fn closed(id: u32) -> bool {
-    let mut c = Command::new("busctl");
-    c.args(close(id));
-    daneel_transport::run(&mut c, EXIT_DEADLINE, 256).is_ok_and(|f| f.status.success())
+/// Why a notification may still be there.
+enum NotClosed {
+    /// No answer in time.
+    Silent,
+    Failed(String),
 }
 
-fn run(program: &str, args: &[String]) -> Result<String, String> {
-    let mut c = Command::new(program);
-    c.args(args);
-    match daneel_transport::run(&mut c, DEADLINE, 4096) {
-        Ok(f) if f.status.success() => Ok(String::from_utf8_lossy(&f.stdout).into_owned()),
-        Ok(f) => Err(format!(
-            "{program}: {}",
-            String::from_utf8_lossy(&f.stderr).trim()
-        )),
-        Err(e) => Err(format!("{program}: {e:?}")),
+impl NotClosed {
+    fn said(self) -> String {
+        match self {
+            NotClosed::Silent => "busctl: no answer in time".to_owned(),
+            NotClosed::Failed(e) => e,
+        }
+    }
+}
+
+/// Closes one. An error that the bus answers is as good: there is no such notification, or nobody that shows any (measured, systemd 260:
+/// `Call failed: The name org.freedesktop.Notifications was not provided by any .service files`, rc 1; without a bus `Failed to connect to
+/// user scope bus …`).
+fn closing(id: u32, limit: Duration) -> Result<(), NotClosed> {
+    let mut c = Command::new("busctl");
+    c.args(close(id));
+    match daneel_transport::run(&mut c, limit, 4096) {
+        Ok(f) if f.status.success() => Ok(()),
+        Ok(f) => {
+            let said = String::from_utf8_lossy(&f.stderr);
+            if said.trim_start().starts_with("Call failed:") {
+                Ok(())
+            } else {
+                Err(NotClosed::Failed(format!("busctl: {}", said.trim())))
+            }
+        }
+        Err(daneel_transport::RunError::Timeout) => Err(NotClosed::Silent),
+        Err(e) => Err(NotClosed::Failed(format!("busctl: {e:?}"))),
     }
 }
 
