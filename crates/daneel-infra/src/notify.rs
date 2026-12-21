@@ -652,6 +652,14 @@ mod tests {
             replace(go(&mut e, &at(&two, 50), &s)),
             "an item gone: replaces"
         );
+        // adopted from a service that crashed: when it was shown is not known, so it counts as old and a new item is not hidden in it
+        let mut e = Engine::default();
+        e.adopt(vec!["a".to_owned()], true);
+        go(&mut e, &at(&two, 0), &s);
+        assert!(
+            !replace(go(&mut e, &at(&two, 10), &s)),
+            "adopted: a new one"
+        );
     }
 
     /// Never: a done window a client shows, a snoozed item, a kind not in notify.on, a stale host's; a host back is one line; nothing new

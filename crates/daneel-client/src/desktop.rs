@@ -29,6 +29,8 @@ pub struct Desktop {
     file: PathBuf,
     pub id: Option<u32>,
     pub shown: Vec<String>,
+    /// One that busctl did not close when a new one was shown: it is still on the screen, without its buttons.
+    left: Option<u32>,
     /// notify-send's last failure, busctl's.
     failed: [Option<Instant>; 2],
     snooze_minutes: i64,
@@ -160,6 +162,7 @@ impl Desktop {
             file,
             id,
             shown,
+            left: None,
             failed: [None; 2],
             snooze_minutes,
             child: None,
@@ -270,22 +273,33 @@ impl Desktop {
                 critical,
                 replace,
             } => {
-                // notify.group_s is over: a new notification, so the old one goes (its buttons are of the child that ends with it); where
-                // busctl cannot close it, it stays on the screen without its buttons
-                if !replace && let Some(id) = self.id.take() {
-                    let _ = run("busctl", &close(id));
-                    self.stop();
-                }
+                // notify.group_s is over: the new one first and the old one closed after it, so that a failure of either leaves one on the
+                // screen that has its buttons. Where one could not be closed, the next ones replace: no more than that one is left behind.
+                let old = self.id.filter(|_| !replace && self.left.is_none());
                 let args = notify_send(
                     title,
                     body,
                     *critical,
-                    self.id,
+                    if old.is_some() { None } else { self.id },
                     &buttons(shown.len() > 1, self.snooze_minutes, ask),
                 );
+                // its child ended by itself: clicked or dismissed, and closing that again may well be an error
+                let gone = self.current.is_some()
+                    && self
+                        .child
+                        .as_mut()
+                        .is_none_or(|c| matches!(c.try_wait(), Ok(Some(_))));
                 match self.start(&args, shown) {
                     Ok(id) => {
                         self.id = Some(id);
+                        // before the close, which may take its time: a stop meanwhile closes the new one
+                        self.note(shown);
+                        if let Some(old) = old.filter(|o| *o != id)
+                            && run("busctl", &close(old)).is_err()
+                            && !gone
+                        {
+                            self.left = Some(old);
+                        }
                         Done::Shown(id)
                     }
                     Err(e) => Done::Failed(e),
@@ -298,6 +312,10 @@ impl Desktop {
                     Ok(_) => {
                         self.id = None;
                         self.stop();
+                        if let Some(old) = self.left.take() {
+                            let _ = run("busctl", &close(old));
+                        }
+                        self.note(shown);
                         Done::Closed(id)
                     }
                     Err(e) => Done::Failed(e),
@@ -309,6 +327,11 @@ impl Desktop {
             return done;
         }
         self.failed[which] = None;
+        done
+    }
+
+    /// What is on the screen now, in the file for the service after this one.
+    fn note(&mut self, shown: &[String]) {
         self.shown = shown.to_vec();
         let text = match self.id {
             Some(id) => format!("{id}\n{}", self.shown.join("\n")),
@@ -319,7 +342,6 @@ impl Desktop {
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, &self.file);
         }
-        done
     }
 }
 

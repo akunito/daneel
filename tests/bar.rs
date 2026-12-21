@@ -1920,17 +1920,18 @@ fn buttons_lab_with(
     let calls = l.h.path("calls-fifo");
     std::fs::create_dir_all(&calls).expect("mkdir");
     let script = format!(
-        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\nif [ -f '{slow}' ]; then sleep 0.4; fi\necho 7\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
+        "#!/bin/sh\necho \"notify-send $*\" >>'{said}'\nif [ -f '{fail}' ]; then rm '{fail}'; exit 1; fi\ncase \" $* \" in *' -A '*) n=$(cat '{dir}/seq' 2>/dev/null || echo 0); n=$((n+1)); echo $n >'{dir}/seq'; f=\"{dir}/$(printf %05d $n)-$$.fifo\"; mkfifo \"$f\" ;; esac\nif [ -f '{slow}' ]; then sleep 0.4; fi\nv=\"$*\"; id=$((6+${{n:-1}}))\ncase \" $* \" in *' -r '*) id=${{v#* -r }}; id=${{id%% *}} ;; esac\necho $id\ncase \" $* \" in *' -A '*) read a <\"$f\"; echo \"$a\" ;; esac\n",
         said = said.display(),
         fail = l.h.path("fail-next").display(),
         slow = l.h.path("slow-id").display(),
         dir = calls.display()
     );
-    // records its calls; while `busctl-hangs` exists it does not answer in time
+    // records its calls; while `busctl-hangs` exists it does not answer in time, while `busctl-fails` does it fails
     let busctl = format!(
-        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\n",
+        "#!/bin/sh\necho \"busctl $*\" >>'{}'\nif [ -f '{}' ]; then sleep 30; fi\nif [ -f '{}' ]; then exit 1; fi\n",
         l.h.path("busctl-said").display(),
-        l.h.path("busctl-hangs").display()
+        l.h.path("busctl-hangs").display(),
+        l.h.path("busctl-fails").display()
     );
     for (name, body) in [
         ("notify-send", script.as_str()),
@@ -2158,6 +2159,123 @@ fn after_group_s_a_new_item_is_a_new_notification_on_one_line() {
         t.contains("2 need you ! host-a · tab 0 sh asks  ! host-b · tab 0 sh asks"),
         "one line, two spaces apart: {t}"
     );
+}
+
+/// A lab with group_s 0 and one ask on the screen (id 7), of window 5 here: the next item is a new notification.
+fn one_shown(test: &str) -> Option<(Lab, std::path::PathBuf, std::path::PathBuf, u32, Service)> {
+    let (l, said, calls) = buttons_lab_with(test, "\"delay_s\":1,\"group_s\":0")?;
+    l.h.tmux("host-c", &["new-window", "-d", "-t", "main:5"]);
+    let service = l.service();
+    l.wait("both hosts", served);
+    let ask = ["set-option", "-p", "-t", "main:5", "@claude", "ask"];
+    l.h.tmux("host-c", &ask);
+    let first = the_fake(&calls, 0);
+    wait_said(
+        &l.h.runtime().join("daneel/notify"),
+        "the first is noted",
+        |t| t.starts_with("7\n"),
+    );
+    Some((l, said, calls, first, service))
+}
+
+/// notify.group_s over: the new one is shown, then the old one is closed and its child ends; the new child serves the buttons.
+#[test]
+fn a_new_notification_closes_the_old_one() {
+    let Some((l, _, calls, first, _service)) = one_shown("btn-new") else {
+        return;
+    };
+    l.set_state("host-a", "ask");
+    wait_said(&l.h.path("busctl-said"), "the old one is closed", |t| {
+        t.contains("CloseNotification u 7")
+    });
+    let second = the_fake(&calls, 1);
+    assert!(!alive(first) && alive(second));
+    let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert_eq!(t.lines().count(), 1, "only the old one: {t}");
+    wait_said(
+        &l.h.runtime().join("daneel/notify"),
+        "the new one is noted",
+        |t| t.starts_with("8\n"),
+    );
+}
+
+/// Audit 3b: a new notification that cannot be shown leaves the old one on the screen, with its buttons.
+#[test]
+fn a_new_notification_that_fails_keeps_the_old_one() {
+    let Some((l, _, calls, first, _service)) = one_shown("btn-newfail") else {
+        return;
+    };
+    std::fs::write(l.h.path("fail-next"), "").expect("write");
+    l.set_state("host-a", "ask");
+    daneel_lab::until(
+        "the failing call ran",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            if l.h.path("fail-next").exists() {
+                Err("not yet".to_owned())
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(alive(first), "the old one lost its buttons");
+    assert_eq!(fakes(&calls), [first]);
+    let t = std::fs::read_to_string(l.h.path("busctl-said")).unwrap_or_default();
+    assert!(!t.contains("CloseNotification"), "it was closed: {t}");
+    // the first press still goes through
+    press(&calls, first, "open");
+    daneel_lab::until(
+        "every client is at the window that asks",
+        Duration::from_secs(15),
+        Duration::from_millis(20),
+        || {
+            let w =
+                l.h.tmux("host-c", &["list-clients", "-F", "#{window_index}"]);
+            if w.lines().all(|w| w == "5") {
+                Ok(())
+            } else {
+                Err(w)
+            }
+        },
+    );
+}
+
+/// Audit 3a: where the old one cannot be closed, the next items replace, so that no more than one is left behind.
+#[test]
+fn notifications_do_not_pile_up_when_none_can_be_closed() {
+    let Some((l, said, calls, _, _service)) = one_shown("btn-pile") else {
+        return;
+    };
+    std::fs::write(l.h.path("busctl-fails"), "").expect("write");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    wait_said(
+        &l.h.runtime().join("daneel/notify"),
+        "the second is noted",
+        |t| t.starts_with("8\n"),
+    );
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third replaces the second", |t| {
+        t.lines().any(|l| l.contains("-r 8 -- 3 need you"))
+    });
+}
+
+/// One that was dismissed by hand (its child ends by itself) is not left behind, whatever closing it again answers.
+#[test]
+fn a_dismissed_notification_is_not_left_behind() {
+    let Some((l, said, calls, first, _service)) = one_shown("btn-gone") else {
+        return;
+    };
+    std::fs::write(l.h.path("busctl-fails"), "").expect("write");
+    // a dismissal: the child ends and names no button
+    press(&calls, first, "");
+    l.set_state("host-a", "ask");
+    the_fake(&calls, 1);
+    l.set_state("host-b", "ask");
+    wait_said(&said, "the third", |t| t.contains("-- 3 need you"));
+    let t = std::fs::read_to_string(&said).unwrap_or_default();
+    assert!(!t.contains(" -r "), "a new notification each: {t}");
 }
 
 /// The `-A` list that went to notify-send, exactly (argv as the fake logged it): `default` is only the body's click and swaync draws no button
