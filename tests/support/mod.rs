@@ -55,7 +55,10 @@ impl Lab {
             .env("XDG_CONFIG_HOME", self.h.path("c"))
             // Also for what a lab tmux server starts, which has the test's own environment under this: the palette once wrote into the real one.
             .env("XDG_STATE_HOME", self.h.path("state"))
-            .env("XDG_RUNTIME_DIR", self.h.runtime());
+            .env("XDG_RUNTIME_DIR", self.h.runtime())
+            // Without tmux.socket it looks for a server at the default places, /tmp among them, where the developer's may be (the hermetic
+            // check's decoy, 2026-12-21): this one has none.
+            .env("TMUX_TMPDIR", self.h.runtime());
         c
     }
 

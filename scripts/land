@@ -30,6 +30,8 @@ if ! git rebase origin/main; then
 	exit 1
 fi
 
+# What is checked is what is pushed, whatever the working tree or HEAD become meanwhile.
+sha=$(git rev-parse HEAD)
 if [ -n "${DANEEL_BUILDERS:-}" ]; then
 	NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
 }builders = $DANEEL_BUILDERS
@@ -40,20 +42,19 @@ fi
 # the scope runs the command with this environment, NIX_CONFIG included
 # systemd-run is on the PATH of hosts with no user bus too (a plain ssh session): the probe says whether a scope can be made
 if command -v systemd-run >/dev/null 2>&1 && systemd-run --user --scope -q true >/dev/null 2>&1; then
-	set -- systemd-run --user --scope -q -p MemoryMax=12G scripts/flake-check -L
+	set -- systemd-run --user --scope -q -p MemoryMax=12G scripts/flake-check --commit "$sha" -L
 else
 	echo "land: no user systemd scope here: the check runs without a memory limit" >&2
-	set -- scripts/flake-check -L
+	set -- scripts/flake-check --commit "$sha" -L
 fi
 if ! "$@"; then
 	echo "land: the check is red: nothing pushed (summary and log path above)" >&2
 	exit 1
 fi
 
-sha=$(git rev-parse HEAD)
 if [ "$dry" -eq 1 ]; then
 	echo "land: dry run, would push $sha to origin main:"
-	git log --oneline origin/main..HEAD
+	git log --oneline "origin/main..$sha"
 	exit 0
 fi
 # origin may have several push URLs (one fetch URL): a push can reach one and not another, so each is asked (ls-remote origin asks the fetch URL only).
@@ -84,9 +85,9 @@ EOF
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM HUP
-# streamed as it comes (the pre-push hook runs the gate's record check for minutes) and kept for the reason of a refusal
+# streamed as it comes (the pre-push hook may compile for macOS, a minute) and kept for the reason of a refusal
 # tee dying early sends git SIGPIPE, which the rc file records; tee's own status must not stop a push that landed
-{ git push --progress origin HEAD:main 2>&1 || echo $? >"$tmp/rc"; } | tee "$tmp/push" >&2 || :
+{ git push --progress origin "$sha:refs/heads/main" 2>&1 || echo $? >"$tmp/rc"; } | tee "$tmp/push" >&2 || :
 if [ -s "$tmp/rc" ]; then
 	# git's own reason: a hook that declined, a non-fast-forward, the network
 	grep -v -e '^To ' -e 'failed to push some refs' "$tmp/push" | tail -n 6 | sed 's/^/land: git: /' >&2

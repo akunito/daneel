@@ -31,6 +31,7 @@ fn daneel(h: &Hosts, args: &[&str]) -> Output {
         .env("PATH", h.client_path())
         .env("HOME", h.path(""))
         .env("XDG_RUNTIME_DIR", h.runtime())
+        .env("TMUX_TMPDIR", h.runtime())
         .output()
         .expect("spawn daneel")
 }

@@ -1137,7 +1137,7 @@
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
             # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
-            DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
+            DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
           '';
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
@@ -1145,7 +1145,7 @@
             ${sandboxSshd}
             ${require}
             export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features
+            DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
           '';
 
           fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
@@ -1214,8 +1214,27 @@
             expect_fail "does not inherit" 'sed -i "/^\[lints\]/,+1d" crates/daneel-term/Cargo.toml'
           '';
 
-          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME.
-          lab-hermetic-negative = mkCheck "lab-hermetic-negative" rust ''
+          # check-lab-hermetic can fail: a test that writes into its XDG_STATE_HOME without lab_env, and one under HOME. And each decoy: the
+          # developer's tmux server, read or ended, at both places where a default socket is; a program of theirs. Here only: with a slip in the
+          # script these would reach the real server of whoever ran them by hand (2026-12-21: TMUX, set inside a tmux, comes before TMUX_TMPDIR).
+          lab-hermetic-negative = mkCheck "lab-hermetic-negative" (rust ++ [ tools.tmux ]) ''
+            export DANEEL_DECOY_TMP=1 DANEEL_REQUIRE_TMUX=1
+            hermetic() { TMUX=/nonexistent,1,0 scripts/check-lab-hermetic sh -c "$1" 2>"$TMPDIR/err"; }
+            hermetic true || { cat "$TMPDIR/err" >&2; exit 1; }
+            hermetic '[ -z "''${TMUX:-}" ]' || { echo "TMUX goes through" >&2; exit 1; }
+            rc=0; hermetic 'exit 3' || rc=$?; [ "$rc" = 3 ] || { echo "the command's exit code 3 came back as $rc" >&2; exit 1; }
+            while IFS='|' read -r cmd says; do
+              if hermetic "$cmd"; then echo "check-lab-hermetic passed with: $cmd" >&2; exit 1; fi
+              grep -q -e "$says" "$TMPDIR/err" || { echo "wrong failure for: $cmd" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+              echo "rejected as expected: $cmd"
+            done <<'EOF'
+            tmux list-panes -a >&2|1 list-panes -a
+            tmux set -g @x 1|1 set-option -g @x 1
+            env -u TMUX_TMPDIR tmux list-sessions >&2|1 list-sessions
+            tmux kill-server|it is gone
+            daneel-agent hello; true|1 daneel-agent hello
+            EOF
+            [ ! -e "/tmp/tmux-$(id -u)/default" ] || { echo "the decoy's link is left" >&2; exit 1; }
             for leak in 'std::env::var_os("XDG_STATE_HOME").map(|d| std::fs::write(std::path::Path::new(&d).join("x"), "x"));' \
               'std::env::var_os("HOME").map(|d| std::fs::write(std::path::Path::new(&d).join(".bash_history"), "x"));'; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"

@@ -88,7 +88,8 @@ git -C "$wt" add -A
 	echo
 	echo "## Pin"
 	echo
-	git -C "$wt" diff --cached -U0 -- flake.nix nix/versions.txt | grep '^[-+][^-+]' | sed 's/^/    /' || true
+	git -C "$wt" diff --cached -U0 -- flake.nix nix/versions.txt | grep '^[-+][^-+]' | sed 's/^/    /' ||
+		echo "    $ver is the candidate already, with this hash"
 } >>"$rep"
 
 # the candidate's tmux binary, from the same recipe as tmuxAt in flake.nix

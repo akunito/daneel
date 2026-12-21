@@ -3069,7 +3069,7 @@ fn the_tmux_server_is_the_one_meant() {
     assert_eq!(l.h.refused(), None);
 }
 
-/// Which server it is, with no socket in the configuration. Here TMUX_TMPDIR is always set, so that /tmp is never looked at.
+/// Which server it is, with no socket in the configuration. Without TMUX_TMPDIR the runtime directory has one, so that /tmp is never looked at.
 #[test]
 fn the_environment_names_the_tmux_server() {
     use std::os::unix::fs::PermissionsExt;
@@ -3116,9 +3116,10 @@ fn the_environment_names_the_tmux_server() {
         let mut c = l.daneel(&["--json", "ls"]);
         // The agent obeys this one; daneel's own choice goes before it.
         c.env("DANEEL_TMUX_SOCKET", "/nonexistent");
-        if let Some(d) = tmpdir {
-            c.env("TMUX_TMPDIR", l.h.path(d));
-        }
+        match tmpdir {
+            Some(d) => c.env("TMUX_TMPDIR", l.h.path(d)),
+            None => c.env_remove("TMUX_TMPDIR"),
+        };
         let o = c.output().expect("spawn");
         let v = daneel_json::parse(String::from_utf8(o.stdout).expect("utf-8").trim_end());
         let v = v.expect("JSON");

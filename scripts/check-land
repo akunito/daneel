@@ -11,6 +11,12 @@ mkdir "$t/bin"
 cat >"$t/bin/nix" <<'FAKE'
 #!/bin/sh
 echo "fake nix: $*"
+if [ -n "${FAKE_EDIT:-}" ]; then
+	# the worker goes on while the check runs: a commit on top, and a change that is not in any
+	echo later >>f
+	git commit -qam "made during the check"
+	echo unfinished >>f
+fi
 printf '%s\n' "${NIX_CONFIG:-}" >"$FAKE_ENV"
 if [ -n "${FAKE_TIMES:-}" ]; then
 	echo start >>"$FAKE_TIMES"
@@ -76,7 +82,7 @@ echo "check-land: red check stops before the push, and writes nothing down ok"
 
 log=$(sed -n 's/^flake-check: log //p' "$t/red.out" | head -n 1)
 [ -f "$log" ] || fail "no log file $log"
-has 'fake nix: flake check -L' "$log"
+has "fake nix: flake check git+file://$t/w?rev=$(git rev-parse HEAD) -L" "$log"
 has 'error: fake check failed' "$log"
 echo "check-land: log file holds the output ok"
 
@@ -108,6 +114,23 @@ scripts/land >"$t/dirty.out" 2>&1 && fail "dirty tree landed"
 has 'differs from HEAD' "$t/dirty.out"
 git checkout -q f
 echo "check-land: a dirty tree is refused ok"
+
+# the commit is what is checked, written down and pushed: not what the working tree or HEAD are by then
+echo landed >>f
+git commit -qam landed
+sha=$(git rev-parse HEAD)
+FAKE_EDIT=1 scripts/land >"$t/edit.out" 2>&1 || { cat "$t/edit.out"; fail "a land with work going on"; }
+[ "$(git rev-parse HEAD)" != "$sha" ] || fail "the fake nix did not commit"
+has "land: pushed $sha" "$t/edit.out"
+[ "$(git --git-dir="$t/origin.git" rev-parse main)" = "$sha" ] || fail "main is not the commit that was checked"
+green="$(git rev-parse --git-common-dir)/daneel-flake-green"
+[ "$(tail -n 1 "$green")" = "$(git rev-parse "$sha^{tree}")" ] || fail "the tree written down is not the one that was checked"
+if grep -q "$(git rev-parse 'HEAD^{tree}')" "$green"; then fail "a tree nobody checked was written down"; fi
+scripts/flake-check >"$t/fc.out" 2>&1 || { cat "$t/fc.out"; fail "flake-check with a dirty tree"; }
+has 'they are not checked' "$t/fc.out"
+has "rev=$(git rev-parse HEAD)" "$(sed -n 's/^flake-check: log //p' "$t/fc.out" | head -n 1)"
+git reset -q --hard "$sha"
+echo "check-land: work that goes on during a land is neither checked nor pushed ok"
 
 # no user bus: systemd-run is there, its probe fails, the check runs without it
 rm -f "$t/scope"

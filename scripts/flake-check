@@ -1,23 +1,30 @@
 #!/bin/sh
 # `nix flake check` on the commit as it is, and when it is green, its tree written down for pre-push (scripts/check-flake-green).
-# The flake reads the working tree, so it must be the commit: nothing changed, nothing untracked, and the same before and after.
-#   flake-check [NIX FLAGS...]   e.g. -L; scripts/land wraps it for memory (systemd-run --user --scope -p MemoryMax=12G)
+# It builds the commit (git+file://...?rev=), not the working tree: what is changed there, before or during the check, is not in it.
+#   flake-check [--commit SHA] [NIX FLAGS...]   default HEAD; e.g. -L; scripts/land wraps it for memory (systemd-run --user --scope -p MemoryMax=12G)
 # The whole output goes to $(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs/<tree>-<unix time>.log (the last 20 are kept); the path is printed at
 # the start and at the end, followed by the exit code, the first 10 `error:` lines and the first 10 `panicked at` / `FAILED` lines. The exit code is nix's.
 # Never pipe it (`| tail` loses the exit code and the failing line): read the log file it names.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-if [ -n "$(git status --porcelain)" ]; then
-	echo "flake-check: the working tree differs from HEAD: commit or stash first, so that what is checked is a commit" >&2
-	exit 1
+want=HEAD
+if [ "${1:-}" = --commit ]; then
+	want=${2:?flake-check: --commit SHA}
+	shift 2
 fi
-tree=$(git rev-parse 'HEAD^{tree}')
+sha=$(git rev-parse --verify --quiet "$want^{commit}") || { echo "flake-check: $want is not a commit" >&2; exit 1; }
+tree=$(git rev-parse "$sha^{tree}")
+if [ -n "$(git status --porcelain)" ]; then
+	echo "flake-check: the working tree has changes that are not in $sha: they are not checked" >&2
+fi
+# a path in a URL: only what would end it or be decoded
+url="git+file://$(pwd | sed 's/%/%25/g; s/ /%20/g; s/?/%3F/g; s/#/%23/g')?rev=$sha"
 logdir="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-logs"
 mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
 rc=0
-nix flake check "$@" >"$log" 2>&1 || rc=$?
+nix flake check "$url" "$@" >"$log" 2>&1 || rc=$?
 # newest first, the 21st on goes; log names have no spaces
 # shellcheck disable=SC2012
 ls -1t "$logdir"/*.log | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
@@ -27,10 +34,6 @@ grep -E 'panicked at|FAILED' "$log" | head -n 10 || true
 echo "flake-check: log $log"
 if [ "$rc" -ne 0 ]; then
 	exit "$rc"
-fi
-if [ -n "$(git status --porcelain)" ] || [ "$(git rev-parse 'HEAD^{tree}')" != "$tree" ]; then
-	echo "flake-check: the tree changed while it ran: nothing written down" >&2
-	exit 1
 fi
 green="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-flake-green"
 # the last 200 are enough to push from

@@ -297,52 +297,43 @@ fn staged_scan_sees_accents_nul_fields_and_odd_names() {
     assert_fails_with(&s.scan(), "private term in file name");
 }
 
-/// The pre-push hook up to the point where it would run the tests (no cargo here, so it never gets further).
+/// A commit goes out on the record of its tree alone, whatever is checked out; macOS code is compiled, from the working tree, which must be that commit.
 #[test]
-fn pre_push_accepts_only_the_checked_out_commit() {
+fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     let s = Scratch::new("push");
-    std::fs::create_dir(s.0.join("bin")).expect("mkdir");
-    let cargo = s.0.join("bin/cargo");
-    std::fs::write(
-        &cargo,
-        "#!/bin/sh\ncase $1 in --version) ;; *) echo reached the tests >&2; exit 9 ;; esac\n",
-    )
-    .expect("write");
-    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+    for (file, text) in [
+        ("lab/check-live-tmux-dir", "#!/bin/sh\n"),
+        (
+            "scripts/check-darwin",
+            "#!/bin/sh\necho reached darwin >&2\nexit 9\n",
+        ),
+    ] {
+        std::fs::create_dir_all(s.0.join("lab")).expect("mkdir");
+        std::fs::write(s.0.join(file), text).expect("write");
+        std::fs::set_permissions(
+            s.0.join(file),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
         .expect("chmod");
+    }
     let git = |args: &[&str]| {
-        let o = s.git(
-            &[
-                &[
-                    "-c",
-                    "user.name=x",
-                    "-c",
-                    "user.email=x",
-                    "-c",
-                    "commit.gpgsign=false",
-                ],
-                args,
-            ]
-            .concat(),
-        );
+        let id = [
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let o = s.git(&[&id, args].concat());
         assert_ok(&o);
         String::from_utf8_lossy(&o.stdout).trim().to_owned()
     };
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "one"]);
-    let one = git(&["rev-parse", "HEAD"]);
-    git(&["commit", "-qm", "two", "--allow-empty"]);
-    git(&["tag", "-a", "-m", "t", "v"]);
-    let path = format!(
-        "{}:{}",
-        s.0.join("bin").display(),
-        std::env::var("PATH").expect("PATH")
-    );
     let push = |sha: &str| {
         let mut c = s
             .cmd("sh")
             .arg(format!("{REPO}/.githooks/pre-push"))
-            .env("PATH", &path)
+            .env("DANEEL_RUST_SRC", "x")
             .stdin(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -353,23 +344,48 @@ fn pre_push_accepts_only_the_checked_out_commit() {
             .expect("write");
         c.wait_with_output().expect("hook")
     };
-    assert_fails_with(&push(&one), "only that one is tested");
-    // no green nix flake check written down for this tree: refused before the tests
-    let head = git(&["rev-parse", "HEAD"]);
-    assert_fails_with(&push(&head), "no green nix flake check");
     let green =
         s.0.join(git(&["rev-parse", "--git-common-dir"]))
             .join("daneel-flake-green");
-    std::fs::write(&green, format!("{}\n", git(&["rev-parse", "HEAD^{tree}"]))).expect("write");
-    for ok in [
-        git(&["rev-parse", "HEAD"]),
-        git(&["rev-parse", "v"]),
-        "0".repeat(40),
-    ] {
-        assert_fails_with(&push(&ok), "reached the tests");
-    }
+    let write_down = |sha: &str| {
+        let tree = git(&["rev-parse", &format!("{sha}^{{tree}}")]);
+        std::fs::write(&green, format!("{tree}\n")).expect("write");
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "one"]);
+    let one = git(&["rev-parse", "HEAD"]);
+    git(&["tag", "-a", "-m", "t", "v"]);
+    s.stage("code", "2");
+    git(&["commit", "-qm", "two"]);
+    let two = git(&["rev-parse", "HEAD"]);
+    let none = "no green nix flake check";
+    assert_fails_with(&push(&two), none);
+    write_down(&two);
+    assert_ok(&push(&two));
+    // the record is of a tree: another commit's is not its own, checked out or not
+    assert_fails_with(&push(&one), none);
+    assert_fails_with(&push("x"), "not a commit");
+    write_down(&one);
+    assert_fails_with(&push(&two), none);
+    assert_ok(&push(&one));
+    assert_ok(&push(&git(&["rev-parse", "v"])));
+    assert_ok(&push(&"0".repeat(40)));
+    // work that goes on is not in the push
     std::fs::write(s.0.join("dirty"), "x").expect("write");
-    assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "working tree differs");
+    assert_ok(&push(&one));
+    std::fs::remove_file(s.0.join("dirty")).expect("rm");
+
+    std::fs::create_dir_all(s.0.join("crates/daneel-sys/src")).expect("mkdir");
+    s.stage("crates/daneel-sys/src/lib.rs", "//\n");
+    git(&["commit", "-qm", "three"]);
+    let three = git(&["rev-parse", "HEAD"]);
+    write_down(&three);
+    assert_fails_with(&push(&three), "reached darwin");
+    std::fs::write(s.0.join("dirty"), "x").expect("write");
+    assert_fails_with(&push(&three), "check that commit out");
+    std::fs::remove_file(s.0.join("dirty")).expect("rm");
+    git(&["checkout", "-q", &two]);
+    assert_fails_with(&push(&three), "check that commit out");
 }
 
 /// A change of a golden file is a commit of its own, with its reason.

@@ -1,23 +1,89 @@
 #!/bin/sh
-# check-lab-hermetic CMD...: runs CMD (a test run) with HOME and every XDG_* base directory pointed at empty canaries, and fails when anything
-# was written into them: the lab is to have its own, by construction (daneel_lab::lab_env), never the developer's. Found 2026-12-12: a lab pane's
-# interactive shell appended to the real ~/.bash_history, and fish made its directories under the real XDG ones.
+# check-lab-hermetic CMD...: runs CMD (a test run) as on a developer's machine whose things nobody may touch, and fails when something did:
+# - HOME and every XDG_* base directory are empty canaries: the lab is to have its own, by construction (daneel_lab::lab_env), never the developer's.
+#   Found 2026-12-12: a lab pane's interactive shell appended to the real ~/.bash_history, and fish made its directories under the real XDG ones.
+# - a decoy tmux server is at the default socket, as the developer's live one would be: tmux logs each command a client sends (show-messages;
+#   measured on 3.8, reads too), so one is seen whatever it did. Audits: unit tests had reached the live server.
+# - decoys of the programs a developer has and the lab must not find come first on PATH, and write down their use. Found 2026-12-11: two tests
+#   found the agent installed in the user's profile.
+# With these the gate sees what only the run in the pre-push hook saw, and that run is gone (2026-12-21).
+# TMUX is cleared: tmux takes its socket from there before TMUX_TMPDIR, so inside a tmux CMD would reach the real server and not the decoy.
 # CARGO_HOME, RUSTUP_HOME and the target directory stay where they were: they are the toolchain's, not a test's. Not seen: what finds the
 # home through passwd rather than HOME (the lab's sshd sessions get theirs by SetEnv, tests/hosts.rs), and what is written after CMD exits.
+# DANEEL_DECOY_TMP=1 (the gate's sandbox): the decoy server is at /tmp/tmux-UID/default too, which is where a program without TMUX_TMPDIR looks.
+# Never on a developer's machine: a real server may be there.
 set -eu
 [ $# -gt 0 ] || { echo "usage: check-lab-hermetic CMD..." >&2; exit 2; }
+unset TMUX TMUX_PANE
 canary=$(mktemp -d "${TMPDIR:-/tmp}/daneel-canary.XXXXXX")
-trap 'rm -rf -- "$canary"' EXIT
-mkdir "$canary/home" "$canary/config" "$canary/state" "$canary/data" "$canary/cache" "$canary/runtime"
+sock=$(mktemp -d /tmp/dtc-XXXXXX) # short: sun_path has 108 bytes
+uid=$(id -u)
+live=$sock/tmux-$uid/default
+link=
+# shellcheck disable=SC2329 # runs from the EXIT trap
+cleanup() {
+	[ ! -S "$live" ] || tmux -S "$live" kill-server 2>/dev/null || true
+	[ -z "$link" ] || rm -f -- "$link"
+	rm -rf -- "$canary" "$sock"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+mkdir "$canary/home" "$canary/config" "$canary/state" "$canary/data" "$canary/cache" "$canary/runtime" "$canary/bin" "$canary/live"
 chmod 700 "$canary/runtime"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-rc=0
-HOME=$canary/home XDG_RUNTIME_DIR=$canary/runtime XDG_CONFIG_HOME=$canary/config XDG_STATE_HOME=$canary/state XDG_DATA_HOME=$canary/data XDG_CACHE_HOME=$canary/cache "$@" || rc=$?
-left=$(cd "$canary" && find . -mindepth 2 | sort)
-if [ -n "$left" ]; then
-	echo "check-lab-hermetic: the tests wrote into the developer's home, runtime or XDG directories:" >&2
-	printf '%s\n' "$left" | sed 's|^\./|  |' >&2
-	echo "give whatever started it its own environment with daneel_lab::lab_env (crates/daneel-lab), or set HOME and XDG_* for it" >&2
+
+for p in daneel-agent claude opencode notify-send busctl systemctl; do
+	printf '#!/bin/sh\necho "%s $*" >>"%s"\nexit 1\n' "$p" "$canary/called" >"$canary/bin/$p"
+	chmod +x "$canary/bin/$p"
+done
+
+asked() { tmux -S "$live" show-messages | grep ' command: '; }
+decoy=
+if command -v tmux >/dev/null 2>&1; then
+	mkdir -m 700 "$sock/tmux-$uid"
+	env -i PATH="$PATH" HOME="$canary/live" SHELL=/bin/sh TERM=xterm-256color tmux -S "$live" -f /dev/null new-session -d -s live /bin/sh
+	decoy=1
+	if [ -n "${DANEEL_DECOY_TMP:-}" ]; then
+		[ -d "/tmp/tmux-$uid" ] || mkdir -m 700 "/tmp/tmux-$uid"
+		# not -f: a socket that is there is somebody's
+		ln -s "$live" "/tmp/tmux-$uid/default"
+		link=/tmp/tmux-$uid/default
+	fi
+	asked | grep -q 'show-messages' || { echo "check-lab-hermetic: this tmux does not log its commands: the decoy sees nothing" >&2; exit 1; }
+elif [ -n "${DANEEL_REQUIRE_TMUX:-}" ]; then
+	echo "check-lab-hermetic: no tmux for the decoy server" >&2
 	exit 1
 fi
+
+rc=0
+HOME=$canary/home XDG_RUNTIME_DIR=$canary/runtime XDG_CONFIG_HOME=$canary/config XDG_STATE_HOME=$canary/state XDG_DATA_HOME=$canary/data XDG_CACHE_HOME=$canary/cache \
+	TMUX_TMPDIR=$sock PATH=$canary/bin:$PATH "$@" || rc=$?
+bad=0
+left=$(cd "$canary" && find home config state data cache runtime -mindepth 1 | sort)
+if [ -n "$left" ]; then
+	echo "check-lab-hermetic: the tests wrote into the developer's home, runtime or XDG directories:" >&2
+	printf '%s\n' "$left" | sed 's|^|  |' >&2
+	echo "give whatever started it its own environment with daneel_lab::lab_env (crates/daneel-lab), or set HOME and XDG_* for it" >&2
+	bad=1
+fi
+if [ -e "$canary/called" ]; then
+	echo "check-lab-hermetic: the tests ran programs of the developer's machine:" >&2
+	sort "$canary/called" | uniq -c | head -n 40 >&2
+	echo "give whatever ran it a PATH with the lab's own first, or a command that cannot be found" >&2
+	bad=1
+fi
+if [ -n "$decoy" ]; then
+	if got=$(asked); then
+		got=$(printf '%s\n' "$got" | grep -v -e ': new-session -d -s live /bin/sh$' -e ': show-messages$' || true)
+	else
+		got="x command: (it is gone)"
+	fi
+	if [ -n "$got" ]; then
+		echo "check-lab-hermetic: the tests reached the developer's tmux server (the default socket):" >&2
+		printf '%s\n' "$got" | sed 's/^.* command: //' | sort | uniq -c | head -n 40 >&2
+		echo "give it a server of its own: tmux.socket in its configuration, -S, or a TMUX_TMPDIR of the lab's" >&2
+		bad=1
+	fi
+fi
+[ "$bad" -eq 0 ] || exit 1
 exit "$rc"
