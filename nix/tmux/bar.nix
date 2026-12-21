@@ -137,7 +137,8 @@ let
     # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
     # and what the last layout was for (@daneel_rows_at), in the same read; and whether the bar is there (@daneel_rows): a run that was on its
     # way when a configuration took the bar out writes nothing
-    read -r max mine at < <($T display -p '${pushed "ROWS_MAX" "bar.rows_max"} #{?#{@daneel_rows},1,0} #{@daneel_rows_at}' 2>/dev/null)
+    # (that first, as the value may have a blank in it)
+    read -r mine max at < <($T display -p '#{?#{@daneel_rows},1,0} ${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
     [ "$mine" = 1 ] || exit 0
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
     declare -A last width ids_of sess
@@ -241,7 +242,7 @@ let
     if n == 0 then
       "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
       + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
-      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@daneel_room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@daneel_room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@daneel_room}}},#[align=right]${strip},#{?#{==:#{@hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
+      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@daneel_room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@daneel_room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@daneel_room}}},#[align=right]${strip},#{?#{==:#{@daneel_hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
     else if n == 4 then machines
     else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
@@ -252,7 +253,8 @@ let
     # the session's number: its id, $N, would be a shell variable in run-shell's command
     T=${pkgs.tmux}/bin/tmux s=$(printf '$%s' "$2")
     # away.enabled: off, nothing is noted and nothing is shown
-    [ "$($T display -p '${enabled "AWAY_ON" "away.enabled"}')" = 1 ] || exit 0
+    # nor with the bar taken out while a focus hook was on its way (@daneel_rows; the undo removes these options)
+    [ "$($T display -p '#{&&:#{!=:#{@daneel_rows},},${enabled "AWAY_ON" "away.enabled"}}')" = 1 ] || exit 0
     urgent() { $T list-windows -t "$s" -F '#{window_id}:${state}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -E ':(ask|error|done)$'; }
     case $1 in
       out) $T set -q -t "$s" @away_since "$(${pkgs.coreutils}/bin/date +%H:%M)" \; set -q -t "$s" @away_before " $(urgent | ${pkgs.coreutils}/bin/tr '\n' ' ')" ;;
@@ -270,6 +272,7 @@ let
         [ $a -eq 0 ] || l="$l · #[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${awayPaper}]#[fg=${text}] $a asks#[fg=${dim}]"
         [ $e -eq 0 ] || l="$l · #[fg=${error}]✗$e error#[fg=${dim}]"
         g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
+        [ -n "$($T show -gqv @daneel_rows)" ] || exit 0
         $T set -q -t "$s" @away_gen "$g" \; set -q -t "$s" @away "$l"
         ${rows}
         # away.show_s, as the line says it; only digits, whatever the variable holds

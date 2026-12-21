@@ -293,6 +293,7 @@
               used = onText + builtins.readFile ./crates/daneel-client/src/bar.rs;
               off = pkgs.writeText "off.conf" (lib.concatLines (bar.undrag ++ bar.unaway ++ [ bar.stockMenu ] ++ bar.unpane));
               paneStock = ./nix/tmux/pane-stock.conf;
+              awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
               strip = pkgs.writeText "strip.conf" "set -g @daneel_strip \"${bar.keyStrip}\"\n";
@@ -980,8 +981,8 @@
                   printf 'set -g status off\nset -g default-shell /bin/sh\n' >$TMPDIR/co.conf
                   "$t" -S "$co" -f $TMPDIR/co.conf new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ci attach -t main"
                   for i in $(seq 200); do
-                    "$t" -S "$co" capture-pane -p -t lab >$TMPDIR/plain; grep -q ' two' $TMPDIR/plain && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' $TMPDIR/plain && break
-                    [ "$i" -lt 200 ] || { echo "the bar never drew its two lines:"; cat $TMPDIR/plain; return; }
+                    "$t" -S "$co" capture-pane -p -t lab >$TMPDIR/plain; grep -q ' two' $TMPDIR/plain && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' $TMPDIR/plain && grep -q ' two.*prefix g daneel · prefix a next' $TMPDIR/plain && break
+                    [ "$i" -lt 200 ] || { echo "the bar never drew its two lines, with the hint at the end of the first:"; cat $TMPDIR/plain; return; }
                     sleep 0.05
                   done
                   "$t" -S "$co" capture-pane -e -p -t lab >$TMPDIR/drawn
@@ -1039,8 +1040,16 @@
                   tu source-file $TMPDIR/off-then-formats.conf; sleep 0.8
                   [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
                   # and one started after it (a hook that was on its way) writes nothing at all
-                  TMUX=$ui,1,0 ${bar.rows}; [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
+                  # (@row is the configuration's own layout's too, so it is only looked at here); and one of the away script's
+                  tu set -uw -t main:0 @row; TMUX=$ui,1,0 ${bar.rows}; [ -z "$(tu show -wqv -t main:0 @row)" ] || { echo "$t: a layout run after the undo wrote @row" >&2; exit 1; }
+                  for dir in out in; do TMUX=$ui,1,0 ${awayScript} $dir "$(tu display -p -t main '#{s/[$]//:session_id}')"
+                    [ -z "$(tu show -t main | grep '^@away' || true)" ] || { echo "$t: the away script ($dir) wrote after the undo" >&2; exit 1; }
+                  done
+                  [ -z "$(left)" ] || { echo "$t: a layout run after the undo wrote: $(left)" >&2; exit 1; }
                 done
+                # a rows_max that is no number is the default, not a bar without a layout
+                tu source-file ${on}; tu set-environment -gh DANEEL_ROWS_MAX "2 3"; tu set -qu -t main @daneel_nrows; TMUX=$ui,1,0 ${bar.rows}
+                [ -n "$(tu show -qv -t main @daneel_nrows)" ] || { echo "$t: rows_max '2 3' stopped the layout" >&2; exit 1; }
                 "$t" -S "$uo" kill-server; tu kill-server; rm -f "$ui" "$uo"
                 # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
                 # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
