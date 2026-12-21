@@ -708,8 +708,6 @@ mod tests {
             .collect()
     }
 
-    /// Board 27's table: each state's items, shown (false), greyed (true) or hidden (absent). n is greyed everywhere until D5; w (asleep)
-    /// has no model; r H , until D4e and D6.
     /// Audit B2: the folder's name is one word to sh and to fish, whatever is in it.
     #[test]
     fn a_folder_goes_quoted_into_the_new_session_popup() {
@@ -730,6 +728,8 @@ mod tests {
         );
     }
 
+    /// Board 27's table: each state's items, shown (false), greyed (true) or hidden (absent). n is greyed everywhere until D5; w (asleep)
+    /// has no model; r H , until D4e and D6.
     #[test]
     fn a_host_menu_by_state() {
         let cases = [

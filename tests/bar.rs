@@ -1858,6 +1858,8 @@ fn press(calls: &std::path::Path, pid: u32, name: &str) {
         .flatten()
         .find(|e| e.file_name().to_string_lossy().ends_with(&suffix))
         .expect("the fifo of that fake");
+    // opening a fifo waits for its reader: a dead one is a failure, not a hang
+    assert!(alive(pid), "the fake {pid} is gone: {:?}", fakes(calls));
     std::fs::write(fifo.path(), format!("{name}\n")).expect("press");
 }
 
@@ -2312,9 +2314,13 @@ fn group_up(test: &str) -> Option<(Lab, std::path::PathBuf, u32, Service)> {
     }
     let service = l.service();
     l.wait("both hosts", served);
-    for w in ["main:5", "main:6"] {
-        l.h.tmux("host-c", &["set-option", "-p", "-t", w, "@claude", "ask"]);
-    }
+    // both in one tmux call: in two, a step of the service between them made a notification of the first, whose fake the group then killed, and
+    // the press waited for ever on a fifo that nobody read (audit, once in 8 parallel runs)
+    let ask = |w| ["set-option", "-p", "-t", w, "@claude", "ask"];
+    l.h.tmux(
+        "host-c",
+        &[&ask("main:5")[..], &[";"], &ask("main:6")].concat(),
+    );
     wait_said(&said, "the group", |t| {
         t.contains("-A default=Go to the next -A next=Go to the next -A panel=Open the panel")
     });

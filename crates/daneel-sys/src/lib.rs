@@ -260,33 +260,30 @@ extern "C" fn on_signal(sig: c_int) {
 
 /// From now on these signals do nothing but put their number into the pipe that is returned. Once in the life of a program.
 pub fn catch_signals(signals: &[u8]) -> io::Result<io::PipeReader> {
+    catch(signals, false)
+}
+
+/// `catch_signals`, but a signal that was ignored when the program started stays so (nohup: SIGHUP; a shell's background job: SIGINT).
+pub fn catch_unless_ignored(signals: &[u8]) -> io::Result<io::PipeReader> {
+    catch(signals, true)
+}
+
+fn catch(signals: &[u8], unless_ignored: bool) -> io::Result<io::PipeReader> {
+    const SIG_IGN: usize = 1;
     let (from, to) = io::pipe()?;
     // Full, it says all there is to say.
     set_nonblocking(to.as_fd())?;
     SIGNALS.store(to.into_raw_fd(), Ordering::Relaxed);
     for s in signals {
         // SAFETY: `on_signal` only does what a handler may, and stays for as long as the program does.
-        unsafe { signal((*s).into(), on_signal as extern "C" fn(c_int) as usize) };
+        let was = unsafe { signal((*s).into(), on_signal as extern "C" fn(c_int) as usize) };
+        // the handler first, then back: asked the other way round, a SIGTERM between the two calls would be lost
+        if unless_ignored && was == SIG_IGN {
+            // SAFETY: SIG_IGN is what the signal had.
+            unsafe { signal((*s).into(), SIG_IGN) };
+        }
     }
     Ok(from)
-}
-
-/// `catch_signals`, but a signal that was ignored when the program started stays so (nohup: SIGHUP; a shell's background job: SIGINT).
-pub fn catch_unless_ignored(signals: &[u8]) -> io::Result<io::PipeReader> {
-    const SIG_IGN: usize = 1;
-    let kept: Vec<u8> = signals
-        .iter()
-        .copied()
-        .filter(|s| {
-            // SAFETY: SIG_IGN is a valid disposition for these signals, and `signal` only returns the one before; it is put back at once.
-            unsafe {
-                let was = signal((*s).into(), SIG_IGN);
-                signal((*s).into(), was);
-                was != SIG_IGN
-            }
-        })
-        .collect();
-    catch_signals(&kept)
 }
 
 /// Time since the machine started, counting the time it was suspended, which `Instant` leaves out.
