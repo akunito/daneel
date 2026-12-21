@@ -67,10 +67,15 @@ impl Desk {
 
     #[track_caller]
     fn wait(&self, args: &[&str], pred: impl Fn(&str) -> bool) {
+        self.wait_within(5, args, pred);
+    }
+
+    #[track_caller]
+    fn wait_within(&self, secs: u64, args: &[&str], pred: impl Fn(&str) -> bool) {
         let what = format!("{args:?}");
         daneel_lab::until(
             &what,
-            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(secs),
             std::time::Duration::from_millis(5),
             || {
                 let got = self.here(args);
@@ -485,23 +490,28 @@ fn prefix_a_goes_down_the_queue() {
         let key = format!("{var}=");
         all.lines().find(|l| l.starts_with(&key)).map(str::to_owned)
     };
-    let a_to = |want: &str| {
+    // within: next's slow step makes three list-clients of 1.2 s before it moves and one more before it writes where it is, each with up to
+    // next's 3 s deadline; 5 s was its whole margin: 8 concurrent runs x 3 (tmux 3.8a) failed 24/24 here, every one at this wait on host-b.
+    let a_to = |want: &str, within: u64| {
         let var = next_var();
         let before = value(&d.here(&["show-environment", "-gh"]), &var);
         d.press(0, &["C-b", "a"]);
-        d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
+        d.wait_within(within, &["display-message", "-p", "#{@daneel_host}"], |h| {
             h.trim() == want
         });
-        d.wait(&["show-environment", "-gh"], |all| {
+        d.wait_within(within, &["show-environment", "-gh"], |all| {
             value(all, &var) != before
         });
     };
     for want in ["host-b", "host-a", "host-b"] {
         let slow = wrap.join("slow");
-        if want == "host-a" {
+        let within = if want == "host-a" {
             std::fs::write(&slow, "").expect("write");
-        }
-        a_to(want);
+            20
+        } else {
+            5
+        };
+        a_to(want, within);
         let _ = std::fs::remove_file(&slow);
         d.sees(0, &format!("THIS IS {want}"));
     }
@@ -526,7 +536,7 @@ fn prefix_a_goes_down_the_queue() {
         s.contains("\"state\":\"blocked\"") && s.contains("\"state\":\"done\"")
     });
     for want in ["host-b", "host-a"] {
-        a_to(want);
+        a_to(want, 5);
     }
     d.press(0, &["C-b", "b"]);
     d.wait(&["display-message", "-p", "#{@daneel_host}"], |h| {
