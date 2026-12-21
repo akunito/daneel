@@ -52,7 +52,8 @@ macro_rules! view_input {
         view_room!("59", "3")
     };
 }
-/// "viewed from SELF" besides, with 30 columns for the place and the name.
+/// "viewed from SELF" besides, with 30 columns for the place and the name: with longer ones it can stay while the place goes (their real width
+/// would be measured twice at each drawing).
 macro_rules! view_self {
     () => {
         concat!(
@@ -77,7 +78,7 @@ macro_rules! view_left {
 macro_rules! view_where {
     () => {
         concat!(
-            "#{&&:#{m/r:[|][0-9]+ [^|]*$,#{pane_title}},#{e|>=|:",
+            "#{&&:#{m/r:[|][0-9]+ [^|]+$,#{pane_title}},#{e|>=|:",
             view_left!(),
             ",#{e|+|:2,#{w:#{s/^[^|]*[|]//:#{q/h:pane_title}}}}}}"
         )

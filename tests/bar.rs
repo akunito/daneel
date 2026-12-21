@@ -3735,6 +3735,8 @@ fn the_view_header_says_where_and_what() {
         ),
         // the window is in another session by now: no index
         ("|web| mobile", live("web", ""), None),
+        // a dead pane has no folder: no empty place between two \u{203a}
+        ("|web|4 ", live("web", ""), None),
         // a name that ends in a | and something else than those two
         ("|a|b c", live("a|b c", ""), None),
         // the remote's state word cannot claim the lost line: only the tab's own `off|HOST` is it
