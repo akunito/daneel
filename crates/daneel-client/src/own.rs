@@ -620,8 +620,9 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str>
 }
 
 /// `prefix a`: the client goes to the next pane that waits for somebody, on any machine. In the panel's order (the most urgent first, and in it
-/// the oldest), the one after the pane that this client looks at, here or in a tab of another machine's; the first when it looks at none of them.
-/// When nothing waits, the client is told so.
+/// the oldest), the first one that this chain has not been at; round again once it has been at all. Not "the one after the pane looked at": an
+/// agent draws again when somebody looks at it, which makes it the newest of its kind, and the asks before it were passed over (hand check of
+/// 1b8b944). When nothing waits, the client is told so.
 pub fn next(config: &Config, hosts: &[HostPanes]) -> Result<(), &'static str> {
     next_as(config, &client(config)?, hosts)
 }
@@ -650,19 +651,31 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
         (m.server.as_str(), m.pane(), m.target.as_str())
     });
     let own = config.self_name.as_deref();
-    let id = |h: &HostPanes, p: &PaneRow| {
-        let Some(s) = h.server else {
-            return false;
-        };
-        if own == Some(h.name.as_str()) {
-            s.pid.to_string() == pid && format!("%{}", p.pane_id) == pane
-        } else {
-            format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id) == target
-        }
-    };
-    let here = queue.iter().position(|q| id(q.1, q.2));
-    let to = here.map_or(0, |i| (i + 1) % queue.len());
-    if here == Some(to) {
+    let ids: Vec<String> = queue
+        .iter()
+        .map(|(_, h, p)| {
+            let (server, start) = h.server.map_or((0, 0), |s| (s.pid, s.start_time));
+            if own == Some(h.name.as_str()) && server.to_string() == pid {
+                format!("%{}", p.pane_id)
+            } else {
+                format!("{}/{server}-{start}/{}", h.name, p.pane_id)
+            }
+        })
+        .collect();
+    let here = ids.iter().position(|i| i == pane || i == target);
+    // Only the first `next` of a chain keeps where the client was; later ones find it where the last one put it, not long ago (there is no
+    // telling whether it went away by hand and came back meanwhile; a chain is a few minutes of answering).
+    let now = unix_now();
+    let last = me
+        .as_ref()
+        .and_then(|m| get(config, &format!("DANEEL_NEXT_{}", m.pid)))
+        .filter(|v| {
+            me.as_ref()
+                .is_some_and(|m| in_chain(v, &m.at, now, config.next_chain))
+        });
+    let chain = last.is_some();
+    let been = last.as_deref().unwrap_or("").split(' ').skip(2);
+    let Some((to, been)) = turn(&ids, here, been) else {
         // An a that goes nowhere changes nothing.
         tell(
             config,
@@ -672,15 +685,8 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
             "nothing else waits for you",
         );
         return Ok(());
-    }
+    };
     let (_, h, p) = queue[to];
-    // Only the first `next` of a chain keeps where the client was; later ones find it where the last one put it, not long ago (there is no
-    // telling whether it went away by hand and came back meanwhile; a chain is a few minutes of answering).
-    let now = unix_now();
-    let chain = me.as_ref().is_some_and(|m| {
-        get(config, &format!("DANEEL_NEXT_{}", m.pid))
-            .is_some_and(|v| in_chain(&v, &m.at, now, config.next_chain))
-    });
     let Some(s) = h.server else {
         return Err("no tmux server answers there");
     };
@@ -695,18 +701,42 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
         set(
             config,
             &format!("DANEEL_NEXT_{}", m.pid),
-            Some(&format!("{} {now}", after.at)),
+            Some(&format!("{} {now} {}", after.at, been.join(" "))),
         );
     }
     shown
 }
 
-/// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME`) recorded: the client is where the last one put it, less than
-/// `next.chain_s` ago.
+/// Which of the queue is next, and what the chain has been at then (of those that still wait: it is kept in tmux). `here`: the one looked at,
+/// which has had its turn also when the chain did not bring the client there. `None`: nothing else waits.
+fn turn<'a>(
+    ids: &'a [String],
+    here: Option<usize>,
+    been: impl Iterator<Item = &'a str>,
+) -> Option<(usize, Vec<&'a str>)> {
+    let mut had: Vec<&str> = been.filter(|b| ids.iter().any(|i| i == b)).collect();
+    if let Some(h) = here
+        && !had.contains(&ids[h].as_str())
+    {
+        had.push(&ids[h]);
+    }
+    let left = (0..ids.len()).find(|&i| !had.contains(&ids[i].as_str()));
+    let to = left.or_else(|| {
+        // round again, and this one is the first of the new round
+        had.clear();
+        (0..ids.len()).find(|&i| Some(i) != here)
+    })?;
+    had.push(&ids[to]);
+    Some((to, had))
+}
+
+/// Whether a `next` goes on with the chain that DANEEL_NEXT_ (`PLACE TIME PANE…`, the panes the chain has been at) recorded: the client is where
+/// the last one put it, less than `next.chain_s` ago.
 fn in_chain(recorded: &str, at: &str, now: u64, chain: Duration) -> bool {
     recorded
         .split_once(' ')
         .and_then(|(was, t)| {
+            let t = t.split(' ').next()?;
             Some(was == at && now.saturating_sub(t.parse().ok()?) < chain.as_secs())
         })
         .unwrap_or(false)
@@ -1156,7 +1186,9 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_of, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup};
+    use super::{
+        active_of, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup, turn,
+    };
     use crate::Stale;
     use crate::panel::{Health, HostPanes, PaneRow, ServerId};
     use daneel_core::state::{AgentState, Block};
@@ -1305,10 +1337,67 @@ mod tests {
         assert_eq!(hidden_after(&r, &["10"], "10", "host-c", false), "␞");
     }
 
+    /// Every one that waits has its turn before any has a second, whatever the order becomes meanwhile.
+    #[test]
+    fn each_has_its_turn() {
+        let q = |s: &str| -> Vec<String> { s.split(' ').map(str::to_owned).collect() };
+        // walks: at each step the queue as it is then, and where it must go
+        let walk = |start: Option<&str>, steps: &[(&str, &str)]| {
+            let mut at = start.map(str::to_owned);
+            let mut been = String::new();
+            for (queue, want) in steps {
+                let ids = q(queue);
+                let here = ids.iter().position(|i| Some(i) == at.as_ref());
+                let (to, had) = turn(&ids, here, been.split(' ')).expect("another waits");
+                assert_eq!(ids[to], *want, "{queue} after {been:?}");
+                been = had.join(" ");
+                at = Some(ids[to].clone());
+            }
+        };
+        // nothing moves: down the queue, and round
+        walk(
+            None,
+            &[
+                ("a b c", "a"),
+                ("a b c", "b"),
+                ("a b c", "c"),
+                ("a b c", "a"),
+                ("a b c", "b"),
+            ],
+        );
+        // what one looks at becomes the newest of its kind (e: an error, after every ask)
+        walk(
+            None,
+            &[
+                ("a b c e", "a"),
+                ("b c a e", "b"),
+                ("c a b e", "c"),
+                ("a b c e", "e"),
+                ("a b c e", "a"),
+            ],
+        );
+        // picked by hand, and drawn again
+        walk(Some("a"), &[("b a e", "b"), ("a b e", "e"), ("a b e", "a")]);
+        // one more asks meanwhile, and one is answered
+        walk(
+            Some("a"),
+            &[("a b e", "b"), ("a b n e", "n"), ("a n e", "e")],
+        );
+        // nowhere else to go
+        assert_eq!(turn(&q("a"), Some(0), "a".split(' ')), None);
+        assert_eq!(turn(&q("a"), None, "a".split(' ')), Some((0, vec!["a"])));
+        // what no longer waits is not kept
+        let ids = q("a b");
+        assert_eq!(
+            turn(&ids, Some(0), "x y a".split(' ')),
+            Some((1, vec!["a", "b"]))
+        );
+    }
+
     /// next.chain_s: how long after the last `next` another one still goes on with its chain.
     #[test]
     fn a_chain_lasts_next_chain_s() {
-        let rec = "main:1.0 1000";
+        let rec = "main:1.0 1000 %4 host-b/1-2/3";
         assert!(in_chain(rec, "main:1.0", 1120, Duration::from_secs(600)));
         assert!(!in_chain(rec, "main:1.0", 1120, Duration::from_secs(60)));
         assert!(

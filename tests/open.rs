@@ -745,6 +745,90 @@ fn prefix_a_skips_a_snoozed_ask() {
     assert!(e.contains("that window is gone"), "{e}");
 }
 
+/// Hand check: with two that asked and one failed, `prefix a` from the first ask went to the error, past the ask that still waited. An agent
+/// draws again when somebody looks at it, so what one looks at becomes the newest of its kind and "the one after it" is no longer an ask. Every
+/// one that waits gets its turn before any gets a second, also when the first was picked by hand.
+#[test]
+fn prefix_a_passes_no_ask_that_still_waits() {
+    let Some(d) = Desk::new("opredraw") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    let on = |args: &[&str]| d.lab.h.tmux("host-b", args);
+    // three asks and an error, the first the oldest; `cat` says what it is sent, as an agent that draws again
+    let mut panes = Vec::new();
+    for state in ["ask", "ask", "ask", "error"] {
+        let id = on(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "main:",
+            "exec cat",
+        ]);
+        let id = id.trim().to_owned();
+        on(&["set-option", "-p", "-t", &id, "@claude", state]);
+        panes.push(id);
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: window_activity has whole seconds, and the order is by it
+    }
+    let activity = |id: &str| -> i64 {
+        on(&["display-message", "-p", "-t", id, "#{window_activity}"])
+            .trim()
+            .parse()
+            .expect("seconds")
+    };
+    d.lab.wait("all four wait", |v| {
+        let s = v.to_string();
+        s.matches("\"state\":\"blocked\"").count() == 3 && s.contains("\"state\":\"error\"")
+    });
+    let redraw = |id: &str| {
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a later second than the last one's
+        on(&["send-keys", "-t", id, "again", "Enter"]);
+        let now = activity(id);
+        d.lab.wait("the service knows it drew again", |v| {
+            v.to_string().contains(&format!("\"activity\":{now}"))
+        });
+    };
+    let bin = env!("CARGO_BIN_EXE_daneel");
+    let next = format!("DANEEL_CLIENT='#{{client_name}}' {bin} next");
+    d.here(&["bind-key", "a", "run-shell", "-b", &next]);
+    let kept = || {
+        d.here(&["show-environment", "-gh"])
+            .lines()
+            .find(|l| l.starts_with("DANEEL_NEXT_"))
+            .unwrap_or("")
+            .to_owned()
+    };
+    let a_to = |want: &str| {
+        let before = kept();
+        d.press(0, &["C-b", "a"]);
+        d.wait(&["display-message", "-p", "#{@daneel_target}"], |t| {
+            t.trim().ends_with(&format!("/{}", &want[1..]))
+        });
+        // where the chain is comes just after the move
+        d.wait(&["show-environment", "-gh"], |_| kept() != before);
+    };
+    for id in &panes {
+        a_to(id);
+        redraw(id);
+    }
+    // round again: the asks first, the one looked at longest ago
+    a_to(&panes[0]);
+    // picked by hand: its chain begins with it, and it has drawn again
+    let first = d.here(&["display-message", "-p", "#{window_id}"]);
+    d.here(&["select-window", "-t", "main:0"]);
+    d.here(&["select-window", "-t", first.trim()]);
+    let pid = d.here(&["list-clients", "-F", "#{client_pid}"]);
+    let var = format!("DANEEL_NEXT_{}", pid.lines().next().unwrap_or("").trim());
+    d.here(&["set-environment", "-gh", "-u", &var]);
+    redraw(&panes[0]);
+    a_to(&panes[1]);
+    a_to(&panes[2]);
+}
+
 /// Audit D3 M4: with a service that pushes, a client whose bar has no hosts line (here tmux's own) is told by tmux's message, not by a toast
 /// that nothing would show.
 #[test]
