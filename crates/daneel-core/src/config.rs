@@ -158,6 +158,22 @@ impl ThemeSettings {
         self.glyphs == Glyphs::Ascii
     }
 
+    /// The same settings with the other preset under the person's own tokens: what draws beside a bar that is in that one.
+    pub fn preset(&self, name: &str) -> Self {
+        let mut t = *self;
+        (t.name, t.colours) = if name == "light" {
+            ("light", theme::LIGHT)
+        } else {
+            ("dark", theme::DARK)
+        };
+        for token in theme::TOKENS.iter().filter(|t| self.is_own(t)) {
+            if let Some(c) = self.colours.get(token) {
+                t.colours.set(token, c);
+            }
+        }
+        t
+    }
+
     pub fn is_own(&self, token: &str) -> bool {
         theme::TOKENS
             .iter()

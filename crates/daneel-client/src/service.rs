@@ -342,6 +342,9 @@ fn keep_bar(
     // left one
     let mut pulses = crate::pulse::Pulses::default();
     let mut pulsed: Option<String> = None;
+    // the theme the bar is in (lib.rs install_bar_theme), which a bar loaded again may change: `show` says it each time
+    let mut theme = bar::theme(config);
+    crate::install_theme(&config.theme.preset(theme));
     // when tmux was last asked who looks at which view tab (see_views)
     let mut looked: Option<Instant> = None;
     loop {
@@ -395,7 +398,13 @@ fn keep_bar(
             renewed = Instant::now();
             let clients = bar::show(config, now.0.trim_end(), &now.1, &toasts);
             let ok = clients.is_some();
-            if let Some(c) = clients {
+            if let Some((c, now_in)) = clients {
+                if now_in != theme {
+                    theme = now_in;
+                    crate::install_theme(&config.theme.preset(theme));
+                    shown = None;
+                    continue;
+                }
                 lock(&toasting.queue).1 = c;
                 toasted.clone_from(&toasts);
             }

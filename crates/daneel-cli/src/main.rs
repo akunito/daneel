@@ -958,6 +958,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 }
                 Err(e) => return Err(e),
             };
+            daneel_client::install_bar_theme(&c);
             use daneel_client::menu::{At, What};
             let window = |w: &str| {
                 w.strip_prefix('@').is_some_and(|d| {

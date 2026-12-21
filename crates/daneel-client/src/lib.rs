@@ -209,6 +209,13 @@ pub fn install_theme(t: &daneel_core::config::ThemeSettings) {
     );
 }
 
+/// For what is drawn on tmux's bar (the service's line, the menus): the theme the bar was loaded in, which its lines say in @daneel_theme
+/// (nix/tmux/bar.nix), over the configuration's, so that the bar has one theme at a time; theme.name reaches it when tmux loads its
+/// configuration again. A bar that does not say: the configuration's.
+pub fn install_bar_theme(config: &daneel_core::config::Config) {
+    install_theme(&config.theme.preset(bar::theme(config)));
+}
+
 /// Tests that install a theme take this: the theme is process-wide.
 #[cfg(test)]
 pub(crate) static THEME: std::sync::Mutex<()> = std::sync::Mutex::new(());

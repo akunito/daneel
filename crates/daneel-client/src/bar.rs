@@ -215,7 +215,33 @@ fn redraw(config: &Config, clients: &[Client]) -> bool {
     redraw.is_empty() || local_tmux(config, &redraw, DEADLINE).is_some()
 }
 
-pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Option<Vec<Client>> {
+/// The theme the bar was loaded in, or the configuration's.
+fn theme_of(config: &Config, said: Option<&str>) -> &'static str {
+    match said {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => config.theme.name,
+    }
+}
+
+const THEME: [&str; 3] = ["display-message", "-p", "#{@daneel_theme}"];
+
+pub(crate) fn theme(config: &Config) -> &'static str {
+    theme_of(
+        config,
+        local_tmux(config, &THEME, DEADLINE)
+            .as_deref()
+            .map(str::trim),
+    )
+}
+
+/// And the theme the bar is in, as `theme`.
+pub(crate) fn show(
+    config: &Config,
+    line: &str,
+    bar: &Bar,
+    toasts: &str,
+) -> Option<(Vec<Client>, &'static str)> {
     let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return None;
     };
@@ -341,11 +367,15 @@ pub(crate) fn show(config: &Config, line: &str, bar: &Bar, toasts: &str) -> Opti
         &["set-environment", "-gh", "DANEEL_TOAST", toasts, ";"],
         // a toast frame's gate, left set by a service that ended between its two calls: this frame runs the layout
         &["set-environment", "-gu", "DANEEL_FRAME", ";"],
-        &["list-clients", "-F", LISTING],
+        // before the clients, so that it is the first line, with or without them
+        &THEME,
+        &[";", "list-clients", "-F", LISTING],
     ]
     .concat();
-    let clients = clients_of(&local_tmux(config, &clients, DEADLINE)?);
-    redraw(config, &clients).then_some(clients)
+    let said = local_tmux(config, &clients, DEADLINE)?;
+    let (theme, clients) = said.split_once('\n').unwrap_or((&said, ""));
+    let (theme, clients) = (theme_of(config, Some(theme)), clients_of(clients));
+    redraw(config, &clients).then_some((clients, theme))
 }
 
 #[cfg(test)]

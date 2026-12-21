@@ -2,7 +2,7 @@
 # the counts and the tabs, then a line with every machine. Over the bar of the tmux configuration that imports it: programs.daneel.tmux.bar of nix/home-manager.nix.
 # The undo of its lines is not here: a configuration with Daneel off must not need this flake (see tmux.bar there).
 # No comma inside #[…] in a branch of #{?…}: tmux splits the conditional on it. No % but in strftime's own: whole lines go through it.
-{ lib, pkgs, daneel, palette, save ? null }:
+{ lib, pkgs, daneel, palette, theme, save ? null }:
 let
   # The registry's defaults (crates/daneel-core/src/config/keys.rs writes this file): what the bar says while no service has pushed what it runs.
   defaults = builtins.fromJSON (builtins.readFile ../settings-defaults.json);
@@ -396,6 +396,8 @@ in
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
     ''set -g message-style "bg=${panel},fg=${text}"''
+    # the service and the menus draw with this one (daneel-client's install_bar_theme), whatever theme.name says until this is loaded again
+    "set -g @daneel_theme ${theme}"
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
     "set -g @daneel_rows '${rows}'"
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
@@ -440,7 +442,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

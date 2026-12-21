@@ -187,7 +187,7 @@ The flake has a Home Manager module, `homeModules.default`. It installs `daneel`
 }
 ```
 
-The bar of the pictures (counts and tabs, the hosts line, the tab menu, dragging a tab) is `config.programs.daneel.tmux.bar { save = …; }`: tmux lines for a configuration to put together (`lines`, `bind`, `next`, `back`, `palette`, `menu`, `tabMenu`, `doubleClick`, `scrollHook`, `drag`, `awayLines`, the `rows` script for its status-line hooks) and what takes them out of a running server again (`undrag`, `unaway`, `stockMenu`). `save` is a program run after a drag moves a tab or a window (a session saver), or null. It is written for one configuration so far and is not a stable interface yet: read `nix/tmux/bar.nix` first; `checks.tmux-bar` in `flake.nix` is the smallest whole use.
+The bar of the pictures (counts and tabs, the hosts line, the tab menu, dragging a tab) is `config.programs.daneel.tmux.bar { save = …; }`: tmux lines for a configuration to put together (`lines`, `bind`, `next`, `back`, `palette`, `menu`, `tabMenu`, `doubleClick`, `scrollHook`, `drag`, `awayLines`, the `rows` script for its status-line hooks) and what takes them out of a running server again (`undrag`, `unaway`, `stockMenu`). `save` is a program run after a drag moves a tab or a window (a session saver), or null; `theme`: `dark` or `light`, else the settings' `theme.name`. The bar says its theme in the tmux option `@daneel_theme`, and the service and Daneel's menus draw on it in that one, so the bar never shows two: a new `theme.name` reaches the bar when tmux loads its configuration again. It is written for one configuration so far and is not a stable interface yet: read `nix/tmux/bar.nix` first; `checks.tmux-bar` in `flake.nix` is the smallest whole use.
 
 ## On each host
 

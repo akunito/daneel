@@ -137,6 +137,111 @@ fn the_bar_counts_every_machine() {
     l.wait_bar(0, "one client", |b| b == Some("!1 ✓1"));
 }
 
+/// Hand check F4: one theme at a time. The service's colours on the bar are those of the theme the bar was loaded in (@daneel_theme, which its
+/// lines set), whatever theme.name says by now; loaded again in the other theme, the next push has that one's.
+#[test]
+fn the_service_draws_in_the_bars_theme() {
+    let own = |h: &Hosts| {
+        format!(
+            "{},\"theme\":{{\"name\":\"light\",\"tokens\":{{\"asks\":\"#aa0011\"}}}}",
+            own(true)(h)
+        )
+    };
+    let Some(l) = Lab::with("bartheme", POLL, &["host-c", "outer"], own) else {
+        return;
+    };
+    let set = |v: &str| {
+        l.h.tmux("host-c", &["set-option", "-g", "@daneel_theme", v])
+    };
+    set("dark");
+    let _s = l.service();
+    let shows = |what: &str, has: u32, not: u32| {
+        let (has, not) = (format!("#{has:06x}"), format!("#{not:06x}"));
+        until(
+            what,
+            Duration::from_secs(20),
+            Duration::from_millis(10),
+            || {
+                let c = l.h.tmux(
+                    "host-c",
+                    &["display-message", "-p", "#{DANEEL_COUNTS}#{DANEEL_HOSTS}"],
+                );
+                if c.contains(&has) && !c.contains(&not) {
+                    Ok(())
+                } else {
+                    Err(c)
+                }
+            },
+        )
+    };
+    use daneel_core::theme::{DARK, LIGHT};
+    l.set_state("host-a", "ask");
+    shows("a dark bar has the dark counts", DARK.counts, LIGHT.counts);
+    // over the bar's preset, the person's own token stays
+    shows("their asks", 0x00aa_0011, LIGHT.counts);
+    // and a menu on that bar, which a process of its own opens: the same theme (menu.rs), seen by a client that has RGB
+    l.h.tmux(
+        "host-c",
+        &[
+            "set-option",
+            "-as",
+            "terminal-features",
+            "xterm-256color:RGB",
+        ],
+    );
+    l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
+    l.h.tmux("outer", &["new-window", "-d"]);
+    l.attach();
+    // what a bar with Daneel's menus has; nothing here runs them
+    for name in ["@daneel_panel_cmd", "@daneel_palette_cmd"] {
+        l.h.tmux(
+            "host-c",
+            &["set-option", "-g", name, "display-message 'x @ARGS@'"],
+        );
+    }
+    let menu = |ground: u32| {
+        let client =
+            l.h.tmux("host-c", &["list-clients", "-F", "#{client_name}"])
+                .lines()
+                .next()
+                .expect("a client")
+                .to_owned();
+        let out = l
+            .daneel(&["menu", "bar", "2"])
+            .env("DANEEL_CLIENT", client)
+            .output()
+            .expect("run");
+        assert!(out.status.success(), "{out:?}");
+        let (r, g, b) = (ground >> 16, ground >> 8 & 255, ground & 255);
+        let sgr = format!("48;2;{r};{g};{b}");
+        until(
+            "the menu's ground",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let both: String = ["main:0", "main:1"]
+                    .map(|w| l.h.tmux("outer", &["capture-pane", "-e", "-p", "-t", w]))
+                    .concat();
+                if both.contains(&sgr) {
+                    Ok(())
+                } else {
+                    Err(both)
+                }
+            },
+        );
+        l.attach();
+    };
+    menu(DARK.status);
+    set("light");
+    menu(LIGHT.status);
+    l.set_state("host-a", "busy");
+    shows("loaded light, the light ones", LIGHT.counts, DARK.counts);
+    // a bar that does not say (not Daneel's module): the configuration's
+    l.h.tmux("host-c", &["set-option", "-gu", "@daneel_theme"]);
+    l.set_state("host-a", "ask");
+    shows("the configuration's", LIGHT.counts, DARK.counts);
+}
+
 /// Board 24, "count goes up": the digit that rose is bold for 600 ms (ui.motion full, the default), then drawn again without.
 #[test]
 fn a_count_that_goes_up_is_bold_for_a_moment() {

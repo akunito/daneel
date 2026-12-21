@@ -267,6 +267,7 @@
               lightPalette = palettes.light;
               # every colour of a palette as an SGR writes it, R;G;B
               ownColours = theme: lib.concatMapStringsSep " " palettes.rgb (lib.filter (v: lib.hasPrefix "#" v) (lib.flatten (lib.attrValues palettes.${theme})));
+              foreign = theme: text: lib.subtractLists (lib.filter lib.isString (lib.flatten (lib.attrValues palettes.${theme}))) (lib.unique (map builtins.head (builtins.filter builtins.isList (builtins.split "(#[0-9a-f]{6})" text))));
               onLightLow = pkgs.writeText "on-light-low.conf" (lib.replaceStrings [ lightPalette.text ] [ lightPalette.status ] barConf.onLightText);
               # what the tmux configuration of a user reads (it was written for one in another repository)
               read = [ "awayLines" "back" "bind" "borderless" "doubleClick" "drag" "line" "lines" "menu" "next" "palette" "paneLines" "rows" "scrollHook" "stockMenu" "tabMenu" "unaway" "undrag" "unpane" ];
@@ -292,6 +293,9 @@
             assert notUndone used == [ ] && notUndone (used + " DND_QQ ") == [ "QQ" ];
             assert selectAfterRenumber onText == 0 && selectAfterRenumber "{ join-pane -h -s \"$1:@2\" -t \"$1:@3\" ; select-window -t \"$1:@3\" }" == 1;
             assert builtins.length (dnd used) >= 20;
+            # no colour of another theme anywhere in a bar's text, drawn by the check below or not (a view tab's header, a menu)
+            assert lib.assertMsg (foreign "light" barConf.onLightText == [ ]) "the light bar has colours that are not the light theme's: ${toString (foreign "light" barConf.onLightText)}";
+            assert foreign "dark" onText == [ ] && foreign "dark" barConf.onLightText != [ ];
             # board 19's drop menu (letter table): s i │ | - │ # m▸ │ (esc), from the same list the menu is made of; none of tmux's menu keys
             assert bar.dropMenuKeys == [ "s" "i" "|" "-" "#" "" "" ];
             benchmarked (mkCheck name tmuxes ''

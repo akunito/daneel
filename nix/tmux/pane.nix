@@ -56,7 +56,13 @@ let
   # A view tab (a window with @daneel_host) always has the row, one pane or not: its header is the view's line (board 45, ANSWER d5b-header (a)).
   titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
   # daneel-client's VIEW_HEADER (a Rust test holds the file equal to it); no quote in it, so it goes inside the option's double quotes.
-  viewHeader = lib.removeSuffix "\n" (builtins.readFile ../view-header.txt);
+  # It is written in theme.rs's dark colours; here each becomes this bar's (tmux-bar refuses one that stays).
+  viewHeader =
+    let
+      dark = (import ./palette.nix { inherit lib; }).dark;
+      inks = [ "text" "dim" "working" "asks" "error" "done" ];
+    in
+    lib.replaceStrings (map (n: dark.${n}) inks) (map (n: bar.${n}) inks) (lib.removeSuffix "\n" (builtins.readFile ../view-header.txt));
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]pane #{pane_index} · ${program} · ${folder}" -t = -x M -y M''

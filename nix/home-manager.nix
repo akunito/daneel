@@ -115,7 +115,7 @@ in
       default =
         { save ? null, theme ? cfg.settings.theme.name or "dark" }:
         import ./tmux/bar.nix {
-          inherit lib pkgs save;
+          inherit lib pkgs save theme;
           daneel = cfg;
           palette = paletteOf theme;
         };
