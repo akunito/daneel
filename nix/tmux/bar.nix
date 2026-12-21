@@ -137,8 +137,8 @@ let
     # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
     # and what the last layout was for (@daneel_rows_at), in the same read; and whether the bar is there (@daneel_rows): a run that was on its
     # way when a configuration took the bar out writes nothing
-    # (that first, as the value may have a blank in it)
-    read -r mine max at < <($T display -p '#{?#{@daneel_rows},1,0} ${pushed "ROWS_MAX" "bar.rows_max"} #{@daneel_rows_at}' 2>/dev/null)
+    # (the value last, as it may have a blank in it)
+    read -r mine at max < <($T display -p '#{?#{@daneel_rows},1,0} #{?#{@daneel_rows_at},#{@daneel_rows_at},-} ${pushed "ROWS_MAX" "bar.rows_max"}' 2>/dev/null)
     [ "$mine" = 1 ] || exit 0
     case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
     declare -A last width ids_of sess
@@ -149,8 +149,9 @@ let
       ids_of[$k]+="$s " keys_of[$k]+="$p "
       if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s; fi
     done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{client_pid}.#{client_created} #{?session_grouped,#{session_group},}' 2>/dev/null)
-    declare -A done # a window that is in two sessions gets its line from one of them
+    declare -A placed # a window that is in two sessions gets its line from one of them
     for k in "''${!ids_of[@]}"; do
+      # shellcheck disable=SC2206 # session ids, split on purpose
       w=''${width[$k]} sessions=(''${ids_of[$k]})
       ids=() w15=() w11=() curs=() idx=() on=-1
       # A view hidden (hiddenTab) by every client of these sessions that has a bar takes no room: one layout serves them all, so a tab
@@ -198,8 +199,8 @@ let
       hint=0; (( w >= x0 + ${toString (builtins.stringLength hint + 2)} )) && hint=1
       room=$((w - x0)) # what the end of the first line has free, for what a drag says there
       for n in "''${!ids[@]}"; do
-        [ -z "''${done[''${ids[n]}]:-}" ] || continue
-        done[''${ids[n]}]=1
+        [ -z "''${placed[''${ids[n]}]:-}" ] || continue
+        placed[''${ids[n]}]=1
         [ "''${curs[n]}" = "''${rows[n]}" ] || $T set -wq -t "''${ids[n]}" @row "''${rows[n]}"
       done
       for s in "''${sessions[@]}"; do
@@ -257,7 +258,10 @@ let
     [ "$($T display -p '#{&&:#{!=:#{@daneel_rows},},${enabled "AWAY_ON" "away.enabled"}}')" = 1 ] || exit 0
     urgent() { $T list-windows -t "$s" -F '#{window_id}:${state}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -E ':(ask|error|done)$'; }
     case $1 in
-      out) $T set -q -t "$s" @away_since "$(${pkgs.coreutils}/bin/date +%H:%M)" \; set -q -t "$s" @away_before " $(urgent | ${pkgs.coreutils}/bin/tr '\n' ' ')" ;;
+      # both writes in tmux's own if: the undo may come while this looks (audit: 17 of 60 with it 0 to 40 ms after)
+      out)
+        now=$(${pkgs.coreutils}/bin/date +%H:%M) before=$(urgent | ${pkgs.coreutils}/bin/tr '\n' ' ')
+        $T if -F '#{@daneel_rows}' "set -q -t '$s' @away_since $now ; set -q -t '$s' @away_before ' $before'" ;;
       in)
         since=$($T show -qv -t "$s" @away_since); [ -n "$since" ] || exit 0
         before=$($T show -qv -t "$s" @away_before); $T set -qu -t "$s" @away_since \; set -qu -t "$s" @away_before
@@ -272,8 +276,7 @@ let
         [ $a -eq 0 ] || l="$l · #[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${awayPaper}]#[fg=${text}] $a asks#[fg=${dim}]"
         [ $e -eq 0 ] || l="$l · #[fg=${error}]✗$e error#[fg=${dim}]"
         g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
-        [ -n "$($T show -gqv @daneel_rows)" ] || exit 0
-        $T set -q -t "$s" @away_gen "$g" \; set -q -t "$s" @away "$l"
+        $T if -F '#{@daneel_rows}' "set -q -t '$s' @away_gen $g ; set -q -t '$s' @away \"$l\""
         ${rows}
         # away.show_s, as the line says it; only digits, whatever the variable holds
         secs=$($T display -p -t "$s" '${pushed "AWAY_S" "away.show_s"}')

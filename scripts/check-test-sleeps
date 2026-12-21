@@ -1,13 +1,22 @@
 #!/bin/sh
-# check-test-sleeps: a test waits for what it waits for, through daneel_lab::until, never for a guessed time: fixed sleeps made races that
-# passed on one machine and failed in the sandbox. A sleep that is the point (a clock measured, an age that must pass, events spread in
-# time) says so on its line: `// sleep: <why>`. Run from the repository root.
+# check-test-sleeps [SCRIPT...]: a test waits for what it waits for, through daneel_lab::until (in the bar's check: await), never for a guessed time:
+# fixed sleeps made races that passed on one machine and failed in the sandbox. A sleep that is the point (a clock measured, an age that must
+# pass, events spread in time, nothing that is to come) says so on its line: `// sleep: <why>`, `# sleep: <why>` in a script. Run from the
+# repository root. It reads the Rust tests, those inside src too (from `mod tests` on), and the SCRIPTs, by default nix/tmux/bar-check.sh.
 set -eu
-bad=$(grep -rn --include='*.rs' -E '(^|[^_[:alnum:]])sleep\(' tests crates/*/tests crates/daneel-lab/src 2>/dev/null |
-	grep -v '^crates/daneel-lab/src/wait\.rs:' | grep -v '// sleep: [^ ]' || true)
+[ $# -gt 0 ] || set -- nix/tmux/bar-check.sh
+sources=$(find crates/*/src -name '*.rs' ! -path 'crates/daneel-lab/*')
+bad=$({
+	grep -rn --include='*.rs' -E '(^|[^_[:alnum:]])sleep\(' tests crates/*/tests crates/daneel-lab/src 2>/dev/null |
+		grep -v '^crates/daneel-lab/src/wait\.rs:' | grep -v '// sleep: [^ ]' || true
+	# shellcheck disable=SC2086 # paths of this repository, without blanks
+	awk 'FNR == 1 { t = 0 } /^(pub(\(crate\))? )?mod [a-z_]*tests? \{/ { t = 1 } t && /(^|[^_[:alnum:]])sleep\(/ && !/\/\/ sleep: [^ ]/ { print FILENAME ":" FNR ":" $0 }' $sources
+	# a command, not the word: at the start of one
+	awk '/(^|[;&|{(]|do|then) *sleep [0-9.$"]/ && !/# sleep: [^ ]/ { print FILENAME ":" FNR ":" $0 }' "$@"
+})
 if [ -n "$bad" ]; then
 	printf '%s\n' "$bad" >&2
-	echo "check-test-sleeps: wait with daneel_lab::until (what, within, every, f), or say why the time itself matters: // sleep: <why>" >&2
+	echo "check-test-sleeps: wait with daneel_lab::until (what, within, every, f) or await, or say why the time itself matters: // sleep: <why>" >&2
 	exit 1
 fi
 echo "check-test-sleeps: ok"

@@ -431,7 +431,7 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     assert_fails_with(&push(&three), "reached darwin");
     let trees = git(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "one is left: {trees}");
-    // two refs, two trees: both go away again
+    // two refs of one tree: compiled once, and nothing is left
     git(&["checkout", "-q", "-f", &three]);
     let bad = s.0.join("scripts/check-darwin");
     std::fs::write(&bad, "#!/bin/sh\necho once >>\"$DONE\"\n").expect("write");
@@ -453,7 +453,8 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     assert!(c.wait().expect("hook").success());
     assert_eq!(
         std::fs::read_to_string(s.0.join("done")).expect("done"),
-        "once\nonce\n"
+        "once\n",
+        "the same tree is compiled once"
     );
     let trees = git(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "one is left: {trees}");

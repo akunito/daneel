@@ -318,6 +318,14 @@
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');
+          # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
+          hermetic = "DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic";
+          testPart = name: run: mkCheck name (rust ++ testTools ++ [ tools.tmux tools.jq ]) ''
+            ${sandboxSshd}
+            ${require}
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            ${run}
+          '';
         in
         {
           inherit (p)
@@ -327,13 +335,16 @@
             lab
             ;
 
-          test = mkCheck "test" (rust ++ testTools ++ [ tools.tmux ]) ''
-            ${sandboxSshd}
-            ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
-            # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
-            DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
+          # The workspace's tests in two derivations, which run side by side where there are builders: cargo runs its test binaries one after another,
+          # and tests/service.rs alone was half of the time (87 s of 173, 2026-12-21). `test` is everything that `test-service` is not, from cargo's
+          # own list, so that a new file is never in neither.
+          test = testPart "test" ''
+            others=$(cargo metadata --offline --locked --format-version 1 --no-deps | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u | grep -vx service)
+            [ "$(printf '%s\n' "$others" | wc -l)" -ge 20 ] || { echo "the list of test files is short: $others" >&2; exit 1; }
+            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --lib --bins $(printf -- '--test %s ' $others)
+            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --doc
           '';
+          test-service = testPart "test-service" "${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --test service";
 
           # The candidate (candidateChecks: not in the gate), the whole workspace as the gate runs it on the supported one
           test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
@@ -374,11 +385,24 @@
 
           # Tests wait through daneel_lab::until; a fixed sleep says why. And the check can fail: a bare sleep in a test, and one whose reason is empty.
           test-sleeps = mkCheck "test-sleeps" [ ] ''
-            scripts/check-test-sleeps
+            cp ${./nix/tmux/bar-check.sh} "$TMPDIR/bar.sh"; chmod u+w "$TMPDIR/bar.sh"
+            scripts/check-test-sleeps "$TMPDIR/bar.sh"
+            # in a test inside src, and in the script: at the start of a line, after a ;, after a do
+            cp "$TMPDIR/bar.sh" "$TMPDIR/keep.sh"
+            for bad in 'sleep 0.3' 'x; sleep 0.3 # sleep:' 'while y; do sleep "$n"; done'; do
+              { cat "$TMPDIR/keep.sh"; printf '%s\n' "$bad"; } >"$TMPDIR/bar.sh"
+              if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>"$TMPDIR/err"; then echo "check-test-sleeps passed with, in the script: $bad" >&2; exit 1; fi
+              grep -qF -- "$bad" "$TMPDIR/err"; echo "rejected as expected: $bad"
+            done
+            cp "$TMPDIR/keep.sh" "$TMPDIR/bar.sh"
+            cp crates/daneel-client/src/lib.rs "$TMPDIR/lib.rs"
+            printf '\n#[cfg(test)]\nmod nap_tests {\n    fn n() {\n        std::thread::sleep(D);\n    }\n}\n' >>crates/daneel-client/src/lib.rs
+            if scripts/check-test-sleeps "$TMPDIR/bar.sh" 2>/dev/null; then echo "check-test-sleeps passed with a sleep in a test of src" >&2; exit 1; fi
+            cp "$TMPDIR/lib.rs" crates/daneel-client/src/lib.rs
             for bad in 'std::thread::sleep(Duration::from_millis(5));' 'std::thread::sleep(Duration::from_millis(5)); // sleep: '; do
               rm -rf "$TMPDIR/m" && cp -r . "$TMPDIR/m" && chmod -R u+w "$TMPDIR/m"
               printf '\nfn napping() {\n    %s\n}\n' "$bad" >> "$TMPDIR/m/tests/open.rs"
-              if (cd "$TMPDIR/m" && scripts/check-test-sleeps) 2>"$TMPDIR/err"; then
+              if (cd "$TMPDIR/m" && scripts/check-test-sleeps "$TMPDIR/bar.sh") 2>"$TMPDIR/err"; then
                 echo "check-test-sleeps passed with: $bad" >&2; exit 1
               fi
               grep -q 'daneel_lab::until' "$TMPDIR/err" || { echo "wrong failure for: $bad" >&2; cat "$TMPDIR/err" >&2; exit 1; }
@@ -529,6 +553,16 @@
           shell = mkCheck "shell" (rust ++ [ tools.jq tools.shellcheck tools.tmux ]) ''
             for f in ${shellFiles}; do sh -n "$f"; done
             shellcheck -s sh -x -P SCRIPTDIR ${shellFiles}
+            shellcheck ${./nix/tmux/bar-check.sh}
+            # the scripts that Nix writes for the bar, as they are run: found in its lines, so a new one is among them
+            written=$(grep -ohE '/nix/store/[a-z0-9]{32}-[A-Za-z0-9._-]+' ${barConfTest.on} | sort -u | while read -r f; do if [ -f "$f" ] && head -n 1 "$f" | grep -q '^#!.*bash'; then echo "$f"; fi; done)
+            for n in daneel-away daneel-drag-shadow daneel-pane-flash tmux-status-rows; do
+              case $written in *-$n*) ;; *) echo "$n is not among the scripts of the bar: $written" >&2; exit 1 ;; esac
+            done
+            shellcheck $written
+            # and it can fail on one
+            { echo '#!/bin/bash'; echo 'for f in $(ls); do rm $f; done'; } >"$TMPDIR/bad.sh"
+            if shellcheck "$TMPDIR/bad.sh" >/dev/null; then echo "shellcheck passed a bad script" >&2; exit 1; fi
             want=$(cargo metadata --offline --format-version 1 --no-deps | jq -r '.packages[0].version')
             got=$(DANEEL_TMUX_SOCKET=/nonexistent sh agent/daneel-agent hello | cut -d' ' -f3 | head -n1)
             [ "$want" = "$got" ] || { echo "daneel-agent version $got != workspace $want" >&2; exit 1; }

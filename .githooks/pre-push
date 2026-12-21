@@ -33,6 +33,10 @@ while read -r ref obj remote_ref _; do
 	# Prefixes and colour fixed here: a user's diff.noprefix, diff.mnemonicPrefix or color.ui=always would hide the paths (audit).
 	if git -c color.ui=never log -p --diff-merges=first-parent --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --format= "$sha" --not "$on_it" |
 		grep -qE '^[+-].*(target_os|std::os::linux|/proc/|prctl|memfd)|^(\+\+\+ b|--- a)/crates/daneel-sys/'; then
+		# Once for a tree, as the gate: git runs this hook for each push URL, and it takes a minute and a half.
+		done="$(git rev-parse --path-format=absolute --git-common-dir)/daneel-darwin-green"
+		it=$(git rev-parse "$sha^{tree}")
+		if [ -f "$done" ] && grep -qx "$it" "$done"; then continue; fi
 		# That commit, in a tree of its own: work may go on in this one. In the devShell: a cargo of the machine's own is another version.
 		tree=$(mktemp -d "${TMPDIR:-/tmp}/daneel-push.XXXXXX")
 		git worktree add -q --detach "$tree/w" "$sha"
@@ -44,6 +48,7 @@ while read -r ref obj remote_ref _; do
 			cd "$tree/w"
 			if [ -n "${DANEEL_RUST_SRC:-}" ]; then scripts/check-darwin; else nix develop --quiet -c scripts/check-darwin; fi
 		) </dev/null
+		echo "$it" >>"$done"
 		clean_up
 	fi
 done

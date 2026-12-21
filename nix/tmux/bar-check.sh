@@ -23,6 +23,22 @@ grep -qF 'Snooze #{?#{!=:#{DANEEL_SNOOZE_M},},#{DANEEL_SNOOZE_M},15} m' "$TAB_ME
 grep -qF "run-shell -b '/bin/daneel-save-probe'" "$BAR_ON"
 if grep -qE "run-shell -b ['\"]['\"]" "$BAR_NO_SAVE"; then echo "with no command to save with, the drag runs an empty one" >&2; exit 1; fi
 [ "$(grep -o 'run-shell -b' "$BAR_NO_SAVE" | wc -l)" -gt 0 ]
+# await WHAT SECONDS COMMAND...: until COMMAND succeeds; when it does not, the check fails and says WHAT never came. (The loops here before
+# went on in silence when their time was up.)
+await() {
+  local what=$1 end=$((SECONDS + $2)); was=; shift 2
+  until "$@"; do
+    if [ "$SECONDS" -gt "$end" ]; then
+      echo "$t: it never came: $what${was:+ (the last was: $was)}" >&2
+      [ ! -S "${o:-}" ] || "$t" -S "$o" capture-pane -p -t lab >&2 || true
+      exit 1
+    fi
+    sleep 0.02 # sleep: the step of await
+  done
+}
+# eq WANT COMMAND...: COMMAND prints WANT. not COMMAND...: it fails.
+eq() { local want=$1; shift; was=$("$@" 2>/dev/null || true); [ "$was" = "$want" ]; }
+not() { ! "$@"; }
 for t in $TMUXES; do
   s=$TMPDIR/s; tm() { "$t" -S "$s" "$@"; }
   # One key of a table: 3.7b's `list-keys -T TABLE KEY` prints nothing (measured), so the whole table, filtered; the binding must exist
@@ -114,7 +130,7 @@ for t in $TMUXES; do
   # board 23: a right click on a toast dismisses it, a click opens the panel (the toast is range=user|toast on the hosts line)
   rootKey MouseUp3Status | grep -qF 'toast dismiss' || { echo "$t: a right click does not dismiss a toast" >&2; exit 1; }
   rootKey MouseDown1Status | grep -qF '#{==:#{mouse_status_range},toast}' || { echo "$t: a click on a toast opens nothing" >&2; exit 1; }
-  # away.show_s: the line says it and the script that clears the line sleeps it, both from what the service pushed, else 8
+  # away.show_s: the line says it and the script that clears the line waits it, both from what the service pushed, else 8
   grep -qF 'shown for #{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8} s' "$BAR_ON" || { echo "$t: the away line does not say away.show_s" >&2; exit 1; }
   awayScript=$(grep -o '/nix/store/[^ ]*-daneel-away' "$BAR_ON" | head -1)
   grep -qF "display -p -t \"\$s\" '#{?#{!=:#{DANEEL_AWAY_S},},#{DANEEL_AWAY_S},8}'" "$awayScript" || { echo "$t: the away script does not wait away.show_s" >&2; exit 1; }
@@ -207,14 +223,15 @@ for t in $TMUXES; do
   # A view tab, made the way own.rs makes it (new-window, then set-option -w @daneel_host in the same list, current): its row on
   # with one pane, and its line the view header (board 45), while a window of here keeps its title; red with no window-linked hook
   view() { tm new-window -t main: -n v /bin/sh \; set-option -w -t main: @daneel_host hostb; }
-  view; sleep 0.2; vb=$(bs main:v); vh=$(tm display -p -t main:v '#{E:pane-border-format}'); lh=$(tm display -p -t main:0 '#{E:pane-border-format}')
+  view; await "the title row of a view tab of one pane" 3 eq top bs main:v; vh=$(tm display -p -t main:v '#{E:pane-border-format}'); lh=$(tm display -p -t main:0 '#{E:pane-border-format}')
   tm kill-window -t main:v; tm select-window -t main:0
-  [ "$vb" = top ] || { echo "$t: a view tab of one pane has no title row ($vb)" >&2; exit 1; }
   # (ASCII only: the sandbox has no UTF-8 locale, and display -p prints › as _)
   printf '%s' "$vh" | grep -q 'bold\]hostb#\[nobold\].* connecting' || { echo "$t: a view tab's row is not the view header: $vh" >&2; exit 1; }
   if printf '%s' "$lh" | grep -q 'connecting' || ! printf '%s' "$lh" | grep -qF 'range=control|3'; then echo "$t: a window of here lost its title: $lh" >&2; exit 1; fi
   [ "$(tm show-hooks -g | grep -c 'window-linked\[12\]')" = 1 ] || { echo "$t: no view tab hook" >&2; exit 1; }
-  tm set-hook -gu 'window-linked[12]'; view; sleep 0.2; vb=$(bs main:v); tm kill-window -t main:v; tm select-window -t main:0
+  tm set-hook -gu 'window-linked[12]'; view
+  sleep 0.2 # sleep: nothing is to come
+  vb=$(bs main:v); tm kill-window -t main:v; tm select-window -t main:0
   [ "$vb" != top ] || { echo "$t: with no window-linked hook a view tab still had its row: the check sees nothing" >&2; exit 1; }
   tm source-file "$BAR_ON"
   # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
@@ -303,12 +320,21 @@ for t in $TMUXES; do
   for w in two three four five six seven eight nine ten eleven twelve; do ti new-window -d -t main -n "$w" /bin/sh; done
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/o.conf"
   "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 45 -y 10 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
-  laid() { for _ in $(seq 100); do [ "$(ti list-windows -t main -F '#{@row}' | tr '\n' ' ')" = "$1" ] && return 0; sleep 0.1; done
-    echo "$t: rows $(ti list-windows -t main -F '#{@row}' | tr '\n' ' '), not $1" >&2; return 1; }
+  # what is on the screen of the inner tmux's client
+  screen() { "$t" -S "$o" capture-pane -p -t lab; }
+  on_screen() { screen | grep -qE -- "$1"; }
+  # how many title rows it shows
+  titles() { screen | grep -o '≡' | wc -l; }
+  # The bar's lines drawn again, and on the screen (not the panes: their title rows come by a hook, await titles). No sleep: tmux answers the next command only after it has drawn (measured on 3.8, quiet and
+  # with 16 busy loops beside it: the client's bytes were out 600 times of 600, and the outer tmux showed them 1200 of 1200).
+  redraw() { ti refresh-client -S -t "$c"; ti display -p '' >/dev/null; }
+  client() { ti display -p -c "$c" "#{client_$1}"; }
+  clients() { ti list-clients | wc -l; }
+  rowset() { ti list-windows -t main -F '#{@row}' | tr '\n' ' '; }
+  laid() { await "rows $1" 10 eq "$1" rowset; }
   laid "0 0 1 1 1 1 2 2 2 2 3 3 "
   # the layout sets @daneel_rows_at after the rows (bar.nix), so it is waited for too: read once, it raced (flake check of d5)
-  for _ in $(seq 100); do [ "$(ti show -gv @daneel_rows_at 2>/dev/null)" = 4 ] && break; sleep 0.1; done
-  [ "$(ti show -gv @daneel_rows_at)" = 4 ] || { echo "$t: the layout did not say what it was for" >&2; exit 1; }
+  await "what the layout was for" 10 eq 4 ti show -gv @daneel_rows_at
   # board 27's Hide from bar (D4e): views of a machine this client hides are not drawn for it and take no room in its layout
   # (own::hide's ␞PID HOST␞ records); shown again, the layout is what it was
   cpid=$(ti list-clients -F '#{client_pid}.#{client_created}')
@@ -318,19 +344,18 @@ for t in $TMUXES; do
   rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
   # eight tabs left: three lines, not four
   [ "$rows" = "0 1 2 " ] || { echo "$t: hidden views still take room: rows $rows" >&2; exit 1; }
-  ti refresh-client -S
-  for _ in $(seq 50); do ! "$t" -S "$o" capture-pane -p -t lab | grep -qE 'three|four' && break; sleep 0.1; done
+  c=$(ti list-clients -F '#{client_name}')
+  redraw; await "a screen without the hidden views" 5 not on_screen 'three|four'
   cap=$("$t" -S "$o" capture-pane -p -t lab)
   { ! printf '%s' "$cap" | grep -qE 'three|four|five' && printf '%s' "$cap" | grep -q six; } || { echo "$t: hidden views are drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   # the current tab is drawn all the same
-  ti select-window -t main:2; ti refresh-client -S
-  for _ in $(seq 50); do "$t" -S "$o" capture-pane -p -t lab | grep -q three && break; sleep 0.1; done
+  ti select-window -t main:2; redraw; await "the current tab, hidden" 5 on_screen three
   cap=$("$t" -S "$o" capture-pane -p -t lab)
   { printf '%s' "$cap" | grep -q three && ! printf '%s' "$cap" | grep -qE 'four|five'; } || { echo "$t: the current tab, hidden, is not drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   ti select-window -t main:0
   # a second client of the session, which hides nothing: one layout serves both, so the views keep their room; hidden by both, not
   "$t" -S "$o" new-window -d -t lab "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
-  for _ in $(seq 50); do [ "$(ti list-clients | wc -l)" = 2 ] && break; sleep 0.1; done
+  await "the second client" 5 eq 2 clients
   ti run-shell "$(ti show -gv @daneel_rows)"
   rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
   [ "$rows" = "0 1 2 3 hr " ] || { echo "$t: a view one client hides took the room another draws it in: rows $rows" >&2; exit 1; }
@@ -341,7 +366,7 @@ for t in $TMUXES; do
   rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
   [ "$rows" = "0 1 2 " ] || { echo "$t: views every client hides still take room: rows $rows" >&2; exit 1; }
   "$t" -S "$o" kill-window -t lab:1
-  for _ in $(seq 50); do [ "$(ti list-clients | wc -l)" = 1 ] && break; sleep 0.1; done
+  await "the second client's end" 5 eq 1 clients
   ti set-environment -gh DANEEL_HIDDEN "␞1 host-b␞"
   ti run-shell "$(ti show -gv @daneel_rows)"
   rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
@@ -353,33 +378,30 @@ for t in $TMUXES; do
   ti set-environment -gh DANEEL_ROWS_MAX 2
   ti if-shell -F "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}" 'run-shell -b "#{@daneel_rows}"'
   laid "0 0 1 1 1 hr hr hr hr hr hr hr "
-  for _ in $(seq 50); do "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' && break; sleep 0.1; done
-  "$t" -S "$o" capture-pane -p -t lab | grep -qE 'five.*›' || { echo "$t: no arrow on the second line" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
+  await "the arrow on the second line" 5 on_screen 'five.*›'
   # board 22 "Cancel": Esc in a lifted drag says "cancelled" on line 0's right for 1 s; with nothing lifted, nothing
-  c=$(ti list-clients -F '#{client_name}')
   # room for it on line 0: a wider client, laid out again (line 0's #() at the redraw)
   "$t" -S "$o" resize-window -t lab -x 140
-  for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = 140 ] && break; sleep 0.1; done
-  ti refresh-client -S -t "$c"; sleep 0.5
+  await "140 columns" 5 eq 140 client width; redraw
   ti set-environment -gh DND_S "$(ti display -p -t main:1 '#{window_id}')"; ti set-environment -gh DND_L 1; ti set-environment -gh DND_C "$c"
   ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape
-  shows() { "$t" -S "$o" capture-pane -p -t lab | grep -q cancelled; }
+  shows() { on_screen cancelled; }
   # hand check of the pane titles (2026-12-14): 20 DND_ variables stayed after a drop. When a drag is over and its timers have
   # run, none is left: $1 says which end.
   # The generations N, SG and G stay: an earlier drag's timer must never match a later drag (audit), so they never start again.
   clean() { left=$(ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | { grep -vxE 'DND_(N|SG|G)' || true; } | tr '\n' ' '); [ -z "$left" ] || { echo "$t: after $1: $left" >&2; exit 1; }; }
-  for _ in $(seq 30); do shows && break; sleep 0.05; done
-  shows || { echo "$t: no cancelled after esc" >&2; exit 1; }
-  sleep 1.3
+  await "cancelled after esc" 2 shows
+  sleep 1.3 # sleep: it is there for 1 s, and must not be after
   if shows; then echo "$t: cancelled stayed past 1 s" >&2; exit 1; fi
   clean "esc"
-  ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape; sleep 0.3
+  ti switch-client -c "$c" -T daneel-drag; ti send-keys -K -c "$c" Escape
+  sleep 0.3 # sleep: nothing is to come
   if shows; then echo "$t: cancelled with nothing lifted" >&2; exit 1; fi
   # board 22 "Pre-arm tint": a lifted tab resting on the near half of another, full motion: J at half the dwell (175 ms), T at
   # 350 ms; reduced: no J, T still. Real mouse events (SGR) typed into the client's pane.
   ti set -g mouse on
   for mode in full reduced; do
-    ti set-environment -gh DANEEL_MOTION "$mode"; sleep 0.2
+    ti set-environment -gh DANEEL_MOTION "$mode"
     cap=$("$t" -S "$o" capture-pane -p -t lab)
     y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1)
     line=$(printf '%s\n' "$cap" | sed -n "${y}p")
@@ -387,18 +409,24 @@ for t in $TMUXES; do
     col() { echo $(( $(printf '%s' "${line%%"$1"*}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
     xt=$(col " two"); xf=$(col "3 four")
     m() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$y" "$3")"; }
+    # 50 ms between events, as a hand does: sent back to back, a motion was once taken before the lift had been noted
+    hand() { sleep 0.05; } # sleep: a hand's pace
+    # the tab two, pressed and moved until it is lifted
+    grab() { m 0 $((xt + 2)) M; hand; m 32 $((xt + 5)) M; hand; }
     want=:; [ "$mode" = full ] && want=3:
     # J and T in one read, judged only where the clock puts it between the two steps, whenever the motion and the read took
-    # place within their commands: on a loaded machine `sleep 0.26` ends past 350 ms and T is there (red in a gate). Else again.
+    # place within their commands: on a loaded machine 260 ms end past 350 ms and T is there (red in a gate). Else again.
     inside=
     for try in 1 2 3 4 5 6 7 8 9 10; do
-      m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 20)) M; sleep 0.1
+      grab; m 32 $((xf + 20)) M; hand
       m0=$(date +%s%3N); m 32 $((xf + 1)) M; m1=$(date +%s%3N)
-      sleep 0.24; r0=$(date +%s%3N); jt=$(ti display -p '#{DND_J}:#{DND_T}'); r1=$(date +%s%3N)
-      sleep 0.3; t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
+      sleep 0.24 # sleep: between the two steps, 175 and 350 ms
+      r0=$(date +%s%3N); jt=$(ti display -p '#{DND_J}:#{DND_T}'); r1=$(date +%s%3N)
+      sleep 0.3 # sleep: past the second step
+      t2=$(ti show-environment -gh DND_T 2>/dev/null || true)
       # cancel before the release, so that no drop menu opens over the client
-      ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m; sleep 0.3
-      sleep 1; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
+      ti send-keys -K -c "$c" Escape; m 0 $((xf + 1)) m
+      sleep 1.3; clean "esc and a release, $mode" # sleep: past the 1 s of "cancelled"
       [ "$t2" = DND_T=3 ] || { echo "$t: $mode: more than 540 ms on a tab, T=[$t2]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$cap" >&2; exit 1; }
       [ $((r0 - m1)) -gt 190 ] && [ $((r1 - m0)) -lt 345 ] || { echo "$t: $mode: try $try read $((r0 - m1)) to $((r1 - m0)) ms after the motion, not judged" >&2; continue; }
       inside=1
@@ -412,18 +440,17 @@ for t in $TMUXES; do
   for mode in full reduced off; do
     # the order of before: the last mode's drop put two after four
     ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
-    ti set-environment -gh DANEEL_MOTION "$mode"; ti refresh-client -S -t "$c"; sleep 0.3
+    ti set-environment -gh DANEEL_MOTION "$mode"; redraw
     cap=$("$t" -S "$o" capture-pane -p -t lab)
     y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
     xt=$(col " two"); xf=$(col "3 four")
-    # 50 ms between events, as a hand does: sent back to back, a motion was once taken before the lift had been noted
-    m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xf + 5)) M; sleep 0.05; m 0 $((xf + 5)) m
+    grab; m 32 $((xf + 5)) M; hand; m 0 $((xf + 5)) m
     seen=; last=
     for _ in $(seq 140); do
       # both in one command: two reads could fall either side of a step
       v=$(ti display -p '#{DND_E}:#{DND_F}/#{DND_SE}')
       [ "$v" = "$last" ] || { seen="$seen ${v#*@}"; last=$v; }
-      sleep 0.004
+      sleep 0.004 # sleep: the sampling step, frames are 16 ms
     done
     # what was seen, the window ids left out: E set, then each step, then nothing
     got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
@@ -451,23 +478,23 @@ for t in $TMUXES; do
   cap=$("$t" -S "$o" capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1)
   sw=$(ti display -p -t main:two '#{window_id}'); si=$(ti display -p -t main:two '#{window_index}'); oi=$(ti display -p -t main:one '#{window_index}')
   for kv in "S=$sw" "I=$si" "P=$oi" "W=9" "L=1" "C=$c" "B=$(ti display -p -t main '#{session_id}')"; do ti set-environment -gh "DND_${kv%%=*}" "${kv#*=}"; done
-  frameline() { ti set-environment -gh DND_SK m; ti set-environment -gh DND_SE "$1"; ti refresh-client -S -t "$c"; sleep 0.2
+  frameline() { ti set-environment -gh DND_SK m; ti set-environment -gh DND_SE "$1"; redraw
     "$t" -S "$o" capture-pane -p -t lab | sed -n "${y}p"; }
   f1=$(frameline 1); f2=$(frameline 2); f3=$(frameline 3)
-  ti set-environment -gu DND_SK; ti set-environment -gu DND_SE; ti refresh-client -S -t "$c"; sleep 0.2
+  ti set-environment -gu DND_SK; ti set-environment -gu DND_SE; redraw
   f0=$("$t" -S "$o" capture-pane -p -t lab | sed -n "${y}p")
   for f in "$f1" "$f2" "$f3"; do case $f in *┃*) echo "$t: a settle frame has the caret: $f" >&2; exit 1 ;; esac; done
   case $f0 in *┃*) ;; *) echo "$t: no caret in the drag: $f0" >&2; exit 1 ;; esac
   [ "$f1" != "$f2" ] && [ "$f2" != "$f3" ] && [ "$f1" != "$f3" ] || { printf '%s: the settle does not move:\n%s\n%s\n%s\n' "$t" "$f1" "$f2" "$f3" >&2; exit 1; }
-  for v in S I P W L B; do ti set-environment -gu "DND_$v"; done; ti refresh-client -S -t "$c"
+  for v in S I P W L B; do ti set-environment -gu "DND_$v"; done; redraw
   # board 22 "Cancel" in full (D3d): the ghost goes back to where the tab was taken (X → D) in three frames, then the drag ends;
   # reduced: at once. "cancelled" in both.
   for mode in full reduced; do
-    ti set-environment -gh DANEEL_MOTION "$mode"; ti refresh-client -S -t "$c"; sleep 0.3
+    ti set-environment -gh DANEEL_MOTION "$mode"; redraw
     cap=$("$t" -S "$o" capture-pane -p -t lab)
     y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
     xt=$(col " two")
-    m 0 $((xt + 2)) M; sleep 0.05; m 32 $((xt + 5)) M; sleep 0.05; m 32 $((xt + 40)) M; sleep 0.1
+    grab; m 32 $((xt + 40)) M; hand
     d=$(ti display -p '#{DND_D}'); x0=$(ti display -p '#{DND_X}')
     # the end of a snap is its fourth frame running @daneel_drag_finish, which clears the drag: X as it was then is recorded by a
     # copy of the option with one command before it (3.7b keeps a { } block without its braces; run-shell -C does not expand it again)
@@ -479,10 +506,10 @@ for t in $TMUXES; do
     for _ in $(seq 60); do
       v=$(ti display -p '#{DND_SE}/#{DND_X}/#{DND_L}')
       [ "$v" = "$last" ] || { seen="$seen $v"; last=$v; }
-      sleep 0.004
+      sleep 0.004 # sleep: the sampling step, frames are 16 ms
     done
     # the release of the press: no drag is on by then, so it does nothing
-    m 0 $((xt + 40)) m; sleep 0.1
+    m 0 $((xt + 40)) m
     ended=$(ti show-environment -g DANEEL_TEST_X 2>/dev/null || true)
     printf 'set -g @daneel_drag_finish { %s }\n' "$fin" >"$TMPDIR/fin.conf"; ti source-file "$TMPDIR/fin.conf"; ti set-environment -gu DANEEL_TEST_X 2>/dev/null || true
     # every variable goes at the end (hand check of the pane titles); a snap's end is where its last frame put X
@@ -514,13 +541,12 @@ for t in $TMUXES; do
   ti select-window -t main:0; ti set-environment -gh DANEEL_MOTION reduced
   # room for the whole pane menu under a title: in 10 rows 3.8a cut it at the client's edge (Close pane not drawn; 3.7b moved it up)
   "$t" -S "$o" resize-window -t lab -y 24
-  for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 24 ] && break; sleep 0.1; done
-  [ "$(ti display -p -c "$c" '#{client_height}')" = 24 ] || { echo "$t: the client never got 24 rows" >&2; exit 1; }
-  ti refresh-client -S -t "$c"; sleep 0.3
+  await "24 for the client's height" 5 eq 24 client height
+  redraw
   app=$(ti split-window -h -d -P -F '#{pane_id}' -t main:0 "sh -c 'printf \"\\033[?1000h\\033[?1006h\"; stty raw -echo; exec cat >$TMPDIR/app.log'")
   left=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
-  for _ in $(seq 50); do [ "$(ti display -p -t "$app" '#{mouse_any_flag}')" = 1 ] && break; sleep 0.1; done
-  ti refresh-client -S -t "$c"; sleep 0.3
+  await "the program that asks for the mouse" 5 eq 1 ti display -p -t "$app" '#{mouse_any_flag}'
+  await "the title rows of a split window" 5 eq 2 titles; redraw
   # columns, not bytes, of the n-th $2 on line $1 of the client
   at() { cap=$("$t" -S "$o" capture-pane -p -t lab); l=$(printf '%s\n' "$cap" | sed -n "$1p"); p=$l; for _ in $(seq "$3"); do q=${p#*"$2"}; p=$q; done
     echo $(( $(printf '%s' "${l%"$2$p"}" | LC_ALL=C.UTF-8 wc -m) + 1 )); }
@@ -532,117 +558,126 @@ for t in $TMUXES; do
   printf '%s' "$tl" | grep -q '48;2;27;32;41' || { echo "$t: the title row has no band: $tl" | cat -v >&2; exit 1; }
   printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | sed -n "${yt}p" | grep -q 'sh · .* idle' || { echo "$t: no idle on the shell's title" >&2; exit 1; }
   xc=$(at "$yt" 'clicks to app' 1); [ "$xc" -gt $((xa + 40)) ] || { echo "$t: the clicks chip is not at the right end: $xc (title at $xa)" >&2; exit 1; }
-  mm() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; sleep 0.1; }
+  mm() { "$t" -S "$o" send-keys -t lab -l "$(printf '\033[<%s;%s;%s%s' "$1" "$2" "$3" "$4")"; hand; }
   ups() { grep -ao $'\033\[<[0-9]*;[0-9]*;[0-9]*m' "$TMPDIR/app.log" | wc -l; }
   downs() { grep -ao $'\033\[<[0-9]*;[0-9]*;[0-9]*M' "$TMPDIR/app.log" | wc -l; }
-  got() { for _ in $(seq 40); do [ "$(downs) $(ups)" = "$1" ] && return 0; sleep 0.05; done; return 1; }
+  read_so_far() { echo "$(downs) $(ups)"; }
   mm 0 $((xa + 4)) $((yt + 2)) M; mm 0 $((xa + 4)) $((yt + 2)) m
-  got "1 1" || { echo "$t: a plain click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+  await "a plain click in the program, a press and a release" 3 eq "1 1" read_so_far
   # a triple click: three presses and three releases (audit: the third press is TripleClick1Pane, whose release was dropped)
   for _ in 1 2 3; do mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m; done
-  got "4 4" || { echo "$t: a triple click did not reach the program whole: $(downs) presses, $(ups) releases" >&2; exit 1; }
+  await "a triple click in the program, whole" 3 eq "4 4" read_so_far
   # a selection in its pane while its clicks are off (copy mode's own drag end runs, not the root release): it must leave nothing that
   # lets the menu item's release below through (audit)
-  ti set -p -t "$app" @daneel_noclicks 1; ti refresh-client -S -t "$c"; sleep 0.2
-  mm 0 $((xa + 4)) $((yt + 3)) M; mm 32 $((xa + 12)) $((yt + 3)) M; mm 0 $((xa + 12)) $((yt + 3)) m; sleep 0.2
-  ti send-keys -t "$app" -X cancel 2>/dev/null || true; ti set -pu -t "$app" @daneel_noclicks; ti refresh-client -S -t "$c"; sleep 0.2
+  ti set -p -t "$app" @daneel_noclicks 1; redraw
+  mm 0 $((xa + 4)) $((yt + 3)) M; mm 32 $((xa + 12)) $((yt + 3)) M; mm 0 $((xa + 12)) $((yt + 3)) m
+  ti send-keys -t "$app" -X cancel 2>/dev/null || true; ti set -pu -t "$app" @daneel_noclicks; redraw
   # a release that no press of its own came before (a menu item's in a real client; here sent bare): the program never sees it
-  u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m; sleep 0.3
+  u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
+  sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a selection ($(ups) releases, $u0 before)" >&2; exit 1; }
-  mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; sleep 0.3
+  mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; await "the pane menu on a right click of a title" 3 on_screen "Swap with"
   ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
-  [ -n "$ys" ] || { echo "$t: no pane menu on a right click of a title" >&2; "$t" -S "$o" capture-pane -p -t lab >&2; exit 1; }
   mcap=$("$t" -S "$o" capture-pane -p -t lab)
   for item in 'Clicks go to the app  ✓ *(M)' 'Peek · not built yet' 'Break out to a tab *(t)' 'Close pane *(X)'; do
     printf '%s' "$mcap" | grep -q "$item" || { echo "$t: the pane menu has no [$item]" >&2; printf '%s\n' "$mcap" >&2; exit 1; }
   done
   # the item's right end, over the program's pane: the release of the click lands there
   xs=$(at "$ys" '(s)' 1)
-  # sleep: the item opens display-panes 0.3 s after its press; no format says it is open
-  mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m; sleep 1
-  n=$(ti display -p -t "$left" '#{pane_index}'); "$t" -S "$o" send-keys -t lab "$n"; sleep 0.3
-  [ "$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)" = "$app" ] || { echo "$t: Swap with… swapped nothing: $(ti list-panes -t main:0 -F '#{pane_id}' | tr '\n' ' ')" >&2; exit 1; }
+  mm 35 "$xs" "$ys" M; mm 0 "$xs" "$ys" M; mm 0 "$xs" "$ys" m
+  sleep 1 # sleep: the item opens display-panes 0.3 s after its press; no format says it is open
+  n=$(ti display -p -t "$left" '#{pane_index}'); "$t" -S "$o" send-keys -t lab "$n"
+  leftmost() { ti list-panes -t main:0 -F '#{pane_id}' | head -1; }
+  await "the swap of Swap with…" 3 eq "$app" leftmost
   [ "$(ups)" = "$u0" ] || { echo "$t: the release of a menu item reached the program ($(ups) releases, $u0 before)" >&2; exit 1; }
   # the app is the left pane now: a tab dragged over it, cancelled, released there
   cap=$("$t" -S "$o" capture-pane -p -t lab); y2=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); x2=$(at "$y2" ' two' 1)
   mm 0 $((x2 + 2)) "$y2" M; mm 32 $((x2 + 5)) "$y2" M; mm 32 4 $((yt + 2)) M
-  ti send-keys -K -c "$c" Escape; mm 0 4 $((yt + 2)) m; sleep 0.3
+  ti send-keys -K -c "$c" Escape; mm 0 4 $((yt + 2)) m
+  sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: the release of a cancelled tab drag reached the program ($(ups) releases, $u0 before)" >&2; exit 1; }
   ti kill-pane -t "$app"; ti set-environment -gh DANEEL_MOTION full
   # past the 1 s of "cancelled", by its own end
-  for _ in $(seq 40); do [ -z "$(ti show-environment -gh DND_V 2>/dev/null)" ] && break; sleep 0.1; done; clean "the pane checks"
+  await "the end of cancelled" 4 eq "" ti show-environment -gh DND_V; clean "the pane checks"
   # board 21, the pane drag (the owner's option (a)): a title dragged says moving… and the bar what ends it; the release chooses.
   # Three panes: p1 the left column, p2 over p3 on the right. 200 columns: the bar's hint is drawn only where the tabs leave room.
   w0=$(ti display -p -c "$c" '#{client_width}'); "$t" -S "$o" resize-window -t lab -x 200
-  for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = 200 ] && break; sleep 0.1; done
-  [ "$(ti display -p -c "$c" '#{client_width}')" = 200 ] || { echo "$t: the client never got 200 columns" >&2; exit 1; }
+  await "200 for the client's width" 5 eq 200 client width
   p1=$(ti list-panes -t main:0 -F '#{pane_id}' | head -1)
   p2=$(ti split-window -h -d -P -F '#{pane_id}' -t "$p1" /bin/sh); p3=$(ti split-window -v -d -P -F '#{pane_id}' -t "$p2" /bin/sh)
-  ti refresh-client -S -t "$c"; sleep 0.3
+  await "three title rows" 5 eq 3 titles; redraw
   geo() { ti display -p -t "$1" "#{pane_left} #{pane_top} #{pane_width} #{pane_height}"; }
   # the client's row of window row 0: the first title row is the row above the panes' top
   soff=$(( $(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n '≡' | head -1 | cut -d: -f1) - $(geo "$p1" | cut -d' ' -f2) ))
   # SGR cells: of a pane's title (its 5th column), of a cell of its body at the given fractions of its width and height (in 8ths)
   tcell() { set -- $(geo "$1"); echo "$(( $1 + 5 )) $(( $2 + soff ))"; }
   bcell() { set -- $(geo "$1") "$2" "$3"; echo "$(( $1 + 1 + $3 * $5 / 8 )) $(( $2 + soff + 1 + $4 * $6 / 8 ))"; }
-  lift() { set -- $(tcell "$1"); mm 0 "$1" "$2" M; mm 32 $(( $1 + 2 )) "$2" M; }
+  # A press within 300 ms of the last one is a double click to tmux (KEYC_CLICK_TIMEOUT; SecondClick1Control3), which lifts nothing. Nor did one
+  # right after the split that made the title (3 of 3; 90 ms later it did, every state read being right both times): not explained.
+  lift() { sleep 0.31 # sleep: past both
+    set -- $(tcell "$1"); mm 0 "$1" "$2" M; mm 32 $(( $1 + 2 )) "$2" M; }
   drop() { mm 32 "${1% *}" "${1#* }" M; mm 0 "${1% *}" "${1#* }" m; }
   dpd() { ti display -p '#{DPD_S}'; }
   ti set-environment -gh DANEEL_MOTION off
-  lift "$p3"; sleep 0.2
-  [ "$(dpd)" = "$p3" ] || { echo "$t: a title dragged lifted nothing: [$(dpd)]" >&2; exit 1; }
+  lift "$p3"; await "the lift of a title that is dragged" 3 eq "$p3" dpd; redraw
   cap=$("$t" -S "$o" capture-pane -p -t lab)
   printf '%s' "$cap" | grep -q 'moving…' || { echo "$t: the lifted title does not say moving…" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   printf '%s' "$cap" | grep -q 'esc cancels · the zone is chosen at release' || { echo "$t: the bar does not say what ends a pane drag" >&2; printf '%s\n' "$cap" >&2; exit 1; }
   [ -n "$(ti show -pv -t "$p3" window-style)" ] || { echo "$t: the lifted pane is not dimmed" >&2; exit 1; }
   # Esc, then the held button moves on over the title (Opus audit: on 3.8a every motion has the key of where the drag began)
-  ti send-keys -K -c "$c" Escape; sleep 0.2; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M; sleep 0.2
+  ti send-keys -K -c "$c" Escape; await "the end of the drag on Esc" 3 eq "" dpd; set -- $(tcell "$p3"); mm 32 $(( $1 + 4 )) "$2" M
+  sleep 0.2 # sleep: nothing is to come
   [ -z "$(dpd)" ] || { echo "$t: a motion after Esc lifted the pane again" >&2; exit 1; }
-  mm 0 4 4 m; sleep 0.2
+  mm 0 4 4 m
+  sleep 0.2 # sleep: nothing is to come
   [ -z "$(dpd)" ] && [ -z "$(ti show -pv -t "$p3" window-style)" ] && [ "$(ti display -p '#{DND_V}')" = "$c" ] || {
     echo "$t: Esc left the pane drag: [$(dpd)] style [$(ti show -pv -t "$p3" window-style)] cancelled [$(ti display -p '#{DND_V}')]" >&2; exit 1; }
   # its own pane, the status line: nothing moves, and it says cancelled
   before=$(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')
-  lift "$p3"; drop "$(bcell "$p3" 4 4)"; sleep 0.2
-  lift "$p3"; drop "1 $(ti display -p -c "$c" '#{client_height}')"; sleep 0.2
+  lift "$p3"; drop "$(bcell "$p3" 4 4)"; await "the end of a drag dropped on itself" 3 eq "" dpd
+  lift "$p3"; drop "1 $(ti display -p -c "$c" '#{client_height}')"
+  await "the end of a drag dropped on the status line" 3 eq "" dpd
   [ "$(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')" = "$before" ] && [ -z "$(dpd)" ] || {
     echo "$t: a pane drag released on itself or the status line moved something: $before / $(ti list-panes -t main:0 -F '#{pane_id}#{pane_left}#{pane_top}' | tr '\n' ' ')" >&2; exit 1; }
   # the lower quarter of p1: p3 goes under it, in its column (ui.motion off: at once)
-  lift "$p3"; drop "$(bcell "$p1" 4 7)"; sleep 0.3
+  lift "$p3"; drop "$(bcell "$p1" 4 7)"
+  under() { set -- $(geo "$p1") $(geo "$p3"); [ "$5" = "$1" ] && [ "$6" -gt "$2" ]; }
+  await "p3 under p1, dropped on its lower quarter" 3 under
   set -- $(geo "$p1"); l1=$1 t1=$2; set -- $(geo "$p3")
   [ "$1" = "$l1" ] && [ "$2" -gt "$t1" ] && [ "$(ti display -p -t main:0 '#{pane_id}')" = "$p3" ] || {
     echo "$t: dropped on p1's lower quarter, p3 is at $1 $2 (p1 $l1 $t1), active $(ti display -p -t main:0 '#{pane_id}')" >&2; exit 1; }
   # the middle of p2: p1 and p2 trade places
   set -- $(geo "$p1"); g1="$1 $2"; set -- $(geo "$p2"); g2="$1 $2"
-  lift "$p1"; drop "$(bcell "$p2" 4 4)"; sleep 0.3
+  lift "$p1"; drop "$(bcell "$p2" 4 4)"
+  place() { geo "$1" | cut -d' ' -f1,2; }
+  await "p1 in p2's place, dropped on its middle" 3 eq "$g2" place "$p1"
   set -- $(geo "$p1"); [ "$1 $2" = "$g2" ] && set -- $(geo "$p2") && [ "$1 $2" = "$g1" ] || {
     echo "$t: dropped on p2's middle, no swap: p1 $(geo "$p1") p2 $(geo "$p2") (were $g1 / $g2)" >&2; exit 1; }
   # another title: a swap too
-  lift "$p1"; drop "$(tcell "$p2")"; sleep 0.3
-  set -- $(geo "$p1"); [ "$1 $2" = "$g1" ] || { echo "$t: dropped on p2's title, no swap: p1 $(geo "$p1")" >&2; exit 1; }
+  lift "$p1"; drop "$(tcell "$p2")"; await "p1 back in its place, dropped on p2's title" 3 eq "$g1" place "$p1"
   # ui.motion reduced: the chosen part flashes, then the pane goes (polled: the flash lives 0.4 s from the release)
   ti set-environment -gh DANEEL_MOTION reduced
-  lift "$p3"; drop "$(bcell "$p2" 7 4)"; seen=
-  for _ in $(seq 50); do ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash && { seen=1; break; }; sleep 0.02; done
-  for _ in $(seq 50); do ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash || break; sleep 0.05; done
+  lift "$p3"; drop "$(bcell "$p2" 7 4)"
+  flashing() { ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash; }
+  await "the flash of the chosen part" 2 flashing; await "the end of the flash" 3 not flashing
   set -- $(geo "$p2"); l2=$1; set -- $(geo "$p3")
-  if [ -z "$seen" ] || [ "$1" -le "$l2" ] || ti list-panes -t main:0 -F '#{pane_start_command}' | grep -q daneel-pane-flash; then
-    echo "$t: a drop on p2's right edge with ui.motion reduced: flash seen [$seen], p3 at $(geo "$p3"), p2 at $(geo "$p2")" >&2; exit 1; fi
+  if [ "$1" -le "$l2" ]; then
+    echo "$t: a drop on p2's right edge with ui.motion reduced: p3 at $(geo "$p3"), p2 at $(geo "$p2")" >&2; exit 1; fi
   # mouse.drag.enabled off: no lift
-  ti set-environment -gh DANEEL_DRAG_ON 0; lift "$p3"; sleep 0.2; [ -z "$(dpd)" ] || { echo "$t: a pane was lifted with mouse.drag.enabled off" >&2; exit 1; }
-  set -- $(tcell "$p3"); mm 0 $(( $1 + 4 )) "$2" m; sleep 0.2; ti set-environment -gu DANEEL_DRAG_ON
+  ti set-environment -gh DANEEL_DRAG_ON 0; lift "$p3"
+  sleep 0.2 # sleep: nothing is to come
+  [ -z "$(dpd)" ] || { echo "$t: a pane was lifted with mouse.drag.enabled off" >&2; exit 1; }
+  set -- $(tcell "$p3"); mm 0 $(( $1 + 4 )) "$2" m; ti set-environment -gu DANEEL_DRAG_ON
   left=$(ti show-environment -gh | { grep -o '^DPD_[A-Z]*' || true; } | tr '\n' ' ')
   [ -z "$left" ] || { echo "$t: after the pane drags: $left" >&2; exit 1; }
   for p in "$p1" "$p2" "$p3"; do [ -z "$(ti show -pv -t "$p" window-style)" ] || { echo "$t: $p kept the lifted style" >&2; exit 1; }; done
   ti kill-pane -t "$p2"; ti kill-pane -t "$p3"; ti set-environment -gh DANEEL_MOTION full
   "$t" -S "$o" resize-window -t lab -x "$w0"
-  for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_width}')" = "$w0" ] && break; sleep 0.1; done
-  [ "$(ti display -p -c "$c" '#{client_width}')" = "$w0" ] || { echo "$t: the client never got its $w0 columns back" >&2; exit 1; }
-  for _ in $(seq 40); do [ -z "$(ti show-environment -gh DND_V 2>/dev/null)" ] && break; sleep 0.1; done; clean "the pane drags"
+  await "$w0 for the client's width" 5 eq "$w0" client width
+  await "the end of cancelled" 4 eq "" ti show-environment -gh DND_V; clean "the pane drags"
   "$t" -S "$o" resize-window -t lab -y 10
-  for _ in $(seq 50); do [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] && break; sleep 0.1; done
-  [ "$(ti display -p -c "$c" '#{client_height}')" = 10 ] || { echo "$t: the client never got its 10 rows back" >&2; exit 1; }
-  ti refresh-client -S -t "$c"; sleep 0.3
+  await "10 for the client's height" 5 eq 10 client height
+  redraw
   # audit D3d: a client that goes during the frames takes its timers with it; client-detached finishes them. A settle held
   # by hand (no timer), two bound for the end; the lab's client detaches: two is last, and no drag nor flash is left
   ti set-environment -gh DANEEL_MOTION full
@@ -650,9 +685,8 @@ for t in $TMUXES; do
   for kv in "S=$(ti display -p -t main:two '#{window_id}')" "I=$(ti display -p -t main:two '#{window_index}')" "B=$(ti display -p -t main '#{session_id}')" \
     "C=$c" "L=1" "SE=1" "SK=m" "SM=-a" "ST=$last" "P=$((last + 1))" "W=9"; do ti set-environment -gh "DND_${kv%%=*}" "${kv#*=}"; done
   ti detach-client -t "$c"
-  for _ in $(seq 40); do [ "$(ti list-windows -t main -F '#W' | tail -1)" = two ] && [ -z "$(ti display -p '#{DND_L}#{DND_SE}#{DND_E}')" ] && break; sleep 0.05; done
-  [ "$(ti list-windows -t main -F '#W' | tail -1)" = two ] && [ -z "$(ti display -p '#{DND_L}#{DND_SE}#{DND_E}')" ] || {
-    echo "$t: a detach during the settle: order $(ti list-windows -t main -F '#W' | tr '\n' ' '), L SE E [$(ti display -p '#{DND_L} #{DND_SE} #{DND_E}')]" >&2; exit 1; }
+  finished() { [ "$(ti list-windows -t main -F '#W' | tail -1)" = two ] && [ -z "$(ti display -p '#{DND_L}#{DND_SE}#{DND_E}')" ]; }
+  await "the finish of a settle whose client went" 3 finished
   # the lab's client is gone, and with it the outer session
   "$t" -S "$o" kill-server 2>/dev/null || true; ti kill-server; rm -f "$i" "$o"
   # board 24's pulse: the tab DANEEL_PULSE names is drawn on its state's tint, the others on the pill; with it empty, none
@@ -686,7 +720,7 @@ for t in $TMUXES; do
     for i in $(seq 200); do
       "$t" -S "$co" capture-pane -p -t lab >"$TMPDIR/plain"; grep -q ' two' "$TMPDIR/plain" && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' "$TMPDIR/plain" && grep -q ' two.*prefix g daneel · prefix a next' "$TMPDIR/plain" && break
       [ "$i" -lt 200 ] || { echo "the bar never drew its two lines, with the hint at the end of the first:"; cat "$TMPDIR/plain"; return; }
-      sleep 0.05
+      sleep 0.05 # sleep: this loop's step (a function whose words are read: it cannot end the check)
     done
     "$t" -S "$co" capture-pane -e -p -t lab >"$TMPDIR/drawn"
     "$t" -S "$co" kill-server; tc kill-server; rm -f "$ci" "$co"
@@ -736,11 +770,13 @@ for t in $TMUXES; do
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/uo.conf"
   "$t" -S "$uo" -f "$TMPDIR/uo.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
   left() { { tu show -t main; tu show -g; } | grep -E '^@(daneel_(hint|room|nrows|rows_at)|hint|room) ' || true; }
+  # the client may not be there yet
+  ran() { [ -n "$(left)" ] || { tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')" 2>/dev/null || true; false; }; }
   for i in 1 2 3 4 5; do
-    tu source-file "$BAR_ON"; for _ in $(seq 100); do [ -n "$(left)" ] && break; tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')"; sleep 0.05; done
-    [ -n "$(left)" ] || { echo "$t: the layout never ran for a client" >&2; exit 1; }
-    sleep 1.2 # tmux runs a #() again only a second after its last run
-    tu source-file "$TMPDIR/off-then-formats.conf"; sleep 0.8
+    tu source-file "$BAR_ON"; await "the layout's run for a client" 10 ran
+    sleep 1.2 # sleep: tmux runs a #() again only a second after its last run
+    tu source-file "$TMPDIR/off-then-formats.conf"
+    sleep 0.8 # sleep: the layout that was on its way ends
     [ -z "$(left)" ] || { echo "$t: after the undo ($i) the layout wrote again: $(left)" >&2; exit 1; }
     # and one started after it (a hook that was on its way) writes nothing at all
     # (@row is the configuration's own layout's too, so it is only looked at here); and one of the away script's
@@ -753,6 +789,10 @@ for t in $TMUXES; do
   # a rows_max that is no number is the default, not a bar without a layout
   tu source-file "$BAR_ON"; tu set-environment -gh DANEEL_ROWS_MAX "2 3"; tu set -qu -t main @daneel_nrows; TMUX=$ui,1,0 "$ROWS_SCRIPT"
   [ -n "$(tu show -qv -t main @daneel_nrows)" ] || { echo "$t: rows_max '2 3' stopped the layout" >&2; exit 1; }
+  eq 4 tu show -gv @daneel_rows_at || { echo "$t: rows_max '2 3' laid out for $(tu show -gv @daneel_rows_at), not the default" >&2; exit 1; }
+  # what the away script writes goes in tmux's own if: between a question of the script's and its write the undo may come (17 of 60 with the
+  # undo 0 to 40 ms after a focus; audit). A race, so it is the text that is looked at.
+  [ "$(grep -c "if -F '#{@daneel_rows}' " "$AWAY_SCRIPT")" = 2 ] || { echo "$t: the away script writes without asking in the same command" >&2; exit 1; }
   "$t" -S "$uo" kill-server; tu kill-server; rm -f "$ui" "$uo"
   # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
   # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
@@ -762,21 +802,22 @@ for t in $TMUXES; do
   for w in three four two five; do tr2 new-window -d -t main -n "$w" /bin/sh; done
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/ro.conf"
   "$t" -S "$ro" -f "$TMPDIR/ro.conf" new-session -d -s lab -x 140 -y 30 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ri attach -t main"
-  for _ in $(seq 100); do [ -n "$(tr2 list-clients -F x)" ] && break; sleep 0.05; done
+  await "a client" 5 not eq "" tr2 list-clients -F x
   rc=$(tr2 list-clients -F '#{client_name}')
   ro2() { "$t" -S "$ro" "$@"; }
   # both lines: the hosts line comes after the tabs' and moves them up by one, and a click on the row of before found no tab
-  for _ in $(seq 200); do ro2 capture-pane -p -t lab >"$TMPDIR/rcap"; grep -q ' two' "$TMPDIR/rcap" && grep -q 'daneel is not running' "$TMPDIR/rcap" && break; sleep 0.05; done
+  both() { ro2 capture-pane -p -t lab >"$TMPDIR/rcap"; grep -q ' two' "$TMPDIR/rcap" && grep -q 'daneel is not running' "$TMPDIR/rcap"; }
+  await "the two lines of the bar" 10 both
   cap=$(ro2 capture-pane -p -t lab); y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
   xt=$(( $(printf '%s' "${line%%" two"*}" | LC_ALL=C.UTF-8 wc -m) + 1 ))
   before=$(tr2 list-windows -t main -F '#W' | tr '\n' ' ')
   ro2 send-keys -t lab -l "$(printf '\033[<2;%s;%sM\033[<2;%s;%sm' $((xt + 2)) "$y" $((xt + 2)) "$y")"
   menu() { cap=$(ro2 capture-pane -p -t lab); printf '%s\n' "$cap" | grep -qE 'two .{1,3} (idle|asks|done|working|error)' && printf '%s\n' "$cap" | grep -q 'Swap right'; }
-  for _ in $(seq 60); do menu && break; sleep 0.05; done
-  menu || { echo "$t: a right click on a tab that is not the current one opens no menu of it (at $((xt + 2)),$y)" >&2; printf '%s\n' "$cap" >&2; exit 1; }
-  tr2 send-keys -K -c "$rc" '>'; sleep 0.5
-  after=$(tr2 list-windows -t main -F '#W' | tr '\n' ' ')
-  [ "$after" = "one three four five two " ] && [ "$(tr2 display -p -t main '#W')" = one ] || { echo "$t: its Swap right: [$before] became [$after]; current $(tr2 display -p -t main '#W')" >&2; exit 1; }
+  await "the menu of a tab that is not the current one, on a right click (at $((xt + 2)),$y)" 3 menu
+  tr2 send-keys -K -c "$rc" '>'
+  order() { tr2 list-windows -t main -F '#W' | tr '\n' ' '; }
+  await "its Swap right, from [$before]" 3 eq "one three four five two " order
+  eq one tr2 display -p -t main '#W' || { echo "$t: its Swap right changed the current tab: $was" >&2; exit 1; }
   ro2 kill-server; tr2 kill-server; rm -f "$ri" "$ro"
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client
   # attached; the fastest of three batches of 100. Measured on a laptop: ≈ 11 ms with the formats before the D3 cuts, 7.0 after;
@@ -793,7 +834,7 @@ for t in $TMUXES; do
     fi
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
     "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 160 -y 14 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
-    for _ in $(seq 100); do [ -n "$(tp list-clients -F x)" ] && break; sleep 0.05; done
+    await "a client" 5 not eq "" tp list-clients -F x
     c=$(tp list-clients -F '#{client_name}'); [ -n "$c" ] || { echo "$t: no client attached for the frame cost" >&2; "$t" -S "$o" kill-server; tp kill-server; return 1; }
     # utime + stime: fields 14 and 15 of /proc/PID/stat, counted after the comm, which is "(tmux: server)" with a blank in it (audit
     # D3a: awk's $14+$15 were cmajflt + utime)
@@ -804,8 +845,11 @@ for t in $TMUXES; do
       a=$(cpu)
       # 20 ms apart, as on the laptop. In this sandbox 3.8a measures ≈ 2.8 ms with the layout of 3.7b's 6.3; on the laptop both ≈ 7:
       # not explained (it is so with and without the pause), hence the negative below is relative.
-      for _ in $(seq 100); do tp refresh-client -S -t "$c"; sleep 0.02; done
-      sleep 0.3; z=$(cpu)
+      for _ in $(seq 100); do
+        tp refresh-client -S -t "$c"; sleep 0.02 # sleep: the pause between two frames
+      done
+      sleep 0.3 # sleep: what the last frames started ends in this batch
+      z=$(cpu)
       [ $(( (z - a) * 100 )) -lt $best ] && best=$(( (z - a) * 100 ))
     done
     "$t" -S "$o" kill-server; tp kill-server; rm -f "$i" "$o"

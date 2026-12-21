@@ -249,7 +249,7 @@ mod tests {
         let r: Resolve = Arc::new(|n| {
             if n == "slow.example.org" {
                 // sleep: the lookup that hangs, longer than the deadline
-                std::thread::sleep(Duration::from_secs(30));
+                std::thread::sleep(Duration::from_secs(30)); // sleep: a name service that does not answer
             }
             vec![sa(v4(192, 0, 2, 7))]
         });
