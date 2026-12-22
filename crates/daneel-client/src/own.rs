@@ -508,10 +508,8 @@ pub fn peek_later(
     }
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    popup_later(
-        config,
-        &crate::menu::peek_popup(program, &host.name, server, pane, title),
-    )
+    let popup = crate::menu::peek_popup(program, &host.name, server, pane, title);
+    popup_on_later(config, &popup, &client.name, w)
 }
 
 /// Whether a client of that size has room for Peek's popup: 40×10 with its border, sized as Popup::command does it (all of a client under 80
@@ -523,7 +521,26 @@ fn fits_a_peek(width: u32, height: u32) -> bool {
 
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
     let client = client(config)?;
-    let popup = TmuxLine::popup_replacing(popup, &client.name);
+    let width = [
+        "display-message",
+        "-p",
+        "-c",
+        &client.name,
+        "#{client_width}",
+    ];
+    let width = local_tmux(config, &width, DEADLINE).ok_or(NO_ANSWER)?;
+    let width = width.trim().parse().map_err(|_| NO_ANSWER)?;
+    popup_on_later(config, popup, &client.name, width)
+}
+
+/// On `client`, of `columns`, as it is now: the popup's width is the client's own (a format would be read for the most recently active one).
+fn popup_on_later(
+    config: &Config,
+    popup: &Popup,
+    client: &str,
+    columns: u32,
+) -> Result<(), &'static str> {
+    let popup = TmuxLine::popup_replacing(popup, client, columns);
     let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
@@ -1529,13 +1546,9 @@ pub fn peek_tab(config: &Config, window: &str) -> Result<(), &'static str> {
     let (host, server, pane) = tab_pane(config, window)?;
     let found = config.enabled_hosts().find(|h| h.name == host);
     let found = found.ok_or("that machine is not in this configuration")?;
-    let named = [
-        "display-message",
-        "-p",
-        "-t",
-        window,
-        "#{window_index} #{window_name}",
-    ];
+    // as the pill names it: a view's tab the other machine's window (its pane's title), not the host's name it has here (audit of the menus' Peek)
+    let named = format!("#{{window_index}} {SHOWN_NAME}");
+    let named = ["display-message", "-p", "-t", window, &named];
     let named = local_tmux(config, &named, DEADLINE).ok_or(NO_ANSWER)?;
     let title = format!("peek {host} {}", named.trim_end_matches('\n'));
     peek_later(config, found, &server, pane.into(), &title)

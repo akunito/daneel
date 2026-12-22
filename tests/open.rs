@@ -1957,15 +1957,8 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
             std::time::Duration::from_secs(5),
             std::time::Duration::from_millis(10),
             || {
-                // a view's session, without its sinks (`_dnl_N_CODE`: the View only tab's own has one, `_24`)
                 let v = d.views("host-b");
-                let view = |s: &&str| {
-                    s.strip_prefix("_dnl_")
-                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-                };
-                let peeks = ["_25", "_26", "_27"];
-                let sinks = v.lines().any(|s| peeks.iter().any(|p| s.ends_with(p)));
-                if v.lines().filter(view).count() == 1 && !sinks {
+                if only_the_tabs_view(&v) {
                     Ok(())
                 } else {
                     Err(v)
@@ -2117,6 +2110,35 @@ fn space_in_the_panel_peeks() {
     });
 }
 
+/// A peek is gone from that server: of its sessions there only one view's is left, the tab's, and its View only sink (`_24`) if it has one;
+/// nothing else of Daneel's, a session still ending (`_dnl_N_`, renamed) and a peek's sinks (`_25` … `_27`) neither (audit: an ending one
+/// counted as nothing).
+fn only_the_tabs_view(sessions: &str) -> bool {
+    let ours: Vec<&str> = sessions
+        .lines()
+        .filter(|s| s.starts_with("_dnl_"))
+        .collect();
+    let views: Vec<&str> = ours
+        .iter()
+        .copied()
+        .filter(|s| s[5..].bytes().all(|b| b.is_ascii_digit()) && s.len() > 5)
+        .collect();
+    let [view] = views[..] else { return false };
+    let sink = format!("{view}_24");
+    ours.iter().all(|s| *s == view || *s == sink)
+}
+
+#[test]
+fn only_the_tabs_view_sees_what_is_still_there() {
+    assert!(only_the_tabs_view("main\n_dnl_7\n_dnl_7_24\n"));
+    assert!(only_the_tabs_view("_dnl_7\n"));
+    for left in ["_dnl_9_", "_dnl_9", "_dnl_9_25", "_dnl_9_27_", "_dnl_7_25"] {
+        let v = format!("_dnl_7\n_dnl_7_24\n{left}\n");
+        assert!(!only_the_tabs_view(&v), "{left}");
+    }
+    assert!(!only_the_tabs_view("main\n"));
+}
+
 /// The tab menu's Peek runs `daneel peek @W`: what that tab shows, in Peek's popup on the client that chose it; a view's tab the pane of the
 /// other machine (its @daneel_target), a tab of this machine its pane here.
 #[test]
@@ -2142,10 +2164,19 @@ fn peek_of_a_tab_shows_what_it_shows() {
         "#{window_id}",
     ]);
     let local = d.here(&["display-message", "-p", "-t", "main:2", "#{window_id}"]);
+    // a view's tab is named as its pill: the other machine's window, whose name is hostile (`x'$(x) #{pid}` there), drawn as it is
+    let at = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        view.trim(),
+        "#{window_index}",
+    ]);
+    let theirs = format!("peek host-b {} x'$(x) #{{pid}}", at.trim());
     d.here(&["select-window", "-t", "main:0"]);
     let client = d.here(&["list-clients", "-F", "#{client_name}"]);
     for (tab, shows, title) in [
-        (view.trim(), "THIS IS host-b", "peek host-b "),
+        (view.trim(), "THIS IS host-b", theirs.as_str()),
         (local.trim(), "THIS IS here", "peek here 2 "),
     ] {
         let line = format!(
@@ -2171,13 +2202,7 @@ fn peek_of_a_tab_shows_what_it_shows() {
         std::time::Duration::from_millis(10),
         || {
             let v = d.views("host-b");
-            let view = |s: &&str| {
-                s.strip_prefix("_dnl_")
-                    .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-            };
-            let peeks = ["_25", "_26", "_27", "_25_", "_26_", "_27_"];
-            let sinks = v.lines().any(|s| peeks.iter().any(|p| s.ends_with(p)));
-            if v.lines().filter(view).count() == 1 && !sinks {
+            if only_the_tabs_view(&v) {
                 Ok(())
             } else {
                 Err(v)

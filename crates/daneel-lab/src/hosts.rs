@@ -308,10 +308,14 @@ impl Hosts {
     }
 
     /// Puts a program on the host as its `daneel-agent`.
+    /// Whole at once: written beside it, made executable and renamed over it, so a poll that starts it meanwhile runs the old one or the new
+    /// one (audit: written in place, a poll got "Text file busy" or a file not executable yet, a code of its own in the service's log).
     pub fn install_agent(&self, host: &str, script: &str) {
         let f = self.path(host).join("bin/daneel-agent");
-        write(&f, script);
-        executable(&f);
+        let new = self.path(host).join("bin/.daneel-agent.new");
+        write(&new, script);
+        executable(&new);
+        std::fs::rename(&new, &f).expect("rename the agent into place");
     }
 
     /// SIGSTOP on the host's tmux server: the host still accepts connections, and every tmux command on it hangs. Returns the server for `resume`.

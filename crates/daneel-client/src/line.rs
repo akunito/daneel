@@ -118,10 +118,12 @@ impl TmuxLine {
     /// The same popup, for `run-shell -C` in an argv, on the client named.
     /// A popup on that client, in the place of its popup if one is there: on 3.8a display-popup on a client with a popup only changes that one's
     /// title and style (popup_present, cmd-display-menu.c), and `display-popup -C` first closes it; with none there it does nothing (measured).
-    pub(crate) fn popup_replacing(p: &Popup, client: &str) -> Self {
+    /// `columns`: that client's, read by the caller: a format here is expanded for run-shell's client, the most recently active one, which a
+    /// narrower other client is now and then (audit of Peek's panel; tests: a_popup_later_is_as_wide_as_its_own_client).
+    pub(crate) fn popup_replacing(p: &Popup, client: &str, columns: u32) -> Self {
         let who = expanded(client, 1);
         let mut s = format!("display-popup -C -c {} ; ", word(&who));
-        s.push_str(&p.command(&who, Some(client), 1));
+        s.push_str(&p.command(&who, Some((client, columns)), 1));
         TmuxLine(s)
     }
 
@@ -255,7 +257,7 @@ impl Popup {
     }
 
     /// As a command that is expanded `n` times before display-popup has it. `who`: the client, ready for that.
-    fn command(&self, who: &str, on: Option<&str>, n: u32) -> String {
+    fn command(&self, who: &str, on: Option<(&str, u32)>, n: u32) -> String {
         let mut s = "display-popup ".to_owned();
         if on.is_some() {
             let _ = write!(s, "-c {} ", word(who));
@@ -263,8 +265,11 @@ impl Popup {
         if self.closes {
             s.push_str("-E -E ");
         }
-        // measured on 3.7b: a client of 70 columns got a popup of 70, one of 100 got the percentage
-        let wide = format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{}%}}", self.wide);
+        // measured on 3.7b: a client of 70 columns got a popup of 70, one of 100 got the percentage; a menu item's own client is the format's
+        let wide = match on {
+            Some((_, columns)) => format!("{}%", if columns < 80 { 100 } else { self.wide }),
+            None => format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{}%}}", self.wide),
+        };
         for (flag, v) in self.options(wide, n) {
             // the first expansion is for the width; a colour's # is before no letter that tmux knows
             let _ = write!(s, "{flag} {} ", word(&v));
@@ -427,7 +432,7 @@ mod tests {
             named: true,
             line: ShellLine::new(["x"]),
         };
-        let on = TmuxLine::popup_replacing(&p, "/dev/pts/7");
+        let on = TmuxLine::popup_replacing(&p, "/dev/pts/7", 200);
         assert!(
             on.as_str().starts_with(
                 "display-popup -C -c \"/dev/pts/7\" ; display-popup -c \"/dev/pts/7\" -E -E "
@@ -551,6 +556,65 @@ mod tests {
         }
     }
 
+    /// A popup later is as wide as its own client is: 80 % of a client of 200 columns, with a client of 60 the most recently active (audit of
+    /// Peek's panel: the width was read for run-shell's client, the most recently active one, and the wide client got 100 %).
+    #[test]
+    fn a_popup_later_is_as_wide_as_its_own_client() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let s = Seen::new("pwide", Path::new("/bin/sh"));
+        let attach = format!(
+            "env -u TMUX TERM=xterm-256color tmux -u -S {} attach",
+            s.t.sock()
+        );
+        s.eyes.ok(&["new-window", "-d", "-t", "lab:1", &attach]);
+        s.eyes
+            .ok(&["resize-window", "-t", "lab:1", "-x", "60", "-y", "30"]);
+        let names = s.t.wait(&["list-clients", "-F", "#{client_name}"], |c| {
+            c.lines().count() == 2
+        });
+        let narrow = names
+            .lines()
+            .find(|c| *c != s.client)
+            .expect("the other client")
+            .to_owned();
+        // the narrow one is the most recently active: a key of its own
+        daneel_lab::until(
+            "the narrow client the current one",
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            || {
+                s.eyes.press_when("lab:1", "$", &[" "]);
+                let now = s.t.ok(&["display-message", "-p", "#{client_name}"]);
+                if now.trim() == narrow {
+                    Ok(())
+                } else {
+                    Err(now)
+                }
+            },
+        );
+        let p = Popup {
+            closes: false,
+            wide: 80,
+            height: 50,
+            title: Some("wide".into()),
+            named: false,
+            line: ShellLine::new(["true"]),
+        };
+        let on = TmuxLine::popup_replacing(&p, &s.client, 200);
+        s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
+        let seen = s.screen("wide");
+        let top = seen.lines().find(|l| l.contains('╭')).expect("its border");
+        // ╭ to ╮: the window's dots of the other client's size go on after it
+        let from = top.chars().position(|c| c == '╭').expect("╭");
+        let to = top.chars().position(|c| c == '╮').expect("╮");
+        let w = to + 1 - from;
+        assert_eq!(w, 160, "80 % of 200:\n{seen}");
+        s.eyes.press_when("lab:0", "wide", &["Escape"]);
+        s.clear();
+    }
+
     /// R3: a program and an argument with everything in their names, by each way there is, for each shell.
     #[test]
     fn everything_arrives_whole() {
@@ -621,7 +685,7 @@ mod tests {
             "{shell}: an item's popup"
         );
         s.clear();
-        let on = TmuxLine::popup_replacing(&popup(), client);
+        let on = TmuxLine::popup_replacing(&popup(), client, 200);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         assert_eq!(given(&out, "a popup later"), want, "{shell}: a popup later");
         s.clear();
@@ -640,7 +704,7 @@ mod tests {
         let argv = lingers.argv(client, None, 80);
         let mut gone = s.t.command().args(&argv).spawn().expect("spawn tmux");
         s.screen("lingers");
-        let on = TmuxLine::popup_replacing(&popup(), client);
+        let on = TmuxLine::popup_replacing(&popup(), client, 200);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         assert_eq!(
             given(&out, "a popup in the place of one"),
@@ -659,7 +723,7 @@ mod tests {
             ..popup()
         };
         s.clear();
-        let on = TmuxLine::popup_replacing(&titled(), client);
+        let on = TmuxLine::popup_replacing(&titled(), client, 200);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         s.eyes.press_when("lab:0", TITLE, &["Escape"]);
         s.clear();
