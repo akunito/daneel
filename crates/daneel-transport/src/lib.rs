@@ -7,6 +7,7 @@ pub mod osc;
 mod run;
 mod ssh;
 
+pub use local::peek as peek_here;
 pub use local::{
     last_arg, literal, socket as local_socket, tmux as local_tmux, tmux_bytes as local_tmux_bytes,
     tmux_input as local_tmux_input, tmux_opened as local_tmux_opened,
@@ -14,8 +15,8 @@ pub use local::{
 };
 pub use run::{Finished, RunError, run};
 pub use ssh::{
-    Ended, Offered, Retitled, Role, close_view, history as remote_history, key_file, offered_in,
-    offered_key, private_dir, rename as remote_rename, retitle as remote_retitle,
+    Ended, How, Offered, Retitled, Role, close_view, history as remote_history, key_file,
+    offered_in, offered_key, private_dir, rename as remote_rename, retitle as remote_retitle,
     seen as remote_seen, sendable_command, unrename as remote_unrename, unseen as remote_unseen,
     view, view_number,
 };

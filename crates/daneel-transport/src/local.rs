@@ -72,6 +72,36 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
     }
 }
 
+/// Peek of a pane of this machine (board 45): the built-in agent's `peek`, attached to this terminal as it is to another machine's. TMUX
+/// unset, or tmux will not attach from inside one of its own panes; `named` as for a view (`view_number`).
+pub fn peek(config: &Config, server: &str, pane: &str, named: &str) -> crate::Ended {
+    let mut c = Command::new("/bin/sh");
+    c.args([
+        "-c",
+        agent(),
+        "daneel-agent",
+        "peek",
+        server,
+        pane,
+        "where",
+        named,
+    ])
+    .env(
+        "DANEEL_TMUX_SOCKET",
+        socket(config).unwrap_or_else(|| "/dev/null".into()),
+    )
+    .env(
+        "DANEEL_TMUX_TIMEOUT",
+        config.poll_timeout.as_secs().clamp(1, 4).to_string(),
+    )
+    .env_remove("TMUX");
+    // as long as the peek is open: no deadline, as for a view
+    match c.spawn().and_then(|mut c| c.wait()) {
+        Ok(s) => crate::ssh::ended_by(s.code(), crate::How::Peek),
+        Err(e) => crate::Ended::Broken(Error::new(Code::Spawn, format!("cannot run /bin/sh: {e}"))),
+    }
+}
+
 /// Text as tmux's last argument, after `--`: tmux ends a command at an argument's final `;` and takes a final `\;` for a plain one (measured on
 /// 3.7b and 3.8a: "a;" is "a", "a \;" is "a ;"; the engine's send-keys does the same).
 pub fn last_arg(s: &str) -> std::borrow::Cow<'_, str> {

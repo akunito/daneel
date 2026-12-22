@@ -97,7 +97,11 @@ pub fn view(
             server,
             pane,
             &named,
-            read_only,
+            if read_only {
+                daneel_transport::How::Look
+            } else {
+                daneel_transport::How::Type
+            },
             Some(login.clone()),
         ),
         Err(e) => Ended::Broken(e),
@@ -122,6 +126,8 @@ pub fn view(
             }
             return once_more(true).map(|_| ());
         }
+        // Peek's only: a tab is never a peek
+        Ended::Open | Ended::LookAt => return Ok(()),
         Ended::Broken(e) => (e, true),
         Ended::Gone(e) => (e, false),
         Ended::Lost { error, server_gone } => {

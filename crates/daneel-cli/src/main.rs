@@ -699,6 +699,19 @@ fn run(a: &Args) -> Result<Output, Error> {
             daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // Peek (board 45): what the popup of the panel's ␣ runs.
+        #[cfg(feature = "client")]
+        ["peek", name, server, pane] if !a.json => {
+            let c = load(a)?;
+            let pane = pane_number(pane)?;
+            server_id(server)?;
+            // this machine too: its own agent shows it (peek_here)
+            let found = c.enabled_hosts().find(|h| h.name == *name);
+            let found =
+                found.ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
+            daneel_tui::peek(&c, found, server, pane.into())?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         #[cfg(feature = "client")]
         ["view-mode", pane, mode @ ("only" | "type")] if !a.json => {
             let c = load(a)?;
@@ -1206,7 +1219,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         | ["config", ..] => Err(usage("wrong arguments; try `daneel help`")),
         #[cfg(feature = "client")]
         [
-            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename"
+            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "peek" | "rename"
             | "close-view" | "view-mode" | "next" | "back" | "palette" | "export" | "snooze"
             | "unsnooze" | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show"
             | "fix" | "new" | "keys" | "theme",

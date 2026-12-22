@@ -278,6 +278,19 @@ pub enum Ended {
     Lost { error: Error, server_gone: bool },
     /// View only, ended by `i` (agent exit 24): open it again as a view to type into.
     Typing,
+    /// Peek, ended by Enter (agent exit 26): open it, as the panel's Enter does.
+    Open,
+    /// Peek, ended by v (agent exit 27): open it View only.
+    LookAt,
+}
+
+/// What a view is for: to type into (`view`), View only (`look`), or Peek (`peek`, board 45: a popup that closes or hands over by a key).
+/// Each a verb of its own there: an agent of before refuses the one it does not know, so nothing is ever shown as what it is not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    Type,
+    Look,
+    Peek,
 }
 
 /// The number a view's session there is named by, `_dnl_N` (R1b: Close view asks the agent to end that session's client): 64 random bits, so
@@ -298,7 +311,7 @@ pub fn view(
     server: &str,
     pane: &str,
     named: &str,
-    read_only: bool,
+    how: How,
     login: Option<std::sync::mpsc::Sender<bool>>,
 ) -> Ended {
     if host.streamed {
@@ -341,8 +354,11 @@ pub fn view(
         c.args(["-o", "BatchMode=yes"]);
     }
     // `where`: its window's index and folder in the title too; an agent of before ignores the word
-    // View only is a verb of its own: an agent of before refuses it, so it is never a view to type into
-    let verb = if read_only { "look" } else { "view" };
+    let verb = match how {
+        How::Type => "view",
+        How::Look => "look",
+        How::Peek => "peek",
+    };
     let call = quote::join([host.agent.as_str(), verb, server, pane, "where", named]);
     c.arg("--").arg(&host.ssh).arg(call);
     // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
@@ -393,20 +409,25 @@ pub fn view(
     };
     // What it wrote last is on the screen before anything is said about how it ended; not forever, should something else hold the pipe open.
     let _ = relaying.recv_timeout(Duration::from_secs(1));
-    if let (Some(l), Some(0 | 2 | 20..=24 | 126 | 127)) = (&login, status.code()) {
+    if let (Some(l), Some(0 | 2 | 20..=27 | 126 | 127)) = (&login, status.code()) {
         let _ = l.send(true);
     }
-    let error = |code, m: &str| Error::new(code, m);
-    match status.code() {
-        Some(0) => Ended::Well,
-        Some(255) => {
-            let mut words = String::new();
-            while let Ok(l) = said.recv_timeout(Duration::from_millis(100)) {
-                words.push_str(&l);
-                words.push('\n');
-            }
-            Ended::Broken(failure(&words))
+    if status.code() == Some(255) {
+        let mut words = String::new();
+        while let Ok(l) = said.recv_timeout(Duration::from_millis(100)) {
+            words.push_str(&l);
+            words.push('\n');
         }
+        return Ended::Broken(failure(&words));
+    }
+    ended_by(status.code(), how)
+}
+
+/// How a view ended, by the exit status of its agent (that of ssh, which passes it on; or of this machine's own agent).
+pub(crate) fn ended_by(code: Option<i32>, how: How) -> Ended {
+    let error = |code, m: &str| Error::new(code, m);
+    match code {
+        Some(0) => Ended::Well,
         Some(20) => Ended::Lost {
             error: error(
                 Code::AgentError,
@@ -424,10 +445,18 @@ pub fn view(
             Code::AgentError,
             "a view of that name is there already",
         )),
-        Some(24) if read_only => Ended::Typing,
-        Some(2) if read_only => Ended::Gone(error(
+        Some(24) if how == How::Look => Ended::Typing,
+        // Escape or q: closed
+        Some(25) if how == How::Peek => Ended::Well,
+        Some(26) if how == How::Peek => Ended::Open,
+        Some(27) if how == How::Peek => Ended::LookAt,
+        Some(2) if how == How::Look => Ended::Gone(error(
             Code::AgentMissing,
             "its daneel-agent is too old for View only, or refused what it was asked: nothing was shown (install it again there)",
+        )),
+        Some(2) if how == How::Peek => Ended::Gone(error(
+            Code::AgentMissing,
+            "its daneel-agent is too old for Peek, or refused what it was asked: nothing was shown (install it again there)",
         )),
         Some(2) => Ended::Gone(error(
             Code::AgentMissing,
@@ -1290,20 +1319,36 @@ mod offered_tests {
             alias: None,
             new_roots: Vec::new(),
         };
-        let ended = |c: &str, ro: bool| {
+        let ended = |c: &str, how: How| {
             std::fs::write(&code, c).expect("write");
-            let e = view(&config, &host, "1-2", "3", "4", ro, None);
+            let e = view(&config, &host, "1-2", "3", "4", how, None);
             (e, std::fs::read_to_string(&said).expect("said"))
         };
-        let (e, call) = ended("24", true);
+        let (e, call) = ended("24", How::Look);
         assert!(matches!(e, Ended::Typing), "{e:?}");
         assert_eq!(call, "daneel-agent look 1-2 3 where 4");
-        let (e, _) = ended("2", true);
+        let (e, _) = ended("2", How::Look);
         let Ended::Gone(e) = e else { panic!("{e:?}") };
         assert!(e.message.contains("too old for View only"), "{e:?}");
-        let (e, call) = ended("24", false);
+        let (e, call) = ended("24", How::Type);
         assert!(matches!(e, Ended::Broken(_)), "{e:?}");
         assert_eq!(call, "daneel-agent view 1-2 3 where 4");
+        // Peek: its own verb, and its keys' codes; none of them means anything to the other two
+        let (e, call) = ended("25", How::Peek);
+        assert!(matches!(e, Ended::Well), "{e:?}");
+        assert_eq!(call, "daneel-agent peek 1-2 3 where 4");
+        assert!(matches!(ended("26", How::Peek).0, Ended::Open));
+        assert!(matches!(ended("27", How::Peek).0, Ended::LookAt));
+        let (e, _) = ended("2", How::Peek);
+        let Ended::Gone(e) = e else { panic!("{e:?}") };
+        assert!(e.message.contains("too old for Peek"), "{e:?}");
+        for c in ["25", "26", "27"] {
+            for how in [How::Type, How::Look] {
+                let (e, _) = ended(c, how);
+                assert!(matches!(e, Ended::Broken(_)), "{c} {how:?} {e:?}");
+            }
+        }
+        assert!(matches!(ended("24", How::Peek).0, Ended::Broken(_)));
     }
 
     /// rename refuses such a name before ssh runs at all (the ssh here leaves a file when it does), and sends a good one.

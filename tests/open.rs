@@ -1932,6 +1932,153 @@ fn enter_in_the_panel() {
 
 /// View only (board 45): `v` in the panel on another machine's row opens a view whose client there is read-only: what is typed reaches nothing
 /// and tmux there says so; `i` opens it again, in the same tab, as a view to type into.
+/// Peek (board 45): `daneel peek`, what the panel's ␣ runs in a popup, shows another machine's pane live and read-only; Escape closes it with
+/// nothing left there, v opens it View only, Enter opens it to type into (one tab for one pane, as ever).
+#[test]
+fn peek_shows_it_live_and_its_keys_close_or_open_it() {
+    let Some(d) = Desk::new("opk") else { return };
+    let line = format!(
+        "clear; {} peek host-b {} {}; echo rc $?",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-b").trim(),
+        d.pane("host-b"),
+    );
+    let peek = |key: &str| {
+        d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+        d.sees(0, "THIS IS host-b");
+        d.out.press_when("lab:0", "THIS IS host-b", &[key]);
+        // the client is on the new tab by then: the pane that ran it is read
+        d.wait(&["capture-pane", "-p", "-t", "main:0"], |t| {
+            t.contains("rc 0")
+        });
+        // the peek's session and its sinks gone; the tab's view, the one left
+        daneel_lab::until(
+            "the peek gone",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(10),
+            || {
+                let v = d.views("host-b");
+                let ours = v.lines().filter(|s| s.starts_with("_dnl_")).count();
+                if ours == 1 { Ok(()) } else { Err(v) }
+            },
+        );
+    };
+    // live: a program there that writes what a file holds (send-keys there is refused while a read-only client is the newest, 3.8a)
+    let live = d.lab.h.path("host-b/live");
+    let program = format!(
+        "printf 'THIS IS host-b'; while :; do [ -f {0} ] && cat {0} && rm -f {0}; sleep 0.05; done",
+        live.display()
+    );
+    d.lab
+        .h
+        .tmux("host-b", &["respawn-pane", "-k", "-t", "main:1", &program]);
+    d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+    d.sees(0, "THIS IS host-b");
+    std::fs::write(&live, "LIVE-1").expect("write");
+    d.sees(0, "LIVE-1");
+    // read-only: the terminal there echoes what reaches it
+    d.out.press_when("lab:0", "LIVE-1", &["x", "y", "z"]);
+    d.out.press_when("lab:0", "LIVE-1", &["Escape"]);
+    d.sees(0, "rc 0");
+    d.no_view("host-b");
+    let there = d
+        .lab
+        .h
+        .tmux("host-b", &["capture-pane", "-p", "-t", "main:1"]);
+    assert!(!there.contains("xyz"), "{there}");
+    assert!(
+        d.tabs().iter().all(|t| !t.ends_with(" host-b")),
+        "{:?}",
+        d.tabs()
+    );
+    let views = || {
+        let all = d.here(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{@daneel_view_ro}|#{pane_start_command}",
+        ]);
+        all.lines()
+            .filter(|l| l.contains(" view host-b "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    peek("v");
+    d.wait(
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{@daneel_view_ro}|#{pane_start_command}",
+        ],
+        |a| {
+            a.lines()
+                .any(|l| l.starts_with("1|") && l.contains(" view host-b "))
+        },
+    );
+    assert_eq!(views().len(), 1, "{:?}", views());
+    let tab = d.here(&[
+        "list-panes",
+        "-a",
+        "-f",
+        "#{m:* view host-b *,#{pane_start_command}}",
+        "-F",
+        "#{window_id}",
+    ]);
+    d.here(&["kill-window", "-t", tab.trim()]);
+    d.here(&["select-window", "-t", "main:0"]);
+    peek("Enter");
+    d.wait(
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{@daneel_view_ro}|#{pane_start_command}",
+        ],
+        |a| {
+            a.lines()
+                .any(|l| l.starts_with("|") && l.contains(" view host-b "))
+        },
+    );
+    assert_eq!(views().len(), 1, "{:?}", views());
+}
+
+/// Peek of this machine's own pane: the built-in agent's peek, attached from inside a pane of that same tmux; Enter goes to the pane itself.
+#[test]
+fn peek_of_this_machines_pane_goes_to_it() {
+    let Some(d) = Desk::with("opkh", true) else {
+        return;
+    };
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:2",
+        "printf 'THIS IS here'; exec cat",
+    ]);
+    let pane = d.here(&["display-message", "-p", "-t", "main:2", "#{pane_id}"]);
+    let line = format!(
+        "clear; {} peek here {} {}; echo rc $?",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.here(&["display-message", "-p", "#{pid}-#{start_time}"])
+            .trim(),
+        pane.trim().trim_start_matches('%'),
+    );
+    for key in ["Escape", "Enter"] {
+        d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+        d.sees(0, "THIS IS here");
+        d.out.press_when("lab:0", "THIS IS here", &[key]);
+        d.wait(&["list-sessions", "-F", "#{session_name}"], |s| {
+            !s.contains("_dnl_")
+        });
+    }
+    d.wait(&["list-clients", "-F", "#{window_index}"], |w| {
+        w.trim() == "2"
+    });
+    d.here(&["select-window", "-t", "main:0"]);
+    d.sees(0, "rc 0");
+}
+
 #[test]
 fn view_only_from_the_panel_types_nothing_until_i() {
     let Some(d) = Desk::new("olook") else { return };

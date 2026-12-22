@@ -18,6 +18,7 @@ mod help;
 mod model;
 mod newsession;
 mod palette;
+mod peek;
 #[cfg(test)]
 mod props;
 mod recent;
@@ -36,6 +37,7 @@ pub use fix::{Opened as FixOpened, popup as fix_popup};
 pub use model::{Own, Panel, STATE_NAMES};
 pub use newsession::popup as new_popup;
 pub use palette::{Kind, Palette, Run, Then as PaletteThen};
+pub use peek::peek;
 pub use recent::{Uses, load as load_uses, path as uses_path, save as save_uses};
 pub use rename::{Done, Rename, rename};
 pub use run::{palette, run};
