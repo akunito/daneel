@@ -1530,8 +1530,25 @@ fn a_view_tab_comes_back_after_a_restart() {
     // this machine's tmux starts again, the person opens a pane of their own where a view was, and restores by hand: resurrect brings back the
     // sessions, Daneel the views, and the person's pane stays theirs (a view in its place goes to a tab of its own)
     restart(&t.here);
+    // Daneel's hooks (nix/tmux/pane.nix) decide a tab's header as the tab is linked and as its layout changes, by `titled` (copied here: a
+    // view tab's, or two panes not zoomed): a view tab has one once its host is set
+    let titled = "#{?#{@daneel_host},top,#{?#{&&:#{e|>:#{n:#{P:#{?pane_floating_flag,,x}}},1},#{!:#{window_zoomed_flag}}},top,off}}";
+    for hook in ["window-linked[12]", "window-layout-changed[12]"] {
+        let set = format!("set -wF pane-border-status \"{titled}\"");
+        t.here.ok(&["set-hook", "-g", hook, &set]);
+    }
     t.here.ok(&["split-window", "-d", "-t", "lab:0"]);
     resurrect_restore(&t.here, &t.agent);
+    // each view tab the restore made has its header: its host was there when the hook ran (release checks of R1b F4 and the Panel: none had one)
+    let tabs = t.here.ok(&[
+        "list-windows",
+        "-a",
+        "-F",
+        "#{@daneel_host}|#{pane-border-status}|#{session_name}:#{window_index}",
+    ]);
+    let views: Vec<&str> = tabs.lines().filter(|l| !l.starts_with('|')).collect();
+    assert!(!views.is_empty(), "{tabs}");
+    assert!(views.iter().all(|v| v.contains("|top|")), "{tabs}");
     assert_eq!(
         t.here
             .ok(&[

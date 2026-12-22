@@ -837,10 +837,16 @@ save_filter_restored() {
 		restore_line_ok || continue
 		if ! tmux has-session -t "=$s" 2>/dev/null; then
 			[ "$alone" = 1 ] || continue
-			id=$(tmux new-session -d -P -F '#{pane_id}' -s "$s" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+			# Its options in the same list as the window: Daneel's window-linked hook (pane.nix) decides the tab's header as the window is linked,
+			# after the list, by @daneel_host; set in a call of their own they came after it and the header was off (R1b F4, measured in
+			# tests/view.rs a_view_tab_comes_back_after_a_restart). The same below.
+			id=$(tmux new-session -d -P -F '#{pane_id}' -s "$s" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" \; \
+				set-option -w -t "=$s:" @daneel_host "$host" \; set-option -w -t "=$s:" @daneel_target "$host/$server/$pane" \; \
+				set-option -w -t "=$s:" allow-rename off 2>/dev/null)
+			[ -n "$id" ] || continue
 			# at its number, not the base-index the session began with
 			tmux move-window -s "$id" -t "=$s:$w" 2>/dev/null
-			restore_options "$id"
+			restore_keys "$id"
 			made="$made$s$tab$w$tab$id$NL"
 			continue
 		fi
@@ -864,8 +870,11 @@ save_filter_restored() {
 			later="$later$s$tab$w$tab$program$tab$host$tab$server$tab$pane$tab${agent:--}$tab${where:--}$tab$ro$NL"
 			continue
 		fi
-		id=$(tmux new-window -d -P -F '#{pane_id}' -t "=$s:$w" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
-		restore_options "$id"
+		id=$(tmux new-window -d -P -F '#{pane_id}' -t "=$s:$w" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" \; \
+			set-option -w -t "=$s:$w" @daneel_host "$host" \; set-option -w -t "=$s:$w" @daneel_target "$host/$server/$pane" \; \
+			set-option -w -t "=$s:$w" allow-rename off 2>/dev/null)
+		[ -n "$id" ] || continue
+		restore_keys "$id"
 		made="$made$s$tab$w$tab$id$NL"
 	done <"$record"
 	# the ones whose place was taken, at the end, in the order of the record; the view panes of one window together
@@ -880,8 +889,11 @@ save_filter_restored() {
 			restore_keys "$id"
 			continue
 		fi
-		id=$(tmux new-window -d -a -P -F '#{pane_id}' -t "=$s:{end}" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
-		restore_options "$id"
+		id=$(tmux new-window -d -a -P -F '#{pane_id}' -t "=$s:{end}" -n "$host" -e "DANEEL_VIEW_RO=$ro" "$program" view "$host" "$server" "$pane" \; \
+			set-option -w -t "=$s:{end}" @daneel_host "$host" \; set-option -w -t "=$s:{end}" @daneel_target "$host/$server/$pane" \; \
+			set-option -w -t "=$s:{end}" allow-rename off 2>/dev/null)
+		[ -n "$id" ] || continue
+		restore_keys "$id"
 		made="$made$s$tab$w$tab$id$NL"
 	done <<EOF_LATER
 $later
@@ -928,13 +940,6 @@ restore_made() {
 		printf '%s\n' "${id%%"$NL"*}"
 		;;
 	esac
-}
-
-# $1 a pane: its window's options as join gives them, and its own keys
-restore_options() {
-	tmux set-option -w -t "$1" @daneel_host "$host" \; set-option -w -t "$1" @daneel_target "$host/$server/$pane" \; \
-		set-option -w -t "$1" allow-rename off 2>/dev/null
-	restore_keys "$1"
 }
 
 # the place goes last to tmux, where a `;` at its end would end the command (local.rs last_arg, measured): escaped
