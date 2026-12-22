@@ -218,7 +218,7 @@ fn a_shell_by_any_name() {
     ] {
         let at = d.here.root().join(name);
         if !at.exists() {
-            std::fs::copy(&sh, &at).expect("copy");
+            daneel_lab::copy_program(sh.as_ref(), &at);
         }
         let (w, p) = d.tab(&format!("exec '{}'", at.display()));
         d.runs(&p, name);
@@ -656,7 +656,7 @@ fn it_asks_where_it_cannot_tell() {
     let sh = String::from_utf8_lossy(&sh.stdout).trim().to_owned();
     for name in ["*", "?sh", "zsh:bash", "#{pid}", "#[bg=red]x"] {
         let at = d.here.root().join(name);
-        std::fs::copy(&sh, &at).expect("copy");
+        daneel_lab::copy_program(sh.as_ref(), &at);
         let (w, p) = d.tab(&format!("exec '{}' -c 'read x'", at.display()));
         d.runs(&p, name);
         d.choose("Kill", "X");

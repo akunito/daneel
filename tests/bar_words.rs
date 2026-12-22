@@ -29,7 +29,7 @@ fn a_program_that_runs_is_no_agent_that_works() {
             let sh = String::from_utf8_lossy(&d.here.sh("command -v sh").stdout)
                 .trim()
                 .to_owned();
-            std::fs::copy(sh, &path).expect("copy");
+            daneel_lab::copy_program(sh.as_ref(), &path);
         }
         let run = if path.exists() {
             path.display().to_string()

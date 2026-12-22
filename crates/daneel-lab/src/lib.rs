@@ -45,6 +45,18 @@ pub fn write_program(path: &Path, text: &str) {
     assert!(c.wait().expect("wait").success(), "{}", path.display());
 }
 
+/// A program copied for a test to run (a shell under another name), by `cp`: as write_program.
+pub fn copy_program(from: &Path, to: &Path) {
+    // as write_program: the copy's write descriptor is a child's, never in the test process for another thread's fork to hold
+    let ok = Command::new("cp")
+        .arg("--")
+        .arg(from)
+        .arg(to)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "copy {} to {}", from.display(), to.display());
+}
+
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
 
 /// Makes the pane of a window the view of `HOST/SERVER/PANE`, as `daneel` opens one: started by `… view HOST SERVER PANE`, with the options of its

@@ -415,13 +415,14 @@ pub(crate) fn peek_popup(
         " · ⏎ open · v view only · esc"
     };
     const LIVE: &str = " · live, read-only";
-    // Popup's width rule, less the two corners, the ─ before the title and its blank on each side
+    // Popup's width rule; tmux 3.8a draws a title from x=2 in nx-4 cells (screen-write.c:938-939, read), and line.rs wraps it in a blank
+    // each side
     let wide = if columns < 80 {
         columns
     } else {
         columns * 80 / 100
     } as usize;
-    let room = wide.saturating_sub(5 + daneel_term::columns(keys));
+    let room = wide.saturating_sub(6 + daneel_term::columns(keys));
     let mut said = String::with_capacity(title.len() + LIVE.len() + keys.len() + 3);
     if daneel_term::columns(title) + daneel_term::columns(LIVE) <= room {
         said.push_str(title);
@@ -1368,7 +1369,7 @@ mod tests {
         for w in [64, 45, 40] {
             let s = t(false, w);
             assert!(s.ends_with("… · ⏎ open · v view only · esc"), "{w}: {s}");
-            assert!(daneel_term::columns(&s) + 5 <= w as usize, "{w}: {s}");
+            assert!(daneel_term::columns(&s) + 6 <= w as usize, "{w}: {s}");
         }
         assert_eq!(
             t(true, 120),

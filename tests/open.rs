@@ -3090,7 +3090,7 @@ fn seen_of_a_view_tab_names_it_as_its_pill() {
         env!("CARGO_BIN_EXE_daneel")
     );
     d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
-    d.press(0, &["C-b", "Y"]);
+    d.out.press_when("lab:0", "THIS IS host-b", &["C-b", "Y"]);
     // tmux's message log has it as given, # doubled so that tmux draws it as it is (own.rs message())
     d.said("x'$(x) ##{pid} · seen");
 }

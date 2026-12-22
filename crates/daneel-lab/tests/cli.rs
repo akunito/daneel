@@ -194,11 +194,12 @@ fn two_named_labs_side_by_side() {
         let o = named(bad, &["up", "--daneel", fake_s]);
         assert_eq!(o.status.code(), Some(2), "{bad}: {}", said(&o));
     }
-    // a panic on the way leaves neither lab up (audit: the next run found "a lab is up already")
-    struct Down(PathBuf);
+    // a panic on the way leaves neither lab up (audit: the next run found "a lab is up already"); only the labs this test brought up, never
+    // a person's own of that name (audit)
+    struct Down(PathBuf, Vec<&'static str>);
     impl Drop for Down {
         fn drop(&mut self) {
-            for n in ["tw1", "tw2"] {
+            for n in &self.1 {
                 let _ = Command::new(env!("CARGO_BIN_EXE_daneel-lab"))
                     .arg("down")
                     .env("DANEEL_LAB_NAME", n)
@@ -207,7 +208,7 @@ fn two_named_labs_side_by_side() {
             }
         }
     }
-    let _down = Down(base.path().to_owned());
+    let mut down = Down(base.path().to_owned(), Vec::new());
     let root_of = |name: &str| {
         PathBuf::from(
             std::fs::read_to_string(pointer_of(name))
@@ -218,6 +219,7 @@ fn two_named_labs_side_by_side() {
     for name in ["tw1", "tw2"] {
         let o = named(name, &["up", "--daneel", fake_s]);
         assert!(o.status.success(), "up {name}: {}", said(&o));
+        down.1.push(name);
     }
     let (one, two) = (root_of("tw1"), root_of("tw2"));
     assert!(one != two && one.is_dir() && two.is_dir());
