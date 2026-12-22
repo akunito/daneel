@@ -628,15 +628,17 @@ pub fn run(
                                 Format::Md,
                                 mine.open.redact_export,
                                 COPY_MAX,
+                                &daneel_client::export::stamp(),
                             );
                             panel.say(match made {
-                                Ok(e) => {
-                                    match own::copy_long(&mine, &String::from_utf8_lossy(&e.bytes))
-                                    {
-                                        Ok(()) => format!("copied as Markdown ({})", e.summary()),
-                                        Err(why) => format!("not copied: {why}"),
-                                    }
-                                }
+                                Ok(e) => match own::copy_long(&mine, &e.bytes) {
+                                    Ok(true) => format!("copied as Markdown ({})", e.summary()),
+                                    Ok(false) => format!(
+                                        "in a tmux buffer only, no client to copy it to ({})",
+                                        e.summary()
+                                    ),
+                                    Err(why) => format!("not copied: {why}"),
+                                },
                                 Err(e) => format!("not copied: {}", e.message),
                             })
                         }

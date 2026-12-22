@@ -2031,16 +2031,19 @@ fn view_only_holds_with_a_hook_that_splits_the_new_window() {
 }
 
 /// Panel item 9: the row menu's Export ▸ Copy as Markdown puts the pane's transcript on the clipboard (here: tmux's buffer), whole even past what
-/// one word of argv may hold (128 KiB); Markdown transcript saves it as a .md file.
+/// one word of argv may hold (128 KiB), redacted, its newest 1 MiB, and says only what that part had; Markdown transcript saves it as a .md.
 #[test]
 fn copy_as_markdown_from_the_panel() {
     let Some(d) = Desk::new("omdcopy") else {
         return;
     };
     let _service = d.lab.service();
+    // a secret before the newest 1 MiB, 1.35 MB of lines, a secret in it; all in tmux's history, so only the cut leaves the first one out.
+    // Measured on 3.8a: respawn-pane takes the global history-limit, which counts rows (a 150-byte line is two at the pane's 80 columns;
+    // at the default 2000 rows only 1003 lines were left)
     d.lab
         .h
-        .tmux("host-b", &["set-option", "-g", "history-limit", "5000"]);
+        .tmux("host-b", &["set-option", "-g", "history-limit", "30000"]);
     d.lab.h.tmux(
         "host-b",
         &[
@@ -2049,10 +2052,23 @@ fn copy_as_markdown_from_the_panel() {
             "-t",
             "main:1",
             &format!(
-                "yes {} | head -n 2500; printf 'THIS IS host-b'; exec cat",
-                "a".repeat(99)
+                "printf 'API_KEY=CANARYold1234567\\n'; yes {} | head -n 9000; printf 'API_KEY=CANARYnew1234567\\nTHIS IS host-b'; exec cat",
+                "a".repeat(149)
             ),
         ],
+    );
+    // all of it printed before it is copied (audit: no wait here raced the end of the buffer)
+    daneel_lab::until(
+        "host-b printed it all",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let s = d
+                .lab
+                .h
+                .tmux("host-b", &["capture-pane", "-p", "-t", "main:1"]);
+            s.contains("THIS IS host-b").then_some(()).ok_or(s)
+        },
     );
     d.lab
         .h
@@ -2077,24 +2093,35 @@ fn copy_as_markdown_from_the_panel() {
     d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
     d.out.press_when("lab:0", "Export as", &["e"]);
     d.out.press_when("lab:0", "Copy as Markdown", &["y"]);
-    d.sees(0, "copied as Markdown");
-    let buffer = d.here(&["show-buffer"]);
+    let said = d.sees(0, "copied as Markdown");
     assert!(
-        buffer.starts_with("# host\\-b 1 mine\n"),
-        "{}",
-        &buffer[..buffer.len().min(300)]
+        said.contains("1 redacted: api_key, the oldest lines left out"),
+        "{said}"
     );
-    assert!(buffer.len() > 200_000, "{}", buffer.len());
+    let buffer = d.here(&["show-buffer"]);
+    let head = &buffer[..buffer.len().min(400)];
+    assert!(buffer.starts_with("# host\\-b 1 mine\n"), "{head}");
     assert!(
-        buffer.ends_with("THIS IS host-b\n```"),
+        head.contains(", 1 redacted: api_key, the oldest lines left out."),
+        "{head}"
+    );
+    assert!(
+        buffer.len() > 1_000_000 && buffer.len() < (1 << 20) + 1000,
+        "{}",
+        buffer.len()
+    );
+    assert!(
+        !buffer.contains("CANARY")
+            && buffer.contains("API_KEY=«redacted:api_key»\nTHIS IS host-b\n```"),
         "{}",
         &buffer[buffer.len().saturating_sub(300)..]
     );
     d.out.press_when("lab:0", "copied as Markdown", &["."]);
     d.out.press_when("lab:0", "Export as", &["e"]);
     d.out.press_when("lab:0", "Markdown transcript", &["2"]);
-    let said = d.sees(0, "saved to");
-    assert!(said.contains(".md"), "{said}");
+    // the status line's, never the menu's own "saved to <folder>" (it was read with the menu still open, 1 round in 60)
+    let said = d.sees(0, ".md (");
+    assert!(said.contains("saved to "), "{said}");
 }
 
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.

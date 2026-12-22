@@ -1281,7 +1281,16 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
     let (path, e) = match a.out.as_deref() {
         None => export::save(&c, found, server, pane, format, redact)?,
         Some(out) => {
-            let e = export::pane_of(&c, found, server, pane, format, redact, export::MAX)?;
+            let e = export::pane_of(
+                &c,
+                found,
+                server,
+                pane,
+                format,
+                redact,
+                export::MAX,
+                &export::stamp(),
+            )?;
             if out == "-" {
                 // With --json the envelope is all there is on stdout: the history goes inside it.
                 // One copy of the text, in whichever of the two is printed.

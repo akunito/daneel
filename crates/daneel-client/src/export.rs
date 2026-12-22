@@ -88,19 +88,25 @@ pub fn save(
     format: Format,
     redact: bool,
 ) -> Result<(PathBuf, Exported), Error> {
-    let e = pane_of(config, host, server, pane, format, redact, MAX)?;
+    let stamp = stamp();
+    let e = pane_of(config, host, server, pane, format, redact, MAX, &stamp)?;
     let file = file_name(
         &host.name,
         &e.window_name,
         &e.window_index,
-        &stamp(),
+        &stamp,
         format.ext(),
     );
     let path = write_new(&folder(config.open.export_dir.as_deref())?, &file, &e.bytes)?;
     Ok((path, e))
 }
 
-/// A pane's history in `format`, this machine's or another's; a Markdown transcript of its newest `max` bytes of text (the clipboard's, less).
+/// A pane's history in `format`, this machine's or another's, its newest `max` bytes of text (the clipboard's are fewer); `stamp`: when, in a
+/// Markdown heading (the file's name has the same).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the export's choices, each given once"
+)]
 pub fn pane_of(
     config: &Config,
     host: &Host,
@@ -109,14 +115,15 @@ pub fn pane_of(
     format: Format,
     redact: bool,
     max: usize,
+    stamp: &str,
 ) -> Result<Exported, Error> {
     let mut e = if host.local {
-        local(config, server, pane, format, redact)?
+        local(config, server, pane, format, redact, max)?
     } else {
-        remote(config, host, server, pane, format, redact)?
+        remote(config, host, server, pane, format, redact, max)?
     };
     if format == Format::Md {
-        markdown(&mut e, &host.name, &stamp(), max);
+        markdown(&mut e, &host.name, stamp, redact);
     }
     Ok(e)
 }
@@ -126,14 +133,19 @@ pub fn pane_of(
 pub const COPY_MAX: usize = 1 << 20;
 
 /// The text as a Markdown transcript: a heading of the host and its window, a line of what it is, and the text in a fence longer than any run
-/// of backticks in it (so nothing in it ends the fence). Names are others' (a window's, a host's): their punctuation is escaped, their control
-/// characters shown as `?`.
-pub fn markdown(e: &mut Exported, host: &str, stamp: &str, max: usize) {
-    let (body, cut) = newest(&e.bytes, max);
-    if cut {
-        e.cut = true;
-        e.lines = body.iter().filter(|&&c| c == b'\n').count();
+/// of backticks in it (so nothing in it ends the fence). The text was cut and counted by `render` (audit: a cut here kept the whole history's
+/// redaction counts). Names are others' (a window's, a host's): at most 64 characters, the window's redacted as a line (a program in the pane
+/// names its window), their punctuation escaped, their control characters shown as `?`.
+pub fn markdown(e: &mut Exported, host: &str, stamp: &str, redact: bool) {
+    let mut window = Vec::with_capacity(e.window_name.len().min(256));
+    let short: String = e.window_name.chars().take(64).collect();
+    let mut r = Redactor::new(Keep::Text, redact);
+    r.line(short.as_bytes(), &mut window);
+    for &(kind, n) in &r.found.0 {
+        e.redactions.add_n(kind, n);
     }
+    let window = String::from_utf8_lossy(&window);
+    let body = &e.bytes;
     let mut run = 0;
     let mut longest = 0;
     for &c in body {
@@ -155,11 +167,11 @@ pub fn markdown(e: &mut Exported, host: &str, stamp: &str, max: usize) {
     };
     let mut head = String::with_capacity(256);
     head.push_str("# ");
-    text(host, &mut head);
+    text(&host.chars().take(64).collect::<String>(), &mut head);
     head.push(' ');
     text(&e.window_index, &mut head);
     head.push(' ');
-    text(&e.window_name, &mut head);
+    text(&window, &mut head);
     head.push_str("\n\nExported ");
     head.push_str(stamp);
     head.push_str(" by Daneel: the pane's screen and scrollback, ");
@@ -167,15 +179,15 @@ pub fn markdown(e: &mut Exported, host: &str, stamp: &str, max: usize) {
     head.push_str(".\n\n");
     head.push_str(&fence);
     head.push_str("text\n");
-    let mut bytes = Vec::with_capacity(head.len() + body.len() + fence.len() + 2);
-    bytes.extend_from_slice(head.as_bytes());
-    bytes.extend_from_slice(body);
-    if !body.is_empty() && !body.ends_with(b"\n") {
-        bytes.push(b'\n');
+    // in place: a second buffer as large as a 32 MiB export doubled its peak (audit)
+    let ends = body.is_empty() || body.ends_with(b"\n");
+    e.bytes.reserve(head.len() + fence.len() + 2);
+    e.bytes.splice(0..0, head.bytes());
+    if !ends {
+        e.bytes.push(b'\n');
     }
-    bytes.extend_from_slice(fence.as_bytes());
-    bytes.push(b'\n');
-    e.bytes = bytes;
+    e.bytes.extend_from_slice(fence.as_bytes());
+    e.bytes.push(b'\n');
 }
 
 /// A pane of this machine's tmux. `server` is PID-START: the same pane number on a server started since is another pane.
@@ -185,6 +197,7 @@ pub fn local(
     pane: u32,
     format: Format,
     redact: bool,
+    max: usize,
 ) -> Result<Exported, Error> {
     let id = format!("%{pane}");
     // The pane in every session that has its window: tmux would judge it in the session used last, which can be a view of it from another machine
@@ -240,7 +253,9 @@ pub fn local(
             Err(e) => return Err(e),
         }
     };
-    parse(&out, &fence, server, &id, "here", fewer, format, redact)
+    parse(
+        &out, &fence, server, &id, "here", fewer, format, redact, max,
+    )
 }
 
 /// A pane of another machine, over the user's own ssh login (`daneel-agent history`; never the service's restricted key). The agent's answer ends
@@ -252,6 +267,7 @@ pub fn remote(
     pane: u32,
     format: Format,
     redact: bool,
+    max: usize,
 ) -> Result<Exported, Error> {
     let id = format!("%{pane}");
     let nonce = daneel_proto::nonce();
@@ -301,6 +317,7 @@ pub fn remote(
         fewer,
         format,
         redact,
+        max,
     )
 }
 
@@ -325,7 +342,18 @@ pub fn tail(config: &Config, host: &Host, server: &str, pane: u32) -> Result<Str
     }
     out.truncate(out.len() - end.len() + 1);
     let on = format!("on {}", host.name);
-    let e = parse(&out, &fence, server, &id, &on, false, Format::Ansi, false).map_err(|e| {
+    let e = parse(
+        &out,
+        &fence,
+        server,
+        &id,
+        &on,
+        false,
+        Format::Ansi,
+        false,
+        MAX,
+    )
+    .map_err(|e| {
         // parse's words are export's (audit)
         if e.code == Code::Usage {
             Error::new(
@@ -357,6 +385,7 @@ fn parse(
     fewer: bool,
     format: Format,
     redact: bool,
+    max: usize,
 ) -> Result<Exported, Error> {
     let gone = || Error::new(Code::PaneGone, format!("no pane {id} {on}"));
     let fence_at = find_line(out, fence.as_bytes()).ok_or_else(gone)?;
@@ -411,7 +440,7 @@ fn parse(
             format!("{id} shows a pane of another machine: export that one where it runs"),
         ));
     };
-    let (bytes, lines, redactions, cut) = render(body, format, redact, MAX, fewer, width);
+    let (bytes, lines, redactions, cut) = render(body, format, redact, max, fewer, width);
     Ok(Exported {
         bytes,
         lines,
@@ -934,45 +963,6 @@ mod tests {
         assert_eq!(utc(1_797_067_991), "20261212-093311Z");
     }
 
-    /// Panel item 9: the fence is longer than any run of backticks in the text, so nothing in it ends the fence; others' names are text, not
-    /// Markdown; the newest `max` bytes, said so.
-    #[test]
-    fn a_markdown_transcript_is_fenced_and_its_names_are_text() {
-        let e = |text: &str| Exported {
-            bytes: text.as_bytes().to_vec(),
-            lines: text.matches('\n').count(),
-            redactions: Redactions::default(),
-            cut: false,
-            window_index: "4".into(),
-            window_name: "*b* `x` [l](u)\u{7}".into(),
-        };
-        let mut m = e("a\n````\nb\n");
-        markdown(&mut m, "host-b", "20261222-130000", MAX);
-        let t = String::from_utf8(m.bytes).unwrap();
-        assert_eq!(
-            t,
-            "# host\\-b 4 \\*b\\* \\`x\\` \\[l\\]\\(u\\)?\n\nExported 20261222-130000 by Daneel: the pane's screen and scrollback, 3 lines.\n\n`````text\na\n````\nb\n`````\n"
-        );
-        let mut m = e("plain");
-        markdown(&mut m, "h", "s", MAX);
-        assert!(
-            String::from_utf8(m.bytes)
-                .unwrap()
-                .ends_with("```text\nplain\n```\n")
-        );
-        let mut m = e("old\nnew\n");
-        // a cut keeps whole lines only: at 5 bytes "\nnew\n", from the line after the cut
-        markdown(&mut m, "h", "s", 5);
-        let t = String::from_utf8(m.bytes).unwrap();
-        assert!(
-            m.cut
-                && t.contains("the oldest lines left out")
-                && t.contains("```text\nnew\n```\n")
-                && !t.contains("old\n"),
-            "{t}"
-        );
-    }
-
     #[test]
     fn newest_keeps_the_end_from_a_line_start() {
         let mut body = Vec::new();
@@ -987,6 +977,61 @@ mod tests {
             kept.starts_with(b"line ") && kept.ends_with(format!("line {}\n", i - 1).as_bytes())
         );
         assert_eq!(newest(b"a\nb\n", MAX), (&b"a\nb\n"[..], false));
+    }
+
+    /// Panel item 9: the fence is longer than any run of backticks in the text, so nothing in it ends the fence; others' names are text, not
+    /// Markdown, at most 64 characters, the window's redacted as a line of the pane would be.
+    #[test]
+    fn a_markdown_transcript_is_fenced_and_its_names_are_text() {
+        let e = |text: &str, name: &str| Exported {
+            bytes: text.as_bytes().to_vec(),
+            lines: text.matches('\n').count(),
+            redactions: Redactions::default(),
+            cut: false,
+            window_index: "4".into(),
+            window_name: name.into(),
+        };
+        // a control character: the window's goes with the redactor's text (Keep::Text), a host's would be `?`
+        let mut m = e("a\n````\nb\n", "*b* `x` [l](u)\u{7}");
+        markdown(&mut m, "host-b", "20261222-130000", true);
+        let t = String::from_utf8(m.bytes).unwrap();
+        assert_eq!(
+            t,
+            "# host\\-b 4 \\*b\\* \\`x\\` \\[l\\]\\(u\\)\n\nExported 20261222-130000 by Daneel: the pane's screen and scrollback, 3 lines.\n\n`````text\na\n````\nb\n`````\n"
+        );
+        let mut m = e("plain", "w");
+        markdown(&mut m, "h", "s", true);
+        assert!(
+            String::from_utf8(m.bytes)
+                .unwrap()
+                .ends_with("```text\nplain\n```\n")
+        );
+        // HTML, a table's bar, a line break and a secret a program put in its window's name
+        let name = "<img src=x> & a|b\nc ñ API_KEY=CANARYsecret123";
+        let mut m = e("x\n", name);
+        markdown(&mut m, &format!("h{}", "o".repeat(99)), "s", true);
+        let t = String::from_utf8(m.bytes).unwrap();
+        let head = t.lines().next().unwrap();
+        assert_eq!(
+            head,
+            format!(
+                "# h{} 4 \\<img src\\=x\\> \\& a\\|bc ñ API\\_KEY\\=«redacted\\:api\\_key»",
+                "o".repeat(63)
+            )
+        );
+        assert!(t.contains(", 1 redacted: api_key."), "{t}");
+        let mut m = e("x\n", &"n".repeat(100));
+        markdown(&mut m, "h", "s", true);
+        let t = String::from_utf8(m.bytes).unwrap();
+        assert!(t.starts_with(&format!("# h 4 {}\n", "n".repeat(64))), "{t}");
+        // without redaction the name is the name (the check above can fail)
+        let mut m = e("x\n", name);
+        markdown(&mut m, "h", "s", false);
+        assert!(
+            String::from_utf8(m.bytes)
+                .unwrap()
+                .contains("CANARYsecret123")
+        );
     }
 
     fn scratch(name: &str) -> PathBuf {

@@ -266,10 +266,10 @@ fn join_as(
     ok.map(drop).ok_or("the tab cannot be opened")
 }
 
-/// Copy as Markdown (panel item 9): a text of any length into a tmux buffer and the client's clipboard, as `copy`, through tmux's stdin
+/// Copy as Markdown (panel item 9): a text of any length into a tmux buffer and the client's clipboard (`true`; `false`: no client, the buffer only), as `copy`, through tmux's stdin
 /// (`load-buffer -w -`): a word of argv may not be 128 KiB (local.rs `tmux_input`). The text goes by a file of this user's only, removed once open.
-pub fn copy_long(config: &Config, text: &str) -> Result<(), &'static str> {
-    use std::io::Write;
+pub fn copy_long(config: &Config, text: &[u8]) -> Result<bool, &'static str> {
+    use std::io::{Seek, Write};
     use std::os::unix::fs::OpenOptionsExt;
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
@@ -281,24 +281,24 @@ pub fn copy_long(config: &Config, text: &str) -> Result<(), &'static str> {
         daneel_proto::nonce()
     ));
     let mut f = std::fs::OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(&path)
         .map_err(|_| "no file to pass it through")?;
-    let written = f.write_all(text.as_bytes()).and_then(|()| f.flush());
-    let input = std::fs::File::open(&path);
+    // gone from the folder before the text is in it: a crash leaves nothing behind (audit)
     let _ = std::fs::remove_file(&path);
-    let input = written
-        .and(input)
+    f.write_all(text)
+        .and_then(|()| f.rewind())
         .map_err(|_| "no file to pass it through")?;
     let client = client(config).ok();
     let args: &[&str] = match &client {
         Some(c) => &["load-buffer", "-w", "-t", &c.name, "-"],
         None => &["load-buffer", "-"],
     };
-    daneel_transport::local_tmux_input(config, args, input, DEADLINE)
-        .map(drop)
+    daneel_transport::local_tmux_input(config, args, f, DEADLINE)
+        .map(|_| client.is_some())
         .ok_or("tmux did not take it")
 }
 
