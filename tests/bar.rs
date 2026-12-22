@@ -3453,44 +3453,93 @@ fn a_toast_is_seen_on_a_full_hosts_line() {
                     .map_err(|e| e.message)
             },
         );
-        let seen = daneel_lab::until(
-            "the toast on the line",
+        // the line itself is what is waited for (re-audit: the last width's line, its toast still up, could be read before the redraw)
+        let want = format!("{chips}   ◆ 2 web · seen  host-c  ");
+        daneel_lab::until(
+            "the line at that width",
             Duration::from_secs(5),
             Duration::from_millis(10),
             || {
                 let s = last(false);
-                s.contains("◆ 2 web · seen").then(|| s.clone()).ok_or(s)
+                let ok = s.len() == want.len() + 5
+                    && s.starts_with(&want)
+                    && s[want.len()..].bytes().enumerate().all(|(i, b)| {
+                        if i == 2 {
+                            b == b':'
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    });
+                ok.then_some(()).ok_or(format!("{w}: {s:?}"))
             },
-        );
-        let (head, clock) = seen.split_at(seen.len() - 5);
-        assert!(
-            head == format!("{chips}   ◆ 2 web · seen  host-c  ")
-                && clock.bytes().enumerate().all(|(i, b)| if i == 2 {
-                    b == b':'
-                } else {
-                    b.is_ascii_digit()
-                }),
-            "{w}: {seen:?}"
         );
         // past the cut the chip's styles end (re-audit: tmux's trim copies none after its limit, and the toast took the chip's paper and bold):
         // at the gap before the toast nothing is bold, and its paper is not the paper the … was drawn on where the cut is inside a chip
         let e = last(true);
         let cut = e.find('…').expect("the …");
         let gap = cut + '…'.len_utf8() + e[cut..].find(' ').expect("the gap") - '…'.len_utf8();
-        let bold = |s: &str| s.rfind("\x1b[1m") > s.rfind("\x1b[0m").max(s.rfind("\x1b[22m"));
-        let paper = |s: &str| {
-            s.rfind("\x1b[48;")
-                .map(|i| s[i..].split('m').next().unwrap_or("").to_owned())
-        };
-        assert!(!bold(&e[..gap]), "{w}: bold at the toast's gap: {e:?}");
+        let (bold, paper) = sgr_at(&e[..gap]);
+        assert!(!bold, "{w}: bold at the toast's gap: {e:?}");
         if w > 40 {
             assert_ne!(
-                paper(&e[..gap]),
-                paper(&e[..cut]),
+                paper,
+                sgr_at(&e[..cut]).1,
                 "{w}: the chip's paper at the toast's gap: {e:?}"
             );
         }
     }
+}
+
+/// Bold, and the paper (its SGR parameters; None for the default), after the SGR sequences of `s`: each form of background (4N, 10N,
+/// 48;5;N, 48;2;R;G;B, 49, 0) and of bold (1, 22, 0), as capture-pane -e may write them whatever the status style.
+fn sgr_at(s: &str) -> (bool, Option<String>) {
+    let (mut bold, mut paper) = (false, None);
+    for seq in s.split("\x1b[").skip(1) {
+        let Some(params) = seq.split_once('m').map(|(p, _)| p) else {
+            continue;
+        };
+        let p: Vec<&str> = params.split(';').collect();
+        let mut i = 0;
+        while i < p.len() {
+            match p[i] {
+                "" | "0" => (bold, paper) = (false, None),
+                "1" => bold = true,
+                "22" => bold = false,
+                "49" => paper = None,
+                "38" | "58" => i += if p.get(i + 1) == Some(&"5") { 2 } else { 4 },
+                "48" => {
+                    let n = if p.get(i + 1) == Some(&"5") { 2 } else { 4 };
+                    paper = Some(p[i..(i + n + 1).min(p.len())].join(";"));
+                    i += n;
+                }
+                c if c.len() == 2 && c.starts_with('4') || c.len() == 3 && c.starts_with("10") => {
+                    paper = Some(c.to_owned())
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    (bold, paper)
+}
+
+#[test]
+fn sgr_at_reads_each_form() {
+    let p = |s: &str| sgr_at(s);
+    assert_eq!(p("\x1b[42m x"), (false, Some("42".to_owned())));
+    assert_eq!(p("\x1b[104m"), (false, Some("104".to_owned())));
+    assert_eq!(
+        p("\x1b[48;5;17m\x1b[1m"),
+        (true, Some("48;5;17".to_owned()))
+    );
+    assert_eq!(
+        p("\x1b[38;2;40;41;42;48;2;1;2;3m"),
+        (false, Some("48;2;1;2;3".to_owned()))
+    );
+    assert_eq!(p("\x1b[38;2;40;41;42m"), (false, None));
+    assert_eq!(p("\x1b[1;42m\x1b[22m"), (false, Some("42".to_owned())));
+    assert_eq!(p("\x1b[1;42m\x1b[0m"), (false, None));
+    assert_eq!(p("\x1b[42m\x1b[49m"), (false, None));
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
