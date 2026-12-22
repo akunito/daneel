@@ -315,6 +315,17 @@ pub fn new_session(cmd: &mut Command) {
     unsafe { cmd.pre_exec(setup) };
 }
 
+/// SIGWINCH to one process: a view tab's frame reads its pane again on it (r1b-2c). Any other process ignores it unless it asked for it.
+pub fn nudge(pid: u32) {
+    let Ok(pid) = c_int::try_from(pid) else {
+        return;
+    };
+    if pid > 1 {
+        // SAFETY: kill takes no pointers.
+        unsafe { kill(pid, c_int::from(SIGWINCH)) };
+    }
+}
+
 /// SIGKILL to every process of the group a `new_session` program leads. Only while that program has not been waited for: afterwards its number can be another's.
 pub fn kill_group(leader: u32) {
     let Ok(pid) = c_int::try_from(leader) else {

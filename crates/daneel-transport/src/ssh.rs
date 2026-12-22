@@ -233,7 +233,7 @@ impl<'a> Ssh<'a> {
 }
 
 /// ssh's output to this terminal, without what osc::Strip takes out; a chunk at a time, as it comes.
-fn relay(mut from: std::process::ChildStdout) {
+fn relay(mut from: std::process::ChildStdout, mut login: Option<std::sync::mpsc::Sender<bool>>) {
     use std::io::{Read, Write};
     let mut strip = crate::osc::Strip::new();
     let mut buf = vec![0u8; 64 << 10];
@@ -251,6 +251,11 @@ fn relay(mut from: std::process::ChildStdout) {
         let mut to = std::io::stdout().lock();
         if to.write_all(&out).and_then(|()| to.flush()).is_err() {
             return;
+        }
+        drop(to);
+        // what the other side writes comes after the login only
+        if let Some(l) = login.take() {
+            let _ = l.send(true);
         }
     }
     out.clear();
@@ -283,8 +288,16 @@ pub fn view_number() -> std::io::Result<String> {
 }
 
 /// Shows a window of the host in this terminal, for as long as it lasts. `server` is `<pid>-<start time>`; `named`, the view's session number
-/// there (`view_number`), which an agent of before ignores.
-pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str) -> Ended {
+/// there (`view_number`), which an agent of before ignores. `login` hears `true` when the login is through (r1b-2c): the first bytes from the
+/// other side, or an ending only the agent there gives (never one by a signal: ssh may have been killed before its login).
+pub fn view(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: &str,
+    named: &str,
+    login: Option<std::sync::mpsc::Sender<bool>>,
+) -> Ended {
     if host.streamed {
         let m =
             "its agent is sent along with every call: to show a pane it has to be installed there";
@@ -316,6 +329,11 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str)
     ] {
         c.arg("-o").arg(o);
     }
+    // r1b-2c: a view the service started by itself (retry_views) has nobody to answer a prompt: it ends as a refused login, which is not
+    // tried again by itself (sshd holds failed logins against the address)
+    if std::env::var_os("DANEEL_VIEW_AUTO").is_some() {
+        c.args(["-o", "BatchMode=yes"]);
+    }
     // `where`: its window's index and folder in the title too; an agent of before ignores the word
     let call = quote::join([host.agent.as_str(), "view", server, pane, "where", named]);
     c.arg("--").arg(&host.ssh).arg(call);
@@ -330,10 +348,11 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str)
         }
     };
     let (relayed, relaying) = std::sync::mpsc::channel::<()>();
+    let relayed_login = login.clone();
     let (out, err) = (child.stdout.take(), child.stderr.take());
     let relays = out.map_or(Ok(()), |o| {
         let r = std::thread::Builder::new().spawn(move || {
-            relay(o);
+            relay(o, relayed_login);
             let _ = relayed.send(());
         });
         r.map(drop)
@@ -366,6 +385,9 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str)
     };
     // What it wrote last is on the screen before anything is said about how it ended; not forever, should something else hold the pipe open.
     let _ = relaying.recv_timeout(Duration::from_secs(1));
+    if let (Some(l), Some(0 | 2 | 20..=23 | 126 | 127)) = (&login, status.code()) {
+        let _ = l.send(true);
+    }
     let error = |code, m: &str| Error::new(code, m);
     match status.code() {
         Some(0) => Ended::Well,

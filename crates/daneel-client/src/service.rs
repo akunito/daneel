@@ -996,6 +996,9 @@ fn watch(
                 let mut held = lock(state);
                 // board 23: a host that was down (◐ shown) is back; every client hears it
                 let came_back = std::mem::take(&mut held.lost);
+                // r1b-2c: an answer after a failed one is the change the views that wait for this host wait for (said or not); and the first one
+                // after the service started (audit: a service started again since has no failed one to see)
+                let answers_again = came_back || held.error.is_some() || held.last.is_none();
                 // kept through the polls after it: one may come within the 300 ms
                 let back = if came_back {
                     Some(Instant::now())
@@ -1039,6 +1042,9 @@ fn watch(
                 };
                 person = None;
                 drop(held);
+                if answers_again {
+                    crate::again::retry_views(config, &host.name, crate::again::Retry::One);
+                }
                 if !news.is_empty() {
                     lock(&toasting.news).extend(news);
                     changed.notify();

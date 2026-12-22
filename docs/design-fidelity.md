@@ -280,7 +280,7 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 | Connecting: `· connecting… 0.4 s · keys dropped`, and after 5 s `still connecting · esc closes` | `laptop › connecting…` | A timer in the header, and the keys dropped, not queued, while it connects: `VIEW_HEADER` and a drop window in the tab (only the 1 s deaf period after a loss exists) |
 | Lost: `· ◐ connection lost 0:14 · waits` | `laptop › ◐ connection lost · r tries again · Enter closes` | The counter and `waits`: `VIEW_HEADER` |
 | Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
-| The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, never connecting by itself, a deaf first second | |
+| The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, a deaf first second; since R1b it also tries again by itself when the service sees its host come back (never after a refused login), and says so on the keys line | |
 | View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
 | One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. When the view ends, in whatever way, that pane stays and the tab is one of here again. An agent in the split pane is listed, counted and marked on the tab as any of this machine's, there and from other machines | |
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |

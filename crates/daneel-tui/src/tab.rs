@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 /// What was typed for the other machine must not be taken for an answer.
 const DEAF: Duration = Duration::from_secs(1);
 
-/// Until the pane is gone, or somebody closes it. It never connects again by itself. `runtime`: where the service is, whose last answers
+/// Until the pane is gone, or somebody closes it. Ended so that it may try again (not a refused login), it waits for the service to see its
+/// host come back (r1b-2c: service.rs retry_views starts it again), or for r. `runtime`: where the service is, whose last answers
 /// find its pane again when that pane or its tmux there is gone (r1b-2b).
 pub fn view(
     config: &Config,
@@ -39,10 +40,57 @@ pub fn view(
         ];
         let _ = daneel_transport::local_tmux(config, &set, Duration::from_secs(2));
     }
+    if let Some(here) = &here {
+        // r1b-2c: a view that runs waits for nothing
+        let unmark = [
+            "set-option",
+            "-p",
+            "-u",
+            "-t",
+            here,
+            "@daneel_view_wait",
+            ";",
+            "set-option",
+            "-p",
+            "-u",
+            "-t",
+            here,
+            "@daneel_view_pid",
+        ];
+        let _ = daneel_transport::local_tmux(config, &unmark, Duration::from_secs(2));
+    }
     if let (Some(here), Some(rt)) = (&here, runtime) {
         remember(config, rt, &host.name, server, pane, here);
     }
-    let (error, again) = match daneel_transport::view(config, host, server, pane, &named) {
+    // r1b-2c (coordinator 09:45): the login through, the other views that wait for this host start again; a thread of its own, as the view
+    // goes on for hours
+    // The view the service started first starts the rest, one the person started (r, the panel) one, and one of the rest none: each automatic
+    // login one at a time after a login that worked, and never two views starting each other again (audit: when the tmux there is not
+    // running both end after their login).
+    let next = match std::env::var("DANEEL_VIEW_AUTO").as_deref() {
+        Ok("first") => Some(daneel_client::again::Retry::Rest),
+        Ok(_) => None,
+        Err(_) => Some(daneel_client::again::Retry::One),
+    };
+    let (login, logged) = std::sync::mpsc::channel::<bool>();
+    let rest = next.and_then(|next| {
+        let (config, name) = (config.clone(), host.name.clone());
+        std::thread::Builder::new()
+            .spawn(move || {
+                // true: the login is through (the transport); false: the view ended without
+                if logged.recv() == Ok(true) {
+                    daneel_client::again::retry_views(&config, &name, next);
+                }
+            })
+            .ok()
+    });
+    let ended = daneel_transport::view(config, host, server, pane, &named, Some(login.clone()));
+    let _ = login.send(false);
+    drop(login);
+    if let Some(rest) = rest {
+        let _ = rest.join();
+    }
+    let (error, again) = match ended {
         Ended::Well => return Ok(()),
         Ended::Broken(e) => (e, true),
         Ended::Gone(e) => (e, false),
@@ -58,25 +106,108 @@ pub fn view(
             }
         }
     };
+    // R1b, r1b-2c (coordinator 07:45): ended as its host did not answer, it waits for that host: the service starts it again when it has an
+    // answer of it after a failed one (service.rs retry_views). Never after a refused login: sshd holds those against this machine's address
+    // (OpenSSH 10 PerSourcePenalties), which would hold back the person's own ssh too.
+    // Only a pane started as this very view (audit, critical: a `daneel view` typed in a shell marked the shell, which the service would then
+    // start again: the shell and what ran in it gone); and every ending that may try again but a refused login or a host key (the service's own
+    // poll gates the retry: a host that went and came back).
+    let refused = matches!(
+        error.code,
+        Code::HostAuth | Code::HostKeyChanged | Code::HostKeyUnknown
+    );
+    if refused {
+        // coordinator 09:45: one refused, none of that host is tried again by itself
+        daneel_client::again::refused(config, &host.name);
+    }
+    let marked = match (&here, again && !refused) {
+        (Some(here), true) => {
+            let started = ["display-message", "-p", "-t", here, "#{pane_start_command}"];
+            let started = daneel_transport::local_tmux(config, &started, Duration::from_secs(2))
+                .unwrap_or_default();
+            let this = started
+                .trim_end()
+                .ends_with(&format!(" view {} {server} {pane}", host.name));
+            if this {
+                let pid = std::process::id().to_string();
+                let mark = [
+                    "set-option",
+                    "-p",
+                    "-t",
+                    here,
+                    "@daneel_view_wait",
+                    &host.name,
+                    ";",
+                    "set-option",
+                    "-p",
+                    "-t",
+                    here,
+                    "@daneel_view_pid",
+                    &pid,
+                ];
+                let _ = daneel_transport::local_tmux(config, &mark, Duration::from_secs(2));
+            }
+            this
+        }
+        _ => false,
+    };
+    let mut keys = keys_for(&host.name, &error, again, marked);
+    let mut marked = marked;
+    // closed (anything but r): it waits for nothing any more (audit: with remain-on-exit the dead pane kept its mark, and a view closed came back)
+    let unmark = |marked: bool| {
+        if let (true, Some(here)) = (marked, &here) {
+            let unmark = ["set-option", "-p", "-u", "-t", here, "@daneel_view_wait"];
+            let _ = daneel_transport::local_tmux(config, &unmark, Duration::from_secs(2));
+        }
+    };
     // Whatever whoever wrote there last left on: the other screen, the mouse, the keys. And the tab says that there is nothing behind it.
     let reset = format!("\x1bc\x1b]2;off|{}\x1b\\", host.name);
     let mut out = std::io::stdout();
     let _ = out.write_all(reset.as_bytes()).and_then(|()| out.flush());
     let mut terminal = Terminal::open().map_err(|_| error.clone())?;
+    // still marked? A nudge before the terminal was open went unheard (audit)
+    let others_refused = || {
+        let Some(here) = &here else { return false };
+        let mark = ["display-message", "-p", "-t", here, "#{@daneel_view_wait}"];
+        let now = daneel_transport::local_tmux(config, &mark, Duration::from_secs(2));
+        now.is_some_and(|m| m.trim().is_empty())
+    };
+    let refused_words = || {
+        format!(
+            "r tries again, not by itself: another view of {} was refused · Enter closes this",
+            host.name
+        )
+    };
+    if marked && others_refused() {
+        marked = false;
+        keys = refused_words();
+    }
     let start = Instant::now();
     loop {
         let (w, h) = terminal.size();
         if terminal
-            .show(frame(&host.name, &error, again, w, h))
+            .show(frame(&host.name, &error, &keys, w, h))
             .is_err()
         {
+            unmark(marked);
             return Ok(());
         }
         for e in terminal.wait(None, Duration::from_secs(60)) {
             match e {
-                Event::Quit => return Ok(()),
+                Event::Quit => {
+                    unmark(marked);
+                    return Ok(());
+                }
+                // nudged (again.rs refused): another view of this host was refused, and this one waits no more
+                Event::Resize if marked => {
+                    if others_refused() {
+                        marked = false;
+                        keys = refused_words();
+                    }
+                }
                 Event::Key(_) if start.elapsed() < DEAF => {}
                 Event::Key(Key::Enter | Key::Esc | Key::Char('q') | Key::Ctrl('c' | 'd')) => {
+                    unmark(marked);
                     return Ok(());
                 }
                 Event::Key(Key::Char('r')) if again => {
@@ -246,18 +377,30 @@ fn once_more() -> Result<Infallible, Error> {
     Err(fail(
         std::process::Command::new(program)
             .args(std::env::args_os().skip(1))
+            // r is the person's: a prompt may be answered (service.rs retry_views starts a view with it, for nobody to answer one)
+            .env_remove("DANEEL_VIEW_AUTO")
             .exec(),
     ))
 }
 
-fn frame(host: &str, error: &Error, again: bool, w: usize, h: usize) -> Frame {
+/// What the keys do, and whether it tries again by itself (r1b-2c).
+fn keys_for(host: &str, error: &Error, again: bool, marked: bool) -> String {
+    match (again, error.code) {
+        (false, _) => "Enter closes this".to_owned(),
+        (true, _) if marked => {
+            format!("r tries again, or by itself the next time the service sees {host} come back · Enter closes this")
+        }
+        // the coordinator's rule is the refused login's (a host key error is not marked either, and says only r)
+        (true, Code::HostAuth) => {
+            "r tries again, not by itself: a refused login is held against this machine · Enter closes this".to_owned()
+        }
+        (true, _) => "r tries again · Enter closes this".to_owned(),
+    }
+}
+
+fn frame(host: &str, error: &Error, keys: &str, w: usize, h: usize) -> Frame {
     let mut f = Frame::new(w, h);
     let head = format!("{host} is not shown here any more");
-    let keys = if again {
-        "r tries again · Enter closes this"
-    } else {
-        "Enter closes this"
-    };
     let lines = [
         Some((head.as_str(), head_style())),
         None,
@@ -312,11 +455,17 @@ mod tests {
         .human("check the key's fingerprint and add it to known_hosts");
         for w in 0..120 {
             for h in 0..12 {
-                let f = frame("host-b", &e, w % 2 == 0, w, h);
+                let f = frame(
+                    "host-b",
+                    &e,
+                    &keys_for("host-b", &e, w % 2 == 0, false),
+                    w,
+                    h,
+                );
                 assert_eq!((f.width(), f.height()), (w, h));
             }
         }
-        let f = frame("host-b", &e, true, 40, 14);
+        let f = frame("host-b", &e, &keys_for("host-b", &e, true, false), 40, 14);
         let text: String = (0..14)
             .flat_map(|y| f.row(y).iter().map(|c| c.ch).chain([' ']))
             .collect();

@@ -389,7 +389,8 @@ mod tests {
         )
         .expect("valid");
         let host = c.hosts.iter().find(|h| h.name == "host-b").expect("host-b");
-        let daneel_transport::Ended::Gone(e) = daneel_transport::view(&c, host, "1-2", "3", "4")
+        let daneel_transport::Ended::Gone(e) =
+            daneel_transport::view(&c, host, "1-2", "3", "4", None)
         else {
             panic!("a streamed host shows nothing");
         };

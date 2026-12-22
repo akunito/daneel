@@ -630,6 +630,7 @@ fn a_view_finds_its_pane_again_after_that_tmux_started_again() {
     );
     d.lab.h.stop_tmux("host-a");
     d.sees(0, "its tmux has ended");
+    by_r_only(&d, "main:1");
     d.lab.h.start_tmux("host-a");
     d.lab.h.tmux(
         "host-a",
@@ -684,11 +685,408 @@ fn a_view_finds_its_pane_again_after_that_tmux_started_again() {
     // again, and nothing there is that agent: none
     d.lab.h.stop_tmux("host-a");
     d.sees(0, "its tmux has ended");
+    by_r_only(&d, "main:1");
     d.lab.h.start_tmux("host-a");
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.out.press_when("lab:0", "r tries again", &["r"]);
     let t = d.sees_after_looking(0, "view of host-a: not found");
     assert!(t.contains("r tries again"), "{t}");
+}
+
+/// What the service says of a host now: `ok` true or false in its last answer.
+fn host_ok(d: &Desk, host: &str, ok: bool) {
+    let want = format!("\"host\":\"{host}\",\"ok\":{ok}");
+    daneel_lab::until(
+        &want,
+        std::time::Duration::from_secs(15),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains(&want) {
+                Ok(())
+            } else {
+                Err(said)
+            }
+        },
+    );
+}
+
+/// The view's connection goes, and r finds the host not answering. `at`: the view's pane (its program the pane's, or a shell's child).
+fn unreachable_now(d: &Desk, ssh_config: &str) {
+    unreachable_at(d, ssh_config, "main:1");
+}
+
+fn unreachable_at(d: &Desk, ssh_config: &str, at: &str) {
+    std::fs::write(d.lab.h.ssh_config(), ssh_config).expect("write");
+    // the service's own connections end too (as tests/service.rs ends them), so that its next poll goes by that configuration
+    let masters =
+        std::fs::read_dir(d.lab.h.runtime().join("daneel/c")).expect("the service's masters");
+    for m in masters {
+        let _ = std::process::Command::new("ssh")
+            .args(["-F", "/dev/null", "-O", "exit", "-S"])
+            .arg(m.expect("entry").path())
+            .arg("x")
+            .output();
+    }
+    let pid = d.here(&["display-message", "-p", "-t", at, "#{pane_pid}"]);
+    let pid = pid.trim();
+    let o = d.out.sh(&format!(
+        "for p in {pid} $(pgrep -P {pid}); do pkill -9 -P \"$p\" -x ssh; done; true"
+    ));
+    assert!(o.status.success());
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "r tries again", &["r"]);
+}
+
+/// Only r starts this view again: its mark taken off by hand, so that the service, which sees the host fail and answer again as its tmux
+/// stops and starts, does not start it first (r1b-2c; the race was seen under load).
+fn by_r_only(d: &Desk, at: &str) {
+    d.wait(
+        &["display-message", "-p", "-t", at, "#{@daneel_view_wait}"],
+        |t| !t.is_empty(),
+    );
+    d.here(&["set-option", "-p", "-u", "-t", at, "@daneel_view_wait"]);
+}
+
+/// Another view of host-a at `at`, started as main:1's is.
+fn another_view(d: &Desk, at: &str) {
+    let started = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        "main:1",
+        "#{pane_start_command}",
+    ]);
+    // as words, as the panel starts it: one string would be kept in quotes, and neither guard of r1b-2c would take it for a view
+    let mut new = vec!["new-window", "-d", "-t", at];
+    new.extend(started.split_whitespace());
+    d.here(&new);
+    d.wait(&["capture-pane", "-p", "-t", at], |t| {
+        t.contains("THIS IS host-a")
+    });
+}
+
+/// The configuration from now on, the service's own connections ended (as tests/service.rs ends them) so that its next poll goes by it.
+fn ssh_config_now(d: &Desk, ssh_config: &str) {
+    std::fs::write(d.lab.h.ssh_config(), ssh_config).expect("write");
+    for m in std::fs::read_dir(d.lab.h.runtime().join("daneel/c")).expect("the service's masters") {
+        let _ = std::process::Command::new("ssh")
+            .args(["-F", "/dev/null", "-O", "exit", "-S"])
+            .arg(m.expect("entry").path())
+            .arg("x")
+            .output();
+    }
+}
+
+/// The connection of the view at `at` goes; its tab waits for host-a.
+fn cut(d: &Desk, at: &str) {
+    let pid = d.here(&["display-message", "-p", "-t", at, "#{pane_pid}"]);
+    let o = d
+        .out
+        .sh(&format!("pkill -9 -P {} -x ssh; true", pid.trim()));
+    assert!(o.status.success());
+    d.wait(
+        &["display-message", "-p", "-t", at, "#{@daneel_view_wait}"],
+        |t| t == "host-a",
+    );
+}
+
+/// R1b, r1b-2c (coordinator 07:45): a view whose host stopped answering tries again by itself once the service says that host is back (its
+/// own poll, the change, not a timer), and only then.
+#[test]
+fn a_view_tries_again_when_its_host_is_back() {
+    let Some(d) = Desk::new("oback") else { return };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    another_view(&d, "main:2");
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    unreachable_now(
+        &d,
+        &good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    );
+    d.sees_after_looking(
+        0,
+        "or by itself the next time the service sees host-a come back",
+    );
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}",
+        ],
+        |t| t == "host-a",
+    );
+    cut(&d, "main:2");
+    host_ok(&d, "host-a", false);
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    // no key: the service's good answer after the failed ones brings one back, and its login the other (coordinator 09:45)
+    d.sees_after_looking(0, "THIS IS host-a");
+    d.wait_within(10, &["capture-pane", "-p", "-t", "main:2"], |t| {
+        t.contains("THIS IS host-a")
+    });
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}",
+        ],
+        str::is_empty,
+    );
+}
+
+/// The guard that keeps the person's shell safe (audit, critical): a `daneel view` typed in a shell that ended as its host did not answer, the
+/// frame closed with Enter: when the host is back, the shell is not started again (only a pane started as that view is marked, and only a
+/// pane started as a view of that host is retried).
+#[test]
+fn a_shell_that_ran_a_view_is_never_started_again() {
+    let Some(d) = Desk::new("oshell") else { return };
+    let _service = d.lab.service();
+    let line = format!(
+        "{} view host-a {} {}",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-a").trim(),
+        d.pane("host-a")
+    );
+    d.out.press_when("lab:0", "$", &["-l", &line]);
+    d.out.press_when("lab:0", "view host-a", &["Enter"]);
+    d.sees(0, "THIS IS host-a");
+    let shell = d.here(&["display-message", "-p", "-t", "main:0", "#{pane_pid}"]);
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    unreachable_at(
+        &d,
+        &good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+        "main:0",
+    );
+    let t = d.sees_after_looking(0, "Enter closes this");
+    // guard 1: only a pane started as that view is marked
+    assert!(!t.contains("by itself"), "{t}");
+    assert_eq!(
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{@daneel_view_wait}"
+        ])
+        .trim(),
+        ""
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "Enter closes this", &["Enter"]);
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{pane_current_command}",
+        ],
+        |c| c == "sh",
+    );
+    // guard 2, alone: a mark on a pane that is not a view of that host (here put by hand) is never acted on
+    d.here(&[
+        "set-option",
+        "-p",
+        "-t",
+        "main:0",
+        "@daneel_view_wait",
+        "host-a",
+    ]);
+    host_ok(&d, "host-a", false);
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    host_ok(&d, "host-a", true);
+    std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: a retry would follow the service's good answer within a poll (500 ms here)
+    assert_eq!(
+        d.here(&["display-message", "-p", "-t", "main:0", "#{pane_pid}"]),
+        shell,
+        "the person's shell is the same process"
+    );
+}
+
+/// Closed with Enter, a view waits for nothing (audit: with remain-on-exit the dead pane kept its mark, and the view came back).
+#[test]
+fn a_view_closed_waits_for_nothing() {
+    let Some(d) = Desk::new("oclosed") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    d.here(&["set-option", "-w", "-t", "main:1", "remain-on-exit", "on"]);
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    unreachable_now(
+        &d,
+        &good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    );
+    d.sees_after_looking(0, "or by itself the next time");
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}",
+        ],
+        |t| t == "host-a",
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "Enter closes this", &["Enter"]);
+    d.wait(
+        &["display-message", "-p", "-t", "main:1", "#{pane_dead}"],
+        |t| t == "1",
+    );
+    assert_eq!(
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}"
+        ])
+        .trim(),
+        ""
+    );
+}
+
+/// Coordinator 09:45: with three views waiting, the host back and the login refused (a key taken off while it was down, say), one login is
+/// tried, not three (sshd penalises an address for failed logins at once, OpenSSH 10 PerSourcePenalties); none waits after it, and each says so.
+#[test]
+fn one_view_is_tried_first_and_a_refused_login_stops_the_others() {
+    let Some(d) = Desk::new("oone") else { return };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    another_view(&d, "main:2");
+    another_view(&d, "main:3");
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    // a view started by itself (DANEEL_VIEW_AUTO) logs in as nobody that host has, refused; the service's polls log in as before
+    let auto = format!(
+        "Match host host-a exec \"test -n \\\"$DANEEL_VIEW_AUTO\\\"\"\n  User nobody-here\n{good}"
+    );
+    ssh_config_now(
+        &d,
+        &auto.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    );
+    for at in ["main:1", "main:2", "main:3"] {
+        cut(&d, at);
+    }
+    host_ok(&d, "host-a", false);
+    ssh_config_now(&d, &auto);
+    host_ok(&d, "host-a", true);
+    let wait = |at: &str| d.here(&["display-message", "-p", "-t", at, "#{@daneel_view_wait}"]);
+    d.wait_within(
+        10,
+        &["list-panes", "-a", "-F", "#{@daneel_view_wait}"],
+        |t| t.trim().is_empty(),
+    );
+    std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: a second login would follow within a poll (500 ms here)
+    let log = std::fs::read_to_string(d.lab.h.path("host-a").join("sshd.log")).expect("sshd.log");
+    assert_eq!(log.matches("nobody-here").count(), 1, "{log}");
+    let mut said = (0, 0);
+    for at in ["main:1", "main:2", "main:3"] {
+        assert_eq!(wait(at).trim(), "", "{at}");
+        let t = d.here(&["capture-pane", "-p", "-t", at]);
+        if t.contains("refused the SSH login") {
+            said.0 += 1;
+        } else {
+            d.wait(&["capture-pane", "-p", "-t", at], |t| {
+                t.contains("another view of host-a was refused")
+            });
+            said.1 += 1;
+        }
+    }
+    assert_eq!(said, (1, 2));
+}
+
+/// Audit of r1b-2c: views that end after their login (the tmux there is not running) never start each other again; the service's change
+/// starts one, its login the rest, and they wait for the next change.
+#[test]
+fn views_that_end_after_their_login_do_not_start_each_other_again() {
+    let Some(d) = Desk::new("oloop") else { return };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    another_view(&d, "main:2");
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    ssh_config_now(
+        &d,
+        &good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    );
+    cut(&d, "main:1");
+    cut(&d, "main:2");
+    host_ok(&d, "host-a", false);
+    d.lab.h.stop_tmux("host-a");
+    let log = d.lab.h.path("host-a").join("sshd.log");
+    let logins = || {
+        std::fs::read_to_string(&log)
+            .expect("sshd.log")
+            .matches("Accepted ")
+            .count()
+    };
+    let before = logins();
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    host_ok(&d, "host-a", true);
+    // both views try once, end after their login and wait again
+    for at in ["main:1", "main:2"] {
+        d.wait_within(10, &["capture-pane", "-p", "-t", at], |t| {
+            t.contains("no tmux server answers there")
+        });
+    }
+    std::thread::sleep(std::time::Duration::from_secs(5)); // sleep: two views starting each other again did so about once a second
+    // the service's own connection, and one login of each view
+    assert!(
+        logins() - before <= 3,
+        "{}",
+        std::fs::read_to_string(&log).expect("sshd.log")
+    );
+    for at in ["main:1", "main:2"] {
+        assert_eq!(
+            d.here(&["display-message", "-p", "-t", at, "#{@daneel_view_wait}"])
+                .trim(),
+            "host-a",
+            "{at}"
+        );
+    }
+}
+
+/// A login the host refused is never tried again by itself: sshd holds failed logins against the address (OpenSSH 10 PerSourcePenalties),
+/// which would hold back the person's own ssh too (coordinator 07:45). The tab says so and waits for r.
+#[test]
+fn a_refused_login_is_not_tried_again_by_itself() {
+    let Some(d) = Desk::new("orefused") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    assert!(good.contains("/client_key"), "{good}");
+    unreachable_now(&d, &good.replace("/client_key", "/no_such_key"));
+    let t = d.sees_after_looking(0, "refused the SSH login");
+    assert!(t.contains("not by itself"), "{t}");
+    host_ok(&d, "host-a", false);
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    host_ok(&d, "host-a", true);
+    std::thread::sleep(std::time::Duration::from_secs(2)); // sleep: a retry would follow the service's good answer within a poll (500 ms here)
+    let t = d.sees(0, "refused the SSH login");
+    assert!(!t.contains("THIS IS host-a"), "{t}");
+    assert_eq!(
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_wait}"
+        ])
+        .trim(),
+        ""
+    );
 }
 
 /// The guard that keeps a pane of the person's safe (coordinator 09:00): a view found again starts again only in a pane that was started as
@@ -828,6 +1226,7 @@ fn the_other_view_of_a_tab_keeps_its_target() {
     let name = place.trim().trim_start_matches("main:").to_owned();
     d.lab.h.stop_tmux("host-b");
     d.sees(0, "its tmux has ended");
+    by_r_only(&d, b);
     d.lab.h.start_tmux("host-b");
     // the place it was, `x'$(x) #{pid}`, given as tmux expands a name
     let given = name.replace('#', "##");
@@ -894,6 +1293,7 @@ fn a_view_finds_its_pane_again_by_its_place_and_only_one() {
     let again = |windows: &[&str]| {
         d.lab.h.stop_tmux("host-b");
         d.sees(0, "its tmux has ended");
+        by_r_only(&d, "main:1");
         d.lab.h.start_tmux("host-b");
         for (i, says) in windows.iter().enumerate() {
             let at = format!("main:{}", i + 4);
