@@ -85,7 +85,7 @@ The same in JSON:
 | `next.chain_s` | `600` | how long after the last `daneel next` (`prefix a`) another one goes on with its chain, and `back` returns to where the chain began (60 to 3600) |
 | `reconnect.min_s` | `0.5` | a host that does not answer is tried again after this many seconds, then twice as long each time (0.1 to 10) |
 | `reconnect.max_s` | `120` | the longest wait before it is tried again (10 to 3600) |
-| `reconnect.stable_s` | `60` | answering this long starts the waits over (10 to 3600) |
+| `reconnect.stable_s` | `60` | answering this long starts the waits over (10 to 3600); before that, a host that stops again is tried again once at the shortest wait, so that it is seen lost at once, and then where its waits were |
 | `reconnect.parked_recheck_s` | `600` | a host a person must fix (`⚠`: a refused login, a host key, no agent, another version) is not polled after the same trouble has lasted 30 s; it is tried again this often, and at once after Connect now (`C`), a `daneel doctor` that reaches it, a resume from suspend, or a change of `~/.ssh/known_hosts`, `~/.ssh/config`, `/etc/ssh/ssh_known_hosts`, `/etc/ssh/ssh_config`, `ssh.config` or `ssh.identity` (files pulled in by `Include` or named by `UserKnownHostsFile` are not watched; a fix made on the host itself needs `C`) (60 to 86400) |
 | `privacy.redact_export` | `true` | an export hides what looks like a secret; `--no-redact` does not, once |
 | `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |

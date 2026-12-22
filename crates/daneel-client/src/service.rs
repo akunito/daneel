@@ -97,7 +97,11 @@ impl Backoff {
     }
 
     fn bad(&mut self) -> Duration {
-        self.good_since = None;
+        // The first miss after answers is tried again at the shortest wait (the caller makes it no shorter than a poll): board 24 says lost at
+        // the second miss, which an outage's carried wait put up to 2 min off (release check T1). Its later misses go on from the step.
+        if self.good_since.take().is_some() {
+            return self.first;
+        }
         // 2^20 times the shortest wait passes any longest one there can be (0.1 s → 29 h), and stays far from overflowing.
         let wait = (self.first * (1 << self.step.min(20))).min(self.last);
         self.step += 1;
@@ -2983,14 +2987,37 @@ mod tests {
         );
         b.good(t);
         b.good(t + Duration::from_secs(59));
+        // its first miss is tried again soon (the test below), the next one where the waits were: 59 good seconds start nothing over
+        assert_eq!(b.bad().as_millis(), 500);
         assert_eq!(b.bad().as_secs(), 120, "59 good seconds are not enough");
         // The failure in between starts the minute again.
         b.good(t + Duration::from_secs(61));
         b.good(t + Duration::from_secs(120));
+        assert_eq!(b.bad().as_millis(), 500);
         assert_eq!(b.bad().as_secs(), 120);
         b.good(t + Duration::from_secs(200));
         b.good(t + Duration::from_secs(260));
         assert_eq!(b.bad().as_millis(), 500);
+    }
+
+    /// Second Panel release check T1 (R1b F10): a host that went again less than a minute after it came back kept its ● and its counts for 75
+    /// and 130 s, as its first miss waited the outage before's wait (up to 2 min), and board 24 says lost at the second miss. The first miss
+    /// after answers is tried again soon; the outage goes on from where its waits were, so that one which keeps coming and going is not hammered.
+    #[test]
+    fn a_host_that_goes_again_soon_is_tried_again_soon_once() {
+        let mut b = Backoff::new(&Reconnect::DEFAULT);
+        let t = Instant::now();
+        for _ in 0..9 {
+            b.bad();
+        }
+        b.good(t);
+        b.good(t + Duration::from_secs(20));
+        assert_eq!(b.bad().as_millis(), 500, "its first miss");
+        assert_eq!(b.bad().as_secs(), 120, "then where the waits were");
+        assert_eq!(b.bad().as_secs(), 120);
+        // the very first miss of all is the shortest too, and doubles from there
+        let mut b = Backoff::new(&Reconnect::DEFAULT);
+        assert_eq!((b.bad().as_millis(), b.bad().as_millis()), (500, 1000));
     }
 
     /// reconnect.*: the waits follow the configuration.
