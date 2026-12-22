@@ -15,6 +15,13 @@
 #                                     status 0, 2 refused (ERR bad_name, no_view, no_client, clients, not_that_client, no_server), 1 no tmux
 #                                     or no user id. Over the
 #                                     user's own login only: never on the forced key's list
+#   daneel-agent save-filter FILE | all ARCHIVE | install
+#                                     R1b, tmux-resurrect's hooks: takes the rows of views out of the save FILE (the sessions `_dnl_` and digits, and
+#                                     `__bootstrap`; a tab of this server that shows another machine; a view's pane beside one of here stays, as a
+#                                     shell with no program), and their members out of the pane contents ARCHIVE. `install`, run inside the tmux
+#                                     server it is for, puts both at the front of post-save-layout and post-save-all, before what is there, which
+#                                     resurrect then runs as before. Exit 0, 2 refused (ERR no_file, relative_path), 1 a failure. Over the user's
+#                                     own login only
 #   daneel-agent history SERVER PANE ANSI FROM NONCE
 #                                     the pane's whole history (FROM `-`) or its last FROM lines, with colours when ANSI is 1, for `daneel export`: the
 #                                     server's id, the pane's windows (1 where it is the user's own, 0 in a view), `daneel-history-NONCE`, the text and
@@ -45,6 +52,7 @@ DANEEL_AGENT_VERSION=0.0.0
 PROTO=1
 CAPABILITIES=hello,snapshot,view,history,new,new-check,dirs,close
 PANE_FILTER='#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}}'
+VIEW_COMMAND='daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$'
 PANE_FORMAT=$(printf '\037#{=512;s/[\001-\037\177]/_/:session_name}\037#{=512;s/[\001-\037\177]/_/:window_index}\037#{=512;s/[\001-\037\177]/_/:window_id}\037#{=512;s/[\001-\037\177]/_/:pane_id}\037#{=512;s/[\001-\037\177]/_/:window_name}\037#{=512;s/[\001-\037\177]/_/:pane_current_command}\037#{=512;s/[\001-\037\177]/_/:@claude}\037#{=512;s/[\001-\037\177]/_/:@claude_session}\037#{=512;s/[\001-\037\177]/_/:@opencode_session}\037#{=512;s/[\001-\037\177]/_/:window_active}\037#{=512;s/[\001-\037\177]/_/:pane_active}\037#{=512;s/[\001-\037\177]/_/:session_attached}\037#{=512;s/[\001-\037\177]/_/:window_activity}\037#{=512;s/[\001-\037\177]/_/:pane_current_path}\037#{=512;s/[\001-\037\177]/_/:pane_title}')
 HISTORY_ROW=$(printf '#{?#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}},1,0}\t#{window_index}\t#{=512;s/[\001-\037\177]/_/:window_name}')
 WIDTH_ROW=$(printf 'w\t#{pane_width}')
@@ -274,6 +282,133 @@ close_on() {
 	kill -9 "$pid" 2>/dev/null || fail no_client 2
 	printf 'OK closed\n'
 	exit 0
+}
+
+# R1b, views are never saved as sessions: tmux-resurrect's hooks. A view's session (`_dnl_N`, a window of the user's linked into it; `_dnl_N_`
+# while it ends; `__bootstrap`) would be restored as a session of its own, and a tab here that shows another machine as a shell: their rows go.
+# A view's pane beside a pane of here keeps its row, as a shell with no program: dropping it shifted the next panes' numbers, whose programs were
+# then not restored, and cut the layout (audit, read in restore.sh). The pane contents (@resurrect-capture-pane-contents) of all of them go too.
+# Values reach awk through its environment: -v reads escapes in them.
+save_filter_verb() {
+	case $1 in
+	install) save_filter_install ;;
+	all) save_filter_contents "${2-}" ;;
+	'') fail bad_file 2 ;;
+	esac
+	file=$1
+	[ -f "$file" ] || fail no_file 2
+	tab=$(printf '\t')
+	save_filter_views
+	tmp=$(mktemp "$file.XXXXXX") || fail filter_failed
+	# shellcheck disable=SC2016 # awk's own fields
+	if ! VIEWS=$views OWN=$own awk -F "$tab" -v OFS="$tab" '
+		BEGIN {
+			n = split(ENVIRON["VIEWS"], v, "\n")
+			for (i = 1; i <= n; i++) { split(v[i], f, "\t"); pane[f[1] "\t" f[2] "\t" f[3]] = 1; win[f[1] "\t" f[2]] = 1 }
+			n = split(ENVIRON["OWN"], o, "\n")
+			for (i = 1; i <= n; i++) mine[o[i]] = 1
+		}
+		function viewed(s) { return s ~ /^_dnl_[0-9]+_?$/ || s == "__bootstrap" }
+		$1 == "pane" && viewed($2) { next }
+		$1 == "window" && viewed($2) { next }
+		$1 == "pane" && (($2 "\t" $3 "\t" $6) in pane) {
+			if (!(($2 "\t" $3) in mine)) next
+			$7 = ""; $10 = ""; $11 = ":"
+		}
+		$1 == "window" && ((($2 "\t" $3) in win) && !(($2 "\t" $3) in mine)) { next }
+		$1 == "grouped_session" && (viewed($2) || viewed($3)) { next }
+		$1 == "state" { if (viewed($2)) $2 = ""; if (viewed($3)) $3 = "" }
+		{ print }
+	' "$file" >"$tmp"; then
+		rm -f "$tmp"
+		fail filter_failed
+	fi
+	mv "$tmp" "$file" || fail filter_failed
+	exit 0
+}
+
+# A view's session: `_dnl_N`, `_dnl_N_` while it ends, `__bootstrap`. The awk of save_filter_verb says the same (`viewed`).
+view_session() {
+	case $1 in
+	__bootstrap) return 0 ;;
+	_dnl_*) ;;
+	*) return 1 ;;
+	esac
+	n=${1#_dnl_}
+	n=${n%_}
+	case $n in '' | *[!0-9]*) return 1 ;; esac
+	return 0
+}
+
+# this server's view panes (session, window, pane) and the windows with a pane of their own
+save_filter_views() {
+	views=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}" 2>/dev/null)
+	own=$(tmux list-panes -a -f "#{!:#{m/r:$VIEW_COMMAND,#{pane_start_command}}}" -F "#{session_name}$tab#{window_index}" 2>/dev/null)
+}
+
+# resurrect's pane contents archive (post-save-all): the members of views go, `./pane_contents/pane-SESSION:WINDOW.PANE`
+save_filter_contents() {
+	archive=$1
+	NL='
+'
+
+	[ -f "$archive" ] || exit 0
+	tab=$(printf '\t')
+	save_filter_views
+	dir=$(mktemp -d "$archive.XXXXXX") || fail filter_failed
+	# each side of a pipe checked: a corrupt archive is left as it is
+	if ! gzip -d <"$archive" >"$dir.tar" || ! tar xf "$dir.tar" -C "$dir"; then
+		rm -rf "$dir" "$dir.tar"
+		fail filter_failed
+	fi
+	rm -f "$dir.tar"
+	for f in "$dir"/pane_contents/pane-*; do
+		[ -e "$f" ] || continue
+		id=${f##*/pane-}
+		session=${id%:*}
+		at=${id##*:}
+		if view_session "$session"; then
+			rm -f "$f"
+			continue
+		fi
+		row="$session$tab${at%.*}$tab${at#*.}"
+		case "$NL$views$NL" in *"$NL$row$NL"*) rm -f "$f" ;; esac
+	done
+	if ! tar cf "$dir.tar" -C "$dir" ./pane_contents/ || ! gzip <"$dir.tar" >"$dir.gz" || ! mv "$dir.gz" "$archive"; then
+		rm -rf "$dir" "$dir.tar" "$dir.gz"
+		fail filter_failed
+	fi
+	rm -rf "$dir" "$dir.tar"
+	exit 0
+}
+
+# Daneel's part of a hook, then what was there: resurrect evaluates the whole in its own shell (execute_hook: `eval "$hook $args"`, after a
+# shift, so "$1" is the save's path), with its functions and its arguments appended,
+# so the user's hook runs as it did, whatever the filter does (audit: run by bash -c it lost resurrect's context). Only Daneel's own shape is
+# taken for Daneel's, of whatever version: a hook of the user's that says save-filter is theirs.
+save_filter_install() {
+	case $0 in /*) ;; *) fail relative_path 2 ;; esac
+	case $0 in *\'*) fail bad_path 2 ;; esac
+	layout="sh '$0' save-filter \"\$1\" >/dev/null 2>&1"
+	all="sh '$0' save-filter all \"\$(pane_contents_archive_file)\" >/dev/null 2>&1"
+	save_filter_hook post-save-layout "$layout" " save-filter \"\$1\" >/dev/null 2>&1"
+	save_filter_hook post-save-all "$all" " save-filter all \"\$(pane_contents_archive_file)\" >/dev/null 2>&1"
+	exit 0
+}
+
+save_filter_hook() {
+	there=$(tmux show-options -gqv "@resurrect-hook-$1" 2>/dev/null)
+	case $there in
+	"sh '"*"'$3"*)
+		there=${there#*"'$3"}
+		there=${there#; }
+		;;
+	esac
+	if [ -n "$there" ]; then
+		tmux set-option -g "@resurrect-hook-$1" "$2; $there" || fail tmux_failed
+	else
+		tmux set-option -g "@resurrect-hook-$1" "$2" || fail tmux_failed
+	fi
 }
 
 # shellcheck disable=SC2329 # on_server runs it
@@ -594,6 +729,9 @@ main() {
 	fi
 	if [ "$verb" = close ]; then
 		close_verb "${2-}" "${3-}"
+	fi
+	if [ "$verb" = save-filter ]; then
+		save_filter_verb "${2-}" "${3-}"
 	fi
 	# Before the forced key's branch, as view: under that key the first word is always `forced`.
 	if [ "$verb" = history ]; then

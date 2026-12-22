@@ -67,7 +67,7 @@ Los crates del enrutador, los plugins, la voz, la sincronización, el lado del h
 | `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | matriz de enrutado, anfitrión de plugins y aislamiento, voz |
 | `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | solo nodo completo: adaptador de sincronización, lado del host, la orden forzada del hub opcional |
 | `crates/daneel-cli` | el binario `daneel` |
-| `integrations/resurrect/` | el filtro del guardado de resurrect que deja las vistas fuera |
+| `agent/daneel-agent` `save-filter` | el filtro del guardado de resurrect que deja las vistas fuera (en el agente, que tiene cada equipo) |
 | `integrations/claude-code/` | previsto: el hook de Claude Code que escribe el estado del agente en su panel, y el paso de reanudar de la restauración |
 | `integrations/opencode/` | previsto: el plugin de OpenCode que escribe el estado del agente en su panel |
 | `tmux-patches/` | parches propuestos a tmux, bajo la licencia ISC de tmux |

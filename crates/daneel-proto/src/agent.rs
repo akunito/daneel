@@ -1,4 +1,4 @@
-use crate::{CAPABILITIES, FIELDS, PANE_FILTER, PROTO};
+use crate::{CAPABILITIES, FIELDS, PANE_FILTER, PROTO, VIEW_COMMAND};
 use std::fmt::Write;
 
 /// The generated block of `agent/daneel-agent`: the formats as POSIX sh assignments. A test compares it with the script.
@@ -9,7 +9,7 @@ use std::fmt::Write;
 /// hundreds of kilobytes, in every poll. Together about 0.5 ms over 21 panes.
 pub fn agent_constants() -> String {
     let mut s = format!(
-        "PROTO={PROTO}\nCAPABILITIES={CAPABILITIES}\nPANE_FILTER='{PANE_FILTER}'\nPANE_FORMAT=$(printf '"
+        "PROTO={PROTO}\nCAPABILITIES={CAPABILITIES}\nPANE_FILTER='{PANE_FILTER}'\nVIEW_COMMAND='{VIEW_COMMAND}'\nPANE_FORMAT=$(printf '"
     );
     for f in FIELDS {
         let _ = write!(s, "\\037#{{=512;s/[\\001-\\037\\177]/_/:{f}}}");

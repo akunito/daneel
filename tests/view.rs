@@ -794,3 +794,275 @@ fn close_ends_a_views_one_client_and_nothing_else() {
     assert_eq!(clients("_dnl_78"), 1);
     assert_eq!(clients("work"), 1);
 }
+
+/// tmux-resurrect's own save of a lab server, as its key or continuum runs it, with the pane contents too, and Daneel's filter installed over
+/// hooks of the user's at both places (post-save-layout, post-save-all): each copies what it is given and adds a line to `ran` (`layout`, `all`).
+/// The save (the file `last` names), the pane contents' members, what the user's layout hook saw and `ran`. None without tmux-resurrect.
+struct Saved {
+    rows: String,
+    contents: String,
+    seen: String,
+    ran: String,
+}
+
+fn resurrect_save(server: &Server, agent: &std::path::Path, user_hooks: bool) -> Option<Saved> {
+    let Some(res) = std::env::var_os("DANEEL_RESURRECT") else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX").is_none(),
+            "DANEEL_RESURRECT is not set (the flake's tools.tmux-resurrect)"
+        );
+        eprintln!("skipped: DANEEL_RESURRECT is not set");
+        return None;
+    };
+    let dir = server.root().join("resurrect");
+    let (seen, ran) = (server.root().join("seen"), server.root().join("ran"));
+    let _ = std::fs::remove_file(&seen);
+    server.ok(&[
+        "set-option",
+        "-g",
+        "@resurrect-dir",
+        dir.to_str().expect("UTF-8"),
+    ]);
+    server.ok(&["set-option", "-g", "@resurrect-capture-pane-contents", "on"]);
+    if user_hooks {
+        let layout = format!(
+            "sh -c 'cp \"$0\" {}; echo layout >>{}'",
+            seen.display(),
+            ran.display()
+        );
+        let all = format!("echo all >>{}", ran.display());
+        server.ok(&[
+            "set-option",
+            "-g",
+            "@resurrect-hook-post-save-layout",
+            &layout,
+        ]);
+        server.ok(&["set-option", "-g", "@resurrect-hook-post-save-all", &all]);
+    }
+    server.ok(&[
+        "run-shell",
+        &format!("sh {} save-filter install", agent.display()),
+    ]);
+    // resurrect keeps a pane's contents only where it has history, its cursor below the first line, or two lines with text (save.sh
+    // pane_has_any_content): the panes a test looks for print a line first (no key pressed, tests/guards.rs), and are waited for
+    server.wait(
+        &[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_start_command} #{cursor_y}",
+        ],
+        |c| c.lines().all(|l| !l.contains("\\n") || !l.ends_with(" 0")),
+    );
+    let save = format!(
+        "bash {}/scripts/save.sh quiet",
+        std::path::Path::new(&res).display()
+    );
+    server.ok(&["run-shell", &save]);
+    let rows = std::fs::read_to_string(dir.join("last")).expect("a save");
+    let list = format!(
+        "gzip -d <{} | tar tf -",
+        dir.join("pane_contents.tar.gz").display()
+    );
+    let contents = String::from_utf8_lossy(&server.sh(&list).stdout).into_owned();
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default();
+    Some(Saved {
+        rows,
+        contents,
+        seen: read(&seen),
+        ran: read(&ran),
+    })
+}
+
+/// R1b, "views are never saved as sessions": a view's session there (`_dnl_N`, a window of the user's linked into it) is in no save, nor its
+/// pane contents, which a restore would make a session of its own; and the user's hooks at the same places still run, once each, the layout's
+/// on the save without it (coordinator 04:20: Daneel's filter composes with a hook that is set, never replaces it).
+#[test]
+fn a_views_session_is_in_no_save() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsave", AGENT);
+    // a window of two lines, so that resurrect keeps its contents (and the view session's, the same pane, would be kept too)
+    t.there.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:2",
+        "printf 'THIRD\\nTWO LINES\\n'; exec cat",
+    ]);
+    t.open_as("lab:2", "4343");
+    t.sees("TWO LINES");
+    let Some(s) = resurrect_save(&t.there, &t.agent, true) else {
+        return;
+    };
+    assert!(
+        s.rows.lines().any(|l| l.starts_with("pane\tlab\t1\t")),
+        "the user's own window is saved: {}",
+        s.rows
+    );
+    assert!(
+        !s.rows.contains("_dnl_") && !s.contents.contains("_dnl_"),
+        "{}{}",
+        s.rows,
+        s.contents
+    );
+    assert!(s.contents.contains("pane-lab:2.0"), "{}", s.contents);
+    assert_eq!(s.seen, s.rows, "the user's hook ran on the filtered save");
+    assert_eq!(s.ran, "layout\nall\n");
+    // installed again (a configuration read again): each hook of the user's runs once still. resurrect names a save by the second, and removes a
+    // second one of that second that is the same as `last`, which then names nothing.
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a save of another second
+    let Some(s) = resurrect_save(&t.there, &t.agent, false) else {
+        return;
+    };
+    assert_eq!(s.seen, s.rows);
+    assert_eq!(s.ran, "layout\nall\nlayout\nall\n");
+    // a hook of the user's that says save-filter is theirs, kept (audit)
+    let theirs = "sh -c 'echo mine' # save-filter";
+    t.there
+        .ok(&["set-option", "-g", "@resurrect-hook-post-save-all", theirs]);
+    t.there.ok(&[
+        "run-shell",
+        &format!("sh {} save-filter install", t.agent.display()),
+    ]);
+    let hook = t
+        .there
+        .ok(&["show-options", "-gqv", "@resurrect-hook-post-save-all"]);
+    assert!(hook.trim_end().ends_with(&format!("; {theirs}")), "{hook}");
+}
+
+/// The other side: a tab here that shows another machine's pane is in no save (restored, it would be a shell, not the view); a view's pane beside
+/// a pane of here keeps its row as a shell with no program, so that the next pane keeps its number and its program (audit); no view's contents.
+#[test]
+fn a_view_tab_here_is_in_no_save() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsavehere", AGENT);
+    // started as Daneel starts a view, by its words (one string with blanks would be kept quoted in pane_start_command)
+    let view = [
+        "sh",
+        "-c",
+        "printf 'on host-b\\n'; exec cat",
+        "daneel",
+        "view",
+        "host-b",
+        "1-2",
+        "3",
+    ];
+    t.here.ok(&[
+        &["new-window", "-d", "-t", "lab:4", "-n", "alone"][..],
+        &view,
+    ]
+    .concat());
+    t.here.ok(&[
+        &["new-window", "-d", "-t", "lab:5", "-n", "mixed"][..],
+        &view,
+    ]
+    .concat());
+    t.here.ok(&[
+        "split-window",
+        "-d",
+        "-t",
+        "lab:5",
+        "printf 'here\\n'; exec cat",
+    ]);
+    let Some(s) = resurrect_save(&t.here, &t.agent, false) else {
+        return;
+    };
+    let rows = |kind: &str, window: &str| -> Vec<Vec<String>> {
+        let at = format!("{kind}\tlab\t{window}\t");
+        s.rows
+            .lines()
+            .filter(|l| l.starts_with(&at))
+            .map(|l| l.split('\t').map(str::to_owned).collect())
+            .collect()
+    };
+    assert!(
+        rows("window", "4").is_empty() && rows("pane", "4").is_empty(),
+        "{}",
+        s.rows
+    );
+    assert_eq!(rows("window", "5").len(), 1, "{}", s.rows);
+    let panes = rows("pane", "5");
+    // fields: 6 the pane's number, 7 its title, 10 its program, 11 its command line
+    let view_row: Vec<&str> = [&panes[0][5], &panes[0][6], &panes[0][9], &panes[0][10]]
+        .map(String::as_str)
+        .to_vec();
+    assert_eq!(view_row, ["0", "", "", ":"], "{}", s.rows);
+    assert_eq!(
+        (panes[1][5].as_str(), panes[1][9].as_str()),
+        ("1", "cat"),
+        "{}",
+        s.rows
+    );
+    assert_eq!(rows("window", "0").len(), 1, "{}", s.rows);
+    assert!(
+        !s.contents.contains("pane-lab:4.") && !s.contents.contains("pane-lab:5.0"),
+        "{}",
+        s.contents
+    );
+    assert!(s.contents.contains("pane-lab:5.1"), "{}", s.contents);
+}
+
+/// The rows the lab cannot make: a view's session while it ends (`_dnl_N_`), a group that names one, the clients' sessions.
+#[test]
+fn the_save_filter_reads_every_kind_of_row() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsaverows", AGENT);
+    let file = t.there.root().join("save.txt");
+    let rows = [
+        "grouped_session\t_dnl_7\twork\t:\t:0",
+        "grouped_session\tmine\twork\t:\t:0",
+        "pane\t_dnl_7_\t0\t1\t:*\t0\tt\t:/\t1\tcat\t:cat",
+        "pane\t__bootstrap\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "pane\twork\t0\t1\t:*\t0\tt\t:/\t1\tvim\t:vim x",
+        "pane\t_dnl_x\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "pane\t_dnl_1_2\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
+        "window\t_dnl_7_\t0\t:w\t1\t:*\tlayout\t:",
+        "window\twork\t0\t:w\t1\t:*\tlayout\t:",
+        "state\t_dnl_7\twork",
+    ];
+    std::fs::write(&file, rows.join("\n") + "\n").expect("write");
+    let line = format!(
+        "sh {} save-filter {}; echo rc $?",
+        t.agent.display(),
+        file.display()
+    );
+    t.there.ok(&["run-shell", &line]);
+    let kept = std::fs::read_to_string(&file).expect("read");
+    let want = [rows[1], rows[4], rows[5], rows[6], rows[8], "state\t\twork"];
+    assert_eq!(kept, want.join("\n") + "\n");
+    // the pane contents: the same sessions go, by the same rule (re-review: `__bootstrap` stayed, `_dnl_1_2` went)
+    let names = [
+        "_dnl_7",
+        "_dnl_7_",
+        "__bootstrap",
+        "work",
+        "_dnl_x",
+        "_dnl_1_2",
+    ];
+    let made = names
+        .map(|n| format!("echo x >\"$d/pane_contents/pane-{n}:0.0\""))
+        .join("; ");
+    let archive = t.there.root().join("contents.tar.gz");
+    let a = archive.display();
+    let o = t.there.sh(&format!(
+        "d=$DANEEL_LAB_ROOT/contents; mkdir -p \"$d/pane_contents\"; {made}; tar cf - -C \"$d\" ./pane_contents/ | gzip >{a}"
+    ));
+    assert!(o.status.success(), "{o:?}");
+    let line = format!("sh {} save-filter all {a}; echo rc $?", t.agent.display());
+    t.there.ok(&["run-shell", &line]);
+    let o = t.there.sh(&format!("gzip -d <{a} | tar tf - | sort"));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "./pane_contents/\n./pane_contents/pane-_dnl_1_2:0.0\n./pane_contents/pane-_dnl_x:0.0\n./pane_contents/pane-work:0.0\n"
+    );
+    // a corrupt archive is left as it is
+    std::fs::write(&archive, "not gzip").expect("write");
+    t.there.ok(&["run-shell", &line]);
+    assert_eq!(std::fs::read_to_string(&archive).expect("read"), "not gzip");
+}

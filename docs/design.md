@@ -67,7 +67,7 @@ The crates of the router, the plugins, voice, sync, host side, hub and providers
 | `crates/daneel-router`, `daneel-plugins`, `daneel-voice` | routing matrix, plugin host and sandbox, voice |
 | `crates/daneel-sync`, `daneel-host`, `daneel-hub-shell` | full-node only: sync adapter, host side, the optional hub's forced command |
 | `crates/daneel-cli` | the `daneel` binary |
-| `integrations/resurrect/` | the resurrect save filter that keeps views out of saves |
+| `agent/daneel-agent` `save-filter` | the resurrect save filter that keeps views out of saves (in the agent, as every host has it) |
 | `integrations/claude-code/` | planned: the Claude Code hook that writes the agent state on its pane, and the resume step of the restore |
 | `integrations/opencode/` | planned: the OpenCode plugin that writes the agent state on its pane |
 | `tmux-patches/` | patches proposed to tmux, under tmux's ISC licence |

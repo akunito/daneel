@@ -70,4 +70,18 @@ pub const FIELDS: [&str; 15] = [
 /// is a view still.
 /// Never a loop (`#{P:`, `#{W:`, `#{S:`) in a filter of list-panes. Measured on 3.8, read in its sort.c: the loop sorts the one static array that
 /// list-panes is walking, and a pane split to the left of the view was listed twice, another one not at all (audit).
-pub const PANE_FILTER: &str = "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$,#{pane_start_command}}}}";
+pub const PANE_FILTER: &str = concat!(
+    "#{&&:#{!:#{||:#{m:_dnl_*,#{session_name}},#{==:#{session_name},__bootstrap}}},#{!:#{m/r:",
+    view_command!(),
+    ",#{pane_start_command}}}}"
+);
+
+/// What a view's pane here was started as (own.rs: `PROGRAM view HOST SERVER PANE`), a regex for tmux's `m/r`: PANE_FILTER's, and the save
+/// filter's (agent save-filter), one text for both.
+macro_rules! view_command {
+    () => {
+        "daneel[^ ]* view [a-z0-9-]+ [0-9]+-[0-9]+ [0-9]+$"
+    };
+}
+use view_command;
+pub const VIEW_COMMAND: &str = view_command!();

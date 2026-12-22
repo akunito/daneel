@@ -122,6 +122,14 @@ in
       defaultText = lib.literalMD "a function `{ save ? null, theme ? settings.theme.name or \"dark\" }` returning the bar's tmux lines (nix/tmux/bar.nix)";
       description = "The tmux bar, tab menu and tab drag of Daneel, for a tmux configuration to put together. `save`: a program run after a drag moves a tab or a window, or null. `theme`: dark or light.";
     };
+    # R1b: views are in no save. After tmux-resurrect is loaded and the user's own post-save-layout hook is set, which then runs after the filter.
+    tmux.resurrect = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      default = lib.optionalString (cfg.agent.package != null) "run-shell '${lib.getExe' cfg.agent.package "daneel-agent"} save-filter install'";
+      defaultText = lib.literalMD "a `run-shell` line that installs Daneel's filter at tmux-resurrect's post-save-layout and post-save-all hooks";
+      description = "A tmux line, for after tmux-resurrect is loaded and your own `@resurrect-hook-post-save-layout` and `-post-save-all` (if any) are set: Daneel's filter goes in front of each, and yours run after it as before. Saves and their pane contents are then without the views: the sessions `_dnl_` and a number of the machines you are viewed from, and the tabs here that show another machine. Empty without the agent package.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
