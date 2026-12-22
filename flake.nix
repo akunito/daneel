@@ -328,7 +328,7 @@
           testPart = name: run: mkCheck name (rust ++ testTools ++ [ tools.tmux tools.jq ]) ''
             ${sandboxSshd}
             ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1 DANEEL_TMUX_CONF_STUB=1
             ${run}
           '';
         in
@@ -364,7 +364,7 @@
           test-tmux-next = mkCheck "test-tmux-next" (rust ++ testTools ++ [ tools.tmux-next ]) ''
             ${sandboxSshd}
             ${require}
-            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1
+            export DANEEL_TMUX_CONF=${barConfTest.on} DANEEL_REQUIRE_TMUX_CONF=1 DANEEL_TMUX_CONF_STUB=1
             DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
           '';
 

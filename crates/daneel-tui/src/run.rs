@@ -407,8 +407,7 @@ pub fn run(
                                 continue;
                             };
                             panel.say(match own::close_view(&mine, &host.name, &server, pane) {
-                                Ok(()) => "the view is closed",
-                                Err(why) => why,
+                                Ok(how) | Err(how) => how,
                             })
                         }
                     },

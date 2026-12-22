@@ -444,7 +444,7 @@ let
     # Host ▸: the host chip menu of the machine a view tab shows (@daneel_target's: the label names it, `s|…|` because `/` is in the target;
     # measured on 3.7b, and checks.tmux-bar runs it); none on a tab of this machine (hand check D4)
     ''"#{?${ofTab "#{@daneel_target}"},Host ${ofTab "#{s|/.*||:@daneel_target}"} ▸,}" @ { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu tab-host #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
-    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { ${sureTab "Respawn" ''respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" { kill-pane -t "${viewOfTab}" } { ${sureTab "Kill" ''kill-window -t "#{DANEEL_TAB}"''} } }''
+    ''"#{?${ofTab "#{@daneel_host}"},,Respawn}" R { ${sureTab "Respawn" ''respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off''} } "#{?${ofTab "#{@daneel_host}"},Close view,Kill}" X { if -F "${viewOfTab}" { run-shell -b "${program} close-view '${viewOfTab}' >/dev/null 2>&1; ${pkgs.tmux}/bin/tmux kill-pane -t '${viewOfTab}' >/dev/null 2>&1 || :" } { ${sureTab "Kill" ''kill-window -t "#{DANEEL_TAB}"''} } }''
   ];
   pressed = ''set-environment -ghF DANEEL_TAB "#{window_id}"'';
   # from a click: at the pointer; from prefix u (the current tab, no pointer): at its tab

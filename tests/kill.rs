@@ -73,8 +73,44 @@ fn killing_a_tab_asks_where_something_runs() {
     assert!(line.contains("· sh") && line.contains("· cat"), "{line}");
     d.out.press_when("lab:0", "Keep it", &["y"]);
     d.gone(&w);
-    // a view of another machine closes at once, and alone: a pane beside it stays (what tells a view is its command, as own.rs starts it)
+    // a view of another machine closes at once, and alone: a pane beside it stays (what tells a view is its command, as own.rs starts it).
+    // And by `daneel close-view` of that very pane (R1b), which the checks' stub daneel writes down (audit: nothing showed the menu called it).
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    // the program the menu runs, as the configuration names it: the stub if it writes a word down
+    let conf =
+        std::fs::read_to_string(std::env::var_os("DANEEL_TMUX_CONF").expect("the configuration"))
+            .expect("read");
+    assert!(
+        conf.contains(" close-view '"),
+        "the tab menu does not run close-view"
+    );
+    let program = conf
+        .split(" close-view ")
+        .next()
+        .and_then(|b| b.split_whitespace().last())
+        .map(|p| p.trim_start_matches(['{', '"', '\\']).to_owned())
+        .expect("the tab menu runs close-view");
+    let probe = d.here.root().join("probe.log");
+    let _ = d.here.sh(&format!(
+        "DANEEL_STUB_LOG='{}' '{program}' probe",
+        probe.display()
+    ));
+    let stub = std::fs::read_to_string(&probe).is_ok_and(|p| p.trim() == "probe");
+    // the checks say so beside the configuration (re-review: a probe that stopped working skipped the line's check quietly)
+    if std::env::var_os("DANEEL_TMUX_CONF_STUB").is_some() {
+        assert!(
+            stub,
+            "the checks' daneel is a stub, and {program} wrote nothing down"
+        );
+    }
     for beside in [false, true] {
+        let _ = std::fs::remove_file(&log);
         let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
         d.runs(&view, "cat");
         d.here
@@ -88,6 +124,14 @@ fn killing_a_tab_asks_where_something_runs() {
             !t.lines().any(|l| l == view)
         });
         assert_eq!(d.there(&w), beside);
+        // the checks' stub writes it down; a real daneel (.#tmux-conf) does not (re-review: a menu that never called it passed then)
+        if stub {
+            let ran = std::fs::read_to_string(&log).unwrap_or_default();
+            assert!(
+                ran.lines().any(|l| l == format!("close-view {view}")),
+                "{ran:?}"
+            );
+        }
         if beside {
             d.here.ok(&["kill-window", "-t", &w]);
         }

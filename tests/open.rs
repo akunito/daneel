@@ -1755,3 +1755,127 @@ fn next_and_back_keep_to_the_chain() {
         },
     );
 }
+
+/// R1b, "closing a view does not trigger a save": Close view first asks the agent there to end the view's client outright, so that no hook of
+/// the user's runs there (a hangup ran client-detached in 2 of 20 slowed rounds, and a save hooked on it with it). The pane here keeps the view's
+/// session name for that. Where the agent cannot (an agent of before, a name it does not know), the view is closed as before all the same.
+#[test]
+fn closing_a_view_runs_no_save_there() {
+    let Some(d) = Desk::new("oclose") else { return };
+    let log = d.lab.h.path("host-a-saves");
+    // A hangup ran these now and then (2 of 20 slowed rounds), not every time; that Close view went the agent's way is what it says ("the
+    // view is closed"), and that the agent's way runs no hook at all is held by tests/view.rs (the close way).
+    for i in [0, 9] {
+        let save = format!("run-shell \"echo saved >>{}\"", log.display());
+        d.lab.h.tmux(
+            "host-a",
+            &["set-hook", "-g", &format!("client-detached[{i}]"), &save],
+        );
+    }
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    let view = || {
+        let all = d.here(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{pane_id} #{@daneel_view_session}",
+        ]);
+        all.lines().find_map(|l| {
+            l.split_once(" _dnl_")
+                .map(|(p, n)| (p.to_owned(), format!("_dnl_{n}")))
+        })
+    };
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let (pane, name) = view().expect("the view's pane keeps its session's name");
+    assert!(
+        name[5..].bytes().all(|b| b.is_ascii_digit()) && name.len() > 5,
+        "{name}"
+    );
+    d.lab
+        .h
+        .tmux("host-a", &["has-session", "-t", &format!("={name}")]);
+    let said = d.here(&["run-shell", &format!("{daneel} close-view {pane}")]);
+    assert_eq!(
+        said.trim(),
+        "the view is closed",
+        "the agent there closed it"
+    );
+    d.no_view("host-a");
+    d.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
+        !t.lines().any(|l| l == pane)
+    });
+    d.lab.h.tmux("host-a", &["run-shell", "sleep 0.5"]);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
+    // a name the agent there does not know: closed as before
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let (pane, _) = view().expect("a view again");
+    d.here(&[
+        "set-option",
+        "-p",
+        "-t",
+        &pane,
+        "@daneel_view_session",
+        "_dnl_1",
+    ]);
+    let said = d.here(&["run-shell", &format!("{daneel} close-view {pane}")]);
+    assert!(said.contains("closed by a hangup"), "{said}");
+    d.no_view("host-a");
+    d.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
+        !t.lines().any(|l| l == pane)
+    });
+    // two views of one pane: close-view closes the one it is given, not the first of that target (audit)
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let (first, _) = view().expect("a view");
+    let target = d.here(&["display-message", "-p", "-t", &first, "#{@daneel_target}"]);
+    let (host, at) = target.trim().split_once('/').expect("host/server/pane");
+    let (server, pane) = at.split_once('/').expect("server/pane");
+    let line = format!("{daneel} view {host} {server} {pane}");
+    let second = d.here(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "main:8",
+        &line,
+    ]);
+    let second = second.trim().to_owned();
+    d.here(&["set-option", "-w", "-t", &second, "@daneel_host", "host-a"]);
+    d.here(&[
+        "set-option",
+        "-w",
+        "-t",
+        &second,
+        "@daneel_target",
+        target.trim(),
+    ]);
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &second,
+            "#{@daneel_view_session}",
+        ],
+        |t| t.starts_with("_dnl_"),
+    );
+    let said = d.here(&["run-shell", &format!("{daneel} close-view {second}")]);
+    assert_eq!(said.trim(), "the view is closed", "{said}");
+    d.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
+        !t.lines().any(|l| l == second)
+    });
+    assert!(
+        d.here(&["list-panes", "-a", "-F", "#{pane_id}"])
+            .lines()
+            .any(|l| l == first),
+        "the other view of that pane was closed too"
+    );
+}

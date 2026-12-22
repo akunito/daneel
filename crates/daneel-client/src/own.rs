@@ -565,14 +565,40 @@ pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(),
         .ok_or("that pane is gone")
 }
 
+/// The agent's `close` over the user's own login, before the pane here goes: a new connection, as views have no master to share.
+const CLOSE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The tab menu's Close view (R1b): the view in that very pane here (audit: by its target alone, another view of the same pane was closed),
+/// by the host and server its tab keeps (`@daneel_target`, host/server/pane).
+pub fn close_view_pane(config: &Config, here: &str) -> Result<&'static str, &'static str> {
+    let t = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            here,
+            "#{@daneel_target}\t#{window_id}",
+        ],
+        DEADLINE,
+    )
+    .ok_or("that pane is gone")?;
+    let (target, window) = t.trim().split_once('\t').ok_or("it is no view")?;
+    let mut parts = target.splitn(3, '/');
+    let (Some(host), Some(server), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err("it is no view");
+    };
+    close_pane(config, host, server, here, window)
+}
+
 /// Board 29's "Close view": the pane here that shows that one of another machine's (as `join` finds it), and its tab where it is
-/// alone in it. What somebody split off beside it stays, and the tab is one of here then (pane.nix `unview`).
+/// alone in it. What somebody split off beside it stays, and the tab is one of here then (pane.nix `unview`). Says which way it closed.
 pub fn close_view(
     config: &Config,
     host: &str,
     server: &str,
     pane: i64,
-) -> Result<(), &'static str> {
+) -> Result<&'static str, &'static str> {
     let target = format!("{host}/{server}/{pane}");
     let filter = view_of(&target);
     let what = "#{pane_id} #{window_id}";
@@ -580,6 +606,48 @@ pub fn close_view(
     let all = local_tmux(config, &all, DEADLINE).ok_or("tmux does not answer")?;
     let first = all.lines().next().and_then(|l| l.split_once(' '));
     let (view, window) = first.ok_or("not open here")?;
+    close_pane(config, host, server, view, window)
+}
+
+fn close_pane(
+    config: &Config,
+    host: &str,
+    server: &str,
+    view: &str,
+    window: &str,
+) -> Result<&'static str, &'static str> {
+    // R1b: first the agent there ends the view's client outright, as a hangup (the pane killed) lets the user's client-detached run now and then,
+    // and a save hooked there with it. An agent of before, a host that does not answer, a refusal, a view named as before or one that has ended
+    // already (its title `off|`, not asked: the panel would wait for nothing): closed by that hangup, and a hook of the user's may run then.
+    let seen = local_tmux(
+        config,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            view,
+            "#{@daneel_view_session}\t#{pane_title}",
+        ],
+        DEADLINE,
+    )
+    .unwrap_or_default();
+    let (named, title) = seen
+        .trim_end_matches('\n')
+        .split_once('\t')
+        .unwrap_or(("", ""));
+    let named = Some(named).filter(|n| {
+        !title.starts_with("off|")
+            && n.strip_prefix("_dnl_")
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    });
+    let how = match (named, config.enabled_hosts().find(|h| h.name == host)) {
+        (Some(name), Some(h))
+            if daneel_transport::close_view(config, h, server, name, CLOSE_DEADLINE).is_ok() =>
+        {
+            "the view is closed"
+        }
+        _ => "the view is closed by a hangup: a hook of yours may have run there",
+    };
     local_tmux(config, &["kill-pane", "-t", view], DEADLINE).ok_or("that tab is gone")?;
     // Daneel's tmux lines do this with a hook; where they are not loaded, or are an older one's, what is left would be in no list. The tab is
     // gone where the view was alone in it: nothing to say.
@@ -594,7 +662,7 @@ pub fn close_view(
         let options = [MIRROR_OPTION, TARGET, "allow-rename"].map(|o| [&unset[..], &[o]].concat());
         let _ = local_tmux(config, &options.join(&";"), DEADLINE);
     }
-    Ok(())
+    Ok(how)
 }
 
 /// One that is done has been seen. Only if it still is.

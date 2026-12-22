@@ -48,6 +48,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   menu counts|bar X       the bar's right-click menus (board 28), at column X; menu host NAME|@N X: a host's;
                           menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
+  close-view %PANE        close the view in that pane: its client there ends first, so that no hook of the user's runs there
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor [--host NAME]    check the configuration and every host, or that one (off or not)
@@ -643,6 +644,13 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
+        ["close-view", pane] if !a.json => {
+            let c = load(a)?;
+            let how = daneel_client::own::close_view_pane(&c, pane)
+                .map_err(|m| Error::new(Code::Unknown, m))?;
+            Ok(Output::ok(format!("{how}\n"), Value::Null))
+        }
+        #[cfg(feature = "client")]
         ["rename", window] if !a.json => {
             let c = load(a)?;
             // a line of the bar, in a popup without a border
@@ -1081,9 +1089,10 @@ fn run(a: &Args) -> Result<Output, Error> {
         | ["config", ..] => Err(usage("wrong arguments; try `daneel help`")),
         #[cfg(feature = "client")]
         [
-            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename" | "next"
-            | "back" | "palette" | "export" | "snooze" | "unsnooze" | "seen" | "toast" | "menu"
-            | "connect" | "alias" | "hide" | "show" | "fix" | "new" | "keys" | "theme",
+            "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename"
+            | "close-view" | "next" | "back" | "palette" | "export" | "snooze" | "unsnooze"
+            | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show" | "fix" | "new"
+            | "keys" | "theme",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

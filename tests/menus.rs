@@ -514,6 +514,8 @@ fn format_value(inner: &str) -> &'static str {
         (_, "mouse_x" | "mouse_y") => "17",
         (_, "session_id") => "$1",
         (i, "mouse_status_range") if i.starts_with("s/^h//") => "2",
+        // bar.nix viewOfTab: the view's pane of the tab (R1b's Close view)
+        (i, _) if i.starts_with("s| .*||:#{W:") => "%3",
         (_, "mouse_status_range") => "h2",
         _ => panic!("a format this test does not know: #{{{inner}}}"),
     }
@@ -618,7 +620,17 @@ fn the_nix_menus_run_through_the_parser() {
     eprintln!("subcommands: {verbs:?}");
     eprintln!("{found:?}");
     for verb in [
-        "menu", "panel", "palette", "next", "back", "rename", "seen", "snooze", "unsnooze", "toast",
+        "menu",
+        "panel",
+        "palette",
+        "next",
+        "back",
+        "rename",
+        "seen",
+        "snooze",
+        "unsnooze",
+        "toast",
+        "close-view",
     ] {
         assert!(verbs.contains(verb), "no invocation of `{verb}` found");
     }
@@ -812,6 +824,12 @@ fn every_run_shell_of_the_configuration_is_quiet() {
         "run-shell -b \"PROGRAM next\"",
         "if-shell \"PROGRAM seen\" { }",
         "if-shell -b 'PROGRAM seen' ''",
+        // re-review of R1b: a quote inside the command, before the program; and the aliases
+        "if-shell \"x=\\\"1\\\" PROGRAM seen\" ''",
+        "if-shell 'x=\"1\" PROGRAM seen' ''",
+        "if-shell \\\"x=\\\\\\\"1\\\\\\\" PROGRAM seen\\\" ''",
+        "if \"PROGRAM seen\" { }",
+        "run \"PROGRAM next\"",
     ] {
         let conf = format!("{conf}\nbind x {}\n", loud.replace("PROGRAM", program));
         assert_eq!(run_shells(&conf, program).1.len(), 1, "{loud}");
@@ -819,11 +837,55 @@ fn every_run_shell_of_the_configuration_is_quiet() {
 }
 
 /// How many shell lines with the program in them end quietly, and the ones that do not. `-C` is a tmux command, `if-shell -F` a format.
+/// The flags and the first argument of a tmux command line, by its own quote: `'` to the next `'`, `"` (or a configuration's `\"`) to the
+/// next one not escaped, a bare word to a blank (re-review: a `"` inside the command ended the cut before the program).
+fn first_argument(call: &str) -> &str {
+    let mut at = 0;
+    for w in call.split(' ') {
+        if !(w.starts_with('-') || w.parse::<f32>().is_ok() || w.is_empty()) {
+            break;
+        }
+        at += w.len() + 1;
+    }
+    let rest = &call[at.min(call.len())..];
+    let end = if let Some(r) = rest.strip_prefix('\'') {
+        r.find('\'').map(|e| e + 2)
+    } else if let Some(r) = rest.strip_prefix("\\\"") {
+        // `\"` whose backslash is no escaped one: an inner quote is `\\\"` there
+        let b = r.as_bytes();
+        (1..b.len())
+            .find(|&k| b[k] == b'"' && b[k - 1] == b'\\' && (k < 2 || b[k - 2] != b'\\'))
+            .map(|e| e + 3)
+    } else if let Some(r) = rest.strip_prefix('"') {
+        let b = r.as_bytes();
+        (0..b.len())
+            .find(|&k| b[k] == b'"' && (k == 0 || b[k - 1] != b'\\'))
+            .map(|e| e + 2)
+    } else {
+        rest.find(' ').or(Some(rest.len()))
+    };
+    &call[..at + end.unwrap_or(rest.len()).min(rest.len())]
+}
+
+/// How many shell lines with the program in them end quietly, and the ones that do not. `-C` is a tmux command, `if-shell -F` a format.
+/// The aliases too (`run`, `if`), where they stand as a command: at the start, or after a blank, `{` or `;`.
 fn run_shells(conf: &str, program: &str) -> (usize, Vec<String>) {
     let (mut quiet, mut loud) = (0, Vec::new());
-    for (word, not) in [("run-shell ", 'C'), ("if-shell ", 'F')] {
-        for call in conf.split(word).skip(1) {
+    for (word, not, run) in [
+        ("run-shell ", 'C', true),
+        ("if-shell ", 'F', false),
+        ("run ", 'C', true),
+        ("if ", 'F', false),
+    ] {
+        for (k, _) in conf.match_indices(word) {
+            if k > 0 && !matches!(conf.as_bytes()[k - 1], b' ' | b'{' | b';' | b'\n') {
+                continue;
+            }
+            let call = &conf[k + word.len()..];
             let call = call.lines().next().unwrap_or(call);
+            // an if-shell's command is its first argument: what follows on the line is its branches' (R1b: Close view's run-shell came after Kill's
+            // if-shell on one line and was read as that if-shell's)
+            let call = if run { call } else { first_argument(call) };
             let mut flags = call
                 .split(' ')
                 .take_while(|w| w.starts_with('-') || w.parse::<f32>().is_ok());
@@ -833,7 +895,7 @@ fn run_shells(conf: &str, program: &str) -> (usize, Vec<String>) {
             let Some(at) = call.find(program) else {
                 continue;
             };
-            if word == "run-shell " && call[at..].contains(">/dev/null 2>&1 || :") {
+            if run && call[at..].contains(">/dev/null 2>&1 || :") {
                 quiet += 1;
             } else {
                 loud.push(call[at..].chars().take(120).collect::<String>());

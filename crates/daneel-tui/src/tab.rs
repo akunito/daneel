@@ -15,7 +15,22 @@ const DEAF: Duration = Duration::from_secs(1);
 
 /// Until the pane is gone, or somebody closes it. It never connects again by itself.
 pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Result<(), Error> {
-    let (error, again) = match daneel_transport::view(config, host, server, pane) {
+    // R1b: the session there is named by this number, and the pane here keeps the name for Close view (`daneel-agent close`). Without one the
+    // agent names it as before, and Close view closes it as before.
+    let named = daneel_transport::view_number().unwrap_or_default();
+    if let (false, Some(here)) = (named.is_empty(), std::env::var_os("TMUX_PANE")) {
+        let session = format!("_dnl_{named}");
+        let set = [
+            "set-option",
+            "-p",
+            "-t",
+            &here.to_string_lossy(),
+            "@daneel_view_session",
+            &session,
+        ];
+        let _ = daneel_transport::local_tmux(config, &set, Duration::from_secs(2));
+    }
+    let (error, again) = match daneel_transport::view(config, host, server, pane, &named) {
         Ended::Well => return Ok(()),
         Ended::Broken(e) => (e, true),
         Ended::Gone(e) => (e, false),

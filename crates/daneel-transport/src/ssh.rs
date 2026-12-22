@@ -270,8 +270,18 @@ pub enum Ended {
     Gone(Error),
 }
 
-/// Shows a window of the host in this terminal, for as long as it lasts. `server` is `<pid>-<start time>`.
-pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
+/// The number a view's session there is named by, `_dnl_N` (R1b: Close view asks the agent to end that session's client): 64 random bits, so
+/// that two viewers never get one name; the agent refuses a name that is taken all the same.
+pub fn view_number() -> std::io::Result<String> {
+    use std::io::Read;
+    let mut b = [0u8; 8];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(u64::from_ne_bytes(b).to_string())
+}
+
+/// Shows a window of the host in this terminal, for as long as it lasts. `server` is `<pid>-<start time>`; `named`, the view's session number
+/// there (`view_number`), which an agent of before ignores.
+pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str) -> Ended {
     if host.streamed {
         let m =
             "its agent is sent along with every call: to show a pane it has to be installed there";
@@ -304,7 +314,7 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
         c.arg("-o").arg(o);
     }
     // `where`: its window's index and folder in the title too; an agent of before ignores the word
-    let call = quote::join([host.agent.as_str(), "view", server, pane, "where"]);
+    let call = quote::join([host.agent.as_str(), "view", server, pane, "where", named]);
     c.arg("--").arg(&host.ssh).arg(call);
     // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
     // write, no passthrough). ssh keeps the terminal on stdin: raw mode and the window's size are read there (OpenSSH 10.5p1: sshtty.c
@@ -370,6 +380,11 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
         )),
         Some(21) => Ended::Gone(error(Code::AgentError, "that pane is gone")),
         Some(22) => Ended::Broken(error(Code::TmuxDown, "no tmux server answers there")),
+        // the view's random name is there already (R1b): another one, by r
+        Some(23) => Ended::Broken(error(
+            Code::AgentError,
+            "a view of that name is there already",
+        )),
         Some(2) => Ended::Gone(error(
             Code::AgentMissing,
             "its daneel-agent is too old to show a pane",
@@ -382,19 +397,8 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str) -> Ended {
     }
 }
 
-/// What `daneel-agent history` printed: the server's id, a line per session of the pane's window, the fence, the text and the end line, or why
-/// there is none. Over the user's own login, as a view (the poller's key may only list panes); no terminal, never a question.
-pub fn history(
-    config: &Config,
-    host: &Host,
-    args: [&str; 5],
-    deadline: Duration,
-    max: usize,
-) -> Result<Vec<u8>, Error> {
-    if host.streamed {
-        let m = "its agent is sent along with every call: to export a pane it has to be installed there";
-        return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
-    }
+/// ssh over the user's own login, with no terminal and no question: as a view, as the poller's key may only list panes.
+fn own_login(config: &Config, host: &Host, call: &str) -> Command {
     let mut c = Command::new(&config.ssh_program);
     c.env("SSH_ASKPASS_REQUIRE", "never");
     if let Some(f) = &config.ssh_config {
@@ -419,8 +423,59 @@ pub fn history(
     ] {
         c.arg("-o").arg(o);
     }
-    let call = quote::join([host.agent.as_str(), "history"].into_iter().chain(args));
     c.arg("--").arg(&host.ssh).arg(call);
+    c
+}
+
+/// R1b's Close view: the agent there ends the view's tmux client outright (`daneel-agent close`), so that no hook of the user's runs, as a hangup
+/// lets client-detached run now and then. `Ok` only where it said it did; any other answer (an agent of before: unknown_verb) leaves the
+/// caller to close the view as before.
+pub fn close_view(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    name: &str,
+    deadline: Duration,
+) -> Result<(), Error> {
+    if host.streamed {
+        return Err(Error::new(
+            Code::AgentMissing,
+            "its agent is sent along with every call",
+        ));
+    }
+    let call = quote::join([host.agent.as_str(), "close", server, name]);
+    let f = run(&mut own_login(config, host, &call), deadline, 4096)
+        .map_err(|_| Error::new(Code::HostTimeout, "the host did not answer in time"))?;
+    if f.status.code() == Some(0) && f.stdout.starts_with(b"OK closed") {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&f.stdout);
+    let code = said
+        .lines()
+        .last()
+        .and_then(|l| l.strip_prefix("ERR "))
+        .filter(|c| daneel_proto::is_token(c, 64));
+    Err(Error::new(
+        Code::AgentError,
+        format!("its agent says {}", code.unwrap_or("nothing")),
+    ))
+}
+
+/// What `daneel-agent history` printed: the server's id, a line per session of the pane's window, the fence, the text and the end line, or why
+/// there is none. Over the user's own login, as a view (the poller's key may only list panes); no terminal, never a question.
+pub fn history(
+    config: &Config,
+    host: &Host,
+    args: [&str; 5],
+    deadline: Duration,
+    max: usize,
+) -> Result<Vec<u8>, Error> {
+    if host.streamed {
+        let m = "its agent is sent along with every call: to export a pane it has to be installed there";
+        return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
+    }
+    let call = quote::join([host.agent.as_str(), "history"].into_iter().chain(args));
+    let mut c = own_login(config, host, &call);
     let f = match run(&mut c, deadline, max) {
         Ok(f) => f,
         Err(RunError::Timeout) => {
