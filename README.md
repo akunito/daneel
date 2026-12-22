@@ -142,11 +142,12 @@ Shapes carry the state and colour only reinforces it. The same vocabulary appear
 - **error** — the agent stopped on a failure.
 - **done, unseen** — finished and not looked at yet (bold label). It becomes **seen** when any client shows the window, or with <kbd>x</kbd>; "seen" is stored once per tmux server, so all clients agree.
 - **working** — a turn is running. Static glyph, no spinner by default.
+- **runs** — no agent, but a program that is not a shell runs in the tab (a build, an editor): a dim ▸. ⧗ and "working" are an agent's alone.
 - **idle** — nothing to say; a done-and-seen agent counts as idle.
 
 ### Using it
 
-A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar, and a click on a count opens the panel with only those panes. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
+A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar (in tmux's own prompt where the terminal is narrower than 24 columns), and a click on a count opens the panel with only those panes. Kill and Respawn in a pill's menu and Close in a pane's menu ask first where something would be lost: a program that is not a shell, an agent in any state, several panes. A lone idle shell or a view goes at once, and if the tab changed while you were asked, nothing is done. A right-click elsewhere on the bar opens its own menu (new session, settings); on a machine that watches no other host yet it has Add a host… (<kbd>+</kbd>), and the panel says so. Settings › Hosts adds one with <kbd>+</kbd> too. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
 
 | | |
 |---|---|
