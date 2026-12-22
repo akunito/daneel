@@ -5,7 +5,7 @@
 //! escapes the labels and the title, which are plain text here (line.rs `everything_arrives_whole`).
 //!
 //! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
-//! yet"): never a key that silently does nothing.
+//! yet"): never a key that silently does nothing. Where the window is too short for the whole menu they are left out (`argv_for`).
 //! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
 use crate::line::{PanelArgs, Popup, ShellLine, TmuxLine, Value, drawn};
@@ -18,6 +18,9 @@ use std::fmt::Write;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(1);
+
+/// Rows that a window keeps beyond a menu's own, its border: measured on 3.8a, 17 items draw whole in 19 lines and 18 do not.
+const ROOM: u32 = 2;
 
 /// What was right-clicked (board 28): the counts, a host's chip, the rest of the bar.
 pub enum What<'a> {
@@ -64,7 +67,7 @@ pub fn open(
             "-c",
             client,
             concat!(
-                "#{pane_id}\t",
+                "#{window_height}\t#{pane_id}\t",
                 crate::client_key!(),
                 "\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}"
             ),
@@ -72,7 +75,8 @@ pub fn open(
         DEADLINE,
     )
     .ok_or_else(|| "that client is gone".to_owned())?;
-    let mut f = got.trim_end_matches('\n').splitn(5, '\t');
+    let mut f = got.trim_end_matches('\n').splitn(6, '\t');
+    let height = f.next().and_then(|h| h.parse().ok()).unwrap_or(u32::MAX);
     let pane = f
         .next()
         .filter(|p| p.starts_with('%'))
@@ -158,7 +162,7 @@ pub fn open(
         // current one (measured on 3.7b and 3.8a), and the tab menu may be of any tab
         At::Tab(_) => (pane, "W"),
     };
-    let argv = m.argv(client, x, target);
+    let argv = m.argv_for(client, x, target, height);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     local_tmux_opened(config, &args, Duration::from_millis(200))
         .map_err(|e| format!("tmux did not open the menu: {e}"))
@@ -173,6 +177,8 @@ pub enum Entry {
         key: &'static str,
         run: TmuxLine,
         grey: bool,
+        /// Greyed for "not built yet": left out where the client is too short for the whole menu.
+        unbuilt: bool,
     },
     Line,
 }
@@ -265,6 +271,7 @@ fn item(label: impl Into<String>, key: &'static str, run: TmuxLine) -> Entry {
         key,
         run,
         grey: false,
+        unbuilt: false,
     }
 }
 
@@ -275,6 +282,18 @@ fn grey(label: impl Into<String>, key: &'static str) -> Entry {
         key,
         run: TmuxLine::default(),
         grey: true,
+        unbuilt: false,
+    }
+}
+
+/// Greyed because the feature is not built: the one kind that a short screen drops (`Menu::argv_for`).
+fn grey_unbuilt(label: &str, key: &'static str) -> Entry {
+    Entry::Item {
+        label: format!("{label} · not built yet"),
+        key,
+        run: TmuxLine::default(),
+        grey: true,
+        unbuilt: true,
     }
 }
 
@@ -436,15 +455,15 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
                 "1",
                 r.run(&["export", id, "--format", "txt"]),
             ),
-            grey("Markdown transcript · not built yet", "2"),
+            grey_unbuilt("Markdown transcript", "2"),
             item(
                 "Rebuilt screen · its colours",
                 "3",
                 r.run(&["export", id, "--format", "ansi"]),
             ),
             Entry::Line,
-            grey("View it in a tab · not built yet", "v"),
-            grey("Copy as Markdown · not built yet", "y"),
+            grey_unbuilt("View it in a tab", "v"),
+            grey_unbuilt("Copy as Markdown", "y"),
             Entry::Line,
             grey(format!("saved to {}", dir), ""),
         ],
@@ -591,6 +610,18 @@ impl Menu {
     /// status line.
     /// `x`: a column, or `W` at the tab of `target` (a window); `target`: where the items run.
     pub fn argv(&self, client: &str, x: &str, target: &str) -> Vec<String> {
+        self.argv_for(client, x, target, u32::MAX)
+    }
+
+    /// The same for a window `height` rows tall: below what the whole menu needs (`ROOM`), the items greyed for "not built yet" and the
+    /// rule beside them are left out, and every other item stays. tmux draws nothing of a menu that does not fit (measured on 3.8a).
+    pub fn argv_for(&self, client: &str, x: &str, target: &str, height: u32) -> Vec<String> {
+        let short = self
+            .entries
+            .iter()
+            .any(|e| matches!(e, Entry::Item { unbuilt: true, .. }))
+            && u32::try_from(self.entries.len())
+                .map_or(true, |rows| height < rows.saturating_add(ROOM));
         let c = |v: u32| format!("#{v:06x}");
         let mut a: Vec<String> = [
             "display-menu",
@@ -630,15 +661,26 @@ impl Menu {
             drawn(&self.title, 1)
         );
         a.push(last_arg(&t).into_owned());
+        // short: a rule is held back until an item follows it and never doubled, so that a dropped group leaves no empty one
+        let mut rule = false;
+        let mut any = false;
         for e in &self.entries {
             match e {
+                Entry::Line if short => rule = any,
                 Entry::Line => a.push(String::new()),
+                Entry::Item { unbuilt: true, .. } if short => {}
                 Entry::Item {
                     label,
                     key,
                     run,
                     grey,
+                    ..
                 } => {
+                    if rule {
+                        a.push(String::new());
+                        rule = false;
+                    }
+                    any = true;
                     let dash = if *grey { "-" } else { "" };
                     let shown = format!("{dash}{}", drawn(label, 1));
                     // an alias may end in `;`, where tmux would end the menu: "ambiguous command", and it never opened again (audit of R3)
@@ -858,6 +900,7 @@ mod tests {
                         key,
                         run,
                         grey,
+                        ..
                     } if *key == "H" && !grey => Some((label.clone(), run.as_str().to_owned())),
                     _ => None,
                 })
@@ -1046,6 +1089,43 @@ mod tests {
         for (got, want) in made {
             assert_eq!(got, want);
         }
+    }
+
+    /// A short client: what is greyed for "not built yet" and the rule that only held it go; the rest stays, a rule never doubled or at an end.
+    #[test]
+    fn a_short_client_gets_no_unbuilt_item() {
+        let e = export("host-a", "w", "@1", "/x", &R);
+        let rows = u32::try_from(e.entries.len()).expect("small");
+        let full = e.argv_for("c", "1", "%3", rows + ROOM);
+        assert_eq!(full, e.argv("c", "1", "%3"));
+        assert_eq!(
+            full.iter().filter(|w| w.ends_with("not built yet")).count(),
+            3
+        );
+        let short = e.argv_for("c", "1", "%3", rows + ROOM - 1);
+        assert_eq!(
+            short.iter().filter(|w| w.contains("not built yet")).count(),
+            0,
+            "{short:?}"
+        );
+        for kept in [
+            "Plain text · the pane",
+            "Rebuilt screen · its colours",
+            "-saved to /x",
+        ] {
+            assert!(short.iter().any(|w| w == kept), "{kept}: {short:?}");
+        }
+        let at = short
+            .iter()
+            .position(|w| w == "Plain text · the pane")
+            .expect("there");
+        // Plain text, Rebuilt screen, one rule (a word), saved to: three words an item
+        assert_eq!(short.len() - at, 3 + 3 + 1 + 3, "{short:?}");
+        let c = counts(&[], None, &R);
+        let rows = u32::try_from(c.entries.len()).expect("small");
+        // Notifications… is built since the missed list (2026-12-22): the counts menu has no unbuilt item, so a short one is the same
+        let short = c.argv_for("c", "1", "%3", rows + ROOM - 1);
+        assert_eq!(short, c.argv("c", "1", "%3"));
     }
 
     /// Audit of R3: tmux ends a command at a word's last `;`.

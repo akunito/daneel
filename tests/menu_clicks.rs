@@ -9,7 +9,7 @@
 #[path = "support/desk.rs"]
 mod desk;
 
-use desk::{SEE, desk};
+use desk::{READY, SEE, desk};
 
 /// A right click opens the pane menu and leaves it open, wherever in the pane: with no room below, tmux put it under the pointer, and the
 /// release of that same click closed it (found 2026-12-21, in the lowest rows of every screen).
@@ -126,4 +126,66 @@ fn the_menu_of_split_stays_open() {
         d.out.wait(&SEE, |t| !t.contains("Right"));
     }
     assert_eq!(d.here.ok(&["list-panes"]).lines().count(), 1);
+}
+
+/// Rows that the tab menu has with every item (and rules), and the pane menu: the client's own lines beyond them are `ROOM` (bar.nix `unbuilt`).
+const TAB_ROWS: usize = 20;
+const PANE_ROWS: usize = 7;
+const ROOM: usize = 2;
+/// The client of `w` columns whose window is `rows` lines tall: the bar takes its own lines from the client's.
+fn window_of(d: &desk::Desk, w: usize, rows: usize) {
+    d.size(w, 30);
+    let got = d.here.ok(&[
+        "display-message",
+        "-p",
+        "-c",
+        &d.here.ok(&["list-clients", "-F", "#{client_name}"]),
+        "#{e|-|:#{client_height},#{window_height}}",
+    ]);
+    let bar: usize = got.trim().parse().expect("a number");
+    d.size(w, rows + bar);
+    d.here.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{window_height}"],
+        |t| t.trim() == rows.to_string(),
+    );
+}
+const UNBUILT: [&str; 5] = ["View only", "Peek", "Move to", "Fork here", "Swap with"];
+
+/// The tab menu of a client one line under what it needs: no item that is not built, and New session…, Respawn, Kill and the border are on
+/// the screen (measured on 3.8a: at 45x20 the whole menu was cut below its Snooze row and its last rows were out of reach); with the room, as before.
+#[test]
+fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
+    let Some(d) = desk("tabshort") else { return };
+    for (h, built) in [(TAB_ROWS + ROOM - 1, false), (TAB_ROWS + ROOM, true)] {
+        window_of(&d, 45, h);
+        d.out.press_when("lab:0", READY, &["C-b", "u"]);
+        let seen = d.out.wait(&SEE, |t| t.contains("Kill"));
+        for item in ["New session…", "Respawn", "Kill", "Rename…"] {
+            assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
+        }
+        let last = seen.lines().rev().find(|l| l.contains('╰'));
+        assert!(last.is_some(), "{h} rows, no bottom border:\n{seen}");
+        for item in UNBUILT {
+            assert_eq!(seen.contains(item), built, "{h} rows, {item}:\n{seen}");
+        }
+        d.out.press_when("lab:0", "Kill", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Kill"));
+    }
+}
+
+/// The pane menu the same: Peek goes on a screen one line short of it, Close pane stays.
+#[test]
+fn the_pane_menu_drops_what_is_not_built_on_a_short_screen() {
+    let Some(d) = desk("paneshort") else { return };
+    for (h, built) in [(PANE_ROWS + ROOM - 1, false), (PANE_ROWS + ROOM, true)] {
+        window_of(&d, 80, h);
+        d.right_click(10, 2, "Close pane");
+        let seen = d.out.wait(&SEE, |t| t.contains("Close pane"));
+        for item in ["Clicks go to the app", "Swap with", "Break out", "╰"] {
+            assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
+        }
+        assert_eq!(seen.contains("Peek"), built, "{h} rows:\n{seen}");
+        d.out.press_when("lab:0", "Close pane", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Close pane"));
+    }
 }

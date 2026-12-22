@@ -106,11 +106,15 @@ let
   ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
   # its columns, for the layout: " " + " ctx " + the digits + "% "
   ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
+  # A menu of `rows` rows (items and rules as drawn) is drawn from a window of rows + 2 lines, its border; with fewer tmux draws it cut or not at
+  # all (measured on 3.8a: 17 items in 19 lines, 18 cut; the bar's lines are not the window's). The items greyed for "not built yet" are
+  # then no items (a name that expands to nothing is none, measured), the rest as it is: Open here, Respawn and Kill never depend on it.
+  unbuilt = rows: label: ''"#{?#{e|<|:#{window_height},${toString (rows + 2)}},,-${label}}"'';
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
   };
 
   drag = import ./drag.nix {
@@ -417,12 +421,13 @@ let
     asked = true;
     inherit verb yes;
   };
+  tabRows = 20;
   menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
     ''"Open here" "" { select-window -t "#{DANEEL_TAB}" }''
-    ''"-View only · not built yet" v "" "-Peek · not built yet" Space "" ""''
-    ''"-Move to ▸ · not built yet" m "" "-Fork here… · not built yet" f ""''
+    '' ${unbuilt tabRows "View only · not built yet"} v "" ${unbuilt tabRows "Peek · not built yet"} Space "" ""''
+    '' ${unbuilt tabRows "Move to ▸ · not built yet"} m "" ${unbuilt tabRows "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     ''"#{?${ofTab (is "done")},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
@@ -433,7 +438,7 @@ let
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
     ''"#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
-    ''"-Swap with… · not built yet" s ""''
+    '' ${unbuilt tabRows "Swap with… · not built yet"} s ""''
     ''"#{?${ofTab "#{window_start_flag}"},-,}Swap left" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?${ofTab "#{window_end_flag}"},-,}Swap right" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the

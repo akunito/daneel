@@ -15,7 +15,7 @@
 # and a window's own is put back by the undo.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
+  inherit (bar) ui ground text active dim working asks done error menuStyle unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -96,6 +96,7 @@ let
   late = lib.replaceStrings [ "#" ] [ "##" ];
   # At most half a window with its frame, so that there is room for it beside the pointer (from 66 columns: the longest item, a ticked one, has 31).
   menuTitle = "#{=/#{e|-|:#{e|/|:#{window_width},2},8}/…:pane #{pane_index} · ${program} · ${folder}}";
+  paneRows = 7;
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]${menuTitle}" -t = -x "${beside}" -y "${below}"''
@@ -103,7 +104,7 @@ let
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
     ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},,-}Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
     # a pane of another machine's (board Peek, not built yet)
-    ''"-Peek · not built yet" Space "" ""''
+    '' ${unbuilt paneRows "Peek · not built yet"} Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
