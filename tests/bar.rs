@@ -1782,6 +1782,11 @@ fn a_new_ask_is_a_toast() {
 
 /// The panel in a window of the outer server (main:2), 120x30, as a person would have it open.
 fn start_panel(l: &Lab) {
+    start_panel_in(l, "main:2");
+}
+
+/// The same in another window of the outer server.
+fn start_panel_in(l: &Lab, window: &str) {
     let env: Vec<String> = l
         .daneel(&[])
         .get_envs()
@@ -1801,11 +1806,73 @@ fn start_panel(l: &Lab) {
             .join(" "),
         env!("CARGO_BIN_EXE_daneel")
     );
-    l.h.tmux("outer", &["new-window", "-d", "-t", "main:2", &cmd]);
+    l.h.tmux("outer", &["new-window", "-d", "-t", window, &cmd]);
     l.h.tmux(
         "outer",
-        &["resize-window", "-t", "main:2", "-x", "120", "-y", "30"],
+        &["resize-window", "-t", window, "-x", "120", "-y", "30"],
     );
+}
+
+/// The Panel phase's done-when: marking seen on one client clears it on all. Seen is the option of the pane on this machine's tmux server
+/// (own.rs seen), so `x` in one panel is gone from both clients' bars and from a second panel, within the bar's bound of R1a (2.5 s).
+#[test]
+fn seen_on_one_client_is_seen_on_all() {
+    let Some(l) = Lab::bar("seentwo", POLL, true) else {
+        return;
+    };
+    let _s = l.service();
+    l.both_show("");
+    l.set_state("host-c", "done");
+    l.both_show("✓1");
+    start_panel_in(&l, "main:2");
+    start_panel_in(&l, "main:3");
+    let row = |w: &str| l.h.tmux("outer", &["capture-pane", "-p", "-t", w]);
+    for w in ["main:2", "main:3"] {
+        daneel_lab::until(
+            "the done row",
+            Duration::from_secs(15),
+            Duration::from_millis(10),
+            || {
+                let t = row(w);
+                if t.contains("✓ host-c 0") {
+                    Ok(())
+                } else {
+                    Err(t)
+                }
+            },
+        );
+    }
+    l.h.press_when("outer", "main:2", "✓ host-c 0", &["x"]);
+    let t = Instant::now();
+    let mut took = [Duration::ZERO; 2];
+    for (w, d) in took.iter_mut().enumerate() {
+        l.wait_bar(w, "seen", |b| b == Some(""));
+        *d = t.elapsed();
+    }
+    daneel_lab::until(
+        "the second panel",
+        Duration::from_secs(15),
+        Duration::from_millis(10),
+        || {
+            let s = row("main:3");
+            if s.contains("✓ host-c 0") {
+                Err(s)
+            } else {
+                Ok(())
+            }
+        },
+    );
+    let panel = t.elapsed();
+    let bound = Duration::from_millis(2500);
+    assert!(
+        took.iter().all(|d| *d <= bound) && panel <= bound,
+        "bars {took:?}, second panel {panel:?}"
+    );
+    let opt = l.h.tmux(
+        "host-c",
+        &["show-options", "-pqv", "-t", "main:0", "@claude"],
+    );
+    assert!(opt.is_empty(), "the pane still says {opt:?}");
 }
 
 /// Waits until the panel's screen satisfies `pred`.

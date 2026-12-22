@@ -49,7 +49,7 @@ Inspirado en Herdr:
 - **Catálogo de equipos con estado en vivo** — cada equipo aparece en línea, reconectando, dormido, apagado o con la autenticación fallida, y cada sesión con el estado de su agente. Cuando un equipo desaparece, su último árbol conocido sigue visible, atenuado, con la antigüedad de la última foto; los datos viejos nunca se muestran como vivos.
 - **Vista estrecha** — a 64 columnas o menos la barra pasa a dos filas de estado con un selector, así la misma herramienta funciona en el cliente SSH de un móvil.
 - **Reintentos escalonados** — de 0,5 s hasta 120 s entre intentos, que vuelven a empezar tras 60 s de conexión estable, y un reintento 2 s después de que el equipo despierte.
-- **Estado «visto»** — un agente que terminó sigue marcado como nuevo hasta que lo miras. En Daneel «visto» se guarda por servidor tmux, no por cliente: en cuanto cualquier cliente muestra esa ventana, o pulsas <kbd>x</kbd>, queda visto en todas partes.
+- **Estado «visto»** — un agente que terminó sigue marcado como nuevo hasta que lo marcas visto: <kbd>x</kbd> en el panel, Mark seen en el menú de la pestaña, o `daneel seen`. Abrir como vista el agente de otro equipo lo marca visto allí. En Daneel «visto» se guarda por servidor tmux, no por cliente: marcado una vez, queda visto en todos los clientes de ese servidor. Mostrar una ventana de este equipo no lo marca visto.
 - **Aviso con retraso y nueva comprobación** — antes de enviar un aviso se vuelve a comprobar el estado, así un agente que pregunta y recibe respuesta en segundos no te molesta.
 - **Compatibilidad del protocolo por capacidades anunciadas**, no por número de versión exacto, y una foto nueva siempre que se pierden eventos.
 
@@ -140,7 +140,7 @@ La forma lleva el estado y el color solo lo refuerza. El mismo vocabulario apare
 
 - **pregunta** — bloqueado por un permiso, una pregunta o una autenticación; la autenticación va por delante de las otras.
 - **error** — el agente se paró por un fallo.
-- **terminado, sin ver** — acabó y nadie lo ha mirado (etiqueta en negrita). Pasa a **visto** cuando cualquier cliente muestra la ventana, o con <kbd>x</kbd>; «visto» se guarda una sola vez por servidor tmux, así todos los clientes coinciden.
+- **terminado, sin ver** — acabó y nadie lo ha mirado (etiqueta en negrita). Pasa a **visto** con <kbd>x</kbd> en el panel, Mark seen en el menú de la pestaña o `daneel seen` (en los agentes de este equipo; los de otro equipo pasan a visto al abrirlos como vista), no por mostrarse; «visto» se guarda una sola vez por servidor tmux, así todos los clientes coinciden.
 - **trabajando** — un turno en marcha. Símbolo fijo, sin animación por defecto.
 - **ejecuta** — ningún agente, pero en el panel activo de la pestaña corre un programa que no es un shell (una compilación, un editor): un ▸ tenue. Un script que ejecuta un shell (`sh ./build.sh`) se lee como ese shell, porque tmux lo nombra así; Kill pregunta por él mientras ejecuta un programa (no mientras espera en el propio shell, en `read` o `wait`). ⧗ y «trabajando» son solo de un agente.
 - **inactivo** — nada que decir; un agente terminado y visto cuenta como inactivo.

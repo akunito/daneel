@@ -186,6 +186,32 @@ pub struct Server {
     sock: String,
 }
 
+/// `Server::press_when` and `Hosts::press_when`: one place sends the keys, which the guard of blind presses counts as this file's one.
+#[track_caller]
+pub(crate) fn press_when(
+    tmux: impl Fn(&[&str]) -> String,
+    pane: &str,
+    when: &str,
+    keys: &[&str],
+) -> String {
+    assert!(!when.trim().is_empty(), "press_when waits for nothing");
+    let seen = until(
+        &format!("{when:?} on {pane}"),
+        Duration::from_secs(5),
+        Duration::from_millis(5),
+        || {
+            let got = tmux(&["capture-pane", "-p", "-t", pane]);
+            if got.contains(when) {
+                Ok(got)
+            } else {
+                Err(got)
+            }
+        },
+    );
+    tmux(&[&["send-keys", "-t", pane], keys].concat());
+    seen
+}
+
 impl Server {
     pub fn start(name: &str) -> Self {
         let root = LabRoot::new(name);
@@ -235,10 +261,7 @@ impl Server {
     /// to the wrong place, in at least five tests that were red only on a slow machine (audit of 2026-12-21, R7). Returns that screen.
     #[track_caller]
     pub fn press_when(&self, pane: &str, when: &str, keys: &[&str]) -> String {
-        assert!(!when.trim().is_empty(), "press_when waits for nothing");
-        let seen = self.wait(&["capture-pane", "-p", "-t", pane], |t| t.contains(when));
-        self.ok(&[&["send-keys", "-t", pane], keys].concat());
-        seen
+        press_when(|a| self.ok(a), pane, when, keys)
     }
 
     /// Polls a tmux command until its output satisfies `pred` (frames and hooks are asynchronous); panics with the last output after 5 s.

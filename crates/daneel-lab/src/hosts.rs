@@ -289,6 +289,12 @@ impl Hosts {
         }
     }
 
+    /// `Server::press_when` on a host's server: the keys once `when` is on the pane's screen.
+    #[track_caller]
+    pub fn press_when(&self, host: &str, pane: &str, when: &str, keys: &[&str]) -> String {
+        crate::press_when(|a| self.tmux(host, a), pane, when, keys)
+    }
+
     pub fn tmux(&self, host: &str, args: &[&str]) -> String {
         let out = self
             .tmux_command(host)
