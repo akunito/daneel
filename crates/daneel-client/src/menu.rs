@@ -394,6 +394,22 @@ pub(crate) fn fix_popup(program: &str, at: usize, from: Option<&str>) -> Popup {
     asks("what to do", 80, 60, line)
 }
 
+/// Peek's popup (board 45, B): 80 % × 80 %, the header in its border with the keys (no size note); `daneel peek` closes it with its key, and
+/// an error stays to be read (-E -E). `title` plain text: `peek HOST N name`.
+pub(crate) fn peek_popup(program: &str, host: &str, server: &str, pane: i64, title: &str) -> Popup {
+    let pane = pane.to_string();
+    Popup {
+        closes: true,
+        wide: 80,
+        height: 80,
+        title: Some(std::borrow::Cow::Owned(format!(
+            "{title} · live, read-only · ⏎ open · v view only · esc"
+        ))),
+        named: true,
+        line: ShellLine::new([program, "peek", host, server, &pane]),
+    }
+}
+
 /// Boards 37-40's settings popup (80% × 84%, board 37), at a section or the first.
 pub(crate) fn settings_popup(program: &str, section: &str) -> Popup {
     let at = (!section.is_empty()).then_some(section);
@@ -443,7 +459,7 @@ fn asks(title: &'static str, wide: u8, height: u32, line: ShellLine) -> Popup {
         closes: true,
         wide,
         height,
-        title: Some(title),
+        title: Some(std::borrow::Cow::Borrowed(title)),
         named: true,
         line,
     }
@@ -1082,7 +1098,11 @@ mod tests {
     #[test]
     fn the_popups_are_the_boards() {
         let p = "/bin/daneel";
-        let of = |x: Popup| (x.closes, x.named, x.wide, x.height, x.title, x.line);
+        let of = |x: Popup| {
+            let title = x.title.map(std::borrow::Cow::into_owned);
+            (x.closes, x.named, x.wide, x.height, title, x.line)
+        };
+        let t = |s: &str| Some(s.to_owned());
         let line = |w: &[&str]| ShellLine::new([p].iter().chain(w).copied());
         let made = [
             (
@@ -1092,7 +1112,7 @@ mod tests {
                     true,
                     80,
                     60,
-                    Some("what to do"),
+                    t("what to do"),
                     line(&["fix", "--popup", "@2"]),
                 ),
             ),
@@ -1103,13 +1123,13 @@ mod tests {
                     true,
                     80,
                     60,
-                    Some("what to do"),
+                    t("what to do"),
                     line(&["fix", "--popup", "--from", "panel", "@2"]),
                 ),
             ),
             (
                 of(settings_popup(p, "")),
-                (true, true, 80, 84, Some("settings"), line(&["settings"])),
+                (true, true, 80, 84, t("settings"), line(&["settings"])),
             ),
             (
                 of(settings_popup(p, "hosts")),
@@ -1118,13 +1138,13 @@ mod tests {
                     true,
                     80,
                     84,
-                    Some("settings"),
+                    t("settings"),
                     line(&["settings", "hosts"]),
                 ),
             ),
             (
                 of(setup_popup(p)),
-                (true, true, 90, 90, Some("setup"), line(&["setup", "hosts"])),
+                (true, true, 90, 90, t("setup"), line(&["setup", "hosts"])),
             ),
             (
                 of(new_popup(p, None)),
@@ -1133,7 +1153,7 @@ mod tests {
                     true,
                     90,
                     80,
-                    Some("new session"),
+                    t("new session"),
                     line(&["new", "--popup"]),
                 ),
             ),
@@ -1144,14 +1164,26 @@ mod tests {
                     true,
                     90,
                     80,
-                    Some("new session"),
+                    t("new session"),
                     line(&["new", "--popup", "--on", "@3"]),
+                ),
+            ),
+            // Peek (board 45): the keys in its border; a name of another machine is plain text there, the popup's own expansion aside
+            (
+                of(peek_popup(p, "host-b", "1-2", 5, "peek host-b 4 #{pid}")),
+                (
+                    true,
+                    true,
+                    80,
+                    80,
+                    t("peek host-b 4 #{pid} · live, read-only · ⏎ open · v view only · esc"),
+                    line(&["peek", "host-b", "1-2", "5"]),
                 ),
             ),
             // it stays when doctor ends
             (
                 of(doctor_popup(p)),
-                (false, false, 90, 80, Some("doctor"), line(&["doctor"])),
+                (false, false, 90, 80, t("doctor"), line(&["doctor"])),
             ),
         ];
         for (got, want) in made {

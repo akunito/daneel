@@ -210,6 +210,8 @@ impl Panel {
         };
         match d {
             Do::Open if local => None,
+            // this machine's own too: its built-in agent shows it (daneel-transport peek_here)
+            Do::Peek if local => None,
             // View only is a view (board 45): of a pane of this machine there is none, Enter goes to it
             Do::View if local || here => Some(Cow::Borrowed("it runs here: Enter goes to it")),
             // own::view refuses it (audit): what would be typed in the view it goes to reaches that machine; said before the key (F3)
@@ -217,10 +219,12 @@ impl Panel {
                 "a view to type into is open for it: Enter goes to it",
             )),
             // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
-            Do::Open | Do::View if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
-                "its agent is sent along with every call: to show a pane it has to be installed there",
-            )),
-            Do::Open | Do::View => match state_of(h, self.own.name.as_deref()) {
+            Do::Open | Do::View | Do::Peek if self.streamed.contains(&h.name) => {
+                Some(Cow::Borrowed(
+                    "its agent is sent along with every call: to show a pane it has to be installed there",
+                ))
+            }
+            Do::Open | Do::View | Do::Peek => match state_of(h, self.own.name.as_deref()) {
                 HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
                 HostState::Online => no_server(),
                 HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
@@ -285,6 +289,17 @@ impl Panel {
                 host: h.name.clone(),
                 server: server?,
                 pane: p.pane_id,
+            }),
+            Do::Peek => then(Then::PeekAt {
+                host: h.name.clone(),
+                server: server?,
+                pane: p.pane_id,
+                title: format!(
+                    "peek {} {} {}",
+                    self.label(&h.name),
+                    p.window,
+                    p.window_name
+                ),
             }),
             Do::Rename => Some(Can::Rename {
                 to: match self.local() {
@@ -885,9 +900,11 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        for d in [Do::Peek, Do::Move, Do::Fork, Do::Continue] {
+        for d in [Do::Move, Do::Fork, Do::Continue] {
             assert_eq!(why(&p, d), not_built, "{d:?}");
         }
+        // Peek of this machine's pane: its built-in agent shows it
+        assert_eq!(why(&p, Do::Peek), None);
         // View only is a view: none of a pane of here
         assert_eq!(
             why(&p, Do::View).as_deref(),
@@ -1001,8 +1018,8 @@ mod tests {
         p.key(Key::Char('.'));
         assert_eq!(p.menu.as_ref().map(|m| m.at), Some(0), "Open here first");
         p.key(Key::Down);
-        // View, Peek, Move, Fork, Continue are not built: Rename is next
-        assert_eq!(p.menu.as_ref().map(|m| ITEMS[m.at]), Some(Some(Do::Rename)));
+        // View only is none of this machine's pane: Peek is next
+        assert_eq!(p.menu.as_ref().map(|m| ITEMS[m.at]), Some(Some(Do::Peek)));
         p.key(Key::Up);
         p.key(Key::Up);
         assert_eq!(
@@ -1034,7 +1051,7 @@ mod tests {
         v.keys = Keymap::preset("vim").expect("there is one");
         v.key(Key::Char('.'));
         v.key(Key::Char('j'));
-        assert_eq!(v.menu.as_ref().map(|m| ITEMS[m.at]), Some(Some(Do::Rename)));
+        assert_eq!(v.menu.as_ref().map(|m| ITEMS[m.at]), Some(Some(Do::Peek)));
     }
 
     /// The menu is of one pane: when the list no longer has it selected, the menu goes.
@@ -1765,8 +1782,8 @@ mod tests {
             for h in [3, 6, 12, 17, 19, 24, 25, 26, 27, 40] {
                 let mut p = on("host-a", 1);
                 p.key(Key::Char('.'));
-                // Rename, then Snooze (Mark seen is dim)
-                for _ in 0..2 {
+                // Peek, Rename, then Snooze (Mark seen is dim)
+                for _ in 0..3 {
                     p.key(Key::Down);
                 }
                 let t = text(&mut p, w, h);

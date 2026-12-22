@@ -2053,6 +2053,57 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
     assert_eq!(views().len(), 1, "{:?}", views());
 }
 
+/// The panel's ␣ (board 45): the panel goes and Peek's popup comes, its header and keys in its border; Escape closes it with nothing left
+/// there, and from the next one Enter opens the pane in a tab.
+#[test]
+fn space_in_the_panel_peeks() {
+    let Some(d) = Desk::new("opkp") else { return };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    // a peek shows it, and shown is seen: done the first time, a row without its ✓ the second
+    for (key, row) in [("Escape", "✓ host-b 1 mine"), ("Enter", "1 mine")] {
+        d.here(&[
+            "new-window",
+            "-t",
+            "main:5",
+            env!("CARGO_BIN_EXE_daneel"),
+            "panel",
+        ]);
+        d.out.press_when("lab:0", row, &["Space"]);
+        // tmux clips a title at its border: at this width the header ends at "v view only"
+        d.sees(0, "peek host-b 1 mine · live, read-only · ⏎ open");
+        d.out.press_when("lab:0", "THIS IS host-b", &[key]);
+        d.wait(&["list-windows", "-a", "-F", "#{window_index}"], |w| {
+            !w.lines().any(|l| l == "5")
+        });
+        if key == "Escape" {
+            d.no_view("host-b");
+            let state = ["display-message", "-p", "-t", "main:1", "#{@claude}"];
+            assert_eq!(d.lab.h.tmux("host-b", &state), "idle", "seen by the peek");
+            assert!(
+                d.tabs().iter().all(|t| !t.ends_with(" host-b")),
+                "{:?}",
+                d.tabs()
+            );
+        }
+    }
+    d.wait(&["list-panes", "-a", "-F", "#{pane_start_command}"], |a| {
+        a.lines().any(|l| l.contains(" view host-b "))
+    });
+}
+
 /// Peek of this machine's own pane: the built-in agent's peek, attached from inside a pane of that same tmux; Enter goes to the pane itself.
 #[test]
 fn peek_of_this_machines_pane_goes_to_it() {

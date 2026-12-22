@@ -481,6 +481,43 @@ pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
     popup_later(config, &crate::menu::fix_popup(program, at, Some("panel")))
 }
 
+/// Peek (board 45): `daneel peek` in a popup of the panel's client, once the panel is gone (one popup a client); `title` plain text, the
+/// keys after it. At least 40×10 or none: a window of an agent is not to be read smaller.
+pub fn peek_later(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: i64,
+    title: &str,
+) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let size = [
+        "display-message",
+        "-p",
+        "-c",
+        &client.name,
+        "#{client_width} #{client_height}",
+    ];
+    let size = local_tmux(config, &size, DEADLINE).ok_or(NO_ANSWER)?;
+    let mut size = size
+        .split_whitespace()
+        .map(|n| n.parse::<u32>().unwrap_or(0));
+    let (w, h) = (size.next().unwrap_or(0), size.next().unwrap_or(0));
+    // as Popup::command sizes it: all of the client under 80 columns, else 80 %; 80 % of its height
+    let w = if w < 80 { w } else { w * 80 / 100 };
+    if w < 40 || h * 80 / 100 < 10 {
+        return Err("too small for a peek: 40×10 at least");
+    }
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    let popup = crate::menu::peek_popup(program, &host.name, server, pane, title);
+    let popup = TmuxLine::popup_on(&popup, &client.name);
+    let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
     let client = client(config)?;
     let popup = TmuxLine::popup_on(popup, &client.name);

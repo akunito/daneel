@@ -330,6 +330,20 @@ pub fn run(
                             // not told: the list goes on at the next start of the service, which forgets it anyway
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
+                        Then::PeekAt {
+                            host,
+                            server,
+                            pane,
+                            title,
+                        } => {
+                            let found = mine.enabled_hosts().find(|h| h.name == host);
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            match found.map(|h| own::peek_later(&mine, h, &server, pane, &title)) {
+                                Some(Ok(())) => return Ok(()),
+                                Some(Err(why)) => panel.say(why),
+                                None => panel.say("that machine is not in this configuration"),
+                            }
+                        }
                         Then::Look { host, server, pane } => {
                             let found = mine.enabled_hosts().find(|h| h.name == host);
                             let server = format!("{}-{}", server.pid, server.start_time);

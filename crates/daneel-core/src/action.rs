@@ -296,7 +296,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.peek",
         args: &[],
         risk: Risk::None,
-        summary: "a glance at the pane, read-only, no tab (not built yet)",
+        summary: "a glance at the pane, read-only, no tab",
         panel: true,
     },
     Action {

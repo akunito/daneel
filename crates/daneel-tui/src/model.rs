@@ -38,6 +38,13 @@ pub enum Then {
         server: i64,
         pane: i64,
     },
+    /// Peek (board 45): a pane of any host in a popup, read-only, no tab; `title` the popup's, plain text (a window's name of another machine).
+    PeekAt {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        title: String,
+    },
     /// View only (board 45): a view of a pane of another one whose keys reach nothing there.
     Look {
         host: String,

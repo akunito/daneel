@@ -194,15 +194,16 @@ pub(crate) struct Popup {
     /// In percent of the client; all of it under 80 columns (board 48).
     pub(crate) wide: u8,
     pub(crate) height: u32,
-    pub(crate) title: Option<&'static str>,
+    /// Plain text, drawn as it is: a `#` of it is no format (Peek's names a window of another machine).
+    pub(crate) title: Option<std::borrow::Cow<'static, str>>,
     /// DANEEL_CLIENT is set for its program.
     pub(crate) named: bool,
     pub(crate) line: ShellLine,
 }
 
 impl Popup {
-    /// Its options but for the client's, each as it is to arrive.
-    fn options(&self, width: String) -> Vec<(&'static str, String)> {
+    /// Its options but for the client's, each as it is to arrive after `n` expansions before display-popup's own.
+    fn options(&self, width: String, n: u32) -> Vec<(&'static str, String)> {
         use daneel_core::theme;
         let c = |v: u32| format!("#{v:06x}");
         let mut a = vec![
@@ -218,8 +219,9 @@ impl Popup {
         ];
         a.push(("-w", width));
         a.push(("-h", format!("{}%", self.height)));
-        if let Some(t) = self.title {
-            a.push(("-T", format!(" {t} ")));
+        // -T is a format, and then drawn, which reads a ## as one # once more (measured on 3.8a: `##{x` came as `#{x` at one expansion)
+        if let Some(t) = &self.title {
+            a.push(("-T", format!(" {} ", drawn(t, n + 1))));
         }
         a
     }
@@ -237,7 +239,7 @@ impl Popup {
         if self.closes {
             a.extend(["-E".to_owned(), "-E".to_owned()]);
         }
-        for (flag, v) in self.options(format!("{width}%")) {
+        for (flag, v) in self.options(format!("{width}%"), 0) {
             a.extend([flag.to_owned(), v]);
         }
         if self.named {
@@ -258,7 +260,7 @@ impl Popup {
         }
         // measured on 3.7b: a client of 70 columns got a popup of 70, one of 100 got the percentage
         let wide = format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{}%}}", self.wide);
-        for (flag, v) in self.options(wide) {
+        for (flag, v) in self.options(wide, n) {
             // the first expansion is for the width; a colour's # is before no letter that tmux knows
             let _ = write!(s, "{flag} {} ", word(&v));
         }
@@ -587,7 +589,7 @@ mod tests {
             closes: true,
             wide: 80,
             height: 60,
-            title: Some("t"),
+            title: Some("t".into()),
             named: true,
             line: line(),
         };
@@ -620,6 +622,26 @@ mod tests {
         let argv = popup().argv(client, None, 80);
         s.t.ok(&argv.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
+
+        // a title is plain text, a format or a style of it drawn as it is, both ways (Peek's names a window of another machine)
+        const TITLE: &str = "T #{pid} ##{x #[bg=red] %H $HOME";
+        // its program writes nothing: `out` is the next step's
+        let titled = || Popup {
+            closes: false,
+            title: Some(TITLE.into()),
+            line: ShellLine::new(["true"]),
+            ..popup()
+        };
+        s.clear();
+        let on = TmuxLine::popup_on(&titled(), client);
+        s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
+        s.eyes.press_when("lab:0", TITLE, &["Escape"]);
+        s.clear();
+        // display-popup from an argv waits for its popup to go, which this one does by Escape only
+        let argv = titled().argv(client, None, 80);
+        let mut waits = s.t.command().args(&argv).spawn().expect("spawn tmux");
+        s.eyes.press_when("lab:0", TITLE, &["Escape"]);
+        assert!(waits.wait().expect("wait").success());
 
         // a prompt: what is in it, and what is typed
         let asks = ShellLine::new([program, "ask", HOSTILE, LINES]);
