@@ -75,7 +75,17 @@
           util-linux
           zsh
           ;
+        # R1b: Daneel's save filter runs inside it (daneel-agent save-filter, at its post-save-layout hook); the tests save and restore with it, as packaged in nixpkgs
+        tmux-resurrect = pkgs.tmuxPlugins.resurrect;
       };
+
+      # tmux-resurrect's scripts run each other through `#!/usr/bin/env bash`, which a build sandbox has not: the lab's copy has its shebangs
+      # patched (all 20 slowed rounds saved nothing without it, 2026-12-22); a machine with /usr/bin/env runs the package as it is
+      resurrectLab = pkgs: pkgs.runCommand "tmux-resurrect-lab" { nativeBuildInputs = [ pkgs.bash ]; } ''
+        cp -r ${(toolsFor pkgs).tmux-resurrect}/share/tmux-plugins/resurrect "$out"
+        chmod -R u+w "$out"
+        patchShebangs "$out"
+      '';
 
       src = lib.fileset.toSource {
         root = ./.;
@@ -239,7 +249,7 @@
             grep -q ':/bin/sh$' "$TMPDIR/passwd"
             export DANEEL_LAB_SSHD="env LD_PRELOAD=${tools.nss_wrapper}/lib/libnss_wrapper.so NSS_WRAPPER_PASSWD=$TMPDIR/passwd NSS_WRAPPER_GROUP=/etc/group ${tools.openssh}/bin/sshd"
           '';
-          require = "export DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests";
+          require = "export DANEEL_REQUIRE_TMUX=1 DANEEL_REQUIRE_SSHD=1 DANEEL_REQUIRE_SHELLS=1 DANEEL_REQUIRE_TOML_TEST=1 DANEEL_TOML_TEST=${tools.toml-test.src}/tests DANEEL_RESURRECT=${resurrectLab pkgs}";
           rust = [
             tools.cargo
             tools.rustc
@@ -757,6 +767,7 @@
               )
             );
             DANEEL_TOML_TEST = "${tools.toml-test.src}/tests";
+            DANEEL_RESURRECT = "${resurrectLab pkgs}";
             # The pinned rustc's own library source, for scripts/check-darwin.
             DANEEL_RUST_SRC = "${pkgs.rustPlatform.rustLibSrc}";
             DANEEL_TMUX_ALT = lib.getExe tools.tmux-next;
