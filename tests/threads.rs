@@ -78,7 +78,7 @@ fn what_is_on_the_screen_says_it() {
     t.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "30"]);
     let run = |args: &str| {
         let line = format!(
-            "RUST_MIN_STACK={NONE} XDG_RUNTIME_DIR={0}/r TMUX_TMPDIR={0}/r {DANEEL} {args}; echo rc $?; exec sleep 1000",
+            "RUST_MIN_STACK={NONE} XDG_RUNTIME_DIR={0}/r TMUX_TMPDIR={0}/r DANEEL_VIEW_RO=0 {DANEEL} {args}; echo rc $?; exec sleep 1000",
             t.root().display()
         );
         t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
@@ -93,6 +93,7 @@ fn what_is_on_the_screen_says_it() {
         let s = sees("rc ");
         assert!(s.contains("no thread to look with"), "{popup}: {s}");
     }
+    // as Daneel's own view panes have it (a pane without the word asks its tmux, which does not answer here: nothing shown, View only or not)
     run("view host-a 1-2 3");
     sees("no thread for the view");
     sees("r tries again");

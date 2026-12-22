@@ -220,10 +220,12 @@ fn join_as(
     // View only also in the pane's own environment: a hook of the person's after new-window (a split, another window chosen) moves where
     // `set-option -t SESSION:` lands, never that (re-audit); tab.rs takes it first.
     let mut args = Vec::with_capacity(48);
-    args.extend(["new-window", "-t", &session, "-n", &host.name]);
-    if read_only {
-        args.extend(["-e", "DANEEL_VIEW_RO=1"]);
-    }
+    args.extend(["new-window", "-t", &session, "-n", &host.name, "-e"]);
+    args.push(if read_only {
+        "DANEEL_VIEW_RO=1"
+    } else {
+        "DANEEL_VIEW_RO=0"
+    });
     args.extend([program, "view", &host.name, server, &pane]);
     if read_only {
         args.extend([

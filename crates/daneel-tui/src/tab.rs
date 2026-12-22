@@ -401,9 +401,15 @@ fn find_again(
         .ok_or_else(|| Error::new(Code::Spawn, "the tab cannot start the view again"))
 }
 
-/// View only: `DANEEL_VIEW_RO=1` (set on this pane's option too, or nothing is shown), else this pane's option; `Err` where it cannot be told.
+/// View only: `DANEEL_VIEW_RO=1` (set on this pane's option too, or nothing is shown), `0` a view to type into (every view pane Daneel makes
+/// says which: Enter, v, the restore, `i`), else, a pane without the word (of before, typed by hand), this pane's option; `Err` where it
+/// cannot be told (the gate's tests/threads.rs: a tmux that does not answer).
 fn view_only(config: &Config, here: Option<&str>) -> Result<bool, Error> {
-    let env = std::env::var_os(VIEW_RO).is_some_and(|v| v == "1");
+    let word = std::env::var_os(VIEW_RO);
+    if word.as_deref().is_some_and(|v| v == "0") {
+        return Ok(false);
+    }
+    let env = word.is_some_and(|v| v == "1");
     let Some(here) = here else { return Ok(env) };
     let unsure = || {
         Error::new(
@@ -428,8 +434,8 @@ fn view_only(config: &Config, here: Option<&str>) -> Result<bool, Error> {
 /// The environment's word for View only (own::look, the save filter's restore).
 const VIEW_RO: &str = "DANEEL_VIEW_RO";
 
-/// All over again: the terminal can be taken only once in the life of a program. `typing`: `i` in View only, which drops its word too (its
-/// pane's option is unset already); r keeps it, so a View only whose option could not be set stays one.
+/// All over again: the terminal can be taken only once in the life of a program. `typing`: `i` in View only, its word now 0 (its pane's
+/// option is unset already); r keeps the word, so a View only whose option could not be set stays one.
 fn once_more(typing: bool) -> Result<Infallible, Error> {
     let fail = |e: std::io::Error| Error::new(Code::Spawn, e.to_string());
     let program = std::env::current_exe().map_err(fail)?;
@@ -438,7 +444,7 @@ fn once_more(typing: bool) -> Result<Infallible, Error> {
         // r is the person's: a prompt may be answered (service.rs retry_views starts a view with it, for nobody to answer one)
         .env_remove("DANEEL_VIEW_AUTO");
     if typing {
-        c.env_remove(VIEW_RO);
+        c.env(VIEW_RO, "0");
     }
     Err(fail(c.exec()))
 }
