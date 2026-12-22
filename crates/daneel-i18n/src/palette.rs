@@ -1,0 +1,76 @@
+//! The command palette (prefix v): the action labels, the kinds' names, the count and the small messages, the footer hints. Spanish: Spain,
+//! tú, the words of README.es.md; Polish: a draft, chosen only by ui.lang = "pl" until a speaker reviews it.
+
+crate::texts! {
+    PALETTE = "command palette";
+
+    NEXT_THAT_NEEDS_YOU = "Next that needs you", "Siguiente que te necesita", "Następny, który cię potrzebuje";
+    BACK_TO_PREVIOUS = "Back to the previous place", "Volver al sitio anterior", "Wróć do poprzedniego miejsca";
+    DANEEL_PANEL_ACTION = "Daneel panel", "Panel de daneel", "Panel daneela";
+    NEW_SESSION = "New session…", "Nueva sesión…", "Nowa sesja…";
+    SETTINGS = "Settings…", "Ajustes…", "Ustawienia…";
+    PANEL_ASKS = "Panel: only what asks", "Panel: solo lo que pregunta", "Panel: tylko to, co pyta";
+    PANEL_FAILED = "Panel: only what failed", "Panel: solo lo que falló", "Panel: tylko to, co się nie udało";
+    PANEL_DONE = "Panel: only what is done", "Panel: solo lo terminado", "Panel: tylko to, co zrobione";
+    PANEL_WORKING = "Panel: only what works", "Panel: solo lo que trabaja", "Panel: tylko to, co pracuje";
+
+    /// a kind's name, in the row's right tail and the closest line
+    KIND_ACTION = "action", "acción", "akcja";
+    KIND_SESSION = "session", "sesión", "sesja";
+    KIND_HOST = "host", "equipo", "komputer";
+    KIND_ACTIONS = "actions", "acciones", "akcje";
+    KIND_HOSTS = "hosts", "equipos", "komputery";
+    KIND_SESSIONS = "sessions", "sesiones", "sesje";
+
+    /// before the session's name, as the row says why it is there
+    ALSO_SESSION = " · session ", " · sesión ", " · sesja ";
+    /// before the folder's name, as the row says why it is there
+    ALSO_FOLDER = " · folder ", " · carpeta ", " · katalog ";
+
+    SERVICE_NOT_ANSWERED = "the service has not answered yet", "el servicio aún no ha respondido", "usługa jeszcze nie odpowiedziała";
+    NOTHING_NEEDS_YOU = "nothing needs you", "nada te necesita", "nic cię nie potrzebuje";
+    NOTHING_TO_RUN = "nothing to run", "nada que ejecutar", "nic do uruchomienia";
+
+    /// {0}: how many are shown, {1}: how many there are
+    COUNT = "{0} of {1}", "{0} de {1}", "{0} z {1}";
+    /// the popup's title
+    PALETTE_TITLE = "palette", "paleta", "paleta";
+    NARROW = "narrow with a first character:", "filtra con un primer carácter:", "zawęź pierwszym znakiem:";
+    RUN = "run", "ejecutar", "uruchom";
+    SELECT = "select", "elegir", "wybierz";
+    COMPLETE = "complete", "completar", "dokończ";
+    CLOSE = "close", "cerrar", "zamknij";
+    RANKED = "ranked by match, then by how often and how lately you used it", "ordenado por coincidencia, luego por frecuencia y antigüedad de uso", "według dopasowania, potem częstotliwości i świeżości";
+
+    NOTHING_MATCHES = "nothing matches", "no hay coincidencias", "nic nie pasuje";
+    /// before the typed text in quotes, with its space
+    NOTHING_MATCHES_OPEN = "Nothing matches ", "Sin coincidencias ", "Nic nie pasuje ";
+
+    /// {0}: one host the service has not read yet
+    HOST_NOT_READ = "{0} host not read yet", "{0} equipo aún sin leer", "{0} komputer jeszcze nieodczytany";
+    /// {0}: how many hosts the service has not read yet
+    HOSTS_NOT_READ = "{0} hosts not read yet", "{0} equipos aún sin leer", "jeszcze nieodczytane komputery: {0}";
+
+    /// the label before the closest match, with its space
+    CLOSEST = "closest ", "el más cercano ", "najbliższy ";
+    /// "kind · why", when the closest cannot be run (both are texts of this table)
+    KIND_WHY [same] = "{0} · {1}", "{0} · {1}", "{0} · {1}";
+    /// the line under the closest match, with its separator
+    SELECTS_CLOSEST = "selects the closest · ", "elige el más cercano · ", "wybiera najbliższy · ";
+    CLOSES = "closes", "cierra", "zamyka";
+
+    /// the command is a name: daneel init --detect
+    NO_OTHER_HOST = "no other host is configured · daneel init --detect", "no hay otro equipo configurado · daneel init --detect", "nie skonfigurowano innego komputera · daneel init --detect";
+    /// {0}: why the service has no tabs
+    TABS_FROM_SERVICE = "tabs come from the service · {0}", "las pestañas vienen del servicio · {0}", "karty pochodzą z usługi · {0}";
+    RECENT = "recent", "reciente", "niedawny";
+
+    /// {0}: how many panes the host has
+    HEALTH_OK = "answers · {0} panes", "responde · {0} paneles", "odpowiada · {0} paneli";
+    NOT_HEARD = "not heard from yet", "aún no se sabe nada de él", "jeszcze nic od niego nie słychać";
+
+    /// {0}: the host
+    NEW_AT = "{0} › new", "{0} › nueva", "{0} › nowa";
+    /// {0}: the host
+    NEW_SESSION_ON_HOST = "New session on {0}", "Nueva sesión en {0}", "Nowa sesja na {0}";
+}

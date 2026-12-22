@@ -9,6 +9,7 @@ use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{Health, HostPanes, PaneRow, ServerId, order, queued, rank, says};
 use daneel_core::place::Spot;
 use daneel_core::{action, theme};
+use daneel_i18n::palette as t;
 use daneel_term::{BOLD, Frame, Key, Style, UNDERLINE, columns, rgb};
 use std::borrow::Cow;
 
@@ -30,9 +31,9 @@ impl Kind {
 
     fn word(self) -> &'static str {
         match self {
-            Kind::Action => "action",
-            Kind::Session => "session",
-            Kind::Host => "host",
+            Kind::Action => t::KIND_ACTION.get(),
+            Kind::Session => t::KIND_SESSION.get(),
+            Kind::Host => t::KIND_HOST.get(),
         }
     }
 }
@@ -67,16 +68,16 @@ pub enum Then {
 }
 
 /// Daneel's own, in the order the board's key list has them: id (`:` and a state for the panel's), label, what it runs.
-const ACTIONS: [(&str, &str, &str); 9] = [
-    ("client.next", "Next that needs you", ""),
-    ("client.back", "Back to the previous place", ""),
-    ("panel.show", "Daneel panel", ""),
-    ("session.new", "New session…", ""),
-    ("settings.show", "Settings…", ""),
-    ("panel.state", "Panel: only what asks", "asks"),
-    ("panel.state", "Panel: only what failed", "error"),
-    ("panel.state", "Panel: only what is done", "done"),
-    ("panel.state", "Panel: only what works", "working"),
+const ACTIONS: [(&str, &daneel_i18n::T, &str); 9] = [
+    ("client.next", &t::NEXT_THAT_NEEDS_YOU, ""),
+    ("client.back", &t::BACK_TO_PREVIOUS, ""),
+    ("panel.show", &t::DANEEL_PANEL_ACTION, ""),
+    ("session.new", &t::NEW_SESSION, ""),
+    ("settings.show", &t::SETTINGS, ""),
+    ("panel.state", &t::PANEL_ASKS, "asks"),
+    ("panel.state", &t::PANEL_FAILED, "error"),
+    ("panel.state", &t::PANEL_DONE, "done"),
+    ("panel.state", &t::PANEL_WORKING, "working"),
 ];
 
 pub(crate) struct Item {
@@ -148,7 +149,7 @@ impl Item {
 }
 
 /// Of `Item::also`, as the row says them.
-const ALSO: [&str; 2] = [" · session ", " · folder "];
+const ALSO: [&daneel_i18n::T; 2] = [&t::ALSO_SESSION, &t::ALSO_FOLDER];
 
 /// Where a row matched, for its marks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,7 +254,7 @@ impl Palette {
             own,
             home,
             now,
-            no_hosts: Some("the service has not answered yet".into()),
+            no_hosts: Some(t::SERVICE_NOT_ANSWERED.get().into()),
             unread: 0,
             styled: Vec::new(),
             right: String::new(),
@@ -312,13 +313,16 @@ impl Palette {
                     .iter()
                     .find(|k| k.1 == id && state.is_empty())
                     .map(|k| k.0.clone()),
-                why_not: (run == Run::Next && nothing_waits)
-                    .then(|| self.no_hosts.clone().unwrap_or("nothing needs you".into())),
+                why_not: (run == Run::Next && nothing_waits).then(|| {
+                    self.no_hosts
+                        .clone()
+                        .unwrap_or(t::NOTHING_NEEDS_YOU.get().into())
+                }),
                 id: full,
-                label: label.to_owned(),
+                label: label.get().to_owned(),
                 state_at: None,
                 about: (id.to_owned(), summary.to_owned()),
-                completes: label.to_owned(),
+                completes: label.get().to_owned(),
                 run,
                 weight: 0,
                 lately: false,
@@ -443,9 +447,9 @@ impl Palette {
         }
         for host in hosts {
             let health = match &host.health {
-                Health::Ok => format!("answers · {} panes", host.panes.len()),
+                Health::Ok => t::HEALTH_OK.fill(&[&host.panes.len()]).to_string(),
                 Health::Failed(why) | Health::Stuck(why) => why.clone(),
-                Health::Unknown => "not heard from yet".to_owned(),
+                Health::Unknown => t::NOT_HEARD.get().to_owned(),
             };
             self.items.push(Item {
                 kind: Kind::Host,
@@ -476,13 +480,13 @@ impl Palette {
             ) {
                 continue;
             }
-            let label = format!("{} › new", host.name);
+            let label = t::NEW_AT.fill(&[&host.name]).to_string();
             self.items.push(Item {
                 kind: Kind::Host,
                 id: format!("hostnew:{}", host.name),
                 about: (
                     "session.new".to_owned(),
-                    format!("New session on {}", host.name),
+                    t::NEW_SESSION_ON_HOST.fill(&[&host.name]).to_string(),
                 ),
                 completes: label.clone(),
                 label,
@@ -689,7 +693,7 @@ impl Palette {
             }
             Key::Enter => {
                 if self.selected().is_none() {
-                    self.said = Some("nothing to run".to_owned());
+                    self.said = Some(t::NOTHING_TO_RUN.get().to_owned());
                 }
                 if let Some(i) = self.selected() {
                     let it = &self.items[i];
@@ -728,10 +732,12 @@ impl Palette {
                 },
             );
         }
-        let count = format!("{} of {}", self.shown.len(), self.items.len());
+        let count = t::COUNT
+            .fill(&[&self.shown.len(), &self.items.len()])
+            .to_string();
         let right = w - 1 - columns(&count);
         f.put(right, 0, &count, dim_style(), w);
-        let x = f.put(1, 0, "palette", bold(ui_style()), w);
+        let x = f.put(1, 0, t::PALETTE_TITLE.get(), bold(ui_style()), w);
         let field = Style {
             bg: rgb(theme::status()),
             ..text_style()
@@ -757,8 +763,12 @@ impl Palette {
         let mut y = 1;
         if big {
             rule(&mut f, 1);
-            let mut x = f.put(1, 2, "narrow with a first character:", dim_style(), w);
-            for (s, word) in [("> ", "actions"), ("@ ", "hosts"), ("# ", "sessions")] {
+            let mut x = f.put(1, 2, t::NARROW.get(), dim_style(), w);
+            for (s, word) in [
+                ("> ", t::KIND_ACTIONS.get()),
+                ("@ ", t::KIND_HOSTS.get()),
+                ("# ", t::KIND_SESSIONS.get()),
+            ] {
                 // whole or not at all
                 if x + 3 + columns(s) + columns(word) >= w {
                     break;
@@ -799,24 +809,13 @@ impl Palette {
             let at = y + self.shown.len().min(rows) + 1;
             if at + foot < h {
                 let x = f.put(1, at, "@ ", bold(text_style()), w);
-                f.put(
-                    x,
-                    at,
-                    "no other host is configured · daneel init --detect",
-                    dim_style(),
-                    w,
-                );
+                f.put(x, at, t::NO_OTHER_HOST.get(), dim_style(), w);
             }
         }
         if let Some(why) = why {
             let at = y + self.shown.len().min(rows);
-            f.put(
-                1,
-                at,
-                &format!("tabs come from the service · {why}"),
-                dim_style(),
-                w,
-            );
+            let said = t::TABS_FROM_SERVICE.fill(&[&why]).to_string();
+            f.put(1, at, &said, dim_style(), w);
         }
         for r in 0..rows {
             let Some(&(_, i, hit)) = self.shown.get(self.top + r) else {
@@ -848,15 +847,15 @@ impl Palette {
         }
         let mut x = 1;
         for (k, word) in [
-            (theme::glyph("⏎"), "run"),
-            (theme::glyph("↑↓"), "select"),
-            ("tab", "complete"),
-            ("esc", "close"),
+            (theme::glyph("⏎"), t::RUN.get()),
+            (theme::glyph("↑↓"), t::SELECT.get()),
+            ("tab", t::COMPLETE.get()),
+            ("esc", t::CLOSE.get()),
         ] {
             x = f.put(x, h - 1, k, bold(text_style()), w);
             x = (f.put(x + 1, h - 1, word, dim_style(), w) + 3).min(w);
         }
-        let why = "ranked by match, then by how often and how lately you used it";
+        let why = t::RANKED.get();
         if big && x + columns(why) < w {
             f.put(w - 1 - columns(why), h - 1, why, dim_style(), w);
         }
@@ -877,16 +876,23 @@ impl Palette {
             return;
         }
         let x = if typed.is_empty() {
-            f.put(1, y, "nothing matches", dim_style(), w)
+            f.put(1, y, t::NOTHING_MATCHES.get(), dim_style(), w)
         } else {
-            let x = f.put(1, y, "Nothing matches \"", text_style(), w);
+            let x = f.put(1, y, t::NOTHING_MATCHES_OPEN.get(), text_style(), w);
+            let x = f.put(x, y, "\"", text_style(), w);
             let x = f.put(x, y, typed, bold(text_style()), w);
             f.put(x, y, "\".", text_style(), w)
         };
         // not read is not empty: a session may be on one of those (the hosts' names are all known)
         if !self.needle.starts_with(['>', '@']) {
             let said = match (&self.no_hosts, self.unread) {
-                (_, n @ 1..) => format!("{n} host{} not read yet", if n == 1 { "" } else { "s" }),
+                (_, n @ 1..) => (if n == 1 {
+                    &t::HOST_NOT_READ
+                } else {
+                    &t::HOSTS_NOT_READ
+                })
+                .fill(&[&n])
+                .to_string(),
                 (Some(why), 0) => why.to_string(),
                 (None, 0) => String::new(),
             };
@@ -905,7 +911,7 @@ impl Palette {
         if !big {
             return;
         }
-        let x = f.put(1, y + 2, "closest ", dim_style(), w);
+        let x = f.put(1, y + 2, t::CLOSEST.get(), dim_style(), w);
         let x = f.put(
             x,
             y + 2,
@@ -915,18 +921,18 @@ impl Palette {
         );
         let mut x = f.put(x, y + 2, &c.label, bold(text_style()), w);
         if let Some(n) = by {
-            x = f.put(x, y + 2, ALSO[n], dim_style(), w);
+            x = f.put(x, y + 2, ALSO[n].get(), dim_style(), w);
             x = f.put(x, y + 2, &c.also[n], text_style(), w);
         }
         let word = match &c.why_not {
-            Some(why) => format!("  {} · {why}", c.kind.word()),
+            Some(why) => format!("  {}", t::KIND_WHY.fill(&[&c.kind.word(), &why])),
             None => format!("  {}", c.kind.word()),
         };
         f.put(x, y + 2, &word, dim_style(), w);
         let x = f.put(1, y + 4, "↓", bold(text_style()), w);
-        let x = f.put(x + 1, y + 4, "selects the closest · ", dim_style(), w);
+        let x = f.put(x + 1, y + 4, t::SELECTS_CLOSEST.get(), dim_style(), w);
         let x = f.put(x, y + 4, "esc", bold(text_style()), w);
-        f.put(x + 1, y + 4, "closes", dim_style(), w);
+        f.put(x + 1, y + 4, t::CLOSES.get(), dim_style(), w);
     }
 
     fn row(&mut self, f: &mut Frame, y: usize, i: usize, hit: Hit, selected: bool) {
@@ -949,7 +955,7 @@ impl Palette {
                 for part in [
                     it.key.as_deref(),
                     Some(it.kind.word()),
-                    it.lately.then_some("recent"),
+                    it.lately.then_some(t::RECENT.get()),
                 ]
                 .into_iter()
                 .flatten()
@@ -986,7 +992,7 @@ impl Palette {
             .sum();
         let because = hit
             .also
-            .map_or(0, |n| columns(ALSO[n]) + columns(&it.also[n]));
+            .map_or(0, |n| columns(ALSO[n].get()) + columns(&it.also[n]));
         let room = whole
             .saturating_sub(after + because)
             .max(whole / if hit.also.is_some() { 3 } else { 2 });
@@ -1010,7 +1016,7 @@ impl Palette {
         }
         if let Some(n) = hit.also {
             self.styled
-                .extend(ALSO[n].chars().map(|c| (c, dim_style())));
+                .extend(ALSO[n].get().chars().map(|c| (c, dim_style())));
             for (n, c) in it.also[n].chars().enumerate() {
                 let is = n < 128 && hit.mask >> n & 1 == 1;
                 self.styled

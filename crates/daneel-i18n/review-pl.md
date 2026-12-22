@@ -68,3 +68,153 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | CHOOSE | choose | wybierz | row menu (panel: . or right click on a row): the footer while the menu is open: ↑↓ … |
 | BACK_TO_LIST | back to the list | wróć do listy | row menu (panel: . or right click on a row): the footer while the menu is open: esc … |
 | BACK_TO_MENU | back to the menu | wróć do menu | row menu (panel: . or right click on a row): the footer while a submenu is open: esc … |
+| EVERY_LIST | every list and menu | wszystkie listy i menu | help (panel: ?) |
+| FIND | find | szukaj | help (panel: ?) |
+| A_SESSION | a session | sesja | help (panel: ?) |
+| A_HOST | a host · daneel | komputer · daneel | help (panel: ?) |
+| COPY_MODE_TITLE | copy mode · on a selection | tryb kopiowania · na zaznaczeniu | help (panel: ?) |
+| A_VIEWER | a viewer | podglądarka | help (panel: ?) |
+| PREFIX_KEY | prefix {0} · anywhere | prefiks {0} · wszędzie | help (panel: ?): {0}: the prefix key, as tmux reports it |
+| PREFIX_ANYWHERE | prefix · anywhere | prefiks · wszędzie | help (panel: ?) |
+| YOURS | yours and your plugins, shown so nothing collides | twoje i twoich wtyczek, by nic nie kolidowało | help (panel: ?) |
+| MOVE | move | przesuń | help (panel: ?) |
+| FIRST_LAST | first · last | pierwszy · ostatni | help (panel: ?) |
+| OTHER_HOST | other host | inny komputer | help (panel: ?) |
+| DO_IT_OPEN_HERE | do it · open here | wykonaj · otwórz tutaj | help (panel: ?) |
+| CLOSE_BACK | close, back · C-c | zamknij, wstecz · C-c | help (panel: ?) |
+| CLOSE_BACK_ESC | close, back · {0}, C-c | zamknij, wstecz · {0}, C-c | help (panel: ?): {0}: the other close keys, joined with ", " (esc is written first) |
+| FILTER | filter | filtruj | help (panel: ?) |
+| MENU_OF_THIS_ROW | menu of this row | menu tego wiersza | help (panel: ?) |
+| COMMAND_PALETTE | command palette | paleta poleceń | help (panel: ?) |
+| PICK_A_HOST | pick a host, pane, link… | wybierz komputer, panel, link… | help (panel: ?) |
+| THIS_SCREEN | this screen | ten ekran | help (panel: ?) |
+| STATES_ORDER | asks → errors → done → working → all | pyta → błędy → zrobione → pracuje → wszystkie | help (panel: ?) |
+| NEXT_NEEDS_PREFIX | next that needs you (prefix a) | następny, który cię potrzebuje (prefiks a) | help (panel: ?) |
+| BACK_WHERE_BEGAN | back where it began (prefix b) | wróć do miejsca startu (prefiks b) | help (panel: ?) |
+| MISSED_NOTIFICATIONS | missed notifications | nieodebrane powiadomienia | help (panel: ?) |
+| UNDO_LAST | undo the last snooze, seen, rename | cofnij ostatnie: drzemkę, widziane, zmianę nazwy | help (panel: ?) |
+| VIEW_ONLY_I_TYPES | view only · i types into it | tylko podgląd · i pisze do niego | help (panel: ?) |
+| PEEK_NO_TAB | peek, no tab | zerknij, bez karty | help (panel: ?) |
+| MOVE_TO_HELP | move to ▸ | przenieś do ▸ | help (panel: ?) |
+| FORK_HERE_HELP | fork here | rozwidl tutaj | help (panel: ?) |
+| CONTINUE_HERE_HELP | continue here | kontynuuj tutaj | help (panel: ?) |
+| TAKE_IT_OVER | take it over here | przejmij tutaj | help (panel: ?) |
+| RENAME_KEY | rename | zmień nazwę | help (panel: ?) |
+| MARK_SEEN_KEY | mark seen | oznacz widziane | help (panel: ?) |
+| SNOOZE_UNSNOOZE | snooze · unsnooze | drzemka · anuluj drzemkę | help (panel: ?) |
+| SNOOZE_M | snooze {0} m · unsnooze | drzemka {0} min · anuluj drzemkę | help (panel: ?): {0}: minutes |
+| EXPORT_AS_HELP | export as ▸ | eksportuj jako ▸ | help (panel: ?) |
+| COPY_KEY | copy | kopiuj | help (panel: ?) |
+| COPY_ITS_ID | copy its id | kopiuj jego id | help (panel: ?) |
+| SWAP_WITH | swap with… | zamień z… | help (panel: ?) |
+| SWAP_LEFT_RIGHT | swap left · right (tab menu) | zamień lewo · prawo (menu karty) | help (panel: ?) |
+| NEW_TAB_TAB_MENU | new tab (tab menu) | nowa karta (menu karty) | help (panel: ?) |
+| SPLIT_BESIDE | split beside · below | podziel obok · poniżej | help (panel: ?) |
+| CLICKS_GO_TO_APP | clicks go to the app | kliknięcia trafiają do aplikacji | help (panel: ?) |
+| RESPAWN_TAB_MENU | respawn (tab menu) | respawn (menu karty) | help (panel: ?) |
+| CLOSE_VIEW_KILL | close view · kill · close pane | zamknij widok · kill · zamknij panel | help (panel: ?) |
+| HOST_HELP | host ▸ | komputer ▸ | help (panel: ?) |
+| NEW_SESSION_ON_HELP | new session on… | nowa sesja na… | help (panel: ?) |
+| WAKE_HELP | wake | obudź | help (panel: ?) |
+| RETRY_NOW_HELP | Retry now | Ponów teraz | help (panel: ?) |
+| DOCTOR_HELP | doctor | diagnostyka | help (panel: ?) |
+| HIDE_FROM_BAR_SHOW | hide from bar · show | ukryj na pasku · pokaż | help (panel: ?) |
+| SETTINGS_KEY | settings | ustawienia | help (panel: ?) |
+| COPY_AS_MARKDOWN_HELP | copy as Markdown | kopiuj jako Markdown | help (panel: ?) |
+| TRANSLATE_IMPROVE | translate · improve | tłumacz · popraw | help (panel: ?) |
+| SEND_TO_SESSION | send to a session… | wyślij do sesji… | help (panel: ?) |
+| PREVIEW_THE_PATH | preview the path | podgląd ścieżki | help (panel: ?) |
+| TOP_TMUX_G | top · tmux's g | początek · g tmux | help (panel: ?) |
+| OPEN_OUTSIDE | open outside · via tunnel | otwórz na zewnątrz · tunelem | help (panel: ?) |
+| EDIT_IN_EDITOR | edit in $EDITOR | edytuj w $EDITOR | help (panel: ?) |
+| RAW_LINES_WRAP | raw · lines · wrap · follow | surowy · linie · zawijanie · śledź | help (panel: ?) |
+| DANEEL_PANEL | daneel panel | panel daneela | help (panel: ?) |
+| NEXT_NEEDS | next that needs you | następny, który cię potrzebuje | help (panel: ?) |
+| BACK | back | wstecz | help (panel: ?) |
+| MENU_OF_THIS_TAB | menu of this tab | menu tej karty | help (panel: ?) |
+| PREFIX_NOT_BOUND | {0} · not bound | {0} · nieprzypisany | help (panel: ?): {0}: the word of the prefix key |
+| PREFIX_TAKEN | {0} · taken | {0} · zajęty | help (panel: ?): {0}: the word of the prefix key |
+| SPLIT | split | podziel | help (panel: ?): what split-window / splitw is called here, in the prefix table |
+| NEW_TAB | new tab | nowa karta | help (panel: ?) |
+| NEXT | next | następna | help (panel: ?) |
+| PREVIOUS | previous | poprzednia | help (panel: ?) |
+| LAST_TAB | last tab | ostatnia karta | help (panel: ?) |
+| A_TAB | a tab | karta | help (panel: ?) |
+| RENAME_CMD | rename | zmień nazwę | help (panel: ?) |
+| KILL_TAB | kill tab | kill karta | help (panel: ?) |
+| KILL_PANE | kill pane | kill panel | help (panel: ?) |
+| PANES | panes | panele | help (panel: ?) |
+| RESIZE | resize | zmień rozmiar | help (panel: ?) |
+| SWAP | swap | zamień | help (panel: ?) |
+| COPY_MODE | copy | kopiuj | help (panel: ?) |
+| PASTE | paste | wklej | help (panel: ?) |
+| YOUR_MENU | your menu | twoje menu | help (panel: ?) |
+| TMUX_LIST_KEYS | tmux list-keys | tmux list-keys | help (panel: ?): tmux's own list-keys command, as a word |
+| RELOAD | reload | przeładuj | help (panel: ?) |
+| SESSIONS | sessions | sesje | help (panel: ?) |
+| DETACH | detach | odłącz | help (panel: ?) |
+| PROMPT | prompt | wiersz poleceń | help (panel: ?) |
+| BREAK_PANE | break pane | wydziel panel | help (panel: ?) |
+| JOIN_PANE | join pane | dołącz panel | help (panel: ?) |
+| PANE_BACK_IN_SIGHT | the selected pane is back in sight: do it there | wybrany panel znów jest widoczny: zrób to tam | help (panel: ?) |
+| BACK_TO_QUEUE | back to the queue first | najpierw wróć do kolejki | help (panel: ?) |
+| NOTHING_FOUND | nothing found | nic nie znaleziono | help (panel: ?) |
+| NOT_BUILT_YET | not built yet | jeszcze niedostępne | help (panel: ?) |
+| KEY_TO_PRESS | a key to press, not a thing to do from here | klawisz do naciśnięcia, nie coś do zrobienia stąd | help (panel: ?) |
+| MOUSE | mouse  | mysz  | help (panel: ?): the label before the mouse hints, with its space |
+| MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
+| LEGEND | legend  | legenda  | help (panel: ?): the label before the legend, with its space |
+| LEGEND_ASKS | asks | pyta | help (panel: ?) |
+| LEGEND_ERROR | error | błąd | help (panel: ?) |
+| LEGEND_DONE | done | zrobione | help (panel: ?) |
+| LEGEND_WORKING | working | pracuje | help (panel: ?) |
+| LEGEND_SNOOZED | snoozed | odłożony | help (panel: ?) |
+| LEGEND_ONLINE | online | online | help (panel: ?) |
+| LEGEND_RECONNECTING | reconnecting | ponowne łączenie | help (panel: ?) |
+| LEGEND_OFF | off | wyłączony | help (panel: ?) |
+| LEGEND_PERSON_MUST_FIX | a person must fix it | wymaga ręcznej interwencji | help (panel: ?) |
+| HELP_TITLE | keys · preset {0} · keys check: {1} conflicts | klawisze · preset {0} · sprawdzenie klawiszy: {1} konfliktów | help (panel: ?): {0}: the keys preset, {1}: the conflicts count |
+| HELP_TITLE_TAKEN | keys · preset {0} · keys check: {1} conflicts, {2} taken | klawisze · preset {0} · sprawdzenie klawiszy: {1} konfliktów, {2} zajętych | help (panel: ?): {0}: the keys preset, {1}: the conflicts count, {2}: the taken count |
+| NEXT_THAT_NEEDS_YOU | Next that needs you | Następny, który cię potrzebuje | command palette |
+| BACK_TO_PREVIOUS | Back to the previous place | Wróć do poprzedniego miejsca | command palette |
+| DANEEL_PANEL_ACTION | Daneel panel | Panel daneela | command palette |
+| NEW_SESSION | New session… | Nowa sesja… | command palette |
+| SETTINGS | Settings… | Ustawienia… | command palette |
+| PANEL_ASKS | Panel: only what asks | Panel: tylko to, co pyta | command palette |
+| PANEL_FAILED | Panel: only what failed | Panel: tylko to, co się nie udało | command palette |
+| PANEL_DONE | Panel: only what is done | Panel: tylko to, co zrobione | command palette |
+| PANEL_WORKING | Panel: only what works | Panel: tylko to, co pracuje | command palette |
+| KIND_ACTION | action | akcja | command palette: a kind's name, in the row's right tail and the closest line |
+| KIND_SESSION | session | sesja | command palette |
+| KIND_HOST | host | komputer | command palette |
+| KIND_ACTIONS | actions | akcje | command palette |
+| KIND_HOSTS | hosts | komputery | command palette |
+| KIND_SESSIONS | sessions | sesje | command palette |
+| ALSO_SESSION |  · session  |  · sesja  | command palette: before the session's name, as the row says why it is there |
+| ALSO_FOLDER |  · folder  |  · katalog  | command palette: before the folder's name, as the row says why it is there |
+| SERVICE_NOT_ANSWERED | the service has not answered yet | usługa jeszcze nie odpowiedziała | command palette |
+| NOTHING_NEEDS_YOU | nothing needs you | nic cię nie potrzebuje | command palette |
+| NOTHING_TO_RUN | nothing to run | nic do uruchomienia | command palette |
+| COUNT | {0} of {1} | {0} z {1} | command palette: {0}: how many are shown, {1}: how many there are |
+| PALETTE_TITLE | palette | paleta | command palette: the popup's title |
+| NARROW | narrow with a first character: | zawęź pierwszym znakiem: | command palette |
+| RUN | run | uruchom | command palette |
+| SELECT | select | wybierz | command palette |
+| COMPLETE | complete | dokończ | command palette |
+| CLOSE | close | zamknij | command palette |
+| RANKED | ranked by match, then by how often and how lately you used it | według dopasowania, potem częstotliwości i świeżości | command palette |
+| NOTHING_MATCHES | nothing matches | nic nie pasuje | command palette |
+| NOTHING_MATCHES_OPEN | Nothing matches  | Nic nie pasuje  | command palette: before the typed text in quotes, with its space |
+| HOST_NOT_READ | {0} host not read yet | {0} komputer jeszcze nieodczytany | command palette: {0}: one host the service has not read yet |
+| HOSTS_NOT_READ | {0} hosts not read yet | jeszcze nieodczytane komputery: {0} | command palette: {0}: how many hosts the service has not read yet |
+| CLOSEST | closest  | najbliższy  | command palette: the label before the closest match, with its space |
+| KIND_WHY | {0} · {1} | {0} · {1} | command palette: "kind · why", when the closest cannot be run (both are texts of this table) |
+| SELECTS_CLOSEST | selects the closest ·  | wybiera najbliższy ·  | command palette: the line under the closest match, with its separator |
+| CLOSES | closes | zamyka | command palette |
+| NO_OTHER_HOST | no other host is configured · daneel init --detect | nie skonfigurowano innego komputera · daneel init --detect | command palette: the command is a name: daneel init --detect |
+| TABS_FROM_SERVICE | tabs come from the service · {0} | karty pochodzą z usługi · {0} | command palette: {0}: why the service has no tabs |
+| RECENT | recent | niedawny | command palette |
+| HEALTH_OK | answers · {0} panes | odpowiada · {0} paneli | command palette: {0}: how many panes the host has |
+| NOT_HEARD | not heard from yet | jeszcze nic od niego nie słychać | command palette |
+| NEW_AT | {0} › new | {0} › nowa | command palette: {0}: the host |
+| NEW_SESSION_ON_HOST | New session on {0} | Nowa sesja na {0} | command palette: {0}: the host |

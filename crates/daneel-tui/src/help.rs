@@ -7,6 +7,7 @@ use crate::cursor::Cursor;
 use crate::erase::erase;
 use crate::model::{Panel, Then};
 use daneel_core::keymap::Do;
+use daneel_i18n::help as t;
 use daneel_term::{BOLD, Frame, Key, Style, columns, rgb};
 
 /// The keys of an entry: the panel's, as configured, or a fixed text (another surface's, or not built).
@@ -19,110 +20,107 @@ pub(crate) enum K {
 
 pub(crate) struct Entry {
     pub(crate) keys: K,
-    pub(crate) words: &'static str,
+    pub(crate) words: &'static daneel_i18n::T,
     pub(crate) built: bool,
 }
 
-const fn e(keys: K, words: &'static str, built: bool) -> Entry {
+const fn e(keys: K, words: &'static daneel_i18n::T, built: bool) -> Entry {
     Entry { keys, words, built }
 }
 
 use K::{Do as D, Text as T, Two};
 
 /// Board 31's sections, in its order. The prefix's two come from tmux (`Panel::prefix`).
-pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
+pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
     (
-        "every list and menu",
+        &t::EVERY_LIST,
         &[
-            e(Two(Do::Up, Do::Down), "move", true),
-            e(Two(Do::First, Do::Last), "first · last", true),
-            e(Two(Do::PrevGroup, Do::NextGroup), "other host", true),
-            e(D(Do::Open), "do it · open here", true),
-            e(D(Do::Close), "close, back · C-c", true),
-            e(D(Do::Filter), "filter", true),
-            e(D(Do::Menu), "menu of this row", true),
-            e(T(":"), "command palette", false),
-            e(T("1-9"), "pick a host, pane, link…", false),
-            e(D(Do::Help), "this screen", true),
+            e(Two(Do::Up, Do::Down), &t::MOVE, true),
+            e(Two(Do::First, Do::Last), &t::FIRST_LAST, true),
+            e(Two(Do::PrevGroup, Do::NextGroup), &t::OTHER_HOST, true),
+            e(D(Do::Open), &t::DO_IT_OPEN_HERE, true),
+            e(D(Do::Close), &t::CLOSE_BACK, true),
+            e(D(Do::Filter), &t::FILTER, true),
+            e(D(Do::Menu), &t::MENU_OF_THIS_ROW, true),
+            e(T(":"), &t::COMMAND_PALETTE, false),
+            e(T("1-9"), &t::PICK_A_HOST, false),
+            e(D(Do::Help), &t::THIS_SCREEN, true),
         ],
     ),
     (
-        "find",
+        &t::FIND,
         &[
-            e(D(Do::State), "asks → errors → done → working → all", true),
-            e(T("a"), "next that needs you (prefix a)", false),
-            e(T("b"), "back where it began (prefix b)", false),
-            e(D(Do::Missed), "missed notifications", true),
-            e(D(Do::Undo), "undo the last snooze, seen, rename", true),
+            e(D(Do::State), &t::STATES_ORDER, true),
+            e(T("a"), &t::NEXT_NEEDS_PREFIX, false),
+            e(T("b"), &t::BACK_WHERE_BEGAN, false),
+            e(D(Do::Missed), &t::MISSED_NOTIFICATIONS, true),
+            e(D(Do::Undo), &t::UNDO_LAST, true),
         ],
     ),
     (
-        "a session",
+        &t::A_SESSION,
         &[
-            e(D(Do::View), "view only · i types into it", true),
-            e(D(Do::Peek), "peek, no tab", true),
-            e(D(Do::Move), "move to ▸", false),
-            e(D(Do::Fork), "fork here", false),
-            e(D(Do::Continue), "continue here", false),
-            e(T("T"), "take it over here", false),
-            e(D(Do::Rename), "rename", true),
-            e(D(Do::Seen), "mark seen", true),
-            e(D(Do::Snooze), "snooze · unsnooze", true),
-            e(D(Do::Export), "export as ▸", true),
-            e(T("y"), "copy", false),
-            e(D(Do::CopyId), "copy its id", true),
-            e(T("s"), "swap with…", false),
-            e(T("< >"), "swap left · right (tab menu)", true),
-            e(T("t"), "new tab (tab menu)", true),
-            e(T("| -"), "split beside · below", false),
-            e(T("M"), "clicks go to the app", false),
-            e(T("R"), "respawn (tab menu)", true),
-            e(D(Do::CloseView), "close view · kill · close pane", true),
+            e(D(Do::View), &t::VIEW_ONLY_I_TYPES, true),
+            e(D(Do::Peek), &t::PEEK_NO_TAB, true),
+            e(D(Do::Move), &t::MOVE_TO_HELP, false),
+            e(D(Do::Fork), &t::FORK_HERE_HELP, false),
+            e(D(Do::Continue), &t::CONTINUE_HERE_HELP, false),
+            e(T("T"), &t::TAKE_IT_OVER, false),
+            e(D(Do::Rename), &t::RENAME_KEY, true),
+            e(D(Do::Seen), &t::MARK_SEEN_KEY, true),
+            e(D(Do::Snooze), &t::SNOOZE_UNSNOOZE, true),
+            e(D(Do::Export), &t::EXPORT_AS_HELP, true),
+            e(T("y"), &t::COPY_KEY, false),
+            e(D(Do::CopyId), &t::COPY_ITS_ID, true),
+            e(T("s"), &t::SWAP_WITH, false),
+            e(T("< >"), &t::SWAP_LEFT_RIGHT, true),
+            e(T("t"), &t::NEW_TAB_TAB_MENU, true),
+            e(T("| -"), &t::SPLIT_BESIDE, false),
+            e(T("M"), &t::CLICKS_GO_TO_APP, false),
+            e(T("R"), &t::RESPAWN_TAB_MENU, true),
+            e(D(Do::CloseView), &t::CLOSE_VIEW_KILL, true),
         ],
     ),
     (
-        "a host · daneel",
+        &t::A_HOST,
         &[
-            e(D(Do::Host), "host ▸", true),
-            e(D(Do::New), "new session on…", true),
-            e(D(Do::Wake), "wake", false),
-            e(T("C"), "Retry now", true),
-            e(T("D"), "doctor", true),
-            e(T("H"), "hide from bar · show", false),
-            e(T(","), "settings", false),
+            e(D(Do::Host), &t::HOST_HELP, true),
+            e(D(Do::New), &t::NEW_SESSION_ON_HELP, true),
+            e(D(Do::Wake), &t::WAKE_HELP, false),
+            e(T("C"), &t::RETRY_NOW_HELP, true),
+            e(T("D"), &t::DOCTOR_HELP, true),
+            e(T("H"), &t::HIDE_FROM_BAR_SHOW, false),
+            e(T(","), &t::SETTINGS_KEY, false),
         ],
     ),
     (
-        "copy mode · on a selection",
+        &t::COPY_MODE_TITLE,
         &[
-            e(T("gy"), "copy as Markdown", false),
-            e(T("gt gi"), "translate · improve", false),
-            e(T("gs"), "send to a session…", false),
-            e(T("go"), "preview the path", false),
-            e(T("gg"), "top · tmux's g", false),
+            e(T("gy"), &t::COPY_AS_MARKDOWN_HELP, false),
+            e(T("gt gi"), &t::TRANSLATE_IMPROVE, false),
+            e(T("gs"), &t::SEND_TO_SESSION, false),
+            e(T("go"), &t::PREVIEW_THE_PATH, false),
+            e(T("gg"), &t::TOP_TMUX_G, false),
         ],
     ),
     (
-        "a viewer",
+        &t::A_VIEWER,
         &[
-            e(T("o O"), "open outside · via tunnel", false),
-            e(T("E"), "edit in $EDITOR", false),
-            e(T("= L W F"), "raw · lines · wrap · follow", false),
+            e(T("o O"), &t::OPEN_OUTSIDE, false),
+            e(T("E"), &t::EDIT_IN_EDITOR, false),
+            e(T("= L W F"), &t::RAW_LINES_WRAP, false),
         ],
     ),
 ];
 
 /// Daneel's prefix keys and what the strip says of them.
-pub(crate) const DANEEL_PREFIX: [(&str, &str); 5] = [
-    ("g", "daneel panel"),
-    ("a", "next that needs you"),
-    ("b", "back"),
-    ("u", "menu of this tab"),
-    ("v", "command palette"),
+pub(crate) const DANEEL_PREFIX: [(&str, &daneel_i18n::T); 5] = [
+    ("g", &t::DANEEL_PANEL),
+    ("a", &t::NEXT_NEEDS),
+    ("b", &t::BACK),
+    ("u", &t::MENU_OF_THIS_TAB),
+    ("v", &t::COMMAND_PALETTE),
 ];
-
-const MOUSE: &str = "click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of \
-                     what is under it";
 
 const fn style(fg: u32, attrs: u8) -> Style {
     Style {
@@ -213,28 +211,28 @@ fn says(command: &str) -> String {
     }
     let first = command.split_whitespace().next().unwrap_or("");
     let said = match first {
-        "split-window" | "splitw" => "split",
-        "new-window" | "neww" => "new tab",
-        "next-window" | "next" => "next",
-        "previous-window" | "prev" => "previous",
-        "last-window" | "last" => "last tab",
-        "select-window" | "selectw" => "a tab",
-        "rename-window" | "renamew" => "rename",
-        "kill-window" | "killw" => "kill tab",
-        "kill-pane" | "killp" => "kill pane",
-        "select-pane" | "selectp" | "last-pane" | "lastp" => "panes",
-        "resize-pane" | "resizep" => "resize",
-        "swap-window" | "swapw" | "swap-pane" | "swapp" => "swap",
-        "copy-mode" => "copy",
-        "paste-buffer" | "pasteb" => "paste",
-        "display-menu" | "menu" => "your menu",
-        "list-keys" | "lsk" => "tmux list-keys",
-        "source-file" | "source" => "reload",
-        "choose-tree" | "choose-session" => "sessions",
-        "detach-client" | "detach" => "detach",
-        "command-prompt" => "prompt",
-        "break-pane" | "breakp" => "break pane",
-        "join-pane" | "joinp" => "join pane",
+        "split-window" | "splitw" => t::SPLIT.get(),
+        "new-window" | "neww" => t::NEW_TAB.get(),
+        "next-window" | "next" => t::NEXT.get(),
+        "previous-window" | "prev" => t::PREVIOUS.get(),
+        "last-window" | "last" => t::LAST_TAB.get(),
+        "select-window" | "selectw" => t::A_TAB.get(),
+        "rename-window" | "renamew" => t::RENAME_CMD.get(),
+        "kill-window" | "killw" => t::KILL_TAB.get(),
+        "kill-pane" | "killp" => t::KILL_PANE.get(),
+        "select-pane" | "selectp" | "last-pane" | "lastp" => t::PANES.get(),
+        "resize-pane" | "resizep" => t::RESIZE.get(),
+        "swap-window" | "swapw" | "swap-pane" | "swapp" => t::SWAP.get(),
+        "copy-mode" => t::COPY_MODE.get(),
+        "paste-buffer" | "pasteb" => t::PASTE.get(),
+        "display-menu" | "menu" => t::YOUR_MENU.get(),
+        "list-keys" | "lsk" => t::TMUX_LIST_KEYS.get(),
+        "source-file" | "source" => t::RELOAD.get(),
+        "choose-tree" | "choose-session" => t::SESSIONS.get(),
+        "detach-client" | "detach" => t::DETACH.get(),
+        "command-prompt" => t::PROMPT.get(),
+        "break-pane" | "breakp" => t::BREAK_PANE.get(),
+        "join-pane" | "joinp" => t::JOIN_PANE.get(),
         other => other,
     };
     said.to_owned()
@@ -346,28 +344,26 @@ impl Panel {
                             .filter(|k| *k != "Esc")
                             .map(|k| glyph(k))
                             .collect();
-                        let mut w = "close, back · ".to_owned();
-                        for o in others {
-                            w.push_str(o);
-                            w.push_str(", ");
+                        if others.is_empty() {
+                            t::CLOSE_BACK.get().to_owned()
+                        } else {
+                            t::CLOSE_BACK_ESC.fill(&[&others.join(", ")]).to_string()
                         }
-                        w.push_str("C-c");
-                        w
                     } else if en.keys.is(Do::Snooze) {
-                        format!("snooze {} m · unsnooze", self.snooze_minutes)
+                        t::SNOOZE_M.fill(&[&self.snooze_minutes]).to_string()
                     } else {
-                        en.words.to_owned()
+                        en.words.get().to_owned()
                     };
                     (keys, words, !en.built, does.filter(|_| en.built))
                 })
                 .collect();
-            section(title, v, &mut rows);
+            section(title.get(), v, &mut rows);
         }
         // the prefix: tmux's table now
         let p = self.help_state.prefix.as_ref();
         let title = p.map_or_else(
-            || "prefix · anywhere".to_owned(),
-            |p| format!("prefix {} · anywhere", p.key),
+            || t::PREFIX_ANYWHERE.get().to_owned(),
+            |p| t::PREFIX_KEY.fill(&[&p.key]).to_string(),
         );
         let bound = |k: &str| {
             p.and_then(|p| p.keys.iter().find(|(key, _)| key == k))
@@ -376,18 +372,25 @@ impl Panel {
         let mut daneel: Vec<(String, String, bool, Option<Do>)> = DANEEL_PREFIX
             .iter()
             .map(|(k, w)| {
+                let w = w.get();
                 // another binding took it, or nothing is bound there: dim, and says which
-                let (dim, why) = match (p, bound(k)) {
-                    (None, _) => (false, ""),
-                    (Some(_), None) => (true, " · not bound"),
-                    (Some(_), Some(c)) if !c.contains("daneel") => (true, " · taken"),
-                    _ => (false, ""),
+                let (dim, words) = match (p, bound(k)) {
+                    (None, _) => (false, w.to_owned()),
+                    (Some(_), None) => (true, t::PREFIX_NOT_BOUND.fill(&[&w]).to_string()),
+                    (Some(_), Some(c)) if !c.contains("daneel") => {
+                        (true, t::PREFIX_TAKEN.fill(&[&w]).to_string())
+                    }
+                    _ => (false, w.to_owned()),
                 };
-                let words = format!("{w}{why}");
                 ((*k).to_owned(), words, dim, None)
             })
             .collect();
-        daneel.push(("g?".to_owned(), "this screen".to_owned(), false, None));
+        daneel.push((
+            "g?".to_owned(),
+            t::THIS_SCREEN.get().to_owned(),
+            false,
+            None,
+        ));
         section(&title, daneel, &mut rows);
         if let Some(p) = p {
             // board 31: one line a meaning, its keys together (`er split`, `yY tmux-yank`); tmux's own [ ] ? as the board has them, the
@@ -418,11 +421,7 @@ impl Panel {
                     (keys.join(sep), what, false, None)
                 })
                 .collect();
-            section(
-                "yours and your plugins, shown so nothing collides",
-                yours,
-                &mut rows,
-            );
+            section(t::YOURS.get(), yours, &mut rows);
         }
         rows
     }
@@ -595,7 +594,7 @@ impl Panel {
                     Some(d) if self.beyond && d != Do::Undo => {
                         self.close_help();
                         self.beyond = false;
-                        self.brief("the selected pane is back in sight: do it there".to_owned());
+                        self.brief(t::PANE_BACK_IN_SIGHT.get().to_owned());
                         Then::Stay
                     }
                     // the list of missed ones is under the help: ⏎ goes to its entry, and the queue's keys are not for it
@@ -604,7 +603,7 @@ impl Panel {
                         if d == Do::Open {
                             self.missed_go()
                         } else {
-                            self.brief("back to the queue first".to_owned());
+                            self.brief(t::BACK_TO_QUEUE.get().to_owned());
                             Then::Stay
                         }
                     }
@@ -614,11 +613,11 @@ impl Panel {
                     }
                     None => {
                         let why = if !found {
-                            "nothing found"
+                            t::NOTHING_FOUND.get()
                         } else if dim {
-                            "not built yet"
+                            t::NOT_BUILT_YET.get()
                         } else {
-                            "a key to press, not a thing to do from here"
+                            t::KEY_TO_PRESS.get()
                         };
                         self.brief(why.to_owned());
                         Then::Stay
@@ -740,35 +739,35 @@ impl Panel {
         }
         if tail > 0 {
             let y = above + body - 3;
-            let x = f.put(1, y, "mouse ", head_style(), w);
+            let x = f.put(1, y, t::MOUSE.get(), head_style(), w);
             // dropped by whole pieces from the right, never cut
             let room = w.saturating_sub(x + 1);
             crate::view::put_hints(
                 f,
                 (x, y, room),
-                &crate::view::hints_of(MOUSE),
+                &crate::view::hints_of(t::MOUSE_HINT.get()),
                 0,
                 dim_style(),
             );
             let y = y + 1;
-            let mut x = f.put(1, y, "legend ", head_style(), w);
+            let mut x = f.put(1, y, t::LEGEND.get(), head_style(), w);
             for (m, word) in [
-                ("!", "asks"),
-                (daneel_core::theme::glyph("✗"), "error"),
-                (daneel_core::theme::glyph("✓"), "done"),
-                (daneel_core::theme::glyph("⧗"), "working"),
-                (daneel_core::theme::glyph("◷"), "snoozed"),
+                ("!", t::LEGEND_ASKS.get()),
+                (daneel_core::theme::glyph("✗"), t::LEGEND_ERROR.get()),
+                (daneel_core::theme::glyph("✓"), t::LEGEND_DONE.get()),
+                (daneel_core::theme::glyph("⧗"), t::LEGEND_WORKING.get()),
+                (daneel_core::theme::glyph("◷"), t::LEGEND_SNOOZED.get()),
             ] {
                 x = f.put(x, y, m, key_style(), w) + 1;
                 x = f.put(x, y, word, words_style(), w) + 2;
             }
             let y = y + 1;
-            let mut x = 1 + columns("legend ");
+            let mut x = 1 + columns(t::LEGEND.get());
             for (m, word) in [
-                ("●", "online"),
-                (daneel_core::theme::glyph("◐"), "reconnecting"),
-                ("·", "off"),
-                ("⚠", "a person must fix it"),
+                ("●", t::LEGEND_ONLINE.get()),
+                (daneel_core::theme::glyph("◐"), t::LEGEND_RECONNECTING.get()),
+                ("·", t::LEGEND_OFF.get()),
+                ("⚠", t::LEGEND_PERSON_MUST_FIX.get()),
             ] {
                 x = f.put(x, y, m, key_style(), w) + 1;
                 x = f.put(x, y, word, words_style(), w) + 2;
@@ -788,10 +787,9 @@ impl Panel {
         };
         // tmux's prefix table unread (no answer): nothing said of it
         match self.help_state.prefix.as_ref() {
-            None => format!(
-                "keys · preset {} · keys check: {conflicts} conflicts",
-                self.keys_preset
-            ),
+            None => t::HELP_TITLE
+                .fill(&[&self.keys_preset, &conflicts])
+                .to_string(),
             Some(p) => {
                 let taken = DANEEL_PREFIX
                     .iter()
@@ -801,10 +799,9 @@ impl Panel {
                             .any(|(key, c)| key == k && !c.contains("daneel"))
                     })
                     .count();
-                format!(
-                    "keys · preset {} · keys check: {conflicts} conflicts, {taken} taken",
-                    self.keys_preset
-                )
+                t::HELP_TITLE_TAKEN
+                    .fill(&[&self.keys_preset, &conflicts, &taken])
+                    .to_string()
             }
         }
     }

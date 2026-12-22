@@ -8,10 +8,12 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+pub mod help;
+pub mod palette;
 pub mod rowmenu;
 
 /// Every surface, for the tests and the review list.
-pub static SURFACES: &[&Surface] = &[&rowmenu::ROWMENU];
+pub static SURFACES: &[&Surface] = &[&rowmenu::ROWMENU, &help::HELP, &palette::PALETTE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
