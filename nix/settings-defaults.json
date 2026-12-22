@@ -35,6 +35,7 @@
   "mouse.drag.edge_pct": 25,
   "mouse.drag.dwell_ms": 350,
   "ui.motion": "full",
+  "ui.lang": "auto",
   "theme.name": "dark",
   "theme.no_color": "auto",
   "theme.glyphs": "unicode",
