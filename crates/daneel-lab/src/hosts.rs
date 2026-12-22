@@ -313,8 +313,7 @@ impl Hosts {
     pub fn install_agent(&self, host: &str, script: &str) {
         let f = self.path(host).join("bin/daneel-agent");
         let new = self.path(host).join("bin/.daneel-agent.new");
-        write(&new, script);
-        executable(&new);
+        crate::write_program(&new, script);
         std::fs::rename(&new, &f).expect("rename the agent into place");
     }
 

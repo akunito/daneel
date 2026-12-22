@@ -748,7 +748,7 @@ fn apply_reloads_a_running_service_by_itself() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\necho \"$*\" >>'{}'\ncase \"$*\" in *list-clients*) echo '$0 x' ;; *) echo 1 ;; esac\n",
+            "#!/bin/sh\necho \"$*\" >>'{}'\ncase \"$*\" in *list-clients*) echo '$0 80 24 x' ;; *) echo 1 ;; esac\n",
             asked.display()
         ),
     )

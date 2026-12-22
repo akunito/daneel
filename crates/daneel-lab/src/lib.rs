@@ -26,6 +26,25 @@ use std::time::Duration;
 pub use hostile::{acts, hostile};
 pub use wait::{try_until, until};
 
+/// A program for a test to run, written and made executable by another process: a file this process held open for writing was "Text file
+/// busy" (ETXTBSY) to an exec while another test thread's fork still had a copy of that descriptor, until that child's own exec (Linux; the
+/// gate, 1 of 1: ssh.rs view_only_asks_for_look_and_hears_its_endings found its fake ssh never ran; inferred, not caught in the act).
+pub fn write_program(path: &Path, text: &str) {
+    use std::io::Write as _;
+    let mut c = Command::new("sh")
+        .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh");
+    c.stdin
+        .take()
+        .expect("stdin")
+        .write_all(text.as_bytes())
+        .expect("write the program");
+    assert!(c.wait().expect("wait").success(), "{}", path.display());
+}
+
 pub const LIB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lab/tmux-lab.sh");
 
 /// Makes the pane of a window the view of `HOST/SERVER/PANE`, as `daneel` opens one: started by `… view HOST SERVER PANE`, with the options of its

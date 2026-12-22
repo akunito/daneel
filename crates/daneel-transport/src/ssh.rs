@@ -1296,17 +1296,14 @@ mod offered_tests {
             lab.path().join("said"),
             lab.path().join("code"),
         );
-        std::fs::write(
+        daneel_lab::write_program(
             &prog,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor a; do last=$a; done\nprintf '%s' \"$last\" >{}\nexit $(cat {})\n",
                 said.display(),
                 code.display()
             ),
-        )
-        .expect("write");
-        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .expect("chmod");
+        );
         std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
         let config = daneel_core::config::load_file(&conf).expect("config");
         let host = Host {
