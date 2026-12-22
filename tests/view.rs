@@ -412,6 +412,16 @@ fn a_sink_ends_only_its_own_client() {
             |c| c.lines().any(|l| l == format!("{theirs} lab")),
         );
     }
+    // one attached straight to a sink has no last session (switch-client -l fails there, re-review): it goes to the pane's session
+    let straight = format!(
+        "env -u TMUX tmux -S {} attach-session -t ={view}_26; echo straight gone; exec sleep 1000",
+        t.there.sock()
+    );
+    t.here.ok(&["new-window", "-d", "-t", "lab:6", &straight]);
+    t.there
+        .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+            c.lines().filter(|l| *l == "lab").count() == 2
+        });
     assert_eq!(
         t.there.ok(&[
             "show-options",
@@ -422,8 +432,10 @@ fn a_sink_ends_only_its_own_client() {
         ]),
         ""
     );
-    let screen = t.here.ok(&["capture-pane", "-p", "-t", "lab:5"]);
-    assert!(!screen.contains("other gone"), "{screen}");
+    for w in ["lab:5", "lab:6"] {
+        let screen = t.here.ok(&["capture-pane", "-p", "-t", w]);
+        assert!(!screen.contains("gone"), "{screen}");
+    }
     t.here.press_when("lab:0", "SECOND", &["Escape"]);
     t.sees("rc 25");
     t.no_view("Escape");

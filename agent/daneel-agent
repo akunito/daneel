@@ -218,12 +218,17 @@ view_on() {
 	# Anybody's client can end up in a sink (choose-tree, prefix ( and ), switch-client -l): a sink ends only the client the view's own
 	# client-attached wrote down, read-only, and sends any other back where it was (audit; tests/view.rs). A hook runs with no client, so
 	# #{client_pid} is the server's current client's (read in the 3.8a source, cmd_find_current_client; the same client in every run measured):
-	# the pid is looked up by #{hook_client}, with #{L:} (#{C:} is a search of the pane: 0 in a hook, measured), and only digits are killed. Keys typed after the switch find a table that refuses them all (`_none`), as the
-	# client's other tables could hold a switch-client into a session of the user's.
+	# the pid is looked up by #{hook_client}, with #{L:} (#{C:} is a search of the pane: 0 in a hook, measured), and only digits are killed.
+	# Keys typed after the switch find a table that does nothing with them (`_none`), as the client's other tables could hold a switch-client
+	# into a session of the user's; not send-keys, which from a client that may write (one stuck there) types the key into the pane.
 	table=${view}_keys
 	none=${view}_none
 	mine="#{&&:#{==:#{hook_client},#{S:#{?#{==:#{session_name},$view},#{@dnl_client},}}},#{L:#{?#{&&:#{==:#{client_name},#{hook_client}},#{client_readonly}},1,}}}"
-	pid="#{L:#{?#{==:#{client_name},#{hook_client}},#{client_pid},}}"
+	# an x after each pid: two clients of that name give 1x2x, which is no pid (audit)
+	pid="#{L:#{?#{==:#{client_name},#{hook_client}},#{client_pid}x,}}"
+	# where another client goes back to: its last session, or the pane's when it has none (an attach straight to the sink, or detach-on-destroy
+	# next: switch-client -l then fails and the client stayed, audit)
+	goback="#{?#{L:#{?#{==:#{client_name},#{hook_client}},#{client_last_session},}},-l,-t '\\$from'}"
 	case $pk in
 	1)
 		codes='25 26 27'
@@ -234,7 +239,7 @@ view_on() {
 		LOOK="bind-key -T $table i { switch-client -t '=${view}_24' }"
 		;;
 	esac
-	LOOK="$LOOK ; bind-key -T $table Any send-keys ; bind-key -T $none Any send-keys ; set-option -t '=$view:' key-table $table"
+	LOOK="$LOOK ; bind-key -T $table Any send-keys ; bind-key -T $none Any refresh-client ; set-option -t '=$view:' key-table $table"
 	# A call of its own: a name that is there already (another viewer's) is refused and nothing else is done. In one list with the rest, its
 	# failure stopped the list and the rename below renamed the other viewer's session, whose own hook then ended it.
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
@@ -260,7 +265,7 @@ view_on() {
 				set-hook -t "=$sink:" client-attached '' \; \
 				set-hook -t "=$sink:" client-detached '' \; \
 				set-hook -t "=$sink:" session-renamed "kill-session -t '=${sink}_'" \; \
-				set-hook -t "=$sink:" client-session-changed "if-shell -F '$mine' { set-option -t '=$view:' @dnl_end $code ; run-shell -b 'p=$pid; case \$p in \"\" | *[!0-9]*) ;; *) kill -KILL \$p ;; esac' } { run-shell -C \"switch-client -c '#{hook_client}' -l\" }" 2>/dev/null || {
+				set-hook -t "=$sink:" client-session-changed "if-shell -F '$mine' { set-option -t '=$view:' @dnl_end $code ; run-shell -b 'p=$pid; p=\${p%x}; case \$p in \"\" | *[!0-9]*) ;; *) kill -KILL \$p ;; esac' } { run-shell -C \"switch-client -c '#{hook_client}' $goback\" }" 2>/dev/null || {
 				# the ones made, ended as below; the view's session ends with its sleep
 				end_sinks "$1" "$2" "$made $code"
 				exit 22
