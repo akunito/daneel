@@ -365,6 +365,55 @@ fn peek_closes_or_hands_over_by_a_key() {
     );
 }
 
+/// The limit of tmux's read-only client that docs/concepts.md gives (coordinator 18:25, option a): while a View only tab or a Peek is open there,
+/// `send-keys` without -c is refused when tmux takes our client for its target ("client is read-only": the most recently active one), and
+/// set-buffer with paste-buffer reaches the pane all the same, a newline in it Enter. Pinned on the tmux the gate runs: a tmux that changes it
+/// fails here, and the docs change with it.
+#[test]
+fn a_script_there_pastes_while_a_view_only_is_open() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vpaste", AGENT);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} look {} {}; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    t.open_line(&line);
+    t.sees("SECOND");
+    let refused = t.there.tmux(&["send-keys", "-t", "lab:1", "-l", "typed"]);
+    assert_eq!(
+        (
+            refused.status.code(),
+            String::from_utf8_lossy(&refused.stderr).trim()
+        ),
+        (Some(1), "client is read-only")
+    );
+    t.there.ok(&[
+        "set-buffer",
+        "-b",
+        "script",
+        "pasted\n",
+        ";",
+        "paste-buffer",
+        "-b",
+        "script",
+        "-d",
+        "-t",
+        "lab:1",
+    ]);
+    // cat gives the line back once Enter reached it: twice on its screen, the terminal's echo and cat's
+    t.there.wait(&["capture-pane", "-p", "-t", "lab:1"], |s| {
+        s.matches("pasted").count() == 2
+    });
+    t.here.press_when("lab:0", "SECOND", &["i"]);
+    t.sees("rc 24");
+    t.no_view("i");
+}
+
 /// A sink of Peek's ends only the client of its view (audit, HIGH): another client of the person's that gets there (choose-tree, prefix `(`
 /// and `)`) is sent back where it was, alive, and writes down no key; the peek goes on, and its own key ends it as before.
 #[test]
