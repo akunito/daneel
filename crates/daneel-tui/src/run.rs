@@ -609,6 +609,37 @@ pub fn run(
                                 },
                             )
                         }
+                        Then::CopyMarkdown { host, server, pane } => {
+                            use daneel_client::export::{COPY_MAX, Format, pane_of};
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            let server = format!("{}-{}", server.pid, server.start_time);
+                            panel.say("copying…");
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                            let made = pane_of(
+                                &mine,
+                                h,
+                                &server,
+                                pane,
+                                Format::Md,
+                                mine.open.redact_export,
+                                COPY_MAX,
+                            );
+                            panel.say(match made {
+                                Ok(e) => {
+                                    match own::copy_long(&mine, &String::from_utf8_lossy(&e.bytes))
+                                    {
+                                        Ok(()) => format!("copied as Markdown ({})", e.summary()),
+                                        Err(why) => format!("not copied: {why}"),
+                                    }
+                                }
+                                Err(e) => format!("not copied: {}", e.message),
+                            })
+                        }
                         Then::Connect(host) => {
                             panel.say(match daneel_client::connect_now(&mine, &service, &host) {
                                 Ok(()) => format!("trying {host} now"),

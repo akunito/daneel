@@ -2030,6 +2030,73 @@ fn view_only_holds_with_a_hook_that_splits_the_new_window() {
     );
 }
 
+/// Panel item 9: the row menu's Export ▸ Copy as Markdown puts the pane's transcript on the clipboard (here: tmux's buffer), whole even past what
+/// one word of argv may hold (128 KiB); Markdown transcript saves it as a .md file.
+#[test]
+fn copy_as_markdown_from_the_panel() {
+    let Some(d) = Desk::new("omdcopy") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["set-option", "-g", "history-limit", "5000"]);
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            "main:1",
+            &format!(
+                "yes {} | head -n 2500; printf 'THIS IS host-b'; exec cat",
+                "a".repeat(99)
+            ),
+        ],
+    );
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
+    d.out.press_when("lab:0", "Export as", &["e"]);
+    d.out.press_when("lab:0", "Copy as Markdown", &["y"]);
+    d.sees(0, "copied as Markdown");
+    let buffer = d.here(&["show-buffer"]);
+    assert!(
+        buffer.starts_with("# host\\-b 1 mine\n"),
+        "{}",
+        &buffer[..buffer.len().min(300)]
+    );
+    assert!(buffer.len() > 200_000, "{}", buffer.len());
+    assert!(
+        buffer.ends_with("THIS IS host-b\n```"),
+        "{}",
+        &buffer[buffer.len().saturating_sub(300)..]
+    );
+    d.out.press_when("lab:0", "copied as Markdown", &["."]);
+    d.out.press_when("lab:0", "Export as", &["e"]);
+    d.out.press_when("lab:0", "Markdown transcript", &["2"]);
+    let said = d.sees(0, "saved to");
+    assert!(said.contains(".md"), "{said}");
+}
+
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.
 #[test]
 fn prefix_a_goes_down_the_queue() {

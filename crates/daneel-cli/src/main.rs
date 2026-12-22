@@ -36,7 +36,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
                           --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
-                          --format txt|ansi, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
+                          --format txt|ansi|md, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
@@ -100,7 +100,7 @@ impl Output {
 struct Args {
     json: bool,
     config: Option<PathBuf>,
-    /// `--format`: fzf for ls, txt or ansi for export.
+    /// `--format`: fzf for ls, txt, ansi or md for export.
     format: Option<String>,
     /// `export --out FILE`, `-` for stdout.
     out: Option<String>,
@@ -1281,11 +1281,7 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
     let (path, e) = match a.out.as_deref() {
         None => export::save(&c, found, server, pane, format, redact)?,
         Some(out) => {
-            let e = if found.local {
-                export::local(&c, server, pane, format, redact)?
-            } else {
-                export::remote(&c, found, server, pane, format, redact)?
-            };
+            let e = export::pane_of(&c, found, server, pane, format, redact, export::MAX)?;
             if out == "-" {
                 // With --json the envelope is all there is on stdout: the history goes inside it.
                 // One copy of the text, in whichever of the two is printed.

@@ -88,7 +88,7 @@ The same in JSON:
 | `reconnect.parked_recheck_s` | `600` | a host a person must fix (`⚠`: a refused login, a host key, no agent, another version) is not polled after the same trouble has lasted 30 s; it is tried again this often, and at once after Connect now (`C`), a `daneel doctor` that reaches it, a resume from suspend, or a change of `~/.ssh/known_hosts`, `~/.ssh/config`, `/etc/ssh/ssh_known_hosts`, `/etc/ssh/ssh_config`, `ssh.config` or `ssh.identity` (files pulled in by `Include` or named by `UserKnownHostsFile` are not watched; a fix made on the host itself needs `C`) (60 to 86400) |
 | `privacy.redact_export` | `true` | an export hides what looks like a secret; `--no-redact` does not, once |
 | `privacy.palette_history` | `true` | the palette keeps what was used, how often and how lately; `false`: nothing is read or written |
-| `export.format` | `txt` | what an export is written as, `txt` or `ansi`; `--format` once |
+| `export.format` | `txt` | what an export is written as, `txt`, `ansi` or `md` (a Markdown transcript of the text); `--format` once |
 | `export.dir` | `daneel` in the downloads folder | where exports go: an absolute path or one under `~/`, made only yours |
 | `bar.rows_max` | `4` | how many lines of tabs the bar may take; the last of them scrolls, with an arrow where tabs are hidden (1 to 4) |
 | `bar.counts_fixed` | `true` | the counts take their 15 columns always, so that nothing after them moves; `false`: as wide as their text, and the tabs follow them (the lines are still laid out for 15, so what an agent does never changes how many there are) |

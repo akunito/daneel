@@ -520,10 +520,18 @@ fn the_bar_menus_open_on_their_client() {
         "the export menu",
         &[
             "Plain text · the pane",
+            "Markdown transcript",
             "Rebuilt screen",
-            "Markdown transcript · not built yet",
+            "View it in a tab · not built yet",
+            "Copy as Markdown · not built yet",
             "saved to ",
         ],
+    );
+    // panel item 9: Markdown transcript is lit
+    assert!(
+        !screens().contains("Markdown transcript · not built"),
+        "{}",
+        screens()
     );
     key("1");
     shows("exported", &["· exported"]);

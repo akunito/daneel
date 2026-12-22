@@ -266,6 +266,42 @@ fn join_as(
     ok.map(drop).ok_or("the tab cannot be opened")
 }
 
+/// Copy as Markdown (panel item 9): a text of any length into a tmux buffer and the client's clipboard, as `copy`, through tmux's stdin
+/// (`load-buffer -w -`): a word of argv may not be 128 KiB (local.rs `tmux_input`). The text goes by a file of this user's only, removed once open.
+pub fn copy_long(config: &Config, text: &str) -> Result<(), &'static str> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|d| d.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    let path = dir.join(format!(
+        "daneel-copy-{}-{}",
+        std::process::id(),
+        daneel_proto::nonce()
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|_| "no file to pass it through")?;
+    let written = f.write_all(text.as_bytes()).and_then(|()| f.flush());
+    let input = std::fs::File::open(&path);
+    let _ = std::fs::remove_file(&path);
+    let input = written
+        .and(input)
+        .map_err(|_| "no file to pass it through")?;
+    let client = client(config).ok();
+    let args: &[&str] = match &client {
+        Some(c) => &["load-buffer", "-w", "-t", &c.name, "-"],
+        None => &["load-buffer", "-"],
+    };
+    daneel_transport::local_tmux_input(config, args, input, DEADLINE)
+        .map(drop)
+        .ok_or("tmux did not take it")
+}
+
 /// Board 29's "Copy target id": into a tmux buffer, and with it to the clipboard of the client (`set-buffer -w`, where its terminal takes
 /// OSC 52). With no client to tell (a panel in a pane nobody looks at) the buffer only.
 pub fn copy(config: &Config, text: &str) -> Result<(), &'static str> {

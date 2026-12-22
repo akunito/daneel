@@ -58,6 +58,8 @@ pub(crate) enum Sub {
 pub(crate) enum Does {
     /// Into `export.dir` in that format (`daneel export --format`).
     Export(&'static str),
+    /// Panel item 9: the Markdown transcript onto the clipboard (a tmux buffer, and the terminal's by OSC 52), its newest `COPY_MAX` bytes.
+    CopyMarkdown,
     /// The panel shows only that host's panes (the host menu's ⏎, as `daneel panel --host`).
     OnlyHost,
     Connect,
@@ -494,7 +496,11 @@ impl Panel {
                         Cow::Borrowed("Plain text · the pane"),
                         Does::Export("txt"),
                     ),
-                    not_built("2", "Markdown transcript"),
+                    it(
+                        "2",
+                        Cow::Borrowed("Markdown transcript"),
+                        Does::Export("md"),
+                    ),
                     it(
                         "3",
                         Cow::Borrowed("Rebuilt screen · its colours"),
@@ -502,7 +508,7 @@ impl Panel {
                     ),
                     None,
                     not_built("v", "View it in a tab"),
-                    not_built("y", "Copy as Markdown"),
+                    it("y", Cow::Borrowed("Copy as Markdown"), Does::CopyMarkdown),
                 ];
                 if !self.export_dir.is_empty() {
                     v.push(None);
@@ -627,6 +633,16 @@ impl Panel {
                 }
                 None => {
                     self.brief("Export: no tmux server answers there".to_owned());
+                    Then::Stay
+                }
+            },
+            Does::CopyMarkdown => match server {
+                Some(server) => {
+                    self.close_menu();
+                    Then::CopyMarkdown { host, server, pane }
+                }
+                None => {
+                    self.brief("Copy as Markdown: no tmux server answers there".to_owned());
                     Then::Stay
                 }
             },
@@ -1205,11 +1221,33 @@ mod tests {
                 && !t.contains("Mark seen"),
             "{t}"
         );
-        assert_eq!(b.key(Key::Char('2')), Then::Stay);
+        assert_eq!(b.key(Key::Char('v')), Then::Stay);
         assert_eq!(
             b.message.as_deref(),
-            Some("Markdown transcript: not built yet")
+            Some("View it in a tab: not built yet")
         );
+        // panel item 9: 2 saves the Markdown transcript, y copies it
+        assert_eq!(
+            b.key(Key::Char('2')),
+            Then::Export {
+                host: "host-b".to_owned(),
+                server,
+                pane: 5,
+                format: "md"
+            }
+        );
+        assert!(b.menu.is_none());
+        b.key(Key::Char('e'));
+        assert_eq!(
+            b.key(Key::Char('y')),
+            Then::CopyMarkdown {
+                host: "host-b".to_owned(),
+                server,
+                pane: 5
+            }
+        );
+        assert!(b.menu.is_none());
+        b.key(Key::Char('e'));
         assert_eq!(
             b.key(Key::Char('3')),
             Then::Export {
@@ -1436,20 +1474,13 @@ mod tests {
                     "{t}"
                 );
                 let mut greyed = 0;
-                for l in t.lines().filter(|l| {
-                    [
-                        "Markdown transcript",
-                        "View it in a tab",
-                        "Copy as Markdown",
-                    ]
-                    .iter()
-                    .any(|n| l.contains(n))
-                }) {
+                for l in t.lines().filter(|l| l.contains("View it in a tab")) {
                     assert!(l.contains("not built yet"), "{w}: {l}\n{t}");
                     greyed += 1;
                 }
-                // Host ▸ of an online host greys nothing since its Settings works (host-parity)
-                assert_eq!(greyed, if dir.is_empty() { 0 } else { 3 }, "{w}\n{t}");
+                // Host ▸ of an online host greys nothing since its Settings works (host-parity); Export ▸ only View it in a tab (panel item 9)
+                assert_eq!(greyed, if dir.is_empty() { 0 } else { 1 }, "{w}\n{t}");
+                assert_eq!(t.matches("not built yet").count(), greyed, "{w}\n{t}");
                 if !dir.is_empty() {
                     let l = t.lines().find(|l| l.contains("saved to")).expect("saved");
                     assert!(l.contains("/pane"), "{w}: {l}");
@@ -1472,18 +1503,18 @@ mod tests {
             b.key(Key::Char('e'));
             let t = text(&mut b, w, 20);
             t.lines()
-                .find(|l| l.contains("Markdown"))
+                .find(|l| l.contains("View it in a tab"))
                 .expect("row")
                 .to_owned()
         };
         // fits at 51: reasons aligned after the widest label (28), the box is as wide as its content
         let l = export(51);
         assert_eq!(at(&l, "not built yet"), 36, "{l}");
-        assert!(l.contains("Markdown transcript "), "{l}");
-        // one column less: the labels with a reason give way to 19, the reason moves left
+        assert!(l.contains("View it in a tab "), "{l}");
+        // one column less: the label with a reason gives way to its own 16, the reason moves left
         let l = export(50);
-        assert_eq!(at(&l, "not built yet"), 29, "{l}");
-        assert!(l.contains("Markdown transcript "), "{l}");
+        assert_eq!(at(&l, "not built yet"), 26, "{l}");
+        assert!(l.contains("View it in a tab "), "{l}");
         let l = export(64);
         assert_eq!(at(&l, "not built yet"), 38, "{l}");
         // the main menu at every width, an answering host: no reason is wider than Wake's, so the box is that line's at every width
@@ -1526,7 +1557,7 @@ mod tests {
             assert_eq!(l.contains(dir), whole, "{w}: {l}");
             assert!(l.contains("/pane"), "{w}: {l}");
             // the reasons are there at every width
-            assert_eq!(t.matches("not built yet").count(), 3, "{w}:\n{t}");
+            assert_eq!(t.matches("not built yet").count(), 1, "{w}:\n{t}");
         }
     }
 
@@ -1541,7 +1572,7 @@ mod tests {
         let t = text(&mut b, 50, 20);
         let l = t.lines().find(|l| l.contains("saved to")).expect("line");
         assert!(l.contains(&dir), "{l}");
-        assert_eq!(t.matches("not built yet").count(), 3, "{t}");
+        assert_eq!(t.matches("not built yet").count(), 1, "{t}");
     }
 
     /// The line after an export keeps the file name at 45 columns, and the rest of it.
@@ -1601,32 +1632,32 @@ mod tests {
             (
                 30,
                 "╭─ export host-b · mobile a…─╮",
-                "│ 2   Markdo…  not built yet │",
+                "│ v   View i…  not built yet │",
             ),
             (
                 36,
                 "╭─ export host-b · mobile as ──────╮",
-                "│ 2   Markdown tra…  not built yet │",
+                "│ v   View it in a…  not built yet │",
             ),
             (
                 40,
-                "╭─ export host-b · mobile as ──────────╮",
-                "│ 2   Markdown transcr…  not built yet │",
+                "╭─ export host-b · mobile as ─────────╮",
+                "│ v   View it in a tab  not built yet │",
             ),
             (
                 44,
-                "╭─ export host-b · mobile as ────────────╮",
-                "│ 2   Markdown transcript  not built yet │",
+                "╭─ export host-b · mobile as ─────────╮",
+                "│ v   View it in a tab  not built yet │",
             ),
             (
                 51,
                 "╭─ export host-b · mobile as ─────────────────────╮",
-                "│ 2   Markdown transcript           not built yet │",
+                "│ v   View it in a tab              not built yet │",
             ),
             (
                 52,
                 "╭─ export host-b · mobile as ─────────────────────╮",
-                "│ 2   Markdown transcript           not built yet │",
+                "│ v   View it in a tab              not built yet │",
             ),
         ] {
             let mut b = on("host-b", 5);

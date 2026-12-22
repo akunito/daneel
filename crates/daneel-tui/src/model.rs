@@ -97,6 +97,12 @@ pub enum Then {
         pane: i64,
         format: &'static str,
     },
+    /// Panel item 9: the pane's Markdown transcript onto the clipboard.
+    CopyMarkdown {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
     /// The service tries that host now (the host menu's Connect now).
     Connect(String),
     /// The host menu's New session…: board 46's dialog for that host, in the panel's place.

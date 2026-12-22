@@ -159,6 +159,22 @@ fn a_pane_into_a_file_without_its_secrets() {
         !ansi.contains("CANARY") && !ansi.contains("]8;") && !ansi.contains('\u{9b}'),
         "{ansi:?}"
     );
+    // Panel item 9: a Markdown transcript, the plain text redacted in a fence, under a heading of the pane
+    let (rc, v) = h.export(&["--format", "md"]);
+    assert_eq!(rc, 0, "{v}");
+    let p = data(&v, "path").as_str().unwrap().to_owned();
+    let md = std::fs::read_to_string(&p).expect("read");
+    assert!(p.ends_with(".md"), "{p}");
+    assert!(md.starts_with("# here "), "{md:?}");
+    assert!(
+        md.contains("\n```text\nAPI_KEY=«redacted:api_key»\n"),
+        "{md:?}"
+    );
+    assert!(
+        md.ends_with("C1X\n```\n") && !md.contains("CANARY"),
+        "{md:?}"
+    );
+    assert!(md.contains("2 redacted: api_key, bearer"), "{md:?}");
     // Even without redaction a hyperlink, and the password in its URL, never reach a file: tmux 3.7b gives them with -e.
     let (rc, v) = h.export(&["--format", "ansi", "--no-redact", "--out", "-"]);
     assert_eq!(rc, 0, "{v}");

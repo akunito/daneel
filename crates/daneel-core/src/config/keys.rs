@@ -615,7 +615,7 @@ pub const ALL: &[Key] = &[
     ),
     key(
         "export.format",
-        Enum(&["txt", "ansi"]),
+        Enum(&["txt", "ansi", "md"]),
         Some("\"txt\""),
         "",
         Machine,

@@ -111,6 +111,25 @@ pub fn literal(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(t)
 }
 
+/// `tmux` with `input` on its stdin (a file: run_with's input must not be a pipe this process fills), for a text too long to be a word of argv
+/// (Linux refuses one of 131072 bytes or more, MAX_ARG_STRLEN: measured on 7.3.8, 131071 passes, 131072 "Argument list too long").
+pub fn tmux_input(
+    config: &Config,
+    args: &[&str],
+    input: std::fs::File,
+    deadline: Duration,
+) -> Option<String> {
+    let mut c = Command::new("tmux");
+    c.args(["-N", "-u", "-S"])
+        .arg(socket(config)?)
+        .args(args)
+        .env_remove("TMUX");
+    let f = crate::run::run_with(&mut c, input.into(), deadline, 4 << 20).ok()?;
+    f.status
+        .success()
+        .then(|| String::from_utf8_lossy(&f.stdout).into_owned())
+}
+
 /// Runs commands on the local tmux server, never starting one; returns what they print. `None`: no server, or not done in time. A frozen server still
 /// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
 pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {

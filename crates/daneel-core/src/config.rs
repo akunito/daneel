@@ -516,8 +516,8 @@ fn build(tree: &Value) -> Result<Config, Error> {
     ex.only(&keys::under("export"))?;
     let export_format = match ex.str("format")? {
         None => "txt",
-        Some(f @ ("txt" | "ansi")) => f,
-        Some(_) => return Err(invalid("export.format", "must be txt or ansi")),
+        Some(f @ ("txt" | "ansi" | "md")) => f,
+        Some(_) => return Err(invalid("export.format", "must be txt, ansi or md")),
     };
     let export_dir = ex.str("dir")?.map(str::to_owned);
     if export_dir

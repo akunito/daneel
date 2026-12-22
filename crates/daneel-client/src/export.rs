@@ -23,15 +23,19 @@ const REMOTE_DEADLINE: Duration = Duration::from_secs(60);
 pub enum Format {
     Txt,
     Ansi,
+    /// Panel item 9: the plain text as a Markdown transcript (its source decided 08:15: the screen and scrollback only, never an agent's own
+    /// log), `markdown`.
+    Md,
 }
 
 impl Format {
-    pub const NAMES: &str = "txt, ansi";
+    pub const NAMES: &str = "txt, ansi, md";
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "txt" => Some(Format::Txt),
             "ansi" => Some(Format::Ansi),
+            "md" => Some(Format::Md),
             _ => None,
         }
     }
@@ -40,6 +44,7 @@ impl Format {
         match self {
             Format::Txt => "txt",
             Format::Ansi => "ansi",
+            Format::Md => "md",
         }
     }
 }
@@ -83,11 +88,7 @@ pub fn save(
     format: Format,
     redact: bool,
 ) -> Result<(PathBuf, Exported), Error> {
-    let e = if host.local {
-        local(config, server, pane, format, redact)?
-    } else {
-        remote(config, host, server, pane, format, redact)?
-    };
+    let e = pane_of(config, host, server, pane, format, redact, MAX)?;
     let file = file_name(
         &host.name,
         &e.window_name,
@@ -97,6 +98,84 @@ pub fn save(
     );
     let path = write_new(&folder(config.open.export_dir.as_deref())?, &file, &e.bytes)?;
     Ok((path, e))
+}
+
+/// A pane's history in `format`, this machine's or another's; a Markdown transcript of its newest `max` bytes of text (the clipboard's, less).
+pub fn pane_of(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    format: Format,
+    redact: bool,
+    max: usize,
+) -> Result<Exported, Error> {
+    let mut e = if host.local {
+        local(config, server, pane, format, redact)?
+    } else {
+        remote(config, host, server, pane, format, redact)?
+    };
+    if format == Format::Md {
+        markdown(&mut e, &host.name, &stamp(), max);
+    }
+    Ok(e)
+}
+
+/// What copy as Markdown puts on the clipboard at most: tmux passes it on as one OSC 52, which terminals refuse past a limit of their own (an
+/// estimate, not measured: the size is a choice that keeps a long session's newest part).
+pub const COPY_MAX: usize = 1 << 20;
+
+/// The text as a Markdown transcript: a heading of the host and its window, a line of what it is, and the text in a fence longer than any run
+/// of backticks in it (so nothing in it ends the fence). Names are others' (a window's, a host's): their punctuation is escaped, their control
+/// characters shown as `?`.
+pub fn markdown(e: &mut Exported, host: &str, stamp: &str, max: usize) {
+    let (body, cut) = newest(&e.bytes, max);
+    if cut {
+        e.cut = true;
+        e.lines = body.iter().filter(|&&c| c == b'\n').count();
+    }
+    let mut run = 0;
+    let mut longest = 0;
+    for &c in body {
+        run = if c == b'`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
+    let text = |s: &str, out: &mut String| {
+        for c in s.chars() {
+            if c.is_control() {
+                out.push('?');
+            } else {
+                if c.is_ascii_punctuation() {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+        }
+    };
+    let mut head = String::with_capacity(256);
+    head.push_str("# ");
+    text(host, &mut head);
+    head.push(' ');
+    text(&e.window_index, &mut head);
+    head.push(' ');
+    text(&e.window_name, &mut head);
+    head.push_str("\n\nExported ");
+    head.push_str(stamp);
+    head.push_str(" by Daneel: the pane's screen and scrollback, ");
+    head.push_str(&e.summary());
+    head.push_str(".\n\n");
+    head.push_str(&fence);
+    head.push_str("text\n");
+    let mut bytes = Vec::with_capacity(head.len() + body.len() + fence.len() + 2);
+    bytes.extend_from_slice(head.as_bytes());
+    bytes.extend_from_slice(body);
+    if !body.is_empty() && !body.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    bytes.extend_from_slice(fence.as_bytes());
+    bytes.push(b'\n');
+    e.bytes = bytes;
 }
 
 /// A pane of this machine's tmux. `server` is PID-START: the same pane number on a server started since is another pane.
@@ -412,7 +491,7 @@ fn render(
         };
         rest = rest.get(n + 1..).unwrap_or_default();
         // -J keeps the blanks a line was drawn with.
-        if format == Format::Txt {
+        if format != Format::Ansi {
             while let [l @ .., b' '] = line {
                 line = l;
             }
@@ -853,6 +932,45 @@ mod tests {
         assert_eq!(utc(0), "19700101-000000Z");
         assert_eq!(utc(951_782_400), "20000229-000000Z");
         assert_eq!(utc(1_797_067_991), "20261212-093311Z");
+    }
+
+    /// Panel item 9: the fence is longer than any run of backticks in the text, so nothing in it ends the fence; others' names are text, not
+    /// Markdown; the newest `max` bytes, said so.
+    #[test]
+    fn a_markdown_transcript_is_fenced_and_its_names_are_text() {
+        let e = |text: &str| Exported {
+            bytes: text.as_bytes().to_vec(),
+            lines: text.matches('\n').count(),
+            redactions: Redactions::default(),
+            cut: false,
+            window_index: "4".into(),
+            window_name: "*b* `x` [l](u)\u{7}".into(),
+        };
+        let mut m = e("a\n````\nb\n");
+        markdown(&mut m, "host-b", "20261222-130000", MAX);
+        let t = String::from_utf8(m.bytes).unwrap();
+        assert_eq!(
+            t,
+            "# host\\-b 4 \\*b\\* \\`x\\` \\[l\\]\\(u\\)?\n\nExported 20261222-130000 by Daneel: the pane's screen and scrollback, 3 lines.\n\n`````text\na\n````\nb\n`````\n"
+        );
+        let mut m = e("plain");
+        markdown(&mut m, "h", "s", MAX);
+        assert!(
+            String::from_utf8(m.bytes)
+                .unwrap()
+                .ends_with("```text\nplain\n```\n")
+        );
+        let mut m = e("old\nnew\n");
+        // a cut keeps whole lines only: at 5 bytes "\nnew\n", from the line after the cut
+        markdown(&mut m, "h", "s", 5);
+        let t = String::from_utf8(m.bytes).unwrap();
+        assert!(
+            m.cut
+                && t.contains("the oldest lines left out")
+                && t.contains("```text\nnew\n```\n")
+                && !t.contains("old\n"),
+            "{t}"
+        );
     }
 
     #[test]
