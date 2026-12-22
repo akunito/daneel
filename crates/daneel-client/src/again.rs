@@ -147,7 +147,7 @@ pub enum Retry {
 /// the pane's own).
 pub fn retry_views(config: &Config, host: &str, which: Retry) {
     let filter = format!(
-        "#{{&&:#{{==:#{{@daneel_view_wait}},{host}}},#{{m/r:daneel[^ ]* view (--read-only )?{host} [0-9]+-[0-9]+ [0-9]+$,#{{pane_start_command}}}}}}"
+        "#{{&&:#{{==:#{{@daneel_view_wait}},{host}}},#{{m/r:daneel[^ ]* view {host} [0-9]+-[0-9]+ [0-9]+$,#{{pane_start_command}}}}}}"
     );
     let list = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
     let Some(panes) = daneel_transport::local_tmux(config, &list, Duration::from_secs(2)) else {

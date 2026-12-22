@@ -427,7 +427,7 @@ pub fn view(
         Some(24) if read_only => Ended::Typing,
         Some(2) if read_only => Ended::Gone(error(
             Code::AgentMissing,
-            "its daneel-agent is too old for View only: nothing was shown (install it again there)",
+            "its daneel-agent is too old for View only, or refused what it was asked: nothing was shown (install it again there)",
         )),
         Some(2) => Ended::Gone(error(
             Code::AgentMissing,

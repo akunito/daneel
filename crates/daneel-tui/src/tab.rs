@@ -23,12 +23,19 @@ pub fn view(
     server: &str,
     pane: &str,
     runtime: Option<&Path>,
-    read_only: bool,
 ) -> Result<(), Error> {
     // R1b: the session there is named by this number, and the pane here keeps the name for Close view (`daneel-agent close`). Without one the
     // agent names it as before, and Close view closes it as before.
     let named = daneel_transport::view_number().unwrap_or_default();
     let here = std::env::var_os("TMUX_PANE").map(|h| h.to_string_lossy().into_owned());
+    // View only (board 45) is this pane's option, never a word of its start command, by which every finder of a view tab knows it (audit): set
+    // with the window that opened it (own::look), in the same tmux command, so it is there before this asks; unset by `i`. Every restart of
+    // the pane (r, found again, the service's retry) is in the mode it is in.
+    let read_only = here.as_deref().is_some_and(|here| {
+        let ro = ["display-message", "-p", "-t", here, "#{@daneel_view_ro}"];
+        daneel_transport::local_tmux(config, &ro, Duration::from_secs(2))
+            .is_some_and(|v| v.trim() == "1")
+    });
     if let (false, Some(here)) = (named.is_empty(), &here) {
         let session = format!("_dnl_{named}");
         let set = [
@@ -40,15 +47,6 @@ pub fn view(
             &session,
         ];
         let _ = daneel_transport::local_tmux(config, &set, Duration::from_secs(2));
-    }
-    if let Some(here) = &here {
-        // View only (board 45): the header says it from this pane's option
-        let ro: &[&str] = if read_only {
-            &["set-option", "-p", "-t", here, "@daneel_view_ro", "1"]
-        } else {
-            &["set-option", "-p", "-u", "-t", here, "@daneel_view_ro"]
-        };
-        let _ = daneel_transport::local_tmux(config, ro, Duration::from_secs(2));
     }
     if let Some(here) = &here {
         // r1b-2c: a view that runs waits for nothing
@@ -111,8 +109,19 @@ pub fn view(
     }
     let (error, again) = match ended {
         Ended::Well => return Ok(()),
-        // `i` in View only: this pane, a view to type into, started as the person's (its login may ask)
-        Ended::Typing => return typing().map(|_| ()),
+        // `i` in View only: this pane no longer View only, and the view again, to type into (the person's: its login may ask)
+        Ended::Typing => {
+            if let Some(here) = &here {
+                let typing = ["set-option", "-p", "-u", "-t", here, "@daneel_view_ro"];
+                if daneel_transport::local_tmux(config, &typing, Duration::from_secs(2)).is_none() {
+                    return Err(Error::new(
+                        Code::Spawn,
+                        "the tab cannot be made one to type into",
+                    ));
+                }
+            }
+            return once_more().map(|_| ());
+        }
         Ended::Broken(e) => (e, true),
         Ended::Gone(e) => (e, false),
         Ended::Lost { error, server_gone } => {
@@ -146,7 +155,9 @@ pub fn view(
             let started = ["display-message", "-p", "-t", here, "#{pane_start_command}"];
             let started = daneel_transport::local_tmux(config, &started, Duration::from_secs(2))
                 .unwrap_or_default();
-            let this = started_as(started.trim_end(), &host.name, server, pane).is_some();
+            let this = started
+                .trim_end()
+                .ends_with(&format!(" view {} {server} {pane}", host.name));
             if this {
                 let pid = std::process::id().to_string();
                 let mark = [
@@ -352,14 +363,14 @@ fn find_again(
         .trim_end_matches('\n')
         .split_once('\t')
         .unwrap_or_default();
-    let Some(read_only) = started_as(start, host, lost.server, lost.pane) else {
+    if !start.ends_with(&format!(" view {host} {} {}", lost.server, lost.pane)) {
         return Err(
             Error::new(Code::AgentError, format!("view of {host}: found again, not shown in this pane")).human(
                 "this pane was not started as that view (a `daneel view` typed in a shell, say), so it is not started again as another \
                  one · open that pane from the panel",
             ),
         );
-    };
+    }
     let mut again = Vec::with_capacity(16);
     if tab == was {
         again.extend([
@@ -384,41 +395,10 @@ fn find_again(
     if let Some(auto) = auto {
         again.extend(["-e", auto]);
     }
-    again.extend(["-t", here, program, "view"]);
-    if read_only {
-        again.push(RO);
-    }
-    again.extend([host, &server, &pane]);
+    again.extend(["-t", here, program, "view", host, &server, &pane]);
     daneel_transport::local_tmux(config, &again, Duration::from_secs(2))
         .map(drop)
         .ok_or_else(|| Error::new(Code::Spawn, "the tab cannot start the view again"))
-}
-
-/// `daneel view`'s word for View only, before the host.
-const RO: &str = "--read-only";
-
-/// Was this pane started as the view of that pane: `Some(View only)`, else `None` (a `daneel view` typed in a shell is not one).
-fn started_as(start: &str, host: &str, server: &str, pane: &str) -> Option<bool> {
-    let rest = start.strip_suffix(&format!(" {host} {server} {pane}"))?;
-    if rest.ends_with(" view") {
-        Some(false)
-    } else if rest.ends_with(&format!(" view {RO}")) {
-        Some(true)
-    } else {
-        None
-    }
-}
-
-/// `i` in View only: the same view, to type into (the agent ended the read-only client there with 24 and closed its session).
-fn typing() -> Result<Infallible, Error> {
-    let fail = |e: std::io::Error| Error::new(Code::Spawn, e.to_string());
-    let program = std::env::current_exe().map_err(fail)?;
-    Err(fail(
-        std::process::Command::new(program)
-            .args(std::env::args_os().skip(1).filter(|a| a != RO))
-            .env_remove("DANEEL_VIEW_AUTO")
-            .exec(),
-    ))
 }
 
 /// All over again: the terminal can be taken only once in the life of a program.

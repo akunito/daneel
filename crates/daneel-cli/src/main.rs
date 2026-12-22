@@ -126,7 +126,7 @@ struct Args {
     keys: bool,
     /// `panel --missed`: it opens on the missed notifications (the counts menu's Notifications…).
     missed: bool,
-    /// `open --read-only` (and the tab's own `view --read-only`): View only, board 45.
+    /// `open --read-only`: View only, board 45.
     read_only: bool,
     /// `config set|unset --scope`: which file; local.toml when not given.
     scope: Option<config::keys::Scope>,
@@ -402,7 +402,7 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
     }
-    if a.read_only && !matches!(words.first(), Some(&"open" | &"view")) {
+    if a.read_only && words.first() != Some(&"open") {
         return Err(usage("--read-only goes with open"));
     }
     if a.missed && words.first() != Some(&"panel") {
@@ -664,17 +664,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         // What is in that tab.
         #[cfg(feature = "client")]
-        // `--read-only`: View only (board 45), the agent's `look`
         ["view", name, server, pane] if !a.json => {
             let c = load(a)?;
-            daneel_tui::view(
-                &c,
-                host(&c, name)?,
-                server,
-                pane,
-                runtime().as_deref(),
-                a.read_only,
-            )?;
+            daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]

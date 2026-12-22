@@ -2254,6 +2254,14 @@ fn the_forced_key_never_marks_or_renames() {
             .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
     )
     .expect("write");
+    // and one with View only on the key's list: it reaches it (no server: 22)
+    let copy_look = dir.join("agent-look");
+    std::fs::write(
+        &copy_look,
+        text.replace(list, "case $verb in hello | snapshot | look) ;;")
+            .replace(last, "look) ro=1; view 1-1 0 ;;\nhello) ask ;;"),
+    )
+    .expect("write");
     let run = |agent: &str, shell: &str, asked: &str| {
         let o = Command::new(shell)
             .arg(agent)
@@ -2281,7 +2289,7 @@ fn the_forced_key_never_marks_or_renames() {
         "x unrename abc",
         // View only: a view of its own, never the key's
         "x look abc",
-        "daneel-agent look 1-1 0",
+        "daneel-agent look abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {
@@ -2290,9 +2298,11 @@ fn the_forced_key_never_marks_or_renames() {
         }
     }
     let mutated = run(copy.to_str().unwrap(), "sh", asked[0]);
+    let mutated_look = run(copy_look.to_str().unwrap(), "sh", "x look abc");
     std::fs::remove_dir_all(dir).expect("rm");
     for (shell, a, r) in real {
         assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()), "{shell} {a}");
     }
     assert_eq!(mutated, (Some(22), String::new()));
+    assert_eq!(mutated_look, (Some(22), String::new()));
 }

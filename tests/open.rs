@@ -1851,9 +1851,14 @@ fn view_only_from_the_panel_types_nothing_until_i() {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
+    // its start command is a view's as ever, which every finder of a view tab goes by (audit: a word in it hid the tab from all of them);
+    // View only is the pane's option
     let one = view();
     assert!(
-        one.len() == 1 && one[0].starts_with("1|") && one[0].contains(" view --read-only host-b "),
+        one.len() == 1
+            && one[0].starts_with("1|")
+            && one[0].contains(" view host-b ")
+            && !one[0].contains("read-only"),
         "{one:?}"
     );
     let clients = || {
@@ -1904,12 +1909,33 @@ fn view_only_from_the_panel_types_nothing_until_i() {
         || there().contains("hello").then_some(()).ok_or_else(there),
     );
     assert!(!there().contains("zq"), "{}", there());
-    assert_eq!(
-        d.tabs().iter().filter(|t| t.ends_with(" host-b")).count(),
-        1,
-        "{:?}",
-        d.tabs()
+    let tabs = || d.tabs().iter().filter(|t| t.ends_with(" host-b")).count();
+    assert_eq!(tabs(), 1, "{:?}", d.tabs());
+    // now a view to type into: v on it is refused, never a way into it (audit); Enter goes to that same tab. Shown is seen (a view, View only
+    // too, unsets done there): done again for its row, and the service's answer of it first (red in the whole file's run, not alone)
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
     );
+    d.lab.wait("done again", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:6",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["v"]);
+    d.sees(0, "a view to type into is open for it: Enter goes to it");
+    d.out
+        .press_when("lab:0", "a view to type into is open", &["Enter"]);
+    d.sees(0, "hello");
+    assert_eq!(tabs(), 1, "{:?}", d.tabs());
 }
 
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.

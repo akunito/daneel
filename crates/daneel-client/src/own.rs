@@ -193,9 +193,21 @@ fn join_as(
     // Nothing that another machine says goes into a tmux command: it would expand formats in it.
     let target = format!("{}/{server}/{pane}", host.name);
     let filter = view_of(&target);
-    let all = ["list-panes", "-a", "-f", &filter, "-F", "#{pane_id}"];
+    let all = [
+        "list-panes",
+        "-a",
+        "-f",
+        &filter,
+        "-F",
+        "#{pane_id}\t#{@daneel_view_ro}",
+    ];
     let all = local_tmux(config, &all, DEADLINE).unwrap_or_default();
     if let Some(tab) = all.lines().next() {
+        let (tab, ro) = tab.split_once('\t').unwrap_or((tab, ""));
+        // View only never lands in a view to type into (audit): what would be typed there reaches that machine
+        if read_only && ro != "1" {
+            return Err("a view to type into is open for it: Enter goes to it");
+        }
         return go(config, client, &places(config, tab));
     }
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
@@ -203,15 +215,32 @@ fn join_as(
     // More than one word: no shell.
     let session = format!("{}:", client.session);
     let pane = pane.to_string();
-    let verb: &[&str] = if read_only {
-        &["view", "--read-only"]
-    } else {
-        &["view"]
-    };
-    let mut args = Vec::with_capacity(40);
-    args.extend(["new-window", "-t", &session, "-n", &host.name, program]);
-    args.extend_from_slice(verb);
-    args.extend([host.name.as_str(), server, &pane]);
+    // The start command is always `daneel view HOST SERVER PANE`: every finder of a view tab goes by it (VIEW_PANE, VIEW_COMMAND, bar.nix,
+    // the agent's save filter). View only is the pane's option, set in this same command, before the view asks for it (tab.rs).
+    let mut args = Vec::with_capacity(48);
+    args.extend([
+        "new-window",
+        "-t",
+        &session,
+        "-n",
+        &host.name,
+        program,
+        "view",
+        &host.name,
+        server,
+        &pane,
+    ]);
+    if read_only {
+        args.extend([
+            ";",
+            "set-option",
+            "-p",
+            "-t",
+            &session,
+            "@daneel_view_ro",
+            "1",
+        ]);
+    }
     args.extend([
         ";",
         // The current one of that session, as the window has just become.
