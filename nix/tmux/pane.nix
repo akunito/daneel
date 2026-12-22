@@ -77,7 +77,8 @@ let
   viewHeader =
     let
       dark = (import ./palette.nix { inherit lib; }).dark;
-      inks = [ "bright" "dim" "working" "asks" "error" "done" "ground" "host" "hostTag" "ui" ];
+      # active: View only's blue (board 45)
+      inks = [ "bright" "dim" "working" "asks" "error" "done" "ground" "host" "hostTag" "ui" "active" ];
     in
     lib.replaceStrings (map (n: dark.${n}) inks) (map (n: bar.${n}) inks) (lib.removeSuffix "\n" (builtins.readFile ../view-header.txt));
   # Under the pointer, or beside it where there is no room below: tmux moves a menu up that does not fit, the pointer is then in it, and the
