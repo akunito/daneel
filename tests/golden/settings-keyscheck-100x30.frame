@@ -14,11 +14,11 @@
  layers, last wins      ✓ C-i C-m C-h are refused: a terminal sends … TOML, to a file you name      |
  default                panel.keys.down     ["t"]    local   local    import: a file's keys become  |
  config.toml            panel.keys.up       Up k     default machine  pending changes, as a diff;   |
- config.d/*             panel.keys.peek     Space                     checked like keys you press   |
- machine.host-a         panel.keys.move     m                                                       |
- local.toml             panel.keys.fork     f                                                       |
-                        panel.keys.continue c                                                       |
+ config.d/*             panel.keys.move     m                         checked like keys you press   |
+ machine.host-a         panel.keys.fork     f                                                       |
+ local.toml             panel.keys.continue c                                                       |
                         panel.keys.wake     w                                                       |
+                                                                                                    |
                                                                                                     |
                                                                                                     |
                                                                                                     |
@@ -45,11 +45,11 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccccccc
 acccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
 acccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccaaacccccaaaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccacccccccaacccccccccccccccccccccccccccaaa|
-accccccccccaaaaaaaaaaaaacccccccccccccccaaaaacccccaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
+accccccccccaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
 accccccccccccccaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaacccccccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|

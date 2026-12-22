@@ -6,7 +6,7 @@
   ╭─ host-a 0 review the change · asks ────────────────╮        |
   │ ⏎   Open here                                      │    now |
   │ v   View only       it runs here: Enter goes to it │        |
-  │ spc Peek            not built yet                  │    now |
+  │ spc Peek                                           │    now |
   │ m   Move to ▸       not built yet                  │    now |
   │ f   Fork here…      not built yet                  │        |
  h│ c   Continue here   not built yet                  │1 ✓1 ⧗1 |
@@ -31,7 +31,7 @@ eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
 eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmeeeeeeee|
 eemoooooooooooooooooooooooooooooooooooooooooooooooooooomeeeeggge|
 eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmeeeeeeee|
-eempqqqpqqqqpppppppppppprrrrrrrrrrrrrppppppppppppppppppmeeeeggge|
+eempnnnppppppppppppppppppppppppppppppppppppppppppppppppmeeeeggge|
 eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrppppppppppppppppppmeeeeggge|
 eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrppppppppppppppppppmeeeeeeee|
 esmpqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrppppppppppppppppppmteuuevve|
