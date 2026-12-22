@@ -458,28 +458,13 @@ pub(crate) fn doctor_popup(program: &str) -> Popup {
     }
 }
 
-/// A name cut to `n` characters, its last one `…` where it was longer (a character a column, as the bar's `=/N/…` counts most names).
-struct Cut<'a>(&'a str, usize);
-
-impl std::fmt::Display for Cut<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0.char_indices().nth(self.1) {
-            None => f.write_str(self.0),
-            Some(_) => {
-                let end = self.0.char_indices().nth(self.1 - 1).map_or(0, |(i, _)| i);
-                f.write_str(&self.0[..end])?;
-                f.write_str("…")
-            }
-        }
-    }
-}
-
 /// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
 /// what is not built yet is greyed with why. y copies the Markdown transcript to the client's clipboard (`--copy`). `window` is shown only (its name is the program's), `id` is `@N`.
 pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
     Menu {
-        // cut as the tab menu's title (audit: a menu wider than its client is not drawn, and a view's name may have 40 columns)
-        title: format!("export {} · {} as", host, Cut(window, 24)),
+        // not cut: a title wider than its client is clipped at its edge and the menu drawn (measured on 3.8a at 45 columns, re-audit of
+        // F8); #{client_width} in -T expanded to nothing there, and a cut by it left no title at all
+        title: format!("export {} · {} as", host, window),
         entries: vec![
             item(
                 "Plain text · the pane",
@@ -983,17 +968,6 @@ mod tests {
 
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {
         super::host(h, s, 2, h.name.as_str(), false, None, &R)
-    }
-
-    /// Audit of F8: a long name is cut in the Export submenu's title, as in the tab menu's (a menu wider than its client is not drawn).
-    #[test]
-    fn a_long_name_is_cut_in_the_title() {
-        assert_eq!(super::Cut("review", 24).to_string(), "review");
-        assert_eq!(super::Cut("abcdef", 6).to_string(), "abcdef");
-        assert_eq!(super::Cut("abcdefg", 6).to_string(), "abcde…");
-        assert_eq!(super::Cut("ééééééé", 6).to_string(), "ééééé…");
-        let m = super::export("host-b", &"x".repeat(40), "@3", "~/exports", &R);
-        assert_eq!(m.title, format!("export host-b · {}… as", "x".repeat(23)));
     }
 
     /// Panel release check F9: What to do… from the tab menu's Host ▸ says so (`--from tab`); from the chip menu it says nothing more.

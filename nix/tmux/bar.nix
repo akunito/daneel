@@ -363,7 +363,7 @@ let
   viewOfTab = "#{s| .*||:${ofTab "#{P:#{?${view},#{pane_id} ,}}"}}";
   ofTab = f: "#{W:#{?#{==:#{window_id},#{DANEEL_TAB}},${f},}}";
   # a view's tab by the name its pill shows, the other machine's (Panel release check F8: "host-a · host-a"); cut to the window as `sure`'s
-  # title (audit: a menu wider than its client is not drawn, and the other machine's name may have 40 columns)
+  # title, with a …: tmux would draw the menu all the same and clip a wider title at the client's edge (measured on 3.8a at 45 columns)
   menuTitle = ''-T "#[fg=${ui}]#[bold]#{=/${menuRoom}/…:${ofTab "#{?#{@daneel_host},${hostLabel} · ,#{?#{DANEEL_SELF},${selfLabel} · ,}}#{?${shows},${viewName},#{q/h:window_name}}${says}"}}"'';
   # Kill, Respawn and the pane menu's Close ask first where something would be lost: any program that is not a shell, an agent whatever its
   # state (one that is done keeps its conversation open), several panes (release check of f893cde: they acted at once). A second menu, as
