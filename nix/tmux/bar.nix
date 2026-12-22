@@ -370,14 +370,32 @@ let
   # said its state in; else nothing. By ==: a program's name is a pattern for m: (audit: one called `*` was a shell).
   alone = "#{?#{||:${view},#{pane_dead}},v,#{?#{@claude},,#{?${lib.foldr (n: rest: "#{||:#{==:#{pane_current_command},${n}},${rest}}") "0" [ "zsh" "bash" "fish" "sh" "dash" "ksh" ]},s,}}}";
   # KIND TTY PID: 0 where it is alone. `sh ./build.sh` and an agent's wrapper are `sh` for tmux too, so a shell is alone where nothing else is in
-  # front on its terminal (ps's +, the foreground group) and nothing is stopped (T: an editor put aside with Ctrl-Z). A job in the background is
-  # no reason to ask. By the session that the shell leads, not by
+  # front on its terminal (ps's +, the foreground group), nothing is stopped (T: an editor put aside with Ctrl-Z), and no other process of its
+  # session has the terminal on fd 0, 1 or 2: a job in the background (`npm run dev &`) has; a prompt's helper lets go of it (gitstatusd: stdin
+  # closed, the rest to its log; measured with gitstatus 1.5.5 under zsh, release check of 185f14b D7), so no list of names. The same file by
+  # device and inode, as a container's pts/N has the name of this machine's. A process whose fds cannot be read (another user's) asks; on macOS
+  # lsof does not list another user's, so there it is not seen (audit).
+  # By the session that the shell leads, not by
   # the terminal: a container's or a build's pts/3 has the number of this machine's (measured; macOS has no such ones, and its ps no -s).
   # No ps, no answer: not alone.
-  aloneCommand = pkgs.writeShellScript "daneel-alone" ''
+  aloneCommand = pkgs.writeShellScript "daneel-alone" (''
     case $1 in v) exit 0 ;; s) ;; *) exit 1 ;; esac
-    [ "$(${if pkgs.stdenv.hostPlatform.isDarwin then "/bin/ps -t \"$2\"" else "${pkgs.procps}/bin/ps -s \"$3\""} -o pid=,stat= | ${pkgs.gnugrep}/bin/grep '[+T]' | ${pkgs.coreutils}/bin/tr -d ' +A-Za-z<')" = "$3" ]
-  '';
+    [ "$(${if pkgs.stdenv.hostPlatform.isDarwin then "/bin/ps -t \"$2\"" else "${pkgs.procps}/bin/ps -s \"$3\""} -o pid=,stat= | ${pkgs.gnugrep}/bin/grep '[+T]' | ${pkgs.coreutils}/bin/tr -d ' +A-Za-z<')" = "$3" ] || exit 1
+  '' + (if pkgs.stdenv.hostPlatform.isDarwin then ''
+    # not measured on a Mac: lsof lists who of this user has the terminal open at all; its time is in the Kill click (not measured)
+    for p in $(/usr/sbin/lsof -t "/dev/$2" 2>/dev/null); do [ "$p" = "$3" ] || exit 1; done
+  '' else ''
+    tty=$(${pkgs.coreutils}/bin/stat -L -c %d:%i "/dev/$2") || exit 1
+    for p in $(${pkgs.procps}/bin/ps -s "$3" -o pid=); do
+      [ "$p" = "$3" ] && continue
+      [ -d "/proc/$p" ] || continue
+      [ -r "/proc/$p/fd" ] || exit 1
+      for f in 0 1 2; do
+        [ "$(${pkgs.coreutils}/bin/stat -L -c %d:%i "/proc/$p/fd/$f" 2>/dev/null)" = "$tty" ] && exit 1
+      done
+    done
+    exit 0
+  ''));
   # Cut to the window, which 3.8 draws a menu in: a wider one is without its right edge, where the keys are.
   menuRoom = "#{e|-|:#{window_width},6}";
   # `on`: a target, for a pane's; `what`: a format; `is`: of KIND TTY PID; `yes`: commands. -x L -y L: at the top of the menu it comes from. With the

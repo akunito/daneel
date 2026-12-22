@@ -436,7 +436,9 @@ fn the_click_on_close_pane_does_not_answer() {
     assert_eq!(d.here.ok(&["list-panes", "-t", &w]).lines().count(), 1);
 }
 
-/// Audit: `./build.sh` in a shell is `sh` for tmux too, and was ended without a question. What an idle shell started before is no reason to ask.
+/// Audit: `./build.sh` in a shell is `sh` for tmux too, and was ended without a question. Release check of 185f14b, D7: a job in the
+/// background (`npm run dev &`) went without one too. A job asks where it has the pane's terminal on its stdin, stdout or stderr; a prompt's
+/// helper lets go of it (gitstatusd: stdin closed, the rest to its log; measured with gitstatus 1.5.5 under zsh) and does not.
 #[test]
 fn a_script_is_no_idle_shell() {
     let Some(d) = desk("killscript") else { return };
@@ -459,6 +461,18 @@ fn a_script_is_no_idle_shell() {
         ("true; echo do''ne".to_owned(), "done", false, false),
         (
             "sleep 60 & echo star''ted".to_owned(),
+            "started",
+            false,
+            true,
+        ),
+        (
+            "sleep 60 >/dev/null 2>&1 & echo star''ted".to_owned(),
+            "started",
+            false,
+            true,
+        ),
+        (
+            "sleep 60 </dev/null >/dev/null 2>&1 & echo star''ted".to_owned(),
             "started",
             false,
             false,
