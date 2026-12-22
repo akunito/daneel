@@ -169,10 +169,15 @@ pub const VIEW_HEADER: &str = concat!(
 /// 3.8a: session-window-changed (select-window, a key or a click, switch-client within the session, the current window killed),
 /// client-session-changed (attach, switch-client to another session; attach fires client-attached too, which adds nothing) and client-focus-in.
 /// session-window-changed names no client (hook_client is empty), so one test for all three, a loop over the clients: one that looks at that
-/// session, not in control mode, with focus (a terminal without focus events always has it). A client that is exiting, dead or suspended is not in the loop (sort.c, sort_get_clients). A view's tab
-/// (@daneel_host) or a pane with own.rs show's words is the other machine's: its view session's hook does that there. A hook runs after the whole
-/// command list that fired it (measured on 3.8a: `select-window ; set @claude done` in one list ends seen), so own.rs show's new-window, which
-/// sets @daneel_host in the same list, is a view's tab by then. The done first and the rest only behind it: a window switch with two clients
+/// session, not in control mode, with focus. Focus only means something with focus-events on (without it no terminal reports losing it), and
+/// tmux gives it back with any session change of that client (server_client_set_session, server-client.c:463: a switch-client, or its session
+/// killed with detach-on-destroy off), so such a change sees with no focus-in (audit, measured on 3.8a). A client that is exiting, dead or
+/// suspended is not in the loop (sort.c, sort_get_clients). A view's tab (@daneel_host) or a pane with own.rs show's words is the other
+/// machine's: its view session's hook does that there. A hook runs after the whole command list that fired it, but its target pane is the one
+/// of when the event fired (measured on 3.8a): `select-window ; set @claude done` in one list ends seen, and own.rs show's new-window, which
+/// sets @daneel_host in the same list, is a view's tab by then; while `select-window ; select-pane` in one list unsets the window's old
+/// active pane and leaves the selected one done (so `back` and `go` switch to the pane in one switch-client, which makes it active first), and
+/// `select-window -t 2 ; select-window -t 3` marks 2 seen though no client drew it. The done first and the rest only behind it: a window switch with two clients
 /// attached took 25.9 µs against 17.7 without the hooks and 21.8 with one that only runs `if -F 0`; the whole test in one if was 27.7, and
 /// with the pane done it costs about 43 more, once (measured on 3.8a, 4000 switches in one source-file, the best of five).
 macro_rules! seen_hook {

@@ -2027,6 +2027,78 @@ fn a_done_window_shown_is_seen() {
     assert_eq!(state("main:1"), "");
 }
 
+/// prefix b to a place whose pane is not its window's active one (audit of shown-seen, L1): the pane it lands on is seen, the one that was
+/// active keeps its done. As `switch-client ; select-pane` the hook saw the window with its old active pane, and unset that one.
+#[test]
+fn prefix_b_sees_the_pane_it_lands_on() {
+    let Some(l) = Lab::bar("backseen", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    let conf = l.h.path("seen.conf");
+    std::fs::write(&conf, SEEN_HOOKS).expect("write");
+    t(&["source-file", conf.to_str().expect("UTF-8")]);
+    t(&["new-window", "-d", "-t", "main:2", "/bin/sh"]);
+    t(&["split-window", "-d", "-t", "main:2", "/bin/sh"]);
+    for p in ["main:2.0", "main:2.1"] {
+        t(&["set-option", "-p", "-t", p, "@claude", "done"]);
+    }
+    // where the chain of client A began, as `place` writes it: the pane beside the window's active one
+    let a = l.h.tmux(
+        "outer",
+        &["display-message", "-p", "-t", "main:0", "#{pane_tty}"],
+    );
+    let pid = t(&["display-message", "-p", "-c", &a, "#{client_pid}"]);
+    let to = t(&[
+        "display-message",
+        "-p",
+        "-t",
+        "main:2.1",
+        "#{session_id}:#{window_id}.#{pane_id}",
+    ]);
+    t(&["set-environment", "-gh", &format!("DANEEL_BACK_{pid}"), &to]);
+    let env: Vec<String> = l
+        .daneel(&[])
+        .get_envs()
+        .map(|(k, v)| {
+            format!(
+                "'{}={}'",
+                k.to_str().expect("UTF-8"),
+                v.and_then(|v| v.to_str()).expect("UTF-8")
+            )
+        })
+        .collect();
+    let back = format!(
+        "DANEEL_CLIENT='#{{client_name}}' exec env {} {} back",
+        env.join(" "),
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    t(&["bind-key", "b", "run-shell", "-b", &back]);
+    l.h.press_when("outer", "main:0", "[daneel ?]", &["C-b", "b"]);
+    let state = |p: &str| t(&["show-options", "-pqv", "-t", p, "@claude"]);
+    until(
+        "the pane b went to, seen",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let s = state("main:2.1");
+            if s.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("{s:?}, beside it {:?}", state("main:2.0")))
+            }
+        },
+    );
+    let at = t(&[
+        "display-message",
+        "-p",
+        "-c",
+        &a,
+        "#{window_index}.#{pane_index}",
+    ]);
+    assert_eq!((at.as_str(), state("main:2.0").as_str()), ("2.1", "done"));
+}
+
 /// Waits until the panel's screen satisfies `pred`.
 #[track_caller]
 fn panel_wait(l: &Lab, what: &str, pred: &dyn Fn(&str) -> bool) {

@@ -1259,20 +1259,12 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
     let ids = to
         .bytes()
         .all(|b| b.is_ascii_digit() || b"$@%:.".contains(&b));
-    let Some((window, _)) = to.split_once('.').filter(|_| ids) else {
+    if !ids || !to.contains('.') {
         return nowhere();
-    };
-    let args = [
-        "switch-client",
-        "-c",
-        &client.name,
-        "-t",
-        window,
-        ";",
-        "select-pane",
-        "-t",
-        &to,
-    ];
+    }
+    // One switch to the pane, as `go`: tmux makes it active before the window is current, so the bar's seen hook (SEEN_HOOKS) sees that pane.
+    // As `switch-client ; select-pane` the hook took the window's old active pane, unset it, and left this one done (audit, measured on 3.8a).
+    let args = ["switch-client", "-c", &client.name, "-t", &to];
     if local_tmux(config, &args, DEADLINE).is_none() {
         // Forgotten: b would be stuck on it, and an a from where the client is begins a chain again.
         set(config, &var, None);
