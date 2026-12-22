@@ -219,3 +219,72 @@ fn a_narrow_rename_keeps_a_name_as_it_is() {
     assert_eq!(name(), "-m#{pid};'\"%%");
     assert_eq!(left(&w), "");
 }
+
+/// A double click on a tab renames it, below 24 columns too, where it is tmux's own prompt: it renamed nothing there, its target a format that
+/// nothing expanded (audit of rename-narrow). Below 24 columns it is one tab here: tmux takes the tab under the pointer as the double click
+/// fires, on the bar as it is then, and that bar moves a tab that becomes current to another line; a tab that was not current is the wide
+/// case's.
+#[test]
+fn a_narrow_double_click_renames_the_tab_clicked() {
+    let Some(d) = desk("bardouble") else { return };
+    let (w, _) = d.tab("exec cat");
+    // one tab: below 24 columns the bar's tabs are laid out by a #() job, so a frame drawn after a change has the layout before it, of
+    // another height, and the current tab's line comes first (measured: a click on the row where a tab had been went to another one)
+    d.here.ok(&["kill-window", "-t", "lab:0"]);
+    d.size(22, 20);
+    let name = || {
+        d.here
+            .ok(&["display-message", "-p", "-t", &w, "#{window_name}"])
+    };
+    let left = || {
+        d.here
+            .ok(&["show-options", "-wqv", "-t", &w, "@daneel_rename"])
+    };
+    for typed in ["-a#{pid};'\"%%", "b #[bg=red]$~"] {
+        d.here.ok(&["rename-window", "-t", &w, "dd"]);
+        let (x, y) = d.at_settled(" dd");
+        d.double_click(x + 1, y);
+        d.out.press_when("lab:0", "rename", &["C-u"]);
+        d.out.press_when("lab:0", "rename", &["-l", "--", typed]);
+        d.out.press_when("lab:0", "rename", &["Enter"]);
+        d.out.wait(&SEE, |t| !t.contains("rename"));
+        assert_eq!(name(), typed);
+        assert_eq!(left(), "");
+    }
+    // 24 columns and more: Daneel's own editor, for the tab clicked (DANEEL_RENAMING is what the bar marks; no test drove this before). The
+    // checks' daneel is a stub that ends at once and says what it was run for where DANEEL_STUB_LOG names a file; a real one stays open.
+    // Another tab is current: the one clicked is renamed. Its first click makes it current before tmux sends the double click, so a binding
+    // that took the current window renames the same one (the audit's M6 lives: equal where the first click selects its tab, as
+    // here; a release off the tab, a drag or another key table would tell them apart, by reading). At 80 columns the tabs stay put.
+    d.size(80, 20);
+    d.here.ok(&["rename-window", "-t", &w, "dd"]);
+    let (other, _) = d.tab("exec cat");
+    d.here.ok(&["rename-window", "-t", &other, "cc"]);
+    let log = d.here.root().join("stub.log");
+    let _ = std::fs::remove_file(&log);
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    let (x, y) = d.at_settled(" dd");
+    d.double_click(x + 1, y);
+    let renaming = format!("DANEEL_RENAMING={w}");
+    let ran = format!("rename {w}");
+    d.here.wait(&["show-environment", "-gh"], |t| {
+        t.lines().any(|l| l == renaming)
+            || std::fs::read_to_string(&log).is_ok_and(|l| l.lines().any(|l| l == ran))
+    });
+    let _ = std::fs::remove_file(&log);
+    d.out.press_when("lab:0", READY, &["Escape"]);
+    d.here.wait(&["show-environment", "-gh"], |t| {
+        !t.contains("DANEEL_RENAMING")
+    });
+    assert_eq!(name(), "dd");
+    assert_eq!(
+        d.here
+            .ok(&["display-message", "-p", "-t", &other, "#{window_name}"]),
+        "cc"
+    );
+}

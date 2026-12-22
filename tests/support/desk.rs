@@ -114,6 +114,39 @@ impl Desk {
         ));
     }
 
+    /// Where that text is once the screen stays as it is for 150 ms: the bar is drawn again after what came before, and below 24 columns its
+    /// tabs move to other lines as it is (measured: a look before that clicked a row that was gone, 1 of 20). Not a proof that it is done: a
+    /// layout job that has not run yet changes it later (audit).
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn at_settled(&self, text: &str) -> (usize, usize) {
+        let from = std::time::Instant::now();
+        let mut last = String::new();
+        loop {
+            let (x, y) = self.at(text);
+            let seen = self.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if seen == last {
+                return (x, y);
+            }
+            assert!(
+                from.elapsed() < Duration::from_secs(10),
+                "the screen never stayed as it was:\n{seen}"
+            );
+            last = seen;
+            std::thread::sleep(Duration::from_millis(150)); // sleep: the screen is the same this long apart, or it is looked at again
+        }
+    }
+
+    /// Two clicks there within tmux's 300 ms, after a pause longer than that.
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn double_click(&self, x: usize, y: usize) {
+        std::thread::sleep(Duration::from_millis(350)); // sleep: what came before is no first click of this one
+        let click = format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m");
+        let first = format!("\x1b[<35;{x};{y}M{click}");
+        self.out.press_when("lab:0", READY, &["-l", &first]);
+        std::thread::sleep(Duration::from_millis(60)); // sleep: a hand's second click comes this long after the first
+        self.out.press_when("lab:0", READY, &["-l", &click]);
+    }
+
     pub fn click(&self, item: &str, dx: usize) {
         self.click_slipping(item, dx, 0);
     }

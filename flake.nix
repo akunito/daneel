@@ -161,7 +161,11 @@
         in
         { inherit hm bar onText on onLightText onLight; };
 
-      stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" "exit 0";
+      # what a driven test of the bar ran, where it names a file for it: a popup of the stub ends at once, so what it was for is seen there
+      stubDaneel = pkgs: pkgs.writeShellScriptBin "daneel" ''
+        [ -z "''${DANEEL_STUB_LOG:-}" ] || printf '%s\n' "$*" >> "$DANEEL_STUB_LOG"
+        exit 0
+      '';
 
       daneelPackages =
         pkgs:

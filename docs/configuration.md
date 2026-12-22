@@ -96,8 +96,8 @@ The same in JSON:
 | `bar.ctx.warn_pct` | `85` | from this many percent that is shown in yellow (50 to 99) |
 | `away.show_s` | `8` | how long the line of what happened while you were away stays, once you are back (2 to 60) |
 | `mouse.counts_click` | `panel` | a click on a count of the bar opens the panel with only those; `off`: nothing |
-| `mouse.right_click_menu` | `true` | a right click on the bar opens Daneel's menus: a tab's, the counts', a host chip's, the bar's own; `false`: tmux's own |
-| `mouse.double_click` | `rename` | a double click on a tab renames it (not where the terminal is narrower than 24 columns: there Rename… in the tab menu does); `off`: nothing |
+| `mouse.right_click_menu` | `true` | a right click on a tab opens Daneel's tab menu; `false`: tmux's own |
+| `mouse.double_click` | `rename` | a double click on a tab renames it (below 24 columns the bar moves a tab that becomes current, so a double click on another tab may miss it: the tab menu's Rename is the sure way); `off`: nothing |
 | `mouse.drag.enabled` | `true` | a tab can be dragged; `false`: a press on it does what tmux does (`switch-client -t =`) |
 | `away.enabled` | `true` | the line of what happened while you were away |
 | `ui.motion` | `full` | every effect (board 22); `reduced`: nothing moves, holds and bold stay; `off`: no timed decoration. Each effect ends in the same static frame, so nothing is lost |

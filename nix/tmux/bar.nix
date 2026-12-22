@@ -330,8 +330,7 @@ let
   # and a format does not expand again (audit of R3: `#{pid}` in a name became a number as it was kept). Its command is a quoted string: in
   # braces `%%` made a ' into '\'' and `%%%` left its backslashes in; in a string "%%%" is what was typed, at any depth (measured on 3.8a: docs/tmux-versions.md, 79).
   # tmux puts it in for the template's first `%%` or `%%%` only. A backslash is stored as two, by any rename, and so doubles each time a name
-  # with one is kept (docs/tmux-versions.md, 5): tmux's own Rename does the same. The double click reaches this and renames nothing below 24
-  # columns: its target is a format that nothing expands (older than this; BACKLOG).
+  # with one is kept (docs/tmux-versions.md, 5): tmux's own Rename does the same.
   # Both are given formats that a menu has expanded already or that a key binding expands: escaped as ## in a menu.
   rename = id: index: old: lib.concatStringsSep " ; " [
     ''if -F "#{e|>=|:#{client_width},24}" { set-environment -ghF DANEEL_RENAMING "${id}" ; set-environment -ghF DANEEL_RENAMER "#{client_name}" ; refresh-client -S ; run-shell -C "display-popup -B -E -x 0 -y ##{client_height} -w 100% -h 1 -s bg=${panel} '${program} rename ${id}'" ; set-environment -gu DANEEL_RENAMING ; set-environment -gu DANEEL_RENAMER ; refresh-client -S } { command-prompt -l -p "#[fg=${ui}]#[bold]rename#[default] ${index} ›" ${old} "set-option -w -t '${id}' -- @daneel_rename \"%%%\" ; rename-window -t '${id}' -- '##{@daneel_rename}' ; set-option -wu -t '${id}' @daneel_rename" }''
@@ -474,8 +473,13 @@ in
   palette = "bind v { ${paletteCommand} }";
   back = ''bind b { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} back >/dev/null 2>&1 || :" }'';
   # a double click on a tab renames it (board Rename)
-  # mouse.double_click: rename, or off (tmux binds nothing there)
-  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${lib.replaceStrings [ "##{" ] [ "#{" ] (rename "#{window_id}" "#{window_index}" "")} } }'';
+  # mouse.double_click: rename, or off (tmux binds nothing there). A key binding expands no format and command-prompt's command neither:
+  # the tab by DANEEL_TAB, as the tab menu has it, and -F expands the prompt's command once as it opens, before what is typed goes in
+  # (audit of rename-narrow: below 24 columns it renamed nothing, its target an unexpanded #{window_id}). tmux takes the tab under the
+  # pointer as the double click fires, 300 ms after the second press, on the bar as it is then (docs/tmux-versions.md, 80). Below 24 columns
+  # the bar moves a tab that becomes current to another line, so there it is the tab clicked as a rule and another one where the bar moved
+  # in between (measured on 3.8a, tabs not current: 24 of 26 the one clicked, 1 another, 1 none; on other layouts 0 of 10).
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") "")} } }'';
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
     ''set -g message-style "bg=${panel},fg=${text}"''
