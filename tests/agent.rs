@@ -343,6 +343,21 @@ fn forced_command_allows_only_the_verbs() {
             .expect("spawn agent");
         read(&o.stdout).map(|r| r.panes.len())
     };
+    // R1b: Close view's verb is the person's own login's, never the poller key's. The forced branch reads the last two words as verb and nonce,
+    // so `close` is the verb here (audit: `close 1-2 _dnl_1` made `1-2` the verb, and could not fail).
+    for shell in shells() {
+        let o = Command::new(shell)
+            .args([AGENT, "forced"])
+            .env("DANEEL_TMUX_SOCKET", s.sock())
+            .env("SSH_ORIGINAL_COMMAND", "daneel-agent close _dnl_1")
+            .output()
+            .expect("spawn agent");
+        assert_eq!(
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).trim()),
+            (Some(2), "ERR unknown_verb"),
+            "{shell}"
+        );
+    }
     for shell in shells() {
         assert_eq!(
             forced(shell, &format!("daneel-agent snapshot {NONCE}")),

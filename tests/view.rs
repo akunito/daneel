@@ -83,12 +83,57 @@ impl Two {
 
     /// A view of that pane, in the window that the tests look at.
     fn open(&self, at: &str) {
-        let line = self.line(&self.server(), &self.pane(at));
-        self.here.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
+        self.open_line(&self.line(&self.server(), &self.pane(at)));
+    }
+
+    /// The same, of a session named as a client of R1b names it: `_dnl_` and its number.
+    fn open_as(&self, at: &str, n: &str) {
+        let line = format!(
+            "DANEEL_TMUX_SOCKET={} sh {} view {} {} '' {n}; echo rc $?; exec sleep 1000",
+            self.there.sock(),
+            self.agent.display(),
+            self.server().trim(),
+            self.pane(at)
+        );
+        self.open_line(&line);
+    }
+
+    fn open_line(&self, line: &str) {
+        self.here.ok(&["respawn-pane", "-k", "-t", "lab:0", line]);
         self.there
             .wait(&["list-clients", "-F", "#{session_name}"], |c| {
                 c.contains("_dnl_")
             });
+    }
+
+    /// `close` with `ps` and `date` of the test's own first on its PATH: what ps says of the client, and the time now.
+    fn close_seeing(&self, name: &str, ps: &str, now: u64) -> String {
+        let bin = self.there.root().join("stubs");
+        std::fs::create_dir_all(&bin).expect("mkdir");
+        for (tool, says) in [("ps", ps.to_owned()), ("date", now.to_string())] {
+            let path = bin.join(tool);
+            std::fs::write(&path, format!("#!/bin/sh\nprintf '%s\\n' '{says}'\n")).expect("write");
+            daneel_lab::assert_ok(&self.there.sh(&format!("chmod +x '{}'", path.display())));
+        }
+        let line = format!(
+            "PATH='{}':$PATH DANEEL_TMUX_SOCKET={} sh {} close {} '{name}'; echo rc $?",
+            bin.display(),
+            self.there.sock(),
+            self.agent.display(),
+            self.server().trim()
+        );
+        String::from_utf8_lossy(&self.there.sh(&line).stdout).into_owned()
+    }
+
+    /// The agent's `close` there, as Close view asks for it: what it said, and its exit code.
+    fn close(&self, name: &str) -> String {
+        let line = format!(
+            "DANEEL_TMUX_SOCKET={} sh {} close {} '{name}'; echo rc $?",
+            self.there.sock(),
+            self.agent.display(),
+            self.server().trim()
+        );
+        String::from_utf8_lossy(&self.there.sh(&line).stdout).into_owned()
     }
 
     fn sees(&self, what: &str) {
@@ -273,7 +318,7 @@ fn hooks(test: &str, script: &str) -> String {
     let mut ran = String::new();
     let view = || t.there.ok(&["list-clients", "-F", "#{session_name}"]);
     let client = || t.there.ok(&["list-clients", "-F", "#{client_pid}"]);
-    let ways: [(&str, &dyn Fn()); 5] = [
+    let ways: [(&str, &dyn Fn()); 6] = [
         ("HUP", &|| {
             drop(
                 t.here
@@ -291,9 +336,21 @@ fn hooks(test: &str, script: &str) -> String {
             let tty = t.there.ok(&["list-clients", "-F", "#{client_name}"]);
             t.there.ok(&["detach-client", "-t", &tty]);
         }),
+        // Close view (R1b): the agent there ends the view's client outright, before the pane here goes
+        ("close", &|| {
+            let said = t.close(&format!("_dnl_{NAMED}"));
+            assert!(
+                said.contains("OK closed") && said.contains("rc 0"),
+                "{said}"
+            );
+        }),
     ];
     for (name, close) in ways {
-        t.open("lab:1");
+        if name == "close" {
+            t.open_as("lab:1", NAMED);
+        } else {
+            t.open("lab:1");
+        }
         t.sees("SECOND");
         settle();
         std::fs::write(&log, "").expect("write");
@@ -400,12 +457,20 @@ fn a_hangup_leaves_nothing_running_when_the_server_hangs() {
     }
 }
 
+/// The number a client of R1b names its view's session by (random, 64 bits, in Daneel).
+const NAMED: &str = "18446744073709551615";
+
 #[test]
 fn closing_it_runs_no_hook_of_the_user() {
     if tmux_present() {
         // Those that nothing here does: tmux itself tells everybody of a client that is detached by somebody, and only that.
         let all = hooks("vhook", AGENT);
         assert!(foreign(&all).is_empty(), "{all}");
+        // R1b, done when 2: a save hooked on client-detached (resurrect's users have one) must not run when a view is closed. A hangup (the pane
+        // here killed) ran the user's client-detached in 2 of 20 slowed rounds (3.8a, 2026-12-22): Close view asks the agent there to end the
+        // client outright first, and that way runs no hook of the user's at all, client-detached neither.
+        let closed: Vec<&str> = all.lines().filter(|l| l.starts_with("close:")).collect();
+        assert!(closed.is_empty(), "{all}");
     }
 }
 
@@ -586,4 +651,146 @@ fn nobody_else_stays_in_a_view() {
     t.here.ok(&["new-window", "-d", "-t", "lab:5", &attach]);
     clients(&both);
     t.sees("SECOND");
+}
+
+/// R1b's `close`: a view's session only (`_dnl_` and digits, whole), and its one client only; nothing of the person's, nothing where there is no
+/// client or two. And two views never share a name: the second is refused, and the first is left as it was (a failed new-session once let the
+/// agent's rename after it rename the other viewer's session, and that session's own hook end it).
+#[test]
+fn close_ends_a_views_one_client_and_nothing_else() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vclose", AGENT);
+    let sock = t.there.sock();
+    let attach = |at: &str, session: &str| {
+        let line = format!("env -u TMUX tmux -S {sock} attach -t '={session}'");
+        t.here.ok(&["new-window", "-d", "-t", at, &line]);
+    };
+    let clients = |session: &str| {
+        let all = t.there.ok(&["list-clients", "-F", "#{session_name}"]);
+        all.lines().filter(|l| *l == session).count()
+    };
+    // the person's session, with a client: no name but a view's is taken
+    t.there.ok(&["new-session", "-d", "-s", "work", "exec cat"]);
+    attach("lab:6", "work");
+    t.there
+        .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+            c.contains("work")
+        });
+    for bad in [
+        "work",
+        // tmux names a session by a number when nobody names it: a person's session
+        "0",
+        "12",
+        "_dnl_",
+        "_dnl_1x",
+        "x_dnl_1",
+        "_dnl_1;kill-server",
+        "_dnl_-1",
+        "_dnl_1 work",
+    ] {
+        let said = t.close(bad);
+        assert!(
+            said.contains("ERR bad_name") && said.contains("rc 2"),
+            "{bad:?}: {said}"
+        );
+    }
+    assert_eq!(clients("work"), 1);
+    // two views given one number: the second is refused, the first stays as it was
+    t.open_as("lab:1", "4242");
+    t.sees("SECOND");
+    let second = format!(
+        "DANEEL_TMUX_SOCKET={sock} sh {} view {} {} '' 4242; echo rc $?; exec sleep 1000",
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    t.here.ok(&["new-window", "-d", "-t", "lab:9", &second]);
+    t.here.wait(&["capture-pane", "-p", "-t", "lab:9"], |c| {
+        c.contains("rc 2")
+    });
+    let refused = t.here.ok(&["capture-pane", "-p", "-t", "lab:9"]);
+    assert!(
+        refused.contains("ERR name_taken") && refused.contains("rc 23"),
+        "{refused}"
+    );
+    t.there.ok(&["run-shell", "sleep 0.3"]);
+    assert_eq!(clients("_dnl_4242"), 1);
+    // still that client (audit: nothing tested it): its tty, its start, a tmux. Each of these leaves it; ps and date are stand-ins.
+    let me = t.there.ok(&[
+        "list-clients",
+        "-t",
+        "=_dnl_4242",
+        "-F",
+        "#{client_tty} #{client_created}",
+    ]);
+    let (tty, created) = me.trim().split_once(' ').expect("one client");
+    let tty = tty.trim_start_matches("/dev/");
+    let created: u64 = created.parse().expect("a time");
+    for (ps, now) in [
+        ("pts/99999 00:08 tmux: client".to_owned(), created + 8),
+        (format!("{tty} 1-00:00:08 tmux: client"), created + 8),
+        (format!("{tty} 00:08 bash"), created + 8),
+        (format!("{tty} 00:08 tmux: client"), created + 60),
+    ] {
+        let said = t.close_seeing("_dnl_4242", &ps, now);
+        assert!(
+            said.contains("ERR not_that_client") && said.contains("rc 2"),
+            "{ps:?}: {said}"
+        );
+        assert_eq!(clients("_dnl_4242"), 1, "{ps:?}");
+    }
+    // and close ends that one view's client: its session goes by its own hook. Leading zeros (08) are no octal numbers.
+    let said = t.close_seeing(
+        "_dnl_4242",
+        &format!("{tty} 00:08 tmux: client"),
+        created + 8,
+    );
+    assert!(
+        said.contains("OK closed") && said.contains("rc 0"),
+        "{said}"
+    );
+    t.no_view("close");
+    // no such session, no client, two clients: nothing is killed, and it says which
+    let said = t.close("_dnl_79");
+    assert!(
+        said.contains("ERR no_view") && said.contains("rc 2"),
+        "{said}"
+    );
+    t.there
+        .ok(&["new-session", "-d", "-s", "_dnl_77", "exec cat"]);
+    let said = t.close("_dnl_77");
+    assert!(
+        said.contains("ERR no_client") && said.contains("rc 2"),
+        "{said}"
+    );
+    t.there.ok(&["has-session", "-t", "=_dnl_77"]);
+    t.there
+        .ok(&["new-session", "-d", "-s", "_dnl_78", "exec cat"]);
+    attach("lab:7", "_dnl_78");
+    attach("lab:8", "_dnl_78");
+    t.there
+        .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+            c.lines().filter(|l| *l == "_dnl_78").count() == 2
+        });
+    let said = t.close("_dnl_78");
+    assert!(
+        said.contains("ERR clients") && said.contains("rc 2"),
+        "{said}"
+    );
+    assert_eq!(clients("_dnl_78"), 2);
+    // one client left, a person's (attached without ignore-size, as every view is): not that client
+    t.here.ok(&["kill-window", "-t", "lab:8"]);
+    t.there
+        .wait(&["list-clients", "-F", "#{session_name}"], |c| {
+            c.lines().filter(|l| *l == "_dnl_78").count() == 1
+        });
+    let said = t.close("_dnl_78");
+    assert!(
+        said.contains("ERR not_that_client") && said.contains("rc 2"),
+        "{said}"
+    );
+    assert_eq!(clients("_dnl_78"), 1);
+    assert_eq!(clients("work"), 1);
 }
