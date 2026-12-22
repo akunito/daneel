@@ -117,8 +117,10 @@ let
     # ✓ while its clicks go to it: only a program that asks for the mouse gets them
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
     ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},Clicks go to the app#{?${app},  ✓,},-The app takes no clicks}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
-    # Peek of the pane under the pointer would show what is on the screen: greyed, and said; left out where the menu is short, as before
-    '' ${unbuilt paneNeed "Peek · it is on the screen"} Space "" ""''
+    # Peek of the pane under the pointer would show what is on the screen: greyed, and said; left out where the menu is short, as before. As
+    # wide as "Peek · not built yet" was: a wider item made the menu wider than its placement allows (at 60 columns a click at the 29th left it
+    # under the pointer, and the release chose in it)
+    '' ${unbuilt paneNeed "Peek · on the screen"} Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.

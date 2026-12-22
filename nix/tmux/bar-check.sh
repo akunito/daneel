@@ -682,7 +682,7 @@ for t in $TMUXES; do
   mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; await "the pane menu on a right click of a title" 3 on_screen "Swap with"
   ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
   mcap=$("$t" -S "$o" capture-pane -p -t lab)
-  for item in 'Clicks go to the app  ✓ *(M)' 'Peek · it is on the screen' 'Break out to a tab *(t)' 'Close pane *(X)'; do
+  for item in 'Clicks go to the app  ✓ *(M)' 'Peek · on the screen' 'Break out to a tab *(t)' 'Close pane *(X)'; do
     printf '%s' "$mcap" | grep -q "$item" || { echo "$t: the pane menu has no [$item]" >&2; printf '%s\n' "$mcap" >&2; exit 1; }
   done
   # the item's right end, over the program's pane: the release of the click lands there
