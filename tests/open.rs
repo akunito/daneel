@@ -1055,6 +1055,77 @@ fn views_that_end_after_their_login_do_not_start_each_other_again() {
     }
 }
 
+/// Audit of r1b-2c (low): a view the service started that finds its pane again starts that view as one the service started still (BatchMode,
+/// and its login starts what such a view starts), not as one the person started: respawn-pane gives the new process tmux's environment, not
+/// the old view's.
+#[test]
+fn a_view_found_again_is_still_one_the_service_started() {
+    let Some(d) = Desk::new("oauto") else { return };
+    let _service = d.lab.service();
+    let id = "5f0c2a1e-0000-4000-8000-000000000002";
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:1", "@claude_session", id],
+    );
+    daneel_lab::until(
+        "the service lists the agent's session",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains(id) { Ok(()) } else { Err(said) }
+        },
+    );
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_agent}",
+        ],
+        |t| t == id,
+    );
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    ssh_config_now(
+        &d,
+        &good.replace("ProxyCommand ", "ProxyCommand /nonexistent"),
+    );
+    cut(&d, "main:1");
+    host_ok(&d, "host-a", false);
+    // its tmux there starts again meanwhile, the agent in another window
+    d.lab.h.stop_tmux("host-a");
+    d.lab.h.start_tmux("host-a");
+    d.lab.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:3",
+            "printf 'BACK AGAIN'; exec cat",
+        ],
+    );
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:3", "@claude_session", id],
+    );
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    // the service starts it (DANEEL_VIEW_AUTO=first), it finds the agent's pane and starts that view in its place
+    d.sees_after_looking(0, "BACK AGAIN");
+    let pid = d.here(&["display-message", "-p", "-t", "main:1", "#{pane_pid}"]);
+    let env = std::fs::read(format!("/proc/{}/environ", pid.trim())).expect("environ");
+    assert!(
+        env.split(|b| *b == 0)
+            .any(|v| v == b"DANEEL_VIEW_AUTO=first"),
+        "{}",
+        String::from_utf8_lossy(&env).replace('\0', " ")
+    );
+}
+
 /// A login the host refused is never tried again by itself: sshd holds failed logins against the address (OpenSSH 10 PerSourcePenalties),
 /// which would hold back the person's own ssh too (coordinator 07:45). The tab says so and waits for r.
 #[test]

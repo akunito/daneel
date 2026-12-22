@@ -69,8 +69,9 @@ pub fn view(
     // running both end after their login).
     let next = match std::env::var("DANEEL_VIEW_AUTO").as_deref() {
         Ok("first") => Some(daneel_client::again::Retry::Rest),
-        Ok(_) => None,
-        Err(_) => Some(daneel_client::again::Retry::One),
+        Ok("rest") => None,
+        // the person's, whatever the variable may hold there
+        _ => Some(daneel_client::again::Retry::One),
     };
     let (login, logged) = std::sync::mpsc::channel::<bool>();
     let rest = next.and_then(|next| {
@@ -353,18 +354,19 @@ fn find_again(
             ";",
         ]);
     }
-    // its own pane: tmux ends this process here
-    again.extend([
-        "respawn-pane",
-        "-k",
-        "-t",
-        here,
-        program,
-        "view",
-        host,
-        &server,
-        &pane,
-    ]);
+    // its own pane: tmux ends this process here. A view the service started stays one (r1b-2c audit): respawn-pane gives the new process
+    // tmux's environment, not this one's
+    // only the two values the service gives: any other word ending in `;` would end the tmux command (audit)
+    let auto = match std::env::var("DANEEL_VIEW_AUTO").as_deref() {
+        Ok("first") => Some("DANEEL_VIEW_AUTO=first"),
+        Ok("rest") => Some("DANEEL_VIEW_AUTO=rest"),
+        _ => None,
+    };
+    again.extend(["respawn-pane", "-k"]);
+    if let Some(auto) = auto {
+        again.extend(["-e", auto]);
+    }
+    again.extend(["-t", here, program, "view", host, &server, &pane]);
     daneel_transport::local_tmux(config, &again, Duration::from_secs(2))
         .map(drop)
         .ok_or_else(|| Error::new(Code::Spawn, "the tab cannot start the view again"))

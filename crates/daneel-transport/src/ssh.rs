@@ -331,7 +331,10 @@ pub fn view(
     }
     // r1b-2c: a view the service started by itself (retry_views) has nobody to answer a prompt: it ends as a refused login, which is not
     // tried again by itself (sshd holds failed logins against the address)
-    if std::env::var_os("DANEEL_VIEW_AUTO").is_some() {
+    if matches!(
+        std::env::var("DANEEL_VIEW_AUTO").as_deref(),
+        Ok("first" | "rest")
+    ) {
         c.args(["-o", "BatchMode=yes"]);
     }
     // `where`: its window's index and folder in the title too; an agent of before ignores the word
