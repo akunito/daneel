@@ -264,6 +264,7 @@ impl Panel {
                     host: h.name.clone(),
                     server: server?,
                     pane: p.pane_id,
+                    command: p.command.clone(),
                 }),
             },
             Do::Snooze => then(Then::Snooze {

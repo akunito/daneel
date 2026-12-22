@@ -427,8 +427,12 @@ pub fn run(
                             })
                         }
                         // panel item 5: another machine's pane, over the person's own ssh; it blocks, so it is said first (as Export)
-                        Then::SeenThere { host, server, pane } => {
-                            // item 14's first landing undoes this machine's only: nothing older is undone after it
+                        Then::SeenThere {
+                            host,
+                            server,
+                            pane,
+                            command,
+                        } => {
                             panel.did(None);
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
                                 panel.say("that machine is not in this configuration");
@@ -438,21 +442,30 @@ pub fn run(
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
-                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-                            panel.say(
-                                match daneel_transport::remote_seen(&mine, h, &id, pane, THERE) {
-                                    Ok(was) => {
-                                        // the panel shows the service's answers: one now, not at its next poll
-                                        let _ = daneel_client::connect_now(&mine, &service, &host);
-                                        Cow::Borrowed(if was {
-                                            "seen: it no longer waits"
-                                        } else {
-                                            "it is not done any more"
-                                        })
+                            let p = u32::try_from(pane).unwrap_or(u32::MAX);
+                            let said = match daneel_transport::remote_seen(&mine, h, &id, p, THERE)
+                            {
+                                Ok(was) => {
+                                    // the panel shows the service's answers: one now, not at its next poll
+                                    let _ = daneel_client::connect_now(&mine, &service, &host);
+                                    // one whose program unseen cannot name is no undo (audit)
+                                    if was && daneel_transport::sendable_command(&command) {
+                                        panel.did(Some(Undo::SeenThere {
+                                            host,
+                                            server,
+                                            pane,
+                                            command,
+                                        }));
                                     }
-                                    Err(e) => Cow::Owned(format!("not marked seen: {}", e.message)),
-                                },
-                            )
+                                    Cow::Borrowed(if was {
+                                        "seen: it no longer waits"
+                                    } else {
+                                        "it is not done any more"
+                                    })
+                                }
+                                Err(e) => Cow::Owned(format!("not marked seen: {}", e.message)),
+                            };
+                            panel.say(said);
                         }
                         Then::RenameThere {
                             host,
@@ -469,18 +482,91 @@ pub fn run(
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
-                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-                            panel.say(
-                                match daneel_transport::remote_rename(
-                                    &mine, h, &id, pane, &name, THERE,
-                                ) {
-                                    Ok(()) => {
-                                        let _ = daneel_client::connect_now(&mine, &service, &host);
-                                        Cow::Borrowed("renamed")
-                                    }
-                                    Err(e) => Cow::Owned(format!("not renamed: {}", e.message)),
-                                },
-                            )
+                            let p = u32::try_from(pane).unwrap_or(u32::MAX);
+                            let said = match daneel_transport::remote_retitle(
+                                &mine, h, &id, p, &name, THERE,
+                            ) {
+                                Ok(was) => {
+                                    let _ = daneel_client::connect_now(&mine, &service, &host);
+                                    // an agent of before renamed it without saying what was; an old name rename cannot send back
+                                    // (a `\`, as tmux shows a control character too, `!`, `'`) is no undo either
+                                    let back = was.filter(|w| {
+                                        daneel_transport::new::name_ok(&w.old).is_ok()
+                                            && daneel_transport::new::name_ok(&w.left).is_ok()
+                                    });
+                                    panel.did(back.map(|was| Undo::RenameThere {
+                                        host,
+                                        server,
+                                        pane,
+                                        was,
+                                    }));
+                                    Cow::Borrowed("renamed")
+                                }
+                                Err(e) => Cow::Owned(format!("not renamed: {}", e.message)),
+                            };
+                            panel.say(said);
+                        }
+                        Then::Undo(Undo::SeenThere {
+                            host,
+                            server,
+                            pane,
+                            command,
+                        }) => {
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("not undone: that machine is not in this configuration");
+                                continue;
+                            };
+                            panel.say(format!("undoing on {}…", panel.label(&host)));
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let id = format!("{}-{}", server.pid, server.start_time);
+                            let p = u32::try_from(pane).unwrap_or(u32::MAX);
+                            let said = match daneel_transport::remote_unseen(
+                                &mine, h, &id, p, &command, THERE,
+                            ) {
+                                Ok(true) => {
+                                    let _ = daneel_client::connect_now(&mine, &service, &host);
+                                    Cow::Borrowed("undone: done again")
+                                }
+                                Ok(false) => {
+                                    Cow::Borrowed("not undone: it has changed since: left as it is")
+                                }
+                                Err(e) => Cow::Owned(format!("not undone: {}", e.message)),
+                            };
+                            panel.say(said);
+                        }
+                        Then::Undo(Undo::RenameThere {
+                            host,
+                            server,
+                            pane,
+                            was,
+                        }) => {
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("not undone: that machine is not in this configuration");
+                                continue;
+                            };
+                            panel.say(format!("undoing on {}…", panel.label(&host)));
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let id = format!("{}-{}", server.pid, server.start_time);
+                            let p = u32::try_from(pane).unwrap_or(u32::MAX);
+                            let said = match daneel_transport::remote_unrename(
+                                &mine, h, &id, p, &was, THERE,
+                            ) {
+                                Ok(Some(true)) => {
+                                    let _ = daneel_client::connect_now(&mine, &service, &host);
+                                    Cow::Borrowed("undone: tmux names it again")
+                                }
+                                Ok(Some(false)) => {
+                                    let _ = daneel_client::connect_now(&mine, &service, &host);
+                                    Cow::Owned(format!("undone: {} again", was.old))
+                                }
+                                Ok(None) => Cow::Borrowed(
+                                    "not undone: its tab has changed since: left as it is",
+                                ),
+                                Err(e) => Cow::Owned(format!("not undone: {}", e.message)),
+                            };
+                            panel.say(said);
                         }
                         Then::Copy(id) => match own::copy(&mine, &id) {
                             Ok(()) => panel.say(format!("copied: {id}")),

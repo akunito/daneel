@@ -1182,6 +1182,123 @@ fn the_panel_marks_seen_and_renames_another_machines_pane() {
     assert_eq!(claude.trim(), "", "host-b's own tmux");
 }
 
+/// Item 14 landing B (10:45): `u` undoes another machine's rename and seen from the panel, through its agent's retitle, unrename and unseen
+/// over the person's own login; against an agent of before (no retitle) it renames as before and has nothing to undo.
+#[test]
+fn u_undoes_another_machines_rename_and_seen() {
+    let Some(d) = Desk::new("oundo") else { return };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    let there = |f: &str| {
+        d.lab
+            .h
+            .tmux("host-b", &["display-message", "-p", "-t", "main:1", f])
+            .trim_end_matches('\n')
+            .to_owned()
+    };
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // renamed, then u: its name back, its own automatic-rename still off (rename-window had set it)
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out.press_when("lab:0", "rename 1 mine", &["C-u"]);
+    d.out.press_when("lab:0", "rename 1 mine", &["-l", "new"]);
+    d.out.press_when("lab:0", "rename 1 mine › new", &["Enter"]);
+    d.sees(0, "renamed");
+    assert_eq!(there("#{window_name}"), "new");
+    d.out.press_when("lab:0", "renamed", &["u"]);
+    d.sees(0, "undone: mine again");
+    assert_eq!(there("#{window_name}"), "mine");
+    assert_eq!(
+        d.lab
+            .h
+            .tmux(
+                "host-b",
+                &["show-options", "-w", "-t", "main:1", "automatic-rename"]
+            )
+            .trim(),
+        "automatic-rename off"
+    );
+    // seen, then u: done again there (the row's program, cat, still in front)
+    // the row, done, by its mark: "host-b 1 mine" is in the preview's title too, which stays while the row is gone (a pane that runs no agent
+    // is a row only while done, so between seen and the service's next answer after u there is none; 8 of 40 slowed rounds sent `.` then)
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
+    d.out.press_when("lab:0", "Mark seen", &["x"]);
+    d.sees(0, "seen: it no longer waits");
+    assert_eq!(there("[#{@claude}]"), "[]");
+    d.out.press_when("lab:0", "no longer waits", &["u"]);
+    d.sees(0, "undone: done again");
+    let undone = std::time::Instant::now();
+    assert_eq!(there("[#{@claude}]"), "[done]");
+    // the service's answer from a poll begun before the undo says it seen, and takes the row away for a while: the menu opened meanwhile went
+    // with it (traced, 5 of 12 slowed rounds: the row gone 30 ms after `.`, back 500 ms later). Its first answer since the undo, done, first.
+    d.lab.wait("an answer since the undo", |v| {
+        let fresh = v
+            .get("hosts")
+            .and_then(daneel_json::Value::as_array)
+            .is_some_and(|hs| {
+                hs.iter().any(|h| {
+                    h.get("host").and_then(daneel_json::Value::as_str) == Some("host-b")
+                        && h.get("age_ms")
+                            .and_then(daneel_json::Value::as_i64)
+                            .is_some_and(|a| {
+                                u128::try_from(a).unwrap_or(u128::MAX)
+                                    < undone.elapsed().as_millis()
+                            })
+                })
+            });
+        fresh
+            && v.get("counts")
+                .and_then(|c| c.get("done"))
+                .and_then(daneel_json::Value::as_i64)
+                == Some(1)
+    });
+    // an agent of before, that has no retitle: renamed with rename, nothing to undo (put in place atomically: the service polls meanwhile)
+    let bin = d.lab.h.path("host-b").join("bin");
+    std::fs::copy(bin.join("daneel-agent"), bin.join("daneel-agent.real")).expect("cp");
+    let wrapper = format!(
+        "#!/bin/sh\ncase \"$1\" in retitle) echo 'ERR unknown_verb'; exit 2 ;; esac\nexec sh {} \"$@\"\n",
+        bin.join("daneel-agent.real").display()
+    );
+    std::fs::write(bin.join("daneel-agent.next"), wrapper).expect("write");
+    std::fs::set_permissions(
+        bin.join("daneel-agent.next"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    std::fs::rename(bin.join("daneel-agent.next"), bin.join("daneel-agent")).expect("mv");
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out.press_when("lab:0", "rename 1 mine", &["C-u"]);
+    d.out
+        .press_when("lab:0", "rename 1 mine", &["-l", "before"]);
+    d.out
+        .press_when("lab:0", "rename 1 mine › before", &["Enter"]);
+    d.sees(0, "renamed");
+    assert_eq!(there("#{window_name}"), "before");
+    d.out.press_when("lab:0", "renamed", &["u"]);
+    d.sees(0, "nothing to undo");
+    assert_eq!(there("#{window_name}"), "before");
+}
+
 /// The verbs that host's agent runs from now on, as it runs them: the preview's `history` apart from the service's `snapshot`. sshd's log is no
 /// count of them: measured, a login at every half second before the panel opened in one test's lab (three windows made on host-b) and none
 /// over 3 s in a quiet one, where the service's polls ride the connection it holds.

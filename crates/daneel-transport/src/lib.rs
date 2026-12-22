@@ -13,8 +13,10 @@ pub use local::{
 };
 pub use run::{Finished, RunError, run};
 pub use ssh::{
-    Ended, Offered, Role, close_view, history as remote_history, key_file, offered_in, offered_key,
-    private_dir, rename as remote_rename, seen as remote_seen, view, view_number,
+    Ended, Offered, Retitled, Role, close_view, history as remote_history, key_file, offered_in,
+    offered_key, private_dir, rename as remote_rename, retitle as remote_retitle,
+    seen as remote_seen, sendable_command, unrename as remote_unrename, unseen as remote_unseen,
+    view, view_number,
 };
 
 use daneel_core::Error;

@@ -2019,11 +2019,218 @@ fn seen_and_rename_take_only_their_shapes() {
         (&["rename", "1-1", "0 1", "n"], "bad_pane"),
         (&["rename", "1-1", "0"], "bad_name"),
         (&["rename", "1-1", "0", "a", "b"], "bad_name"),
+        // item 14: COMMAND goes into a format there, so only a program's name
+        (&["unseen", "1-1", "0"], "bad_command"),
+        (&["unseen", "1-1", "0", ""], "bad_command"),
+        (&["unseen", "1-1", "0", "a,b"], "bad_command"),
+        (&["unseen", "1-1", "0", "x}"], "bad_command"),
+        (&["unseen", "1-1", "0", "#{pid}"], "bad_command"),
+        (&["unseen", "1-1", "0", &"a".repeat(65)], "bad_command"),
+        (&["unseen", "x", "0", "sleep"], "bad_server"),
+        (&["retitle", "1-1", "0"], "bad_name"),
+        (&["retitle", "1-1", "0", "a\tb"], "bad_name"),
+        (&["retitle", "1-1", "x", "n"], "bad_pane"),
+        (&["unrename", "1-1", "0", "@1", "a", "b"], "bad_name"),
+        (&["unrename", "1-1", "0", "3", "a", "b", "-"], "bad_window"),
+        (&["unrename", "1-1", "0", "@", "a", "b", "-"], "bad_window"),
+        (&["unrename", "1-1", "0", "@x", "a", "b", "-"], "bad_window"),
+        (&["unrename", "1-1", "0", "@1", "a", "b", "yes"], "bad_auto"),
+        (
+            &["unrename", "1-1", "0", "@1", "a\nb", "b", "-"],
+            "bad_name",
+        ),
+        (
+            &["unrename", "1-1", "0", "@1", "a", "b\u{7f}", "-"],
+            "bad_name",
+        ),
     ] {
         assert_eq!(
             mark("/nonexistent/none", args),
             (Some(2), format!("ERR {err}\n")),
             "{args:?}"
+        );
+    }
+}
+
+/// Item 14: `unseen` sets done again only where seen left the pane: on that server, its @claude unset and that program in front.
+#[test]
+fn unseen_sets_done_only_where_seen_left_it() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-unseen");
+    s.ok(&["split-window", "-d", "-t", "lab:0", "exec sleep 1000"]);
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let pane = s.ok(&[
+        "list-panes",
+        "-t",
+        "lab:0",
+        "-F",
+        "#{pane_id} #{pane_current_command}",
+    ]);
+    let pane = pane
+        .lines()
+        .find_map(|l| l.strip_suffix(" sleep"))
+        .expect("the sleep")
+        .trim_start_matches('%')
+        .to_owned();
+    let target = format!("%{pane}");
+    let claude = || {
+        s.ok(&["display-message", "-p", "-t", &target, "[#{@claude}]"])
+            .trim()
+            .to_owned()
+    };
+    // another server's id, a pane that is not there
+    assert_eq!(
+        mark(s.sock(), &["unseen", "1-1", &pane, "sleep"]),
+        (Some(20), String::new())
+    );
+    assert_eq!(
+        mark(s.sock(), &["unseen", id, "999", "sleep"]),
+        (Some(21), String::new())
+    );
+    assert_eq!(claude(), "[]");
+    // another program in front: left as it is
+    assert_eq!(
+        mark(s.sock(), &["unseen", id, &pane, "claude"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(claude(), "[]");
+    // something came since: left as it is
+    s.ok(&["set-option", "-p", "-t", &target, "@claude", "working"]);
+    assert_eq!(
+        mark(s.sock(), &["unseen", id, &pane, "sleep"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(claude(), "[working]");
+    // as seen left it: done again
+    s.ok(&["set-option", "-p", "-u", "-t", &target, "@claude"]);
+    assert_eq!(
+        mark(s.sock(), &["unseen", id, &pane, "sleep"]),
+        (Some(0), "OK unseen\n".into())
+    );
+    assert_eq!(claude(), "[done]");
+}
+
+/// Item 14: `retitle` renames as `rename` does and answers what was; `unrename` sets it back (the name, and the window's own automatic-rename
+/// as it was: off, or none of its own), only where the tab is still as retitle left it.
+#[test]
+fn retitle_answers_what_was_and_unrename_sets_it_back() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-retitle");
+    // start() turns tmux's own naming off for every window; here it is on, as by default, for the tab that tmux names
+    s.ok(&["set-option", "-gw", "automatic-rename", "on"]);
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:1",
+        "-n",
+        "old",
+        "exec sleep 1000",
+    ]);
+    s.ok(&["new-window", "-d", "-t", "lab:2", "exec sleep 1000"]);
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let of = |w: &str, f: &str| {
+        s.ok(&["display-message", "-p", "-t", w, f])
+            .trim()
+            .to_owned()
+    };
+    let own = |w: &str| {
+        s.ok(&["show-options", "-w", "-t", w, "automatic-rename"])
+            .trim()
+            .to_owned()
+    };
+    let (one, two) = (of("lab:1", "#{pane_id}"), of("lab:2", "#{pane_id}"));
+    let (one, two) = (one.trim_start_matches('%'), two.trim_start_matches('%'));
+    let (w1, w2) = (of("lab:1", "#{window_id}"), of("lab:2", "#{window_id}"));
+    // named at its making (its own automatic-rename off); the name as typed, a format and all
+    let (code, said) = mark(s.sock(), &["retitle", id, one, "#{pid} x"]);
+    assert_eq!(
+        (code, said.as_str()),
+        (
+            Some(0),
+            format!("OK retitled off\t{w1}\t#{{pid}} x\told\n").as_str()
+        )
+    );
+    assert_eq!(of("lab:1", "#{window_name}"), "#{pid} x");
+    assert_eq!(
+        mark(
+            s.sock(),
+            &["unrename", id, one, &w1, "#{pid} x", "old", "off"]
+        ),
+        (Some(0), "OK unrenamed 0\n".into())
+    );
+    assert_eq!(
+        (of("lab:1", "#{window_name}"), own("lab:1")),
+        ("old".into(), "automatic-rename off".into())
+    );
+    // one tmux names: none of its own before, none after, and tmux's again
+    // what tmux named it is whatever it had got to (it names at its leisure): taken from the answer
+    let (code, said) = mark(s.sock(), &["retitle", id, two, "mine"]);
+    let head = format!("OK retitled -\t{w2}\tmine\t");
+    assert_eq!(code, Some(0));
+    let auto = said
+        .strip_prefix(&head)
+        .and_then(|r| r.strip_suffix('\n'))
+        .expect(&said)
+        .to_owned();
+    assert_eq!(own("lab:2"), "automatic-rename off");
+    assert_eq!(
+        mark(s.sock(), &["unrename", id, two, &w2, "mine", &auto, "-"]),
+        (Some(0), "OK unrenamed 1\n".into())
+    );
+    assert_eq!(own("lab:2"), "");
+    // renamed by somebody else since, or another window named: nothing done
+    mark(s.sock(), &["retitle", id, one, "again"]);
+    s.ok(&["rename-window", "-t", "lab:1", "theirs"]);
+    assert_eq!(
+        mark(s.sock(), &["unrename", id, one, &w1, "again", "old", "off"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(of("lab:1", "#{window_name}"), "theirs");
+    assert_eq!(
+        mark(
+            s.sock(),
+            &["unrename", id, one, &w2, "theirs", "old", "off"]
+        ),
+        (Some(0), "OK changed\n".into())
+    );
+    // names that end in `;`, which ends a tmux command (re-audit: "x;" came back as "x", and a left "x;" was told done where nothing was)
+    mark(s.sock(), &["retitle", id, one, "was;"]);
+    let (code, said) = mark(s.sock(), &["retitle", id, one, "now;"]);
+    assert_eq!(
+        (code, said),
+        (Some(0), format!("OK retitled off\t{w1}\tnow;\twas;\n"))
+    );
+    assert_eq!(
+        mark(s.sock(), &["unrename", id, one, &w1, "now;", "was;", "off"]),
+        (Some(0), "OK unrenamed 0\n".into())
+    );
+    assert_eq!(of("lab:1", "#{window_name}"), "was;");
+    assert_eq!(
+        mark(s.sock(), &["unrename", id, one, &w1, "was", "x", "off"]),
+        (Some(0), "OK changed\n".into())
+    );
+    assert_eq!(of("lab:1", "#{window_name}"), "was;");
+    // another server, a pane that is not there
+    assert_eq!(
+        mark(s.sock(), &["retitle", "1-1", one, "n"]),
+        (Some(20), String::new())
+    );
+    assert_eq!(
+        mark(s.sock(), &["retitle", id, "999", "n"]),
+        (Some(21), String::new())
+    );
+    // its error and the server's id reach the agent in either order (the error first in 48 of 200, measured): every time, not most
+    for _ in 0..30 {
+        assert_eq!(
+            mark(s.sock(), &["unrename", id, "999", &w1, "a", "b", "-"]),
+            (Some(21), String::new())
         );
     }
 }
@@ -2064,6 +2271,14 @@ fn the_forced_key_never_marks_or_renames() {
         "x rename abc",
         "daneel-agent rename 1-1 0 n abc",
         "daneel-agent forced seen 1-1 0",
+        // item 14 (10:25 order): the undo verbs are not the key's either
+        "daneel-agent unseen 1-1 0 sleep abc",
+        "daneel-agent retitle 1-1 0 n abc",
+        "daneel-agent unrename 1-1 0 @1 a b - abc",
+        // the forced branch takes the word before the last as the verb: these reach it as such (audit)
+        "x unseen abc",
+        "x retitle abc",
+        "x unrename abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {

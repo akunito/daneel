@@ -607,6 +607,139 @@ pub fn rename(
     }
 }
 
+/// Item 14: what `retitle` found and left, for `unrename`. `old` and `left` as tmux shows them (a `\` of a name as `\\`, measured on 3.8a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retitled {
+    /// The window's own automatic-rename before: `Some(on)`, or `None` where it had none of its own.
+    pub auto: Option<bool>,
+    pub window: String,
+    pub left: String,
+    pub old: String,
+}
+
+/// Item 14: `rename` that answers what was, for undo. `Ok(None)`: the agent there is of before (it does not know retitle) and the tab was
+/// renamed with `rename`, so there is nothing to undo; one login more, only against such an agent.
+pub fn retitle(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    name: &str,
+    deadline: Duration,
+) -> Result<Option<Retitled>, Error> {
+    crate::new::name_ok(name)?;
+    let p = pane.to_string();
+    let said = match change(config, host, &["retitle", server, &p, name], deadline) {
+        Err(e) if e.code == Code::AgentMissing && e.message == TOO_OLD => {
+            return rename(config, host, server, pane, name, deadline).map(|()| None);
+        }
+        said => said?,
+    };
+    retitled(&said)
+        .map(Some)
+        .ok_or_else(|| Error::new(Code::AgentError, "its agent said something else"))
+}
+
+/// `OK retitled AUTO<TAB>WINDOW<TAB>LEFT<TAB>OLD`.
+fn retitled(said: &str) -> Option<Retitled> {
+    let mut f = said.strip_prefix("OK retitled ")?.splitn(4, '\t');
+    let auto = match f.next()? {
+        "on" => Some(true),
+        "off" => Some(false),
+        "-" => None,
+        _ => return None,
+    };
+    let window = f.next()?;
+    let ok = window
+        .strip_prefix('@')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    ok.then(|| Retitled {
+        auto,
+        window: window.to_owned(),
+        left: f.next().unwrap_or_default().to_owned(),
+        old: f.next().unwrap_or_default().to_owned(),
+    })
+}
+
+/// Item 14: the tab back to what retitle found, only where it is still as retitle left it. `Ok(Some(tmux names it now))`, `Ok(None)` when
+/// it was changed since (nothing done). The names are sent as tmux showed them, checked as names to send.
+pub fn unrename(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    was: &Retitled,
+    deadline: Duration,
+) -> Result<Option<bool>, Error> {
+    // as tmux shows them: a control character shown as `\t` or `\033`, a `\` as `\\` (measured on 3.8a); name_ok refuses any `\`, so
+    // such a name is no undo, never one read back wrong (audit)
+    crate::new::name_ok(&was.old)?;
+    crate::new::name_ok(&was.left)?;
+    let auto = match was.auto {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "-",
+    };
+    let p = pane.to_string();
+    let args = [
+        "unrename",
+        server,
+        &p,
+        &was.window,
+        &was.left,
+        &was.old,
+        auto,
+    ];
+    match change(config, host, &args, deadline)?.as_str() {
+        "OK changed" => Ok(None),
+        "OK unrenamed 1" => Ok(Some(true)),
+        "OK unrenamed 0" => Ok(Some(false)),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// What `unseen` can send as a program's name: it goes into a format there.
+pub fn sendable_command(command: &str) -> bool {
+    !command.is_empty()
+        && command.len() <= 64
+        && command
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+}
+
+/// Item 14: done again where seen left the pane (its @claude unset, COMMAND in front of it). `Ok(false)`: it has changed since.
+pub fn unseen(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    command: &str,
+    deadline: Duration,
+) -> Result<bool, Error> {
+    if !sendable_command(command) {
+        return Err(Error::new(
+            Code::Usage,
+            "its program has a name this cannot send",
+        ));
+    }
+    let p = pane.to_string();
+    match change(config, host, &["unseen", server, &p, command], deadline)?.as_str() {
+        "OK unseen" => Ok(true),
+        "OK changed" => Ok(false),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// What `changed` says of a verb the agent there does not know; retitle falls back to rename on it, the same text (audit: a prefix match broke
+/// silently when reworded).
+const TOO_OLD: &str = "its daneel-agent is too old for this (install it again), or this login is the restricted key of the service";
+
 /// A verb that changes a pane there, over the user's own login: its one line of answer, or what went wrong, as `history` says it.
 fn change(
     config: &Config,
@@ -662,10 +795,7 @@ fn changed(f: &Finished) -> Result<String, Error> {
         (Some(21), _) => error(Code::PaneGone, "that pane is gone"),
         (Some(22), _) => error(Code::TmuxDown, "no tmux server answers there"),
         // The same answer for an agent that does not know the verb and for a login that is the poller's restricted key.
-        (Some(2), Some("unknown_verb")) | (Some(2), None) => error(
-            Code::AgentMissing,
-            "its daneel-agent is too old for this (install it again), or this login is the restricted key of the service",
-        ),
+        (Some(2), Some("unknown_verb")) | (Some(2), None) => error(Code::AgentMissing, TOO_OLD),
         (Some(126 | 127), _) => error(
             Code::AgentMissing,
             "daneel-agent is not installed on the host",
@@ -988,6 +1118,81 @@ pub fn offered_key(config: &Config, host: &Host) -> Offered {
 #[cfg(test)]
 mod offered_tests {
     use super::*;
+
+    /// Item 14: retitle's one line, read whole; anything else is no answer (and no undo).
+    #[test]
+    fn a_retitle_answer_is_read_whole() {
+        let r = |auto, window: &str, left: &str, old: &str| Retitled {
+            auto,
+            window: window.to_owned(),
+            left: left.to_owned(),
+            old: old.to_owned(),
+        };
+        assert_eq!(
+            retitled("OK retitled off\t@3\tnew\told"),
+            Some(r(Some(false), "@3", "new", "old"))
+        );
+        assert_eq!(
+            retitled("OK retitled on\t@3\t#{pid} x\t"),
+            Some(r(Some(true), "@3", "#{pid} x", ""))
+        );
+        assert_eq!(
+            retitled("OK retitled -\t@12\tmine\ta\\\\b"),
+            Some(r(None, "@12", "mine", "a\\\\b"))
+        );
+        for bad in [
+            "OK renamed",
+            "OK retitled maybe\t@3\ta\tb",
+            "OK retitled -\t3\ta\tb",
+            "OK retitled -\t@\ta\tb",
+            "OK retitled -\t@x\ta\tb",
+            "",
+        ] {
+            assert_eq!(retitled(bad), None, "{bad}");
+        }
+    }
+
+    /// Item 14: a program's name goes into a format there; anything but letters, digits and `._+-` is refused before ssh (a fake ssh that
+    /// leaves a file is never run).
+    #[test]
+    fn unseen_sends_only_a_programs_name() {
+        let lab = daneel_lab::LabRoot::new("unseen-name");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (prog, conf, ran) = (
+            lab.path().join("ssh"),
+            lab.path().join("c.toml"),
+            lab.path().join("ran"),
+        );
+        std::fs::write(
+            &prog,
+            format!("#!/bin/sh\n: >{}\necho 'OK unseen'\n", ran.display()),
+        )
+        .expect("write");
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .expect("chmod");
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        for bad in ["", "a,b", "x}", "#{pid}", "a b", &"a".repeat(65)] {
+            let e = unseen(&config, &host, "1-1", 1, bad, Duration::from_secs(5)).expect_err(bad);
+            assert_eq!((e.code, ran.exists()), (Code::Usage, false), "{bad}");
+        }
+        // the negative check: a good name reaches the fake ssh
+        assert_eq!(
+            unseen(&config, &host, "1-1", 1, "claude", Duration::from_secs(5)).ok(),
+            Some(true)
+        );
+        assert!(ran.exists());
+    }
 
     /// Panel item 5: what seen and rename answered, as the panel says it (audit: nothing held the mapping).
     #[test]

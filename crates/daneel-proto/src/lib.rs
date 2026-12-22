@@ -34,7 +34,8 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,view,history,new,new-check,dirs,close,seen,rename";
+pub const CAPABILITIES: &str =
+    "hello,snapshot,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';

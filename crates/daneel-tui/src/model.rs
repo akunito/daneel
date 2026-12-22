@@ -53,6 +53,8 @@ pub enum Then {
         host: String,
         server: ServerId,
         pane: i64,
+        /// Its program as the service last saw it, for undo (item 14).
+        command: String,
     },
     /// Off the queue for a while (`on`), or back on it.
     Snooze {
@@ -111,7 +113,8 @@ pub enum Then {
     Undo(Undo),
 }
 
-/// Item 14 (decided 2026-12-22): what `u` undoes, the last snooze, seen or rename the panel did, for `UNDO_FOR` after it.
+/// Item 14 (decided 2026-12-22): what `u` undoes, the last snooze, seen or rename the panel did, for `UNDO_FOR` after it; another
+/// machine's too (landing B, 10:45: its agent's retitle, unrename and unseen, over the person's own login).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undo {
     /// It was snoozed (`on`) or unsnoozed: the other again; an unsnooze undone is a fresh snooze of snooze.minutes (decided 09:35).
@@ -132,6 +135,20 @@ pub enum Undo {
         server: i64,
         pane: i64,
         was: daneel_client::own::Was,
+    },
+    /// Another machine's pane marked seen (item 14 B, `daneel-agent unseen`): done again there, if it is as seen left it.
+    SeenThere {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        command: String,
+    },
+    /// Another machine's tab renamed (`retitle`): back as it was (`unrename`), if it is as retitle left it.
+    RenameThere {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        was: daneel_transport::Retitled,
     },
 }
 
