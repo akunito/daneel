@@ -2606,6 +2606,27 @@ fn closing_a_view_runs_no_save_there() {
         ],
         |t| t.starts_with("_dnl_"),
     );
+    // its session there exists only once its login is through: closed before, the agent there does not know the name and it goes the hangup
+    // way (seen once in the gate, under load)
+    let name = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        &second,
+        "#{@daneel_view_session}",
+    ]);
+    let name = format!("={}", name.trim());
+    daneel_lab::until(
+        "the second view's session there",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            d.lab
+                .h
+                .try_tmux("host-a", &["has-session", "-t", &name])
+                .map(drop)
+        },
+    );
     let said = d.here(&["run-shell", &format!("{daneel} close-view {second}")]);
     assert_eq!(said.trim(), "the view is closed", "{said}");
     d.wait(&["list-panes", "-a", "-F", "#{pane_id}"], |t| {
