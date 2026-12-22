@@ -15,13 +15,16 @@
 #                                     status 0, 2 refused (ERR bad_name, no_view, no_client, clients, not_that_client, no_server), 1 no tmux
 #                                     or no user id. Over the
 #                                     user's own login only: never on the forced key's list
-#   daneel-agent save-filter FILE | all ARCHIVE | install
+#   daneel-agent save-filter FILE | all ARCHIVE | restored | install
 #                                     R1b, tmux-resurrect's hooks: takes the rows of views out of the save FILE (the sessions `_dnl_` and digits, and
 #                                     `__bootstrap`; a tab of this server that shows another machine; a view's pane beside one of here stays, as a
 #                                     shell with no program), and their members out of the pane contents ARCHIVE. `install`, run inside the tmux
-#                                     server it is for, puts both at the front of post-save-layout and post-save-all, before what is there, which
-#                                     resurrect then runs as before. Exit 0, 2 refused (ERR no_file, relative_path), 1 a failure. Over the user's
-#                                     own login only
+#                                     server it is for, puts them at the front of post-save-layout and post-save-all, before what is there, which
+#                                     resurrect then runs as before. A save writes the record of this server's view tabs ($XDG_STATE_HOME/daneel/views.N);
+#                                     `restored`, in front of post-restore-all, brings back what it records that is not there, once, after this
+#                                     machine's tmux started again; `restoring`, in front of pre-restore-all, notes the highest pane number before
+#                                     resurrect makes any, so that a pane of the person's is never taken for a view's place. Exit 0, 2 refused
+#                                     (ERR no_file, relative_path), 1 a failure. Over the user's own login only
 #   daneel-agent history SERVER PANE ANSI FROM NONCE
 #                                     the pane's whole history (FROM `-`) or its last FROM lines, with colours when ANSI is 1, for `daneel export`: the
 #                                     server's id, the pane's windows (1 where it is the user's own, 0 in a view), `daneel-history-NONCE`, the text and
@@ -295,6 +298,8 @@ save_filter_verb() {
 	case $1 in
 	install) save_filter_install ;;
 	all) save_filter_contents "${2-}" ;;
+	restored) save_filter_restored ;;
+	restoring) save_filter_restoring ;;
 	'') fail bad_file 2 ;;
 	esac
 	file=$1
@@ -326,7 +331,200 @@ save_filter_verb() {
 		fail filter_failed
 	fi
 	mv "$tmp" "$file" || fail filter_failed
+	save_filter_record || fail record_failed
 	exit 0
+}
+
+# R1b restore (r1b-2a): the view tabs this save leaves out, for `restored` to bring back after resurrect's restore. A first line `#`, TAB and
+# the saving server's `PID-START`; then one line a view pane: session, window index, pane index, 1 when no pane of its window is of here (a
+# tab of its own) else 0, the program, host, server, pane. Names and numbers, no text of a pane. One record a tmux server (its socket's
+# cksum: a `-L` server has its own), written at each save, without views when there is none, so that an older one brings back nothing; and
+# removed when it cannot be written true.
+save_filter_record() {
+	save_filter_record_path || return 1
+	(umask 077 && mkdir -p "$state") || return 1
+	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
+		! rows=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}$tab#{pane_start_command}" 2>/dev/null) ||
+		! tmp=$(mktemp "$record.XXXXXX"); then
+		rm -f "$record"
+		return 1
+	fi
+	NL='
+'
+	{
+		printf '#\t%s\n' "$now"
+		printf '%s\n' "$rows" | while IFS=$tab read -r s w p cmd; do
+			[ -n "$s" ] || continue
+			# its window as linked into a view's session there (it is in no save either)
+			! view_session "$s" || continue
+			alone=1
+			case "$NL$own$NL" in *"$NL$s$tab$w$NL"*) alone=0 ;; esac
+			# VIEW_COMMAND matched it: `PROGRAM view HOST SERVER PANE`, the program quoted by tmux when it has to be
+			words=${cmd##* view }
+			program=${cmd%" view $words"}
+			case $program in \"*\") program=${program#\"} program=${program%\"} ;; esac
+			host=${words%% *} words=${words#* }
+			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$w" "$p" "$alone" "$program" "$host" "${words%% *}" "${words#* }"
+		done
+	} >"$tmp" && mv "$tmp" "$record" && return 0
+	rm -f "$tmp" "$record"
+	return 1
+}
+
+save_filter_record_path() {
+	case ${XDG_STATE_HOME-} in
+	/*) state=$XDG_STATE_HOME/daneel ;;
+	*)
+		[ -n "${HOME-}" ] || return 1
+		state=$HOME/.local/state/daneel
+		;;
+	esac
+	sock=$(tmux display-message -p '#{socket_path}' 2>/dev/null) || return 1
+	sum=$(printf '%s' "$sock" | cksum) || return 1
+	record=$state/views.${sum%% *}
+}
+
+# post-restore-all: each recorded view that is not there, back where it was. Only after this server started again and once (the record names
+# another server, and @daneel_views_restored is not set): a restore by hand in a server that runs (prefix C-r) changes nothing, as the views
+# closed since are closed and their place may be the person's (audit). A tab of its own comes back at its number, a second view pane of that
+# window into it; one whose number is taken, after the others at the session's end. A view's pane beside a pane of here goes into the pane
+# resurrect left at its place, if that is one (no command of its own, a shell running), else it becomes a tab at the session's end: never
+# lost without a word in the record, never put over anything else. A session of view tabs only is made again (its name is in the record).
+# A line is taken only whole and in its form, each word checked; none of it reaches a format or a shell: values go to tmux as words, and a
+# tab is named by its host as join names it (new-window -n expands formats). The program is the recorded one, or daneel on PATH when that is
+# gone (a Nix store path after an upgrade and a collection), named daneel* either way.
+save_filter_restored() {
+	tab=$(printf '\t')
+	NL='
+'
+	save_filter_record_path || exit 0
+	[ -f "$record" ] || exit 0
+	now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || exit 0
+	[ -z "$(tmux show-options -gqv @daneel_views_restored 2>/dev/null)" ] || exit 0
+	IFS=$tab read -r mark was _ <"$record" || exit 0
+	[ "$mark" = '#' ] && [ "$was" != "$now" ] || exit 0
+	tmux set-option -g @daneel_views_restored "$now" 2>/dev/null || exit 0
+	have=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{pane_start_command}" 2>/dev/null)
+	default=$(tmux show-options -gv default-command 2>/dev/null)
+	shell=$(tmux show-options -gv default-shell 2>/dev/null)
+	shell=${shell##*/}
+	# none without the step at pre-restore-all (an install of before): then a view's pane beside one of here becomes a tab of its own
+	from=$(tmux show-options -gqv @daneel_restore_from 2>/dev/null)
+	made=''
+	later=''
+	while IFS=$tab read -r s w p alone program host server pane extra; do
+		restore_line_ok || continue
+		if ! tmux has-session -t "=$s" 2>/dev/null; then
+			[ "$alone" = 1 ] || continue
+			id=$(tmux new-session -d -P -F '#{window_id}' -s "$s" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+			# at its number, not the base-index the session began with
+			tmux move-window -s "$id" -t "=$s:$w" 2>/dev/null
+			restore_options "$id"
+			made="$made$s$tab$w$tab$id$NL"
+			continue
+		fi
+		if [ "$alone" = 0 ]; then
+			if restore_placeholder "=$s:$w.$p"; then
+				tmux respawn-pane -k -t "=$s:$w.$p" "$program" view "$host" "$server" "$pane" 2>/dev/null || continue
+				tmux set-option -w -t "=$s:$w" @daneel_host "$host" \; set-option -w -t "=$s:$w" @daneel_target "$host/$server/$pane" 2>/dev/null
+			else
+				later="$later$s$tab$w.$p$tab$program$tab$host$tab$server$tab$pane$NL"
+			fi
+			continue
+		fi
+		id=$(restore_made "$s" "$w")
+		if [ -n "$id" ]; then
+			tmux split-window -d -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null
+			continue
+		fi
+		if tmux list-windows -t "=$s" -F '#{window_index}' 2>/dev/null | grep -qx "$w"; then
+			later="$later$s$tab$w$tab$program$tab$host$tab$server$tab$pane$NL"
+			continue
+		fi
+		id=$(tmux new-window -d -P -F '#{window_id}' -t "=$s:$w" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+		restore_options "$id"
+		made="$made$s$tab$w$tab$id$NL"
+	done <"$record"
+	# the ones whose place was taken, at the end, in the order of the record; the view panes of one window together
+	made=''
+	while IFS=$tab read -r s w program host server pane; do
+		[ -n "$s" ] || continue
+		id=$(restore_made "$s" "$w")
+		if [ -n "$id" ]; then
+			tmux split-window -d -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null
+			continue
+		fi
+		id=$(tmux new-window -d -a -P -F '#{window_id}' -t "=$s:{end}" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+		restore_options "$id"
+		made="$made$s$tab$w$tab$id$NL"
+	done <<EOF_LATER
+$later
+EOF_LATER
+	exit 0
+}
+
+restore_line_ok() {
+	[ -z "$extra" ] || return 1
+	case $s in '#' | '' | *[!A-Za-z0-9_@%+,=-]*) return 1 ;; esac
+	case $w$p in '' | *[!0-9]*) return 1 ;; esac
+	case $w in '') return 1 ;; esac
+	case $p in '') return 1 ;; esac
+	case $alone in 0 | 1) ;; *) return 1 ;; esac
+	case $host in [a-z0-9]*) ;; *) return 1 ;; esac
+	case $host in *[!a-z0-9-]*) return 1 ;; esac
+	case $server in [0-9]*-[0-9]*) ;; *) return 1 ;; esac
+	case $server in *[!0-9-]* | *-*-*) return 1 ;; esac
+	case $pane in '' | *[!0-9]*) return 1 ;; esac
+	case "$NL$have$NL" in *" view $host $server $pane$NL"*) return 1 ;; esac
+	# the recorded one in its form first, then the one that runs (re-review: a malformed one was taken when daneel on PATH stood for it)
+	case $program in /*) ;; *) return 1 ;; esac
+	case $program in *[!A-Za-z0-9/._+-]*) return 1 ;; esac
+	case ${program##*/} in daneel*) ;; *) return 1 ;; esac
+	[ -x "$program" ] || program=$(command -v daneel) || return 1
+	case $program in /*) ;; *) return 1 ;; esac
+	case $program in *[!A-Za-z0-9/._+-]*) return 1 ;; esac
+	case ${program##*/} in daneel*) ;; *) return 1 ;; esac
+	have="$have$NL $program view $host $server $pane"
+	return 0
+}
+
+# the window this restore made for that session and window number
+restore_made() {
+	case "$NL$made" in
+	*"$NL$1$tab$2$tab"*)
+		id=${made#*"$1$tab$2$tab"}
+		printf '%s\n' "${id%%"$NL"*}"
+		;;
+	esac
+}
+
+restore_options() {
+	tmux set-option -w -t "$1" @daneel_host "$host" \; set-option -w -t "$1" @daneel_target "$host/$server/$pane" \; \
+		set-option -w -t "$1" allow-rename off 2>/dev/null
+}
+
+# pre-restore-all: the highest pane number before resurrect makes any, so that `restored` knows the panes it made from the person's (re-review:
+# a pane split by hand in a new server, then a restore by hand, was taken for resurrect's and its shell killed)
+save_filter_restoring() {
+	from=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null | tr -d % | sort -n | tail -n 1)
+	case $from in '' | *[!0-9]*) exit 0 ;; esac
+	tmux set-option -g @daneel_restore_from "$from" 2>/dev/null
+	exit 0
+}
+
+# the pane resurrect made at a view's place: made by this restore (a pane number above the one before it), no command of its own (or the
+# default-command), a shell running
+restore_placeholder() {
+	info=$(tmux display-message -p -t "$1" '#{pane_id}|#{pane_start_command}|#{pane_current_command}' 2>/dev/null) || return 1
+	id=${info%%|*}
+	id=${id#%}
+	info=${info#*|}
+	case $id$from in *[!0-9]*) return 1 ;; esac
+	[ -n "$from" ] && [ "$id" -gt "$from" ] || return 1
+	start=${info%|*}
+	[ -z "$start" ] || [ "$start" = "$default" ] || return 1
+	case ${info##*|} in "$shell" | sh | bash | zsh | dash | fish | ksh | mksh | tcsh | csh | yash | nu | xonsh | elvish) return 0 ;; esac
+	return 1
 }
 
 # A view's session: `_dnl_N`, `_dnl_N_` while it ends, `__bootstrap`. The awk of save_filter_verb says the same (`viewed`).
@@ -393,8 +591,12 @@ save_filter_install() {
 	case $0 in *\'*) fail bad_path 2 ;; esac
 	layout="sh '$0' save-filter \"\$1\" >/dev/null 2>&1"
 	all="sh '$0' save-filter all \"\$(pane_contents_archive_file)\" >/dev/null 2>&1"
+	restored="sh '$0' save-filter restored >/dev/null 2>&1"
+	restoring="sh '$0' save-filter restoring >/dev/null 2>&1"
 	save_filter_hook post-save-layout "$layout" " save-filter \"\$1\" >/dev/null 2>&1"
 	save_filter_hook post-save-all "$all" " save-filter all \"\$(pane_contents_archive_file)\" >/dev/null 2>&1"
+	save_filter_hook post-restore-all "$restored" " save-filter restored >/dev/null 2>&1"
+	save_filter_hook pre-restore-all "$restoring" " save-filter restoring >/dev/null 2>&1"
 	exit 0
 }
 

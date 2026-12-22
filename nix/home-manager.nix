@@ -127,8 +127,8 @@ in
       type = lib.types.str;
       readOnly = true;
       default = lib.optionalString (cfg.agent.package != null) "run-shell '${lib.getExe' cfg.agent.package "daneel-agent"} save-filter install'";
-      defaultText = lib.literalMD "a `run-shell` line that installs Daneel's filter at tmux-resurrect's post-save-layout and post-save-all hooks";
-      description = "A tmux line, for after tmux-resurrect is loaded and your own `@resurrect-hook-post-save-layout` and `-post-save-all` (if any) are set: Daneel's filter goes in front of each, and yours run after it as before. Saves and their pane contents are then without the views: the sessions `_dnl_` and a number of the machines you are viewed from, and the tabs here that show another machine. Empty without the agent package.";
+      defaultText = lib.literalMD "a `run-shell` line that installs Daneel's filter at tmux-resurrect's post-save-layout and post-save-all hooks, and its restore of view tabs at pre-restore-all and post-restore-all";
+      description = "A tmux line, for after tmux-resurrect is loaded and your own `@resurrect-hook-post-save-layout`, `-post-save-all`, `-pre-restore-all` and `-post-restore-all` (if any) are set: Daneel's filter goes in front of each, and yours run after it as before. Saves and their pane contents are then without the views: the sessions `_dnl_` and a number of the machines you are viewed from, and the tabs here that show another machine. Empty without the agent package. After this machine's tmux started again and resurrect restored it, the view tabs a save recorded come back where they were.";
     };
   };
 

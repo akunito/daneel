@@ -286,7 +286,7 @@ Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
 The phases:
 
 - **R1a — see, read-only**: built, as above; what is left is to put it on real desktops.
-- **R1b — join**: under way. Opening a pane of another machine in a tab, and closing it, is built and passes its tests, and so is its pill: that machine's chip and the state of the agent in the view, while the view's pane is the tab's active one. Restoring views after a restart is next.
+- **R1b — join**: under way. Opening a pane of another machine in a tab, and closing it, is built and passes its tests, and so is its pill: that machine's chip and the state of the agent in the view, while the view's pane is the tab's active one. Views are in no save, and a restore of this machine's tmux brings the view tabs back where they were (with tmux-resurrect). Finding a pane again when the other machine's tmux has restarted, and trying again when a host comes back, are next.
 - **Later**: the full panel, move and continue, sleep-aware hosts, the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
 
 Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).

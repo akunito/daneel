@@ -831,6 +831,13 @@ fn resurrect_save(server: &Server, agent: &std::path::Path, user_hooks: bool) ->
             ran.display()
         );
         let all = format!("echo all >>{}", ran.display());
+        let restored = format!("echo restored >>{}", ran.display());
+        server.ok(&[
+            "set-option",
+            "-g",
+            "@resurrect-hook-post-restore-all",
+            &restored,
+        ]);
         server.ok(&[
             "set-option",
             "-g",
@@ -1065,4 +1072,307 @@ fn the_save_filter_reads_every_kind_of_row() {
     std::fs::write(&archive, "not gzip").expect("write");
     t.there.ok(&["run-shell", &line]);
     assert_eq!(std::fs::read_to_string(&archive).expect("read"), "not gzip");
+}
+
+/// tmux-resurrect's own restore into a lab server, as its key or continuum at the server's start runs it, with the configuration a server
+/// reads at its start (resurrect's folder, Daneel's hooks over a restore hook of the person's that writes to `ran` whether the view tab of
+/// `lab:4` is there by then).
+fn resurrect_restore(server: &Server, agent: &std::path::Path) {
+    let res = std::env::var_os("DANEEL_RESURRECT").expect("DANEEL_RESURRECT");
+    let dir = server.root().join("resurrect");
+    server.ok(&[
+        "set-option",
+        "-g",
+        "@resurrect-dir",
+        dir.to_str().expect("UTF-8"),
+    ]);
+    let ran = server.root().join("ran");
+    let theirs = format!(
+        "sh -c 'if tmux list-panes -t =lab:4 -F \"#{{pane_start_command}}\" 2>/dev/null | grep -q \" view \"; then echo restored-after; else echo restored-before; fi >>{}'",
+        ran.display()
+    );
+    server.ok(&[
+        "set-option",
+        "-g",
+        "@resurrect-hook-post-restore-all",
+        &theirs,
+    ]);
+    server.ok(&[
+        "run-shell",
+        &format!("sh {} save-filter install", agent.display()),
+    ]);
+    let restore = format!(
+        "bash {}/scripts/restore.sh",
+        std::path::Path::new(&res).display()
+    );
+    server.ok(&["run-shell", &restore]);
+}
+
+/// This machine's tmux started again: the server ends, and another starts on the same socket with the lab's environment, as at a login.
+fn restart(server: &Server) {
+    let sock = server.sock();
+    let o = server.sh(&format!(
+        "tmux -S {sock} kill-server; i=0; while tmux -S {sock} has-session 2>/dev/null; do i=$((i+1)); [ $i -lt 100 ] || exit 1; sleep 0.05; done; \
+         tmux -S {sock} -f /dev/null new-session -d -s lab -x 80 -y 24 /bin/sh \\; set-option -g default-shell /bin/sh"
+    )); // sleep: the old server's end, at most 5 s
+    assert!(o.status.success(), "{o:?}");
+}
+
+/// A stand-in for daneel in a lab: started as a view tab's program, it prints its words and stays.
+fn stand_in(server: &Server) -> String {
+    let bin = server.root().join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let program = bin.join("daneel");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf 'SHOWS %s\\n' \"$*\"\nexec cat\n",
+    )
+    .expect("write");
+    std::process::Command::new("chmod")
+        .arg("755")
+        .arg(&program)
+        .status()
+        .expect("chmod");
+    program.to_str().expect("UTF-8").to_owned()
+}
+
+/// The record of this server's view tabs: one a socket, by its cksum.
+fn views_record(server: &Server) -> std::path::PathBuf {
+    let o = std::process::Command::new("sh")
+        .args(["-c", "printf %s \"$1\" | cksum", "sh", server.sock()])
+        .output()
+        .expect("cksum");
+    let sum = String::from_utf8_lossy(&o.stdout);
+    let sum = sum.split(' ').next().expect("a sum");
+    server
+        .root()
+        .join(format!("home/.local/state/daneel/views.{sum}"))
+}
+
+fn server_id(server: &Server) -> String {
+    server
+        .ok(&["display-message", "-p", "#{pid}-#{start_time}"])
+        .trim()
+        .to_owned()
+}
+
+fn shows(server: &Server, at: &str, what: &str) {
+    server.wait(&["capture-pane", "-p", "-t", at], |s| s.contains(what));
+}
+
+fn view_count(server: &Server) -> usize {
+    let all = server.ok(&["list-panes", "-a", "-F", "#{pane_start_command}"]);
+    all.lines().filter(|l| l.contains(" view host-b ")).count()
+}
+
+/// R1b restore (r1b-2a, coordinator 04:20): the tabs here that show another machine are in no save, so a restore of this machine's tmux brings
+/// back the person's sessions without them; Daneel's record of them, written at each save, brings them back where they were after this tmux
+/// started again: a tab of its own as a tab (two view panes of one window in one), a view's pane beside a pane of here in its place (the
+/// window a view again: @daneel_host, @daneel_target), a session of view tabs only. A restore by hand in the server that runs changes nothing
+/// (audit: the view closed since came back, and a shell split in a view's place was killed). The person's restore hook runs after.
+#[test]
+fn a_view_tab_comes_back_after_a_restart() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vrestore", AGENT);
+    let daneel = stand_in(&t.here);
+    let view = |at: &[&str], server: &str, pane: &str| {
+        t.here
+            .ok(&[at, &[daneel.as_str(), "view", "host-b", server, pane]].concat());
+    };
+    view(&["new-window", "-d", "-t", "lab:4"], "1-2", "3");
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:4", "@daneel_host", "host-b"]);
+    t.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:4",
+        "@daneel_target",
+        "host-b/1-2/3",
+    ]);
+    view(&["new-window", "-d", "-t", "lab:5"], "4-5", "6");
+    t.here.ok(&[
+        "split-window",
+        "-d",
+        "-t",
+        "lab:5",
+        "printf 'here\\n'; exec cat",
+    ]);
+    view(&["new-window", "-d", "-t", "lab:6"], "7-7", "7");
+    view(&["split-window", "-d", "-t", "lab:6"], "8-8", "8");
+    view(&["new-session", "-d", "-s", "views"], "9-9", "9");
+    // at a number that is not the base-index, which a session made again begins with
+    t.here
+        .ok(&["move-window", "-s", "views:0", "-t", "views:2"]);
+    // a view beside the person's first pane, whose place a pane of theirs will take before the restore (re-review)
+    view(&["split-window", "-d", "-t", "lab:0"], "3-3", "3");
+    let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
+        return;
+    };
+    let was = server_id(&t.here);
+    let record = std::fs::read_to_string(views_record(&t.here)).expect("the record");
+    let d = &daneel;
+    assert_eq!(
+        record,
+        format!(
+            "#\t{was}\nlab\t0\t1\t0\t{d}\thost-b\t3-3\t3\nlab\t4\t0\t1\t{d}\thost-b\t1-2\t3\nlab\t5\t0\t0\t{d}\thost-b\t4-5\t6\nlab\t6\t0\t1\t{d}\thost-b\t7-7\t7\n\
+             lab\t6\t1\t1\t{d}\thost-b\t8-8\t8\nviews\t2\t0\t1\t{d}\thost-b\t9-9\t9\n"
+        )
+    );
+    // by hand in this server: the view closed since stays closed, and the shell put in a view's place stays a shell
+    t.here.ok(&["kill-window", "-t", "lab:4"]);
+    t.here.ok(&["kill-pane", "-t", "lab:5.0"]);
+    t.here.ok(&["split-window", "-d", "-b", "-t", "lab:5"]);
+    resurrect_restore(&t.here, &t.agent);
+    assert_eq!(view_count(&t.here), 4);
+    let windows = t
+        .here
+        .ok(&["list-windows", "-t", "=lab", "-F", "#{window_index}"]);
+    assert!(!windows.lines().any(|l| l == "4"), "{windows}");
+    // this machine's tmux starts again, the person opens a pane of their own where a view was, and restores by hand: resurrect brings back the
+    // sessions, Daneel the views, and the person's pane stays theirs (a view in its place goes to a tab of its own)
+    restart(&t.here);
+    t.here.ok(&["split-window", "-d", "-t", "lab:0"]);
+    resurrect_restore(&t.here, &t.agent);
+    assert_eq!(
+        t.here
+            .ok(&[
+                "display-message",
+                "-p",
+                "-t",
+                "lab:0.1",
+                "#{pane_start_command}|#{pane_current_command}"
+            ])
+            .trim(),
+        "|sh"
+    );
+    shows(&t.here, "lab:4.0", "SHOWS view host-b 1-2 3");
+    shows(&t.here, "lab:5.0", "SHOWS view host-b 4-5 6");
+    shows(&t.here, "lab:6.0", "SHOWS view host-b 7-7 7");
+    shows(&t.here, "lab:6.1", "SHOWS view host-b 8-8 8");
+    shows(&t.here, "views:2.0", "SHOWS view host-b 9-9 9");
+    shows(&t.here, "lab:7.0", "SHOWS view host-b 3-3 3");
+    let options = |w: &str| {
+        let f = "#{@daneel_host} #{@daneel_target} #{window_panes}";
+        t.here
+            .ok(&["display-message", "-p", "-t", w, f])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(options("lab:4"), "host-b host-b/1-2/3 1");
+    assert_eq!(options("lab:5"), "host-b host-b/4-5/6 2");
+    assert_eq!(options("lab:6"), "host-b host-b/7-7/7 2");
+    let ran = std::fs::read_to_string(t.here.root().join("ran")).expect("ran");
+    assert!(ran.ends_with("restored-after\n"), "{ran}");
+    // again in this server: nothing twice, and a view closed after the restore stays closed (once a server)
+    t.here.ok(&["kill-window", "-t", "lab:4"]);
+    resurrect_restore(&t.here, &t.agent);
+    assert_eq!(view_count(&t.here), 5);
+}
+
+/// A record line is taken only whole and in its form: what it says never reaches a tmux format or a shell, nor makes a tab of what is not a
+/// view, nor goes over a pane of the person's. A save with no view tab leaves a record without views, so that an older one brings back nothing.
+#[test]
+fn a_record_line_that_is_not_one_is_skipped() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vrecord", AGENT);
+    let daneel = stand_in(&t.here);
+    // a view's session of a machine that views this one (its window linked into it): in no save, and in no record
+    t.here.ok(&[
+        "new-session",
+        "-d",
+        "-s",
+        "_dnl_5",
+        &daneel,
+        "view",
+        "host-b",
+        "2-2",
+        "2",
+    ]);
+    let Some(_) = resurrect_save(&t.here, &t.agent, false) else {
+        return;
+    };
+    let record = views_record(&t.here);
+    let now = server_id(&t.here);
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the record"),
+        format!("#\t{now}\n")
+    );
+    // a program that is there and runs, but whose name could end a quote
+    let quoted = format!("{daneel}'");
+    std::fs::copy(&daneel, &quoted).expect("copy");
+    let other = t.here.root().join("bin/other");
+    std::fs::copy(&daneel, &other).expect("copy");
+    let other = other.display();
+    let canary = t.here.root().join("canary");
+    let c = canary.display();
+    let lines = [
+        // as if from a server before this one
+        "#\t1-1".to_owned(),
+        format!("lab\t7\t0\t1\t{daneel}\t#(touch {c})\t1-2\t3"),
+        format!("lab\t7\t0\t1\t{quoted}\thost-b\t1-2\t3"),
+        // a host name begins with a letter or a digit, and is made of those and dashes only (each of the two checks alone)
+        format!("lab\t7\t0\t1\t{daneel}\t-host\t1-2\t3"),
+        format!("lab\t7\t0\t1\t{daneel}\th_st\t1-2\t3"),
+        format!("lab\tx\t0\t1\t{daneel}\thost-b\t1-2\t3"),
+        "lab\t7\t0\t1\trelative/daneel\thost-b\t1-2\t3".to_owned(),
+        format!("lab\t7\t0\t1\t{other}\thost-b\t1-2\t3"),
+        format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\textra"),
+        format!("l#b\t7\t0\t1\t{daneel}\thost-b\t1-2\t3"),
+        format!("lab\t7\t0\t2\t{daneel}\thost-b\t1-2\t3"),
+        // said of the person's own first pane, which is no shell resurrect left there: a tab of its own at the end instead
+        format!("lab\t0\t0\t0\t{daneel}\thost-b\t4-4\t4"),
+        format!("lab\t8\t0\t1\t{daneel}\thost-b\t7-8\t9"),
+        // a program that is gone (a store path after a collection): daneel on PATH
+        "lab\t11\t0\t1\t/nonexistent/daneel\thost-b\t5-5\t5".to_owned(),
+        // gone and not in its form: not taken for daneel on PATH
+        "lab\t13\t0\t1\t/nonexistent/daneel'x\thost-b\t6-6\t6".to_owned(),
+    ];
+    std::fs::write(&record, lines.join("\n") + "\n").expect("write");
+    t.here.ok(&[
+        "run-shell",
+        &format!(
+            "PATH={}:$PATH sh {} save-filter restored",
+            t.here.root().join("bin").display(),
+            t.agent.display()
+        ),
+    ]);
+    shows(&t.here, "lab:8.0", "SHOWS view host-b 7-8 9");
+    // after the others: the end is after lab:11, made in the first pass
+    shows(&t.here, "lab:12.0", "SHOWS view host-b 4-4 4");
+    shows(&t.here, "lab:11.0", "SHOWS view host-b 5-5 5");
+    assert_eq!(view_count(&t.here), 4, "with the one of _dnl_5");
+    assert!(!canary.exists());
+    assert!(
+        !t.here
+            .ok(&[
+                "display-message",
+                "-p",
+                "-t",
+                "lab:0.0",
+                "#{pane_start_command}"
+            ])
+            .contains("view")
+    );
+    // a record of this very server: nothing (a restore by hand)
+    std::fs::write(
+        &record,
+        format!("#\t{now}\nlab\t10\t0\t1\t{daneel}\thost-b\t1-1\t1\n"),
+    )
+    .expect("write");
+    t.here.ok(&["set-option", "-gu", "@daneel_views_restored"]);
+    let before = view_count(&t.here);
+    t.here.ok(&[
+        "run-shell",
+        &format!(
+            "PATH={}:$PATH sh {} save-filter restored",
+            t.here.root().join("bin").display(),
+            t.agent.display()
+        ),
+    ]);
+    assert_eq!(view_count(&t.here), before);
 }
