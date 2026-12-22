@@ -787,9 +787,11 @@ impl Panel {
         };
         // tmux's prefix table unread (no answer): nothing said of it
         match self.help_state.prefix.as_ref() {
-            None => t::HELP_TITLE
-                .fill(&[&self.keys_preset, &conflicts])
-                .to_string(),
+            None => {
+                let ca: [&dyn std::fmt::Display; 1] = [&conflicts];
+                let c = t::CONFLICTS.fill(conflicts as u64, &ca);
+                t::HELP_TITLE.fill(&[&self.keys_preset, &c]).to_string()
+            }
             Some(p) => {
                 let taken = DANEEL_PREFIX
                     .iter()
@@ -799,8 +801,12 @@ impl Panel {
                             .any(|(key, c)| key == k && !c.contains("daneel"))
                     })
                     .count();
+                let (ca, na): ([&dyn std::fmt::Display; 1], [&dyn std::fmt::Display; 1]) =
+                    ([&conflicts], [&taken]);
+                let c = t::CONFLICTS.fill(conflicts as u64, &ca);
+                let n = t::TAKEN.fill(taken as u64, &na);
                 t::HELP_TITLE_TAKEN
-                    .fill(&[&self.keys_preset, &conflicts, &taken])
+                    .fill(&[&self.keys_preset, &c, &n])
                     .to_string()
             }
         }

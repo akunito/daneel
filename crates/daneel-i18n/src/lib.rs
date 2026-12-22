@@ -205,6 +205,14 @@ impl P {
         self.of(now(), n)
     }
 
+    /// The form for `n`, its slots filled ({0} is usually the count itself).
+    pub fn fill<'a>(&self, n: u64, args: &'a [&'a dyn fmt::Display]) -> Fill<'a> {
+        Fill {
+            text: self.get(n),
+            args,
+        }
+    }
+
     pub fn of(&self, l: Lang, n: u64) -> &'static str {
         match l {
             Lang::En => self.en[usize::from(n != 1)],
@@ -287,6 +295,15 @@ pub struct Entry {
 pub struct Surface {
     pub name: &'static str,
     pub entries: &'static [Entry],
+    pub plurals: &'static [Plural],
+}
+
+/// A text that changes with a count, of a surface: `@plural ID "where" = [one, other], [one, other], [one, few, many];` in `texts!`.
+#[derive(Debug)]
+pub struct Plural {
+    pub id: &'static str,
+    pub p: &'static P,
+    pub note: &'static str,
 }
 
 /// The statics of one surface and its list: `ID [same, cut_ok] = "en", "es", "pl";` (the marks optional). A mark it does not know does not
@@ -300,8 +317,10 @@ pub struct Surface {
 /// ```
 #[macro_export]
 macro_rules! texts {
-    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*) => {
+    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*
+     $( @plural $pid:ident $pnote:literal = [$en1:literal, $en2:literal], [$es1:literal, $es2:literal], [$pl1:literal, $pl2:literal, $pl3:literal]; )*) => {
         $( $(#[doc = $doc])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
+        $( #[doc = $pnote] pub static $pid: $crate::P = $crate::P { en: [$en1, $en2], es: [$es1, $es2], pl: [$pl1, $pl2, $pl3] }; )*
         $(#[$sm])*
         pub static $surface: $crate::Surface = $crate::Surface {
             name: $name,
@@ -312,6 +331,7 @@ macro_rules! texts {
                 cut_ok: $crate::marked!(cut_ok; $($($flag)*)?),
                 note: concat!("" $(, $doc)*),
             }, )* ],
+            plurals: &[ $( $crate::Plural { id: stringify!($pid), p: &$pid, note: $pnote }, )* ],
         };
     };
 }
@@ -352,6 +372,26 @@ pub fn review(l: Lang) -> String {
                     std::borrow::Cow::Borrowed(s.name)
                 } else {
                     std::borrow::Cow::Owned(format!("{}: {}", s.name, cell(e.note.trim())))
+                }
+            ));
+        }
+        for p in s.plurals {
+            let forms = |f: &[&str]| f.join(" / ").replace('|', "\\|");
+            let there = match l {
+                Lang::En => forms(&p.p.en),
+                Lang::Es => forms(&p.p.es),
+                Lang::Pl => forms(&p.p.pl),
+            };
+            out.push_str(&format!(
+                "| {} | {} | {} | {}: {} (by the count: {}) |\n",
+                p.id,
+                forms(&p.p.en),
+                there,
+                s.name,
+                p.note,
+                match l {
+                    Lang::Pl => "1 / 2-4 / 5+",
+                    _ => "1 / other",
                 }
             ));
         }

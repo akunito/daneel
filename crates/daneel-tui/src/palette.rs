@@ -447,7 +447,10 @@ impl Palette {
         }
         for host in hosts {
             let health = match &host.health {
-                Health::Ok => t::HEALTH_OK.fill(&[&host.panes.len()]).to_string(),
+                Health::Ok => {
+                    let n = host.panes.len();
+                    t::HEALTH_OK.fill(n as u64, &[&n]).to_string()
+                }
                 Health::Failed(why) | Health::Stuck(why) => why.clone(),
                 Health::Unknown => t::NOT_HEARD.get().to_owned(),
             };
@@ -852,7 +855,15 @@ impl Palette {
             ("tab", t::COMPLETE.get()),
             ("esc", t::CLOSE.get()),
         ] {
+            // the key while it fits, its word only whole: a translation may leave no room for the last word, and the key alone still says
+            // the way out (as the English at 40 columns has esc)
+            if x + columns(k) >= w {
+                break;
+            }
             x = f.put(x, h - 1, k, bold(text_style()), w);
+            if x + 1 + columns(word) >= w {
+                break;
+            }
             x = (f.put(x + 1, h - 1, word, dim_style(), w) + 3).min(w);
         }
         let why = t::RANKED.get();
@@ -886,13 +897,7 @@ impl Palette {
         // not read is not empty: a session may be on one of those (the hosts' names are all known)
         if !self.needle.starts_with(['>', '@']) {
             let said = match (&self.no_hosts, self.unread) {
-                (_, n @ 1..) => (if n == 1 {
-                    &t::HOST_NOT_READ
-                } else {
-                    &t::HOSTS_NOT_READ
-                })
-                .fill(&[&n])
-                .to_string(),
+                (_, n @ 1..) => t::HOSTS_NOT_READ.fill(n as u64, &[&n]).to_string(),
                 (Some(why), 0) => why.to_string(),
                 (None, 0) => String::new(),
             };

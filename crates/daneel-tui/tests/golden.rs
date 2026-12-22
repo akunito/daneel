@@ -52,7 +52,14 @@ const LIGHT_FRAMES: [&str; 2] = ["palette-light-120x30", "rename-light-120"];
 /// Drawn by tests/golden_modes.rs (no colour, ascii glyphs), in a process of its own.
 const MODE_FRAMES: [&str; 2] = ["rename-nocolour-120", "panel-ascii-64x24"];
 /// Drawn by golden_es.rs and golden_pl.rs, each a process of its own: the language is process-wide.
-const LANG_FRAMES: [&str; 2] = ["menu-64x24-es", "menu-64x24-pl"];
+const LANG_FRAMES: [&str; 6] = [
+    "menu-64x24-es",
+    "menu-64x24-pl",
+    "help-64x30-es",
+    "help-64x30-pl",
+    "palette-64x24-es",
+    "palette-64x24-pl",
+];
 
 /// One used today, often; the bar's keys as the dotfiles bind them.
 fn palette() -> daneel_tui::Palette {

@@ -7,14 +7,19 @@
     clippy::mem_forget,
     reason = "test code: a panic is the test failing, and the test runner has the deadline"
 )]
-//! The row menu in Spanish: whole where English is (each text, at 45 and 64 columns, with its submenus), and its golden frame. Its own test
-//! binary with one test: the language is process-wide. The frame's name is listed in golden.rs (`LANG_FRAMES`).
+//! The row menu, the help and the command palette in Spanish: each text whole where English is (at their narrowest and widest), and their
+//! golden frames. Its own test binary with one test: the language is process-wide. The frames' names are listed in golden.rs
+//! (`LANG_FRAMES`).
 mod lang;
 
 #[test]
-fn the_row_menu_in_spanish() {
-    let looked = lang::row_menu(daneel_i18n::Lang::Es, "menu-64x24-es");
-    // distinct texts the English draws in the places looked at (measured: 39 of the table's): a floor, so that a scene that stopped
-    // drawing the menu cannot pass
-    assert!(looked >= 39, "{looked}");
+fn the_panel_in_spanish() {
+    lang::the_check_finds_a_cut(daneel_i18n::Lang::Es);
+    let [row_menu, help, palette] = lang::surfaces(daneel_i18n::Lang::Es);
+    // distinct texts the English draws whole in the places looked at (measured: 39, 69 of 110, 26 of 43; the rest need tmux's prefix
+    // table or are cut in English too): floors, so that a scene that stopped drawing a surface cannot pass
+    assert!(
+        row_menu >= 39 && help >= 69 && palette >= 26,
+        "{row_menu} {help} {palette}"
+    );
 }

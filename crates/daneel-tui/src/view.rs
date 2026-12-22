@@ -555,7 +555,7 @@ impl Panel {
                 f.put(
                     4,
                     y,
-                    "find a key or what it does",
+                    daneel_i18n::help::FIND_PROMPT.get(),
                     on(faint_style(), theme::status()),
                     room,
                 );
@@ -1447,30 +1447,31 @@ impl Panel {
         }
         if self.help {
             // board 31's footer
+            use daneel_i18n::help as t;
             let h = &self.help_state;
             if h.typing || !h.find.is_empty() {
                 for (k, label) in [
-                    (theme::glyph("⏎"), "on a found row: do it"),
-                    (theme::glyph("↑↓"), "the found ones"),
-                    ("esc", "clear"),
+                    (theme::glyph("⏎"), t::FOOT_DO_IT.get()),
+                    (theme::glyph("↑↓"), t::FOOT_FOUND.get()),
+                    ("esc", t::FOOT_CLEAR.get()),
                 ] {
-                    if x + columns(k) + 1 + label.len() < w {
+                    if x + columns(k) + 1 + columns(label) < w {
                         x = hint(f, x, y, k, label);
                     }
                 }
                 return;
             }
             for (k, label) in [
-                ("esc", "back"),
-                ("/", "find"),
-                (theme::glyph("⏎"), "on a found row: do it"),
+                ("esc", t::FOOT_BACK.get()),
+                ("/", t::FOOT_FIND.get()),
+                (theme::glyph("⏎"), t::FOOT_DO_IT.get()),
             ] {
-                if x + columns(k) + 1 + label.len() < w {
+                if x + columns(k) + 1 + columns(label) < w {
                     x = hint(f, x, y, k, label);
                 }
             }
             // whole or not at all
-            let tail = "one meaning per key on every surface";
+            let tail = t::FOOT_ONE_MEANING.get();
             if x + columns(tail) < w {
                 f.put(x, y, tail, faint_style(), w);
             }
@@ -1587,7 +1588,7 @@ impl Panel {
             ("filter", "filter"),
             ("state", "state"),
         ];
-        let width = |k: &str, label: &str| columns(k) + 1 + label.len();
+        let width = |k: &str, label: &str| columns(k) + 1 + columns(label);
         let help = self.key_of("help");
         let last = width(&help, "keys");
         // Under 80 columns the preview is not drawn; its note takes a hint of its own (dim, like a label) and reserves its room before
@@ -1645,7 +1646,7 @@ impl Panel {
         } else {
             ""
         };
-        let pair = |k: &str, label: &str| columns(k) + 1 + label.len();
+        let pair = |k: &str, label: &str| columns(k) + 1 + columns(label);
         let (open, menu, filter, help) = (
             self.key_of("open"),
             self.key_of("menu"),

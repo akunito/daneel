@@ -63,6 +63,36 @@ fn every_language_has_the_same_slots() {
     }
 }
 
+/// A plural: no empty form, every form of every language with the English's slots, and Polish not the English.
+#[test]
+fn every_plural_has_its_forms() {
+    let mut n = 0;
+    for s in SURFACES {
+        for p in s.plurals {
+            n += 1;
+            let want = slots(p.p.en[1]);
+            let all: Vec<&str> =
+                p.p.en
+                    .iter()
+                    .chain(&p.p.es)
+                    .chain(&p.p.pl)
+                    .copied()
+                    .collect();
+            for f in &all {
+                assert!(!f.trim().is_empty(), "{}: an empty form", p.id);
+                assert_eq!(slots(f), want, "{}: {f:?}", p.id);
+            }
+            assert!(
+                p.p.pl.iter().all(|f| !p.p.en.contains(f)),
+                "{}: Polish is the English",
+                p.id
+            );
+            assert!(!p.note.is_empty(), "{}: where is it seen?", p.id);
+        }
+    }
+    assert!(n >= 1, "{n}");
+}
+
 /// The negative of the three above: each finds what it is for.
 #[test]
 fn the_table_checks_can_fail() {

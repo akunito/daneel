@@ -86,14 +86,14 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | FILTER | filter | filtruj | help (panel: ?) |
 | MENU_OF_THIS_ROW | menu of this row | menu tego wiersza | help (panel: ?) |
 | COMMAND_PALETTE | command palette | paleta poleceń | help (panel: ?) |
-| PICK_A_HOST | pick a host, pane, link… | wybierz komputer, panel, link… | help (panel: ?) |
+| PICK_A_HOST | pick a host, pane, link… | wskaż komputer, panel… | help (panel: ?): the help's words column is 27 cells at its narrowest (three columns of 38, a key column of 10): written for it |
 | THIS_SCREEN | this screen | ten ekran | help (panel: ?) |
 | STATES_ORDER | asks → errors → done → working → all | pyta → błędy → zrobione → pracuje → wszystkie | help (panel: ?) |
-| NEXT_NEEDS_PREFIX | next that needs you (prefix a) | następny, który cię potrzebuje (prefiks a) | help (panel: ?) |
-| BACK_WHERE_BEGAN | back where it began (prefix b) | wróć do miejsca startu (prefiks b) | help (panel: ?) |
+| NEXT_NEEDS_PREFIX | next that needs you (prefix a) | następny do zrobienia (prefiks a) | help (panel: ?) |
+| BACK_WHERE_BEGAN | back where it began (prefix b) | wróć na start (prefiks b) | help (panel: ?) |
 | MISSED_NOTIFICATIONS | missed notifications | nieodebrane powiadomienia | help (panel: ?) |
 | UNDO_LAST | undo the last snooze, seen, rename | cofnij ostatnie: drzemkę, widziane, zmianę nazwy | help (panel: ?) |
-| VIEW_ONLY_I_TYPES | view only · i types into it | tylko podgląd · i pisze do niego | help (panel: ?) |
+| VIEW_ONLY_I_TYPES | view only · i types into it | tylko podgląd · i pisze | help (panel: ?) |
 | PEEK_NO_TAB | peek, no tab | zerknij, bez karty | help (panel: ?) |
 | MOVE_TO_HELP | move to ▸ | przenieś do ▸ | help (panel: ?) |
 | FORK_HERE_HELP | fork here | rozwidl tutaj | help (panel: ?) |
@@ -102,7 +102,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | RENAME_KEY | rename | zmień nazwę | help (panel: ?) |
 | MARK_SEEN_KEY | mark seen | oznacz widziane | help (panel: ?) |
 | SNOOZE_UNSNOOZE | snooze · unsnooze | drzemka · anuluj drzemkę | help (panel: ?) |
-| SNOOZE_M | snooze {0} m · unsnooze | drzemka {0} min · anuluj drzemkę | help (panel: ?): {0}: minutes |
+| SNOOZE_M | snooze {0} m · unsnooze | drzemka {0} min · anuluj | help (panel: ?): {0}: minutes |
 | EXPORT_AS_HELP | export as ▸ | eksportuj jako ▸ | help (panel: ?) |
 | COPY_KEY | copy | kopiuj | help (panel: ?) |
 | COPY_ITS_ID | copy its id | kopiuj jego id | help (panel: ?) |
@@ -110,9 +110,9 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | SWAP_LEFT_RIGHT | swap left · right (tab menu) | zamień lewo · prawo (menu karty) | help (panel: ?) |
 | NEW_TAB_TAB_MENU | new tab (tab menu) | nowa karta (menu karty) | help (panel: ?) |
 | SPLIT_BESIDE | split beside · below | podziel obok · poniżej | help (panel: ?) |
-| CLICKS_GO_TO_APP | clicks go to the app | kliknięcia trafiają do aplikacji | help (panel: ?) |
-| RESPAWN_TAB_MENU | respawn (tab menu) | respawn (menu karty) | help (panel: ?) |
-| CLOSE_VIEW_KILL | close view · kill · close pane | zamknij widok · kill · zamknij panel | help (panel: ?) |
+| CLICKS_GO_TO_APP | clicks go to the app | kliknięcia do aplikacji | help (panel: ?) |
+| RESPAWN_TAB_MENU | respawn (tab menu) | restart (menu karty) | help (panel: ?) |
+| CLOSE_VIEW_KILL | close view · kill · close pane | zamknij widok · zabij · zamknij panel | help (panel: ?) |
 | HOST_HELP | host ▸ | komputer ▸ | help (panel: ?) |
 | NEW_SESSION_ON_HELP | new session on… | nowa sesja na… | help (panel: ?) |
 | WAKE_HELP | wake | obudź | help (panel: ?) |
@@ -125,11 +125,11 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | SEND_TO_SESSION | send to a session… | wyślij do sesji… | help (panel: ?) |
 | PREVIEW_THE_PATH | preview the path | podgląd ścieżki | help (panel: ?) |
 | TOP_TMUX_G | top · tmux's g | początek · g tmux | help (panel: ?) |
-| OPEN_OUTSIDE | open outside · via tunnel | otwórz na zewnątrz · tunelem | help (panel: ?) |
+| OPEN_OUTSIDE | open outside · via tunnel | otwórz obok · tunelem | help (panel: ?) |
 | EDIT_IN_EDITOR | edit in $EDITOR | edytuj w $EDITOR | help (panel: ?) |
-| RAW_LINES_WRAP | raw · lines · wrap · follow | surowy · linie · zawijanie · śledź | help (panel: ?) |
+| RAW_LINES_WRAP | raw · lines · wrap · follow | surowy · linie · zawijanie · śledź | help (panel: ?): a viewer not built yet, drawn dim: cut at its edge, its first words stay |
 | DANEEL_PANEL | daneel panel | panel daneela | help (panel: ?) |
-| NEXT_NEEDS | next that needs you | następny, który cię potrzebuje | help (panel: ?) |
+| NEXT_NEEDS | next that needs you | następny do zrobienia | help (panel: ?) |
 | BACK | back | wstecz | help (panel: ?) |
 | MENU_OF_THIS_TAB | menu of this tab | menu tej karty | help (panel: ?) |
 | PREFIX_NOT_BOUND | {0} · not bound | {0} · nieprzypisany | help (panel: ?): {0}: the word of the prefix key |
@@ -141,8 +141,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | LAST_TAB | last tab | ostatnia karta | help (panel: ?) |
 | A_TAB | a tab | karta | help (panel: ?) |
 | RENAME_CMD | rename | zmień nazwę | help (panel: ?) |
-| KILL_TAB | kill tab | kill karta | help (panel: ?) |
-| KILL_PANE | kill pane | kill panel | help (panel: ?) |
+| KILL_TAB | kill tab | zamknij kartę | help (panel: ?) |
+| KILL_PANE | kill pane | zamknij panel | help (panel: ?) |
 | PANES | panes | panele | help (panel: ?) |
 | RESIZE | resize | zmień rozmiar | help (panel: ?) |
 | SWAP | swap | zamień | help (panel: ?) |
@@ -164,17 +164,26 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | MOUSE | mouse  | mysz  | help (panel: ?): the label before the mouse hints, with its space |
 | MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
 | LEGEND | legend  | legenda  | help (panel: ?): the label before the legend, with its space |
-| LEGEND_ASKS | asks | pyta | help (panel: ?) |
-| LEGEND_ERROR | error | błąd | help (panel: ?) |
-| LEGEND_DONE | done | zrobione | help (panel: ?) |
-| LEGEND_WORKING | working | pracuje | help (panel: ?) |
-| LEGEND_SNOOZED | snoozed | odłożony | help (panel: ?) |
-| LEGEND_ONLINE | online | online | help (panel: ?) |
-| LEGEND_RECONNECTING | reconnecting | ponowne łączenie | help (panel: ?) |
-| LEGEND_OFF | off | wyłączony | help (panel: ?) |
-| LEGEND_PERSON_MUST_FIX | a person must fix it | wymaga ręcznej interwencji | help (panel: ?) |
-| HELP_TITLE | keys · preset {0} · keys check: {1} conflicts | klawisze · preset {0} · sprawdzenie klawiszy: {1} konfliktów | help (panel: ?): {0}: the keys preset, {1}: the conflicts count |
-| HELP_TITLE_TAKEN | keys · preset {0} · keys check: {1} conflicts, {2} taken | klawisze · preset {0} · sprawdzenie klawiszy: {1} konfliktów, {2} zajętych | help (panel: ?): {0}: the keys preset, {1}: the conflicts count, {2}: the taken count |
+| LEGEND_ASKS | asks | pyta | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_ERROR | error | błąd | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_DONE | done | zrobione | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_WORKING | working | pracuje | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_SNOOZED | snoozed | odłożony | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_ONLINE | online | online | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_RECONNECTING | reconnecting | ponowne łączenie | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_OFF | off | wyłączony | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_PERSON_MUST_FIX | a person must fix it | wymaga ręcznej interwencji | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| FIND_PROMPT | find a key or what it does | znajdź klawisz lub to, co robi | help (panel: ?): the find field's placeholder, under the help's title |
+| FOOT_BACK | back | wróć | help (panel: ?): the help's footer, after esc |
+| FOOT_FIND | find | szukaj | help (panel: ?): the help's footer, after / |
+| FOOT_DO_IT | on a found row: do it | wykonaj znalezione | help (panel: ?): the help's footer, after ⏎: Enter on a row the find found does what that key does |
+| FOOT_FOUND | the found ones | znalezione | help (panel: ?): the help's footer while finding, after ↑↓ |
+| FOOT_CLEAR | clear | wyczyść | help (panel: ?): the help's footer while finding, after esc: empties the find |
+| FOOT_ONE_MEANING | one meaning per key on every surface | każdy klawisz znaczy to samo wszędzie | help (panel: ?): the help's footer, at its right when there is room for all of it |
+| HELP_TITLE | keys · preset {0} · keys check: {1} | klawisze · preset {0} · {1} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS (its count and word) |
+| HELP_TITLE_TAKEN | keys · preset {0} · keys check: {1}, {2} | klawisze · preset {0} · {1}, {2} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS, {2} TAKEN (each its count and word) |
+| CONFLICTS | {0} conflict / {0} conflicts | {0} konflikt / {0} konflikty / {0} konfliktów | help (panel: ?): the help's title: how many keys collide (by the count: 1 / 2-4 / 5+) |
+| TAKEN | {0} taken / {0} taken | {0} zajęty / {0} zajęte / {0} zajętych | help (panel: ?): the help's title: how many of Daneel's prefix keys another binding took (by the count: 1 / 2-4 / 5+) |
 | NEXT_THAT_NEEDS_YOU | Next that needs you | Następny, który cię potrzebuje | command palette |
 | BACK_TO_PREVIOUS | Back to the previous place | Wróć do poprzedniego miejsca | command palette |
 | DANEEL_PANEL_ACTION | Daneel panel | Panel daneela | command palette |
@@ -197,16 +206,14 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NOTHING_TO_RUN | nothing to run | nic do uruchomienia | command palette |
 | COUNT | {0} of {1} | {0} z {1} | command palette: {0}: how many are shown, {1}: how many there are |
 | PALETTE_TITLE | palette | paleta | command palette: the popup's title |
-| NARROW | narrow with a first character: | zawęź pierwszym znakiem: | command palette |
+| NARROW | narrow with a first character: | zawęź pierwszym znakiem: | command palette: before "> actions @ hosts # sessions": what the first character typed narrows to |
 | RUN | run | uruchom | command palette |
 | SELECT | select | wybierz | command palette |
 | COMPLETE | complete | dokończ | command palette |
-| CLOSE | close | zamknij | command palette |
+| CLOSE | close | zamknij | command palette: the footer's last hint: dropped whole where a translation leaves no room for it (esc closes, as everywhere) |
 | RANKED | ranked by match, then by how often and how lately you used it | według dopasowania, potem częstotliwości i świeżości | command palette |
 | NOTHING_MATCHES | nothing matches | nic nie pasuje | command palette |
 | NOTHING_MATCHES_OPEN | Nothing matches  | Nic nie pasuje  | command palette: before the typed text in quotes, with its space |
-| HOST_NOT_READ | {0} host not read yet | {0} komputer jeszcze nieodczytany | command palette: {0}: one host the service has not read yet |
-| HOSTS_NOT_READ | {0} hosts not read yet | jeszcze nieodczytane komputery: {0} | command palette: {0}: how many hosts the service has not read yet |
 | CLOSEST | closest  | najbliższy  | command palette: the label before the closest match, with its space |
 | KIND_WHY | {0} · {1} | {0} · {1} | command palette: "kind · why", when the closest cannot be run (both are texts of this table) |
 | SELECTS_CLOSEST | selects the closest ·  | wybiera najbliższy ·  | command palette: the line under the closest match, with its separator |
@@ -214,7 +221,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NO_OTHER_HOST | no other host is configured · daneel init --detect | nie skonfigurowano innego komputera · daneel init --detect | command palette: the command is a name: daneel init --detect |
 | TABS_FROM_SERVICE | tabs come from the service · {0} | karty pochodzą z usługi · {0} | command palette: {0}: why the service has no tabs |
 | RECENT | recent | niedawny | command palette |
-| HEALTH_OK | answers · {0} panes | odpowiada · {0} paneli | command palette: {0}: how many panes the host has |
 | NOT_HEARD | not heard from yet | jeszcze nic od niego nie słychać | command palette |
 | NEW_AT | {0} › new | {0} › nowa | command palette: {0}: the host |
 | NEW_SESSION_ON_HOST | New session on {0} | Nowa sesja na {0} | command palette: {0}: the host |
+| HOSTS_NOT_READ | {0} host not read yet / {0} hosts not read yet | {0} komputer jeszcze nieodczytany / {0} komputery jeszcze nieodczytane / {0} komputerów jeszcze nieodczytanych | command palette: under 'nothing matches': {0} hosts the service has not read yet, where a session may be (by the count: 1 / 2-4 / 5+) |
+| HEALTH_OK | answers · {0} pane / answers · {0} panes | odpowiada · {0} panel / odpowiada · {0} panele / odpowiada · {0} paneli | command palette: a host's row, at its right: it answers, with {0} panes (by the count: 1 / 2-4 / 5+) |

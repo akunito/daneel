@@ -35,21 +35,19 @@ crate::texts! {
     COUNT = "{0} of {1}", "{0} de {1}", "{0} z {1}";
     /// the popup's title
     PALETTE_TITLE = "palette", "paleta", "paleta";
-    NARROW = "narrow with a first character:", "filtra con un primer carácter:", "zawęź pierwszym znakiem:";
+    /// before "> actions @ hosts # sessions": what the first character typed narrows to
+    NARROW = "narrow with a first character:", "empieza por:", "zawęź pierwszym znakiem:";
     RUN = "run", "ejecutar", "uruchom";
     SELECT = "select", "elegir", "wybierz";
     COMPLETE = "complete", "completar", "dokończ";
-    CLOSE = "close", "cerrar", "zamknij";
-    RANKED = "ranked by match, then by how often and how lately you used it", "ordenado por coincidencia, luego por frecuencia y antigüedad de uso", "według dopasowania, potem częstotliwości i świeżości";
+    /// the footer's last hint: dropped whole where a translation leaves no room for it (esc closes, as everywhere)
+    CLOSE [cut_ok] = "close", "cerrar", "zamknij";
+    RANKED = "ranked by match, then by how often and how lately you used it", "por coincidencia, luego por uso frecuente y reciente", "według dopasowania, potem częstotliwości i świeżości";
 
     NOTHING_MATCHES = "nothing matches", "no hay coincidencias", "nic nie pasuje";
     /// before the typed text in quotes, with its space
     NOTHING_MATCHES_OPEN = "Nothing matches ", "Sin coincidencias ", "Nic nie pasuje ";
 
-    /// {0}: one host the service has not read yet
-    HOST_NOT_READ = "{0} host not read yet", "{0} equipo aún sin leer", "{0} komputer jeszcze nieodczytany";
-    /// {0}: how many hosts the service has not read yet
-    HOSTS_NOT_READ = "{0} hosts not read yet", "{0} equipos aún sin leer", "jeszcze nieodczytane komputery: {0}";
 
     /// the label before the closest match, with its space
     CLOSEST = "closest ", "el más cercano ", "najbliższy ";
@@ -65,12 +63,13 @@ crate::texts! {
     TABS_FROM_SERVICE = "tabs come from the service · {0}", "las pestañas vienen del servicio · {0}", "karty pochodzą z usługi · {0}";
     RECENT = "recent", "reciente", "niedawny";
 
-    /// {0}: how many panes the host has
-    HEALTH_OK = "answers · {0} panes", "responde · {0} paneles", "odpowiada · {0} paneli";
     NOT_HEARD = "not heard from yet", "aún no se sabe nada de él", "jeszcze nic od niego nie słychać";
 
     /// {0}: the host
     NEW_AT = "{0} › new", "{0} › nueva", "{0} › nowa";
     /// {0}: the host
     NEW_SESSION_ON_HOST = "New session on {0}", "Nueva sesión en {0}", "Nowa sesja na {0}";
+
+    @plural HOSTS_NOT_READ "under 'nothing matches': {0} hosts the service has not read yet, where a session may be" = ["{0} host not read yet", "{0} hosts not read yet"], ["{0} equipo aún sin leer", "{0} equipos aún sin leer"], ["{0} komputer jeszcze nieodczytany", "{0} komputery jeszcze nieodczytane", "{0} komputerów jeszcze nieodczytanych"];
+    @plural HEALTH_OK "a host's row, at its right: it answers, with {0} panes" = ["answers · {0} pane", "answers · {0} panes"], ["responde · {0} panel", "responde · {0} paneles"], ["odpowiada · {0} panel", "odpowiada · {0} panele", "odpowiada · {0} paneli"];
 }
