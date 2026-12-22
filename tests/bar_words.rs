@@ -292,3 +292,26 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
         "cc"
     );
 }
+
+/// Release check of 185f14b, D4: "Snooze 15 m" is in the tab menu of a tab with no agent. Greyed, as all that does not apply (no key, dim):
+/// tmux has no item that is gone where it does not apply, an empty one is a rule.
+#[test]
+fn snooze_is_greyed_where_nothing_asks() {
+    let Some(d) = desk("barsnooze") else { return };
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let line = |t: &str| t.lines().find(|l| l.contains("Snooze")).map(str::to_owned);
+    let seen = d
+        .out
+        .wait(&["capture-pane", "-e", "-p", "-t", "lab:0"], |t| {
+            line(t).is_some()
+        });
+    let snooze = line(&seen).expect("seen");
+    assert!(
+        snooze.contains("\x1b[2mSnooze") && !snooze.contains("(z)"),
+        "{snooze:?}"
+    );
+    d.out.press_when("lab:0", "Snooze", &["Escape"]);
+    let _ = w;
+}
