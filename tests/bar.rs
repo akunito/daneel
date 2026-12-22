@@ -523,7 +523,7 @@ fn the_bar_menus_open_on_their_client() {
             "Markdown transcript",
             "Rebuilt screen",
             "View it in a tab · not built yet",
-            "Copy as Markdown · not built yet",
+            "Copy as Markdown",
             "saved to ",
         ],
     );
@@ -546,6 +546,38 @@ fn the_bar_menus_open_on_their_client() {
     assert!(
         !modes.lines().any(|l| l.split(' ').nth(1) == Some("1")),
         "a pane went into a mode: {modes}"
+    );
+    // panel item 9: y copies the Markdown transcript to the client's clipboard (tmux's buffer here) and the client hears it
+    open(&["export", window, "W"]);
+    shows("the export menu", &["Copy as Markdown"]);
+    // lit, while the menu is open (audit: looked at with it closed, it said nothing)
+    assert!(
+        !screens().contains("Copy as Markdown · not built"),
+        "{}",
+        screens()
+    );
+    let on = ["main:0", "main:1"]
+        .into_iter()
+        .find(|w| {
+            l.h.tmux("outer", &["capture-pane", "-p", "-t", w])
+                .contains("Copy as Markdown")
+        })
+        .expect("the menu, on one of them");
+    l.h.press_when("outer", on, "Copy as Markdown", &["y"]);
+    shows("copied", &["copied as Markdown"]);
+    let buffer = t(&["show-buffer"]);
+    assert!(buffer.starts_with("# "), "{buffer:?}");
+    // as after 1: nothing it printed takes a pane into view mode
+    std::thread::sleep(ms(500)); // sleep: run-shell's output comes when the command ends, a moment after its toast
+    let modes = t(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_id} #{pane_in_mode} #{pane_mode}",
+    ]);
+    assert!(
+        !modes.lines().any(|l| l.split(' ').nth(1) == Some("1")),
+        "a pane went into a mode after y: {modes}"
     );
     // Host ▸: the host chip menu of the machine the tab shows, this one
     open(&["tab-host", window, "W"]);

@@ -451,7 +451,7 @@ pub(crate) fn doctor_popup(program: &str) -> Popup {
 }
 
 /// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
-/// what is not built yet is greyed with why (Copy as Markdown: the panel's, here a landing of its own). `window` is shown only (its name is the program's), `id` is `@N`.
+/// what is not built yet is greyed with why. y copies the Markdown transcript to the client's clipboard (`--copy`). `window` is shown only (its name is the program's), `id` is `@N`.
 pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
     Menu {
         title: format!("export {} · {} as", host, window),
@@ -473,7 +473,11 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
             ),
             Entry::Line,
             grey_unbuilt("View it in a tab", "v"),
-            grey_unbuilt("Copy as Markdown", "y"),
+            item(
+                "Copy as Markdown",
+                "y",
+                r.run(&["export", id, "--format", "md", "--copy"]),
+            ),
             Entry::Line,
             grey(format!("saved to {}", dir), ""),
         ],
@@ -1106,7 +1110,7 @@ mod tests {
         assert_eq!(full, e.argv("c", "1", "%3"));
         assert_eq!(
             full.iter().filter(|w| w.ends_with("not built yet")).count(),
-            2
+            1
         );
         let short = e.argv_for("c", "1", "%3", rows + ROOM - 1);
         assert_eq!(
@@ -1118,6 +1122,7 @@ mod tests {
             "Plain text · the pane",
             "Markdown transcript",
             "Rebuilt screen · its colours",
+            "Copy as Markdown",
             "-saved to /x",
         ] {
             assert!(short.iter().any(|w| w == kept), "{kept}: {short:?}");
@@ -1126,8 +1131,8 @@ mod tests {
             .iter()
             .position(|w| w == "Plain text · the pane")
             .expect("there");
-        // Plain text, Markdown transcript, Rebuilt screen, one rule (a word), saved to: three words an item
-        assert_eq!(short.len() - at, 3 + 3 + 3 + 1 + 3, "{short:?}");
+        // Plain text, Markdown transcript, Rebuilt screen, a rule (a word), Copy as Markdown, a rule, saved to: three words an item
+        assert_eq!(short.len() - at, 3 + 3 + 3 + 1 + 3 + 1 + 3, "{short:?}");
         let c = counts(&[], &R);
         let rows = u32::try_from(c.entries.len()).expect("small");
         // Notifications… is built since the missed list (2026-12-22): the counts menu has no unbuilt item, so a short one is the same

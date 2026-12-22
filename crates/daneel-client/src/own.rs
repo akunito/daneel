@@ -292,13 +292,18 @@ pub fn copy_long(config: &Config, text: &[u8]) -> Result<bool, &'static str> {
     f.write_all(text)
         .and_then(|()| f.rewind())
         .map_err(|_| "no file to pass it through")?;
-    let client = client(config).ok();
-    let args: &[&str] = match &client {
-        Some(c) => &["load-buffer", "-w", "-t", &c.name, "-"],
-        None => &["load-buffer", "-"],
-    };
-    daneel_transport::local_tmux_input(config, args, f, DEADLINE)
-        .map(|_| client.is_some())
+    if let Ok(c) = client(config) {
+        let mut again = f.try_clone().map_err(|_| "no file to pass it through")?;
+        let to = ["load-buffer", "-w", "-t", &c.name, "-"];
+        if daneel_transport::local_tmux_input(config, &to, f, DEADLINE).is_some() {
+            return Ok(true);
+        }
+        // the client went meanwhile (tmux refuses -t then): the buffer only, as with none (audit)
+        again.rewind().map_err(|_| "no file to pass it through")?;
+        f = again;
+    }
+    daneel_transport::local_tmux_input(config, &["load-buffer", "-"], f, DEADLINE)
+        .map(|_| false)
         .ok_or("tmux did not take it")
 }
 

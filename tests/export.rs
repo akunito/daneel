@@ -175,6 +175,21 @@ fn a_pane_into_a_file_without_its_secrets() {
         "{md:?}"
     );
     assert!(md.contains("2 redacted: api_key, bearer"), "{md:?}");
+    // the tab menu's Copy as Markdown: --copy, onto tmux's buffer (and a client's clipboard: none here, which it says), no file
+    let files = || std::fs::read_dir(&dir).map_or(0, Iterator::count);
+    let before = files();
+    let (rc, v) = h.export(&["--format", "md", "--copy"]);
+    assert_eq!(files(), before, "a file was written");
+    assert_eq!(rc, 0, "{v}");
+    assert_eq!(data(&v, "clipboard").as_bool(), Some(false), "{v}");
+    assert!(v.get("data").and_then(|d| d.get("path")).is_none(), "{v}");
+    let buffer = h.lab.h.tmux("here", &["show-buffer"]);
+    assert!(
+        buffer.starts_with("# here ")
+            && buffer.contains("API_KEY=«redacted:api_key»")
+            && !buffer.contains("CANARY"),
+        "{buffer:?}"
+    );
     // Even without redaction a hyperlink, and the password in its URL, never reach a file: tmux 3.7b gives them with -e.
     let (rc, v) = h.export(&["--format", "ansi", "--no-redact", "--out", "-"]);
     assert_eq!(rc, 0, "{v}");
@@ -254,6 +269,8 @@ fn what_it_refuses() {
         &["--format", "fzf"][..],
         &["--format", "html"],
         &["--format"],
+        &["--copy", "--out", "-"],
+        &["--copy", "--copy"],
     ] {
         let (rc, v) = h.export(args);
         assert_eq!((rc, code(&v)), (2, "usage"), "{args:?}: {v}");
@@ -263,6 +280,8 @@ fn what_it_refuses() {
         .daneel(&["ls", "--no-redact"])
         .output()
         .expect("spawn");
+    assert_eq!(o.status.code(), Some(2));
+    let o = h.lab.daneel(&["ls", "--copy"]).output().expect("spawn");
     assert_eq!(o.status.code(), Some(2));
     // A tab that shows another machine's pane.
     let pane = format!("%{}", h.pane);

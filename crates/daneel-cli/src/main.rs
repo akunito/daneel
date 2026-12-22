@@ -36,7 +36,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
                           --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
-                          --format txt|ansi|md, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
+                          --format txt|ansi|md, --out FILE (- for stdout), --copy (tmux's buffer and the client's clipboard,
+                          the newest 1 MiB), --no-redact; export @WINDOW: what that tab shows
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
@@ -106,6 +107,8 @@ struct Args {
     /// `export --out FILE`, `-` for stdout.
     out: Option<String>,
     no_redact: bool,
+    /// `export --copy`: onto tmux's buffer and the client's clipboard, no file (the tab menu's Copy as Markdown).
+    copy: bool,
     dry_run: bool,
     detect: bool,
     /// `init --detect --write` (board 42).
@@ -231,6 +234,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         format: None,
         out: None,
         no_redact: false,
+        copy: false,
         dry_run: false,
         detect: false,
         write: false,
@@ -336,6 +340,10 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.missed = true;
         } else if arg == "--read-only" {
             a.read_only = true;
+        } else if arg == "--copy" {
+            if std::mem::replace(&mut a.copy, true) {
+                return Err(usage("--copy is given twice"));
+            }
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -377,8 +385,11 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         Some(_) => return Err(usage("--format takes: fzf (ls)")),
     }
-    if (a.out.is_some() || a.no_redact) && !exporting {
-        return Err(usage("--out and --no-redact go with export"));
+    if (a.out.is_some() || a.no_redact || a.copy) && !exporting {
+        return Err(usage("--out, --copy and --no-redact go with export"));
+    }
+    if a.copy && a.out.is_some() {
+        return Err(usage("--copy or --out: one of them"));
     }
     if a.scope.is_some() && !matches!(words.as_slice(), ["config", "set" | "unset" | "import", ..])
     {
@@ -734,14 +745,28 @@ fn run(a: &Args) -> Result<Output, Error> {
                                     .file_name()
                                     .map_or(p.to_owned(), |f| f.to_string_lossy().into_owned())
                             });
-                        if let Some(f) = file {
-                            daneel_client::own::tell(
-                                &c,
-                                &client,
+                        let data = o.json.get("data");
+                        let copied = data
+                            .and_then(|d| d.get("clipboard"))
+                            .and_then(Value::as_bool);
+                        // the format that was used, export.format's too (audit: by --format alone, a configured md said "copied")
+                        let md = data.and_then(|d| d.get("format")).and_then(Value::as_str)
+                            == Some("md");
+                        let said = match (file, copied) {
+                            (Some(f), _) => Some((Kind::Result, format!("{f} · exported"))),
+                            (None, Some(true)) => Some((
                                 Kind::Result,
-                                "export",
-                                &format!("{f} · exported"),
-                            );
+                                if md { "copied as Markdown" } else { "copied" }.to_owned(),
+                            )),
+                            // not on the clipboard: said as what did not work (audit)
+                            (None, Some(false)) => Some((
+                                Kind::Failure,
+                                "in a tmux buffer only, not on the clipboard".to_owned(),
+                            )),
+                            (None, None) => None,
+                        };
+                        if let Some((kind, said)) = said {
+                            daneel_client::own::tell(&c, &client, kind, "export", &said);
                         }
                         if let Ok(o) = &mut done {
                             o.text.clear();
@@ -1286,6 +1311,33 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
             ("cut".into(), Value::Bool(e.cut)),
         ]
     };
+    if a.copy {
+        // the newest COPY_MAX: tmux passes it on as one OSC 52 (export.rs)
+        let e = export::pane_of(
+            &c,
+            found,
+            server,
+            pane,
+            format,
+            redact,
+            export::COPY_MAX,
+            &export::stamp(),
+        )?;
+        let clipboard = daneel_client::own::copy_long(&c, &e.bytes)
+            .map_err(|m| Error::new(Code::Unknown, m))?;
+        let mut d = data(&e);
+        d.insert(0, ("clipboard".into(), Value::Bool(clipboard)));
+        d.push(("format".into(), Value::from(format.ext().to_owned())));
+        let said = if clipboard {
+            "copied"
+        } else {
+            "in a tmux buffer only, no client to copy it to"
+        };
+        return Ok(Output::ok(
+            format!("{said} ({})\n", e.summary()),
+            Value::Object(d),
+        ));
+    }
     let (path, e) = match a.out.as_deref() {
         None => export::save(&c, found, server, pane, format, redact)?,
         Some(out) => {
