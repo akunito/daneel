@@ -378,6 +378,52 @@ fn closing_a_pane_asks_too() {
     }
 }
 
+/// The tab menu's Peek (board 45): of another tab, what it shows in Peek's popup (`daneel peek @W`); of the tab that is on the screen, greyed
+/// and said why.
+#[test]
+fn peek_from_the_tab_menu() {
+    let Some(d) = desk("tabpeek") else { return };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    let stub = std::env::var_os("DANEEL_TMUX_CONF_STUB").is_some();
+    let (w, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    let (now, _) = d.tab("exec sh");
+    d.here.ok(&["rename-window", "-t", &now, "current"]);
+    d.out.wait(&SEE, |t| t.contains("current"));
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("Kill") && t.contains('╰'));
+    assert!(seen.contains("Peek · it is this tab"), "{seen}");
+    d.out.press_when("lab:0", "Kill", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Kill"));
+    let (x, y) = d.at("web #[");
+    d.right_click(x + 1, y, "Kill");
+    let seen = d.out.wait(&SEE, |t| t.contains("Kill") && t.contains('╰'));
+    assert!(
+        seen.contains("Peek") && !seen.contains("it is this tab"),
+        "{seen}"
+    );
+    d.out.press_when("lab:0", "Kill", &["Space"]);
+    d.out.wait(&SEE, |t| !t.contains("Kill"));
+    if stub {
+        let want = format!("peek {w}");
+        daneel_lab::until(
+            "the menu ran peek",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let ran = std::fs::read_to_string(&log).unwrap_or_default();
+                ran.lines().any(|l| l == want).then_some(()).ok_or(ran)
+            },
+        );
+    }
+}
+
 /// A right click on a tab that is not the current one: the question opens on the current one, and is of the tab that was clicked.
 #[test]
 fn a_click_on_another_tab_asks_about_that_one() {

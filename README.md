@@ -157,7 +157,7 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | <kbd>prefix</kbd> <kbd>u</kbd> | actions of this tab (the right-click menu) |
 | <kbd>prefix</kbd> <kbd>v</kbd> | command palette |
 | <kbd>?</kbd> in the panel (<kbd>prefix</kbd> <kbd>g</kbd> <kbd>?</kbd>) | every Daneel key (<kbd>prefix</kbd> <kbd>y</kbd> stays tmux-yank's) |
-| Right-click a pill | tab menu: open here, rename, mark seen, snooze, copy target id, export, swap left or right, new tab after, new session, respawn, kill (on a view tab: host ▸, and close view, <kbd>X</kbd>); view only, peek, move to, fork here and swap with are greyed: not built yet |
+| Right-click a pill | tab menu: open here, rename, mark seen, snooze, copy target id, export, swap left or right, new tab after, new session, respawn, kill (on a view tab: host ▸, and close view, <kbd>X</kbd>); on a view tab view only or type into it; peek, what another tab shows in a popup; move to, fork here and swap with are greyed: not built yet |
 | Click the counts | open the panel |
 | <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin) |
 | In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (tested in the lab only so far) |

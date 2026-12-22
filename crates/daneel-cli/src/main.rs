@@ -699,6 +699,18 @@ fn run(a: &Args) -> Result<Output, Error> {
             daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
+        // The tab menu's Peek: what that tab shows, in Peek's popup on the client that chose it; what went wrong said to it.
+        #[cfg(feature = "client")]
+        ["peek", window] if !a.json => {
+            let c = load(a)?;
+            let done = daneel_client::own::peek_tab(&c, window);
+            if let (Err(why), Some(client)) = (&done, daneel_client::own::whose(&c)) {
+                use daneel_client::toast::Kind;
+                daneel_client::own::tell(&c, &client, Kind::Failure, "peek", why);
+            }
+            done.map_err(usage)?;
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         // Peek (board 45): what the popup of the panel's ␣ runs.
         #[cfg(feature = "client")]
         ["peek", name, server, pane] if !a.json => {

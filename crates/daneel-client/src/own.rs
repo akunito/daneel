@@ -1523,6 +1523,24 @@ pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
     }
 }
 
+/// The tab menu's Peek (board 45): what that tab shows, in Peek's popup on the client that chose it (`tab_pane`: a view's pane of another
+/// machine, or this machine's pane of the tab), named as the tab is here.
+pub fn peek_tab(config: &Config, window: &str) -> Result<(), &'static str> {
+    let (host, server, pane) = tab_pane(config, window)?;
+    let found = config.enabled_hosts().find(|h| h.name == host);
+    let found = found.ok_or("that machine is not in this configuration")?;
+    let named = [
+        "display-message",
+        "-p",
+        "-t",
+        window,
+        "#{window_index} #{window_name}",
+    ];
+    let named = local_tmux(config, &named, DEADLINE).ok_or(NO_ANSWER)?;
+    let title = format!("peek {host} {}", named.trim_end_matches('\n'));
+    peek_later(config, found, &server, pane.into(), &title)
+}
+
 /// What a tab of this tmux shows, for `daneel snooze @WINDOW` (the tab menu gives ids only): its host, server (PID-START) and pane; for a tab
 /// of another machine's, from `@daneel_target`.
 pub fn tab_pane(config: &Config, window: &str) -> Result<(String, String, u32), &'static str> {

@@ -445,7 +445,9 @@ let
     # board 45 from the tab: the view's pane starts again in its other mode (viewMode); none on a tab of this machine (Menu-inventory)
     ''"#{?${viewOfTab},#{?${roOfTab},,View only},}" v { ${viewMode "only"} }''
     ''"#{?${viewOfTab},#{?${roOfTab},Type into it,},}" i { ${viewMode "type"} }''
-    '' ${unbuilt tabNeed "Peek · not built yet"} Space "" ""''
+    # Peek (board 45): what that tab shows, in a popup (`daneel peek @W`); none of the tab that is on the screen. Left out where the menu is
+    # short, as what is not built: the room was measured without it
+    ''"#{?${short tabNeed},,#{?#{==:#{DANEEL_TAB},#{window_id}},-Peek · it is this tab,Peek}}" Space { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} peek #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45

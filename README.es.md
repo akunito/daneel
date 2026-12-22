@@ -157,7 +157,7 @@ Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedar�
 | <kbd>prefijo</kbd> <kbd>u</kbd> | acciones de esta pestaña (el menú del clic derecho) |
 | <kbd>prefijo</kbd> <kbd>v</kbd> | paleta de órdenes |
 | <kbd>?</kbd> en el panel (<kbd>prefijo</kbd> <kbd>g</kbd> <kbd>?</kbd>) | todas las teclas de Daneel (<kbd>prefijo</kbd> <kbd>y</kbd> sigue siendo de tmux-yank) |
-| Clic derecho en una píldora | menú de la pestaña: abrir aquí, renombrar, marcar visto, posponer, copiar el id de destino, exportar, intercambiar a izquierda o derecha, pestaña nueva detrás, sesión nueva, Respawn, Kill (en una pestaña de vista: Host ▸, y Close view, <kbd>X</kbd>); solo ver, ojear, mover a, bifurcar aquí e intercambiar con salen en gris: aún no construidos |
+| Clic derecho en una píldora | menú de la pestaña: abrir aquí, renombrar, marcar visto, posponer, copiar el id de destino, exportar, intercambiar a izquierda o derecha, pestaña nueva detrás, sesión nueva, Respawn, Kill (en una pestaña de vista: Host ▸, y Close view, <kbd>X</kbd>); en una pestaña de vista, solo ver o escribir en ella; ojear, lo que muestra otra pestaña en una ventana emergente; mover a, bifurcar aquí e intercambiar con salen en gris: aún no construidos |
 | Clic en los recuentos | abrir el panel |
 | <kbd>Alt</kbd>+clic en una ruta o un enlace | vista previa de la ruta o del enlace (plugin) |
 | En el panel: <kbd>Enter</kbd> | abrir: un panel de este equipo, o uno de otro equipo en una pestaña (de momento probado solo en el laboratorio) |

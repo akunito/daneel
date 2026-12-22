@@ -2117,6 +2117,62 @@ fn space_in_the_panel_peeks() {
     });
 }
 
+/// The tab menu's Peek runs `daneel peek @W`: what that tab shows, in Peek's popup on the client that chose it; a view's tab the pane of the
+/// other machine (its @daneel_target), a tab of this machine its pane here.
+#[test]
+fn peek_of_a_tab_shows_what_it_shows() {
+    let Some(d) = Desk::with("opkt", true) else {
+        return;
+    };
+    d.here(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:2",
+        "printf 'THIS IS here'; exec cat",
+    ]);
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    let view = d.here(&[
+        "list-panes",
+        "-a",
+        "-f",
+        "#{m:* view host-b *,#{pane_start_command}}",
+        "-F",
+        "#{window_id}",
+    ]);
+    let local = d.here(&["display-message", "-p", "-t", "main:2", "#{window_id}"]);
+    d.here(&["select-window", "-t", "main:0"]);
+    let client = d.here(&["list-clients", "-F", "#{client_name}"]);
+    for (tab, shows, title) in [
+        (view.trim(), "THIS IS host-b", "peek host-b "),
+        (local.trim(), "THIS IS here", "peek here 2 "),
+    ] {
+        let line = format!(
+            "clear; DANEEL_CLIENT={} {} peek {tab}; echo rc $?",
+            client.trim(),
+            env!("CARGO_BIN_EXE_daneel")
+        );
+        d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
+        d.sees(0, title);
+        d.sees(0, shows);
+        d.out.press_when("lab:0", shows, &["Escape"]);
+        d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            !t.contains(title)
+        });
+    }
+    // the view tab's own view, and no peek's, on host-b; none here
+    let v = d.views("host-b");
+    assert_eq!(
+        v.lines().filter(|s| s.starts_with("_dnl_")).count(),
+        1,
+        "{v}"
+    );
+    d.wait(&["list-sessions", "-F", "#{session_name}"], |s| {
+        !s.contains("_dnl_")
+    });
+}
+
 /// Peek of this machine's own pane: the built-in agent's peek, attached from inside a pane of that same tmux; Enter goes to the pane itself.
 #[test]
 fn peek_of_this_machines_pane_goes_to_it() {
