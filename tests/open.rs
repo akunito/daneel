@@ -3430,6 +3430,83 @@ fn next_and_back_keep_to_the_chain() {
     );
 }
 
+/// The tab menu's View only and Type into it (board 45): `daneel view-mode PANE only|type` sets the mode, ends the view's client there as Close
+/// view does (no hook of the user's runs there) and starts the same pane again in that mode: a read-only client there, then one to type into.
+#[test]
+fn a_view_mode_ends_the_client_there_and_starts_the_pane_again() {
+    let Some(d) = Desk::new("oviewmode") else {
+        return;
+    };
+    let log = d.lab.h.path("host-a-saves");
+    for i in [0, 9] {
+        let save = format!("run-shell \"echo saved >>{}\"", log.display());
+        d.lab.h.tmux(
+            "host-a",
+            &["set-hook", "-g", &format!("client-detached[{i}]"), &save],
+        );
+    }
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let all = d.here(&[
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_id} #{@daneel_view_session}",
+    ]);
+    let pane = all
+        .lines()
+        .find_map(|l| l.split_once(" _dnl_").map(|(p, _)| p.to_owned()))
+        .expect("the view's pane");
+    let clients = |ro: &str| {
+        daneel_lab::until(
+            "one client there, in that mode",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(20),
+            || {
+                let c = d.lab.h.tmux(
+                    "host-a",
+                    &["list-clients", "-F", "#{session_name} #{client_readonly}"],
+                );
+                (c.lines().count() == 1
+                    && c.lines().all(|l| l.starts_with("_dnl_") && l.ends_with(ro)))
+                .then_some(())
+                .ok_or(c)
+            },
+        );
+    };
+    let option = || {
+        d.here(&["display-message", "-p", "-t", &pane, "#{@daneel_view_ro}"])
+            .trim()
+            .to_owned()
+    };
+    let said = d.here(&["run-shell", &format!("{daneel} view-mode {pane} only")]);
+    assert_eq!(
+        said.trim(),
+        "the view is closed",
+        "the agent there ended it"
+    );
+    clients(" 1");
+    assert_eq!(option(), "1");
+    let said = d.here(&["run-shell", &format!("{daneel} view-mode {pane} type")]);
+    assert_eq!(
+        said.trim(),
+        "the view is closed",
+        "the agent there ended it"
+    );
+    clients(" 0");
+    assert_eq!(option(), "");
+    // the same pane all along
+    let panes = d.here(&["list-panes", "-a", "-F", "#{pane_id}"]);
+    assert!(panes.lines().any(|l| l == pane), "{panes}");
+    d.lab.h.tmux("host-a", &["run-shell", "sleep 0.5"]);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
+}
+
 /// R1b, "closing a view does not trigger a save": Close view first asks the agent there to end the view's client outright, so that no hook of
 /// the user's runs there (a hangup ran client-detached in 2 of 20 slowed rounds, and a save hooked on it with it). The pane here keeps the view's
 /// session name for that. Where the agent cannot (an agent of before, a name it does not know), the view is closed as before all the same.

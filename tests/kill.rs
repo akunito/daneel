@@ -682,51 +682,102 @@ fn a_pane_that_came_meanwhile_is_not_in_the_answer() {
     assert!(d.there(&w));
 }
 
-/// View only from the tab menu (board 45; Menu-inventory: v on a view's tab, none on a tab of this machine): the view's pane starts again with
-/// View only in its environment and its option, and Type into it (i) the other way. Measured on 3.8a: respawn-pane -k -e reruns the pane's
-/// start command with that environment; without -e it has none (the option says it then).
+/// View only from the tab menu (board 45; Menu-inventory: v on a view's tab, none on a tab of this machine): it runs `daneel view-mode PANE
+/// only` (i: `type`) on the view's pane, which the checks' stub writes down; what view-mode does is tests/open.rs
+/// `a_view_mode_ends_the_client_there_and_starts_the_pane_again`. The menu says the mode of the tab's first view, the one it acts on.
 #[test]
 fn view_only_from_the_tab_menu() {
     let Some(d) = desk("tabro") else { return };
+    let log = d.here.root().join("stub.log");
+    d.here.ok(&[
+        "set-environment",
+        "-g",
+        "DANEEL_STUB_LOG",
+        log.to_str().expect("UTF-8"),
+    ]);
+    let stub = std::env::var_os("DANEEL_TMUX_CONF_STUB").is_some();
+    // the whole menu, to its last row (audit: a capture half drawn passed for one without the item)
+    let menu = |last: &str| {
+        d.out.press_when("lab:0", READY, &["C-b", "u"]);
+        d.out.wait(&SEE, |t| t.contains(last) && t.contains('╰'))
+    };
     // a tab of this machine: neither item
     let (_, p) = d.tab("exec cat");
     d.runs(&p, "cat");
-    d.out.press_when("lab:0", READY, &["C-b", "u"]);
-    let menu = d.out.wait(&SEE, |t| t.contains("Open here"));
+    let seen = menu("Kill");
     assert!(
-        !menu.contains("View only") && !menu.contains("Type into it"),
-        "{menu}"
+        !seen.contains("View only") && !seen.contains("Type into it"),
+        "{seen}"
     );
-    d.out.press_when("lab:0", "Open here", &["Escape"]);
-    d.out.wait(&SEE, |t| !t.contains("Open here"));
+    d.out.press_when("lab:0", "Kill", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Kill"));
     // a view's tab
-    let (w, view) =
-        d.tab("exec sh -c 'echo RO=${DANEEL_VIEW_RO-none}; exec cat' x view host-b end");
+    let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
     d.runs(&view, "cat");
     d.here
         .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
-    let shows = |what: &str| {
-        d.here
-            .wait(&["capture-pane", "-p", "-t", &view], |t| t.contains(what));
+    // with the stub: what the menu ran; then the mode as view-mode leaves it, set here (this tab is no real view: a real daneel's view-mode
+    // answers "it is no view", re-review), so that the menu's next state is what is looked at
+    let ran = |mode: &str, ro: &str| {
+        if stub {
+            let want = format!("view-mode {view} {mode}");
+            daneel_lab::until(
+                "the menu ran view-mode",
+                Duration::from_secs(5),
+                Duration::from_millis(20),
+                || {
+                    let ran = std::fs::read_to_string(&log).unwrap_or_default();
+                    ran.lines().any(|l| l == want).then_some(()).ok_or(ran)
+                },
+            );
+            let _ = std::fs::remove_file(&log);
+        }
+        if ro.is_empty() {
+            d.here
+                .ok(&["set-option", "-p", "-u", "-t", &view, "@daneel_view_ro"]);
+        } else {
+            d.here
+                .ok(&["set-option", "-p", "-t", &view, "@daneel_view_ro", ro]);
+        }
     };
-    let ro = || {
-        d.here
-            .ok(&["display-message", "-p", "-t", &view, "#{@daneel_view_ro}"])
-            .trim()
-            .to_owned()
-    };
-    shows("RO=none");
-    d.choose("View only", "v");
-    shows("RO=1");
-    assert_eq!(ro(), "1");
-    // View only now: its menu offers the other way, not View only again
-    d.out.press_when("lab:0", READY, &["C-b", "u"]);
-    let menu = d.out.wait(&SEE, |t| t.contains("Open here"));
+    let seen = menu("Close view");
     assert!(
-        menu.contains("Type into it") && !menu.contains("View only"),
-        "{menu}"
+        seen.contains("View only") && !seen.contains("Type into it"),
+        "{seen}"
     );
-    d.out.press_when("lab:0", "Type into it", &["i"]);
-    shows("RO=0");
-    assert_eq!(ro(), "");
+    d.out.press_when("lab:0", "Close view", &["v"]);
+    ran("only", "1");
+    // View only now: its menu offers the other way, not View only again
+    let seen = menu("Close view");
+    assert!(
+        seen.contains("Type into it") && !seen.contains("View only"),
+        "{seen}"
+    );
+    d.out.press_when("lab:0", "Close view", &["i"]);
+    ran("type", "");
+    // a second view beside it, View only: the menu is the first's, which its items act on (audit: any one's offered Type into it)
+    let second = d.here.ok(&[
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &view,
+        "exec sh -c 'exec cat' y view host-b end",
+    ]);
+    d.here.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        second.trim(),
+        "@daneel_view_ro",
+        "1",
+    ]);
+    let seen = menu("Close view");
+    assert!(
+        seen.contains("View only") && !seen.contains("Type into it"),
+        "{seen}"
+    );
+    d.out.press_when("lab:0", "Close view", &["Escape"]);
 }

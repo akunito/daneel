@@ -631,6 +631,7 @@ fn the_nix_menus_run_through_the_parser() {
         "unsnooze",
         "toast",
         "close-view",
+        "view-mode",
     ] {
         assert!(verbs.contains(verb), "no invocation of `{verb}` found");
     }

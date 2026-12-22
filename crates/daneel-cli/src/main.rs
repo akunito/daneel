@@ -51,6 +51,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           menu export|tab-host @WINDOW X|W: a tab's submenus (board 30), W at the tab
   rename WINDOW           rename a window of this tmux (@ and its number), in one line of a popup
   close-view %PANE        close the view in that pane: its client there ends first, so that no hook of the user's runs there
+  view-mode %PANE only|type   the view in that pane again as View only, or to type into (the tab menu's): its client there ends first
   client run              watch the hosts, so that ls answers at once
   client reload           the service reads the configuration again (today: systemctl --user restart daneel)
   doctor [--host NAME]    check the configuration and every host, or that one (off or not)
@@ -670,6 +671,13 @@ fn run(a: &Args) -> Result<Output, Error> {
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
+        ["view-mode", pane, mode @ ("only" | "type")] if !a.json => {
+            let c = load(a)?;
+            let how = daneel_client::own::view_mode(&c, pane, *mode == "only")
+                .map_err(|m| Error::new(Code::Unknown, m))?;
+            Ok(Output::ok(format!("{how}\n"), Value::Null))
+        }
+        #[cfg(feature = "client")]
         ["close-view", pane] if !a.json => {
             let c = load(a)?;
             let how = daneel_client::own::close_view_pane(&c, pane)
@@ -1151,9 +1159,9 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         [
             "doctor" | "ls" | "status" | "client" | "panel" | "open" | "view" | "rename"
-            | "close-view" | "next" | "back" | "palette" | "export" | "snooze" | "unsnooze"
-            | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show" | "fix" | "new"
-            | "keys" | "theme",
+            | "close-view" | "view-mode" | "next" | "back" | "palette" | "export" | "snooze"
+            | "unsnooze" | "seen" | "toast" | "menu" | "connect" | "alias" | "hide" | "show"
+            | "fix" | "new" | "keys" | "theme",
             ..,
         ] => Err(usage("wrong arguments; try `daneel help`")),
         [w, ..] => Err(Error::new(

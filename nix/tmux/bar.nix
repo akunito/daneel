@@ -430,16 +430,19 @@ let
   # 19 rows on either: a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or Type into it, which a tab of this
   # machine has not
   tabNeed = "21";
-  # the view's pane of the tab is View only (its option: tab.rs keeps it)
-  roOfTab = ofTab "#{P:#{?${view},#{?#{@daneel_view_ro},1,},}}";
+  # the view's pane of the tab is View only (its option: tab.rs keeps it); the first's, which viewOfTab names (audit: any one's offered Type into
+  # it for a first that types)
+  roOfTab = "#{==:#{=1:${ofTab "#{P:#{?${view},#{?#{@daneel_view_ro},1,0},}}"}},1}";
+  # View only or Type into it: `daneel view-mode` sets the mode, ends the view's client there as Close view does (a respawn of a live view hung
+  # up its ssh, and a hangup lets the user's client-detached run there now and then: audit), and starts the pane again with it (own.rs)
+  viewMode = mode: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} view-mode '${viewOfTab}' ${mode} >/dev/null 2>&1 || :"'';
   menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
     ''"Open here" "" { select-window -t "#{DANEEL_TAB}" }''
-    # board 45 from the tab: the view's pane starts again with its mode in its environment and its option (tab.rs reads both; respawn-pane -k
-    # -e reruns its start command with that environment, measured on 3.8a); none on a tab of this machine (Menu-inventory)
-    ''"#{?${viewOfTab},#{?${roOfTab},,View only},}" v { set-option -p -t "${viewOfTab}" @daneel_view_ro 1 ; respawn-pane -k -e DANEEL_VIEW_RO=1 -t "${viewOfTab}" }''
-    ''"#{?${viewOfTab},#{?${roOfTab},Type into it,},}" i { set-option -p -u -t "${viewOfTab}" @daneel_view_ro ; respawn-pane -k -e DANEEL_VIEW_RO=0 -t "${viewOfTab}" }''
+    # board 45 from the tab: the view's pane starts again in its other mode (viewMode); none on a tab of this machine (Menu-inventory)
+    ''"#{?${viewOfTab},#{?${roOfTab},,View only},}" v { ${viewMode "only"} }''
+    ''"#{?${viewOfTab},#{?${roOfTab},Type into it,},}" i { ${viewMode "type"} }''
     '' ${unbuilt tabNeed "Peek · not built yet"} Space "" ""''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
