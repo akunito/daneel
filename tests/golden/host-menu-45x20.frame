@@ -1,0 +1,65 @@
+ daneel  6 need you                       esc|
+─────────────────────────────────────────────|
+ NEED YOU · oldest first                     |
+◆ ! host-a 0 review the change           now |
+    asks permission                          |
+╭─ host-a — here ───────────────────────────╮|
+│ ⏎   Panel for host-a                      │|
+│ n   New session on host-a…                │|
+│ D   Doctor                                │|
+│ r   Rename (alias)…                       │|
+│ ,   Settings for host-a…    not built yet │|
+╰───────────────────────────────────────────╯|
+    done                                     |
+  ✓ host-e 0 agent                       now |
+    done                                     |
+                                             |
+ host-a ● here                   !1 ✗1 ✓1 ⧗1 |
+  ⧗ main:1 editor                        now |
+    a session with quite a long name:3…      |
+ ⏎ do it   ↑↓ choose   esc back to the menu  |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
+hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
+iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
+mmnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+mooooooooooooooooooooooooooooooooooooooooooom|
+mpnpppppppppppppppppppppppppppppppppppppppppm|
+mpnpppppppppppppppppppppppppppppppppppppppppm|
+mpnpppppppppppppppppppppppppppppppppppppppppm|
+mpqpppqqqqqqqqqqqqqqqqqqqqpppprrrrrrrrrrrrrpm|
+mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eesettttttettttttteeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+etttttteseggggeeeeeeeeeeeeeeeeeeejeeuuessevve|
+eeveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+pwpqqqqqpppwwpqqqqqqpppwwwpqqqqqqqqqqqqqqqqpp|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#c49bff bg=#171b23
+g: fg=#949dad bg=#171b23
+h: fg=#c49bff bg=#2a3242
+i: fg=#c9d1dc bg=#2a3242
+j: fg=#14181f bg=#ff9e64 bold
+k: fg=#c9d1dc bg=#2a3242 bold
+l: fg=#949dad bg=#2a3242
+m: fg=#c49bff bg=#1b2029
+n: fg=#c49bff bg=#1b2029 bold
+o: fg=#14181f bg=#82aaff bold
+p: fg=#c9d1dc bg=#1b2029
+q: fg=#949dad bg=#1b2029
+r: fg=#949dad bg=#1b2029 italic
+s: fg=#8fd18b bg=#171b23
+t: fg=#c9d1dc bg=#171b23 bold
+u: fg=#f27a80 bg=#171b23
+v: fg=#e6c07b bg=#171b23
+w: fg=#c9d1dc bg=#1b2029 bold

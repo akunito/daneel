@@ -99,6 +99,9 @@ enum Can {
 const NOT_BUILT: &str = "not built yet";
 
 /// A submenu's item that can be done: not dim, and not the line that only says something.
+/// The line under the export items that says where the files go.
+pub(crate) const SAVED_TO: &str = "saved to ";
+
 fn choosable(it: &Option<Item>) -> bool {
     it.as_ref()
         .is_some_and(|it| it.why.is_none() && it.does != Does::Nothing)
@@ -481,7 +484,7 @@ impl Panel {
                     v.push(None);
                     v.push(Some(Item {
                         key: "",
-                        label: Cow::Owned(format!("saved to {}", self.export_dir)),
+                        label: Cow::Owned(format!("{SAVED_TO}{}", self.export_dir)),
                         why: None,
                         does: Does::Nothing,
                     }));
@@ -1376,6 +1379,47 @@ mod tests {
         // Export dim where the host does not answer
         let c = on("host-c", 7);
         assert_eq!(why(&c, Do::Export).as_deref(), Some("host-c is off"));
+    }
+
+    /// A greyed item says why at every width, and a long path in the box keeps its file name (45 columns measured: the reason fell outside
+    /// the box, and the path lost its end).
+    #[test]
+    fn a_greyed_item_says_why_at_45_columns() {
+        for w in [45, 64] {
+            for (sub, key, dir) in [
+                (Sub::Export, 'e', "/tmp/lab-1234/exports/Downloads/pane"),
+                (Sub::Host, '@', ""),
+            ] {
+                let mut b = on("host-b", 5);
+                b.export_dir = dir.to_owned();
+                b.key(Key::Char(key));
+                let t = text(&mut b, w, 20);
+                assert_eq!(
+                    b.menu.as_ref().and_then(|m| m.sub).map(|s| s.0),
+                    Some(sub),
+                    "{t}"
+                );
+                let mut greyed = 0;
+                for l in t.lines().filter(|l| {
+                    [
+                        "Markdown transcript",
+                        "View it in a tab",
+                        "Copy as Markdown",
+                        "Settings for",
+                    ]
+                    .iter()
+                    .any(|n| l.contains(n))
+                }) {
+                    assert!(l.contains("not built yet"), "{w}: {l}\n{t}");
+                    greyed += 1;
+                }
+                assert_eq!(greyed, if dir.is_empty() { 1 } else { 3 }, "{w}\n{t}");
+                if !dir.is_empty() {
+                    let l = t.lines().find(|l| l.contains("saved to")).expect("saved");
+                    assert!(l.contains("/pane"), "{w}: {l}");
+                }
+            }
+        }
     }
 
     /// Too low for all of it: the lines between groups go first, then it shows the items around the chosen one; never past the panel.

@@ -832,6 +832,7 @@ impl Palette {
                 }
                 (None, Some(i)) => {
                     let (head, rest) = &self.items[i].about;
+                    let head = &daneel_term::path_fit(head, w - 2);
                     let x = f.put(1, h - 4, head, bold(text_style()), w - 2);
                     let x = f.put(x, h - 4, " · ", dim_style(), w - 2);
                     wrap(&mut f, x, h - 4, rest, dim_style());

@@ -67,6 +67,10 @@ pub const SCENES: &[Scene] = &[
     scene("menu-45x12", 45, 12, &["Down", ".", "Down"]),
     // board 30: a ▸ item's submenu in the box's place
     scene("export-64x24", 64, 24, &["e"]),
+    // 45 columns (measured on 3.8a): a greyed item still says why
+    scene("export-45x20", 45, 20, &["e"]),
+    scene("host-menu-45x20", 45, 20, &["@"]),
+    scene("help-45x20", 45, 20, &["?"]),
     // Board 47: `N` lists what was missed in the queue's place, and says so when nothing was
     Scene {
         name: "panel-missed-120x30",
@@ -76,6 +80,13 @@ pub const SCENES: &[Scene] = &[
         keys: &["N"],
     },
     scene("panel-missed-empty-64x24", 64, 24, &["N"]),
+    Scene {
+        name: "panel-missed-45x20",
+        w: 45,
+        h: 20,
+        answer: MISSED,
+        keys: &["N"],
+    },
     Scene {
         name: "other-45x20",
         w: 45,

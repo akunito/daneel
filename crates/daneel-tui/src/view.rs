@@ -1,6 +1,7 @@
 //! docs/img/panel.png is what it should look like.
 
 use crate::model::{Line, Panel, STATES, queued, rank, says};
+use crate::rowmenu::SAVED_TO;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
@@ -319,11 +320,28 @@ impl Panel {
                 .unwrap_or(0)
         };
         let kw = widest(&|t| columns(&t.0)).max(3);
-        let lw = widest(&|t| columns(&t.1));
+        let mut lw = widest(&|t| columns(&t.1));
         let rw = widest(&|t| t.2.as_deref().map_or(0, columns));
         let w = f.width();
-        let inner =
+        let mut inner =
             (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
+        // A box that does not fit its panel: the reason of a greyed item is never what is lost. The labels of the rows that have one
+        // give way (cut with `…`), the other rows may run into that column.
+        // a reason may be cut at the box's edge, but keeps at least this many columns ("not built yet")
+        let rwmin = rw.min(14);
+        if rw > 0 && 1 + kw + 1 + lw + 2 + rwmin + 1 + 2 > w {
+            let with_why = shown
+                .iter()
+                .filter_map(|&i| all[i].as_ref())
+                .filter(|t| t.2.as_deref().is_some_and(|r| !r.is_empty()))
+                .map(|t| columns(&t.1))
+                .max()
+                .unwrap_or(0);
+            let room = (w.saturating_sub(2 + 1 + kw + 1 + 1 + 2 + rwmin)).max(4);
+            lw = with_why.min(room);
+            inner =
+                (1 + kw + 1 + lw.max(columns(SAVED_TO) + 1) + 2 + rw + 1).max(columns(&title) + 2);
+        }
         let width = (inner + 2).min(w);
         if width < 3 {
             return;
@@ -373,7 +391,20 @@ impl Panel {
             let x = x0 + 2;
             f.put(x, y, k, ks, inside);
             let lx = x + kw + 1;
-            f.put(lx, y, l, ls, end.saturating_sub(lx));
+            let room = end.saturating_sub(lx);
+            let kept;
+            let l = match l.strip_prefix(SAVED_TO) {
+                Some(path) if columns(l) > room => {
+                    kept = format!(
+                        "{SAVED_TO}{}",
+                        daneel_term::path_fit(path, room.saturating_sub(columns(SAVED_TO)))
+                    );
+                    kept.as_str()
+                }
+                _ => &l[..],
+            };
+            let shows_why = why.as_deref().is_some_and(|w| !w.is_empty());
+            f.put(lx, y, l, ls, if shows_why { room.min(lw) } else { room });
             if let Some(why) = why.as_deref().filter(|w| !w.is_empty()) {
                 let rx = lx + lw + 2;
                 f.put(
@@ -1039,7 +1070,13 @@ impl Panel {
             f.put(x, y, &place, name, c.place);
             x += c.place + 2;
             if c.path > 0 && !waiting {
-                f.put(x, y, tail(&self.path(h, p), c.path), faint_style(), c.path);
+                f.put(
+                    x,
+                    y,
+                    &daneel_term::path_fit(&self.path(h, p), c.path),
+                    faint_style(),
+                    c.path,
+                );
                 x += c.path + 2;
             }
             let mut end = end;
@@ -1136,14 +1173,24 @@ impl Panel {
         };
         // Where there is room, the line above has it.
         let title = if w < WIDE { p.title.as_str() } else { "" };
-        for t in [&path, &p.command, &age, title] {
+        for (n, t) in [&path[..], &p.command, &age, title].into_iter().enumerate() {
             if !t.is_empty() {
                 // a piece that would be cut to a stump is left out, and what comes after it
                 if x + 3 + columns(t).min(10) > w {
                     break;
                 }
                 x = f.put(x, y, " · ", faint_style(), w);
-                x = f.put(x, y, t, faint_style(), w);
+                if n == 0 {
+                    x = f.put(
+                        x,
+                        y,
+                        &daneel_term::path_fit(t, w.saturating_sub(x + 1)),
+                        faint_style(),
+                        w,
+                    );
+                } else {
+                    x = f.put(x, y, t, faint_style(), w);
+                }
             }
         }
     }

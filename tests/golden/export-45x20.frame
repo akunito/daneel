@@ -1,0 +1,65 @@
+ daneel  6 need you                       esc|
+─────────────────────────────────────────────|
+ NEED YOU · oldest first                     |
+◆ ! host-a 0 review the change           now |
+    asks permission                          |
+  !╭─ export host-a · review the change as ─╮|
+   │ 1   Plain text · the pane              │|
+  ✗│ 2   Markdown transcript  not built yet │|
+   │ 3   Rebuilt screen · its colours       │|
+  ✗├────────────────────────────────────────┤|
+   │ v   View it in a tab     not built yet │|
+  ✓│ y   Copy as Markdown     not built yet │|
+   ├────────────────────────────────────────┤|
+  ✓│     saved to ~/exports                 │|
+   ╰────────────────────────────────────────╯|
+                                             |
+ host-a ● here                   !1 ✗1 ✓1 ⧗1 |
+  ⧗ main:1 editor                        now |
+    a session with quite a long name:3…      |
+ ⏎ do it   ↑↓ choose   esc back to the menu  |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccc|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
+hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
+iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
+eejmmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmm|
+eeemoooooooooooooooooooooooooooooooooooooooom|
+eepmqrqqqrrrrrrrrrrrrrrrrrrrqqsssssssssssssqm|
+eeemqnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqm|
+eepmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+eeemqrqqqrrrrrrrrrrrrrrrrqqqqqsssssssssssssqm|
+eetmqrqqqrrrrrrrrrrrrrrrrqqqqqsssssssssssssqm|
+eeemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+eetmqqqqqrrrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqm|
+eeemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+euuuuuueteggggeeeeeeeeeeeeeeeeeeejeeppettevve|
+eeveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+qwqrrrrrqqqwwqrrrrrrqqqwwwqrrrrrrrrrrrrrrrrqq|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#c49bff bg=#171b23
+g: fg=#949dad bg=#171b23
+h: fg=#c49bff bg=#2a3242
+i: fg=#c9d1dc bg=#2a3242
+j: fg=#14181f bg=#ff9e64 bold
+k: fg=#c9d1dc bg=#2a3242 bold
+l: fg=#949dad bg=#2a3242
+m: fg=#c49bff bg=#1b2029
+n: fg=#c49bff bg=#1b2029 bold
+o: fg=#14181f bg=#82aaff bold
+p: fg=#f27a80 bg=#171b23
+q: fg=#c9d1dc bg=#1b2029
+r: fg=#949dad bg=#1b2029
+s: fg=#949dad bg=#1b2029 italic
+t: fg=#8fd18b bg=#171b23
+u: fg=#c9d1dc bg=#171b23 bold
+v: fg=#e6c07b bg=#171b23
+w: fg=#c9d1dc bg=#1b2029 bold

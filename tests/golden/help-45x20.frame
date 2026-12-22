@@ -1,0 +1,52 @@
+ daneel                                 esc  |
+ /  find a key or what it does               |
+─────────────────────────────────────────────|
+ every list and menu                         |
+ ↑↓        move                              |
+ Home End  first · last                      |
+ ←→        other host                        |
+ ⏎         do it · open here                 |
+ esc       close, back · q, C-c              |
+ /         filter                            |
+ .         menu of this row                  |
+ :         command palette                   |
+ 1-9       pick a host, pane, link…          |
+ ?         this screen                       |
+                                             |
+ find                                        |
+ mouse click: counts → panel by state        |
+ legend ! asks  ✗ error  ✓ done  ⧗ working  ◷|
+        ● online  ◐ reconnecting  · off  ⚠ a…|
+ esc back   / find   ⏎ on a found row: do it |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+cdceffffffffffffffffffffffffffeeeeeeeeeeeeeec|
+ggggggggggggggggggggggggggggggggggggggggggggg|
+chhhhhhhhhhhhhhhhhhhccccccccccccccccccccccccc|
+cddcccccccccccccccccccccccccccccccccccccccccc|
+cddddddddcccccccccccccccccccccccccccccccccccc|
+cddcccccccccccccccccccccccccccccccccccccccccc|
+cdccccccccccccccccccccccccccccccccccccccccccc|
+cdddccccccccccccccccccccccccccccccccccccccccc|
+cdccccccccccccccccccccccccccccccccccccccccccc|
+cdccccccccccccccccccccccccccccccccccccccccccc|
+ciccccccccciiiiiiiiiiiiiiiccccccccccccccccccc|
+ciiiccccccciiiiiiiiiiiiiiiiiiiiiiiicccccccccc|
+cdccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+chhhhcccccccccccccccccccccccccccccccccccccccc|
+chhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiicccccccc|
+chhhhhhhdcccccccdccccccccdcccccccdccccccccccd|
+ccccccccdcccccccccdcccccccccccccccdccccccdccc|
+ejjjeffffeeejeffffeeejefffffffffffffffffffffe|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#c9d1dc bg=#171b23
+d: fg=#c49bff bg=#171b23 bold
+e: fg=#c9d1dc bg=#1b2029
+f: fg=#949dad bg=#1b2029
+g: fg=#2f3644 bg=#171b23
+h: fg=#c9d1dc bg=#171b23 bold
+i: fg=#949dad bg=#171b23
+j: fg=#c9d1dc bg=#1b2029 bold

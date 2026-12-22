@@ -1,0 +1,58 @@
+ daneel  missed · 5                     esc  |
+                                             |
+─────────────────────────────────────────────|
+◆ 16:41  ! host-b 0 agent                    |
+           asks                              |
+  16:32  ! host-a 1 editor                   |
+           asks · now working                |
+  16:20  ✗ host-a 4 evil                     |
+           error                             |
+  15:58  ✓ host-e 0 agent                    |
+           done                              |
+  15:10  ! host-a 7 deploy                   |
+           asks · gone                       |
+                                             |
+                                             |
+                                             |
+                                             |
+                                             |
+                                             |
+ ⏎ go to it   ↑↓ choose   esc back           |
+
+abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+efgggggffhfiiiiiiiiiiiiiiffffffffffffffffffff|
+fffffffffffggggffffffffffffffffffffffffffffff|
+ccjjjjjcchckkkkkkkkkkkkkkkccccccccccccccccccc|
+cccccccccccjjjjjjjjjjjjjjjjjjcccccccccccccccc|
+ccjjjjjcclckkkkkkkkkkkkkccccccccccccccccccccc|
+cccccccccccjjjjjccccccccccccccccccccccccccccc|
+ccjjjjjccmckkkkkkkkkkkkkkcccccccccccccccccccc|
+cccccccccccjjjjcccccccccccccccccccccccccccccc|
+ccjjjjjcchcjjjjjjjjjjjjjjjccccccccccccccccccc|
+cccccccccccjjjjjjjjjjjccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+ccccccccccccccccccccccccccccccccccccccccccccc|
+nonppppppppnnnoonppppppnnnooonppppnnnnnnnnnnn|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#c9d1dc bg=#171b23
+d: fg=#2f3644 bg=#171b23
+e: fg=#c49bff bg=#2a3242
+f: fg=#c9d1dc bg=#2a3242
+g: fg=#949dad bg=#2a3242
+h: fg=#14181f bg=#ff9e64 bold
+i: fg=#c9d1dc bg=#2a3242 bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#171b23 bold
+l: fg=#f27a80 bg=#171b23
+m: fg=#8fd18b bg=#171b23
+n: fg=#c9d1dc bg=#1b2029
+o: fg=#c9d1dc bg=#1b2029 bold
+p: fg=#949dad bg=#1b2029

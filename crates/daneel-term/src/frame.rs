@@ -101,6 +101,34 @@ pub fn fits(s: &str, max: usize) -> (usize, bool) {
     (s.len(), false)
 }
 
+/// A path in so many columns that keeps its end, the file name, and loses the middle: `/tmp/…/file.txt`. Borrowed when it fits.
+pub fn path_fit(path: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    if columns(path) <= max {
+        return path.into();
+    }
+    if max == 0 {
+        return "".into();
+    }
+    let tail = path.rfind('/').map_or("", |i| &path[i..]);
+    let keep = columns(tail);
+    let (head, tail) = if keep < max {
+        let (end, _) = fits(path, max - keep);
+        let head = &path[..end.min(path.len() - tail.len())];
+        // whole components of the head only, where it has one
+        (head.rfind('/').map_or(head, |i| &head[..=i]), tail)
+    } else {
+        let mut at = path.len();
+        for (i, _) in path.char_indices().rev() {
+            if columns(&path[i..]) + 1 > max {
+                break;
+            }
+            at = i;
+        }
+        ("", &path[at..])
+    };
+    format!("{head}…{tail}").into()
+}
+
 /// A screenful.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
@@ -310,4 +338,27 @@ pub fn draw(old: Option<&Frame>, new: &Frame, out: &mut String) {
         return;
     }
     out.push_str("\x1b[0m\x1b[?2026l");
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::{columns, path_fit};
+
+    #[test]
+    fn a_path_keeps_its_file_name_and_loses_the_middle() {
+        assert_eq!(path_fit("/tmp/a/file.txt", 15), "/tmp/a/file.txt");
+        assert_eq!(path_fit("/tmp/abc/def/file.txt", 16), "/tmp/…/file.txt");
+        assert_eq!(path_fit("/tmp/abc/def/file.txt", 9), "…file.txt");
+        assert_eq!(path_fit("/tmp/abc/def/file.txt", 5), "….txt");
+        assert_eq!(path_fit("/tmp/abc/def/file.txt", 0), "");
+        for max in 1..30 {
+            let p = path_fit("/tmp/lab-1234/export/Downloads/pane-name.ansi", max);
+            assert!(columns(&p) <= max, "{max}: {p}");
+        }
+        let p = path_fit("/tmp/lab-1234/export/Downloads/pane-name.ansi", 30);
+        assert!(
+            p.ends_with("/pane-name.ansi") && p.starts_with("/tmp/"),
+            "{p}"
+        );
+    }
 }
