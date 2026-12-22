@@ -566,6 +566,122 @@ pub fn history(
     }
 }
 
+/// Panel item 5: `daneel-agent seen` of another machine's pane, over the user's own login (never the poller's key: its list is hello and
+/// snapshot). `Ok(true)`: it was done and is seen now; `Ok(false)`: it was not done (any more).
+pub fn seen(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    deadline: Duration,
+) -> Result<bool, Error> {
+    let pane = pane.to_string();
+    match change(config, host, &["seen", server, &pane], deadline)?.as_str() {
+        "OK seen" => Ok(true),
+        "OK not_done" => Ok(false),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// Panel item 5: `daneel-agent rename`: that pane's tab there is named `name` as it is.
+pub fn rename(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    name: &str,
+    deadline: Duration,
+) -> Result<(), Error> {
+    // audit: before ssh, as new's NAME: the quoting of ssh's command line is read by the login shell there
+    crate::new::name_ok(name)?;
+    let pane = pane.to_string();
+    match change(config, host, &["rename", server, &pane, name], deadline)?.as_str() {
+        "OK renamed" => Ok(()),
+        _ => Err(Error::new(
+            Code::AgentError,
+            "its agent said something else",
+        )),
+    }
+}
+
+/// A verb that changes a pane there, over the user's own login: its one line of answer, or what went wrong, as `history` says it.
+fn change(
+    config: &Config,
+    host: &Host,
+    args: &[&str],
+    deadline: Duration,
+) -> Result<String, Error> {
+    if host.streamed {
+        let m = "its agent is sent along with every call: to change a pane there it has to be installed there";
+        return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
+    }
+    let call = quote::join(
+        [host.agent.as_str()]
+            .into_iter()
+            .chain(args.iter().copied()),
+    );
+    let f = match run(&mut own_login(config, host, &call), deadline, 4096) {
+        Ok(f) => f,
+        Err(RunError::Timeout) => {
+            return Err(Error::new(
+                Code::HostTimeout,
+                "the host did not answer in time",
+            ));
+        }
+        Err(RunError::TooLarge) => {
+            return Err(Error::new(Code::AgentError, "its agent said too much"));
+        }
+        Err(RunError::Spawn(e) | RunError::Io(e)) => {
+            return Err(Error::new(
+                Code::Spawn,
+                format!("cannot run {}: {e}", config.ssh_program),
+            ));
+        }
+    };
+    changed(&f)
+}
+
+/// What a verb that changes a pane answered (`change`), apart from running it.
+fn changed(f: &Finished) -> Result<String, Error> {
+    let error = |code, m: &str| Err(Error::new(code, m));
+    let said = String::from_utf8_lossy(&f.stdout);
+    let said = said.lines().last().unwrap_or_default();
+    let code = said
+        .strip_prefix("ERR ")
+        .filter(|c| daneel_proto::is_token(c, 64));
+    match (f.status.code(), code) {
+        (Some(0), _) => Ok(said.to_owned()),
+        (Some(255), _) => Err(failure(&String::from_utf8_lossy(&f.stderr))),
+        (Some(20), _) => error(
+            Code::AgentError,
+            "its tmux server has started again since: the pane is another one now",
+        ),
+        (Some(21), _) => error(Code::PaneGone, "that pane is gone"),
+        (Some(22), _) => error(Code::TmuxDown, "no tmux server answers there"),
+        // The same answer for an agent that does not know the verb and for a login that is the poller's restricted key.
+        (Some(2), Some("unknown_verb")) | (Some(2), None) => error(
+            Code::AgentMissing,
+            "its daneel-agent is too old for this (install it again), or this login is the restricted key of the service",
+        ),
+        (Some(126 | 127), _) => error(
+            Code::AgentMissing,
+            "daneel-agent is not installed on the host",
+        ),
+        (_, Some("tmux_timeout")) => error(Code::HostTimeout, "its tmux took too long"),
+        (_, Some(c)) => Err(Error::new(Code::AgentError, format!("its agent says {c}"))),
+        (status, None) => Err(Error::new(
+            Code::AgentError,
+            match status {
+                Some(n) => format!("its agent ended with status {n}"),
+                None => "its agent was stopped by a signal".to_owned(),
+            },
+        )),
+    }
+}
+
 /// The role's directory for control sockets.
 fn control_dir(runtime: &Path, role: Role) -> Result<PathBuf, Error> {
     use std::os::unix::ffi::OsStrExt;
@@ -872,6 +988,111 @@ pub fn offered_key(config: &Config, host: &Host) -> Offered {
 #[cfg(test)]
 mod offered_tests {
     use super::*;
+
+    /// Panel item 5: what seen and rename answered, as the panel says it (audit: nothing held the mapping).
+    #[test]
+    fn what_a_change_answered() {
+        use std::os::unix::process::ExitStatusExt;
+        let ask = |code: i32, out: &str, err: &str| {
+            changed(&Finished {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: out.as_bytes().to_vec(),
+                stderr: err.as_bytes().to_vec(),
+            })
+        };
+        assert_eq!(
+            ask(0, "a hook said this\nOK seen\n", "").ok().as_deref(),
+            Some("OK seen")
+        );
+        for (code, out, err, is, says) in [
+            (20, "", "", Code::AgentError, "started again since"),
+            (21, "", "", Code::PaneGone, "that pane is gone"),
+            (22, "", "", Code::TmuxDown, "no tmux server answers there"),
+            (2, "ERR unknown_verb\n", "", Code::AgentMissing, "too old"),
+            (2, "", "", Code::AgentMissing, "restricted key"),
+            (127, "", "", Code::AgentMissing, "not installed"),
+            (
+                1,
+                "ERR tmux_timeout\n",
+                "",
+                Code::HostTimeout,
+                "took too long",
+            ),
+            (
+                1,
+                "ERR tmux_error\n",
+                "",
+                Code::AgentError,
+                "says tmux_error",
+            ),
+            (2, "ERR bad_name\n", "", Code::AgentError, "says bad_name"),
+            (
+                255,
+                "",
+                "Permission denied (publickey).\n",
+                Code::HostAuth,
+                "",
+            ),
+        ] {
+            let e = ask(code, out, err).expect_err("refused");
+            assert_eq!(e.code, is, "{code} {out:?}: {}", e.message);
+            assert!(e.message.contains(says), "{code} {out:?}: {}", e.message);
+        }
+    }
+
+    /// rename refuses such a name before ssh runs at all (the ssh here leaves a file when it does), and sends a good one.
+    #[test]
+    fn rename_never_sends_a_name_the_shell_there_could_misread() {
+        let lab = daneel_lab::LabRoot::new("renamename");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (prog, conf, ran) = (
+            lab.path().join("ssh"),
+            lab.path().join("c.toml"),
+            lab.path().join("ran"),
+        );
+        std::fs::write(
+            &prog,
+            format!("#!/bin/sh\n: >{}\necho 'OK renamed'\n", ran.display()),
+        )
+        .expect("write");
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .expect("chmod");
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let e =
+            rename(&config, &host, "1-1", 0, "it's", Duration::from_secs(5)).expect_err("refused");
+        assert_eq!((e.code, ran.exists()), (Code::Usage, false), "{e}");
+        assert!(rename(&config, &host, "1-1", 0, "#(id) x;", Duration::from_secs(5)).is_ok());
+        assert!(
+            ran.exists(),
+            "the ssh here never ran: the check above proved nothing"
+        );
+    }
+
+    /// A name that the login shell there could read another way never goes: refused before ssh, as new's NAME.
+    #[test]
+    fn a_name_is_checked_before_ssh() {
+        for bad in ["it's", "a\\b", "a!b", "a\nb", "", &"x".repeat(65)] {
+            assert_eq!(
+                crate::new::name_ok(bad).map_err(|e| e.code),
+                Err(Code::Usage),
+                "{bad:?}"
+            );
+        }
+        for good in ["#{pid} x;", "#(id)", "-n", "a;b", &"x".repeat(64)] {
+            assert!(crate::new::name_ok(good).is_ok(), "{good:?}");
+        }
+    }
 
     /// As OpenSSH 10.5p1 prints them (measured).
     #[test]

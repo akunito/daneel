@@ -47,14 +47,22 @@ pub fn check(folder: &str, program: &str, name: &str) -> Result<(), Error> {
     if folder.split('/').any(|p| p == "." || p == "..") || folder.starts_with("//") {
         return bad("FOLDER has no . or .. part, and does not start with //");
     }
+    name_ok(name)
+}
+
+/// A tab's name sent to another machine (new's NAME, panel item 5's rename): ' and \ as for FOLDER (re-audit): a login shell outside the sh
+/// family would read the quoting of ssh's command line its own way; ! for csh.
+pub fn name_ok(name: &str) -> Result<(), Error> {
     if name.is_empty()
         || name.len() > 64
         || name
             .chars()
             .any(|c| c.is_control() || matches!(c, '\\' | '!' | '\''))
     {
-        // ' as for FOLDER (re-audit): a login shell outside the sh family would read its quoting its own way
-        return bad("NAME is 1 to 64 bytes, with no control character, backslash, ! or '");
+        return Err(Error::new(
+            Code::Usage,
+            "NAME is 1 to 64 bytes, with no control character, backslash, ! or '",
+        ));
     }
     Ok(())
 }

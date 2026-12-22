@@ -1,7 +1,7 @@
 //! Board 29, the panel's row menu: drawn by the panel (display-menu does nothing over a popup), its items always there in the same place.
 //! One that cannot be done is dim, with why; its key on the list says why for 1.5 s. Every item's key works on the list too.
 
-use crate::model::{Panel, SLID, Then, with_name};
+use crate::model::{Named, Panel, SLID, Then, with_name};
 use crate::rename::{Done, Rename};
 use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{HostPanes, PaneRow, ServerId};
@@ -89,8 +89,7 @@ enum Can {
     Then(Then),
     /// The pane's tab gets a new name, typed in the footer.
     Rename {
-        server: i64,
-        pane: i64,
+        to: Named,
         label: String,
         name: String,
     },
@@ -143,6 +142,26 @@ impl Panel {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
 
+    /// Why a call over ssh to that host's panes cannot go now; `None`: it can (audit D4c: one to a host that does not answer froze the panel
+    /// until ssh gave up).
+    fn unreachable(&self, h: &HostPanes) -> Option<Cow<'static, str>> {
+        if h.server.is_none() {
+            return Some(Cow::Borrowed("no tmux server answers there"));
+        }
+        match state_of(h, self.own.name.as_deref()) {
+            HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
+            HostState::Reconnecting => Some(Cow::Owned(format!(
+                "{} is reconnecting",
+                self.label(&h.name)
+            ))),
+            HostState::Auth => Some(Cow::Owned(format!(
+                "{}: a person must fix it",
+                self.label(&h.name)
+            ))),
+            HostState::Here | HostState::Online => None,
+        }
+    }
+
     /// Why `d` cannot be done on this pane; `None`: it can. Drawn for every item twice a second while the menu is open, so it builds
     /// nothing but a reason that names the host.
     fn why(&self, d: Do, h: &HostPanes, p: &PaneRow) -> Option<Cow<'static, str>> {
@@ -180,9 +199,15 @@ impl Panel {
                     self.label(&h.name)
                 ))),
             },
-            Do::Rename => (!local).then(only_here),
+            // panel item 5: another machine's over the person's own ssh, as Export
+            Do::Rename | Do::Seen if local => (d == Do::Seen && p.state != Some(AgentState::Done))
+                .then_some(Cow::Borrowed("it is not done")),
             Do::Seen if p.state != Some(AgentState::Done) => Some(Cow::Borrowed("it is not done")),
-            Do::Seen => (!local).then(only_here),
+            Do::Rename | Do::Seen if here => Some(only_here()),
+            Do::Rename | Do::Seen if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
+                "its agent is sent along with every call: to change a pane there it has to be installed there",
+            )),
+            Do::Rename | Do::Seen => self.unreachable(h),
             Do::Snooze if p.snoozed == 0 && !matches!(p.state, Some(AgentState::Blocked(_))) => {
                 Some(Cow::Borrowed("it does not ask"))
             }
@@ -196,18 +221,7 @@ impl Panel {
                 (!views.contains(&target)).then_some(Cow::Borrowed("not open here"))
             }),
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
-            Do::Export => no_server().or_else(|| match state_of(h, self.own.name.as_deref()) {
-                HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
-                HostState::Reconnecting => Some(Cow::Owned(format!(
-                    "{} is reconnecting",
-                    self.label(&h.name)
-                ))),
-                HostState::Auth => Some(Cow::Owned(format!(
-                    "{}: a person must fix it",
-                    self.label(&h.name)
-                ))),
-                HostState::Here | HostState::Online => None,
-            }),
+            Do::Export => self.unreachable(h),
             Do::Host => None,
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
@@ -232,19 +246,26 @@ impl Panel {
                     pane: p.pane_id,
                 }),
             },
-            Do::Rename => {
-                let (server, pane) = self.local()?;
-                Some(Can::Rename {
-                    server,
-                    pane,
-                    label: format!("{} {}", p.window, p.window_name),
-                    name: p.window_name.clone(),
-                })
-            }
-            Do::Seen => {
-                let (server, pane) = self.local()?;
-                then(Then::Seen { server, pane })
-            }
+            Do::Rename => Some(Can::Rename {
+                to: match self.local() {
+                    Some((server, pane)) => Named::Here { server, pane },
+                    None => Named::There {
+                        host: h.name.clone(),
+                        server: server?,
+                        pane: p.pane_id,
+                    },
+                },
+                label: format!("{} {}", p.window, p.window_name),
+                name: p.window_name.clone(),
+            }),
+            Do::Seen => match self.local() {
+                Some((server, pane)) => then(Then::Seen { server, pane }),
+                None => then(Then::SeenThere {
+                    host: h.name.clone(),
+                    server: server?,
+                    pane: p.pane_id,
+                }),
+            },
             Do::Snooze => then(Then::Snooze {
                 host: h.name.clone(),
                 server: server?,
@@ -314,13 +335,8 @@ impl Panel {
         self.acted = on;
         match can {
             Some(Can::Then(t)) => t,
-            Some(Can::Rename {
-                server,
-                pane,
-                label,
-                name,
-            }) => {
-                self.renaming = Some(((server, pane), Rename::new(&label, &name)));
+            Some(Can::Rename { to, label, name }) => {
+                self.renaming = Some((to, Rename::new(&label, &name)));
                 Then::Stay
             }
             None => Then::Stay,
@@ -710,20 +726,25 @@ impl Panel {
 
     /// A key while the tab's new name is typed.
     pub(crate) fn rename_key(&mut self, k: Key) -> Then {
-        let Some(((server, pane), edit)) = &mut self.renaming else {
+        let Some((_, edit)) = &mut self.renaming else {
             return Then::Stay;
         };
-        let (server, pane) = (*server, *pane);
         match edit.key(k) {
             None => Then::Stay,
             Some(Done::Cancel) => {
                 self.renaming = None;
                 Then::Stay
             }
-            Some(Done::Save(name)) => {
-                self.renaming = None;
-                Then::Rename { server, pane, name }
-            }
+            Some(Done::Save(name)) => match self.renaming.take().map(|(to, _)| to) {
+                Some(Named::Here { server, pane }) => Then::Rename { server, pane, name },
+                Some(Named::There { host, server, pane }) => Then::RenameThere {
+                    host,
+                    server,
+                    pane,
+                    name,
+                },
+                None => Then::Stay,
+            },
         }
     }
 }
@@ -822,21 +843,21 @@ mod tests {
             ),
             "board 44: a streamed host's panes cannot open in a tab"
         );
+        // panel item 5: another machine's over the person's own ssh, where its agent is installed and it answers
+        let streamed = Some(
+            "its agent is sent along with every call: to change a pane there it has to be installed there",
+        );
+        assert_eq!(why(&b, Do::Rename).as_deref(), streamed);
         b.streamed(Vec::new());
         assert_eq!(why(&b, Do::Seen).as_deref(), Some("it is not done"));
-        assert_eq!(
-            why(&b, Do::Rename).as_deref(),
-            Some("so far only on this machine")
-        );
+        assert_eq!(why(&b, Do::Rename), None);
         assert_eq!(why(&b, Do::CloseView), None);
         assert_eq!(why(&b, Do::Wake).as_deref(), Some("host-b is online"));
         let c = on("host-c", 7);
         assert_eq!(why(&c, Do::Open).as_deref(), Some("host-c is off"));
         assert_eq!(why(&c, Do::Snooze).as_deref(), Some("it does not ask"));
-        assert_eq!(
-            why(&c, Do::Seen).as_deref(),
-            Some("so far only on this machine")
-        );
+        assert_eq!(why(&c, Do::Seen).as_deref(), Some("host-c is off"));
+        assert_eq!(why(&c, Do::Rename).as_deref(), Some("host-c is off"));
         assert_eq!(why(&c, Do::Wake).as_deref(), Some("no wake address"));
         // all 14 drawn, the dim ones with their why, in the board's order
         let mut c = c;
@@ -1450,33 +1471,29 @@ mod tests {
         assert!(l.contains("Markdown transcript "), "{l}");
         let l = export(64);
         assert_eq!(at(&l, "not built yet"), 38, "{l}");
-        // the main menu at every width: its box is as it was before the rule (measured on the code before it)
-        for (w, border, rename) in [
-            (
-                40,
-                "╭─ host-b 4 mobile · asks ─────────────╮",
-                "│ r   Rename…         so far only on t…│",
-            ),
-            (
-                45,
-                "╭─ host-b 4 mobile · asks ──────────────────╮",
-                "│ r   Rename…         so far only on this m…│",
-            ),
-            (
-                64,
-                "╭─ host-b 4 mobile · asks ────────────────────────╮",
-                "│ r   Rename…         so far only on this machine │",
-            ),
-            (
-                80,
-                "╭─ host-b 4 mobile · asks ────────────────────────╮",
-                "│ r   Rename…         so far only on this machine │",
-            ),
-        ] {
+        // the main menu at every width, an answering host: no reason is wider than Wake's, so the box is that line's at every width
+        for w in [40, 45, 64, 80] {
             let mut b = on("host-b", 5);
             b.key(Key::Char('.'));
             let t = text(&mut b, w, 20);
-            assert!(t.contains(border) && t.contains(rename), "{w}:\n{t}");
+            for line in [
+                "╭─ host-b 4 mobile · asks ─────────────╮",
+                "│ r   Rename…                          │",
+                "│ w   Wake host-b     host-b is online │",
+            ] {
+                assert!(t.contains(line), "{w}: {line}\n{t}");
+            }
+        }
+        // a streamed host: Rename's reason is the widest line, whole where the panel has room and cut where it has not
+        for (w, rename) in [
+            (40, "│ r   Rename…         its agent is sen…│"),
+            (45, "│ r   Rename…         its agent is sent alo…│"),
+        ] {
+            let mut b = on("host-b", 5);
+            b.streamed(vec!["host-b".to_owned()]);
+            b.key(Key::Char('.'));
+            let t = text(&mut b, w, 20);
+            assert!(t.contains(rename), "{w}:\n{t}");
         }
     }
 

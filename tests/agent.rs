@@ -1818,3 +1818,263 @@ fn new_starts_what_it_checked() {
     let (rc, out) = dirs_in(&good, root.to_str().expect("UTF-8"), &[real]);
     assert_eq!((rc, out.as_str()), (Some(2), "ERR outside_home\n"));
 }
+
+/// Panel item 5: `seen` and `rename` of another machine's pane, run over the person's own login. The agent alone, against a lab server.
+fn mark(sock: &str, args: &[&str]) -> (Option<i32>, String) {
+    let o = Command::new("sh")
+        .arg(AGENT)
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", sock)
+        .output()
+        .expect("spawn agent");
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+/// `seen` unsets only a done pane's `@claude`, and only on that server: a pane of another server with that number keeps its own.
+#[test]
+fn seen_marks_only_a_done_pane_of_that_server() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-seen");
+    s.ok(&["split-window", "-d", "-t", "lab:0", "exec sleep 1000"]);
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let panes = s.ok(&["list-panes", "-t", "lab:0", "-F", "#{pane_id}"]);
+    let mut panes = panes.lines().map(|p| p.trim_start_matches('%').to_owned());
+    let (done, asks) = (panes.next().expect("a pane"), panes.next().expect("two"));
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{done}"),
+        "@claude",
+        "done",
+    ]);
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{asks}"),
+        "@claude",
+        "ask",
+    ]);
+    let claude = |p: &str| {
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("%{p}"),
+            "#{@claude}",
+        ])
+    };
+    // another server's id: nothing changes
+    assert_eq!(
+        mark(s.sock(), &["seen", "1-1", &done]),
+        (Some(20), String::new())
+    );
+    assert_eq!(claude(&done).trim(), "done");
+    assert_eq!(
+        mark(s.sock(), &["seen", id, &asks]),
+        (Some(0), "OK not_done\n".into())
+    );
+    assert_eq!(claude(&asks).trim(), "ask");
+    assert_eq!(
+        mark(s.sock(), &["seen", id, &done]),
+        (Some(0), "OK seen\n".into())
+    );
+    assert_eq!(claude(&done).trim(), "");
+    assert_eq!(
+        mark(s.sock(), &["seen", id, "999"]),
+        (Some(21), String::new())
+    );
+    assert_eq!(
+        mark("/nonexistent/sock", &["seen", id, &done]),
+        (Some(22), String::new())
+    );
+}
+
+/// `rename` gives the pane's tab that name as it was typed (tmux expands formats in rename-window, and a final `;` ends a command: measured
+/// in new's case), only on that server; a name with a line end or another control character is refused.
+#[test]
+fn rename_names_the_tab_as_typed_only_on_that_server() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-rename");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let pane = s.ok(&["display-message", "-p", "-t", "lab:0", "#{pane_id}"]);
+    let pane = pane.trim().trim_start_matches('%');
+    let name = || s.ok(&["display-message", "-p", "-t", "lab:0", "#{window_name}"]);
+    let before = name();
+    assert_eq!(
+        mark(s.sock(), &["rename", "1-1", pane, "x"]),
+        (Some(20), String::new())
+    );
+    assert_eq!(name(), before);
+    // `#(…)` is tmux's shell command in a format: doubled, it is text (no file made); no name outside ASCII: a tmux server without a UTF-8
+    // locale keeps `_` for each such character (the gate's sandbox has none: `ñ ✓` came back `_ _`)
+    let made = std::path::Path::new(s.sock()).with_extension("ran");
+    let job = format!("#(touch {})", made.display());
+    // tmux keeps a backslash of a window's name as `\\` (its own rename-window too, measured on 3.8a: `a\b` is `a\\b`); the client sends none
+    for (typed, kept) in [
+        ("#{pid} a##b;", "#{pid} a##b;"),
+        ("-n", "-n"),
+        (r"a\;", r"a\\;"),
+        (job.as_str(), job.as_str()),
+        ("", ""),
+    ] {
+        assert_eq!(
+            mark(s.sock(), &["rename", id, pane, typed]),
+            (Some(0), "OK renamed\n".into()),
+            "{typed}"
+        );
+        assert_eq!(name().trim_end_matches('\n'), kept);
+    }
+    s.ok(&["run-shell", "true"]);
+    assert!(!made.exists(), "a job ran on the host");
+    assert_eq!(
+        mark(s.sock(), &["rename", id, "999", "x"]),
+        (Some(21), String::new())
+    );
+    for shell in shells() {
+        for bad in ["a\nb", "a\tb", "a\u{7f}"] {
+            let o = Command::new(shell)
+                .arg(AGENT)
+                .args(["rename", id, pane, bad])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").expect("PATH"))
+                .env("LC_ALL", "C.UTF-8")
+                .env("DANEEL_TMUX_SOCKET", s.sock())
+                .output()
+                .expect("spawn agent");
+            assert_eq!(
+                (o.status.code(), o.stdout.as_slice()),
+                (Some(2), &b"ERR bad_name\n"[..]),
+                "{shell} {bad:?}"
+            );
+        }
+    }
+}
+
+/// A first line that is no server id is tmux saying why it failed: `tmux_error`, never "another server" (audit: a protocol mismatch, as after
+/// an upgrade there with the old server still running, was said as "its tmux server has started again since").
+#[test]
+fn seen_and_rename_tell_a_tmux_error_from_another_server() {
+    let dir = std::env::temp_dir().join(format!("dt-serr-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).expect("mkdir");
+    let _sock = std::os::unix::net::UnixListener::bind(dir.join("sock")).expect("bind");
+    let tmux = dir.join("bin/tmux");
+    std::fs::write(
+        &tmux,
+        "#!/bin/sh\necho 'protocol version mismatch (client 8, server 7)' >&2\nexit 1\n",
+    )
+    .expect("write");
+    std::fs::set_permissions(&tmux, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = |args: &[&str]| {
+        let o = Command::new("sh")
+            .arg(AGENT)
+            .args(args)
+            .env("PATH", &path)
+            .env("DANEEL_TMUX_SOCKET", dir.join("sock"))
+            .output()
+            .expect("spawn agent");
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    let got = [
+        run(&["seen", "1-1", "5"]),
+        run(&["rename", "1-1", "5", "n"]),
+    ];
+    std::fs::remove_dir_all(dir).expect("rm");
+    for g in got {
+        assert_eq!(g, (Some(1), "ERR tmux_error\n".into()));
+    }
+}
+
+/// What `seen` and `rename` are given is checked before anything runs.
+#[test]
+fn seen_and_rename_take_only_their_shapes() {
+    for (args, err) in [
+        (&["seen", "1-1;id", "0"][..], "bad_server"),
+        (&["seen", "", "0"], "bad_server"),
+        (&["seen", "1-1", "%0"], "bad_pane"),
+        (&["seen", "1-1", ""], "bad_pane"),
+        (&["rename", "x", "0", "n"], "bad_server"),
+        (&["rename", "1-1", "0 1", "n"], "bad_pane"),
+        (&["rename", "1-1", "0"], "bad_name"),
+        (&["rename", "1-1", "0", "a", "b"], "bad_name"),
+    ] {
+        assert_eq!(
+            mark("/nonexistent/none", args),
+            (Some(2), format!("ERR {err}\n")),
+            "{args:?}"
+        );
+    }
+}
+
+/// Neither is the forced key's: under it they are unknown verbs. A copy with them on the key's list reaches them (no server: 22), so the check
+/// can fail.
+#[test]
+fn the_forced_key_never_marks_or_renames() {
+    let dir = std::env::temp_dir().join(format!("dt-seen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let copy = dir.join("agent");
+    let text = std::fs::read_to_string(AGENT).expect("read");
+    let (list, last) = ("case $verb in hello | snapshot) ;;", "hello) ask ;;");
+    assert_eq!(
+        (text.matches(list).count(), text.matches(last).count()),
+        (1, 1)
+    );
+    std::fs::write(
+        &copy,
+        text.replace(list, "case $verb in hello | snapshot | seen) ;;")
+            .replace(last, "seen) seen_verb 1-1 0 ;;\nhello) ask ;;"),
+    )
+    .expect("write");
+    let run = |agent: &str, shell: &str, asked: &str| {
+        let o = Command::new(shell)
+            .arg(agent)
+            .arg("forced")
+            .env("HOME", &dir)
+            .env("SSH_ORIGINAL_COMMAND", asked)
+            .env("DANEEL_TMUX_SOCKET", dir.join("none"))
+            .output()
+            .expect("spawn agent");
+        (o.status.code(), String::from_utf8(o.stdout).expect("utf-8"))
+    };
+    let asked = [
+        "daneel-agent seen abc",
+        "daneel-agent seen 1-1 0 abc",
+        "x rename abc",
+        "daneel-agent rename 1-1 0 n abc",
+        "daneel-agent forced seen 1-1 0",
+    ];
+    let mut real = Vec::new();
+    for shell in shells() {
+        for a in asked {
+            real.push((shell, a, run(AGENT, shell, a)));
+        }
+    }
+    let mutated = run(copy.to_str().unwrap(), "sh", asked[0]);
+    std::fs::remove_dir_all(dir).expect("rm");
+    for (shell, a, r) in real {
+        assert_eq!(r, (Some(2), "ERR unknown_verb\n".into()), "{shell} {a}");
+    }
+    assert_eq!(mutated, (Some(22), String::new()));
+}

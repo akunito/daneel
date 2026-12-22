@@ -382,6 +382,59 @@ pub fn run(
                                 Err(why) => why,
                             })
                         }
+                        // panel item 5: another machine's pane, over the person's own ssh; it blocks, so it is said first (as Export)
+                        Then::SeenThere { host, server, pane } => {
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            panel.say(format!("marking seen on {}…", panel.label(&host)));
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let id = format!("{}-{}", server.pid, server.start_time);
+                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                            panel.say(
+                                match daneel_transport::remote_seen(&mine, h, &id, pane, THERE) {
+                                    Ok(was) => {
+                                        // the panel shows the service's answers: one now, not at its next poll
+                                        let _ = daneel_client::connect_now(&mine, &service, &host);
+                                        Cow::Borrowed(if was {
+                                            "seen: it no longer waits"
+                                        } else {
+                                            "it is not done any more"
+                                        })
+                                    }
+                                    Err(e) => Cow::Owned(format!("not marked seen: {}", e.message)),
+                                },
+                            )
+                        }
+                        Then::RenameThere {
+                            host,
+                            server,
+                            pane,
+                            name,
+                        } => {
+                            let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            panel.say(format!("renaming on {}…", panel.label(&host)));
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
+                            let id = format!("{}-{}", server.pid, server.start_time);
+                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+                            panel.say(
+                                match daneel_transport::remote_rename(
+                                    &mine, h, &id, pane, &name, THERE,
+                                ) {
+                                    Ok(()) => {
+                                        let _ = daneel_client::connect_now(&mine, &service, &host);
+                                        Cow::Borrowed("renamed")
+                                    }
+                                    Err(e) => Cow::Owned(format!("not renamed: {}", e.message)),
+                                },
+                            )
+                        }
                         Then::Copy(id) => match own::copy(&mine, &id) {
                             Ok(()) => panel.say(format!("copied: {id}")),
                             Err(why) => panel.say(why),
@@ -526,6 +579,10 @@ fn leave(config: &Config, service: &Path, panel: &Panel) {
         let _ = daneel_client::missed_clear(config, service, &ids);
     }
 }
+
+/// A change of another machine's pane over ssh (panel item 5): own_login's ConnectTimeout (10 s), then the agent's tmux limit (4 s) for each of
+/// rename's two calls, and a little more (audit: 15 s cut a slow rename that had been done).
+const THERE: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// A thread that is never joined. Without one the popup would stay empty and not say why, so it does not open.
 fn aside(f: impl FnOnce() + Send + 'static) -> Result<(), Error> {

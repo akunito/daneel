@@ -1126,6 +1126,62 @@ fn a_view_found_again_is_still_one_the_service_started() {
     );
 }
 
+/// Panel item 5: Mark seen and Rename… of another machine's pane, from the panel, over the person's own ssh (never the service's key): host-b's
+/// own tmux has it, and the name as it was typed.
+#[test]
+fn the_panel_marks_seen_and_renames_another_machines_pane() {
+    let Some(d) = Desk::new("oseen") else { return };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // the one that is done is the first row, under NEED YOU; renamed first: once seen, a pane that runs no agent is no row (as here)
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    d.out.press_when("lab:0", "host-b 1 mine", &["."]);
+    d.out.press_when("lab:0", "Rename…", &["r"]);
+    d.out.press_when("lab:0", "rename 1 mine", &["C-u"]);
+    // `\;`: tmux ends a command at any word that ends in `;`, send-keys -l's too (measured)
+    d.out
+        .press_when("lab:0", "rename 1 mine", &["-l", r"#{pid} x\;"]);
+    d.out.press_when("lab:0", "#{pid} x;", &["Enter"]);
+    d.sees(0, "renamed");
+    let name = d.lab.h.tmux(
+        "host-b",
+        &["display-message", "-p", "-t", "main:1", "#{window_name}"],
+    );
+    assert_eq!(
+        name.trim_end_matches('\n'),
+        "#{pid} x;",
+        "host-b's own tmux, as typed"
+    );
+    d.out.press_when("lab:0", "host-b 1 #{pid} x;", &["Home"]);
+    d.out.press_when("lab:0", "host-b 1 #{pid} x;", &["."]);
+    d.out.press_when("lab:0", "Mark seen", &["x"]);
+    d.sees(0, "seen: it no longer waits");
+    let claude = d.lab.h.tmux(
+        "host-b",
+        &["display-message", "-p", "-t", "main:1", "#{@claude}"],
+    );
+    assert_eq!(claude.trim(), "", "host-b's own tmux");
+}
+
 /// The verbs that host's agent runs from now on, as it runs them: the preview's `history` apart from the service's `snapshot`. sshd's log is no
 /// count of them: measured, a login at every half second before the panel opened in one test's lab (three windows made on host-b) and none
 /// over 3 s in a quiet one, where the service's polls ride the connection it holds.

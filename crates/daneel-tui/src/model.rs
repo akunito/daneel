@@ -14,6 +14,20 @@ pub(crate) const ASKING: &str = "asking the service…";
 /// Said instead of acting on what news put under the cursor (F0).
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
+/// The pane whose tab is being renamed: this machine's (its server's pid), or another's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Named {
+    Here {
+        server: i64,
+        pane: i64,
+    },
+    There {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
+}
+
 /// What comes after a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Then {
@@ -34,6 +48,12 @@ pub enum Then {
         server: i64,
         pane: i64,
     },
+    /// Panel item 5: another machine's pane, over the person's own ssh (`daneel-agent seen`).
+    SeenThere {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
     /// Off the queue for a while (`on`), or back on it.
     Snooze {
         host: String,
@@ -44,6 +64,13 @@ pub enum Then {
     /// The tab of this machine's pane gets that name, if that pane is still of the server with that number.
     Rename {
         server: i64,
+        pane: i64,
+        name: String,
+    },
+    /// Panel item 5: another machine's pane's tab, over the person's own ssh (`daneel-agent rename`).
+    RenameThere {
+        host: String,
+        server: ServerId,
         pane: i64,
         name: String,
     },
@@ -161,7 +188,7 @@ pub struct Panel {
     /// The selected pane's menu (board 29).
     pub(crate) menu: Option<crate::rowmenu::Open>,
     /// Its tab's new name being typed, in the footer: the server's number and the pane, the line editor.
-    pub(crate) renaming: Option<((i64, i64), crate::rename::Rename)>,
+    pub(crate) renaming: Option<(Named, crate::rename::Rename)>,
     /// The tabs here that show another machine's pane (their `@daneel_target`), looked up when the menu opens: Close view is dim on a
     /// pane that has none. `None`: not looked up.
     pub(crate) views: Option<Vec<String>>,
