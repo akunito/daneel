@@ -1938,6 +1938,76 @@ fn view_only_from_the_panel_types_nothing_until_i() {
     assert_eq!(tabs(), 1, "{:?}", d.tabs());
 }
 
+/// View only holds whatever the person's hooks do after a new window (re-audit): one that splits it makes the split the pane that
+/// `set-option -t SESSION:` names, so the view's pane is View only by its own environment.
+#[test]
+fn view_only_holds_with_a_hook_that_splits_the_new_window() {
+    let Some(d) = Desk::new("olookhook") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // the hook after the panel's own window is made: only the view's window is split
+    d.sees(0, "✓ host-b 1 mine");
+    d.here(&[
+        "set-hook",
+        "-g",
+        "after-new-window",
+        "split-window 'exec sleep 1000'",
+    ]);
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["v"]);
+    let clients = || {
+        d.lab.h.tmux(
+            "host-b",
+            &["list-clients", "-F", "#{session_name} #{client_readonly}"],
+        )
+    };
+    daneel_lab::until(
+        "a read-only client there, and the view's pane View only",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let c = clients();
+            let panes = d.here(&[
+                "list-panes",
+                "-a",
+                "-F",
+                "#{@daneel_view_ro}|#{pane_start_command}",
+            ]);
+            let view = panes.lines().find(|l| l.contains(" view host-b "));
+            (c.lines()
+                .any(|l| l.starts_with("_dnl_") && l.ends_with(" 1"))
+                && view.is_some_and(|v| v.starts_with("1|")))
+            .then_some(())
+            .ok_or(format!("{c:?} {panes:?}"))
+        },
+    );
+    assert!(
+        !clients().lines().any(|l| l.ends_with(" 0")),
+        "never a client there to type into: {}",
+        clients()
+    );
+}
+
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.
 #[test]
 fn prefix_a_goes_down_the_queue() {

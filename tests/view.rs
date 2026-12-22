@@ -1173,7 +1173,7 @@ fn stand_in(server: &Server) -> String {
     let program = bin.join("daneel");
     std::fs::write(
         &program,
-        "#!/bin/sh\nprintf 'SHOWS %s\\n' \"$*\"\nexec cat\n",
+        "#!/bin/sh\nprintf 'SHOWS %s RO=%s\\n' \"$*\" \"${DANEEL_VIEW_RO-}\"\nexec cat\n",
     )
     .expect("write");
     std::process::Command::new("chmod")
@@ -1257,6 +1257,9 @@ fn a_view_tab_comes_back_after_a_restart() {
         "@daneel_view_where",
         "main:x'$(x) #{pid}",
     ]);
+    // View only (its pane's option) is kept, and comes back in the pane's own environment (re-audit: it came back a view to type into)
+    t.here
+        .ok(&["set-option", "-p", "-t", "lab:4.0", "@daneel_view_ro", "1"]);
     view(&["new-window", "-d", "-t", "lab:5"], "4-5", "6");
     t.here.ok(&[
         "split-window",
@@ -1273,6 +1276,9 @@ fn a_view_tab_comes_back_after_a_restart() {
         .ok(&["move-window", "-s", "views:0", "-t", "views:2"]);
     // a view beside the person's first pane, whose place a pane of theirs will take before the restore (re-review)
     view(&["split-window", "-d", "-t", "lab:0"], "3-3", "3");
+    // one View only by the second way too (a place taken: a tab of its own at the end)
+    t.here
+        .ok(&["set-option", "-p", "-t", "lab:0.1", "@daneel_view_ro", "1"]);
     let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
         return;
     };
@@ -1282,9 +1288,9 @@ fn a_view_tab_comes_back_after_a_restart() {
     assert_eq!(
         record,
         format!(
-            "#\t{was}\nlab\t0\t1\t0\t{d}\thost-b\t3-3\t3\t-\t-\nlab\t4\t0\t1\t{d}\thost-b\t1-2\t3\tid-1\tmain:x'$(x) #{{pid}}\n\
-             lab\t5\t0\t0\t{d}\thost-b\t4-5\t6\t-\t-\nlab\t6\t0\t1\t{d}\thost-b\t7-7\t7\t-\t-\n\
-             lab\t6\t1\t1\t{d}\thost-b\t8-8\t8\t-\t-\nviews\t2\t0\t1\t{d}\thost-b\t9-9\t9\t-\t-\n"
+            "#\t{was}\nlab\t0\t1\t0\t{d}\thost-b\t3-3\t3\t-\t-\t1\nlab\t4\t0\t1\t{d}\thost-b\t1-2\t3\tid-1\tmain:x'$(x) #{{pid}}\t1\n\
+             lab\t5\t0\t0\t{d}\thost-b\t4-5\t6\t-\t-\t0\nlab\t6\t0\t1\t{d}\thost-b\t7-7\t7\t-\t-\t0\n\
+             lab\t6\t1\t1\t{d}\thost-b\t8-8\t8\t-\t-\t0\nviews\t2\t0\t1\t{d}\thost-b\t9-9\t9\t-\t-\t0\n"
         )
     );
     // by hand in this server: the view closed since stays closed, and the shell put in a view's place stays a shell
@@ -1314,12 +1320,12 @@ fn a_view_tab_comes_back_after_a_restart() {
             .trim(),
         "|sh"
     );
-    shows(&t.here, "lab:4.0", "SHOWS view host-b 1-2 3");
-    shows(&t.here, "lab:5.0", "SHOWS view host-b 4-5 6");
-    shows(&t.here, "lab:6.0", "SHOWS view host-b 7-7 7");
-    shows(&t.here, "lab:6.1", "SHOWS view host-b 8-8 8");
-    shows(&t.here, "views:2.0", "SHOWS view host-b 9-9 9");
-    shows(&t.here, "lab:7.0", "SHOWS view host-b 3-3 3");
+    shows(&t.here, "lab:4.0", "SHOWS view host-b 1-2 3 RO=1");
+    shows(&t.here, "lab:5.0", "SHOWS view host-b 4-5 6 RO=0");
+    shows(&t.here, "lab:6.0", "SHOWS view host-b 7-7 7 RO=0");
+    shows(&t.here, "lab:6.1", "SHOWS view host-b 8-8 8 RO=0");
+    shows(&t.here, "views:2.0", "SHOWS view host-b 9-9 9 RO=0");
+    shows(&t.here, "lab:7.0", "SHOWS view host-b 3-3 3 RO=1");
     let options = |w: &str| {
         let f = "#{@daneel_host} #{@daneel_target} #{window_panes}";
         t.here
@@ -1400,6 +1406,9 @@ fn a_record_line_that_is_not_one_is_skipped() {
         "lab\t7\t0\t1\trelative/daneel\thost-b\t1-2\t3".to_owned(),
         format!("lab\t7\t0\t1\t{other}\thost-b\t1-2\t3"),
         format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\t-\t-\textra"),
+        // View only is 0 or 1, and nothing after it
+        format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\t-\t-\t1\textra"),
+        format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\t-\t-\t2"),
         // keys: an agent's id may begin with a dash (the wire's); one holding a blank, or a place without its colon, is dropped and the view
         // kept (audit); a place ending in `;` comes back whole (tmux ends a command at a last `;`)
         format!("lab\t20\t0\t1\t{daneel}\thost-b\t20-20\t20\t-x\t-"),

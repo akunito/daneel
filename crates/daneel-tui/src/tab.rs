@@ -28,14 +28,11 @@ pub fn view(
     // agent names it as before, and Close view closes it as before.
     let named = daneel_transport::view_number().unwrap_or_default();
     let here = std::env::var_os("TMUX_PANE").map(|h| h.to_string_lossy().into_owned());
-    // View only (board 45) is this pane's option, never a word of its start command, by which every finder of a view tab knows it (audit): set
-    // with the window that opened it (own::look), in the same tmux command, so it is there before this asks; unset by `i`. Every restart of
-    // the pane (r, found again, the service's retry) is in the mode it is in.
-    let read_only = here.as_deref().is_some_and(|here| {
-        let ro = ["display-message", "-p", "-t", here, "#{@daneel_view_ro}"];
-        daneel_transport::local_tmux(config, &ro, Duration::from_secs(2))
-            .is_some_and(|v| v.trim() == "1")
-    });
+    // View only (board 45), never a word of the start command, by which every finder of a view tab knows it (audit). Fail closed (re-audit):
+    // DANEEL_VIEW_RO=1 in the pane's own environment (own::look's new-window -e, the save filter's restore), which no hook can move to
+    // another pane, and this pane's option @daneel_view_ro, which the header reads and every restart keeps (r, found again, the service's
+    // retry: their process has no such environment); a pane whose mode cannot be told shows nothing, and r asks again.
+    let read_only = view_only(config, here.as_deref());
     if let (false, Some(here)) = (named.is_empty(), &here) {
         let session = format!("_dnl_{named}");
         let set = [
@@ -93,15 +90,18 @@ pub fn view(
             })
             .ok()
     });
-    let ended = daneel_transport::view(
-        config,
-        host,
-        server,
-        pane,
-        &named,
-        read_only,
-        Some(login.clone()),
-    );
+    let ended = match read_only {
+        Ok(read_only) => daneel_transport::view(
+            config,
+            host,
+            server,
+            pane,
+            &named,
+            read_only,
+            Some(login.clone()),
+        ),
+        Err(e) => Ended::Broken(e),
+    };
     let _ = login.send(false);
     drop(login);
     if let Some(rest) = rest {
@@ -120,7 +120,7 @@ pub fn view(
                     ));
                 }
             }
-            return once_more().map(|_| ());
+            return once_more(true).map(|_| ());
         }
         Ended::Broken(e) => (e, true),
         Ended::Gone(e) => (e, false),
@@ -242,7 +242,7 @@ pub fn view(
                 }
                 Event::Key(Key::Char('r')) if again => {
                     drop(terminal);
-                    let Err(e) = once_more();
+                    let Err(e) = once_more(false);
                     return Err(e);
                 }
                 _ => {}
@@ -401,17 +401,46 @@ fn find_again(
         .ok_or_else(|| Error::new(Code::Spawn, "the tab cannot start the view again"))
 }
 
-/// All over again: the terminal can be taken only once in the life of a program.
-fn once_more() -> Result<Infallible, Error> {
+/// View only: `DANEEL_VIEW_RO=1` (set on this pane's option too, or nothing is shown), else this pane's option; `Err` where it cannot be told.
+fn view_only(config: &Config, here: Option<&str>) -> Result<bool, Error> {
+    let env = std::env::var_os(VIEW_RO).is_some_and(|v| v == "1");
+    let Some(here) = here else { return Ok(env) };
+    let unsure = || {
+        Error::new(
+            Code::TmuxDown,
+            "this tab cannot tell whether it is View only: nothing is shown",
+        )
+        .human("r tries again · Enter closes this")
+    };
+    let wait = Duration::from_secs(2);
+    if env {
+        let set = ["set-option", "-p", "-t", here, "@daneel_view_ro", "1"];
+        return daneel_transport::local_tmux(config, &set, wait)
+            .map(|_| true)
+            .ok_or_else(unsure);
+    }
+    let ro = ["display-message", "-p", "-t", here, "#{@daneel_view_ro}"];
+    daneel_transport::local_tmux(config, &ro, wait)
+        .map(|v| v.trim() == "1")
+        .ok_or_else(unsure)
+}
+
+/// The environment's word for View only (own::look, the save filter's restore).
+const VIEW_RO: &str = "DANEEL_VIEW_RO";
+
+/// All over again: the terminal can be taken only once in the life of a program. `typing`: `i` in View only, which drops its word too (its
+/// pane's option is unset already); r keeps it, so a View only whose option could not be set stays one.
+fn once_more(typing: bool) -> Result<Infallible, Error> {
     let fail = |e: std::io::Error| Error::new(Code::Spawn, e.to_string());
     let program = std::env::current_exe().map_err(fail)?;
-    Err(fail(
-        std::process::Command::new(program)
-            .args(std::env::args_os().skip(1))
-            // r is the person's: a prompt may be answered (service.rs retry_views starts a view with it, for nobody to answer one)
-            .env_remove("DANEEL_VIEW_AUTO")
-            .exec(),
-    ))
+    let mut c = std::process::Command::new(program);
+    c.args(std::env::args_os().skip(1))
+        // r is the person's: a prompt may be answered (service.rs retry_views starts a view with it, for nobody to answer one)
+        .env_remove("DANEEL_VIEW_AUTO");
+    if typing {
+        c.env_remove(VIEW_RO);
+    }
+    Err(fail(c.exec()))
 }
 
 /// What the keys do, and whether it tries again by itself (r1b-2c).

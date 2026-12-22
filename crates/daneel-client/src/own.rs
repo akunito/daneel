@@ -217,19 +217,14 @@ fn join_as(
     let pane = pane.to_string();
     // The start command is always `daneel view HOST SERVER PANE`: every finder of a view tab goes by it (VIEW_PANE, VIEW_COMMAND, bar.nix,
     // the agent's save filter). View only is the pane's option, set in this same command, before the view asks for it (tab.rs).
+    // View only also in the pane's own environment: a hook of the person's after new-window (a split, another window chosen) moves where
+    // `set-option -t SESSION:` lands, never that (re-audit); tab.rs takes it first.
     let mut args = Vec::with_capacity(48);
-    args.extend([
-        "new-window",
-        "-t",
-        &session,
-        "-n",
-        &host.name,
-        program,
-        "view",
-        &host.name,
-        server,
-        &pane,
-    ]);
+    args.extend(["new-window", "-t", &session, "-n", &host.name]);
+    if read_only {
+        args.extend(["-e", "DANEEL_VIEW_RO=1"]);
+    }
+    args.extend([program, "view", &host.name, server, &pane]);
     if read_only {
         args.extend([
             ";",
