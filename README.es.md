@@ -286,7 +286,7 @@ Los detalles, las capas de pruebas y la estructura de crates: [docs/design.es.md
 Las fases:
 
 - **R1a — ver, solo lectura**: construida, como se dice arriba; falta ponerla en escritorios reales.
-- **R1b — unirse**: en marcha. Abrir un panel de otro equipo en una pestaña, y cerrarla, está hecho y pasa sus pruebas; lo siguiente son las píldoras con el estado remoto.
+- **R1b — unirse**: en marcha. Abrir un panel de otro equipo en una pestaña, y cerrarla, está hecho y pasa sus pruebas, y también su píldora: la ficha de ese equipo y el estado del agente que hay allí.
 - **Después**: el panel completo, mover y continuar, equipos que respetan el sueño, el móvil, los plugins, Windows y un cliente en contenedor, y un cliente independiente en un dispositivo dedicado.
 
 Cada fase con lo que significa «hecha»: [docs/roadmap.es.md](docs/roadmap.es.md).
