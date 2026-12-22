@@ -144,7 +144,7 @@ impl List {
     }
 
     /// The rule of "seen", as the service already has it: a client shows the item's window; or a done one that no longer is (the panel's `x`,
-    /// a client that showed it, took its mark). One that was answered (an ask now working) stays, with its state now, as does one whose pane
+    /// Mark seen or `daneel seen` took its mark). One that was answered (an ask now working) stays, with its state now, as does one whose pane
     /// is gone.
     pub fn seen(&mut self, host: &str, r: &Reply) {
         if self.items.is_empty() {
