@@ -166,3 +166,59 @@ fn up_and_down_and_how_they_fail() {
     );
     assert!(!running(&fake));
 }
+
+/// DANEEL_LAB_NAME: two labs up at once, each found by its own name, one down while the other stays; a name that is no name is refused
+/// before anything is made (a release check in parts side by side).
+#[test]
+fn two_named_labs_side_by_side() {
+    if daneel_lab::sshd().is_none() {
+        return;
+    }
+    let base = daneel_lab::LabRoot::new("clitwo");
+    std::fs::create_dir_all(base.path()).expect("mkdir");
+    let fake = base.path().join("daneel");
+    daneel_lab::write_program(&fake, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+    let fake_s = fake.to_str().expect("utf-8");
+    let named = |name: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_daneel-lab"))
+            .args(args)
+            .env("DANEEL_LAB_NAME", name)
+            .current_dir(base.path())
+            .output()
+            .expect("spawn daneel-lab")
+    };
+    let pointer_of = |name: &str| {
+        Path::new("/tmp")
+            .join(format!("dt-{}", daneel_sys::uid()))
+            .join(format!("daneel-lab-current-{name}"))
+    };
+    for bad in ["A", "a/b", "ninechars", "a b"] {
+        let o = named(bad, &["up", "--daneel", fake_s]);
+        assert_eq!(o.status.code(), Some(2), "{bad}: {}", said(&o));
+    }
+    let root_of = |name: &str| {
+        PathBuf::from(
+            std::fs::read_to_string(pointer_of(name))
+                .expect("pointer")
+                .trim(),
+        )
+    };
+    for name in ["tw1", "tw2"] {
+        let o = named(name, &["up", "--daneel", fake_s]);
+        assert!(o.status.success(), "up {name}: {}", said(&o));
+    }
+    let (one, two) = (root_of("tw1"), root_of("tw2"));
+    assert!(one != two && one.is_dir() && two.is_dir());
+    let o = named("tw1", &["state"]);
+    assert!(o.status.success(), "state tw1: {}", said(&o));
+    let o = named("tw1", &["down"]);
+    assert!(o.status.success(), "down tw1: {}", said(&o));
+    assert!(!one.exists() && !pointer_of("tw1").exists());
+    assert!(
+        two.is_dir() && pointer_of("tw2").exists(),
+        "tw2 went with tw1"
+    );
+    let o = named("tw2", &["down"]);
+    assert!(o.status.success(), "down tw2: {}", said(&o));
+    assert!(!two.exists() && !pointer_of("tw2").exists());
+}

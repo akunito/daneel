@@ -35,6 +35,8 @@ const HELP: &str = "usage: daneel-lab [--json] COMMAND
   verdict pass|fail TEXT  the run's verdict.json and summary.md
   down                    stop everything, remove the lab, check that nothing is left
 
+DANEEL_LAB_NAME=NAME ([a-z0-9], 1 to 8): a lab of that name, beside the others; every command then works on that one.
+
 Exit status: 0 done, 1 failed, 2 wrong usage.";
 
 const HOSTS: [&str; 4] = ["host-a", "host-b", "here", "outer"];
@@ -84,11 +86,27 @@ fn stop_service(root: &Path) -> Result<(), String> {
     )
 }
 
-/// Where the lab of the last `up` is: in the lab's own folder, never the developer's home.
+/// Where the lab of the last `up` is: in the lab's own folder, never the developer's home. DANEEL_LAB_NAME: a lab of its own beside
+/// another (a release check in parts at once); each `up` has a root of its own already, only this pointer was one.
 fn pointer() -> PathBuf {
-    Path::new("/tmp")
-        .join(format!("dt-{}", daneel_sys::uid()))
-        .join("daneel-lab-current")
+    let dir = Path::new("/tmp").join(format!("dt-{}", daneel_sys::uid()));
+    match lab_name() {
+        Some(n) => dir.join(format!("daneel-lab-current-{n}")),
+        None => dir.join("daneel-lab-current"),
+    }
+}
+
+/// DANEEL_LAB_NAME as it may be: [a-z0-9], 1 to 8 (main refuses any other, so that two labs never share a pointer by a name dropped).
+fn lab_name() -> Option<String> {
+    std::env::var("DANEEL_LAB_NAME")
+        .ok()
+        .filter(|n| !n.is_empty())
+}
+
+fn lab_name_ok(n: &str) -> bool {
+    (1..=8).contains(&n.len())
+        && n.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
 }
 
 struct Lab {
@@ -623,6 +641,12 @@ fn main() -> ExitCode {
     if words.is_empty() || words[0] == "help" || words[0] == "--help" {
         println!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    if let Some(n) = lab_name()
+        && !lab_name_ok(&n)
+    {
+        eprintln!("daneel-lab: DANEEL_LAB_NAME is [a-z0-9], 1 to 8: {n:?}");
+        return ExitCode::from(2);
     }
     match run(json, &words) {
         Ok(v) => {
