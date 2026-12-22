@@ -22,9 +22,7 @@ fn configure(root: &Path) {
     std::fs::create_dir_all(&dir).expect("mkdir");
     std::fs::create_dir_all(root.join("r")).expect("mkdir");
     let ssh = root.join("ssh");
-    std::fs::write(&ssh, "#!/bin/sh\nexec sleep 1000\n").expect("write");
-    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    daneel_lab::write_program(&ssh, "#!/bin/sh\nexec sleep 1000\n");
     std::fs::write(
         dir.join("config.toml"),
         format!(

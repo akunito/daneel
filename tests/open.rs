@@ -1397,12 +1397,7 @@ fn u_undoes_another_machines_rename_and_seen() {
         "#!/bin/sh\ncase \"$1\" in retitle) echo 'ERR unknown_verb'; exit 2 ;; esac\nexec sh {} \"$@\"\n",
         bin.join("daneel-agent.real").display()
     );
-    std::fs::write(bin.join("daneel-agent.next"), wrapper).expect("write");
-    std::fs::set_permissions(
-        bin.join("daneel-agent.next"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&bin.join("daneel-agent.next"), &wrapper);
     std::fs::rename(bin.join("daneel-agent.next"), bin.join("daneel-agent")).expect("mv");
     d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
     d.out.press_when("lab:0", "Rename…", &["r"]);
@@ -1433,9 +1428,7 @@ fn verbs(d: &Desk, host: &str) -> impl Fn(&str) -> usize {
         real.display()
     );
     let next = bin.join("daneel-agent.next");
-    std::fs::write(&next, wrapper).expect("write");
-    std::fs::set_permissions(&next, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    daneel_lab::write_program(&next, &wrapper);
     std::fs::rename(&next, bin.join("daneel-agent")).expect("mv");
     move |verb| {
         std::fs::read_to_string(&log)
@@ -2606,20 +2599,14 @@ fn prefix_a_goes_down_the_queue() {
         .find(|p| p.exists())
         .expect("a tmux on PATH");
     let stand_in = wrap.join("tmux");
-    std::fs::write(
+    daneel_lab::write_program(
         &stand_in,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \" $* \" in *\" list-clients \"*) [ -e {0}/slow ] && sleep 1.2 ;; esac\nexec {1} \"$@\"\n",
             wrap.display(),
             real.display()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(
-        &stand_in,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    );
     let next = format!(
         "PATH={}:$PATH DANEEL_CLIENT='#{{client_name}}' {} next",
         wrap.display(),
@@ -3318,12 +3305,7 @@ fn mark_all_done_seen_marks_every_machines() {
         asked.display(),
         bin.join("daneel-agent.real").display()
     );
-    std::fs::write(bin.join("daneel-agent.next"), wrapper).expect("write");
-    std::fs::set_permissions(
-        bin.join("daneel-agent.next"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&bin.join("daneel-agent.next"), &wrapper);
     std::fs::rename(bin.join("daneel-agent.next"), bin.join("daneel-agent")).expect("mv");
     let out = d.lab.daneel(&["seen", "--all"]).output().expect("run");
     let err = String::from_utf8_lossy(&out.stderr);

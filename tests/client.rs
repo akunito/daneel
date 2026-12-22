@@ -1101,9 +1101,7 @@ fn doctor_warns_of_a_key_that_logs_in_for_the_pollers() {
         "#!/bin/sh\necho \"$*\" >> '{}'\ncase \" $* \" in *' -G '*) exit 1 ;; esac\nexec ssh \"$@\"\n",
         log.display()
     );
-    std::fs::write(&mute, script).expect("write");
-    std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("mode");
+    daneel_lab::write_program(&mute, &script);
     let (rc, names, said) = doctor(
         "client_key",
         one,

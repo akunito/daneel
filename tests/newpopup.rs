@@ -440,19 +440,13 @@ fn the_time_counts_from_enter() {
         .and_then(|p| std::env::split_paths(&p).find(|d| d.join("tmux").is_file()))
         .expect("tmux on the PATH")
         .join("tmux");
-    std::fs::write(
-        slow.join("tmux"),
-        format!(
+    daneel_lab::write_program(
+        &slow.join("tmux"),
+        &format!(
             "#!/bin/sh\ncase \"$*\" in *new-window*) sleep 0.6 ;; esac\nexec '{}' \"$@\"\n",
             real.display()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(
-        slow.join("tmux"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    );
     let folder = l.me.root().join("home/proj");
     let line = format!(
         "PATH='{}':$PATH {} new --popup --on host-b '{}'; exec sleep 1000",

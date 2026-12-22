@@ -172,7 +172,7 @@ fn a_host_for_a_person_is_parked_until_something_changes() {
     let _s = l.service();
     l.wait("both hosts", served);
     let agent = l.h.path("host-a/bin/daneel-agent");
-    let good = std::fs::read(&agent).expect("agent");
+    let good = std::fs::read_to_string(&agent).expect("agent");
     std::fs::remove_file(&agent).expect("rm");
     l.wait("no agent", |v| {
         host(v, "host-a")
@@ -226,9 +226,7 @@ fn a_host_for_a_person_is_parked_until_something_changes() {
     std::fs::create_dir_all(l.h.path(".ssh")).expect("mkdir");
     std::fs::write(l.h.path(".ssh/known_hosts"), "# changed\n").expect("write");
     tried("a change of known_hosts", before);
-    std::fs::write(&agent, good).expect("write");
-    std::fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    daneel_lab::write_program(&agent, &good);
     let o = l.daneel(&["connect", "host-a"]).output().expect("spawn");
     assert!(o.status.success(), "{o:?}");
     l.wait("mended", |v| ok(v, "host-a"));
@@ -1026,12 +1024,7 @@ fn reload_restarts_the_user_service_and_nothing_else() {
         s = said.display(),
         r = rc_file.display()
     );
-    std::fs::write(bin.join("systemctl"), fake).expect("write");
-    std::fs::set_permissions(
-        bin.join("systemctl"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&bin.join("systemctl"), &fake);
     let path = format!(
         "{}:{}",
         bin.display(),

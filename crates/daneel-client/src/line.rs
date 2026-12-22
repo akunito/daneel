@@ -648,12 +648,7 @@ mod tests {
             s.t.sock(),
             out.display()
         );
-        std::fs::write(&program, text).expect("write");
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("chmod");
+        daneel_lab::write_program(&program, &text);
         let program = program.to_str().expect("UTF-8");
         let line = || ShellLine::new([program, "arg", HOSTILE, LINES]);
         let popup = || Popup {

@@ -600,17 +600,14 @@ fn apply_reloads_a_running_service_by_itself() {
     std::fs::write(runtime.join("systemd/private"), "").expect("write");
     let calls = root.join("systemctl-said");
     let fake = bin.join("systemctl");
-    std::fs::write(
+    daneel_lab::write_program(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$*\" >>'{0}'\ncase \"$*\" in *restart*) mkdir '{1}.busy' || echo OVERLAP >>'{0}'; if [ -f '{1}' ]; then sleep 1; fi; while [ -f '{1}.hang' ]; do sleep 0.1; done; rmdir '{1}.busy'; echo done >>'{0}' ;; esac\n",
             calls.display(),
             root.join("slow").display()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     let env = format!(
         "DANEEL_CLIENT=x TMUX=/x,1,0 XDG_RUNTIME_DIR='{}' PATH='{}':$PATH",
         runtime.display(),
@@ -745,16 +742,13 @@ fn apply_reloads_a_running_service_by_itself() {
     // R with a configuration that somebody broke meanwhile: its command says so to the popup, not as tmux's message over it
     let asked = root.join("tmux-said");
     let fake = bin.join("tmux");
-    std::fs::write(
+    daneel_lab::write_program(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$*\" >>'{}'\ncase \"$*\" in *list-clients*) echo '$0 80 24 x' ;; *) echo 1 ;; esac\n",
             asked.display()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     let good = p.file("config.toml");
     std::fs::write(p.dir.join("config.toml"), format!("bogus_key = 1\n{good}")).expect("write");
     p.send(&["R"]);
@@ -818,16 +812,13 @@ fn a_reload_goes_by_the_files_as_they_are_when_the_service_is_back() {
     std::fs::write(runtime.join("systemd/private"), "").expect("write");
     std::fs::write(dir.join("config.toml"), SHARED).expect("write");
     let fake = bin.join("systemctl");
-    std::fs::write(
+    daneel_lab::write_program(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \"$*\" in *restart*) printf '[poll]\\ninterval_ms = 3000\\n' >>'{}' ;; esac\n",
             dir.join("config.toml").display()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     let l = std::os::unix::net::UnixListener::bind(runtime.join("daneel/s/client")).expect("bind");
     std::thread::spawn(move || {
         // the settings are in the question: the first ones are not the service's any more

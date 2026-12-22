@@ -160,7 +160,7 @@ impl Hosts {
             .find(|f| f.is_file())
             .expect("tmux on PATH");
         let file = dir.join("tmux");
-        write(
+        crate::write_program(
             &file,
             &format!(
                 "#!/bin/sh\np=; s=; for a; do [ \"$p\" = -S ] && s=$a && break; p=$a; done\ncase $s in *..*) ;; {0}/*) exec {1} \"$@\" ;; esac\necho \"tmux $*\" >>{0}/refused\nexit 97\n",
@@ -168,7 +168,6 @@ impl Hosts {
                 real.display()
             ),
         );
-        executable(&file);
     }
 
     /// PATH for the program under test.
@@ -355,11 +354,6 @@ fn tools(path: &std::ffi::OsStr) -> std::ffi::OsString {
 
 fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("write lab file");
-}
-
-fn executable(path: &Path) {
-    let x = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(path, x).expect("chmod");
 }
 
 fn keygen(path: &Path) {

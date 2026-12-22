@@ -1202,13 +1202,10 @@ mod offered_tests {
             lab.path().join("c.toml"),
             lab.path().join("ran"),
         );
-        std::fs::write(
+        daneel_lab::write_program(
             &prog,
-            format!("#!/bin/sh\n: >{}\necho 'OK unseen'\n", ran.display()),
-        )
-        .expect("write");
-        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .expect("chmod");
+            &format!("#!/bin/sh\n: >{}\necho 'OK unseen'\n", ran.display()),
+        );
         std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
         let config = daneel_core::config::load_file(&conf).expect("config");
         let host = Host {
@@ -1319,7 +1316,9 @@ mod offered_tests {
         let ended = |c: &str, how: How| {
             std::fs::write(&code, c).expect("write");
             let e = view(&config, &host, "1-2", "3", "4", how, None);
-            (e, std::fs::read_to_string(&said).expect("said"))
+            let text =
+                std::fs::read_to_string(&said).unwrap_or_else(|x| panic!("said: {x}; {e:?}"));
+            (e, text)
         };
         let (e, call) = ended("24", How::Look);
         assert!(matches!(e, Ended::Typing), "{e:?}");
@@ -1358,13 +1357,10 @@ mod offered_tests {
             lab.path().join("c.toml"),
             lab.path().join("ran"),
         );
-        std::fs::write(
+        daneel_lab::write_program(
             &prog,
-            format!("#!/bin/sh\n: >{}\necho 'OK renamed'\n", ran.display()),
-        )
-        .expect("write");
-        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .expect("chmod");
+            &format!("#!/bin/sh\n: >{}\necho 'OK renamed'\n", ran.display()),
+        );
         std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
         let config = daneel_core::config::load_file(&conf).expect("config");
         let host = Host {
@@ -1519,9 +1515,7 @@ mod tests {
         let lab = daneel_lab::LabRoot::new("exporttimeout");
         std::fs::create_dir_all(lab.path()).expect("mkdir");
         let (prog, conf) = (lab.path().join("slow-ssh"), lab.path().join("c.toml"));
-        std::fs::write(&prog, "#!/bin/sh\nexec sleep 5\n").expect("write");
-        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-            .expect("chmod");
+        daneel_lab::write_program(&prog, "#!/bin/sh\nexec sleep 5\n");
         std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
         let config = daneel_core::config::load_file(&conf).expect("config");
         let host = Host {

@@ -32,9 +32,7 @@ impl Lab {
             "#!/bin/sh\nfor a; do case $a in host-?) echo \"$a\" >>'{}' ;; esac; done\nexec ssh \"$@\"\n",
             h.path("calls").display()
         );
-        std::fs::write(&ssh, script).expect("write");
-        std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        daneel_lab::write_program(&ssh, &script);
         std::fs::create_dir_all(h.path("c/daneel")).expect("mkdir");
         let config = format!(
             r#"{{"hosts":{{"host-a":{{}},"host-b":{{}}}},"ssh":{{"config":"{}","program":"{}"}},"poll":{poll}{}}}"#,

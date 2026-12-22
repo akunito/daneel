@@ -682,13 +682,10 @@ fn history_tells_a_gone_pane_from_a_tmux_error() {
     let _sock = std::os::unix::net::UnixListener::bind(dir.join("sock")).expect("bind");
     let run = |says: &str| {
         let tmux = dir.join("bin/tmux");
-        std::fs::write(
+        daneel_lab::write_program(
             &tmux,
-            format!("#!/bin/sh\ncat >&2 <<'E'\n{says}\nE\nexit 1\n"),
-        )
-        .expect("write");
-        std::fs::set_permissions(&tmux, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+            &format!("#!/bin/sh\ncat >&2 <<'E'\n{says}\nE\nexit 1\n"),
+        );
         let path = format!(
             "{}:{}",
             dir.join("bin").display(),
@@ -993,16 +990,10 @@ fn new_makes_a_window_as_asked() {
     let bin = s.root().join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let ran = s.root().join("claude-ran");
-    std::fs::write(
-        bin.join("claude"),
-        format!("#!/bin/sh\ntouch '{}'\nexec sleep 1000\n", ran.display()),
-    )
-    .expect("write");
-    std::fs::set_permissions(
-        bin.join("claude"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(
+        &bin.join("claude"),
+        &format!("#!/bin/sh\ntouch '{}'\nexec sleep 1000\n", ran.display()),
+    );
     let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .filter(|d| {
             !["claude", "opencode", "codex"]
@@ -1305,12 +1296,7 @@ fn dirs_says_what_it_left_out() {
     ]);
     let bin = s.root().join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
-    std::fs::write(bin.join("opencode"), "#!/bin/sh\n").expect("write");
-    std::fs::set_permissions(
-        bin.join("opencode"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&bin.join("opencode"), "#!/bin/sh\n");
     let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .filter(|d| {
             !["claude", "opencode", "codex"]
@@ -1611,20 +1597,14 @@ fn new_starts_what_it_checked() {
             .stdout,
     )
     .expect("utf-8");
-    std::fs::write(
-        shim.join("tmux"),
-        format!(
+    daneel_lab::write_program(
+        &shim.join("tmux"),
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >>'{}'\nexec '{}' \"$@\"\n",
             root.join("argv").display(),
             real_tmux.trim()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(
-        shim.join("tmux"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    );
     let bare: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
         .filter(|d| {
             !["claude", "opencode", "codex"]
@@ -1671,12 +1651,7 @@ fn new_starts_what_it_checked() {
     let real = std::fs::canonicalize(root.join("real")).expect("real");
     assert_eq!(asked[at + 1], real.to_str().expect("UTF-8"), "{argv}");
     // a claude in the folder, and a PATH that would find it there: . first, or an empty entry
-    std::fs::write(root.join("real/claude"), "#!/bin/sh\ntouch planted\n").expect("write");
-    std::fs::set_permissions(
-        root.join("real/claude"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&root.join("real/claude"), "#!/bin/sh\ntouch planted\n");
     let dot = std::env::join_paths(
         std::iter::once(std::path::PathBuf::from(".")).chain(bare.iter().cloned()),
     )
@@ -1706,12 +1681,7 @@ fn new_starts_what_it_checked() {
     // . first and a claude in both places: tmux is given the absolute one (re-audit: with the bare word the tests above still passed)
     let good = root.join("good");
     std::fs::create_dir_all(&good).expect("mkdir");
-    std::fs::write(good.join("claude"), "#!/bin/sh\nexec sleep 1000\n").expect("write");
-    std::fs::set_permissions(
-        good.join("claude"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&good.join("claude"), "#!/bin/sh\nexec sleep 1000\n");
     let both = std::env::join_paths(
         [shim.clone(), std::path::PathBuf::from("."), good.clone()]
             .into_iter()
@@ -1752,12 +1722,7 @@ fn new_starts_what_it_checked() {
     // one found at a path with a blank: default-shell -c would split it
     let blank = root.join("b in");
     std::fs::create_dir_all(&blank).expect("mkdir");
-    std::fs::write(blank.join("claude"), "#!/bin/sh\n").expect("write");
-    std::fs::set_permissions(
-        blank.join("claude"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&blank.join("claude"), "#!/bin/sh\n");
     let spaced =
         std::env::join_paths(std::iter::once(blank).chain(bare.iter().cloned())).expect("PATH");
     let o = agent(
@@ -1972,13 +1937,10 @@ fn seen_and_rename_tell_a_tmux_error_from_another_server() {
     std::fs::create_dir_all(dir.join("bin")).expect("mkdir");
     let _sock = std::os::unix::net::UnixListener::bind(dir.join("sock")).expect("bind");
     let tmux = dir.join("bin/tmux");
-    std::fs::write(
+    daneel_lab::write_program(
         &tmux,
         "#!/bin/sh\necho 'protocol version mismatch (client 8, server 7)' >&2\nexit 1\n",
-    )
-    .expect("write");
-    std::fs::set_permissions(&tmux, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     let path = format!(
         "{}:{}",
         dir.join("bin").display(),

@@ -1412,16 +1412,13 @@ fn the_desktop_is_told_what_waits() {
     let fail_once = format!("if [ -f '{0}' ]; then rm '{0}'; exit 1; fi", fail.display());
     for (name, out) in [("notify-send", "echo 7"), ("busctl", fail_once.as_str())] {
         let file = l.h.path("guard").join(name);
-        std::fs::write(
+        daneel_lab::write_program(
             &file,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"{name} $*\" >>'{}'\n{out}\n",
                 said.display()
             ),
-        )
-        .expect("write");
-        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        );
     }
     l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
     l.h.tmux("outer", &["new-window", "-d"]);
@@ -1549,8 +1546,7 @@ fn the_line_is_only_as_good_as_its_service() {
     l.set_state("host-a", "ask");
     // bar.rows_max: the layout (here a script that counts its runs) runs again when the one there was made for another value, and only then.
     let (ran, layout) = (l.h.path("rows-ran"), l.h.path("rows.sh"));
-    std::fs::write(&layout, format!("#!/bin/sh\necho >>{}\n", ran.display())).unwrap();
-    std::fs::set_permissions(&layout, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    daneel_lab::write_program(&layout, &format!("#!/bin/sh\necho >>{}\n", ran.display()));
     let layout = layout.to_str().unwrap();
     l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows", layout]);
     l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows_at", "3"]);
@@ -2275,16 +2271,13 @@ fn a_desktop_notification_is_in_the_missed_list() {
     let said = l.h.path("notified");
     for (name, out) in [("notify-send", "echo 7"), ("busctl", "true")] {
         let file = l.h.path("guard").join(name);
-        std::fs::write(
+        daneel_lab::write_program(
             &file,
-            format!(
+            &format!(
                 "#!/bin/sh\necho \"{name} $*\" >>'{}'\n{out}\n",
                 said.display()
             ),
-        )
-        .expect("write");
-        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        );
     }
     l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
     l.h.tmux("outer", &["new-window", "-d"]);
@@ -2368,9 +2361,7 @@ fn buttons_lab_with(
         ("busctl", busctl.as_str()),
     ] {
         let file = l.h.path("guard").join(name);
-        std::fs::write(&file, body).expect("write");
-        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        daneel_lab::write_program(&file, body);
     }
     l.h.tmux("outer", &["set-option", "-g", "remain-on-exit", "on"]);
     l.h.tmux("outer", &["new-window", "-d"]);

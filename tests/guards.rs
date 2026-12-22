@@ -317,12 +317,7 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
         ),
     ] {
         std::fs::create_dir_all(s.0.join("lab")).expect("mkdir");
-        std::fs::write(s.0.join(file), text).expect("write");
-        std::fs::set_permissions(
-            s.0.join(file),
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("chmod");
+        daneel_lab::write_program(&s.0.join(file), text);
     }
     let git = |args: &[&str]| {
         let id = [
@@ -512,12 +507,7 @@ fn no_file_of_a_commit_is_left_out() {
         "#!/bin/sh\ncase $1 in diff-tree) exit 128 ;; esac\nexec {} \"$@\"\n",
         real.display()
     );
-    std::fs::write(bin.join("git"), fake).expect("write");
-    std::fs::set_permissions(
-        bin.join("git"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .expect("chmod");
+    daneel_lab::write_program(&bin.join("git"), &fake);
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH"));
     assert!(!scan(Some(&path)).status.success());
     std::fs::remove_dir_all(&bin).expect("rm");
