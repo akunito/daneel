@@ -206,17 +206,18 @@ fn it_shows_the_window_and_passes_the_keys() {
     // `cat` gives back what it gets: C-b is not the prefix there.
     t.sees("^Bdx");
     // What was done has been seen.
-    t.there.wait(
-        &["show-options", "-pqv", "-t", "lab:1", "@claude"],
-        str::is_empty,
-    );
+    t.there
+        .wait(&["show-options", "-pqv", "-t", "lab:1", "@claude"], |v| {
+            v.trim() == "idle"
+        });
     let title = |want: &str| {
         t.here.wait(
             &["display-message", "-p", "-t", "lab:0", "#{pane_title}"],
             |g| g == want,
         );
     };
-    title("|second");
+    // seen leaves it idle, its agent's still (Panel release check F2), and the title says it
+    title("idle|second");
     claude("ask");
     title("ask|second");
     claude("");

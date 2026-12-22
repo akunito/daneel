@@ -1179,11 +1179,12 @@ fn the_panel_marks_seen_and_renames_another_machines_pane() {
         "host-b",
         &["display-message", "-p", "-t", "main:1", "#{@claude}"],
     );
-    assert_eq!(claude.trim(), "", "host-b's own tmux");
+    assert_eq!(claude.trim(), "idle", "host-b's own tmux");
 }
 
 /// The row of host-b's main:1 under host-b's name, as an agent's with no state.
-const AGENT_ROW: &str = "1 x'$(x) #{pid}  claude";
+// three spaces before it: the preview's title says "host-b 1 x'$(x)" (the test once took that for the row); an idle row shows the title after it
+const AGENT_ROW: &str = "   1 x'$(x) #{pid}";
 
 /// Panel release check F2: a pane that runs an agent stays a row once its done is seen (no state, out of NEED YOU), so that its view can still be
 /// closed from the row menu; before, seen unset its state and the row went, Close view with it. The agent is one by its name as tmux reads it
@@ -1243,7 +1244,11 @@ fn a_seen_agent_stays_a_row_and_its_view_closes_from_it() {
     d.out.press_when("lab:0", "host-b 1 x'$(x)", &["."]);
     d.out.press_when("lab:0", "Mark seen", &["x"]);
     d.sees(0, "seen: it no longer waits");
-    assert_eq!(of("#{@claude}"), "", "host-b's own tmux");
+    assert_eq!(
+        of("#{@claude}"),
+        "idle",
+        "host-b's own tmux: its agent's still"
+    );
     d.lab.wait("seen", done(0));
     // listed still, under its host and not NEED YOU, with no state
     let row = || {
@@ -1270,26 +1275,28 @@ fn a_seen_agent_stays_a_row_and_its_view_closes_from_it() {
     d.sees(0, "THIS IS host-b");
     d.here(&["select-window", "-t", "main:5"]);
     row();
-    // the view's tab moved the list under the cursor (model.rs SLID): the first key may only say so, and then the next is meant
+    // the view's tab moved the list under the cursor (model.rs SLID): the first key may only say so, and then the next is meant. Pressed at
+    // most once more (audit: a second press while the capture was old closed the menu the first one opened)
     d.out.press_when("lab:0", AGENT_ROW, &["Home"]);
     d.out.press_when("lab:0", AGENT_ROW, &["."]);
-    daneel_lab::until(
-        "the row menu",
+    let first = daneel_lab::until(
+        "the row menu, or the slide said",
         std::time::Duration::from_secs(5),
         std::time::Duration::from_millis(20),
         || {
             let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
-            if t.contains("Close view") {
-                Ok(())
-            } else if t.contains("press again for this one") {
-                d.out
-                    .press_when("lab:0", "press again for this one", &["."]);
-                Err(t)
+            if t.contains("Close view") || t.contains("press again for this one") {
+                Ok(t)
             } else {
                 Err(t)
             }
         },
     );
+    if !first.contains("Close view") {
+        d.out
+            .press_when("lab:0", "press again for this one", &["."]);
+        d.sees(0, "Close view");
+    }
     d.out.press_when("lab:0", "Close view", &["X"]);
     d.no_view("host-b");
 }
@@ -1355,7 +1362,7 @@ fn u_undoes_another_machines_rename_and_seen() {
     d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
     d.out.press_when("lab:0", "Mark seen", &["x"]);
     d.sees(0, "seen: it no longer waits");
-    assert_eq!(there("[#{@claude}]"), "[]");
+    assert_eq!(there("[#{@claude}]"), "[idle]");
     d.out.press_when("lab:0", "no longer waits", &["u"]);
     d.sees(0, "undone: done again");
     let undone = std::time::Instant::now();
@@ -2780,7 +2787,7 @@ fn mark_seen_from_a_tab() {
     // the log has the command: its # doubled, as tmux draws a message
     d.said("web ##x · seen");
     d.wait(&["display-message", "-p", "-t", &w, "[#{@claude}]"], |v| {
-        v.trim() == "[]"
+        v.trim() == "[idle]"
     });
     // busy: nothing to mark, and it stays busy
     d.here(&["set-option", "-p", "-t", &w, "@claude", "busy"]);
@@ -2882,7 +2889,7 @@ fn mark_seen_from_a_view_tab_marks_it_there() {
         "host-b",
         &["display-message", "-p", "-t", "main:1", "[#{@claude}]"],
     );
-    assert_eq!(claude.trim(), "[]", "host-b's own tmux");
+    assert_eq!(claude.trim(), "[idle]", "host-b's own tmux");
     // nothing done there any more: said so, nothing changed
     let out = d.lab.daneel(&["seen", &w]).output().expect("run");
     assert!(
@@ -2947,7 +2954,7 @@ fn mark_all_done_seen_marks_every_machines() {
         ("host-a", "main:1"),
         ("here", "main:0"),
     ] {
-        assert_eq!(claude(h, w), "[]", "{h} {w}");
+        assert_eq!(claude(h, w), "[idle]", "{h} {w}");
     }
     // host-b refuses this command's logins, a user it does not have, and only them (OWN_ONLY: under load the service makes a new connection
     // too and reads the edited file: 2 refused logins, measured)
@@ -2968,7 +2975,7 @@ fn mark_all_done_seen_marks_every_machines() {
     let log = std::fs::read_to_string(d.lab.h.path("host-b").join("sshd.log")).expect("sshd.log");
     assert_eq!(log.matches("Invalid user nobody-here").count(), 1, "{log}");
     assert_eq!(claude("host-b", "main:2"), "[done]");
-    assert_eq!(claude("host-a", "main:1"), "[]");
+    assert_eq!(claude("host-a", "main:1"), "[idle]");
     // a failure of the host's that is no refusal stops it too (audit: a dead host cost 20 s a pane): its agent's seen says its tmux is down,
     // and it is asked once (the service's snapshot goes on as it was, put in place atomically: it polls meanwhile)
     std::fs::write(d.lab.h.ssh_config(), &good).expect("write");

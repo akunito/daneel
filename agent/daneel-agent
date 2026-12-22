@@ -21,7 +21,8 @@
 #                                     status 0, 2 refused (ERR bad_name, no_view, no_client, clients, not_that_client, no_server), 1 no tmux
 #                                     or no user id. Over the
 #                                     user's own login only: never on the forced key's list
-#   daneel-agent seen SERVER PANE     Panel item 5: the pane's `@claude` is unset where it is `done`, only on that server (one tmux call, the check
+#   daneel-agent seen SERVER PANE     Panel item 5: the pane's `@claude` is set to `idle` where it is `done` (an agent's still: Panel release check
+#                                     F2), only on that server (one tmux call, the check
 #                                     in it). Prints `OK seen` or `OK not_done`; exit status 0, 20 another server by now, 21 no such pane, 22 no
 #                                     server answers, 2 refused (ERR bad_server, bad_pane), 1 a tmux failure. Over the user's own login only
 #   daneel-agent rename SERVER PANE NAME
@@ -29,7 +30,8 @@
 #                                     status as seen's, ERR bad_name for a name with a control character or not one word. Over the user's own login
 #                                     only
 #   daneel-agent unseen SERVER PANE COMMAND
-#                                     item 14, undo of seen: the pane's `@claude` is set to `done` again only on that server, where it is unset and
+#                                     item 14, undo of seen: the pane's `@claude` is set to `done` again only on that server, where it is idle (or
+#                                     unset, as a seen of before left it) and
 #                                     COMMAND (letters, digits, `._+-`, at most 64) is in front of it (one tmux call, the check in it). Prints
 #                                     `OK unseen` or `OK changed`; exit status as seen's, ERR bad_command. Over the user's own login only
 #   daneel-agent retitle SERVER PANE NAME
@@ -225,9 +227,9 @@ view_on() {
 		set-hook -t "=$view:" client-detached "kill-session -t '=$view:'" \; \
 		set-hook -t "=$view:" session-renamed "kill-session -t '=${view}_'" \; \
 		set-hook -t "=$view:" client-attached '' \; \
-		set-hook -t "=$view:" client-focus-in "if-shell -F '$VIEW_SEEN' 'set-option -p -u @claude'" \; \
+		set-hook -t "=$view:" client-focus-in "if-shell -F '$VIEW_SEEN' 'set-option -p @claude idle'" \; \
 		set-hook -t "=$view:" client-session-changed "if-shell -F '#{e|>|:#{session_attached},1}' { run-shell -C \"switch-client -c '#{hook_client}' -t '\\$from'\" }" \; \
-		if-shell -F -t "=$view:" "$VIEW_SEEN" "set-option -p -u -t '%$4' @claude" \; \
+		if-shell -F -t "=$view:" "$VIEW_SEEN" "set-option -p -t '%$4' @claude idle" \; \
 		select-pane -t "%$4" \; \
 		if-shell -F "$ro" "$LOOK" \; \
 		attach-session -E -f "$flags" -t "=$view"
@@ -376,7 +378,7 @@ seen_on() {
 	# 3.8a, as on 3.7b), so the condition names the pane too. And it holds the server's id: a pane of another server with this number keeps its own.
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
 	found=$($limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; list-panes -a -f "#{==:#{pane_id},%$4}" -F 'p#{@claude}' \; \
-		if-shell -F -t "%$4" "#{&&:#{==:#{pane_id},%$4},#{&&:#{==:#{pid}-#{start_time},$3},#{==:#{@claude},done}}}" "set-option -p -u -t %$4 @claude" 2>&1)
+		if-shell -F -t "%$4" "#{&&:#{==:#{pane_id},%$4},#{&&:#{==:#{pid}-#{start_time},$3},#{==:#{@claude},done}}}" "set-option -p -t %$4 @claude idle" 2>&1)
 	rc=$?
 	mark_found || return 1
 	case ${found_rest%%"$NL"*} in
@@ -459,12 +461,12 @@ unseen_on() {
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
 	found=$($limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
 		list-panes -a -f "#{==:#{pane_id},%$4}" -F 'p#{@claude}|#{pane_current_command}' \; \
-		if-shell -F -t "%$4" "#{&&:#{==:#{pane_id},%$4},#{&&:#{==:#{pid}-#{start_time},$3},#{&&:#{==:#{@claude},},#{==:#{pane_current_command},$5}}}}" \
+		if-shell -F -t "%$4" "#{&&:#{==:#{pane_id},%$4},#{&&:#{==:#{pid}-#{start_time},$3},#{&&:#{||:#{==:#{@claude},},#{==:#{@claude},idle}},#{==:#{pane_current_command},$5}}}}" \
 		"set-option -p -t %$4 @claude done" 2>&1)
 	rc=$?
 	mark_found || return 1
 	case ${found_rest%%"$NL"*} in
-	"p|$5") printf 'OK unseen\n' ;;
+	"p|$5" | "pidle|$5") printf 'OK unseen\n' ;;
 	p*) printf 'OK changed\n' ;;
 	*) exit 21 ;;
 	esac

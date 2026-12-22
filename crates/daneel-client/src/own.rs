@@ -478,7 +478,7 @@ pub fn settings_later(config: &Config) -> Result<(), &'static str> {
 pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    popup_later(config, &crate::menu::fix_popup(program, at, true))
+    popup_later(config, &crate::menu::fix_popup(program, at, Some("panel")))
 }
 
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
@@ -933,8 +933,8 @@ fn end_there(config: &Config, host: &str, server: &str, view: &str) -> &'static 
     }
 }
 
-/// Item 14: one that `seen` marked is done again, only if it is as seen left it: on the server with that number, its @claude still unset,
-/// and the same command in front (audit: an agent that ends unsets @claude too, and a shell would read done).
+/// Item 14: one that `seen` marked is done again, only if it is as seen left it: on the server with that number, its @claude idle (or unset,
+/// as a seen of before left it), and the same command in front (audit: an agent that ends unsets @claude too, and a shell would read done).
 pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<(), &'static str> {
     let id = format!("%{pane}");
     let look = [
@@ -949,13 +949,15 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
     if !out.starts_with(&format!("{server}\t{id}\t")) {
         return Err("that pane is gone");
     }
-    if out != format!("{server}\t{id}\t\t{command}") {
+    if out != format!("{server}\t{id}\t\t{command}")
+        && out != format!("{server}\t{id}\tidle\t{command}")
+    {
         return Err("it has changed since: left as it is");
     }
     // looked at again where it is set: the pane id in the condition too, as display-message and if-shell -F of a pane that is gone do not
     // fail (measured on 3.8a)
     let is = format!(
-        "#{{&&:#{{==:#{{pid}},{server}}},#{{&&:#{{==:#{{pane_id}},{id}}},#{{==:#{{@claude}},}}}}}}"
+        "#{{&&:#{{==:#{{pid}},{server}}},#{{&&:#{{==:#{{pane_id}},{id}}},#{{||:#{{==:#{{@claude}},}},#{{==:#{{@claude}},idle}}}}}}}}"
     );
     let set = format!("set-option -p -t {id} @claude done");
     let args = ["if-shell", "-F", "-t", &id, &is, &set];
@@ -964,12 +966,13 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
         .ok_or("that pane is gone")
 }
 
-/// One that is done has been seen. Only if it still is: `Some` with the command in front of it, for undo, when it was done and is seen
+/// One that is done has been seen: idle, its agent's still (Panel release check F2: unset, it was taken for a shell and left the panel, and a
+/// wrapper's pane shows the shell's name, `zsh -c "…claude…; exec zsh"`, bar.nix). Only if it still is: `Some` with the command in front of it, for undo, when it was done and is seen
 /// now; `None` when it was no longer done (audit: the panel's answer may be two seconds old).
 pub fn seen(config: &Config, server: i64, pane: i64) -> Result<Option<String>, &'static str> {
     let id = format!("%{pane}");
     let is = format!("#{{&&:#{{==:#{{pid}},{server}}},#{{==:#{{@claude}},done}}}}");
-    let unset = format!("set-option -p -u -t {id} @claude");
+    let idle = format!("set-option -p -t {id} @claude idle");
     // Neither of the two fails for a pane that is gone (measured on 3.7b). What it was is printed before if-shell acts, in the same call.
     let args = [
         "display-message",
@@ -979,7 +982,7 @@ pub fn seen(config: &Config, server: i64, pane: i64) -> Result<Option<String>, &
         "#{pid}\t#{pane_id}\t#{@claude}\t#{pane_current_command}",
         ";",
     ];
-    let set = ["if-shell", "-F", "-t", &id, &is, &unset];
+    let set = ["if-shell", "-F", "-t", &id, &is, &idle];
     let out =
         local_tmux(config, &[&args[..], &set].concat(), DEADLINE).ok_or("that pane is gone")?;
     let out = out.strip_suffix('\n').unwrap_or(&out);
@@ -1327,7 +1330,7 @@ pub fn seen_tab(config: &Config, window: &str) -> Result<String, Error> {
     }
     local_tmux(
         config,
-        &["set-option", "-pu", "-t", pane, "@claude"],
+        &["set-option", "-p", "-t", pane, "@claude", "idle"],
         DEADLINE,
     )
     .ok_or_else(|| Error::new(Code::TmuxDown, "tmux does not answer"))?;
@@ -1451,12 +1454,12 @@ pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
     if done.is_empty() {
         return Ok(0);
     }
-    let mut marks: Vec<&str> = Vec::with_capacity(done.len() * 6);
+    let mut marks: Vec<&str> = Vec::with_capacity(done.len() * 7);
     for p in &done {
         if !marks.is_empty() {
             marks.push(";");
         }
-        marks.extend(["set-option", "-pu", "-t", p, "@claude"]);
+        marks.extend(["set-option", "-p", "-t", p, "@claude", "idle"]);
     }
     if local_tmux(config, &marks, DEADLINE).is_some() {
         return Ok(done.len());
@@ -1465,7 +1468,12 @@ pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
     let n = done
         .iter()
         .filter(|p| {
-            local_tmux(config, &["set-option", "-pu", "-t", p, "@claude"], DEADLINE).is_some()
+            local_tmux(
+                config,
+                &["set-option", "-p", "-t", p, "@claude", "idle"],
+                DEADLINE,
+            )
+            .is_some()
         })
         .count();
     if n == 0 {

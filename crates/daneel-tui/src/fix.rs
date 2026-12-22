@@ -12,11 +12,13 @@ use daneel_term::{Event, Frame, Key, Terminal, columns};
 use std::path::Path;
 use std::time::Duration;
 
-/// What opened it, as its title says (board 44: the chip menu; the panel's host menu opens it too, Panel release check F9).
+/// What opened it, as its title says (board 44: the chip menu; the panel's host menu and the tab menu's Host ▸ open it too, Panel release
+/// check F9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opened {
     Chip,
     Panel,
+    Tab,
 }
 
 /// The frame as the chip menu opens it.
@@ -44,6 +46,7 @@ pub fn frame_from(f: &Fix, said: Option<&str>, w: usize, h: usize, opened: Opene
     let how = match opened {
         Opened::Chip => " · from the chip menu: What to do…",
         Opened::Panel => " · from the panel's host menu: What to do…",
+        Opened::Tab => " · from the tab menu's Host ▸: What to do…",
     };
     x = fr.put(
         x + 1,
@@ -406,6 +409,13 @@ mod tests {
             "{wide}"
         );
         // Panel release check F9: opened from the panel, the title says so
+        let tab = text(&frame_from(&f, None, 110, 12, Opened::Tab));
+        assert!(
+            tab.lines()
+                .next()
+                .is_some_and(|l| l.contains("· from the tab menu's Host ▸: What to do…")),
+            "{tab}"
+        );
         let panel = text(&frame_from(&f, None, 110, 12, Opened::Panel));
         assert!(
             panel

@@ -144,14 +144,29 @@ impl Panel {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
 
-    /// The first view here of that pane, as `own::view` goes to it: whether one types into it. `None`: none, or not looked up.
+    /// The first view here of that pane, as `own::view` goes to it: whether one types into it. `None`: none, or not looked up. Built nothing:
+    /// `why` is drawn twice a second (audit), so a target `HOST/PID-START/PANE` is read in place.
     fn typing_view(&self, h: &HostPanes, p: &PaneRow) -> Option<bool> {
         let s = h.server?;
-        let target = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
+        let is = |t: &str| {
+            let Some((host, rest)) = t.split_once('/') else {
+                return false;
+            };
+            let Some((server, pane)) = rest.split_once('/') else {
+                return false;
+            };
+            let Some((pid, start)) = server.split_once('-') else {
+                return false;
+            };
+            host == h.name
+                && pid.parse() == Ok(s.pid)
+                && start.parse() == Ok(s.start_time)
+                && pane.parse() == Ok(p.pane_id)
+        };
         self.views
             .as_ref()?
             .iter()
-            .find(|(t, _)| *t == target)
+            .find(|(t, _)| is(t))
             .map(|&(_, typing)| typing)
     }
 
@@ -197,11 +212,11 @@ impl Panel {
             Do::Open if local => None,
             // View only is a view (board 45): of a pane of this machine there is none, Enter goes to it
             Do::View if local || here => Some(Cow::Borrowed("it runs here: Enter goes to it")),
-            // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
             // own::view refuses it (audit): what would be typed in the view it goes to reaches that machine; said before the key (F3)
             Do::View if self.typing_view(h, p) == Some(true) => Some(Cow::Borrowed(
                 "a view to type into is open for it: Enter goes to it",
             )),
+            // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
             Do::Open | Do::View if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
                 "its agent is sent along with every call: to show a pane it has to be installed there",
             )),

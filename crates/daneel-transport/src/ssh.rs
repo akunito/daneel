@@ -720,7 +720,7 @@ pub fn sendable_command(command: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
 }
 
-/// Item 14: done again where seen left the pane (its @claude unset, COMMAND in front of it). `Ok(false)`: it has changed since.
+/// Item 14: done again where seen left the pane (its @claude idle, or unset by an agent of before; COMMAND in front of it). `Ok(false)`: it has changed since.
 pub fn unseen(
     config: &Config,
     host: &Host,

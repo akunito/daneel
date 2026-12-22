@@ -117,8 +117,9 @@ struct Args {
     on: Option<String>,
     /// `fix --popup` and `new --popup`: the menus' popups (boards 44, 46).
     popup: bool,
-    /// `fix --popup --from-panel`: the panel's host menu opened it, and its title says so (Panel release check F9).
-    from_panel: bool,
+    /// `fix --popup --from panel|tab`: the panel's host menu or the tab menu's Host ▸ opened it, and its title says so (Panel release check
+    /// F9); none: the chip menu.
+    from: Option<String>,
     name: Option<String>,
     /// `panel --host NAME`.
     host: Option<String>,
@@ -243,7 +244,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         on: None,
         name: None,
         popup: false,
-        from_panel: false,
+        from: None,
         host: None,
         section: None,
         changed: false,
@@ -297,8 +298,17 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             }
         } else if arg == "--popup" {
             a.popup = true;
-        } else if arg == "--from-panel" {
-            a.from_panel = true;
+        } else if arg == "--from" {
+            let v = word(
+                it.next()
+                    .ok_or_else(|| usage("--from takes panel or tab"))?,
+            )?;
+            if v != "panel" && v != "tab" {
+                return Err(usage("--from takes panel or tab"));
+            }
+            if a.from.replace(v).is_some() {
+                return Err(usage("--from is given twice"));
+            }
         } else if arg == "--on" || arg == "--name" {
             let what = if arg == "--on" {
                 "--on needs a host"
@@ -435,8 +445,8 @@ fn run(a: &Args) -> Result<Output, Error> {
     if a.popup && !matches!(words.as_slice(), ["fix" | "new", ..]) {
         return Err(usage("--popup goes with fix or new"));
     }
-    if a.from_panel && !(a.popup && words.first() == Some(&"fix")) {
-        return Err(usage("--from-panel goes with fix --popup"));
+    if a.from.is_some() && !(a.popup && words.first() == Some(&"fix")) {
+        return Err(usage("--from goes with fix --popup"));
     }
     if (a.on.is_some() || a.name.is_some()) && words.first() != Some(&"new") {
         return Err(usage("--on and --name go with new"));
@@ -1044,10 +1054,10 @@ fn run(a: &Args) -> Result<Output, Error> {
                 .enabled_hosts()
                 .find(|h| h.name == name)
                 .ok_or_else(|| usage(format!("no host {name:?} in the configuration")))?;
-            let opened = if a.from_panel {
-                daneel_tui::FixOpened::Panel
-            } else {
-                daneel_tui::FixOpened::Chip
+            let opened = match a.from.as_deref() {
+                Some("panel") => daneel_tui::FixOpened::Panel,
+                Some(_) => daneel_tui::FixOpened::Tab,
+                None => daneel_tui::FixOpened::Chip,
             };
             daneel_tui::fix_popup(&c, host, runtime().as_deref(), opened)?;
             Ok(Output::ok(String::new(), Value::Null))

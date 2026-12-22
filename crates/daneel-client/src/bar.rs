@@ -232,7 +232,7 @@ pub const VIEW_HEADER: &str = concat!(
     "connecting\u{2026}}}#{R: ,#{pane_width}}#[default]"
 );
 
-/// Shown is seen (the owner's decision, 2026-12-22): a client shown a window of here unsets the done of its active pane, and nothing else.
+/// Shown is seen (the owner's decision, 2026-12-22): a client shown a window of here sets the done of its active pane to idle (its agent's still: Panel release check F2), and nothing else.
 /// nix/seen-hooks.conf is this, for bar.nix to load (a test holds the file equal to it). What fires when a client is shown a window, measured on
 /// 3.8a: session-window-changed (select-window, a key or a click, switch-client within the session, the current window killed),
 /// client-session-changed (attach, switch-client to another session; attach fires client-attached too, which adds nothing) and client-focus-in.
@@ -254,7 +254,7 @@ macro_rules! seen_hook {
             "set-hook -g '",
             $hook,
             r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,
-            r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { set -pu @claude } }'"##,
+            r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { set -p @claude idle } }'"##,
             "\n"
         )
     };

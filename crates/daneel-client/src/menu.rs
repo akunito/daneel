@@ -105,7 +105,7 @@ pub fn open(
         program,
     };
     let own = config.self_name.as_deref();
-    let host_menu = |n: &str| {
+    let host_menu = |n: &str, from: Option<&'static str>| {
         let at = hosts
             .iter()
             .position(|h| h.name == n)
@@ -122,6 +122,7 @@ pub fn open(
             at + 1,
             label,
             hidden,
+            from,
             &r,
         ))
     };
@@ -154,8 +155,8 @@ pub fn open(
         What::TabNew(_) => unreachable!("handled above"),
         What::Bar => bar(hosts, own, &r),
         What::BarUnloaded => bar_unloaded(&r),
-        What::Host(n) => host_menu(n)?,
-        What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0)?,
+        What::Host(n) => host_menu(n, None)?,
+        What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0, Some("tab"))?,
         What::Export(w) => {
             let (h, _, _) = crate::own::tab_pane(config, w)?;
             // a view's tab by the name its pill shows, the other machine's (bar.nix shows and viewName; Panel release check F8: its own
@@ -382,14 +383,13 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
     Menu { title, entries }
 }
 
-/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`); `panel`: the panel's host menu opens it, and its
-/// title says so (`--from-panel`).
-pub(crate) fn fix_popup(program: &str, at: usize, panel: bool) -> Popup {
+/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`); `from`: `panel` (the panel's host menu) or `tab` (the
+/// tab menu's Host ▸) opens it, and its title says so; none: the chip menu.
+pub(crate) fn fix_popup(program: &str, at: usize, from: Option<&str>) -> Popup {
     let at = format!("@{at}");
-    let line = if panel {
-        ShellLine::new([program, "fix", "--popup", "--from-panel", &at])
-    } else {
-        ShellLine::new([program, "fix", "--popup", &at])
+    let line = match from {
+        Some(from) => ShellLine::new([program, "fix", "--popup", "--from", from, &at]),
+        None => ShellLine::new([program, "fix", "--popup", &at]),
     };
     asks("what to do", 80, 60, line)
 }
@@ -458,11 +458,28 @@ pub(crate) fn doctor_popup(program: &str) -> Popup {
     }
 }
 
+/// A name cut to `n` characters, its last one `…` where it was longer (a character a column, as the bar's `=/N/…` counts most names).
+struct Cut<'a>(&'a str, usize);
+
+impl std::fmt::Display for Cut<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.char_indices().nth(self.1) {
+            None => f.write_str(self.0),
+            Some(_) => {
+                let end = self.0.char_indices().nth(self.1 - 1).map_or(0, |(i, _)| i);
+                f.write_str(&self.0[..end])?;
+                f.write_str("…")
+            }
+        }
+    }
+}
+
 /// Board 30: a tab's Export as ▸. The digits save that format into `export.dir` (`daneel export @N`, which tells the client where it went);
 /// what is not built yet is greyed with why. y copies the Markdown transcript to the client's clipboard (`--copy`). `window` is shown only (its name is the program's), `id` is `@N`.
 pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu {
     Menu {
-        title: format!("export {} · {} as", host, window),
+        // cut as the tab menu's title (audit: a menu wider than its client is not drawn, and a view's name may have 40 columns)
+        title: format!("export {} · {} as", host, Cut(window, 24)),
         entries: vec![
             item(
                 "Plain text · the pane",
@@ -495,7 +512,16 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
 /// Board 27: a host chip's menu, its items by the host's state (shown, greyed with why, or hidden). `at`: its place on the bar, 1 first:
 /// commands name the host by it (`@N`), so that no name, whatever it is made of, goes into one.
 /// `label`: what is shown for it (hosts.<n>.alias, or its name).
-pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r: &Reach) -> Menu {
+/// `from`: what opens it, when not the chip (fix_popup).
+pub fn host(
+    h: &HostPanes,
+    s: HostState,
+    at: usize,
+    label: &str,
+    hidden: bool,
+    from: Option<&str>,
+    r: &Reach,
+) -> Menu {
     let n = label;
     let said = match s {
         HostState::Here => "here",
@@ -515,7 +541,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         entries.push(item(
             "What to do…",
             "",
-            TmuxLine::popup(&fix_popup(r.program, at, false)),
+            TmuxLine::popup(&fix_popup(r.program, at, from)),
         ));
     }
     // board 27: online and here; elsewhere greyed with why (the title)
@@ -728,7 +754,7 @@ mod tests {
     #[test]
     fn popups_take_the_whole_width_under_80_columns() {
         for (popup, pct) in [
-            (TmuxLine::popup(&fix_popup("/bin/daneel", 1, false)), 80),
+            (TmuxLine::popup(&fix_popup("/bin/daneel", 1, None)), 80),
             (TmuxLine::popup(&settings_popup("/bin/daneel", "")), 80),
             (TmuxLine::popup(&new_popup("/bin/daneel", None)), 90),
             (TmuxLine::popup(&doctor_popup("/bin/daneel")), 90),
@@ -928,24 +954,63 @@ mod tests {
                 })
                 .collect()
         };
-        let m = super::host(&h, HostState::Online, 2, "host-b", false, &R);
+        let m = super::host(&h, HostState::Online, 2, "host-b", false, None, &R);
         let got = words(&m);
         assert_eq!(got.len(), 1);
         assert!(
             got[0].0 == "Hide from bar" && got[0].1.contains(" hide @2 >/dev/null"),
             "{got:?}"
         );
-        let m = super::host(&h, HostState::Online, 2, "host-b", true, &R);
+        let m = super::host(&h, HostState::Online, 2, "host-b", true, None, &R);
         let got = words(&m);
         assert!(
             got[0].0 == "Show in bar" && got[0].1.contains(" show @2 >/dev/null"),
             "{got:?}"
         );
-        assert!(words(&super::host(&h, HostState::Here, 2, "host-b", false, &R)).is_empty());
+        assert!(
+            words(&super::host(
+                &h,
+                HostState::Here,
+                2,
+                "host-b",
+                false,
+                None,
+                &R
+            ))
+            .is_empty()
+        );
     }
 
     fn host_menu(h: &HostPanes, s: HostState) -> Menu {
-        super::host(h, s, 2, h.name.as_str(), false, &R)
+        super::host(h, s, 2, h.name.as_str(), false, None, &R)
+    }
+
+    /// Audit of F8: a long name is cut in the Export submenu's title, as in the tab menu's (a menu wider than its client is not drawn).
+    #[test]
+    fn a_long_name_is_cut_in_the_title() {
+        assert_eq!(super::Cut("review", 24).to_string(), "review");
+        assert_eq!(super::Cut("abcdef", 6).to_string(), "abcdef");
+        assert_eq!(super::Cut("abcdefg", 6).to_string(), "abcde…");
+        assert_eq!(super::Cut("ééééééé", 6).to_string(), "ééééé…");
+        let m = super::export("host-b", &"x".repeat(40), "@3", "~/exports", &R);
+        assert_eq!(m.title, format!("export host-b · {}… as", "x".repeat(23)));
+    }
+
+    /// Panel release check F9: What to do… from the tab menu's Host ▸ says so (`--from tab`); from the chip menu it says nothing more.
+    #[test]
+    fn what_to_do_says_where_it_was_opened() {
+        let h = host("host-b", Health::Ok, Some(1), vec![]);
+        let line = |from| {
+            super::host(&h, HostState::Auth, 2, "host-b", false, from, &R)
+                .argv("client-1", "12", "%3")
+                .join(" ")
+        };
+        let (tab, chip) = (line(Some("tab")), line(None));
+        assert!(tab.contains("fix --popup --from tab @2"), "{tab}");
+        assert!(
+            chip.contains("fix --popup @2") && !chip.contains("--from"),
+            "{chip}"
+        );
     }
 
     #[test]
@@ -1047,7 +1112,7 @@ mod tests {
         let line = |w: &[&str]| ShellLine::new([p].iter().chain(w).copied());
         let made = [
             (
-                of(fix_popup(p, 2, false)),
+                of(fix_popup(p, 2, None)),
                 (
                     true,
                     true,
@@ -1058,14 +1123,14 @@ mod tests {
                 ),
             ),
             (
-                of(fix_popup(p, 2, true)),
+                of(fix_popup(p, 2, Some("panel"))),
                 (
                     true,
                     true,
                     80,
                     60,
                     Some("what to do"),
-                    line(&["fix", "--popup", "--from-panel", "@2"]),
+                    line(&["fix", "--popup", "--from", "panel", "@2"]),
                 ),
             ),
             (
@@ -1173,7 +1238,7 @@ mod tests {
     #[test]
     fn a_label_that_ends_in_a_semicolon() {
         let h = host("host-b", Health::Ok, Some(1), vec![]);
-        let m = super::host(&h, HostState::Online, 2, "dev;", false, &R);
+        let m = super::host(&h, HostState::Online, 2, "dev;", false, None, &R);
         let a = m.argv("c", "1", "%3");
         assert!(a.iter().any(|w| w == r"Panel for dev\;"), "{a:?}");
         let ends = |w: &&String| w.ends_with(';') && !w.ends_with(r"\;");

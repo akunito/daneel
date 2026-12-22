@@ -1924,7 +1924,7 @@ fn seen_on_one_client_is_seen_on_all() {
         "host-c",
         &["show-options", "-pqv", "-t", "main:0", "@claude"],
     );
-    assert!(opt.is_empty(), "the pane still says {opt:?}");
+    assert!(opt.trim() == "idle", "the pane says {opt:?}");
 }
 
 /// Shown is seen (the owner's decision, 2026-12-22): the bar's hooks (SEEN_HOOKS, as nix/tmux/bar.nix loads them) unset the done of the active
@@ -1988,7 +1988,7 @@ fn a_done_window_shown_is_seen() {
             && p.contains("✓ host-c side:7 sh")
             && p.contains("✓ host-c main:2 sh")
     });
-    assert_eq!(state("main:1"), "");
+    assert_eq!(state("main:1"), "idle");
     for w in ["main:2", "main:3", "main:4"] {
         t(&["select-window", "-t", w]);
     }
@@ -2029,7 +2029,7 @@ fn a_done_window_shown_is_seen() {
         !p.contains("✓ host-c side:7 sh")
     });
     let kept = ["main:2.0", "main:2.1", "main:3", "main:4", "side:7"].map(state);
-    assert_eq!(kept, ["ask", "done", "done", "done", ""]);
+    assert_eq!(kept, ["ask", "done", "done", "done", "idle"]);
 
     // neither client has focus: a done window shown is not seen until one gains it
     set("main:1", "done");
@@ -2056,7 +2056,7 @@ fn a_done_window_shown_is_seen() {
     assert_eq!(state("main:1"), "done", "shown to a client without focus");
     l.h.press_when("outer", "main:1", "!1 ✓3", &["-H", "1b", "5b", "49"]);
     l.both_show("!1 ✓2");
-    assert_eq!(state("main:1"), "");
+    assert_eq!(state("main:1"), "idle");
 }
 
 /// prefix b to a place whose pane is not its window's active one (audit of shown-seen, L1): the pane it lands on is seen, the one that was
@@ -2114,7 +2114,7 @@ fn prefix_b_sees_the_pane_it_lands_on() {
         Duration::from_millis(10),
         || {
             let s = state("main:2.1");
-            if s.is_empty() {
+            if s.trim() == "idle" {
                 Ok(())
             } else {
                 Err(format!("{s:?}, beside it {:?}", state("main:2.0")))

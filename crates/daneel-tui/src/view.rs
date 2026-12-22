@@ -2412,8 +2412,8 @@ mod tests {
         );
     }
 
-    /// Panel release check F2: a pane that runs an agent is a row with no state too (its done seen, before its hook says another), counted
-    /// with the idle `·`, and the panel is not "no agent is running"; a shell with no state is still none.
+    /// Panel release check F2: a pane that runs an agent is a row with no state too (an agent with no hook of Daneel's), counted with the
+    /// idle `·`, and the panel is not "no agent is running"; a shell with no state is still none, and one an agent left idle is a row.
     #[test]
     fn an_agent_with_no_state_is_a_row() {
         let of = |id: u32, command: &str| {
@@ -2428,7 +2428,8 @@ mod tests {
                     of(1, "claude"),
                     of(2, "zsh"),
                     of(3, "opencode"),
-                    of(4, "codex"),
+                    // a wrapper's pane, `zsh -c "…claude…; exec zsh"`, its done seen: idle (own.rs seen)
+                    pane(4, 4, r#""idle""#),
                     of(5, "bwrap"),
                     of(6, "claudex")
                 ]

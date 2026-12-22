@@ -1889,7 +1889,7 @@ fn seen_marks_only_a_done_pane_of_that_server() {
         mark(s.sock(), &["seen", id, &done]),
         (Some(0), "OK seen\n".into())
     );
-    assert_eq!(claude(&done).trim(), "");
+    assert_eq!(claude(&done).trim(), "idle", "an agent's still");
     assert_eq!(
         mark(s.sock(), &["seen", id, "999"]),
         (Some(21), String::new())
@@ -2104,7 +2104,14 @@ fn unseen_sets_done_only_where_seen_left_it() {
         (Some(0), "OK changed\n".into())
     );
     assert_eq!(claude(), "[working]");
-    // as seen left it: done again
+    // as seen left it, idle (Panel release check F2): done again
+    s.ok(&["set-option", "-p", "-t", &target, "@claude", "idle"]);
+    assert_eq!(
+        mark(s.sock(), &["unseen", id, &pane, "sleep"]),
+        (Some(0), "OK unseen\n".into())
+    );
+    assert_eq!(claude(), "[done]");
+    // as a seen of before left it, unset: done again too
     s.ok(&["set-option", "-p", "-u", "-t", &target, "@claude"]);
     assert_eq!(
         mark(s.sock(), &["unseen", id, &pane, "sleep"]),

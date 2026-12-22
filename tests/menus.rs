@@ -326,6 +326,7 @@ fn menus_of_every_builder() -> Vec<(&'static str, Vec<Menu>)> {
                     i + 1,
                     &format!("{} alias", p.name),
                     hidden,
+                    None,
                     &r,
                 )
             })
@@ -767,6 +768,34 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
     s.ok(&["display-message", "-p", "-t", "lab:0.0", name])
         .trim_end()
         .to_owned()
+}
+
+/// Panel release check F2 (audit): one list of the programs that are an agent by name: the panel's (AGENT_COMMANDS), the bar's `agent`
+/// glob, and the title daneel-agent gives a view (VIEW_TITLE): a codex pane was a row in the panel and no agent on the bar.
+#[test]
+fn one_list_of_agent_programs() {
+    let list = daneel_client::panel::AGENT_COMMANDS;
+    let agent = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../agent/daneel-agent"
+    ))
+    .expect("read the agent");
+    let view = format!(
+        "#{{?#{{m/r:^({})$,#{{pane_current_command}}}}",
+        list.join("|")
+    );
+    assert!(agent.contains(&view), "VIEW_TITLE is not {view}");
+    let Some(path) = std::env::var_os(CONF_VAR) else {
+        assert!(
+            std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),
+            "{CONF_VAR} is not set"
+        );
+        eprintln!("skipped: {CONF_VAR} is not set (the flake's packages.tmux-conf)");
+        return;
+    };
+    let conf = std::fs::read_to_string(&path).expect("read the configuration");
+    let bar = format!("#{{m:*:#{{pane_current_command}}:*,:{}:}}", list.join(":"));
+    assert!(conf.contains(&bar), "the bar's agent is not {bar}");
 }
 
 /// Panel release check F8: a window's name as its tab shows it (own.rs SHOWN_NAME, for the Export submenu's title): of a view's, the other

@@ -386,7 +386,7 @@ mod tests {
                 r#""set-environment -gu DANEEL_FRAME","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
-                r#"let unset = format!("set-option -p -u -t {id} @claude");"#,
+                r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
                 r#"let set = format!("set-option -p -t {id} @claude done");"#,
             ];
             found.retain(|l| !known.contains(&l.trim()));

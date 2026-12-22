@@ -501,15 +501,21 @@ fn errors_are_errors() {
         // Panel release check F9: what opened What to do…, said in its title, only there
         (
             CONFIG,
-            &["fix", "--from-panel", "host-a"],
+            &["fix", "--from", "panel", "host-a"],
             2,
-            "--from-panel goes with fix --popup",
+            "--from goes with fix --popup",
         ),
         (
             CONFIG,
-            &["panel", "--from-panel"],
+            &["panel", "--from", "tab"],
             2,
-            "--from-panel goes with fix --popup",
+            "--from goes with fix --popup",
+        ),
+        (
+            CONFIG,
+            &["fix", "--popup", "--from", "chip", "host-a"],
+            2,
+            "--from takes panel or tab",
         ),
         (
             CONFIG,
@@ -835,7 +841,7 @@ fn the_panes_of_this_machine() {
     set("done");
     key("x");
     s.wait(&["show-options", "-pqv", "-t", "lab:1", "@claude"], |v| {
-        v.is_empty()
+        v.trim() == "idle"
     });
 
     // A pane that has gone says so; and the same number on another server is another pane.
@@ -1483,7 +1489,7 @@ fn u_undoes_the_last_snooze_seen_or_rename() {
     // seen, then u: done again; u again: nothing, it was undone
     s.press_when(PANE, "host-a 1 old", &["End", "x"]);
     wait_for(&s, |t| t.contains("seen: it no longer waits"));
-    assert_eq!(claude(), "");
+    assert_eq!(claude(), "idle", "seen leaves it an agent's");
     s.press_when(PANE, "no longer waits", &["u"]);
     wait_for(&s, |t| t.contains("undone: done again"));
     assert_eq!(claude(), "done");
@@ -1520,7 +1526,8 @@ fn u_undoes_the_last_snooze_seen_or_rename() {
     );
     s.press_when(PANE, "no longer waits", &["u"]);
     wait_for(&s, |t| t.contains("not undone: it has changed since"));
-    assert_eq!(claude(), "");
+    // respawn-pane -k keeps the pane's options (measured on 3.8a): the idle seen left stays, and the command differs
+    assert_eq!(claude(), "idle");
     s.ok(&["set-option", "-p", "-t", &one, "@claude", "done"]);
     // the tab named as it was made: its name back, its automatic-rename still its own and off
     s.press_when(PANE, "it has changed since", &["r"]);
