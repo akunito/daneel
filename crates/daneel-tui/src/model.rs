@@ -91,7 +91,15 @@ pub struct Own {
 }
 
 /// What a pane shows: its server, its number, the lines.
-pub(crate) type Look = (i64, i64, Vec<Vec<(char, Style)>>);
+/// Which pane a preview is of: this machine's (its server's pid and its number), or another's (panel item 6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Peek {
+    Here(i64, i64),
+    There(String, ServerId, i64),
+}
+
+/// A preview: of which pane, and its last lines, or why there are none (another machine's, which answered with a failure).
+pub(crate) type Look = (Peek, Result<Vec<Vec<(char, Style)>>, String>);
 
 /// Which states are shown: all, or one of the four that have a mark, the most urgent first.
 pub(crate) type Only = Option<usize>;
@@ -131,7 +139,7 @@ pub struct Panel {
     pub keys_preset: &'static str,
     /// Unix time of what is shown.
     pub(crate) now: i64,
-    /// What the pane with this number on that server shows.
+    /// What the pane looked at shows.
     pub(crate) preview: Option<Look>,
     pub(crate) only: Only,
     /// Only that machine's panes (`daneel panel --host`, the palette's `@`).
@@ -645,7 +653,14 @@ impl Panel {
     }
 
     /// What such a pane shows, as `tmux capture-pane -e` has it; only its last lines count. Empty: it cannot be said.
-    pub fn look(&mut self, server: i64, pane: i64, text: &str) {
+    pub fn look(&mut self, of: Peek, text: Result<&str, &str>) {
+        let text = match text {
+            Ok(t) => t,
+            Err(why) => {
+                self.preview = Some((of, Err(why.to_owned())));
+                return;
+            }
+        };
         let mut style = Style::default();
         let mut lines: Vec<_> = text.lines().map(|l| styled(l, &mut style)).collect();
         let blank = |l: &Vec<(char, Style)>| l.iter().all(|c| c.0.is_whitespace());
@@ -653,7 +668,43 @@ impl Panel {
             lines.pop();
         }
         lines.drain(..lines.len().saturating_sub(self.preview_lines));
-        self.preview = Some((server, pane, lines));
+        self.preview = Some((of, Ok(lines)));
+    }
+
+    /// The pane the preview is to show: this machine's, or another's that answers and has its agent installed (panel item 6); `Err`: why
+    /// another machine's cannot be shown now.
+    pub(crate) fn looking(&self) -> Option<Result<Peek, Cow<'static, str>>> {
+        if let Some((server, pane)) = self.local() {
+            return Some(Ok(Peek::Here(server, pane)));
+        }
+        let (h, p) = self.selected()?;
+        if self.own.name.as_deref() == Some(h.name.as_str()) {
+            return Some(Err(Cow::Borrowed("this machine does not answer")));
+        }
+        if self.streamed.contains(&h.name) {
+            return Some(Err(Cow::Borrowed(
+                "its agent is sent along with every call: to show a pane it has to be installed there",
+            )));
+        }
+        use daneel_client::menu::{HostState, state_of};
+        // the host's state first, then its server, as Open says them (audit)
+        Some(match (state_of(h, self.own.name.as_deref()), h.server) {
+            (HostState::Off, _) => Err(Cow::Owned(format!("{} is off", self.label(&h.name)))),
+            (HostState::Reconnecting, _) => Err(Cow::Owned(format!(
+                "{} is reconnecting",
+                self.label(&h.name)
+            ))),
+            (HostState::Auth, _) => Err(Cow::Owned(format!(
+                "{}: a person must fix it",
+                self.label(&h.name)
+            ))),
+            (HostState::Online | HostState::Here, None) => {
+                Err(Cow::Borrowed("no tmux server answers there"))
+            }
+            (HostState::Online | HostState::Here, Some(s)) => {
+                Ok(Peek::There(h.name.clone(), s, p.pane_id))
+            }
+        })
     }
 
     /// The selected pane and its host.

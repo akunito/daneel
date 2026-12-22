@@ -225,6 +225,45 @@ pub fn remote(
     )
 }
 
+/// Panel item 6: what another machine's pane shows now (its visible screen, `capture-pane -S 0`), with its colours and no other escape, over the
+/// user's own ssh as `remote` (one call; the panel makes at most one at a time, once for each selection). Not redacted, as this machine's
+/// preview is not: it is shown, never written.
+pub fn tail(config: &Config, host: &Host, server: &str, pane: u32) -> Result<String, Error> {
+    let id = format!("%{pane}");
+    let nonce = daneel_proto::nonce();
+    let fence = format!("daneel-history-{nonce}");
+    let end = format!("\ndaneel-end-{nonce}\n");
+    let p = pane.to_string();
+    let mut out = remote_history(
+        config,
+        host,
+        [server, &p, "1", "0", &nonce],
+        TAIL_DEADLINE,
+        TAIL_MAX,
+    )?;
+    if !out.ends_with(end.as_bytes()) {
+        return Err(Error::new(Code::AgentError, "the answer was cut short"));
+    }
+    out.truncate(out.len() - end.len() + 1);
+    let on = format!("on {}", host.name);
+    let e = parse(&out, &fence, server, &id, &on, false, Format::Ansi, false).map_err(|e| {
+        // parse's words are export's (audit)
+        if e.code == Code::Usage {
+            Error::new(
+                Code::Usage,
+                format!("{id} {on} is itself a view of another machine"),
+            )
+        } else {
+            e
+        }
+    })?;
+    Ok(String::from_utf8_lossy(&e.bytes).into_owned())
+}
+
+/// One screen: own_login's ConnectTimeout (10 s) and the agent's tmux; and no more than a screen's worth with colours.
+const TAIL_DEADLINE: Duration = Duration::from_secs(15);
+const TAIL_MAX: usize = 1 << 20;
+
 /// What one tmux call printed: the server's id, the pane's windows (1 where it is the user's own), `fence`, the text.
 #[expect(
     clippy::too_many_arguments,

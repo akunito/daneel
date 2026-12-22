@@ -1126,6 +1126,181 @@ fn a_view_found_again_is_still_one_the_service_started() {
     );
 }
 
+/// The verbs that host's agent runs from now on, as it runs them: the preview's `history` apart from the service's `snapshot`. sshd's log is no
+/// count of them: measured, a login at every half second before the panel opened in one test's lab (three windows made on host-b) and none
+/// over 3 s in a quiet one, where the service's polls ride the connection it holds.
+fn verbs(d: &Desk, host: &str) -> impl Fn(&str) -> usize {
+    let bin = d.lab.h.path(host).join("bin");
+    let real = bin.join("daneel-agent.real");
+    // the service polls meanwhile: never a moment with no agent there, or one that cannot run (re-audit)
+    std::fs::copy(bin.join("daneel-agent"), &real).expect("cp");
+    let log = d.lab.h.path(host).join("verbs");
+    let wrapper = format!(
+        "#!/bin/sh\necho \"$1\" >>{}\nexec sh {} \"$@\"\n",
+        log.display(),
+        real.display()
+    );
+    let next = bin.join("daneel-agent.next");
+    std::fs::write(&next, wrapper).expect("write");
+    std::fs::set_permissions(&next, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    std::fs::rename(&next, bin.join("daneel-agent")).expect("mv");
+    move |verb| {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l == verb)
+            .count()
+    }
+}
+
+/// Panel item 6: the preview of another machine's pane, over the person's own ssh: what it shows, once each time it is chosen (one call, not
+/// one at every half second as this machine's are looked at again).
+#[test]
+fn the_panel_previews_another_machines_pane_once_when_chosen() {
+    let Some(d) = Desk::new("opeek") else { return };
+    let _service = d.lab.service();
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            "main:1",
+            "printf 'PEEK MARK 42'; exec cat",
+        ],
+    );
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    let asked = verbs(&d, "host-b");
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // the one that is done is the first row, under NEED YOU
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    let t = d.sees(0, "PEEK MARK 42");
+    assert!(t.contains("as it was when chosen"), "{t}");
+    assert_eq!(asked("history"), 1, "one call for the choice (audit)");
+    std::thread::sleep(std::time::Duration::from_secs(3)); // sleep: looked at again, it would be asked once at every half second
+    assert_eq!(asked("history"), 1);
+}
+
+/// Panel item 6, audit: rows stepped over are not asked for, only the one the selection stays on (each would be an ssh).
+#[test]
+fn stepping_over_rows_asks_for_none_of_them() {
+    let Some(d) = Desk::new("opeekstep") else {
+        return;
+    };
+    let _service = d.lab.service();
+    for (w, says) in [
+        ("main:1", "ROW ONE"),
+        ("main:2", "ROW TWO"),
+        ("main:3", "ROW THREE"),
+    ] {
+        let run = format!("printf '{says}'; exec cat");
+        if w == "main:1" {
+            d.lab
+                .h
+                .tmux("host-b", &["respawn-pane", "-k", "-t", w, &run]);
+        } else {
+            d.lab.h.tmux("host-b", &["new-window", "-d", "-t", w, &run]);
+        }
+        d.lab
+            .h
+            .tmux("host-b", &["set-option", "-p", "-t", w, "@claude", "done"]);
+    }
+    d.lab.wait("three done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(3)
+    });
+    let asked = verbs(&d, "host-b");
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // three choices within a few milliseconds: the last one stays
+    // the first row, answered; then two steps a moment apart (two tmux calls, each its own read: re-audit, one call's keys came as one batch,
+    // and no row was stepped over): the row between is never asked for, the last one is
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    d.sees(0, "ROW ONE");
+    assert_eq!(asked("history"), 1);
+    d.out.press_when("lab:0", "ROW ONE", &["Down"]);
+    d.out.press_when("lab:0", "NEED YOU", &["Down"]);
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("ROW THREE") && !t.contains("ROW ONE")
+    });
+    std::thread::sleep(std::time::Duration::from_secs(1)); // sleep: a third ask would follow the last one's answer
+    assert_eq!(asked("history"), 2, "the row stepped over was asked for");
+}
+
+/// Panel item 6, audit: a host that refuses the person's own login is asked once in the panel's run, not once for each of its rows chosen (sshd
+/// holds failed logins against the address, OpenSSH 10 PerSourcePenalties); the preview says so.
+#[test]
+fn a_host_that_refused_the_preview_is_not_asked_again() {
+    let Some(d) = Desk::new("opeekno") else {
+        return;
+    };
+    let _service = d.lab.service();
+    for w in ["main:1", "main:2"] {
+        if w == "main:2" {
+            d.lab
+                .h
+                .tmux("host-b", &["new-window", "-d", "-t", w, "exec cat"]);
+        }
+        d.lab
+            .h
+            .tmux("host-b", &["set-option", "-p", "-t", w, "@claude", "done"]);
+    }
+    d.lab.wait("both done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(2)
+    });
+    // a login of the person's own is refused: a user host-b does not have; the service's polls ride the connection it holds (measured in a quiet
+    // lab: snapshots at every half second, no login), and this count shows they made no new one
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    std::fs::write(
+        d.lab.h.ssh_config(),
+        format!("Match host host-b\n  User nobody-here\n{good}"),
+    )
+    .expect("write");
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    d.sees(0, "not asked again in this panel");
+    d.out.press_when("lab:0", "not asked again", &["Down"]);
+    d.sees(0, "host-b refused your login");
+    d.out
+        .press_when("lab:0", "host-b refused your login", &["Up"]);
+    std::thread::sleep(std::time::Duration::from_secs(1)); // sleep: a second ask would come a quarter second after the choice
+    let log = std::fs::read_to_string(d.lab.h.path("host-b").join("sshd.log")).expect("sshd.log");
+    // sshd may also log "Connection closed by invalid user nobody-here" for the same login
+    assert_eq!(log.matches("Invalid user nobody-here").count(), 1, "{log}");
+}
+
 /// A login the host refused is never tried again by itself: sshd holds failed logins against the address (OpenSSH 10 PerSourcePenalties),
 /// which would hold back the person's own ssh too (coordinator 07:45). The tab says so and waits for r.
 #[test]

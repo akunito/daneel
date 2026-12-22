@@ -1,6 +1,6 @@
 //! docs/img/panel.png is what it should look like.
 
-use crate::model::{Line, Panel, STATES, queued, rank, says};
+use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
 use crate::rowmenu::SAVED_TO;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
@@ -1359,29 +1359,42 @@ impl Panel {
             faint_style(),
             w / 2,
         );
-        let Some((server, pane)) = self.local() else {
-            f.put(
-                x,
-                y + 1,
-                " · so far only of this machine's panes",
-                faint_style(),
-                w,
-            );
-            return;
-        };
-        f.put(
-            x,
-            y + 1,
-            &format!(" · last {} lines", self.preview_lines),
-            faint_style(),
-            w,
-        );
-        if let Some((s, p, lines)) = &self.preview
-            && (*s, *p) == (server, pane)
-        {
-            for (i, l) in lines.iter().enumerate() {
-                f.put_styled(1, y + 2 + i, l, w.saturating_sub(2));
+        let of = match self.looking() {
+            Some(Ok(of)) => of,
+            Some(Err(why)) => {
+                f.put(x, y + 1, &format!(" · {why}"), faint_style(), w);
+                return;
             }
+            None => return,
+        };
+        // another machine's: one look over ssh for each selection, not kept up (panel item 6)
+        let said = match of {
+            Peek::Here(..) => format!(" · last {} lines", self.preview_lines),
+            Peek::There(..) => format!(
+                " · last {} lines, as it was when chosen",
+                self.preview_lines
+            ),
+        };
+        f.put(x, y + 1, &said, faint_style(), w);
+        match &self.preview {
+            Some((looked, Ok(lines))) if *looked == of => {
+                for (i, l) in lines.iter().enumerate() {
+                    f.put_styled(1, y + 2 + i, l, w.saturating_sub(2));
+                }
+            }
+            Some((looked, Err(why))) if *looked == of => {
+                f.put(
+                    1,
+                    y + 2,
+                    &format!("not shown: {why}"),
+                    faint_style(),
+                    w.saturating_sub(2),
+                );
+            }
+            _ if matches!(of, Peek::There(..)) => {
+                f.put(1, y + 2, "looking…", faint_style(), w.saturating_sub(2));
+            }
+            _ => {}
         }
     }
 
@@ -2130,8 +2143,66 @@ mod tests {
         // A preview of 20 lines in 22 rows would leave no list: none is drawn, and nothing underflows.
         assert!(!shown(20, 22).contains("preview"));
         let mut p = panel(3);
-        p.look(1, 1, "a\nb\nc\nd\ne\n");
-        assert_eq!(p.preview.as_ref().map(|(_, _, l)| l.len()), Some(3));
+        p.look(crate::model::Peek::Here(1, 1), Ok("a\nb\nc\nd\ne\n"));
+        assert_eq!(
+            p.preview
+                .as_ref()
+                .and_then(|(_, l)| l.as_ref().ok())
+                .map(Vec::len),
+            Some(3)
+        );
+    }
+
+    /// Panel item 6: another machine's pane is looked at where it answers and its agent is installed; elsewhere the preview says why not.
+    #[test]
+    fn another_machines_preview_where_it_can_be() {
+        use crate::model::Peek;
+        let answer = format!(
+            r#"{{"hosts":[{},{}]}}"#,
+            host("host-a", true, &[]),
+            host("host-b", true, &[pane(1, 1, r#""done""#)])
+        );
+        let mut p = with(&answer);
+        assert!(
+            matches!(p.looking(), Some(Ok(Peek::There(ref h, _, 1))) if h == "host-b"),
+            "{:?}",
+            p.looking()
+        );
+        let t = text(&mut p, 80, 24);
+        assert!(
+            t.contains("as it was when chosen") && t.contains("looking…"),
+            "{t}"
+        );
+        // an answer for another pane is never shown under this one, nor one of another server with the same number (audit)
+        let Some(Ok(Peek::There(_, server, _))) = p.looking() else {
+            panic!("{:?}", p.looking());
+        };
+        let other = daneel_client::panel::ServerId {
+            start_time: server.start_time + 1,
+            ..server
+        };
+        for of in [
+            Peek::There("host-b".into(), other, 1),
+            Peek::There("host-b".into(), server, 2),
+        ] {
+            p.look(of, Ok("NOT THIS ONE"));
+            let t = text(&mut p, 80, 24);
+            assert!(!t.contains("NOT THIS ONE") && t.contains("looking…"), "{t}");
+        }
+        p.look(Peek::There("host-b".into(), server, 1), Ok("THIS ONE"));
+        assert!(text(&mut p, 80, 24).contains("THIS ONE"));
+        p.look(
+            Peek::There("host-b".into(), server, 1),
+            Err("that pane is gone"),
+        );
+        assert!(text(&mut p, 80, 24).contains("not shown: that pane is gone"));
+        p.streamed(vec!["host-b".to_owned()]);
+        let t = text(&mut p, 80, 24);
+        assert!(
+            t.contains("· its agent is sent along with every call"),
+            "{t}"
+        );
+        assert!(matches!(p.looking(), Some(Err(_))));
     }
 
     /// Board 44: under 24×6 a popup says only that, in what room there is; at 24×6 it draws.
@@ -2524,7 +2595,8 @@ mod tests {
         );
         let t = text(&mut with(&answer), 80, 24);
         assert!(
-            t.contains("host-b ◐ stale, seen 0s ago · no answer") && !t.contains("reconnecting"),
+            // the header (the preview's reason is the row menu's, `state_of`)
+            t.contains("host-b ◐ stale, seen 0s ago · no answer") && !t.contains("◐ reconnecting"),
             "{t}"
         );
     }

@@ -1,4 +1,4 @@
-use crate::model::{Own, Panel, Then};
+use crate::model::{Own, Panel, Peek, Then};
 use daneel_client::panel::Answer;
 use daneel_client::{own, panel_now};
 use daneel_core::config::Config;
@@ -13,19 +13,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How often the service is asked. It only says what it knows.
 const EVERY: Duration = Duration::from_millis(500);
+/// How long another machine's pane stays chosen before it is asked for over ssh: a row stepped over is not.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// What has come in since the last look.
 #[derive(Default)]
 struct News {
     answer: Option<Answer>,
-    /// Of a server, a pane, what it shows.
-    look: Option<(i64, i64, String)>,
+    /// Of a pane, what it shows, or why another machine's is not shown.
+    look: Option<(Peek, Result<String, String>)>,
     /// A configuration read again, for the main loop to take between frames: its theme, its keys, and `mine` for everything the loop asks of it.
     config: Option<Config>,
 }
 
-/// The pane to look at, a server and its number.
-type Wanted = (Mutex<Option<(i64, i64)>>, Condvar);
+/// The pane to look at.
+type Wanted = (Mutex<Option<Peek>>, Condvar);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -76,8 +78,8 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
     if let Some(a) = news.answer {
         panel.news(a, now);
     }
-    if let Some((server, pane, text)) = news.look {
-        panel.look(server, pane, &text);
+    if let Some((of, text)) = news.look {
+        panel.look(of, text.as_deref().map_err(String::as_str));
     }
     redraw
 }
@@ -149,6 +151,7 @@ pub fn run(
     let _ = terminal.mouse();
     let news = Arc::new(Mutex::new(News::default()));
     let wanted = Arc::new(Wanted::default());
+    let remote = Arc::new(Wanted::default());
     // Neither is ever joined: it may be waiting for an answer when this ends. A key does not.
     let (slot, want, mut wake) = (
         news.clone(),
@@ -160,17 +163,79 @@ pub fn run(
     let for_preview = current.clone();
     aside(move || {
         loop {
-            let now = *lock(&want.0);
-            if let Some((server, pane)) = now {
+            let now = lock(&want.0).clone();
+            if let Some(Peek::Here(server, pane)) = &now {
                 let here = lock(&for_preview).clone();
-                let text = own::capture(&here, server, pane).unwrap_or_default();
-                lock(&slot).look = Some((server, pane, text));
+                let text = own::capture(&here, *server, *pane).unwrap_or_default();
+                lock(&slot).look = Some((Peek::Here(*server, *pane), Ok(text)));
                 if wake.write_all(&[0]).is_err() {
                     return;
                 }
             }
-            let same = |w: &mut Option<(i64, i64)>| *w == now;
+            let same = |w: &mut Option<Peek>| *w == now;
             drop(want.1.wait_timeout_while(lock(&want.0), EVERY, same));
+        }
+    })?;
+    // Panel item 6: another machine's pane, on a thread of its own so that a slow ssh (up to 15 s) never holds this machine's preview; one call
+    // at a time, once for each time it is chosen and has stayed chosen a moment (stepping over rows starts no ssh: audit), and never again to a
+    // host that refused this person's login or its host key in this panel's run (sshd holds failed logins against the address, OpenSSH 10
+    // PerSourcePenalties: one for each row chosen would hold back the person's own ssh too, audit).
+    let (slot, want, mut wake) = (
+        news.clone(),
+        remote.clone(),
+        waker.try_clone().map_err(failed)?,
+    );
+    let for_remote = current.clone();
+    aside(move || {
+        let mut looked: Option<Peek> = None;
+        let mut refused: Vec<String> = Vec::new();
+        loop {
+            let now = lock(&want.0).clone();
+            if now.is_none() {
+                looked = None;
+            }
+            if let Some(Peek::There(host, server, pane)) = now.as_ref().filter(|_| looked != now) {
+                let (held, t) = want
+                    .1
+                    .wait_timeout_while(lock(&want.0), SETTLE, |w| *w == now)
+                    .unwrap_or_else(PoisonError::into_inner);
+                let settled = t.timed_out() && *held == now;
+                drop(held);
+                if !settled {
+                    continue;
+                }
+                let text = if refused.contains(host) {
+                    Err(format!(
+                        "{host} refused your login: not asked again in this panel"
+                    ))
+                } else {
+                    let here = lock(&for_remote).clone();
+                    let id = format!("{}-{}", server.pid, server.start_time);
+                    let p = u32::try_from(*pane).unwrap_or(u32::MAX);
+                    match here.enabled_hosts().find(|h| &h.name == host) {
+                        Some(h) => daneel_client::export::tail(&here, h, &id, p).map_err(|e| {
+                            if matches!(
+                                e.code,
+                                Code::HostAuth | Code::HostKeyChanged | Code::HostKeyUnknown
+                            ) {
+                                refused.push(host.clone());
+                                format!("{} · not asked again in this panel", e.message)
+                            } else {
+                                e.message
+                            }
+                        }),
+                        None => Err("that machine is not in this configuration".to_owned()),
+                    }
+                };
+                looked.clone_from(&now);
+                lock(&slot).look = now.clone().map(|of| (of, text));
+                if wake.write_all(&[0]).is_err() {
+                    return;
+                }
+                continue;
+            }
+            let same = |w: &mut Option<Peek>| *w == now;
+            drop(want.1.wait_while(lock(&want.0), same));
         }
     })?;
     let here = runtime.to_owned();
@@ -219,16 +284,21 @@ pub fn run(
             }
             // Nothing is captured while the preview is hidden (under 80 columns): the worker would keep asking for it on every selection.
             let look = if panel.preview_drawn(w, h) {
-                panel.local()
+                panel.looking().and_then(Result::ok)
             } else {
                 None
             };
-            let mut now = lock(&wanted.0);
-            if *now != look {
-                *now = look;
-                wanted.1.notify_one();
+            let (this, there) = match look {
+                Some(Peek::There(..)) => (None, look),
+                _ => (look, None),
+            };
+            for (wants, look) in [(&wanted, this), (&remote, there)] {
+                let mut now = lock(&wants.0);
+                if *now != look {
+                    *now = look;
+                    wants.1.notify_one();
+                }
             }
-            drop(now);
             for e in terminal.wait(Some(woken.as_fd()), Duration::from_secs(60)) {
                 match e {
                     Event::Quit => {
