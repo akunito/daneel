@@ -81,13 +81,28 @@ pub fn lab_env<'c>(c: &'c mut Command, root: &Path) -> &'c mut Command {
         .env("HOME", home)
 }
 
+/// The roots of this process's live LabRoots (`new`).
+static LIVE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 /// A lab root private to one test (cargo runs tests in parallel; the leak check of one must not see another's servers).
 /// Drop stops every server left in it and removes it, also when the test panics.
 pub struct LabRoot(PathBuf);
 
 impl LabRoot {
+    /// Refuses a name that a lab of this test binary still has: two tests of one file with one name shared a folder, and the end of one
+    /// stopped the other's servers ("server exited unexpectedly", 2026-12-22: a Desk "opeek" of two tests).
+    #[track_caller]
     pub fn new(name: &str) -> Self {
-        LabRoot(Self::place(name))
+        let root = Self::place(name);
+        let mut live = LIVE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            !live.contains(&root),
+            "lab root {name:?} is in use by another test of this binary: give each test a name of its own"
+        );
+        live.push(root.clone());
+        LabRoot(root)
     }
 
     /// Where `new(name)` puts its root, without owning it (a LabRoot removes its folder when dropped).
@@ -139,6 +154,9 @@ impl LabRoot {
 
 impl Drop for LabRoot {
     fn drop(&mut self) {
+        LIVE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|r| *r != self.0);
         if !self.0.is_dir() {
             return;
         }
@@ -281,5 +299,23 @@ impl Server {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod roots {
+    use super::LabRoot;
+
+    #[test]
+    #[should_panic(expected = "is in use by another test of this binary")]
+    fn a_name_in_use_is_refused() {
+        let _a = LabRoot::new("twice");
+        let _b = LabRoot::new("twice");
+    }
+
+    #[test]
+    fn a_name_is_free_again_once_its_root_is_dropped() {
+        drop(LabRoot::new("again"));
+        drop(LabRoot::new("again"));
     }
 }
