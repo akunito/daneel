@@ -165,6 +165,21 @@ impl Desk {
             .wait(&["capture-pane", "-p", "-t", &w], |t| t.contains(what))
     }
 
+    /// What only comes after a view has looked for its pane for its whole 5 s (tab.rs find_again: none is final only then).
+    #[track_caller]
+    fn sees_after_looking(&self, window: usize, what: &str) -> String {
+        let w = format!("lab:{window}");
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(50),
+            || {
+                let t = self.out.ok(&["capture-pane", "-p", "-t", &w]);
+                if t.contains(what) { Ok(t) } else { Err(t) }
+            },
+        )
+    }
+
     fn open(&self, host: &str) {
         self.open_pane(host, &self.pane(host));
     }
@@ -537,12 +552,16 @@ fn what_breaks_says_so_and_waits() {
     );
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
-    let t = shows("started again");
-    assert!(!t.contains("r tries again"), "{t}");
+    // r1b-2b: its pane is looked for again; with no service running here the view kept no keys, so none, and r looks again (by place and by
+    // agent: the tests below, with the service)
+    let t = shows("view of host-a: not found");
+    assert!(t.contains("r tries again"), "{t}");
     off();
     std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["r"]);
-    shows("started again");
+    shows("view of host-a: not found");
+    // r started it again: a new one takes no key in its first second
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
     d.press(0, &["Enter"]);
     d.wait(&["list-windows", "-F", "#{window_name}"], |w| {
         !w.contains("host-a")
@@ -574,6 +593,326 @@ fn what_breaks_says_so_and_waits() {
 }
 
 /// From the panel, in a popup over whatever somebody is doing.
+/// R1b, r1b-2b (coordinator 04:20): a view whose tmux there started again finds its pane again by its agent's session id (the pane is in
+/// another window now), and views that one, its tab's target that one; with no such pane, it says so and r looks again. Never a guess.
+#[test]
+fn a_view_finds_its_pane_again_after_that_tmux_started_again() {
+    let Some(d) = Desk::new("oagain") else { return };
+    // its last answers are what the view looks in
+    let _service = d.lab.service();
+    let id = "5f0c2a1e-0000-4000-8000-000000000001";
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:1", "@claude_session", id],
+    );
+    // the service has seen it, so the view keeps it
+    daneel_lab::until(
+        "the service lists the agent's session",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains(id) { Ok(()) } else { Err(said) }
+        },
+    );
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_agent}",
+        ],
+        |t| t == id,
+    );
+    d.lab.h.stop_tmux("host-a");
+    d.sees(0, "its tmux has ended");
+    d.lab.h.start_tmux("host-a");
+    d.lab.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:3",
+            "-n",
+            "moved",
+            "printf 'BACK AGAIN'; exec cat",
+        ],
+    );
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:3", "@claude_session", id],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "r tries again", &["r"]);
+    d.sees(0, "BACK AGAIN");
+    let target = format!(
+        "host-a/{}/{}",
+        d.server("host-a").trim(),
+        d.lab
+            .h
+            .tmux(
+                "host-a",
+                &["display-message", "-p", "-t", "main:3", "#{pane_id}"]
+            )
+            .trim()
+            .trim_start_matches('%')
+    );
+    d.wait(
+        &["display-message", "-p", "-t", "main:1", "#{@daneel_target}"],
+        |t| t == target,
+    );
+    let started = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        "main:1",
+        "#{pane_start_command}",
+    ]);
+    assert!(
+        started.trim_end().ends_with(
+            &target
+                .replacen("host-a/", "view host-a ", 1)
+                .replace('/', " ")
+        ),
+        "{started}"
+    );
+    // again, and nothing there is that agent: none
+    d.lab.h.stop_tmux("host-a");
+    d.sees(0, "its tmux has ended");
+    d.lab.h.start_tmux("host-a");
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "r tries again", &["r"]);
+    let t = d.sees_after_looking(0, "view of host-a: not found");
+    assert!(t.contains("r tries again"), "{t}");
+}
+
+/// The guard that keeps a pane of the person's safe (coordinator 09:00): a view found again starts again only in a pane that was started as
+/// that view. A `daneel view` typed in the person's shell finds its pane, and the shell stays: the pane says why.
+#[test]
+fn a_pane_not_started_as_the_view_is_not_started_again() {
+    let Some(d) = Desk::new("ononview") else {
+        return;
+    };
+    let _service = d.lab.service();
+    let id = "5f0c2a1e-0000-4000-8000-000000000002";
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:1", "@claude_session", id],
+    );
+    daneel_lab::until(
+        "the service lists the agent's session",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains(id) { Ok(()) } else { Err(said) }
+        },
+    );
+    let shell = d.here(&[
+        "display-message",
+        "-p",
+        "-t",
+        "main:0",
+        "#{pane_start_command}",
+    ]);
+    let line = format!(
+        "{} view host-a {} {}",
+        env!("CARGO_BIN_EXE_daneel"),
+        d.server("host-a").trim(),
+        d.pane("host-a")
+    );
+    d.out.press_when("lab:0", "$", &["-l", &line]);
+    d.out.press_when("lab:0", "view host-a", &["Enter"]);
+    d.sees(0, "THIS IS host-a");
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{@daneel_view_agent}",
+        ],
+        |t| t == id,
+    );
+    d.lab.h.stop_tmux("host-a");
+    d.sees(0, "its tmux has ended");
+    d.lab.h.start_tmux("host-a");
+    d.lab.h.tmux(
+        "host-a",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:3",
+            "printf 'BACK AGAIN'; exec cat",
+        ],
+    );
+    d.lab.h.tmux(
+        "host-a",
+        &["set-option", "-p", "-t", "main:3", "@claude_session", id],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "r tries again", &["r"]);
+    let t = d.sees_after_looking(0, "found again, not shown in this pane");
+    assert!(t.contains("not started as that view"), "{t}");
+    assert_eq!(
+        d.here(&[
+            "display-message",
+            "-p",
+            "-t",
+            "main:0",
+            "#{pane_start_command}"
+        ]),
+        shell,
+        "the shell's pane was not started again"
+    );
+    assert_eq!(
+        d.here(&["display-message", "-p", "-t", "main:0", "#{@daneel_target}"])
+            .trim(),
+        ""
+    );
+}
+
+/// Two views in one tab: the one found again does not take the tab's target, which is the other's (audit).
+#[test]
+fn the_other_view_of_a_tab_keeps_its_target() {
+    let Some(d) = Desk::new("otwo") else { return };
+    let _service = d.lab.service();
+    daneel_lab::until(
+        "the service lists host-b's window",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains("\"host\":\"host-b\",\"ok\":true") {
+                Ok(())
+            } else {
+                Err(said)
+            }
+        },
+    );
+    d.open("host-a");
+    d.sees(0, "THIS IS host-a");
+    let target = d.here(&["display-message", "-p", "-t", "main:1", "#{@daneel_target}"]);
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    let (server, pane) = (d.server("host-b"), d.pane("host-b"));
+    let b = d.here(&[
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "main:1",
+        daneel,
+        "view",
+        "host-b",
+        server.trim(),
+        &pane,
+    ]);
+    let b = b.trim();
+    d.here(&["select-pane", "-t", b]);
+    d.sees(0, "THIS IS host-b");
+    d.wait(
+        &["display-message", "-p", "-t", b, "#{@daneel_view_where}"],
+        |t| t.starts_with("main:"),
+    );
+    let place = d.here(&["display-message", "-p", "-t", b, "#{@daneel_view_where}"]);
+    let name = place.trim().trim_start_matches("main:").to_owned();
+    d.lab.h.stop_tmux("host-b");
+    d.sees(0, "its tmux has ended");
+    d.lab.h.start_tmux("host-b");
+    // the place it was, `x'$(x) #{pid}`, given as tmux expands a name
+    let given = name.replace('#', "##");
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "new-window",
+            "-d",
+            "-t",
+            "main:4",
+            "-n",
+            &given,
+            "printf 'B AGAIN'; exec cat",
+        ],
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+    d.out.press_when("lab:0", "r tries again", &["r"]);
+    d.sees(0, "B AGAIN");
+    assert_eq!(
+        d.here(&["display-message", "-p", "-t", "main:1", "#{@daneel_target}"]),
+        target,
+        "the tab's target is host-a's still"
+    );
+    let started = d.here(&["display-message", "-p", "-t", b, "#{pane_start_command}"]);
+    assert!(started.contains(" view host-b "), "{started}");
+}
+
+/// By the place where the pane had no agent: one window of that name in that session there is the one; two are none (audit: no e2e of either).
+/// A name ending in `;`, which tmux takes for the end of a command when it is the last word, is kept whole (audit: `b;` was kept as `b`).
+#[test]
+fn a_view_finds_its_pane_again_by_its_place_and_only_one() {
+    let Some(d) = Desk::new("oplace") else { return };
+    // tmux ends a command at a word that ends in `;` (measured: at any word, not only the last), so escaped as daneel_transport::last_arg does
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", r"b\;"]);
+    let _service = d.lab.service();
+    daneel_lab::until(
+        "the service lists host-b's window",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            let o = d.lab.daneel(&["ls", "--json"]).output().expect("daneel ls");
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            if said.contains("\"window_name\":\"b;\"") {
+                Ok(())
+            } else {
+                Err(said)
+            }
+        },
+    );
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    d.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "main:1",
+            "#{@daneel_view_where}",
+        ],
+        |t| t == "main:b;",
+    );
+    let again = |windows: &[&str]| {
+        d.lab.h.stop_tmux("host-b");
+        d.sees(0, "its tmux has ended");
+        d.lab.h.start_tmux("host-b");
+        for (i, says) in windows.iter().enumerate() {
+            let at = format!("main:{}", i + 4);
+            let says = format!("printf '{says}'; exec cat");
+            d.lab.h.tmux(
+                "host-b",
+                &["new-window", "-d", "-t", &at, "-n", r"b\;", &says],
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // sleep: a tab view takes no key in its first second (DEAF, tab.rs)
+        d.out.press_when("lab:0", "r tries again", &["r"]);
+    };
+    again(&["SAME PLACE"]);
+    d.sees(0, "SAME PLACE");
+    again(&["ONE", "TWO"]);
+    let t = d.sees_after_looking(0, "view of host-b: not found");
+    assert!(t.contains("r tries again"), "{t}");
+}
+
 #[test]
 fn enter_in_the_panel() {
     let Some(d) = Desk::new("openter") else {

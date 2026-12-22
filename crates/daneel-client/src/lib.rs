@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod again;
 mod bar;
 pub mod clock;
 mod desktop;

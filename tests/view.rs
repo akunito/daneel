@@ -1192,6 +1192,23 @@ fn a_view_tab_comes_back_after_a_restart() {
         "@daneel_target",
         "host-b/1-2/3",
     ]);
+    // the keys it is found again by (r1b-2b), as the view tab keeps them
+    t.here.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:4.0",
+        "@daneel_view_agent",
+        "id-1",
+    ]);
+    t.here.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        "lab:4.0",
+        "@daneel_view_where",
+        "main:x'$(x) #{pid}",
+    ]);
     view(&["new-window", "-d", "-t", "lab:5"], "4-5", "6");
     t.here.ok(&[
         "split-window",
@@ -1217,8 +1234,9 @@ fn a_view_tab_comes_back_after_a_restart() {
     assert_eq!(
         record,
         format!(
-            "#\t{was}\nlab\t0\t1\t0\t{d}\thost-b\t3-3\t3\nlab\t4\t0\t1\t{d}\thost-b\t1-2\t3\nlab\t5\t0\t0\t{d}\thost-b\t4-5\t6\nlab\t6\t0\t1\t{d}\thost-b\t7-7\t7\n\
-             lab\t6\t1\t1\t{d}\thost-b\t8-8\t8\nviews\t2\t0\t1\t{d}\thost-b\t9-9\t9\n"
+            "#\t{was}\nlab\t0\t1\t0\t{d}\thost-b\t3-3\t3\t-\t-\nlab\t4\t0\t1\t{d}\thost-b\t1-2\t3\tid-1\tmain:x'$(x) #{{pid}}\n\
+             lab\t5\t0\t0\t{d}\thost-b\t4-5\t6\t-\t-\nlab\t6\t0\t1\t{d}\thost-b\t7-7\t7\t-\t-\n\
+             lab\t6\t1\t1\t{d}\thost-b\t8-8\t8\t-\t-\nviews\t2\t0\t1\t{d}\thost-b\t9-9\t9\t-\t-\n"
         )
     );
     // by hand in this server: the view closed since stays closed, and the shell put in a view's place stays a shell
@@ -1262,6 +1280,18 @@ fn a_view_tab_comes_back_after_a_restart() {
             .to_owned()
     };
     assert_eq!(options("lab:4"), "host-b host-b/1-2/3 1");
+    let keys = t.here.ok(&[
+        "display-message",
+        "-p",
+        "-t",
+        "lab:4.0",
+        "#{@daneel_view_agent}|#{@daneel_view_where}",
+    ]);
+    assert_eq!(
+        keys.trim(),
+        "id-1|main:x'$(x) #{pid}",
+        "the keys come back on the pane, as words (no format of theirs expanded)"
+    );
     assert_eq!(options("lab:5"), "host-b host-b/4-5/6 2");
     assert_eq!(options("lab:6"), "host-b host-b/7-7/7 2");
     let ran = std::fs::read_to_string(t.here.root().join("ran")).expect("ran");
@@ -1321,7 +1351,13 @@ fn a_record_line_that_is_not_one_is_skipped() {
         format!("lab\tx\t0\t1\t{daneel}\thost-b\t1-2\t3"),
         "lab\t7\t0\t1\trelative/daneel\thost-b\t1-2\t3".to_owned(),
         format!("lab\t7\t0\t1\t{other}\thost-b\t1-2\t3"),
-        format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\textra"),
+        format!("lab\t7\t0\t1\t{daneel}\thost-b\t1-2\t3\t-\t-\textra"),
+        // keys: an agent's id may begin with a dash (the wire's); one holding a blank, or a place without its colon, is dropped and the view
+        // kept (audit); a place ending in `;` comes back whole (tmux ends a command at a last `;`)
+        format!("lab\t20\t0\t1\t{daneel}\thost-b\t20-20\t20\t-x\t-"),
+        format!("lab\t21\t0\t1\t{daneel}\thost-b\t21-21\t21\ta b\tmain:w"),
+        format!("lab\t22\t0\t1\t{daneel}\thost-b\t22-22\t22\tid-2\tnocolon"),
+        format!("lab\t23\t0\t1\t{daneel}\thost-b\t23-23\t23\t-\tmain:build;"),
         format!("l#b\t7\t0\t1\t{daneel}\thost-b\t1-2\t3"),
         format!("lab\t7\t0\t2\t{daneel}\thost-b\t1-2\t3"),
         // said of the person's own first pane, which is no shell resurrect left there: a tab of its own at the end instead
@@ -1342,10 +1378,21 @@ fn a_record_line_that_is_not_one_is_skipped() {
         ),
     ]);
     shows(&t.here, "lab:8.0", "SHOWS view host-b 7-8 9");
-    // after the others: the end is after lab:11, made in the first pass
-    shows(&t.here, "lab:12.0", "SHOWS view host-b 4-4 4");
+    // after the others: the end is after lab:23, made in the first pass
+    shows(&t.here, "lab:24.0", "SHOWS view host-b 4-4 4");
+    let keys = |at: &str| {
+        let f = "#{@daneel_view_agent}|#{@daneel_view_where}";
+        t.here
+            .ok(&["display-message", "-p", "-t", at, f])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(keys("lab:20.0"), "-x|");
+    assert_eq!(keys("lab:21.0"), "|main:w");
+    assert_eq!(keys("lab:22.0"), "id-2|");
+    assert_eq!(keys("lab:23.0"), "|main:build;");
     shows(&t.here, "lab:11.0", "SHOWS view host-b 5-5 5");
-    assert_eq!(view_count(&t.here), 4, "with the one of _dnl_5");
+    assert_eq!(view_count(&t.here), 8, "with the one of _dnl_5");
     assert!(!canary.exists());
     assert!(
         !t.here

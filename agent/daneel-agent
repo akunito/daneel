@@ -20,7 +20,8 @@
 #                                     `__bootstrap`; a tab of this server that shows another machine; a view's pane beside one of here stays, as a
 #                                     shell with no program), and their members out of the pane contents ARCHIVE. `install`, run inside the tmux
 #                                     server it is for, puts them at the front of post-save-layout and post-save-all, before what is there, which
-#                                     resurrect then runs as before. A save writes the record of this server's view tabs ($XDG_STATE_HOME/daneel/views.N);
+#                                     resurrect then runs as before. A save writes the record of this server's view tabs ($XDG_STATE_HOME/daneel/views.N,
+#                                     with the keys each finds its pane again by);
 #                                     `restored`, in front of post-restore-all, brings back what it records that is not there, once, after this
 #                                     machine's tmux started again; `restoring`, in front of pre-restore-all, notes the highest pane number before
 #                                     resurrect makes any, so that a pane of the person's is never taken for a view's place. Exit 0, 2 refused
@@ -337,14 +338,15 @@ save_filter_verb() {
 
 # R1b restore (r1b-2a): the view tabs this save leaves out, for `restored` to bring back after resurrect's restore. A first line `#`, TAB and
 # the saving server's `PID-START`; then one line a view pane: session, window index, pane index, 1 when no pane of its window is of here (a
-# tab of its own) else 0, the program, host, server, pane. Names and numbers, no text of a pane. One record a tmux server (its socket's
+# tab of its own) else 0, the program, host, server, pane, and the keys it is found again by (r1b-2b: its agent's session id, its session and
+# window name there; `-` for none, as `read` with a tab in IFS takes two tabs for one). Names and numbers, no text of a pane. One record a tmux server (its socket's
 # cksum: a `-L` server has its own), written at each save, without views when there is none, so that an older one brings back nothing; and
 # removed when it cannot be written true.
 save_filter_record() {
 	save_filter_record_path || return 1
 	(umask 077 && mkdir -p "$state") || return 1
 	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
-		! rows=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}$tab#{pane_start_command}" 2>/dev/null) ||
+		! rows=$(tmux list-panes -a -f "#{m/r:$VIEW_COMMAND,#{pane_start_command}}" -F "#{session_name}$tab#{window_index}$tab#{pane_index}$tab$VIEW_KEYS$tab#{pane_start_command}" 2>/dev/null) ||
 		! tmp=$(mktemp "$record.XXXXXX"); then
 		rm -f "$record"
 		return 1
@@ -353,7 +355,7 @@ save_filter_record() {
 '
 	{
 		printf '#\t%s\n' "$now"
-		printf '%s\n' "$rows" | while IFS=$tab read -r s w p cmd; do
+		printf '%s\n' "$rows" | while IFS=$tab read -r s w p agent where cmd; do
 			[ -n "$s" ] || continue
 			# its window as linked into a view's session there (it is in no save either)
 			! view_session "$s" || continue
@@ -364,12 +366,18 @@ save_filter_record() {
 			program=${cmd%" view $words"}
 			case $program in \"*\") program=${program#\"} program=${program%\"} ;; esac
 			host=${words%% *} words=${words#* }
-			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$w" "$p" "$alone" "$program" "$host" "${words%% *}" "${words#* }"
+			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$w" "$p" "$alone" "$program" "$host" "${words%% *}" "${words#* }" "$agent" "$where"
 		done
 	} >"$tmp" && mv "$tmp" "$record" && return 0
 	rm -f "$tmp" "$record"
 	return 1
 }
+
+# a view pane's keys (tab.rs remember), `-` for none; the place with control characters replaced and bounded (a session's and a window's
+# name of 512 each, as the agent's own fields, and the colon: a shorter bound cut the colon off a long session name, audit)
+# By printf, as PANE_FORMAT: the class holds the bytes; written as text in quotes it was `1` to `\`, which holds the colon (measured: `main:x`
+# came back `main_x`).
+VIEW_KEYS=$(printf '#{?@daneel_view_agent,#{@daneel_view_agent},-}\t#{?@daneel_view_where,#{=1100;s/[\001-\037\177]/_/:@daneel_view_where},-}')
 
 save_filter_record_path() {
 	case ${XDG_STATE_HOME-} in
@@ -412,11 +420,11 @@ save_filter_restored() {
 	from=$(tmux show-options -gqv @daneel_restore_from 2>/dev/null)
 	made=''
 	later=''
-	while IFS=$tab read -r s w p alone program host server pane extra; do
+	while IFS=$tab read -r s w p alone program host server pane agent where extra; do
 		restore_line_ok || continue
 		if ! tmux has-session -t "=$s" 2>/dev/null; then
 			[ "$alone" = 1 ] || continue
-			id=$(tmux new-session -d -P -F '#{window_id}' -s "$s" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+			id=$(tmux new-session -d -P -F '#{pane_id}' -s "$s" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
 			# at its number, not the base-index the session began with
 			tmux move-window -s "$id" -t "=$s:$w" 2>/dev/null
 			restore_options "$id"
@@ -427,34 +435,39 @@ save_filter_restored() {
 			if restore_placeholder "=$s:$w.$p"; then
 				tmux respawn-pane -k -t "=$s:$w.$p" "$program" view "$host" "$server" "$pane" 2>/dev/null || continue
 				tmux set-option -w -t "=$s:$w" @daneel_host "$host" \; set-option -w -t "=$s:$w" @daneel_target "$host/$server/$pane" 2>/dev/null
+				restore_keys "=$s:$w.$p"
 			else
-				later="$later$s$tab$w.$p$tab$program$tab$host$tab$server$tab$pane$NL"
+				later="$later$s$tab$w.$p$tab$program$tab$host$tab$server$tab$pane$tab${agent:--}$tab${where:--}$NL"
 			fi
 			continue
 		fi
 		id=$(restore_made "$s" "$w")
 		if [ -n "$id" ]; then
-			tmux split-window -d -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null
+			id=$(tmux split-window -d -P -F '#{pane_id}' -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+			restore_keys "$id"
 			continue
 		fi
 		if tmux list-windows -t "=$s" -F '#{window_index}' 2>/dev/null | grep -qx "$w"; then
-			later="$later$s$tab$w$tab$program$tab$host$tab$server$tab$pane$NL"
+			later="$later$s$tab$w$tab$program$tab$host$tab$server$tab$pane$tab${agent:--}$tab${where:--}$NL"
 			continue
 		fi
-		id=$(tmux new-window -d -P -F '#{window_id}' -t "=$s:$w" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+		id=$(tmux new-window -d -P -F '#{pane_id}' -t "=$s:$w" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
 		restore_options "$id"
 		made="$made$s$tab$w$tab$id$NL"
 	done <"$record"
 	# the ones whose place was taken, at the end, in the order of the record; the view panes of one window together
 	made=''
-	while IFS=$tab read -r s w program host server pane; do
+	while IFS=$tab read -r s w program host server pane agent where; do
 		[ -n "$s" ] || continue
+		[ "$agent" != - ] || agent=''
+		[ "$where" != - ] || where=''
 		id=$(restore_made "$s" "$w")
 		if [ -n "$id" ]; then
-			tmux split-window -d -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null
+			id=$(tmux split-window -d -P -F '#{pane_id}' -t "$id" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+			restore_keys "$id"
 			continue
 		fi
-		id=$(tmux new-window -d -a -P -F '#{window_id}' -t "=$s:{end}" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
+		id=$(tmux new-window -d -a -P -F '#{pane_id}' -t "=$s:{end}" -n "$host" "$program" view "$host" "$server" "$pane" 2>/dev/null) || continue
 		restore_options "$id"
 		made="$made$s$tab$w$tab$id$NL"
 	done <<EOF_LATER
@@ -475,6 +488,10 @@ restore_line_ok() {
 	case $server in [0-9]*-[0-9]*) ;; *) return 1 ;; esac
 	case $server in *[!0-9-]* | *-*-*) return 1 ;; esac
 	case $pane in '' | *[!0-9]*) return 1 ;; esac
+	# the keys: none in a record of before; an agent's id a plain word (the wire's: it may begin with a dash); a place `SESSION:WINDOW` of no
+	# control character. A key that is not one is dropped, not the view (audit)
+	case $agent in '' | - | *[!A-Za-z0-9._-]*) agent='' ;; esac
+	case $where in '' | - | *[[:cntrl:]]*) where='' ;; *:*) ;; *) where='' ;; esac
 	case "$NL$have$NL" in *" view $host $server $pane$NL"*) return 1 ;; esac
 	# the recorded one in its form first, then the one that runs (re-review: a malformed one was taken when daneel on PATH stood for it)
 	case $program in /*) ;; *) return 1 ;; esac
@@ -498,9 +515,19 @@ restore_made() {
 	esac
 }
 
+# $1 a pane: its window's options as join gives them, and its own keys
 restore_options() {
 	tmux set-option -w -t "$1" @daneel_host "$host" \; set-option -w -t "$1" @daneel_target "$host/$server/$pane" \; \
 		set-option -w -t "$1" allow-rename off 2>/dev/null
+	restore_keys "$1"
+}
+
+# the place goes last to tmux, where a `;` at its end would end the command (local.rs last_arg, measured): escaped
+restore_keys() {
+	[ -z "$agent" ] || tmux set-option -p -t "$1" @daneel_view_agent "$agent" 2>/dev/null
+	[ -n "$where" ] || return 0
+	case $where in *\;) set -- "$1" "${where%;}\;" ;; *) set -- "$1" "$where" ;; esac
+	tmux set-option -p -t "$1" @daneel_view_where "$2" 2>/dev/null
 }
 
 # pre-restore-all: the highest pane number before resurrect makes any, so that `restored` knows the panes it made from the person's (re-review:

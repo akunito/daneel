@@ -640,7 +640,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
             let c = load(a)?;
-            daneel_tui::view(&c, host(&c, name)?, server, pane)?;
+            daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]

@@ -268,6 +268,9 @@ pub enum Ended {
     Broken(Error),
     /// It is not there any more.
     Gone(Error),
+    /// Its pane is not there any more (agent exit 21), or its tmux there started again since (20, `server_gone`): another pane may be the same
+    /// one by its agent or its place (r1b-2b).
+    Lost { error: Error, server_gone: bool },
 }
 
 /// The number a view's session there is named by, `_dnl_N` (R1b: Close view asks the agent to end that session's client): 64 random bits, so
@@ -374,11 +377,17 @@ pub fn view(config: &Config, host: &Host, server: &str, pane: &str, named: &str)
             }
             Ended::Broken(failure(&words))
         }
-        Some(20) => Ended::Gone(error(
-            Code::AgentError,
-            "its tmux server has started again since: the pane is another one now",
-        )),
-        Some(21) => Ended::Gone(error(Code::AgentError, "that pane is gone")),
+        Some(20) => Ended::Lost {
+            error: error(
+                Code::AgentError,
+                "its tmux server has started again since: the pane is another one now",
+            ),
+            server_gone: true,
+        },
+        Some(21) => Ended::Lost {
+            error: error(Code::AgentError, "that pane is gone"),
+            server_gone: false,
+        },
         Some(22) => Ended::Broken(error(Code::TmuxDown, "no tmux server answers there")),
         // the view's random name is there already (R1b): another one, by r
         Some(23) => Ended::Broken(error(
