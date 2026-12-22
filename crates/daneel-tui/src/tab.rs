@@ -406,11 +406,18 @@ fn find_again(
 /// cannot be told (the gate's tests/threads.rs: a tmux that does not answer).
 fn view_only(config: &Config, here: Option<&str>) -> Result<bool, Error> {
     let word = std::env::var_os(VIEW_RO);
-    if word.as_deref().is_some_and(|v| v == "0") {
-        return Ok(false);
-    }
+    let typing = word.as_deref().is_some_and(|v| v == "0");
     let env = word.is_some_and(|v| v == "1");
     let Some(here) = here else { return Ok(env) };
+    // 0 still asks: a 0 in tmux's own environment (set there by hand) reaches a pane respawned without one, whose option says View only
+    // (re-audit); where tmux does not answer, the word holds
+    if typing {
+        let ro = ["display-message", "-p", "-t", here, "#{@daneel_view_ro}"];
+        return Ok(
+            daneel_transport::local_tmux(config, &ro, Duration::from_secs(2))
+                .is_some_and(|v| v.trim() == "1"),
+        );
+    }
     let unsure = || {
         Error::new(
             Code::TmuxDown,

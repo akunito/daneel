@@ -2006,6 +2006,28 @@ fn view_only_holds_with_a_hook_that_splits_the_new_window() {
         "never a client there to type into: {}",
         clients()
     );
+    // respawned with a stray 0 in its environment (one set by hand in tmux's): its option says View only, and so it stays (re-audit)
+    let pane = d.here(&["list-panes", "-a", "-F", "#{pane_id}|#{pane_start_command}"]);
+    let pane = pane
+        .lines()
+        .find(|l| l.contains(" view host-b "))
+        .and_then(|l| l.split('|').next())
+        .expect("the view's pane")
+        .to_owned();
+    d.here(&["respawn-pane", "-k", "-e", "DANEEL_VIEW_RO=0", "-t", &pane]);
+    daneel_lab::until(
+        "a read-only client there again",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let c = clients();
+            (c.lines().count() == 1
+                && c.lines()
+                    .all(|l| l.starts_with("_dnl_") && l.ends_with(" 1")))
+            .then_some(())
+            .ok_or(c)
+        },
+    );
 }
 
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.
