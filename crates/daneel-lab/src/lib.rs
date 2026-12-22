@@ -154,10 +154,14 @@ impl LabRoot {
 
 impl Drop for LabRoot {
     fn drop(&mut self) {
-        LIVE.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|r| *r != self.0);
+        // the name is free once the folder is gone (audit: freed first, a new root of that name had its servers stopped by this drop)
+        let free = |root: &Path| {
+            LIVE.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|r| r != root);
+        };
         if !self.0.is_dir() {
+            free(&self.0);
             return;
         }
         // Only tmux's own sockets (`s.*` from dtl_start, `tmux` of a fake host, `default` of a machine): a directory may hold ssh's too.
@@ -166,7 +170,9 @@ impl Drop for LabRoot {
         );
         if out.status.success() {
             let _ = std::fs::remove_dir_all(&self.0);
+            free(&self.0);
         } else {
+            // kept, with a server in it: its name stays taken
             // Without its socket a surviving server could not be found again.
             eprintln!(
                 "lab root {} kept: {}",
@@ -280,6 +286,25 @@ impl Server {
     #[track_caller]
     pub fn press_when(&self, pane: &str, when: &str, keys: &[&str]) -> String {
         press_when(|a| self.ok(a), pane, when, keys)
+    }
+
+    /// As `press_when`, for a press that tmux may refuse: its output, once `when` is on the screen.
+    #[track_caller]
+    pub fn try_press_when(&self, pane: &str, when: &str, keys: &[&str]) -> Output {
+        let pressed = std::cell::RefCell::new(None);
+        press_when(
+            |a| {
+                if a.first() == Some(&"capture-pane") {
+                    return self.ok(a);
+                }
+                *pressed.borrow_mut() = Some(self.tmux(a));
+                String::new()
+            },
+            pane,
+            when,
+            keys,
+        );
+        pressed.into_inner().expect("pressed")
     }
 
     /// Polls a tmux command until its output satisfies `pred` (frames and hooks are asynchronous); panics with the last output after 5 s.

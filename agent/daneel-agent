@@ -288,7 +288,7 @@ view_on() {
 		set-hook -t "=$view:" client-focus-in "if-shell -F '$VIEW_SEEN' 'set-option -p @claude idle'" \; \
 		set-hook -t "=$view:" client-session-changed "if-shell -F '#{e|>|:#{session_attached},1}' { run-shell -C \"switch-client -c '#{hook_client}' -t '\\$from'\" }" \; \
 		if-shell -F -t "=$view:" "$VIEW_SEEN" "set-option -p -t '%$4' @claude idle" \; \
-		select-pane -t "%$4" \; \
+		if-shell -F "$pk" '' "select-pane -t '%$4'" \; \
 		if-shell -F "$ro" "$LOOK" \; \
 		attach-session -E -f "$flags" -t "=$view"
 	rc=$?
@@ -687,7 +687,7 @@ save_filter_verb() {
 			n = split(ENVIRON["OWN"], o, "\n")
 			for (i = 1; i <= n; i++) mine[o[i]] = 1
 		}
-		function viewed(s) { return s ~ /^_dnl_[0-9]+_?$/ || s == "__bootstrap" }
+		function viewed(s) { return s ~ /^_dnl_[0-9]+(_2[4-7])?_?$/ || s == "__bootstrap" }
 		$1 == "pane" && viewed($2) { next }
 		$1 == "window" && viewed($2) { next }
 		$1 == "pane" && (($2 "\t" $3 "\t" $6) in pane) {
@@ -929,7 +929,8 @@ restore_placeholder() {
 	return 1
 }
 
-# A view's session: `_dnl_N`, `_dnl_N_` while it ends, `__bootstrap`. The awk of save_filter_verb says the same (`viewed`).
+# A view's session: `_dnl_N`, a sink of a read-only one `_dnl_N_24` to `_27`, either with `_` while it ends, `__bootstrap`. The awk of
+# save_filter_verb says the same (`viewed`).
 view_session() {
 	case $1 in
 	__bootstrap) return 0 ;;
@@ -938,6 +939,7 @@ view_session() {
 	esac
 	n=${1#_dnl_}
 	n=${n%_}
+	case $n in *_2[4-7]) n=${n%_2[4-7]} ;; esac
 	case $n in '' | *[!0-9]*) return 1 ;; esac
 	return 0
 }

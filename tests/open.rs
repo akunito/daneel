@@ -1944,7 +1944,7 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
         d.pane("host-b"),
     );
     let peek = |key: &str| {
-        d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+        d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
         d.sees(0, "THIS IS host-b");
         d.out.press_when("lab:0", "THIS IS host-b", &[key]);
         // the client is on the new tab by then: the pane that ran it is read
@@ -1957,9 +1957,19 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
             std::time::Duration::from_secs(5),
             std::time::Duration::from_millis(10),
             || {
+                // a view's session, without its sinks (`_dnl_N_CODE`: the View only tab's own has one, `_24`)
                 let v = d.views("host-b");
-                let ours = v.lines().filter(|s| s.starts_with("_dnl_")).count();
-                if ours == 1 { Ok(()) } else { Err(v) }
+                let view = |s: &&str| {
+                    s.strip_prefix("_dnl_")
+                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+                };
+                let peeks = ["_25", "_26", "_27"];
+                let sinks = v.lines().any(|s| peeks.iter().any(|p| s.ends_with(p)));
+                if v.lines().filter(view).count() == 1 && !sinks {
+                    Ok(())
+                } else {
+                    Err(v)
+                }
             },
         );
     };
@@ -1972,7 +1982,7 @@ fn peek_shows_it_live_and_its_keys_close_or_open_it() {
     d.lab
         .h
         .tmux("host-b", &["respawn-pane", "-k", "-t", "main:1", &program]);
-    d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+    d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
     d.sees(0, "THIS IS host-b");
     std::fs::write(&live, "LIVE-1").expect("write");
     d.sees(0, "LIVE-1");
@@ -2057,6 +2067,11 @@ fn peek_of_this_machines_pane_goes_to_it() {
         "printf 'THIS IS here'; exec cat",
     ]);
     let pane = d.here(&["display-message", "-p", "-t", "main:2", "#{pane_id}"]);
+    // another pane in that window, the active one: a peek changes nothing there (audit: it selected the pane it showed)
+    d.here(&["split-window", "-t", "main:2", "exec cat"]);
+    let active = || d.here(&["display-message", "-p", "-t", "main:2", "#{pane_id}"]);
+    let split = active();
+    assert_ne!(split, pane);
     let line = format!(
         "clear; {} peek here {} {}; echo rc $?",
         env!("CARGO_BIN_EXE_daneel"),
@@ -2065,12 +2080,19 @@ fn peek_of_this_machines_pane_goes_to_it() {
         pane.trim().trim_start_matches('%'),
     );
     for key in ["Escape", "Enter"] {
-        d.here(&["send-keys", "-t", "main:0", &line, "Enter"]);
+        d.lab.h.press_when("here", "main:0", "$", &[&line, "Enter"]);
         d.sees(0, "THIS IS here");
         d.out.press_when("lab:0", "THIS IS here", &[key]);
         d.wait(&["list-sessions", "-F", "#{session_name}"], |s| {
             !s.contains("_dnl_")
         });
+        if key == "Escape" {
+            d.wait(&["capture-pane", "-p", "-t", "main:0"], |t| {
+                t.contains("rc 0")
+            });
+            assert_eq!(d.here(&["list-clients", "-F", "#{window_index}"]), "0");
+            assert_eq!(active(), split);
+        }
     }
     d.wait(&["list-clients", "-F", "#{window_index}"], |w| {
         w.trim() == "2"

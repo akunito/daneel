@@ -321,6 +321,14 @@ fn peek_closes_or_hands_over_by_a_key() {
         t.server().trim(),
         t.pane("lab:1")
     );
+    // the window's active pane is another, and stays so: a peek shows the window as it is and selects nothing there (audit)
+    let first = format!("%{}", t.pane("lab:1"));
+    t.there
+        .ok(&["split-window", "-d", "-t", "lab:1", "exec sleep 1000"]);
+    let other = t
+        .there
+        .ok(&["display-message", "-p", "-t", "lab:1.1", "#{pane_id}"]);
+    t.there.ok(&["select-pane", "-t", &other]);
     for (keys, rc) in [
         (&["x", "y", "Escape"][..], "rc 25"),
         (&["q"][..], "rc 25"),
@@ -347,11 +355,15 @@ fn peek_closes_or_hands_over_by_a_key() {
         t.here.press_when("lab:0", "SECOND", keys);
         t.sees(rc);
         t.no_view(rc);
-        // cat there would have given back what reached it
         assert_eq!(
             t.there
-                .ok(&["capture-pane", "-p", "-t", "lab:1"])
-                .trim_end(),
+                .ok(&["display-message", "-p", "-t", "lab:1", "#{pane_id}"]),
+            other,
+            "{keys:?}"
+        );
+        // cat there would have given back what reached it
+        assert_eq!(
+            t.there.ok(&["capture-pane", "-p", "-t", &first]).trim_end(),
             "SECOND",
             "{keys:?}"
         );
@@ -366,11 +378,11 @@ fn peek_closes_or_hands_over_by_a_key() {
 }
 
 /// The limit of tmux's read-only client that docs/concepts.md gives (coordinator 18:25, option a): while a View only tab or a Peek is open there,
-/// `send-keys` without -c is refused when tmux takes our client for its target ("client is read-only": the most recently active one), and
-/// set-buffer with paste-buffer reaches the pane all the same, a newline in it Enter. Pinned on the tmux the gate runs: a tmux that changes it
-/// fails here, and the docs change with it.
+/// `send-keys` without -c is refused when tmux takes our client for its target ("client is read-only": the most recently active one). Pinned on
+/// the tmux the gate runs: a tmux that changes it fails here, and the docs change with it. (What a script uses instead, -c with a client of its
+/// own or set-buffer with paste-buffer, was measured once on 3.8a: a probe, as a test of it would be one more blind press, tests/guards.rs.)
 #[test]
-fn a_script_there_pastes_while_a_view_only_is_open() {
+fn a_script_there_is_refused_send_keys_while_a_view_only_is_open() {
     if !tmux_present() {
         return;
     }
@@ -384,7 +396,7 @@ fn a_script_there_pastes_while_a_view_only_is_open() {
     );
     t.open_line(&line);
     t.sees("SECOND");
-    let refused = t.there.tmux(&["send-keys", "-t", "lab:1", "-l", "typed"]);
+    let refused = t.there.try_press_when("lab:1", "SECOND", &["-l", "typed"]);
     assert_eq!(
         (
             refused.status.code(),
@@ -392,23 +404,12 @@ fn a_script_there_pastes_while_a_view_only_is_open() {
         ),
         (Some(1), "client is read-only")
     );
-    t.there.ok(&[
-        "set-buffer",
-        "-b",
-        "script",
-        "pasted\n",
-        ";",
-        "paste-buffer",
-        "-b",
-        "script",
-        "-d",
-        "-t",
-        "lab:1",
-    ]);
-    // cat gives the line back once Enter reached it: twice on its screen, the terminal's echo and cat's
-    t.there.wait(&["capture-pane", "-p", "-t", "lab:1"], |s| {
-        s.matches("pasted").count() == 2
-    });
+    assert_eq!(
+        t.there
+            .ok(&["capture-pane", "-p", "-t", "lab:1"])
+            .trim_end(),
+        "SECOND"
+    );
     t.here.press_when("lab:0", "SECOND", &["i"]);
     t.sees("rc 24");
     t.no_view("i");
@@ -1290,6 +1291,9 @@ fn the_save_filter_reads_every_kind_of_row() {
         "pane\t_dnl_x\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
         "pane\t_dnl_1_2\t0\t1\t:*\t0\tt\t:/\t1\tsh\t:",
         "window\t_dnl_7_\t0\t:w\t1\t:*\tlayout\t:",
+        // a read-only view's sinks, and one while it ends (audit of Peek's client)
+        "pane\t_dnl_7_24\t0\t1\t:*\t0\tt\t:/\t1\tcat\t:cat",
+        "window\t_dnl_7_27_\t0\t:w\t1\t:*\tlayout\t:",
         "window\twork\t0\t:w\t1\t:*\tlayout\t:",
         "state\t_dnl_7\twork",
     ];
@@ -1301,7 +1305,14 @@ fn the_save_filter_reads_every_kind_of_row() {
     );
     t.there.ok(&["run-shell", &line]);
     let kept = std::fs::read_to_string(&file).expect("read");
-    let want = [rows[1], rows[4], rows[5], rows[6], rows[8], "state\t\twork"];
+    let want = [
+        rows[1],
+        rows[4],
+        rows[5],
+        rows[6],
+        rows[10],
+        "state\t\twork",
+    ];
     assert_eq!(kept, want.join("\n") + "\n");
     // the pane contents: the same sessions go, by the same rule (re-review: `__bootstrap` stayed, `_dnl_1_2` went)
     let names = [
@@ -1311,6 +1322,7 @@ fn the_save_filter_reads_every_kind_of_row() {
         "work",
         "_dnl_x",
         "_dnl_1_2",
+        "_dnl_7_25",
     ];
     let made = names
         .map(|n| format!("echo x >\"$d/pane_contents/pane-{n}:0.0\""))
