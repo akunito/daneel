@@ -396,15 +396,49 @@ pub(crate) fn fix_popup(program: &str, at: usize, from: Option<&str>) -> Popup {
 
 /// Peek's popup (board 45, B): 80 % × 80 %, the header in its border with the keys (no size note); `daneel peek` closes it with its key, and
 /// an error stays to be read (-E -E). `title` plain text: `peek HOST N name`.
-pub(crate) fn peek_popup(program: &str, host: &str, server: &str, pane: i64, title: &str) -> Popup {
+/// `here`: a pane of this machine, whose v goes to the pane itself (there is no View only of it): its title offers ⏎ only (second Panel
+/// release check N1). `columns`: the client's. The title fits the popup's top border with its keys whole: `live, read-only` goes first, then
+/// the name is cut with `…` (N3: tmux cut it at the right, `esc` first, under about 72 columns).
+pub(crate) fn peek_popup(
+    program: &str,
+    host: &str,
+    server: &str,
+    pane: i64,
+    title: &str,
+    here: bool,
+    columns: u32,
+) -> Popup {
     let pane = pane.to_string();
+    let keys = if here {
+        " · ⏎ open · esc"
+    } else {
+        " · ⏎ open · v view only · esc"
+    };
+    const LIVE: &str = " · live, read-only";
+    // Popup's width rule, less the two corners, the ─ before the title and its blank on each side
+    let wide = if columns < 80 {
+        columns
+    } else {
+        columns * 80 / 100
+    } as usize;
+    let room = wide.saturating_sub(5 + daneel_term::columns(keys));
+    let mut said = String::with_capacity(title.len() + LIVE.len() + keys.len() + 3);
+    if daneel_term::columns(title) + daneel_term::columns(LIVE) <= room {
+        said.push_str(title);
+        said.push_str(LIVE);
+    } else {
+        let (n, cut) = daneel_term::fits(title, room);
+        said.push_str(&title[..n]);
+        if cut {
+            said.push('…');
+        }
+    }
+    said.push_str(keys);
     Popup {
         closes: true,
         wide: 80,
         height: 80,
-        title: Some(std::borrow::Cow::Owned(format!(
-            "{title} · live, read-only · ⏎ open · v view only · esc"
-        ))),
+        title: Some(std::borrow::Cow::Owned(said)),
         named: true,
         line: ShellLine::new([program, "peek", host, server, &pane]),
     }
@@ -1170,7 +1204,15 @@ mod tests {
             ),
             // Peek (board 45): the keys in its border; a name of another machine is plain text there, the popup's own expansion aside
             (
-                of(peek_popup(p, "host-b", "1-2", 5, "peek host-b 4 #{pid}")),
+                of(peek_popup(
+                    p,
+                    "host-b",
+                    "1-2",
+                    5,
+                    "peek host-b 4 #{pid}",
+                    false,
+                    120,
+                )),
                 (
                     true,
                     true,
@@ -1301,5 +1343,37 @@ mod tests {
                 .any(|s| s.ends_with("daneel · host-a · 1 host, 1 online")),
             "{b:?}"
         );
+    }
+
+    /// Peek's title at the widths a person has: whole at 120; at 64, 45 and 40 its keys whole with `esc` last, the name cut, the whole in the
+    /// popup's top border; a pane of this machine offers ⏎ only (second Panel release check N1, N3).
+    #[test]
+    fn a_peek_title_keeps_its_keys() {
+        let t = |here, w| {
+            let p = peek_popup(
+                "/d",
+                "host-b",
+                "1-2",
+                5,
+                "peek host-b 4 a-window-with-a-long-name",
+                here,
+                w,
+            );
+            p.title.expect("a title").into_owned()
+        };
+        assert_eq!(
+            t(false, 120),
+            "peek host-b 4 a-window-with-a-long-name · live, read-only · ⏎ open · v view only · esc"
+        );
+        for w in [64, 45, 40] {
+            let s = t(false, w);
+            assert!(s.ends_with("… · ⏎ open · v view only · esc"), "{w}: {s}");
+            assert!(daneel_term::columns(&s) + 5 <= w as usize, "{w}: {s}");
+        }
+        assert_eq!(
+            t(true, 120),
+            "peek host-b 4 a-window-with-a-long-name · live, read-only · ⏎ open · esc"
+        );
+        assert!(t(true, 45).ends_with(" · ⏎ open · esc"), "{}", t(true, 45));
     }
 }

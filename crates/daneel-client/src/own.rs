@@ -521,7 +521,7 @@ pub fn peek_later(
     }
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    let popup = crate::menu::peek_popup(program, &host.name, server, pane, title);
+    let popup = crate::menu::peek_popup(program, &host.name, server, pane, title, host.local, w);
     popup_on_later(config, &popup, &client.name, w)
 }
 
@@ -1363,9 +1363,9 @@ pub fn seen_tab(config: &Config, window: &str) -> Result<String, Error> {
     if !window.strip_prefix('@').is_some_and(digits) {
         return Err(said("WINDOW is @ and its number"));
     }
-    // the target only of the tab's view pane: a pane of here split off in a view's tab has the window's options too (audit)
-    let fmt =
-        format!("#{{pane_id}}\t#{{@claude}}\t#{{?{VIEW_PANE},#{{{TARGET}}},}}\t#{{window_name}}");
+    // the target only of the tab's view pane: a pane of here split off in a view's tab has the window's options too (audit); the name as its pill has it,
+    // a view's the other machine's window (second Panel release check N5: the host's name)
+    let fmt = format!("#{{pane_id}}\t#{{@claude}}\t#{{?{VIEW_PANE},#{{{TARGET}}},}}\t{SHOWN_NAME}");
     let at = local_tmux(
         config,
         &["display-message", "-p", "-t", window, &fmt],

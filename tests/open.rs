@@ -2080,8 +2080,9 @@ fn space_in_the_panel_peeks() {
         if key == "Enter" {
             assert!(!panel.contains("✓ host-b 1 mine"), "seen: {panel}");
         }
-        // tmux clips a title at its border: at this width the header ends at "v view only"
-        d.sees(0, "peek host-b 1 mine · live, read-only · ⏎ open");
+        // at this width the title keeps its keys whole, `esc` last, and leaves out "live, read-only" (release check N3: tmux cut it at
+        // "v view only")
+        d.sees(0, "peek host-b 1 mine · ⏎ open · v view only · esc");
         d.out.press_when("lab:0", "THIS IS host-b", &[key]);
         // the key closed the popup (the panel's window went before it)
         d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
@@ -3058,6 +3059,40 @@ fn a_client_without_the_hosts_line_still_hears_it() {
     d.press(0, &["C-b", "Y"]);
     // `--`: a name that begins with a minus is no flag of display-message (audit D3 L5)
     d.said("-d x · seen");
+}
+
+/// Mark seen of a view's tab says the tab as its pill names it, the other machine's window (`x'$(x) #{pid}` there, drawn as it is), not the
+/// host's name the tab has here (second Panel release check, part 1 N5).
+#[test]
+fn seen_of_a_view_tab_names_it_as_its_pill() {
+    let Some(d) = Desk::new("opseenv") else {
+        return;
+    };
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    let view = d.here(&[
+        "list-panes",
+        "-a",
+        "-f",
+        "#{m:* view host-b *,#{pane_start_command}}",
+        "-F",
+        "#{window_id} #{@daneel_target}",
+    ]);
+    let (view, target) = view.trim().split_once(' ').expect("a view tab");
+    // the viewed pane, by its id there (the target's last part)
+    let pane = format!("%{}", target.rsplit('/').next().unwrap_or(""));
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", &pane, "@claude", "done"],
+    );
+    let cmd = format!(
+        "DANEEL_CLIENT='#{{client_name}}' {} seen {view}",
+        env!("CARGO_BIN_EXE_daneel")
+    );
+    d.here(&["bind-key", "Y", "run-shell", "-b", &cmd]);
+    d.press(0, &["C-b", "Y"]);
+    // tmux's message log has it as given, # doubled so that tmux draws it as it is (own.rs message())
+    d.said("x'$(x) ##{pid} · seen");
 }
 
 /// Board 23: an export run for a client (a menu, a key) tells it the file's name, or why not (with no service that pushes, by tmux's message).
