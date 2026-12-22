@@ -3376,6 +3376,79 @@ fn the_group_button_opens_the_panel() {
     );
 }
 
+/// Board 23: the toast's slot is after the host chips, before this machine and the clock, whatever the width: where the chips fill the line
+/// they are cut to leave it room (Panel release check F1: at 120 columns with three hosts no toast was ever seen, drawn past the line's end).
+#[test]
+fn a_toast_is_seen_on_a_full_hosts_line() {
+    let Some(l) = Lab::bar("bar6f", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    // the hosts line as the bar has it (daneel-lab: status-format[1])
+    t(&["set-option", "-g", "status", "2"]);
+    t(&["set-option", "-g", "status-format[1]", BAR_HOSTS]);
+    l.h.tmux("outer", &["set-option", "-g", "window-size", "manual"]);
+    l.h.tmux(
+        "outer",
+        &["resize-window", "-t", "main:0", "-x", "40", "-y", "12"],
+    );
+    let _s = l.service();
+    let line = || {
+        let f = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
+        f.lines().last().unwrap_or("").to_owned()
+    };
+    // full: the chips run into this machine's name on the right
+    daneel_lab::until(
+        "a full hosts line",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let s = line();
+            (s.contains("host-a") && s.chars().count() >= 38)
+                .then_some(())
+                .ok_or(s)
+        },
+    );
+    let config = daneel_core::config::load_dir(&l.h.path("c/daneel")).expect("config");
+    let runtime = l.h.runtime();
+    let clients = l.h.tmux(
+        "host-c",
+        &["list-clients", "-F", "#{client_name} #{client_width}"],
+    );
+    let narrow = clients
+        .lines()
+        .find(|c| c.ends_with(" 40"))
+        .and_then(|c| c.split(' ').next())
+        .expect("the narrow client")
+        .to_owned();
+    let toast = daneel_client::toast::Toast {
+        kind: daneel_client::toast::Kind::Result,
+        glyph: '◆',
+        subject: "seen".to_owned(),
+        text: "2 web · seen".to_owned(),
+    };
+    daneel_lab::until(
+        "the service takes the toast",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            daneel_client::send_toast(&config, &runtime, Some(&narrow), &toast)
+                .map_err(|e| e.message)
+        },
+    );
+    let seen = daneel_lab::until(
+        "the toast on the line",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let s = line();
+            s.contains("◆ 2 web · seen").then(|| s.clone()).ok_or(s)
+        },
+    );
+    // the chips gave way (cut with …), the toast is whole, and nothing ran past the line's 40 columns
+    assert!(seen.contains('…') && seen.chars().count() <= 40, "{seen:?}");
+}
+
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.
 #[test]
 fn a_toast_is_for_its_client() {

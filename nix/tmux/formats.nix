@@ -4,5 +4,6 @@
 { palette }:
 {
   counts = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=${palette.slot}]#[bg=${palette.status}]#[fg=${palette.dim}]#[bg=${palette.slot}]daneel ?#[fg=${palette.slot}]#[bg=${palette.status}]     #[default]}";
-  hosts = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=${palette.dim}]daneel is not running#[default]}#[align=right]#[fg=${palette.dim}]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
+  # beside a toast the chips are cut to leave it room (bar.rs HOSTS, the same line; Panel release check F1)
+  hosts = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#{=/#{?#{e|<|:#{e|-|:#{client_width},#{e|+|:#{e|+|:#{w:#{DANEEL_SELF}},#{?#{==:#{DANEEL_CLOCK},0},1,8}},#{e|+|:#{w:#{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}},4}}},1},1,#{e|-|:#{client_width},#{e|+|:#{e|+|:#{w:#{DANEEL_SELF}},#{?#{==:#{DANEEL_CLOCK},0},1,8}},#{e|+|:#{w:#{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}},4}}}}/…:#{E:DANEEL_HOSTS}}#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],#{E:DANEEL_HOSTS}},#[fg=${palette.dim}]daneel is not running#[default]}#[align=right]#[fg=${palette.dim}]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
 }

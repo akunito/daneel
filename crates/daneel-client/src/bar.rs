@@ -19,9 +19,61 @@ pub const FORMAT: &str =
 /// conditional there too.
 pub const COUNTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{DANEEL_COUNTS},#[fg=#2b2342]#[bg=#1b2029]\u{e0b6}#[fg=#949dad]#[bg=#2b2342]daneel ?#[fg=#2b2342]#[bg=#1b2029]\u{e0b4}     #[default]}";
 
+/// This client has a toast (`DANEEL_TOAST`: `␞PID␟TEXT␞` an entry, picked by `#{client_pid}`).
+macro_rules! toast_here {
+    () => {
+        "#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}}"
+    };
+}
+
+/// This client's toast.
+macro_rules! toast_text {
+    () => {
+        "#{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}"
+    };
+}
+
+/// The cells left for the chips beside a toast: the width less the right part (this machine, "  HH:MM" unless bar.clock is off, a space),
+/// the toast and its two spaces, the `…`, and the space the bar's line begins with (bar.nix `machines`); at least 1.
+macro_rules! hosts_room {
+    () => {
+        concat!(
+            "#{?#{e|<|:",
+            hosts_room_raw!(),
+            ",1},1,",
+            hosts_room_raw!(),
+            "}"
+        )
+    };
+}
+
+macro_rules! hosts_room_raw {
+    () => {
+        concat!(
+            "#{e|-|:#{client_width},#{e|+|:#{e|+|:#{w:#{DANEEL_SELF}},#{?#{==:#{DANEEL_CLOCK},0},1,8}},#{e|+|:#{w:",
+            toast_text!(),
+            "},4}}}"
+        )
+    };
+}
+
 /// A line of the bar with every host, then this client's toast (board 23: DANEEL_TOAST, `␞PID␟TEXT␞` an entry, picked by `#{client_pid}`), and on
 /// the right this one and the time (bar.clock: unless the service pushed DANEEL_CLOCK=0).
-pub const HOSTS: &str = "#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:DANEEL_HOSTS}#{?#{m/r:␞#{client_pid}␟,#{DANEEL_TOAST}},#[range=user|toast]  #{s/␞.*//:#{s/^.*␞#{client_pid}␟//:DANEEL_TOAST}}#[norange],},#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} ";
+/// Where this client has a toast, the chips give way to it: cut to what the line leaves after this machine and the clock on the right and the
+/// toast with its two spaces (board 23: the slot is after the chips, before the clock; Panel release check F1: a full line drew it past its
+/// end, unseen). Measured on 3.8a: `#{=/N/…:…}` keeps the `#[…]` styles and counts cells, `…` one more; `#{w:…}` counts cells, not styles;
+/// a limit of 0 is none, so at least 1.
+pub const HOSTS: &str = concat!(
+    "#{?#{e|<|:%s,#{DANEEL_UNTIL}},",
+    "#{?",
+    toast_here!(),
+    ",#{=/",
+    hosts_room!(),
+    "/…:#{E:DANEEL_HOSTS}}#[range=user|toast]  ",
+    toast_text!(),
+    "#[norange],#{E:DANEEL_HOSTS}}",
+    ",#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} "
+);
 
 /// The start of a view tab's header: the line under all of it (`$line`: a style and its colour), the machine as the bar's chip, and `›`.
 macro_rules! view_chip {
@@ -604,6 +656,20 @@ mod tests {
             have == VIEW_HEADER,
             "nix/view-header.txt is not VIEW_HEADER: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client\n{VIEW_HEADER}"
         );
+    }
+
+    /// nix/tmux/formats.nix's hosts line, the one a tmux configuration shows, is HOSTS with the palette's dim for its colour (Panel release
+    /// check F1: the toast's room was made here, and nothing held the Nix copy to it).
+    #[test]
+    fn the_nix_hosts_line_is_the_format() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nix/tmux/formats.nix");
+        let text = std::fs::read_to_string(file).expect("read formats.nix");
+        let line = text
+            .lines()
+            .find_map(|l| l.trim_start().strip_prefix("hosts = \""))
+            .and_then(|l| l.strip_suffix("\";"))
+            .expect("its hosts line");
+        assert_eq!(line.replace("${palette.dim}", "#949dad"), HOSTS);
     }
 
     /// nix/seen-hooks.conf is SEEN_HOOKS, for bar.nix to read; DANEEL_UPDATE_GOLDEN=1 rewrites it.
