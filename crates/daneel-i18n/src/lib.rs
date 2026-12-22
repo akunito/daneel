@@ -1,0 +1,340 @@
+//! The words Daneel draws, in English, Spanish and Polish. One process draws in one language: `set` once at start, `T::get` after. What a
+//! program prints on stdout or stderr stays English (it is read by scripts and agents), and so do keys, ids, codes and logs.
+//!
+//! A text is a static `T` with all three languages, so a missing one does not compile; `texts!` makes them and the surface's list that the
+//! tests walk (no empty text, no `es`/`pl` equal to its `en` unless marked `same`, the same slots in each). Slots are `{0}`, `{1}`: word
+//! order differs between languages, so a text is never cut in pieces and glued.
+
+use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+pub mod rowmenu;
+
+/// Every surface, for the tests and the review list.
+pub static SURFACES: &[&Surface] = &[&rowmenu::ROWMENU];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lang {
+    En,
+    Es,
+    Pl,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 3] = [Lang::En, Lang::Es, Lang::Pl];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::Es => "es",
+            Lang::Pl => "pl",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s {
+            "en" => Some(Lang::En),
+            "es" => Some(Lang::Es),
+            "pl" => Some(Lang::Pl),
+            _ => None,
+        }
+    }
+}
+
+/// `ui.lang`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Choice {
+    Auto,
+    Is(Lang),
+}
+
+impl Choice {
+    pub fn parse(s: &str) -> Option<Choice> {
+        if s == "auto" {
+            return Some(Choice::Auto);
+        }
+        Lang::parse(s).map(Choice::Is)
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Choice::Auto => "auto",
+            Choice::Is(l) => l.code(),
+        }
+    }
+}
+
+static NOW: AtomicU8 = AtomicU8::new(0);
+
+/// The language this process draws in, from now on.
+pub fn set(l: Lang) {
+    NOW.store(l as u8, Relaxed);
+}
+
+pub fn now() -> Lang {
+    match NOW.load(Relaxed) {
+        1 => Lang::Es,
+        2 => Lang::Pl,
+        _ => Lang::En,
+    }
+}
+
+/// `auto`: the first of LC_ALL, LC_MESSAGES, LANG that is set and not empty, as the C library takes them for messages; `es…` is Spanish,
+/// anything else English. Never Polish: its drafts are not reviewed, so it is only ever chosen by `ui.lang = "pl"`.
+pub fn from_locale(get: impl Fn(&str) -> Option<String>) -> Lang {
+    for k in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Some(v) = get(k).filter(|v| !v.is_empty()) {
+            return if v.starts_with("es") {
+                Lang::Es
+            } else {
+                Lang::En
+            };
+        }
+    }
+    Lang::En
+}
+
+pub fn resolve(c: Choice, get: impl Fn(&str) -> Option<String>) -> Lang {
+    match c {
+        Choice::Is(l) => l,
+        Choice::Auto => from_locale(get),
+    }
+}
+
+/// One text in each language.
+#[derive(Debug)]
+pub struct T {
+    pub en: &'static str,
+    pub es: &'static str,
+    pub pl: &'static str,
+}
+
+impl T {
+    #[inline]
+    pub fn get(&self) -> &'static str {
+        self.of(now())
+    }
+
+    #[inline]
+    pub fn of(&self, l: Lang) -> &'static str {
+        match l {
+            Lang::En => self.en,
+            Lang::Es => self.es,
+            Lang::Pl => self.pl,
+        }
+    }
+
+    /// The text with its slots filled, written where it is formatted: no String per argument.
+    pub fn fill<'a>(&self, args: &'a [&'a dyn fmt::Display]) -> Fill<'a> {
+        self.fill_in(now(), args)
+    }
+
+    pub fn fill_in<'a>(&self, l: Lang, args: &'a [&'a dyn fmt::Display]) -> Fill<'a> {
+        Fill {
+            text: self.of(l),
+            args,
+        }
+    }
+}
+
+pub struct Fill<'a> {
+    text: &'static str,
+    args: &'a [&'a dyn fmt::Display],
+}
+
+impl fmt::Display for Fill<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut rest = self.text;
+        while let Some(i) = rest.find('{') {
+            f.write_str(&rest[..i])?;
+            let after = &rest[i + 1..];
+            match after.as_bytes() {
+                [d @ b'0'..=b'9', b'}', ..] => {
+                    if let Some(a) = self.args.get(usize::from(d - b'0')) {
+                        fmt::Display::fmt(a, f)?;
+                    }
+                    rest = &after[2..];
+                }
+                _ => {
+                    f.write_str("{")?;
+                    rest = after;
+                }
+            }
+        }
+        f.write_str(rest)
+    }
+}
+
+/// The slots a text has, as a bit set of 0-9.
+pub fn slots(s: &str) -> u16 {
+    let b = s.as_bytes();
+    let mut set = 0;
+    for w in b.windows(3) {
+        if let [b'{', d @ b'0'..=b'9', b'}'] = w {
+            set |= 1 << (d - b'0');
+        }
+    }
+    set
+}
+
+/// A text that changes with a count: English and Spanish one/other, Polish one/few/many.
+#[derive(Debug)]
+pub struct P {
+    pub en: [&'static str; 2],
+    pub es: [&'static str; 2],
+    pub pl: [&'static str; 3],
+}
+
+impl P {
+    pub fn get(&self, n: u64) -> &'static str {
+        self.of(now(), n)
+    }
+
+    pub fn of(&self, l: Lang, n: u64) -> &'static str {
+        match l {
+            Lang::En => self.en[usize::from(n != 1)],
+            Lang::Es => self.es[usize::from(n != 1)],
+            Lang::Pl => self.pl[pl_form(n)],
+        }
+    }
+}
+
+/// Polish: 1 one; ending in 2-4 but not 12-14 few; else many (0, 5-21, 25, 112).
+pub fn pl_form(n: u64) -> usize {
+    if n == 1 {
+        0
+    } else if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) {
+        1
+    } else {
+        2
+    }
+}
+
+/// A number with so many decimals, with the decimal comma of Spanish and Polish.
+pub struct Decimal {
+    pub value: f64,
+    pub places: usize,
+    pub lang: Lang,
+}
+
+impl Decimal {
+    pub fn new(value: f64, places: usize) -> Decimal {
+        Decimal {
+            value,
+            places,
+            lang: now(),
+        }
+    }
+}
+
+impl fmt::Display for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.lang == Lang::En {
+            return write!(f, "{:.*}", self.places, self.value);
+        }
+        // a fixed buffer: a decimal is at most a few dozen bytes, and this is drawn per frame
+        let mut buf = [0u8; 64];
+        let mut w = Buf(&mut buf, 0);
+        fmt::Write::write_fmt(&mut w, format_args!("{:.*}", self.places, self.value))?;
+        let n = w.1;
+        let s = std::str::from_utf8(&buf[..n]).map_err(|_| fmt::Error)?;
+        match s.split_once('.') {
+            Some((a, b)) => {
+                f.write_str(a)?;
+                f.write_str(",")?;
+                f.write_str(b)
+            }
+            None => f.write_str(s),
+        }
+    }
+}
+
+struct Buf<'a>(&'a mut [u8], usize);
+
+impl fmt::Write for Buf<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let end = self.1 + s.len();
+        self.0
+            .get_mut(self.1..end)
+            .ok_or(fmt::Error)?
+            .copy_from_slice(s.as_bytes());
+        self.1 = end;
+        Ok(())
+    }
+}
+
+/// One text of a surface, for the tests and the review list. `same`: a translation that is rightly the English (a name, a word both
+/// languages use); `cut_ok`: a translation the width test lets be cut where the English is not (the reason beside its mark).
+#[derive(Debug)]
+pub struct Entry {
+    pub id: &'static str,
+    pub t: &'static T,
+    pub same: bool,
+    pub cut_ok: bool,
+}
+
+/// Where a person sees its texts (the review list's third column), and the texts.
+#[derive(Debug)]
+pub struct Surface {
+    pub name: &'static str,
+    pub entries: &'static [Entry],
+}
+
+/// The statics of one surface and its list: `ID [same, cut_ok] = "en", "es", "pl";` (the marks optional).
+#[macro_export]
+macro_rules! texts {
+    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[$m:meta])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*) => {
+        $( $(#[$m])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
+        $(#[$sm])*
+        pub static $surface: $crate::Surface = $crate::Surface {
+            name: $name,
+            entries: &[ $( $crate::Entry {
+                id: stringify!($id),
+                t: &$id,
+                same: $crate::marked!(same; $($($flag)*)?),
+                cut_ok: $crate::marked!(cut_ok; $($($flag)*)?),
+            }, )* ],
+        };
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! marked {
+    (same; ) => { false };
+    (same; same $($r:ident)*) => { true };
+    (same; $o:ident $($r:ident)*) => { $crate::marked!(same; $($r)*) };
+    (cut_ok; ) => { false };
+    (cut_ok; cut_ok $($r:ident)*) => { true };
+    (cut_ok; $o:ident $($r:ident)*) => { $crate::marked!(cut_ok; $($r)*) };
+}
+
+/// The list a person reviews a language by: English, the translation, where it is seen. Generated from the table (review-es.md,
+/// review-pl.md beside this crate, checked by a test), never typed.
+pub fn review(l: Lang) -> String {
+    let mut out = format!(
+        "# Daneel's interface in {}: the list to review\n\nGenerated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.\n\n| id | en | {} | where |\n|---|---|---|---|\n",
+        match l {
+            Lang::En => "English",
+            Lang::Es => "Spanish",
+            Lang::Pl => "Polish",
+        },
+        l.code()
+    );
+    for s in SURFACES {
+        for e in s.entries {
+            let cell = |t: &str| t.replace('|', "\\|");
+            out.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                e.id,
+                cell(e.t.en),
+                cell(e.t.of(l)),
+                s.name
+            ));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

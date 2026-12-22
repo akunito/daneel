@@ -1,14 +1,11 @@
 //! docs/img/panel.png is what it should look like.
 
 use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
-use crate::rowmenu::SAVED_TO;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
+use daneel_i18n::rowmenu::{NOT_BUILT, SAVED_TO};
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
 use std::time::{Duration, Instant};
-
-/// The width of "not built yet": the least a reason keeps when the box is narrow.
-const NOT_BUILT_COLS: usize = 13;
 
 const fn ink(fg: u32) -> Style {
     Style {
@@ -235,10 +232,14 @@ impl Panel {
             }
             None => {
                 let state = match daneel_client::menu::state_of(h, self.own.name.as_deref()) {
-                    daneel_client::menu::HostState::Off => "off",
-                    daneel_client::menu::HostState::Reconnecting => "reconnecting",
-                    daneel_client::menu::HostState::Auth => "a person must fix it",
-                    _ if p.snoozed > 0 => "snoozed",
+                    daneel_client::menu::HostState::Off => daneel_i18n::rowmenu::OFF.get(),
+                    daneel_client::menu::HostState::Reconnecting => {
+                        daneel_i18n::rowmenu::RECONNECTING.get()
+                    }
+                    daneel_client::menu::HostState::Auth => {
+                        daneel_i18n::rowmenu::PERSON_MUST_FIX.get()
+                    }
+                    _ if p.snoozed > 0 => daneel_i18n::rowmenu::SNOOZED.get(),
                     _ => p.state.map_or("", |s| says(s).0),
                 };
                 let title = if state.is_empty() {
@@ -330,8 +331,8 @@ impl Panel {
             (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
         // A box that does not fit its panel: the reason of a greyed item is never what is lost. The labels of the rows that have one
         // give way (cut with `…`), the other rows may run into that column. A reason may be cut at the box's edge, but keeps at least
-        // `NOT_BUILT_COLS` columns.
-        let rwmin = rw.min(NOT_BUILT_COLS);
+        // as many columns as "not built yet" takes, in the language drawn.
+        let rwmin = rw.min(columns(NOT_BUILT.get()));
         if rw > 0 && 1 + kw + 1 + lw + 2 + rwmin + 1 + 2 > w {
             let has_why = |t: &ItemText| t.2.as_deref().is_some_and(|r| !r.is_empty());
             let (mut with_why, mut bare) = (0, 0);
@@ -400,11 +401,12 @@ impl Panel {
             let lx = x + kw + 1;
             let room = end.saturating_sub(lx);
             let kept;
-            let l = match l.strip_prefix(SAVED_TO) {
+            let l = match l.strip_prefix(SAVED_TO.get()) {
                 Some(path) if columns(l) > room => {
                     kept = format!(
-                        "{SAVED_TO}{}",
-                        daneel_term::path_fit(path, room.saturating_sub(columns(SAVED_TO)))
+                        "{}{}",
+                        SAVED_TO.get(),
+                        daneel_term::path_fit(path, room.saturating_sub(columns(SAVED_TO.get())))
                     );
                     kept.as_str()
                 }
@@ -1424,10 +1426,17 @@ impl Panel {
             .or(self.trouble.filter(|_| !self.lines.is_empty()));
         if let Some(t) = what {
             // "saved to <path> (N lines)": the path keeps its file name; a line that fits is drawn as it is, with nothing allocated
-            match t.strip_prefix(SAVED_TO).and_then(|r| r.rsplit_once(" (")) {
+            match t
+                .strip_prefix(SAVED_TO.get())
+                .and_then(|r| r.rsplit_once(" ("))
+            {
                 Some((path, rest)) if columns(t) > w.saturating_sub(x) => {
-                    let room = w.saturating_sub(x + columns(SAVED_TO) + columns(rest) + 2);
-                    let said = format!("{SAVED_TO}{} ({rest}", daneel_term::path_fit(path, room));
+                    let room = w.saturating_sub(x + columns(SAVED_TO.get()) + columns(rest) + 2);
+                    let said = format!(
+                        "{}{} ({rest}",
+                        SAVED_TO.get(),
+                        daneel_term::path_fit(path, room)
+                    );
                     f.put(x, y, &said, warn_style(), w);
                 }
                 _ => {

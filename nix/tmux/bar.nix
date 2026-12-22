@@ -507,7 +507,7 @@ let
   # left keeps its few bytes until the server ends). Hidden machines (DANEEL_HIDDEN) are shown again after an off and on. The service must have
   # stopped before, or it sets its own again within 10 s. Not here: status, @row, @dense and @scroll_*, which the configuration's own layout
   # has too and sets again. tmux-bar holds the list to what the crates and these files set.
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") [ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ]}}"''

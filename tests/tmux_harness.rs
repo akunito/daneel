@@ -193,3 +193,40 @@ fn a_press_waits_for_its_screen() {
     let see = ["capture-pane", "-p", "-t", "lab:0"];
     s.wait(&see, |t| t.contains("got x"));
 }
+
+/// What the lab starts draws in English whatever the developer's locale (ui.lang `auto` takes LC_ALL, LC_MESSAGES, LANG): every driven
+/// test reads English words. The negative: that environment, not pinned, is Spanish.
+#[test]
+fn the_lab_is_english_on_a_spanish_desk() {
+    let spanish =
+        |k: &str| matches!(k, "LANG" | "LC_ALL").then(|| std::ffi::OsString::from("es_ES.UTF-8"));
+    let given = |k: &str| spanish(k).and_then(|v| v.into_string().ok());
+    assert_eq!(daneel_i18n::from_locale(given), daneel_i18n::Lang::Es);
+    let lab = LabRoot::new("english");
+    let mut c = std::process::Command::new("true");
+    daneel_lab::lab_env_from(&mut c, lab.path(), spanish);
+    let env: Vec<(String, String)> = c
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+        .collect();
+    let got = |k: &str| env.iter().find(|e| e.0 == k).map(|e| e.1.clone());
+    assert_eq!(
+        daneel_i18n::from_locale(got),
+        daneel_i18n::Lang::En,
+        "{env:?}"
+    );
+    // tmux still draws UTF-8: the LC_ALL is the LC_CTYPE it stood for
+    assert_eq!(got("LC_CTYPE").as_deref(), Some("es_ES.UTF-8"));
+    assert_eq!(got("LC_ALL"), None);
+    if !tmux_present() {
+        return;
+    }
+    // the shell lab too: its server's environment is what a popup in it has
+    assert_ok(&lab.sh(r#"set -e
+export LANG=es_ES.UTF-8 LC_ALL=es_ES.UTF-8
+s=$(dtl_start)
+said=$(tmux -S "$s" display-message -p '#{LC_ALL}|#{LC_MESSAGES}|#{LC_CTYPE}|#{LANG}')
+dtl_stop "$s"
+[ "$said" = '|C|es_ES.UTF-8|es_ES.UTF-8' ] || { echo "said: $said" >&2; exit 1; }
+dtl_leak_check"#));
+}

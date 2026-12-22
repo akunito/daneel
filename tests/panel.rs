@@ -1851,3 +1851,36 @@ fn a_configuration_that_does_not_load_keeps_the_popup() {
     press("Escape");
     wait_for(&s, |t| t.contains("rc 0"));
 }
+
+/// ui.lang (plans: i18n): the row menu in the language set; with auto, in the one the service published on the panel's tmux server
+/// (DANEEL_LANG); with auto and nothing published, the locale's, which the lab pins to English.
+#[test]
+fn the_row_menu_speaks_the_language_chosen() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("lang", 64, 24, CONFIG);
+    let runtime = s.root().join("r");
+    let _fake = Fake::start(&runtime, HOSTS);
+    let conf = |lang: &str| {
+        format!(
+            r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{}}}},"tmux":{{"socket":"{}"}}{lang}}}"#,
+            s.sock()
+        )
+    };
+    let config = s.root().join("c/daneel/config.json");
+    for (set, published, item, seen) in [
+        (r#","ui":{"lang":"es"}"#, None, "Abrir aquí", "Marcar visto"),
+        ("", Some("pl"), "Otwórz tutaj", "Oznacz widziane"),
+        ("", None, "Open here", "Mark seen"),
+    ] {
+        std::fs::write(&config, conf(set)).expect("write");
+        match published {
+            Some(l) => s.ok(&["set-environment", "-gh", "DANEEL_LANG", l]),
+            None => s.ok(&["set-environment", "-gu", "DANEEL_LANG"]),
+        };
+        run(&s, s.root(), &runtime);
+        s.press_when(PANE, "host-a 0", &["."]);
+        wait_for(&s, |t| t.contains(item) && t.contains(seen));
+    }
+}

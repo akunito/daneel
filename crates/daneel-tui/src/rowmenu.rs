@@ -7,6 +7,7 @@ use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::Do;
 use daneel_core::state::AgentState;
+use daneel_i18n::rowmenu as t;
 use daneel_term::Key;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
@@ -97,11 +98,6 @@ enum Can {
     },
 }
 
-const NOT_BUILT: &str = "not built yet";
-
-/// The line under the export items that says where the files go.
-pub(crate) const SAVED_TO: &str = "saved to ";
-
 /// A submenu's item that can be done: not dim, and not the line that only says something.
 fn choosable(it: &Option<Item>) -> bool {
     it.as_ref()
@@ -120,21 +116,21 @@ fn first_key(items: &[Option<Item>]) -> &'static str {
 /// `shown`: what is shown for its host (`Panel::label`).
 pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow<'static, str> {
     Cow::Borrowed(match d {
-        Do::Open => "Open here",
-        Do::View => "View only",
-        Do::Peek => "Peek",
-        Do::Move => "Move to ▸",
-        Do::Fork => "Fork here…",
-        Do::Continue => "Continue here",
-        Do::Rename => "Rename…",
-        Do::Seen => "Mark seen",
-        Do::Snooze if p.snoozed > 0 => "Unsnooze",
-        Do::Snooze => return Cow::Owned(format!("Snooze {snooze_minutes} m")),
-        Do::Export => "Export as ▸",
-        Do::CopyId => "Copy target id",
-        Do::Host => return Cow::Owned(format!("Host {} ▸", shown)),
-        Do::Wake => return Cow::Owned(format!("Wake {}", shown)),
-        Do::CloseView => "Close view",
+        Do::Open => t::OPEN_HERE.get(),
+        Do::View => t::VIEW_ONLY.get(),
+        Do::Peek => t::PEEK.get(),
+        Do::Move => t::MOVE_TO.get(),
+        Do::Fork => t::FORK_HERE.get(),
+        Do::Continue => t::CONTINUE_HERE.get(),
+        Do::Rename => t::RENAME.get(),
+        Do::Seen => t::MARK_SEEN.get(),
+        Do::Snooze if p.snoozed > 0 => t::UNSNOOZE.get(),
+        Do::Snooze => return Cow::Owned(t::SNOOZE.fill(&[&snooze_minutes]).to_string()),
+        Do::Export => t::EXPORT_AS.get(),
+        Do::CopyId => t::COPY_TARGET_ID.get(),
+        Do::Host => return Cow::Owned(t::HOST.fill(&[&shown]).to_string()),
+        Do::Wake => return Cow::Owned(t::WAKE.fill(&[&shown]).to_string()),
+        Do::CloseView => t::CLOSE_VIEW.get(),
         _ => "",
     })
 }
@@ -174,18 +170,18 @@ impl Panel {
     /// until ssh gave up).
     fn unreachable(&self, h: &HostPanes) -> Option<Cow<'static, str>> {
         if h.server.is_none() {
-            return Some(Cow::Borrowed("no tmux server answers there"));
+            return Some(Cow::Borrowed(t::NO_SERVER.get()));
         }
         match state_of(h, self.own.name.as_deref()) {
-            HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
-            HostState::Reconnecting => Some(Cow::Owned(format!(
-                "{} is reconnecting",
-                self.label(&h.name)
-            ))),
-            HostState::Auth => Some(Cow::Owned(format!(
-                "{}: a person must fix it",
-                self.label(&h.name)
-            ))),
+            HostState::Off => Some(Cow::Owned(
+                t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
+            )),
+            HostState::Reconnecting => Some(Cow::Owned(
+                t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
+            )),
+            HostState::Auth => Some(Cow::Owned(
+                t::MUST_FIX.fill(&[&self.label(&h.name)]).to_string(),
+            )),
             HostState::Here | HostState::Online => None,
         }
     }
@@ -198,14 +194,14 @@ impl Panel {
         let no_server = || {
             h.server
                 .is_none()
-                .then_some(Cow::Borrowed("no tmux server answers there"))
+                .then_some(Cow::Borrowed(t::NO_SERVER.get()))
         };
         // this machine's, where it does not answer now; another's: so far only here
         let only_here = || {
             Cow::Borrowed(if here {
-                "this machine does not answer"
+                t::THIS_DOES_NOT_ANSWER.get()
             } else {
-                "so far only on this machine"
+                t::ONLY_HERE_SO_FAR.get()
             })
         };
         match d {
@@ -213,62 +209,60 @@ impl Panel {
             // this machine's own too: its built-in agent shows it (daneel-transport peek_here)
             Do::Peek if local => None,
             // View only is a view (board 45): of a pane of this machine there is none, Enter goes to it
-            Do::View if local || here => Some(Cow::Borrowed("it runs here: Enter goes to it")),
+            Do::View if local || here => Some(Cow::Borrowed(t::RUNS_HERE.get())),
             // own::view refuses it (audit): what would be typed in the view it goes to reaches that machine; said before the key (F3)
-            Do::View if self.typing_view(h, p) == Some(true) => Some(Cow::Borrowed(
-                "a view to type into is open for it: Enter goes to it",
-            )),
+            Do::View if self.typing_view(h, p) == Some(true) => {
+                Some(Cow::Borrowed(t::TYPING_VIEW_OPEN.get()))
+            }
             // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
             Do::Open | Do::View | Do::Peek if self.streamed.contains(&h.name) => {
-                Some(Cow::Borrowed(
-                    "its agent is sent along with every call: to show a pane it has to be installed there",
-                ))
+                Some(Cow::Borrowed(t::AGENT_SENT_SHOW.get()))
             }
             Do::Open | Do::View | Do::Peek => match state_of(h, self.own.name.as_deref()) {
-                HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
+                HostState::Here => Some(Cow::Borrowed(t::THIS_DOES_NOT_ANSWER.get())),
                 HostState::Online => no_server(),
-                HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
-                HostState::Reconnecting => Some(Cow::Owned(format!(
-                    "{} is reconnecting",
-                    self.label(&h.name)
-                ))),
-                HostState::Auth => Some(Cow::Owned(format!(
-                    "{}: a person must fix it",
-                    self.label(&h.name)
-                ))),
+                HostState::Off => Some(Cow::Owned(
+                    t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
+                )),
+                HostState::Reconnecting => Some(Cow::Owned(
+                    t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
+                )),
+                HostState::Auth => Some(Cow::Owned(
+                    t::MUST_FIX.fill(&[&self.label(&h.name)]).to_string(),
+                )),
             },
             // panel item 5: another machine's over the person's own ssh, as Export
             Do::Rename | Do::Seen if local => (d == Do::Seen && p.state != Some(AgentState::Done))
-                .then_some(Cow::Borrowed("it is not done")),
-            Do::Seen if p.state != Some(AgentState::Done) => Some(Cow::Borrowed("it is not done")),
+                .then_some(Cow::Borrowed(t::NOT_DONE.get())),
+            Do::Seen if p.state != Some(AgentState::Done) => Some(Cow::Borrowed(t::NOT_DONE.get())),
             Do::Rename | Do::Seen if here => Some(only_here()),
-            Do::Rename | Do::Seen if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
-                "its agent is sent along with every call: to change a pane there it has to be installed there",
-            )),
+            Do::Rename | Do::Seen if self.streamed.contains(&h.name) => {
+                Some(Cow::Borrowed(t::AGENT_SENT_CHANGE.get()))
+            }
             Do::Rename | Do::Seen => self.unreachable(h),
             Do::Snooze if p.snoozed == 0 && !matches!(p.state, Some(AgentState::Blocked(_))) => {
-                Some(Cow::Borrowed("it does not ask"))
+                Some(Cow::Borrowed(t::DOES_NOT_ASK.get()))
             }
             Do::Snooze | Do::CopyId => no_server(),
-            Do::CloseView if here => Some(Cow::Borrowed("it is no view: it runs here")),
+            Do::CloseView if here => Some(Cow::Borrowed(t::NO_VIEW_RUNS_HERE.get())),
             Do::CloseView => no_server().or_else(|| {
                 // the views open here, once the run loop has looked (when the menu opens)
                 h.server?;
                 self.views.as_ref()?;
                 self.typing_view(h, p)
                     .is_none()
-                    .then_some(Cow::Borrowed("not open here"))
+                    .then_some(Cow::Borrowed(t::NOT_OPEN_HERE.get()))
             }),
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
             Do::Export => self.unreachable(h),
             Do::Host => None,
             // no wake address in the configuration yet (hosts.<n>.wake)
-            Do::Wake if here => Some(Cow::Borrowed("it is the machine you are on")),
-            Do::Wake if state_of(h, None) == HostState::Online => {
-                Some(Cow::Owned(format!("{} is online", self.label(&h.name))))
-            }
-            Do::Wake => Some(Cow::Borrowed("no wake address")),
-            _ => Some(Cow::Borrowed(NOT_BUILT)),
+            Do::Wake if here => Some(Cow::Borrowed(t::MACHINE_YOU_ARE_ON.get())),
+            Do::Wake if state_of(h, None) == HostState::Online => Some(Cow::Owned(
+                t::IS_ONLINE.fill(&[&self.label(&h.name)]).to_string(),
+            )),
+            Do::Wake => Some(Cow::Borrowed(t::NO_WAKE_ADDRESS.get())),
+            _ => Some(Cow::Borrowed(t::NOT_BUILT.get())),
         }
     }
 
@@ -358,7 +352,7 @@ impl Panel {
             return Then::Stay;
         }
         let Some((h, p)) = self.selected() else {
-            self.brief("nothing is selected".to_owned());
+            self.brief(t::NOTHING_SELECTED.get().to_owned());
             return Then::Stay;
         };
         if let Some(why) = self.why(d, h, p) {
@@ -411,7 +405,7 @@ impl Panel {
             return;
         }
         let Some((h, p)) = self.selected() else {
-            self.brief("nothing is selected".to_owned());
+            self.brief(t::NOTHING_SELECTED.get().to_owned());
             return;
         };
         let mut m = Open {
@@ -445,7 +439,7 @@ impl Panel {
         self.views = None;
         self.looked = false;
         if !there {
-            self.brief("that pane is gone".to_owned());
+            self.brief(t::PANE_GONE.get().to_owned());
         }
     }
 
@@ -530,37 +524,37 @@ impl Panel {
             Some(Item {
                 key,
                 label: Cow::Borrowed(label),
-                why: Some(Cow::Borrowed(NOT_BUILT)),
+                why: Some(Cow::Borrowed(t::NOT_BUILT.get())),
                 does: Does::Nothing,
             })
         };
         match sub {
             Sub::Export => {
                 let mut v = vec![
-                    it(
-                        "1",
-                        Cow::Borrowed("Plain text · the pane"),
-                        Does::Export("txt"),
-                    ),
+                    it("1", Cow::Borrowed(t::PLAIN_TEXT.get()), Does::Export("txt")),
                     it(
                         "2",
-                        Cow::Borrowed("Markdown transcript"),
+                        Cow::Borrowed(t::MARKDOWN_TRANSCRIPT.get()),
                         Does::Export("md"),
                     ),
                     it(
                         "3",
-                        Cow::Borrowed("Rebuilt screen · its colours"),
+                        Cow::Borrowed(t::REBUILT_SCREEN.get()),
                         Does::Export("ansi"),
                     ),
                     None,
-                    not_built("v", "View it in a tab"),
-                    it("y", Cow::Borrowed("Copy as Markdown"), Does::CopyMarkdown),
+                    not_built("v", t::VIEW_IN_TAB.get()),
+                    it(
+                        "y",
+                        Cow::Borrowed(t::COPY_MARKDOWN.get()),
+                        Does::CopyMarkdown,
+                    ),
                 ];
                 if !self.export_dir.is_empty() {
                     v.push(None);
                     v.push(Some(Item {
                         key: "",
-                        label: Cow::Owned(format!("{SAVED_TO}{}", self.export_dir)),
+                        label: Cow::Owned(format!("{}{}", t::SAVED_TO.get(), self.export_dir)),
                         why: None,
                         does: Does::Nothing,
                     }));
@@ -575,42 +569,42 @@ impl Panel {
                 let mut v = vec![
                     it(
                         daneel_core::theme::glyph("⏎"),
-                        Cow::Owned(format!("Panel for {n}")),
+                        Cow::Owned(t::PANEL_FOR.fill(&[&n]).to_string()),
                         Does::OnlyHost,
                     ),
                     // board 27: online and here; elsewhere greyed with why
                     Some(Item {
                         key: "n",
-                        label: Cow::Owned(format!("New session on {n}…")),
+                        label: Cow::Owned(t::NEW_SESSION_ON.fill(&[&n]).to_string()),
                         why: (!matches!(s, HostState::Here | HostState::Online))
-                            .then_some(Cow::Borrowed("not online")),
+                            .then_some(Cow::Borrowed(t::NOT_ONLINE.get())),
                         does: Does::New,
                     }),
                 ];
                 // board 44: only where a person must act (the chip menu gives it no key; the panel's `w`)
                 if s == HostState::Auth {
-                    v.insert(1, it("w", Cow::Borrowed("What to do…"), Does::Fix));
+                    v.insert(1, it("w", Cow::Borrowed(t::WHAT_TO_DO.get()), Does::Fix));
                 }
                 if matches!(
                     s,
                     HostState::Reconnecting | HostState::Auth | HostState::Off
                 ) {
-                    v.push(it("C", Cow::Borrowed("Retry now"), Does::Connect));
+                    v.push(it("C", Cow::Borrowed(t::RETRY_NOW.get()), Does::Connect));
                 }
-                v.push(it("D", Cow::Borrowed("Doctor"), Does::Doctor));
-                v.push(it("r", Cow::Borrowed("Rename (alias)…"), Does::Alias));
+                v.push(it("D", Cow::Borrowed(t::DOCTOR.get()), Does::Doctor));
+                v.push(it("r", Cow::Borrowed(t::RENAME_ALIAS.get()), Does::Alias));
                 // board 27: "H there reads Show in bar"
                 if s != HostState::Here {
                     let l = if self.hides(&h.name) {
-                        "Show in bar"
+                        t::SHOW_IN_BAR.get()
                     } else {
-                        "Hide from bar"
+                        t::HIDE_FROM_BAR.get()
                     };
                     v.push(it("H", Cow::Borrowed(l), Does::Hide));
                 }
                 v.push(it(
                     ",",
-                    Cow::Owned(format!("Settings for {n}…")),
+                    Cow::Owned(t::SETTINGS_FOR.fill(&[&n]).to_string()),
                     Does::Settings,
                 ));
                 v
@@ -625,14 +619,16 @@ impl Panel {
         };
         match sub {
             // board 30: the tab's name, no index (hand check D4)
-            Sub::Export => format!(" export {} · {} as ", self.label(&h.name), p.window_name),
+            Sub::Export => t::EXPORT_TITLE
+                .fill(&[&self.label(&h.name), &p.window_name])
+                .to_string(),
             Sub::Host => {
                 let said = match state_of(h, self.own.name.as_deref()) {
-                    HostState::Here => "here",
-                    HostState::Online => "online",
-                    HostState::Reconnecting => "reconnecting",
-                    HostState::Auth => "a person must fix it",
-                    HostState::Off => "off",
+                    HostState::Here => t::HERE.get(),
+                    HostState::Online => t::ONLINE.get(),
+                    HostState::Reconnecting => t::RECONNECTING.get(),
+                    HostState::Auth => t::PERSON_MUST_FIX.get(),
+                    HostState::Off => t::OFF.get(),
                 };
                 format!(" {} — {said} ", self.label(&h.name))
             }
@@ -678,7 +674,7 @@ impl Panel {
                     }
                 }
                 None => {
-                    self.brief("Export: no tmux server answers there".to_owned());
+                    self.brief(format!("{}: {}", t::EXPORT.get(), t::NO_SERVER.get()));
                     Then::Stay
                 }
             },
@@ -688,7 +684,11 @@ impl Panel {
                     Then::CopyMarkdown { host, server, pane }
                 }
                 None => {
-                    self.brief("Copy as Markdown: no tmux server answers there".to_owned());
+                    self.brief(format!(
+                        "{}: {}",
+                        t::COPY_MARKDOWN.get(),
+                        t::NO_SERVER.get()
+                    ));
                     Then::Stay
                 }
             },
@@ -880,7 +880,7 @@ mod tests {
     /// Board 29: every item, whatever the row, in the same place; what cannot be done says why.
     #[test]
     fn the_menu_never_hides_an_item() {
-        let not_built = Some(NOT_BUILT.to_owned());
+        let not_built = Some(t::NOT_BUILT.en.to_owned());
         let p = on("host-a", 1);
         assert_eq!(why(&p, Do::Open), None);
         assert_eq!(why(&p, Do::Rename), None);

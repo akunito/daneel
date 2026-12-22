@@ -93,16 +93,31 @@ pub fn tmux_present() -> bool {
 
 /// The environment of whatever the lab starts (a tmux server, and so every pane in it; a script that starts one): its own HOME and XDG base
 /// directories under `root`, never the developer's. Found 2026-12-12 (scripts/check-lab-hermetic): an interactive shell in a lab pane appended
-/// to the real ~/.bash_history. From the rest only what finds programs and draws text.
+/// to the real ~/.bash_history. From the rest only what finds programs and draws text. English, whatever the developer's locale: ui.lang
+/// `auto` takes LC_ALL, LC_MESSAGES, LANG in that order, so LC_MESSAGES=C, and an LC_ALL becomes the LC_CTYPE it stood for (tmux draws
+/// UTF-8 by LC_ALL, LC_CTYPE, LANG); a test of a language sets ui.lang.
 pub fn lab_env<'c>(c: &'c mut Command, root: &Path) -> &'c mut Command {
+    lab_env_from(c, root, |k| std::env::var_os(k))
+}
+
+/// `lab_env` from another environment than this process's (a test of the English pin: set_var is unsafe in edition 2024).
+pub fn lab_env_from<'c>(
+    c: &'c mut Command,
+    root: &Path,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> &'c mut Command {
     let home = root.join("home");
     let _ = std::fs::create_dir_all(&home);
     c.env_clear();
-    for k in ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"] {
-        if let Some(v) = std::env::var_os(k) {
+    for k in ["PATH", "LANG", "LC_CTYPE", "TZ", "TMPDIR"] {
+        if let Some(v) = get(k) {
             c.env(k, v);
         }
     }
+    if let Some(v) = get("LC_ALL").filter(|v| !v.is_empty()) {
+        c.env("LC_CTYPE", v);
+    }
+    c.env("LC_MESSAGES", "C");
     c.env("SHELL", "/bin/sh")
         .env("TERM", "xterm-256color")
         .env("XDG_CONFIG_HOME", home.join(".config"))

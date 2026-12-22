@@ -22,6 +22,7 @@ path = "src/bin/daneel-lab.rs"
 required-features = ["cli"]
 
 [dev-dependencies]
+daneel-i18n = { path = "../daneel-i18n" }
 daneel-proto = { path = "../daneel-proto" }
 
 [lints]

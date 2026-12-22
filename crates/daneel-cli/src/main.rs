@@ -559,6 +559,8 @@ fn run(a: &Args) -> Result<Output, Error> {
                     None => return Ok(Output::ok(String::new(), Value::Null)),
                 },
             };
+            // what it draws, in ui.lang (the service's decision when it is auto)
+            daneel_client::lang::install(&c);
             // `--host @N`: the N-th host of the bar (its chips' ranges are h1, h2…, in this order)
             let host = match a.host.as_deref() {
                 Some(h) => Some(host_named(&c, h)?),

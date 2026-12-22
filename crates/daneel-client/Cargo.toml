@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 daneel-core = { path = "../daneel-core" }
 daneel-engine = { path = "../daneel-engine" }
+daneel-i18n = { path = "../daneel-i18n" }
 daneel-infra = { path = "../daneel-infra" }
 daneel-json = { path = "../daneel-json" }
 daneel-proto = { path = "../daneel-proto" }

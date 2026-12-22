@@ -570,6 +570,13 @@ pub(crate) fn show(
             config.bar.motion.word(),
             ";",
         ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_LANG",
+            crate::lang::service(config).code(),
+            ";",
+        ],
         // bar.rows_max: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one there is for another value.
         // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
         &[

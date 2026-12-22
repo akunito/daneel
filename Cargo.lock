@@ -26,6 +26,7 @@ version = "0.0.0"
 dependencies = [
  "daneel-core",
  "daneel-engine",
+ "daneel-i18n",
  "daneel-infra",
  "daneel-json",
  "daneel-lab",
@@ -39,6 +40,7 @@ dependencies = [
 name = "daneel-core"
 version = "0.0.0"
 dependencies = [
+ "daneel-i18n",
  "daneel-json",
  "daneel-proto",
  "daneel-sys",
@@ -73,6 +75,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "daneel-i18n"
+version = "0.0.0"
+
+[[package]]
 name = "daneel-infra"
 version = "0.0.0"
 dependencies = [
@@ -91,6 +97,7 @@ name = "daneel-lab"
 version = "0.0.0"
 dependencies = [
  "daneel-client",
+ "daneel-i18n",
  "daneel-json",
  "daneel-proto",
  "daneel-sys",
@@ -160,6 +167,7 @@ version = "0.0.0"
 dependencies = [
  "daneel-client",
  "daneel-core",
+ "daneel-i18n",
  "daneel-json",
  "daneel-lab",
  "daneel-term",

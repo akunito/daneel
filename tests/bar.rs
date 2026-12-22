@@ -1582,6 +1582,8 @@ fn the_line_is_only_as_good_as_its_service() {
         ("AWAY_ON", "1"),
         ("ROWS_MAX", "4"),
         ("MOTION", "full"),
+        // ui.lang auto, decided from the tmux server's locale, which the lab pins to English
+        ("LANG", "en"),
     ] {
         let m = l.h.tmux(
             "host-c",

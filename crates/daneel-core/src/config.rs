@@ -240,6 +240,8 @@ pub struct BarSettings {
     pub counts_fixed: bool,
     /// `ui.motion`.
     pub motion: Motion,
+    /// `ui.lang`: what the service resolves at start and publishes as DANEEL_LANG.
+    pub lang: daneel_i18n::Choice,
     /// `notify.toast.{failure,host,result,hint}_s`, in milliseconds, in that order (board 23).
     pub toast_ms: [u32; 4],
 }
@@ -610,6 +612,11 @@ fn build(tree: &Value) -> Result<Config, Error> {
             Some("reduced") => Motion::Reduced,
             Some("off") => Motion::Off,
             Some(_) => return Err(invalid(&ui.at("motion"), "must be full, reduced or off")),
+        },
+        lang: match ui.str("lang")? {
+            None => daneel_i18n::Choice::Auto,
+            Some(s) => daneel_i18n::Choice::parse(s)
+                .ok_or_else(|| invalid(&ui.at("lang"), "must be auto, en, es or pl"))?,
         },
         panel_size: match t.table("panel")?.str("size")? {
             None => (66, 68),

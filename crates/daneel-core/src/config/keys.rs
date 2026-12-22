@@ -785,6 +785,15 @@ pub const ALL: &[Key] = &[
         "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame",
     ),
     key(
+        "ui.lang",
+        Enum(&["auto", "en", "es", "pl"]),
+        Some("\"auto\""),
+        "",
+        Machine,
+        Reload,
+        "the language of the panel, menus and messages; auto: from the locale (LANG); Polish only by this setting while it is a draft",
+    ),
+    key(
         "theme.name",
         Enum(&["dark", "light"]),
         Some("\"dark\""),
