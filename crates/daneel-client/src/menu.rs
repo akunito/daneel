@@ -150,7 +150,7 @@ pub fn open(
             .map_err(|e| format!("tmux did not open the dialog: {e}"));
     }
     let m = match what {
-        What::Counts => counts(hosts, own, &r),
+        What::Counts => counts(hosts, &r),
         What::TabNew(_) => unreachable!("handled above"),
         What::Bar => bar(hosts, own, &r),
         What::BarUnloaded => bar_unloaded(&r),
@@ -311,8 +311,8 @@ fn grey_unbuilt(label: &str, key: &'static str) -> Entry {
 }
 
 /// Board 28, the counts menu: what the chip counts, done in bulk.
-pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
-    let (mut asks, mut snoozed, mut error, mut done, mut done_here) = (0, 0, 0, 0, 0);
+pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
+    let (mut asks, mut snoozed, mut error, mut done) = (0, 0, 0, 0);
     // what the chip counts: a host's panes while what is known of them holds
     for h in hosts.iter().filter(|h| h.counts()) {
         for p in &h.panes {
@@ -320,12 +320,7 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
                 Some(AgentState::Blocked(_)) if p.snoozed > 0 => snoozed += 1,
                 Some(AgentState::Blocked(_)) => asks += 1,
                 Some(AgentState::Error) => error += 1,
-                Some(AgentState::Done) => {
-                    done += 1;
-                    if own == Some(h.name.as_str()) {
-                        done_here += 1;
-                    }
-                }
+                Some(AgentState::Done) => done += 1,
                 _ => {}
             }
         }
@@ -350,15 +345,13 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     });
     entries.push(item("Back", "b", r.run(&["back"])));
     entries.push(Entry::Line);
-    // this machine's: another's done is marked through its service (R1b)
-    entries.push(if done_here > 0 {
+    // every machine's: another's over the person's own ssh (item 5, `seen --all`)
+    entries.push(if done > 0 {
         item(
-            format!("Mark all done seen ({done_here})"),
+            format!("Mark all done seen ({done})"),
             "x",
             r.run(&["seen", "--all"]),
         )
-    } else if done > 0 {
-        grey("Mark all done seen · only this machine's (R1b)", "x")
     } else {
         grey(none("Mark all done seen", "none is done"), "x")
     });
@@ -954,7 +947,7 @@ mod tests {
             Some(1),
             vec![pane(Some(AgentState::Done), 0), pane(ask, 99)],
         );
-        let m = counts(&[here.clone(), there.clone()], Some("host-a"), &R);
+        let m = counts(&[here.clone(), there.clone()], &R);
         assert_eq!(m.title, "needs you · 1 asks · 0 error · 2 done");
         let label = |m: &Menu, k: &str| {
             m.entries.iter().find_map(|e| match e {
@@ -966,22 +959,18 @@ mod tests {
         };
         assert_eq!(
             label(&m, "x"),
-            Some(("Mark all done seen (1)".into(), false)),
-            "only this machine's"
+            Some(("Mark all done seen (2)".into(), false)),
+            "every machine's (item 5)"
         );
         assert_eq!(label(&m, "z"), Some(("Snooze all asks (1)".into(), false)));
         // all asks snoozed: the same key unsnoozes
         let snoozed = host("host-b", Health::Ok, Some(1), vec![pane(ask, 99)]);
         assert_eq!(
-            label(&counts(&[snoozed], None, &R), "z"),
+            label(&counts(&[snoozed], &R), "z"),
             Some(("Unsnooze all (1)".into(), false))
         );
         // nothing: a and x and z grey, with why
-        let calm = counts(
-            &[host("host-a", Health::Ok, Some(1), vec![])],
-            Some("host-a"),
-            &R,
-        );
+        let calm = counts(&[host("host-a", Health::Ok, Some(1), vec![])], &R);
         assert_eq!(calm.title, "nothing needs you");
         for k in ["a", "x", "z"] {
             assert!(label(&calm, k).is_some_and(|(_, g)| g), "{k}");
@@ -1007,7 +996,7 @@ mod tests {
         let mut other = host("host-b", Health::Ok, Some(1), vec![]);
         other.missed = vec![one];
         assert_eq!(
-            label(&counts(&[told, other], Some("host-a"), &R), "N"),
+            label(&counts(&[told, other], &R), "N"),
             Some(("Notifications… (3)".into(), false))
         );
         // a host whose answer no longer holds is not counted
@@ -1026,7 +1015,7 @@ mod tests {
             (vec![here, early], "nothing yet · 1 host not read"),
             (vec![gone], "no host answers"),
         ] {
-            let m = counts(&hosts, None, &R);
+            let m = counts(&hosts, &R);
             assert_eq!(m.title, title);
             let said = format!("{:?}", m.entries);
             for no in ["nothing waits", "none is done", "none asks"] {
@@ -1134,7 +1123,7 @@ mod tests {
             .expect("there");
         // Plain text, Rebuilt screen, one rule (a word), saved to: three words an item
         assert_eq!(short.len() - at, 3 + 3 + 1 + 3, "{short:?}");
-        let c = counts(&[], None, &R);
+        let c = counts(&[], &R);
         let rows = u32::try_from(c.entries.len()).expect("small");
         // Notifications… is built since the missed list (2026-12-22): the counts menu has no unbuilt item, so a short one is the same
         let short = c.argv_for("c", "1", "%3", rows + ROOM - 1);

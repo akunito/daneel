@@ -140,7 +140,7 @@ Shapes carry the state and colour only reinforces it. The same vocabulary appear
 
 - **asks** — blocked on a permission, a question or authentication; authentication outranks the others.
 - **error** — the agent stopped on a failure.
-- **done, unseen** — finished and not looked at yet (bold label). It becomes **seen** with <kbd>x</kbd> in the panel, Mark seen in the tab menu or `daneel seen @WINDOW` (the panel and its row menu do it for another machine's agents too, over your own ssh; they also become seen when you open them as a view), not by being shown; "seen" is stored once per tmux server, so all clients agree.
+- **done, unseen** — finished and not looked at yet (bold label). It becomes **seen** with <kbd>x</kbd> in the panel, Mark seen in the tab menu or `daneel seen @WINDOW` (the panel, its row menu, the tab menu of a view and the counts menu's Mark all done seen do it for another machine's agents too, over your own ssh; they also become seen when you open them as a view), not by being shown; "seen" is stored once per tmux server, so all clients agree.
 - **working** — a turn is running. Static glyph, no spinner by default.
 - **runs** — no agent, but a program that is not a shell runs in the tab's active pane (a build, an editor): a dim ▸. A script that a shell runs (`sh ./build.sh`) reads as that shell, as tmux names it; Kill asks about it while it runs a program (not while it waits in the shell itself, in `read` or `wait`). ⧗ and "working" are an agent's alone.
 - **idle** — nothing to say; a done-and-seen agent counts as idle.

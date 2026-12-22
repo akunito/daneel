@@ -347,12 +347,12 @@ fn menus_of_every_builder() -> Vec<(&'static str, Vec<Menu>)> {
     vec![
         (
             "counts",
-            fleets.iter().map(|f| menu::counts(f, own, &r)).collect(),
+            fleets.iter().map(|f| menu::counts(f, &r)).collect(),
         ),
-        // an empty bar and a bar of another machine's (no own)
+        // an empty bar
         (
-            "counts (no own, no hosts)",
-            vec![menu::counts(&asks, None, &r), menu::counts(&[], None, &r)],
+            "counts (no hosts)",
+            vec![menu::counts(&asks, &r), menu::counts(&[], &r)],
         ),
         (
             "export",

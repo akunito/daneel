@@ -3,6 +3,7 @@
 use crate::line::{Popup, ShellLine, TmuxLine, drawn};
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
+use daneel_core::{Code, Error};
 use daneel_proto::MIRROR_OPTION;
 use daneel_transport::{local_tmux, local_tmux_opened_child};
 use std::fmt::Write;
@@ -1168,47 +1169,148 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
 }
 
 /// The tab menu's "Mark seen": the done mark of that window's pane goes (as a client that shows it would take it), and its name is said back,
-/// for the toast. Ids only come in; the name goes out as text.
-pub fn seen_tab(config: &Config, window: &str) -> Result<String, &'static str> {
+/// for the toast. Ids only come in; the name goes out as text. A view's tab (its pane has `@daneel_target`): the pane it shows, on its
+/// machine, over the person's own ssh (item 5: the menu offers it by the state the view's title carries, and the pane here has no @claude).
+pub fn seen_tab(config: &Config, window: &str) -> Result<String, Error> {
+    let said = |why: &'static str| Error::new(Code::Usage, why);
     let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
     if !window.strip_prefix('@').is_some_and(digits) {
-        return Err("WINDOW is @ and its number");
+        return Err(said("WINDOW is @ and its number"));
     }
+    // the target only of the tab's view pane: a pane of here split off in a view's tab has the window's options too (audit)
+    let fmt =
+        format!("#{{pane_id}}\t#{{@claude}}\t#{{?{VIEW_PANE},#{{{TARGET}}},}}\t#{{window_name}}");
     let at = local_tmux(
         config,
-        &[
-            "display-message",
-            "-p",
-            "-t",
-            window,
-            "#{pane_id}\t#{@claude}\t#{window_name}",
-        ],
+        &["display-message", "-p", "-t", window, &fmt],
         DEADLINE,
     )
-    .ok_or("that window is gone")?;
-    let mut f = at.trim_end_matches('\n').splitn(3, '\t');
-    let (pane, state, name) = (
+    .ok_or_else(|| said("that window is gone"))?;
+    let mut f = at.trim_end_matches('\n').splitn(4, '\t');
+    let (pane, state, target, name) = (
+        f.next().unwrap_or(""),
         f.next().unwrap_or(""),
         f.next().unwrap_or(""),
         f.next().unwrap_or(""),
     );
     // Measured on 3.7b: display-message -t of a window that is gone succeeds, with an empty pane_id.
     if pane.is_empty() {
-        return Err("that window is gone");
+        return Err(said("that window is gone"));
+    }
+    if state != "done" && !target.is_empty() {
+        return seen_there_one(config, target).map(|()| name.to_owned());
     }
     if state != "done" {
-        return Err("that tab has nothing done to mark seen");
+        return Err(said("that tab has nothing done to mark seen"));
     }
     local_tmux(
         config,
         &["set-option", "-pu", "-t", pane, "@claude"],
         DEADLINE,
     )
-    .ok_or("tmux does not answer")?;
+    .ok_or_else(|| Error::new(Code::TmuxDown, "tmux does not answer"))?;
     Ok(name.to_owned())
 }
 
-/// Board 28's "Mark all done seen": every pane of this tmux whose agent is done, at once (one tmux call to look, one to mark). How many.
+/// How long one mark of another machine's may take: a login of the person's own, and the agent's one tmux call there.
+const THERE: Duration = Duration::from_secs(20);
+
+/// A view's `HOST/SERVER/PANE`, as it may go to ssh: another enabled host of the configuration, `PID-START` and a pane number, checked here
+/// before the login shell there reads them (audit: the option is any tmux user's to set; as tab_pane, and rename's name_ok).
+fn view_target<'a>(config: &'a Config, target: &'a str) -> Result<(&'a Host, &'a str, u32), Error> {
+    let no = |why: &'static str| Error::new(Code::Usage, why);
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    let mut parts = target.splitn(3, '/');
+    let (Some(host), Some(server), Some(pane)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(no("it is no view"));
+    };
+    let server_ok = server
+        .split_once('-')
+        .is_some_and(|(p, t)| digits(p) && digits(t));
+    let pane = pane
+        .parse::<u32>()
+        .ok()
+        .filter(|_| server_ok && digits(pane));
+    let pane = pane.ok_or_else(|| no("that view does not say which pane it shows"))?;
+    let h = config
+        .enabled_hosts()
+        .find(|h| h.name == host && !h.local)
+        .ok_or_else(|| no("that view's machine is not another one of this configuration"))?;
+    Ok((h, server, pane))
+}
+
+/// A view's `HOST/SERVER/PANE`: that pane marked seen on its machine (daneel-agent seen, over the person's own ssh, never the service's key).
+fn seen_there_one(config: &Config, target: &str) -> Result<(), Error> {
+    let no = |why: &'static str| Error::new(Code::Usage, why);
+    let (h, server, pane) = view_target(config, target)?;
+    match daneel_transport::remote_seen(config, h, server, pane, THERE) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(no("that tab has nothing done to mark seen")),
+        Err(e) => Err(Error::new(
+            e.code,
+            format!("not marked seen: {}", e.message),
+        )),
+    }
+}
+
+/// What `seen_there` did: how many marked, how many not, and the last why.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SeenThere {
+    pub marked: usize,
+    pub not: usize,
+    pub why: Option<String>,
+}
+
+/// Board 28's "Mark all done seen", for the other machines (item 5): every pane the service's answer has done there, marked seen on its
+/// machine over the person's own ssh, one call each (the agent's verb takes one pane). A host that refused the login or its key is not asked
+/// again in this run: sshd holds failed logins against the address (OpenSSH 10 PerSourcePenalties), and the person's own ssh with it.
+pub fn seen_there(config: &Config, hosts: &[HostPanes]) -> SeenThere {
+    let mut out = SeenThere::default();
+    let me = config.self_name.as_deref();
+    for h in hosts
+        .iter()
+        .filter(|h| h.counts() && Some(h.name.as_str()) != me)
+    {
+        let Some(s) = h.server else { continue };
+        let server = format!("{}-{}", s.pid, s.start_time);
+        let Some(host) = config.enabled_hosts().find(|c| c.name == h.name) else {
+            continue;
+        };
+        // a pane of a session group is listed in each of its sessions: once
+        let mut done: Vec<u32> = h
+            .panes
+            .iter()
+            .filter(|p| p.state == Some(daneel_core::state::AgentState::Done))
+            .filter_map(|p| u32::try_from(p.pane_id).ok())
+            .collect();
+        done.sort_unstable();
+        done.dedup();
+        // one failure of the host's, not of its pane, stops the host: a refused login or key, a host that does not answer (20 s each
+        // otherwise, audit), an agent of before, its tmux down or started again; a pane gone since is that pane's
+        let mut stopped = false;
+        for pane in done {
+            if stopped {
+                out.not += 1;
+                continue;
+            }
+            match daneel_transport::remote_seen(config, host, &server, pane, THERE) {
+                Ok(true) => out.marked += 1,
+                // done no more since the answer: nothing to mark, nothing lost
+                Ok(false) => {}
+                Err(e) if e.code == Code::PaneGone => {}
+                Err(e) => {
+                    out.not += 1;
+                    stopped = true;
+                    out.why = Some(format!("{}: {}", h.name, e.message));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Board 28's "Mark all done seen": every pane of this tmux whose agent is done, at once (one tmux call to look, one to mark). How many; 0
+/// when none is (its caller says so: audit, a string matched for it before).
 pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
     let all = local_tmux(
         config,
@@ -1225,7 +1327,7 @@ pub fn seen_all(config: &Config) -> Result<usize, &'static str> {
         })
         .collect();
     if done.is_empty() {
-        return Err("nothing here is done");
+        return Ok(0);
     }
     let mut marks: Vec<&str> = Vec::with_capacity(done.len() * 6);
     for p in &done {
@@ -1498,6 +1600,33 @@ mod tests {
         active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup,
         parse_was, turn,
     };
+
+    /// Item 5, audit: a view's target goes to ssh only as another enabled host, PID-START and a pane number; anything else is refused here,
+    /// before a login shell there could read it.
+    #[test]
+    fn a_view_target_is_checked_before_ssh() {
+        let tree = daneel_json::parse(
+            r#"{"self":{"name":"host-a"},"hosts":{"host-a":{},"host-b":{},"host-c":{"enabled":false}}}"#,
+        )
+        .expect("JSON");
+        let config = daneel_core::config::from_value(tree).expect("config");
+        let (h, server, pane) = super::view_target(&config, "host-b/12-34/5").expect("good");
+        assert_eq!((h.name.as_str(), server, pane), ("host-b", "12-34", 5));
+        for bad in [
+            "host-b/12-34'$(x)/5",
+            "host-b/12/5",
+            "host-b/-34/5",
+            "host-b/12-34/+5",
+            "host-b/12-34/5;x",
+            "host-b/12-34",
+            "host-a/12-34/5",
+            "host-c/12-34/5",
+            "nobody/12-34/5",
+            "",
+        ] {
+            assert!(super::view_target(&config, bad).is_err(), "{bad}");
+        }
+    }
 
     /// Item 14: what a tab was, from display-message and show-options in one call; a pane that is gone, or of another server, is none.
     #[test]

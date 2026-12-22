@@ -34,7 +34,7 @@ tmux here is the supported one (`nix/versions.txt`). *Deployed* means what a con
 | `c continue here · w wake` | No | Continuing elsewhere and waking up are phases of their own |
 | The last six lines of the selected pane, in colour | For panes of this machine | Those of the others: R1b |
 | `⏎ open` | Yes | On other machines in a tab of this one |
-| `x mark seen` | On this machine | On other machines: R1b, a key that may write |
+| `x mark seen` | On this machine, and on another over your own ssh (the panel, a view's tab menu, the counts menu) | |
 | `v view only`, `e export`, `. menu` | Not there, and not in the line of keys either | R1b, P2 and F2. A key that does nothing yet is not shown |
 
 ## The menu of a tab (`menu.png`)
@@ -53,7 +53,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 
 | In the picture | Today | What is missing |
 |---|---|---|
-| Counts menu: Panel, Only what asks, Next, Back, Mark all done seen, Snooze all asks (Unsnooze all when all are), Notifications… | Yes, with live numbers in the labels; an item that cannot do anything now is greyed with why; Notifications… opens the panel on its missed list (`panel --missed`; an empty one says so) | Mark all done seen is this machine's only (another's through its service: R1b); Back is never greyed (the chain's state is not known to the menu) |
+| Counts menu: Panel, Only what asks, Next, Back, Mark all done seen, Snooze all asks (Unsnooze all when all are), Notifications… | Yes, with live numbers in the labels; an item that cannot do anything now is greyed with why; Notifications… opens the panel on its missed list (`panel --missed`; an empty one says so) | Mark all done seen marks every machine's, another's over your own ssh, one call a pane (a host that refuses that login is asked once); Back is never greyed (the chain's state is not known to the menu) |
 | Host chip menu, its items by the host's state (board 27's table) | Panel for the host, Connect now (reconnecting, a person must fix it, off), Doctor, Rename (alias)… (tmux's prompt with what is shown now; `daneel alias` writes hosts.<n>.alias and the running service shows it at once, on the chips, the view tabs' host tags, the panel and the menus), Hide from bar / Show in bar (all but this machine: `daneel hide|show HOST`; for that client only and not saved, its chip and its view tabs go, but not the tab one is on; they take no room in the tab layout when every client of that session with a bar hides them (one layout serves them all); the panel lists the host dimmed, "hidden", and its H reads Show in bar) | Wake: there is no wake address yet, so it is hidden; Settings for the host… opens the settings at their hosts (not yet at that host's row). The title says online, reconnecting, off; not the round trip (21 ms): the service does not measure it |
 | Bar menu: Daneel panel, Command palette, New session…, Keys and help, Settings… | Yes: all five (`menu.rs` `bar`; `tests/bar.rs` `the_bar_menus_open_on_their_client`); the panel opens on its keys | |
 | A chip of a host on a pill opens the host menu | No: a pill's right-click is its tab menu | Host ▸ in the tab menu (D4c) |
@@ -67,7 +67,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | ⏎ Open here | Yes: this machine's pane, or a view tab of another's; dim on a host that is off, reconnecting or that a person must fix | |
 | v View only · spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet"; left out (as every greyed "not built yet" item of the tab menu, the pane menu and Export) where the room (the smaller of the window and the client's lines without the bar's) is under the whole menu's rows + 2, Open here, Respawn and Kill never | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
 | r Rename… | This machine's tab, in the footer line (the Rename board's editor) | Another machine's tab |
-| x Mark seen · z Snooze 15 m | Yes, as on the list (Unsnooze when it is) | Mark seen of another machine's pane (R1b) |
+| x Mark seen · z Snooze 15 m | Yes, as on the list (Unsnooze when it is); another machine's pane over your own ssh | |
 | e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |
 | Y Copy target id | Yes: `host/PID-START/pane` into tmux's buffer and, through `set-buffer -w`, the client's clipboard | |
 | w Wake | Dim: "online", or "no wake address" | hosts.<n>.wake |

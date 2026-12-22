@@ -1330,18 +1330,16 @@ fn a_host_that_refused_the_preview_is_not_asked_again() {
             .and_then(daneel_json::Value::as_i64)
             == Some(2)
     });
-    // a login of the person's own is refused: a user host-b does not have; the service's polls ride the connection it holds (measured in a quiet
-    // lab: snapshots at every half second, no login), and this count shows they made no new one
+    // a login of the panel's is refused, a user host-b does not have, and only the panel's (OWN_ONLY: under load the service makes a new
+    // connection too and reads the edited file: 2 refused logins, measured in item 5's test of the same shape)
     let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
-    std::fs::write(
-        d.lab.h.ssh_config(),
-        format!("Match host host-b\n  User nobody-here\n{good}"),
-    )
-    .expect("write");
+    std::fs::write(d.lab.h.ssh_config(), format!("{OWN_ONLY}{good}")).expect("write");
     d.here(&[
         "new-window",
         "-t",
         "main:5",
+        "env",
+        "DANEEL_LAB_OWN=1",
         env!("CARGO_BIN_EXE_daneel"),
         "panel",
     ]);
@@ -2244,6 +2242,211 @@ fn mark_seen_from_a_tab() {
             .trim(),
         "busy"
     );
+}
+
+/// host-b refuses the logins of a process with DANEEL_LAB_OWN in its environment, by a user it does not have (ssh runs Match exec with its own
+/// environment, as r1b-2c's test measured with DANEEL_VIEW_AUTO).
+const OWN_ONLY: &str =
+    "Match host host-b exec \"test -n \\\"$DANEEL_LAB_OWN\\\"\"\n  User nobody-here\n";
+
+/// Item 5: the tab menu's Mark seen on a view's tab marks the pane it shows, on its machine, over the person's own ssh: the menu offers it by
+/// the state the view's title carries, and the pane here has no @claude ("that tab has nothing done to mark seen" before). A view in sight
+/// marks it seen there by itself (the agent's focus hook): the case is a view's tab out of sight whose pane gets done.
+#[test]
+fn mark_seen_from_a_view_tab_marks_it_there() {
+    let Some(d) = Desk::new("opvseen") else {
+        return;
+    };
+    let _service = d.lab.service();
+    d.lab.wait("both", served);
+    // the view's title carries the state only of an agent (agent VIEW_TITLE: claude, opencode or bwrap in front): bash by that name, as tmux
+    // takes a pane's command from its argv[0] (measured: a script by that name read `sh`; the nix cat is coreutils, which refuses a name it
+    // does not know); it draws a dot every 0.2 s with the shell's own read, so it stays in front, and the view's client, which writes its
+    // title when it draws, keeps the title as the state there is
+    let bash = std::env::var_os("PATH")
+        .and_then(|p| {
+            std::env::split_paths(&p)
+                .map(|d| d.join("bash"))
+                .find(|c| c.is_file())
+        })
+        .expect("bash on PATH");
+    let agent = d.lab.h.path("host-b").join("claude");
+    std::os::unix::fs::symlink(&bash, &agent).expect("symlink");
+    let run = format!(
+        "exec {} -c 'printf \"SHOWN THERE\\n\"; while :; do read -r -t 0.2 _; printf .; done'",
+        agent.display()
+    );
+    d.lab
+        .h
+        .tmux("host-b", &["respawn-pane", "-k", "-t", "main:1", &run]);
+    daneel_lab::until(
+        "claude in front",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(20),
+        || {
+            let c = d.lab.h.tmux(
+                "host-b",
+                &[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    "main:1",
+                    "#{pane_current_command}",
+                ],
+            );
+            if c.trim() == "claude" { Ok(()) } else { Err(c) }
+        },
+    );
+    d.open_pane("host-b", &d.pane("host-b"));
+    d.sees(0, "SHOWN THERE");
+    let w = d
+        .here(&["list-windows", "-F", "#{window_id} #{@daneel_host}"])
+        .lines()
+        .find_map(|l| l.strip_suffix(" host-b").map(str::to_owned))
+        .expect("the view's tab");
+    d.here(&["select-window", "-t", "main:0"]);
+    // the view's title carries the state there: what the tab, and its menu, go by. Done is set again while waiting: a focus-in of the
+    // view's that comes late (from its opening) would take it, as a pane shown is seen (audit)
+    let done = || {
+        d.lab.h.tmux(
+            "host-b",
+            &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+        );
+    };
+    done();
+    daneel_lab::until(
+        "the view's title says done",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let t = d.here(&["display-message", "-p", "-t", &w, "#{pane_title}"]);
+            if t.starts_with("done") {
+                return Ok(());
+            }
+            done();
+            Err(t)
+        },
+    );
+    let out = d.lab.daneel(&["seen", &w]).output().expect("run");
+    assert!(out.status.success(), "{out:?}");
+    let claude = d.lab.h.tmux(
+        "host-b",
+        &["display-message", "-p", "-t", "main:1", "[#{@claude}]"],
+    );
+    assert_eq!(claude.trim(), "[]", "host-b's own tmux");
+    // nothing done there any more: said so, nothing changed
+    let out = d.lab.daneel(&["seen", &w]).output().expect("run");
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr)
+                .contains("that tab has nothing done to mark seen"),
+        "{out:?}"
+    );
+}
+
+/// Item 5: the counts menu's Mark all done seen (`seen --all`) marks every machine's done panes, another's over the person's own ssh, one
+/// call each; a host that refuses that login is asked once in the run, not once for each of its panes (sshd holds failed logins against the
+/// address, OpenSSH 10 PerSourcePenalties).
+#[test]
+fn mark_all_done_seen_marks_every_machines() {
+    let Some(d) = Desk::new("opallseen") else {
+        return;
+    };
+    let _service = d.lab.service();
+    let done_everywhere = || {
+        for w in ["main:1", "main:2"] {
+            if d.lab
+                .h
+                .tmux("host-b", &["list-windows", "-F", "#{window_index}"])
+                .lines()
+                .all(|i| format!("main:{i}") != w)
+            {
+                d.lab
+                    .h
+                    .tmux("host-b", &["new-window", "-d", "-t", w, "exec cat"]);
+            }
+            d.lab
+                .h
+                .tmux("host-b", &["set-option", "-p", "-t", w, "@claude", "done"]);
+        }
+        d.lab.h.tmux(
+            "host-a",
+            &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+        );
+        d.here(&["set-option", "-p", "-t", "main:0", "@claude", "done"]);
+        // the service's three: `here` is the tmux of this machine, not one of its hosts
+        d.lab.wait("three done", |v| {
+            v.get("counts")
+                .and_then(|c| c.get("done"))
+                .and_then(daneel_json::Value::as_i64)
+                == Some(3)
+        });
+    };
+    done_everywhere();
+    let out = d.lab.daneel(&["seen", "--all"]).output().expect("run");
+    assert!(out.status.success(), "{out:?}");
+    let claude = |h: &str, w: &str| {
+        d.lab
+            .h
+            .tmux(h, &["display-message", "-p", "-t", w, "[#{@claude}]"])
+            .trim()
+            .to_owned()
+    };
+    for (h, w) in [
+        ("host-b", "main:1"),
+        ("host-b", "main:2"),
+        ("host-a", "main:1"),
+        ("here", "main:0"),
+    ] {
+        assert_eq!(claude(h, w), "[]", "{h} {w}");
+    }
+    // host-b refuses this command's logins, a user it does not have, and only them (OWN_ONLY: under load the service makes a new connection
+    // too and reads the edited file: 2 refused logins, measured)
+    done_everywhere();
+    let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
+    std::fs::write(d.lab.h.ssh_config(), format!("{OWN_ONLY}{good}")).expect("write");
+    let out = d
+        .lab
+        .daneel(&["seen", "--all"])
+        .env("DANEEL_LAB_OWN", "1")
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("2 marked seen, 2 not: host-b"),
+        "{out:?}"
+    );
+    let log = std::fs::read_to_string(d.lab.h.path("host-b").join("sshd.log")).expect("sshd.log");
+    assert_eq!(log.matches("Invalid user nobody-here").count(), 1, "{log}");
+    assert_eq!(claude("host-b", "main:2"), "[done]");
+    assert_eq!(claude("host-a", "main:1"), "[]");
+    // a failure of the host's that is no refusal stops it too (audit: a dead host cost 20 s a pane): its agent's seen says its tmux is down,
+    // and it is asked once (the service's snapshot goes on as it was, put in place atomically: it polls meanwhile)
+    std::fs::write(d.lab.h.ssh_config(), &good).expect("write");
+    done_everywhere();
+    let bin = d.lab.h.path("host-b").join("bin");
+    let asked = d.lab.h.path("host-b").join("asked");
+    std::fs::copy(bin.join("daneel-agent"), bin.join("daneel-agent.real")).expect("cp");
+    let wrapper = format!(
+        "#!/bin/sh\ncase \"$1\" in seen) echo seen >>{}; exit 22 ;; esac\nexec sh {} \"$@\"\n",
+        asked.display(),
+        bin.join("daneel-agent.real").display()
+    );
+    std::fs::write(bin.join("daneel-agent.next"), wrapper).expect("write");
+    std::fs::set_permissions(
+        bin.join("daneel-agent.next"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .expect("chmod");
+    std::fs::rename(bin.join("daneel-agent.next"), bin.join("daneel-agent")).expect("mv");
+    let out = d.lab.daneel(&["seen", "--all"]).output().expect("run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && err.contains("2 marked seen, 2 not: host-b"),
+        "{out:?}"
+    );
+    let asked = std::fs::read_to_string(&asked).unwrap_or_default();
+    assert_eq!(asked.lines().count(), 1, "{asked}");
 }
 
 /// A tab without an agent, by its name, its session or its folder, of two machines (release check of f893cde, F1): and the

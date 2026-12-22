@@ -39,7 +39,7 @@ usage: daneel [--json] [--config FILE] COMMAND
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
                           until its pane no longer asks. unsnooze HOST SERVER PANE puts it back;
                           snooze @WINDOW: what that tab of this tmux shows; snooze --all, unsnooze --all: every ask
-  seen --all              mark every done pane of this tmux as seen
+  seen --all              mark every done pane as seen: this tmux's, and every other machine's over your own ssh
   connect HOST            the service tries that host now (its waits between tries start again)
   new --on HOST FOLDER PROGRAM [--name NAME] [--dry-run]
                           a session on that host's tmux: PROGRAM (claude, opencode, codex, shell) in FOLDER (/… or a quoted ~/…; never made)
@@ -767,10 +767,13 @@ fn run(a: &Args) -> Result<Output, Error> {
                         "seen",
                         &format!("{name} · seen"),
                     ),
-                    Err(why) => daneel_client::own::tell(&c, &client, Kind::Failure, "seen", why),
+                    Err(e) => {
+                        daneel_client::own::tell(&c, &client, Kind::Failure, "seen", &e.message)
+                    }
                 }
             }
-            done.map_err(usage)?;
+            // its own code: a refused login is not a wrong argument (audit)
+            done?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
@@ -831,17 +834,44 @@ fn run(a: &Args) -> Result<Output, Error> {
         // Board 28, the counts menu's bulk items. From a menu: what came of it is said to the client.
         #[cfg(feature = "client")]
         ["seen"] if a.all => {
+            use std::fmt::Write as _;
             let c = load(a)?;
-            let done = daneel_client::own::seen_all(&c);
+            let here = daneel_client::own::seen_all(&c);
+            // item 5: the other machines' too, from the service's answer, over the person's own ssh; without the service, this machine's,
+            // and the toast says so
+            let there = runtime()
+                .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))
+                .and_then(|r| hosts_now(&c, &r))
+                .map(|h| daneel_client::own::seen_there(&c, &h));
+            let n = here.as_ref().map_or(0, |n| *n) + there.as_ref().map_or(0, |t| t.marked);
+            let mut said = if n == 0 {
+                "nothing is done".to_owned()
+            } else {
+                format!("{n} marked seen")
+            };
+            let mut failed = false;
+            if let Ok(t) = &there
+                && let Some(why) = &t.why
+            {
+                failed = true;
+                let _ = write!(said, ", {} not: {why}", t.not);
+            }
+            if let Err(e) = &here {
+                failed = true;
+                let _ = write!(said, "; this machine: {e}");
+            }
+            if let Err(e) = &there {
+                let _ = write!(said, " (other machines: {})", e.message);
+            }
+            let failed = failed || n == 0;
             if let Some(client) = daneel_client::own::whose(&c) {
                 use daneel_client::toast::Kind;
-                let (kind, said) = match &done {
-                    Ok(n) => (Kind::Result, format!("{n} marked seen")),
-                    Err(e) => (Kind::Failure, (*e).to_owned()),
-                };
+                let kind = if failed { Kind::Failure } else { Kind::Result };
                 daneel_client::own::tell(&c, &client, kind, "seen", &said);
             }
-            done.map_err(|e| Error::new(Code::Unknown, e))?;
+            if failed {
+                return Err(Error::new(Code::Unknown, said));
+            }
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
