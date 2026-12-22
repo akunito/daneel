@@ -1,0 +1,73 @@
+ daneel  teclas · perfil default · 0 conflictos            esc  |
+ /  busca una tecla o lo que hace                               |
+────────────────────────────────────────────────────────────────|
+ todas las listas y menús                                       |
+ ↑↓        mover                                                |
+ Home End  primero · último                                     |
+ ←→        otro equipo                                          |
+ ⏎         hacerlo · abrir aquí                                 |
+ esc       cerrar, atrás · q, C-c                               |
+ /         filtrar                                              |
+ .         menú de esta fila                                    |
+ :         paleta de órdenes                                    |
+ 1-9       elige equipo, panel…                                 |
+ ?         esta pantalla                                        |
+                                                                |
+ buscar                                                         |
+ !         pregunta → errores → terminado → trabajando → todo   |
+ a         siguiente pendiente (prefijo a)                      |
+ b         volver al inicio (prefijo b)                         |
+ N         avisos perdidos                                      |
+ u         deshacer lo último: posponer, visto, renombrar       |
+                                                                |
+ una sesión                                                     |
+ v         solo ver · i escribe en él                           |
+ ␣         vistazo, sin pestaña                                 |
+ m         mover a ▸                                            |
+ ratón clic: recuentos → panel por estado                       |
+ leyenda ! pregunta  ✗ error  ✓ terminado  ⧗ trabajando  ◷ posp…|
+         ● en línea  ◐ reconectando  · apagado  ⚠ necesita que …|
+ esc atrás   / buscar   ⏎ ejecuta lo hallado                    |
+
+abbbbbbaaccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaa|
+dedfgggggggggggggggggggggggggggggffffffffffffffffffffffffffffffd|
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+diiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddd|
+deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeeeeeeeddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+deeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddd|
+djjjdddddddjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+diiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+diiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+diiiiiiiiedddddddddddeddddddddeddddddddddddedddddddddddddedddddd|
+dddddddddedddddddddddedddddddddddddddeddddddddddeddddddddddddddd|
+fkkkfgggggfffkfggggggfffkfggggggggggggggggggffffffffffffffffffff|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#2f3644 bg=#171b23
+i: fg=#c9d1dc bg=#171b23 bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold
