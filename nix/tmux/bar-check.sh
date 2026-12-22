@@ -54,8 +54,8 @@ for t in $TMUXES; do
   # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
   seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }
   [ "$(seenHooks)" = 3 ] || { echo "$t: not the three hooks of shown is seen: $(tm show-hooks -g | grep -F '[13]')" >&2; exit 1; }
-  tm new-window -d -t main:9 /bin/sh; tm set -p -t main:9 @claude done; tm select-window -t main:9
-  [ "$(tm show -pqv -t main:9 @claude)" = done ] || { echo "$t: a window that no client looks at was marked seen" >&2; exit 1; }
+  tm new-window -d -t main:9 /bin/sh; tm set -p -t main:9 @claude 'done'; tm select-window -t main:9
+  [ "$(tm show -pqv -t main:9 @claude)" = 'done' ] || { echo "$t: a window that no client looks at was marked seen" >&2; exit 1; }
   tm select-window -t main:0; tm kill-window -t main:9
   tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
   # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
