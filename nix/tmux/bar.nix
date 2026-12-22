@@ -481,7 +481,8 @@ in
   # pointer as the double click fires, 300 ms after the second press, on the bar as it is then (docs/tmux-versions.md, 80). Below 24 columns
   # the bar moves a tab that becomes current to another line, so there it is the tab clicked as a rule and another one where the bar moved
   # in between (measured on 3.8a, tabs not current: 24 of 26 the one clicked, 1 another, 1 none; on other layouts 0 of 10).
-  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") "")} } }'';
+  # The prompt says which: `rename N ›` and the name to change (coordinator: the 1 in 26 is acceptable so).
+  doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
     ''set -g message-style "bg=${panel},fg=${text}"''

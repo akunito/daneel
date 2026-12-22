@@ -244,7 +244,8 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
         d.here.ok(&["rename-window", "-t", &w, "dd"]);
         let (x, y) = d.at_settled(" dd");
         d.double_click(x + 1, y);
-        d.out.press_when("lab:0", "rename", &["C-u"]);
+        // it names the tab it renames, number and name
+        d.out.press_when("lab:0", "rename 1 ›dd", &["C-u"]);
         d.out.press_when("lab:0", "rename", &["-l", "--", typed]);
         d.out.press_when("lab:0", "rename", &["Enter"]);
         d.out.wait(&SEE, |t| !t.contains("rename"));
@@ -252,7 +253,10 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
         assert_eq!(left(), "");
     }
     // 24 columns and more: Daneel's own editor, for the tab clicked (DANEEL_RENAMING is what the bar marks; no test drove this before). The
-    // checks' daneel is a stub that ends at once and says what it was run for where DANEEL_STUB_LOG names a file; a real one stays open.
+    // checks' daneel is a stub that ends at once and says what it was run for where DANEEL_STUB_LOG names a file. With the configuration of
+    // a real daneel (.#tmux-conf) this part is red: in the lab its rename finds no configuration, or with one no server (Daneel's tmux
+    // is the default socket or tmux.socket, never $TMUX), and ends at once. Given a configuration and tmux.socket, the popup opens and
+    // Enter renames (measured 2026-12-22, 3 of 3 at 120 columns).
     // Another tab is current: the one clicked is renamed. Its first click makes it current before tmux sends the double click, so a binding
     // that took the current window renames the same one (the audit's M6 lives: equal where the first click selects its tab, as
     // here; a release off the tab, a drag or another key table would tell them apart, by reading). At 80 columns the tabs stay put.
