@@ -22,7 +22,7 @@
   <img src="docs/img/main.png" width="880" alt="A tmux window on the machine desk: Claude Code on the left, a dev server log on the right, and the Daneel bar at the bottom with agent counts, local pills, remote pills with host chips and a row of host states">
 </p>
 
-> **Status: in development, no release yet.** The read-only part works and passes its tests in the lab: the state of every machine's agents in a command, in the tmux bar and in a panel. It has only just reached its first real desktop, and nothing opens, starts or moves a session on another machine. [What works today](#status-and-roadmap) is the exact list; everything else in this README is planned.
+> **Status: in development, no release yet.** The read-only part works and passes its tests in the lab: the state of every machine's agents in a command, in the tmux bar and in a panel. It has only just reached its first real desktop, and nothing moves a session between machines yet. [What works today](#status-and-roadmap) is the exact list; everything else in this README is planned.
 >
 > Every picture is a design mockup or a diagram with made-up data: the machines (desk, laptop, server, tablet), projects, sessions, ids and numbers are invented. Numbers marked *measured* come from tests, or from throwaway prototypes run while designing; everything else is a goal or an estimate.
 
@@ -56,7 +56,7 @@ Inspired by Herdr:
 New in this project:
 
 - **Your existing tmux sessions** — no new multiplexer and no new session format: the sessions you already have, restored by resurrect and continuum, are the ones you see and open.
-- **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, asleep or off. A pill shows the most urgent state of its panes: asks > error > done (unseen) > working > idle.
+- **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, asleep or off. A pill shows the state of its tab's active pane: asks > error > done (unseen) > working > idle.
 - **Remote tabs in your own bar** — a session of another machine opens as a tab of your tmux, with a host chip on its pill and the remote agent's state on it. The tab is a client that does not resize your windows while your desktop's own terminal is attached.
 - **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.8a the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
 - **An attention queue across machines** — <kbd>prefix</kbd> <kbd>a</kbd> jumps to the next agent that needs you, on any machine; answering one offers the next.
@@ -142,12 +142,12 @@ Shapes carry the state and colour only reinforces it. The same vocabulary appear
 - **error** — the agent stopped on a failure.
 - **done, unseen** — finished and not looked at yet (bold label). It becomes **seen** when any client shows the window, or with <kbd>x</kbd>; "seen" is stored once per tmux server, so all clients agree.
 - **working** — a turn is running. Static glyph, no spinner by default.
-- **runs** — no agent, but a program that is not a shell runs in the tab (a build, an editor): a dim ▸. ⧗ and "working" are an agent's alone.
+- **runs** — no agent, but a program that is not a shell runs in the tab's active pane (a build, an editor): a dim ▸. ⧗ and "working" are an agent's alone.
 - **idle** — nothing to say; a done-and-seen agent counts as idle.
 
 ### Using it
 
-A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar (in tmux's own prompt where the terminal is narrower than 24 columns), and a click on a count opens the panel with only those panes. Kill and Respawn in a pill's menu and Close in a pane's menu ask first where something would be lost: a program that is not a shell, an agent in any state, several panes. A lone idle shell or a view goes at once, and if the tab changed while you were asked, nothing is done. A right-click elsewhere on the bar opens its own menu (new session, settings); on a machine that watches no other host yet it has Add a host… (<kbd>+</kbd>), and the panel says so. Settings › Hosts adds one with <kbd>+</kbd> too. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
+A click on a pill selects it. Dragging a pill shows where it will land; dropped on another pill it asks what to do (swap, insert after it, split into it, link into a session), and dropped on the edge or the middle of a pane it joins that window as a split or trades places with it; Escape cancels. A double click renames a pill in one line over the bar, and a click on a count opens the panel with only those panes. Where the terminal is narrower than 24 columns, Rename… in the tab menu (<kbd>prefix</kbd> <kbd>u</kbd> <kbd>r</kbd>) uses tmux's own prompt; a double click there does nothing yet. Kill and Respawn in a pill's menu and Close pane in a pane's menu (greyed in a view tab) ask first where something would be lost: a program that is not a shell, an agent in any state, several panes. A lone idle shell, a view or a dead pane goes at once; if a pane came into the tab while you were asked, nothing is done, and it says so. A right-click elsewhere on the bar opens its own menu (the panel, the command palette, new session, keys and help, settings); on a machine that watches no other host yet it has Add a host… (<kbd>+</kbd>), and the panel says so. Settings › Hosts adds one with <kbd>+</kbd> too. Daneel adds right-click and the keys below, generated from presets you can import, export and check (`daneel keys check`), with a vim-style preset.
 
 | | |
 |---|---|
@@ -157,13 +157,13 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | <kbd>prefix</kbd> <kbd>u</kbd> | actions of this tab (the right-click menu) |
 | <kbd>prefix</kbd> <kbd>v</kbd> | command palette |
 | <kbd>?</kbd> in the panel (<kbd>prefix</kbd> <kbd>g</kbd> <kbd>?</kbd>) | every Daneel key (<kbd>prefix</kbd> <kbd>y</kbd> stays tmux-yank's) |
-| Right-click a pill | session menu: open, view only, move to, fork here, rename, mark seen, export, close view (<kbd>X</kbd>) |
+| Right-click a pill | tab menu: open here, rename, mark seen, snooze, copy target id, export, swap left or right, new tab after, new session, respawn, kill (close view, <kbd>X</kbd>, on a view tab); view only, peek, move to, fork here and swap with are greyed: not built yet |
 | Click the counts | open the panel |
 | <kbd>Alt</kbd>+click a path or a link | path or link preview (plugin) |
-| In the panel: <kbd>Enter</kbd> / <kbd>v</kbd> | open / open view only (read-only, `attach -r`) |
-| In the panel: <kbd>n</kbd> / <kbd>m</kbd> / <kbd>c</kbd> | new session on… / move to… / continue here |
-| In the panel: <kbd>w</kbd> / <kbd>x</kbd> / <kbd>e</kbd> | wake host / mark seen / export… |
-| In the panel: <kbd>/</kbd> / <kbd>:</kbd> / <kbd>u</kbd> / <kbd>?</kbd> | filter / command / undo the last non-destructive action / help |
+| In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (in the lab so far) |
+| In the panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | new session on… / rename / export… / copy its id |
+| In the panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | mark seen / snooze / missed notifications |
+| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key (what is not built yet is dim: <kbd>v</kbd> view only, <kbd>m</kbd> move, <kbd>c</kbd> continue, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
 | On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
 
 Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is planned in English, Spanish and Polish; `--json` output is never translated.
@@ -275,11 +275,13 @@ Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
 - **The service** (`daneel client run`) asks every machine over SSH every 2 seconds; a frozen one does not delay the others. Its key can be limited on each host to reading the list of panes.
 - **The bar**: the service pushes one line into your tmux (how many agents wait, failed, finished or work, and which machines do not answer). *Measured* over loopback: a change shows in 0.9 s (median) and in 1.8 s (95th percentile of 60 events). Asking a machine with 21 panes takes 0.44 % of one of its cores, not counting `sshd`.
 - **The panel** (`daneel panel`): every machine's panes in the terminal, those that wait for somebody first, with a filter, your own keys and the last lines of the selected one. <kbd>Enter</kbd> goes to a pane of the machine you are at, or opens one of another machine in a tab (so far only in the lab); <kbd>x</kbd> marks one of this machine as seen. How close it is to the pictures: [docs/design-fidelity.md](docs/design-fidelity.md).
-- **`daneel snooze`** takes an ask off the queue for 15 minutes, or `snooze.minutes` (<kbd>z</kbd> in the panel): it is still shown, with ◷ and when it comes back, but the bar does not count it and <kbd>prefix</kbd> <kbd>a</kbd> skips it; it ends as soon as that pane no longer asks, or asks for something of another kind. `daneel ls`, which asks the machines themselves, still counts it. It lives in the client service of the machine you are at, so it works for the agents of every machine. It is kept in memory only: restarting the service (a deploy does) forgets every snooze; a setting to keep them across a restart, `snooze.persist`, is planned and not built.
+- **`daneel snooze`** takes an ask off the queue for 15 minutes, or `snooze.minutes` (<kbd>z</kbd> in the panel): it is still shown, with ◷ and when it comes back, but the bar does not count it and <kbd>prefix</kbd> <kbd>a</kbd> skips it; it ends as soon as that pane no longer asks, or asks for something of another kind. `daneel ls`, which asks the machines themselves, still counts it. It lives in the client service of the machine you are at, so it works for the agents of every machine. It is kept in memory only: restarting the service (a deploy does) forgets every snooze; keeping them across a restart is not built.
 - **`daneel export`** writes the history of a pane, of this machine or of another one over your own ssh login, into a file of yours (`daneel` in your downloads folder, 0700, never over another file), as text or with its colours, with what looks like a secret taken out: best effort, so read it before you send it outside home; the text of another machine is redacted here, on the way into the file. The dialog of the pictures comes next.
+- **Menus, the palette and settings**: a right-click on a tab, a pane, the counts, a host chip or the rest of the bar opens its menu; <kbd>prefix</kbd> <kbd>v</kbd> finds an action, or a tab by its name, its session or its folder; `daneel settings` changes the configuration in a popup. <kbd>prefix</kbd> <kbd>a</kbd> goes to the next agent that needs you, on any machine, and <kbd>prefix</kbd> <kbd>b</kbd> back.
+- **`daneel new --on HOST FOLDER PROGRAM`** starts Claude Code, OpenCode, Codex or a shell in a folder of that machine. A pane that newly asks or fails is a toast on the hosts line and a desktop notification (`notify.*`). **`daneel fix HOST`** says what to do about a host that does not answer.
 - **Configuration** in TOML or JSON, changed by hand, with `daneel config` or by the Home Manager module. How to set it up: [docs/configuration.md](docs/configuration.md).
 
-**What does not work yet**: it has only just reached its first real desktop, and nobody has used it for a day. Nothing opens a session on another machine, or starts or moves one; there are no menus, remote tabs, file previews, notifications, plugins or phone support. Agent states need hooks of your own for now ([which pane options they write](docs/configuration.md#on-each-host)).
+**What does not work yet**: it has only just reached its first real desktop, and nobody has used it for a day. Nothing moves or continues a session between machines; there are no file previews, plugins or phone support. Opening a pane of another machine in a tab works in the lab only. Agent states need hooks of your own for now ([which pane options they write](docs/configuration.md#on-each-host)).
 
 The phases:
 
@@ -294,7 +296,7 @@ Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).
 - **No SSH agent forwarding.** Daneel's connections run with `ForwardAgent=no`: a session opened from another machine never gets your local keys.
 - **A read-only key for the background service.** The service that polls your machines logs in with its own key, restricted on each host to read-only commands; views and changes use your own connection, from your own pane.
 - **Nothing new listens on the network.** All traffic goes through the `sshd` you already run. No relay, no cloud, no account, no telemetry.
-- **What can leave your machines, and only if you turn it on**: plugin calls to the providers you configure (cloud only per task, logged without content); push notifications, which send the host name, the session name and a short message to the ntfy server you configure (host your own if those names are private); key presets fetched with `daneel keys import <url>` from a URL you give; and wake requests sent through a relay you configure on another machine of that LAN.
+- **What can leave your machines, and only if you turn it on**: plugin calls to the providers you configure (cloud only per task, logged without content); push notifications, which send the host name, the session name and a short message to the ntfy server you configure (host your own if those names are private); key presets fetched from a URL you give (planned: `daneel keys` has only `check` today); and wake requests sent through a relay you configure on another machine of that LAN.
 - **Untrusted input stays data.** Window names, titles, pane options and agent status messages can hold any text a program puts there; every field is validated and never used to build tmux command strings.
 - **Plugins sandboxed by design.** Without a sandbox, a plugin running as your user could open the tmux socket and type on every machine; the plugin phase is done only when a sandboxed plugin cannot reach the tmux socket, `~/.ssh` or the network.
 - What it does not protect: an unlocked client with an open session is as good as a shell on that machine. Read-only views (`attach -r`) protect against stray keys, not against a person with the same Unix user.
@@ -331,7 +333,7 @@ No. The core has no model and calls no AI service; every plugin is off by defaul
 
 **What does it show for OpenCode and Codex?**
 
-The same states as for Claude Code: OpenCode through its plugin hook on any tmux version, Codex through OSC 7501 in tmux's development version (expected in 3.9). OpenCode sessions cannot be moved to another machine; the panel says so.
+The same states as for Claude Code: OpenCode through its plugin hook on tmux 3.8a, Codex through OSC 7501 in tmux's development version (expected in 3.9). OpenCode sessions cannot be moved to another machine; the panel says so.
 
 ## Building from source
 

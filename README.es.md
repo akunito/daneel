@@ -22,7 +22,7 @@
   <img src="docs/img/main.png" width="880" alt="Una ventana de tmux en el equipo desk: Claude Code a la izquierda, el registro de un servidor de desarrollo a la derecha y abajo la barra de Daneel con los recuentos de agentes, píldoras locales, píldoras remotas con la ficha de su equipo y una fila con el estado de los equipos">
 </p>
 
-> **Estado: en desarrollo, sin ninguna versión publicada.** La parte de solo lectura funciona y pasa sus pruebas en el laboratorio: el estado de los agentes de cada equipo en una orden, en la barra de tmux y en un panel. Acaba de llegar a su primer escritorio real, y nada abre, arranca ni mueve una sesión en otro equipo. [Qué funciona hoy](#estado-y-hoja-de-ruta) es la lista exacta; todo lo demás de este README está planificado.
+> **Estado: en desarrollo, sin ninguna versión publicada.** La parte de solo lectura funciona y pasa sus pruebas en el laboratorio: el estado de los agentes de cada equipo en una orden, en la barra de tmux y en un panel. Acaba de llegar a su primer escritorio real, y aún nada mueve una sesión entre equipos. [Qué funciona hoy](#estado-y-hoja-de-ruta) es la lista exacta; todo lo demás de este README está planificado.
 >
 > Todas las imágenes son maquetas de diseño o diagramas con datos inventados: los equipos (desk, laptop, server, tablet), proyectos, sesiones, identificadores y cifras son ficticios. Las cifras marcadas como *medido* salen de las pruebas, o de prototipos desechables hechos durante el diseño; todo lo demás es un objetivo o una estimación.
 
@@ -56,7 +56,7 @@ Inspirado en Herdr:
 Nuevo en este proyecto:
 
 - **Tus sesiones de tmux de siempre** — sin multiplexor nuevo ni formato de sesión nuevo: las sesiones que ya tienes, restauradas por resurrect y continuum, son las que ves y abres.
-- **Recuentos de agentes y fichas de equipo en tu barra** — un segmento cuenta los agentes que preguntan, fallaron, terminaron sin ver y trabajan en todos los equipos; una ficha por equipo dice si está en línea, reconectando, dormido o apagado. Una píldora muestra el estado más urgente de sus paneles: pregunta > error > terminado (sin ver) > trabajando > inactivo.
+- **Recuentos de agentes y fichas de equipo en tu barra** — un segmento cuenta los agentes que preguntan, fallaron, terminaron sin ver y trabajan en todos los equipos; una ficha por equipo dice si está en línea, reconectando, dormido o apagado. Una píldora muestra el estado del panel activo de su pestaña: pregunta > error > terminado (sin ver) > trabajando > inactivo.
 - **Pestañas remotas en tu propia barra** — una sesión de otro equipo se abre como pestaña de tu tmux, con la ficha del equipo en su píldora y el estado del agente remoto. La pestaña es un cliente que entra sin cambiar el tamaño de tus ventanas mientras el propio terminal del sobremesa esté conectado.
 - **Estado del agente por panel** — pregunta (permiso, pregunta o autenticación), error, terminado, trabajando, inactivo, con el vocabulario del protocolo de estado de programas OSC 7501. En tmux 3.8a lo dan los hooks de Claude Code y OpenCode; en la versión en desarrollo de tmux (prevista para 3.9), que expone OSC 7501 como formato, aparece también cualquier agente que lo emita (Codex, por ejemplo).
 - **Una cola de atención entre equipos** — <kbd>prefijo</kbd> <kbd>a</kbd> salta al siguiente agente que te necesita, en cualquier equipo; al contestar uno te ofrece el siguiente.
@@ -123,7 +123,7 @@ Nuevo en este proyecto:
 
 ## Requisitos
 
-- Linux en cada equipo que aloje sesiones o corra el cliente (Windows por WSL y un cliente en contenedor llegan después).
+- Linux en cada equipo que aloje sesiones o corra el cliente (Windows por WSL y un cliente en contenedor llegan después). macOS compila y pasa sus pruebas en una ejecución de CI bajo demanda (`.github/workflows/macos.yml`), y `scripts/check-darwin` lo compila para los dos Mac desde cualquier sistema; aún no se usa en un Mac.
 - **tmux 3.8a** en cada equipo: Daneel soporta y prueba una sola versión de tmux a la vez ([por qué, y cómo se cambia](docs/tmux-versions.md#upgrading-tmux), en inglés). `daneel doctor` nombra el equipo cuyo servidor tmux corre otra.
 - **OpenSSH**: el cliente en todos, `sshd` en los equipos que alojan sesiones, autenticación por clave, claves de equipo declaradas en vez de aceptadas la primera vez.
 - Una red privada en la que los equipos lleguen al `sshd` de los demás: Tailscale, Headscale, WireGuard, cualquier VPN o una red local. Daneel no la proporciona.
@@ -142,12 +142,12 @@ La forma lleva el estado y el color solo lo refuerza. El mismo vocabulario apare
 - **error** — el agente se paró por un fallo.
 - **terminado, sin ver** — acabó y nadie lo ha mirado (etiqueta en negrita). Pasa a **visto** cuando cualquier cliente muestra la ventana, o con <kbd>x</kbd>; «visto» se guarda una sola vez por servidor tmux, así todos los clientes coinciden.
 - **trabajando** — un turno en marcha. Símbolo fijo, sin animación por defecto.
-- **ejecuta** — ningún agente, pero en la pestaña corre un programa que no es un shell (una compilación, un editor): un ▸ tenue. ⧗ y "trabajando" son solo de un agente.
+- **ejecuta** — ningún agente, pero en el panel activo de la pestaña corre un programa que no es un shell (una compilación, un editor): un ▸ tenue. ⧗ y «trabajando» son solo de un agente.
 - **inactivo** — nada que decir; un agente terminado y visto cuenta como inactivo.
 
 ### Uso
 
-Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedará; soltada sobre otra píldora pregunta qué hacer (intercambiar, insertar detrás, dividir dentro, enlazar en una sesión), y soltada en el borde o el centro de un panel se une a esa ventana como división o intercambia su sitio con ella; Escape cancela. Un doble clic renombra una píldora en una línea sobre la barra (en el aviso propio de tmux si el terminal tiene menos de 24 columnas), y un clic en un contador abre el panel solo con esos paneles. Matar y Reiniciar en el menú de una píldora y Cerrar en el menú de un panel preguntan antes si se perdería algo: un programa que no es un shell, un agente en cualquier estado, varios paneles. Un shell solo y en reposo o una vista se van sin preguntar, y si la pestaña cambió mientras se preguntaba, no se hace nada. Un clic derecho en otro sitio de la barra abre su propio menú (nueva sesión, ajustes); en un equipo que aún no vigila ningún otro tiene Add a host… (<kbd>+</kbd>), y el panel lo dice. Ajustes › Hosts también añade uno con <kbd>+</kbd>. Daneel añade el clic derecho y las teclas de abajo, generadas a partir de preajustes que puedes importar, exportar y comprobar (`daneel keys check`), con un preajuste al estilo vim.
+Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedará; soltada sobre otra píldora pregunta qué hacer (intercambiar, insertar detrás, dividir dentro, enlazar en una sesión), y soltada en el borde o el centro de un panel se une a esa ventana como división o intercambia su sitio con ella; Escape cancela. Un doble clic renombra una píldora en una línea sobre la barra, y un clic en un contador abre el panel solo con esos paneles. Si el terminal tiene menos de 24 columnas, Rename… del menú de la pestaña (<kbd>prefijo</kbd> <kbd>u</kbd> <kbd>r</kbd>) usa la línea de entrada propia de tmux; ahí un doble clic aún no hace nada. Kill y Respawn en el menú de una píldora y Close pane en el menú de un panel (en gris en una pestaña de vista) preguntan antes si se perdería algo: un programa que no es un shell, un agente en cualquier estado, varios paneles. Un shell solo y en reposo, una vista o un panel muerto se van sin preguntar; si entró un panel en la pestaña mientras se preguntaba, no se hace nada, y lo dice. Un clic derecho en otro sitio de la barra abre su propio menú (el panel, la paleta de órdenes, nueva sesión, teclas y ayuda, ajustes); en un equipo que aún no vigila ningún otro tiene Add a host… (<kbd>+</kbd>), y el panel lo dice. Settings › Hosts también añade uno con <kbd>+</kbd>. Daneel añade el clic derecho y las teclas de abajo, generadas a partir de preajustes que puedes importar, exportar y comprobar (`daneel keys check`), con un preajuste al estilo vim.
 
 | | |
 |---|---|
@@ -157,13 +157,13 @@ Un clic en una píldora la elige. Al arrastrar una píldora se ve dónde quedar�
 | <kbd>prefijo</kbd> <kbd>u</kbd> | acciones de esta pestaña (el menú del clic derecho) |
 | <kbd>prefijo</kbd> <kbd>v</kbd> | paleta de órdenes |
 | <kbd>?</kbd> en el panel (<kbd>prefijo</kbd> <kbd>g</kbd> <kbd>?</kbd>) | todas las teclas de Daneel (<kbd>prefijo</kbd> <kbd>y</kbd> sigue siendo de tmux-yank) |
-| Clic derecho en una píldora | menú de la sesión: abrir, solo ver, mover a, bifurcar aquí, renombrar, marcar visto, exportar, cerrar la vista (<kbd>X</kbd>) |
+| Clic derecho en una píldora | menú de la pestaña: abrir aquí, renombrar, marcar visto, posponer, copiar el id de destino, exportar, intercambiar a izquierda o derecha, pestaña nueva detrás, sesión nueva, reiniciar, matar (cerrar la vista, <kbd>X</kbd>, en una pestaña de vista); solo ver, ojear, mover a, bifurcar aquí e intercambiar con salen en gris: aún no construidos |
 | Clic en los recuentos | abrir el panel |
 | <kbd>Alt</kbd>+clic en una ruta o un enlace | vista previa de la ruta o del enlace (plugin) |
-| En el panel: <kbd>Enter</kbd> / <kbd>v</kbd> | abrir / abrir solo para ver (solo lectura, `attach -r`) |
-| En el panel: <kbd>n</kbd> / <kbd>m</kbd> / <kbd>c</kbd> | sesión nueva en… / mover a… / continuar aquí |
-| En el panel: <kbd>w</kbd> / <kbd>x</kbd> / <kbd>e</kbd> | despertar el equipo / marcar visto / exportar… |
-| En el panel: <kbd>/</kbd> / <kbd>:</kbd> / <kbd>u</kbd> / <kbd>?</kbd> | filtrar / orden / deshacer la última acción no destructiva / ayuda |
+| En el panel: <kbd>Enter</kbd> | abrir: un panel de este equipo, o uno de otro equipo en una pestaña (de momento en el laboratorio) |
+| En el panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | sesión nueva en… / renombrar / exportar… / copiar su id |
+| En el panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | marcar visto / posponer / avisos perdidos |
+| En el panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filtrar / por estado / menú de la fila / todas las teclas (lo que aún no está construido sale tenue: <kbd>v</kbd> solo ver, <kbd>m</kbd> mover, <kbd>c</kbd> continuar, <kbd>f</kbd> bifurcar, <kbd>w</kbd> despertar) |
 | En el móvil: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | siguiente que te necesita / panel / atrás |
 
 tmux de serie no puede asociar teclas al movimiento del ratón, así que no hay «pasar el ratón por encima»: las vistas previas se abren con <kbd>Alt</kbd>+clic o con <kbd>o</kbd> en copy-mode. La interfaz está prevista en inglés, español y polaco; la salida `--json` nunca se traduce.
@@ -275,11 +275,13 @@ Los detalles, las capas de pruebas y la estructura de crates: [docs/design.es.md
 - **El servicio** (`daneel client run`) pregunta a cada equipo por SSH cada 2 segundos; uno congelado no retrasa a los demás. Su clave se puede limitar en cada equipo a leer la lista de paneles.
 - **La barra**: el servicio empuja una línea a tu tmux (cuántos agentes esperan, fallaron, terminaron o trabajan, y qué equipos no contestan). *Medido* en loopback: un cambio aparece en 0,9 s (mediana) y en 1,8 s (percentil 95 de 60 eventos). Preguntar a un equipo con 21 paneles ocupa el 0,44 % de uno de sus núcleos, sin contar `sshd`.
 - **El panel** (`daneel panel`): los paneles de todos los equipos en el terminal, primero los que esperan a alguien, con un filtro, tus propias teclas y las últimas líneas del elegido. <kbd>Enter</kbd> va a un panel del equipo en el que estás, o abre uno de otro equipo en una pestaña (por ahora solo en el laboratorio); <kbd>x</kbd> marca como visto uno de este equipo. Cuánto se parece a las imágenes: [docs/design-fidelity.md](docs/design-fidelity.md).
-- **`daneel snooze`** saca una pregunta de la cola durante 15 minutos, o `snooze.minutes` (<kbd>z</kbd> en el panel): se sigue viendo, con ◷ y la hora a la que vuelve, pero la barra no la cuenta y <kbd>prefix</kbd> <kbd>a</kbd> se la salta; termina en cuanto ese panel deja de preguntar, o pregunta algo de otro tipo. `daneel ls`, que pregunta a los equipos directamente, la sigue contando. Vive en el servicio cliente del equipo en el que estás, así que vale para los agentes de todos los equipos. Se guarda solo en memoria: al reiniciar el servicio (un despliegue lo hace) se olvidan todos; un ajuste para conservarlos tras un reinicio, `snooze.persist`, está planificado y no construido.
+- **`daneel snooze`** saca una pregunta de la cola durante 15 minutos, o `snooze.minutes` (<kbd>z</kbd> en el panel): se sigue viendo, con ◷ y la hora a la que vuelve, pero la barra no la cuenta y <kbd>prefijo</kbd> <kbd>a</kbd> se la salta; termina en cuanto ese panel deja de preguntar, o pregunta algo de otro tipo. `daneel ls`, que pregunta a los equipos directamente, la sigue contando. Vive en el servicio cliente del equipo en el que estás, así que vale para los agentes de todos los equipos. Se guarda solo en memoria: al reiniciar el servicio (un despliegue lo hace) se olvidan todos; conservarlos tras un reinicio no está construido.
 - **`daneel export`** guarda el historial de un panel, de este equipo o de otro por tu propio login de ssh, en un fichero tuyo (`daneel` en tu carpeta de descargas, 0700, nunca encima de otro), como texto o con sus colores, sin lo que parece un secreto: de buena fe, así que léelo antes de mandarlo fuera de casa; el texto de otro equipo se redacta aquí, al entrar en el fichero. El diálogo de las imágenes viene después.
+- **Menús, la paleta y los ajustes**: un clic derecho en una pestaña, un panel, los recuentos, una ficha de equipo o el resto de la barra abre su menú; <kbd>prefijo</kbd> <kbd>v</kbd> encuentra una acción, o una pestaña por su nombre, su sesión o su carpeta; `daneel settings` cambia la configuración en una ventana emergente. <kbd>prefijo</kbd> <kbd>a</kbd> va al siguiente agente que te necesita, en cualquier equipo, y <kbd>prefijo</kbd> <kbd>b</kbd> vuelve.
+- **`daneel new --on HOST FOLDER PROGRAM`** arranca Claude Code, OpenCode, Codex o un shell en una carpeta de ese equipo. Un panel que empieza a preguntar o falla es un aviso en la línea de equipos y una notificación de escritorio (`notify.*`). **`daneel fix HOST`** dice qué hacer con un equipo que no contesta.
 - **La configuración**, en TOML o JSON, cambiada a mano, con `daneel config` o con el módulo de Home Manager. Cómo prepararlo: [docs/configuration.md](docs/configuration.md) (en inglés).
 
-**Qué no funciona todavía**: acaba de llegar a su primer escritorio real, y nadie lo ha usado un día entero. Nada abre una sesión en otro equipo, ni arranca ni mueve ninguna; no hay menús, pestañas remotas, vistas previas de ficheros, avisos, plugins ni móvil. El estado de los agentes necesita por ahora tus propios hooks ([qué opciones del panel escriben](docs/configuration.md#on-each-host)).
+**Qué no funciona todavía**: acaba de llegar a su primer escritorio real, y nadie lo ha usado un día entero. Nada mueve ni continúa una sesión entre equipos; no hay vistas previas de ficheros, plugins ni móvil. Abrir un panel de otro equipo en una pestaña funciona de momento solo en el laboratorio. El estado de los agentes necesita por ahora tus propios hooks ([qué opciones del panel escriben](docs/configuration.md#on-each-host)).
 
 Las fases:
 
@@ -294,7 +296,7 @@ Cada fase con lo que significa «hecha»: [docs/roadmap.es.md](docs/roadmap.es.m
 - **Sin reenvío del agente SSH.** Las conexiones de Daneel van con `ForwardAgent=no`: una sesión abierta desde otro equipo nunca recibe tus claves locales.
 - **Una clave de solo lectura para el servicio de fondo.** El servicio que sondea tus equipos entra con su propia clave, limitada en cada equipo a órdenes de solo lectura; las vistas y los cambios usan tu propia conexión, desde tu propio panel.
 - **Nada nuevo escucha en la red.** Todo el tráfico pasa por el `sshd` que ya usas. Sin relés, sin nube, sin cuenta, sin telemetría.
-- **Lo que puede salir de tus equipos, y solo si lo enciendes**: las llamadas de los plugins a los proveedores que configures (la nube solo por tarea, registrada sin el contenido); los avisos push, que envían el nombre del equipo, el de la sesión y un mensaje corto al servidor ntfy que configures (aloja el tuyo si esos nombres son privados); los preajustes de teclas que bajes con `daneel keys import <url>` desde una URL que tú das; y las peticiones de despertar enviadas a través de un relé que configures en otro equipo de esa red local.
+- **Lo que puede salir de tus equipos, y solo si lo enciendes**: las llamadas de los plugins a los proveedores que configures (la nube solo por tarea, registrada sin el contenido); los avisos push, que envían el nombre del equipo, el de la sesión y un mensaje corto al servidor ntfy que configures (aloja el tuyo si esos nombres son privados); los preajustes de teclas que bajes desde una URL que tú das (planificado: `daneel keys` hoy solo tiene `check`); y las peticiones de despertar enviadas a través de un relé que configures en otro equipo de esa red local.
 - **Lo que no es de fiar se queda en datos.** Los nombres de ventana, títulos, opciones de panel y mensajes de estado de los agentes pueden llevar cualquier texto que un programa ponga ahí; cada campo se valida y nunca se usa para construir órdenes de tmux.
 - **Plugins aislados por diseño.** Sin aislamiento, un plugin con tu usuario podría abrir el socket de tmux y escribir en todos tus equipos; la fase de plugins solo se da por hecha cuando un plugin aislado no llega al socket de tmux, a `~/.ssh` ni a la red.
 - Lo que no protege: un cliente desbloqueado con una sesión abierta equivale a un shell en ese equipo. Las vistas de solo lectura (`attach -r`) protegen de teclas sueltas, no de una persona con el mismo usuario Unix.
@@ -331,7 +333,7 @@ No. El núcleo no tiene modelo ni llama a ningún servicio de IA; cada plugin vi
 
 **¿Qué muestra para OpenCode y Codex?**
 
-Los mismos estados que para Claude Code: OpenCode mediante su hook de plugin en cualquier versión de tmux, Codex mediante OSC 7501 en la versión en desarrollo de tmux (prevista para 3.9). Las sesiones de OpenCode no se pueden mover a otro equipo; el panel lo dice.
+Los mismos estados que para Claude Code: OpenCode mediante su hook de plugin en tmux 3.8a, Codex mediante OSC 7501 en la versión en desarrollo de tmux (prevista para 3.9). Las sesiones de OpenCode no se pueden mover a otro equipo; el panel lo dice.
 
 ## Compilar desde el código
 
