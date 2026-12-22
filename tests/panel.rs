@@ -498,6 +498,19 @@ fn errors_are_errors() {
         ),
         (CONFIG, &["panel", "--host"], 2, "--host needs a name"),
         (CONFIG, &["ls", "--missed"], 2, "--missed goes with panel"),
+        // Panel release check F9: what opened What to do…, said in its title, only there
+        (
+            CONFIG,
+            &["fix", "--from-panel", "host-a"],
+            2,
+            "--from-panel goes with fix --popup",
+        ),
+        (
+            CONFIG,
+            &["panel", "--from-panel"],
+            2,
+            "--from-panel goes with fix --popup",
+        ),
         (
             CONFIG,
             &["panel", "--read-only"],

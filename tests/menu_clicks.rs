@@ -212,7 +212,8 @@ fn the_pane_menu_drops_what_is_not_built_on_a_short_screen() {
         window_of(&d, 80, h);
         d.right_click(10, 2, "Close pane");
         let seen = d.out.wait(&SEE, |t| t.contains("Close pane"));
-        for item in ["Clicks go to the app", "Swap with", "Break out", "╰"] {
+        // M greyed says why as its words: the shell asks for no mouse (Panel release check F5)
+        for item in ["The app takes no clicks", "Swap with", "Break out", "╰"] {
             assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
         }
         assert_eq!(seen.contains("Peek"), built, "{h} rows:\n{seen}");

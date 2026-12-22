@@ -36,6 +36,8 @@ let
   isSource = same "#{window_id}" (var "S");
   overBar = "#{!=:#{mouse_status_line},}";
   mirror = var "M"; # a tab of another machine: its pane shows that one, and goes in no window
+  # why the splits are greyed: a mirror has no pane to give, join-pane moves one pane only
+  notJoin = "#{?${mirror}, · a view,#{?${var "Q"}, · several panes,}}";
 
   # ---- drawn ---- (the boards Drag-lift, Drag-target and Drag-edge of the mockups)
   # Nothing in the bar moves: the tab leaves an empty capsule where it was, and a caret stands in the blank between two tabs where
@@ -295,12 +297,13 @@ let
     { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}"''; }
     null
     # join-pane without -d selects the target window; a select-window after it aborted tmux 3.8 (flake.nix: selectAfterRenumber)
-    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split right into it"; key = "|"; run = ''{ join-pane -h -s "${source}" -t "${target}" ; ${rowsNow} }''; }
-    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split below into it"; key = "-"; run = ''{ join-pane -v -s "${source}" -t "${target}" ; ${rowsNow} }''; }
+    # a greyed item says why, after " · " (Panel release check F5, closed for every menu of Daneel's)
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split right into it${notJoin}"; key = "|"; run = ''{ join-pane -h -s "${source}" -t "${target}" ; ${rowsNow} }''; }
+    { name = "#{?#{||:${mirror},${var "Q"}},-,}Split below into it${notJoin}"; key = "-"; run = ''{ join-pane -v -s "${source}" -t "${target}" ; ${rowsNow} }''; }
     null
     # a tab of another machine on one of here: s i m only (board 26)
-    { name = "#{?#{&&:#{e|>|:#{server_sessions},1},#{!:${mirror}}},,-}Link into session…"; key = "#"; run = ''{ choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''; }
-    { name = "-Move to machine ▸ (R1b)"; key = ""; run = ''""''; }
+    { name = "#{?#{&&:#{e|>|:#{server_sessions},1},#{!:${mirror}}},,-}Link into session…#{?${mirror}, · a view,#{?#{e|>|:#{server_sessions},1},, · one session}}"; key = "#"; run = ''{ choose-tree -Z -s -f "##{!:##{m:_dnl_*,##{session_name}}}" "link-window -s '${var "S"}' -t '%%'" }''; }
+    { name = "-Move to machine ▸ · not built yet"; key = ""; run = ''""''; }
     null
     { name = "Cancel#[align=right](esc)"; key = ""; run = ''""''; }
   ];

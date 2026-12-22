@@ -12,8 +12,21 @@ use daneel_term::{Event, Frame, Key, Terminal, columns};
 use std::path::Path;
 use std::time::Duration;
 
+/// What opened it, as its title says (board 44: the chip menu; the panel's host menu opens it too, Panel release check F9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+    Chip,
+    Panel,
+}
+
+/// The frame as the chip menu opens it.
+#[cfg(test)]
+fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
+    frame_from(f, said, w, h, Opened::Chip)
+}
+
 /// The frame: a title, the lines by tone, and the keys; `said`: what the last key did.
-pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
+pub fn frame_from(f: &Fix, said: Option<&str>, w: usize, h: usize, opened: Opened) -> Frame {
     if too_small(w, h) {
         return small(w, h);
     }
@@ -28,7 +41,10 @@ pub fn frame(f: &Fix, said: Option<&str>, w: usize, h: usize) -> Frame {
         Some(_) => "⚠ a person must act",
     };
     // how it was opened, and esc at the right, where there is room for both
-    let how = " · from the chip menu: What to do…";
+    let how = match opened {
+        Opened::Chip => " · from the chip menu: What to do…",
+        Opened::Panel => " · from the panel's host menu: What to do…",
+    };
     x = fr.put(
         x + 1,
         0,
@@ -169,7 +185,12 @@ fn rows(w: usize, x: usize, text: &str) -> usize {
 }
 
 /// Until esc. `name` is a configured host.
-pub fn popup(config: &Config, host: &Host, runtime: Option<&Path>) -> Result<(), Error> {
+pub fn popup(
+    config: &Config,
+    host: &Host,
+    runtime: Option<&Path>,
+    opened: Opened,
+) -> Result<(), Error> {
     let failed = |e: std::io::Error| Error::new(Code::NoTerminal, e.to_string());
     let mut terminal = Terminal::open().map_err(failed)?;
     let checking = Fix {
@@ -179,12 +200,15 @@ pub fn popup(config: &Config, host: &Host, runtime: Option<&Path>) -> Result<(),
         copy: None,
     };
     let (w, h) = terminal.size();
-    let _ = terminal.show(frame(&checking, None, w, h));
+    let _ = terminal.show(frame_from(&checking, None, w, h, opened));
     let mut f = daneel_client::fix::fix(config, host, runtime);
     let mut said: Option<String> = None;
     loop {
         let (w, h) = terminal.size();
-        if terminal.show(frame(&f, said.as_deref(), w, h)).is_err() {
+        if terminal
+            .show(frame_from(&f, said.as_deref(), w, h, opened))
+            .is_err()
+        {
             return Ok(());
         }
         for e in terminal.wait(None, Duration::from_secs(60)) {
@@ -194,7 +218,7 @@ pub fn popup(config: &Config, host: &Host, runtime: Option<&Path>) -> Result<(),
                 }
                 Event::Key(Key::Char('C')) => {
                     let (w, h) = terminal.size();
-                    let _ = terminal.show(frame(&checking, None, w, h));
+                    let _ = terminal.show(frame_from(&checking, None, w, h, opened));
                     // the service tries it at once too (and unparks it); none running is no reason not to look
                     if let Some(rt) = runtime {
                         let _ = daneel_client::connect_now(config, rt, &host.name);
@@ -380,6 +404,16 @@ mod tests {
                 "host-b ⚠ host key · a person must act · from the chip menu: What to do…"
             ) && lines[0].trim_end().ends_with("esc"),
             "{wide}"
+        );
+        // Panel release check F9: opened from the panel, the title says so
+        let panel = text(&frame_from(&f, None, 110, 12, Opened::Panel));
+        assert!(
+            panel
+                .lines()
+                .next()
+                .is_some_and(|l| l.contains("· from the panel's host menu: What to do…")
+                    && !l.contains("chip menu")),
+            "{panel}"
         );
         assert!(
             lines

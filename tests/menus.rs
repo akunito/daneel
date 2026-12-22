@@ -750,11 +750,15 @@ fn a_cut_at_an_escaped_quote_in_a_configuration_is_refused_loudly() {
 
 /// What tmux makes of the name of a pane-menu item in the Nix configuration, for the only pane of its window (`-` first: greyed).
 fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
+    // the name runs on past the label to its closing quote: a greyed item says why after it (Panel release check F5)
     let at = conf
-        .find(&format!("{label}\""))
+        .find(&format!("}}{label}"))
+        .map(|i| i + 1)
+        .or_else(|| conf.find(&format!("\"{label}")).map(|i| i + 1))
         .unwrap_or_else(|| panic!("no pane menu item {label}"));
     let start = conf[..at].rfind('"').expect("its opening quote");
-    let name = &conf[start + 1..at + label.len()];
+    let end = at + conf[at..].find('"').expect("its closing quote");
+    let name = &conf[start + 1..end];
     let s = daneel_lab::Server::start("menus-pane");
     s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
     if view_tab {
@@ -936,4 +940,14 @@ fn the_pane_menu_splits_a_lone_pane() {
     starts("Split ▸", false, "Split");
     starts("Swap with…", false, "-Swap with");
     starts("Split ▸", true, "-Split");
+    // and why, after " · " (Panel release check F5); a lit item says nothing more
+    let ends = |label: &str, view_tab: bool, want: &str| {
+        let is = pane_item_in_one_pane(bind, label, view_tab);
+        assert!(is.ends_with(want), "{is:?}, not ending {want:?}");
+    };
+    ends("Swap with…", false, " · one pane");
+    ends("Split ▸", true, " · a view");
+    ends("Swap with…", true, " · a view");
+    let lit = pane_item_in_one_pane(bind, "Split ▸", false);
+    assert!(!lit.contains(" · "), "{lit:?}");
 }

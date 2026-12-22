@@ -294,7 +294,7 @@ fn a_narrow_double_click_renames_the_tab_clicked() {
 }
 
 /// Release check of 185f14b, D4: "Snooze 15 m" is in the tab menu of a tab with no agent. Greyed, as all that does not apply (no key, dim):
-/// tmux has no item that is gone where it does not apply, an empty one is a rule.
+/// tmux has no item that is gone where it does not apply, an empty one is a rule. And every greyed item says why (Panel release check F5).
 #[test]
 fn snooze_is_greyed_where_nothing_asks() {
     let Some(d) = desk("barsnooze") else { return };
@@ -311,6 +311,18 @@ fn snooze_is_greyed_where_nothing_asks() {
     assert!(
         snooze.contains("\x1b[2mSnooze") && !snooze.contains("(z)"),
         "{snooze:?}"
+    );
+    // Panel release check F5: every greyed item says why after " · ", as the panel's do; here at least Mark seen, Snooze and the swap at
+    // the end of the row of tabs
+    let dim: Vec<&str> = seen.lines().filter(|l| l.contains("\x1b[2m")).collect();
+    assert!(dim.len() >= 3, "{seen:?}");
+    for l in &dim {
+        assert!(l.contains(" · "), "greyed without a reason: {l:?}");
+    }
+    assert!(
+        seen.contains("Mark seen · it is not done")
+            && seen.contains("Snooze 15 m · it does not ask"),
+        "{seen:?}"
     );
     d.out.press_when("lab:0", "Snooze", &["Escape"]);
     let _ = w;

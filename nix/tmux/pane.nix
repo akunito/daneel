@@ -51,6 +51,10 @@ let
   # tiled panes, as `titled` counts them: window_panes counts the floating ones too
   single = "#{||:#{e|<:#{n:#{P:#{?pane_floating_flag,,x}}},2},${view}}";
   grey = c: "#{?${c},-,}";
+  # a greyed item says why, after " · " or as its words (Panel release check F5, closed for every menu of Daneel's): `single` is a view's
+  # pane too. No greyed label is longer than the longest lit one, "Clicks go to the app  ✓" (23): the menu's place beside the pointer and
+  # its Split submenu count on 31 columns (menu_clicks: at 36 the menu closed under the pointer at column 40 of 80)
+  why = c: "#{?${c}, · #{?${view},a view,one pane},}";
   id = "#{pane_id}";
   # the tiled panes: window_panes counts the floating ones too, and the tab drag's shadow is one (audit: every drag over a window of one
   # pane gave it a title row; measured on 3.7b and 3.8a)
@@ -112,17 +116,17 @@ let
     ''-T "#[fg=${ui}]#[bold]${menuTitle}" -t = -x "${beside}" -y "${below}"''
     # ✓ while its clicks go to it: only a program that asks for the mouse gets them
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
-    ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},,-}Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
+    ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},Clicks go to the app#{?${app},  ✓,},-The app takes no clicks}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
     # a pane of another machine's (board Peek, not built yet)
     '' ${unbuilt paneNeed "Peek · not built yet"} Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
-    ''"${grey single}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x "${late splitX}" -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
-    ''"${grey single}Break out to a tab" t { break-pane -s "${id}" }''
+    ''"${grey single}Swap with…${why single}" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
+    ''"${grey view}Split ▸${why view}" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x "${late splitX}" -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"#{?${single},-Break out${why single},Break out to a tab}" t { break-pane -s "${id}" }''
     ""
-    ''"${grey view}Close pane" X { ${sure {
+    ''"${grey view}Close pane${why view}" X { ${sure {
       on = ''-t "${id}"'';
       is = aloneArgs alone;
       what = "close pane #{pane_index}?${runs}";

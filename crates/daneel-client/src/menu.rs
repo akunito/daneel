@@ -158,9 +158,11 @@ pub fn open(
         What::TabHost(w) => host_menu(&crate::own::tab_pane(config, w)?.0)?,
         What::Export(w) => {
             let (h, _, _) = crate::own::tab_pane(config, w)?;
+            // a view's tab by the name its pill shows, the other machine's (bar.nix shows and viewName; Panel release check F8: its own
+            // window is named after the host)
             let shown = local_tmux(
                 config,
-                &["display-message", "-p", "-t", w, "#{window_name}"],
+                &["display-message", "-p", "-t", w, crate::own::SHOWN_NAME],
                 DEADLINE,
             )
             .ok_or_else(|| "that window is gone".to_owned())?;
@@ -380,9 +382,15 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
     Menu { title, entries }
 }
 
-/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`).
-pub(crate) fn fix_popup(program: &str, at: usize) -> Popup {
-    let line = ShellLine::new([program, "fix", "--popup", &format!("@{at}")]);
+/// Board 44's "What to do…" for the host at `at` on the bar, named the client (for `y`); `panel`: the panel's host menu opens it, and its
+/// title says so (`--from-panel`).
+pub(crate) fn fix_popup(program: &str, at: usize, panel: bool) -> Popup {
+    let at = format!("@{at}");
+    let line = if panel {
+        ShellLine::new([program, "fix", "--popup", "--from-panel", &at])
+    } else {
+        ShellLine::new([program, "fix", "--popup", &at])
+    };
     asks("what to do", 80, 60, line)
 }
 
@@ -507,7 +515,7 @@ pub fn host(h: &HostPanes, s: HostState, at: usize, label: &str, hidden: bool, r
         entries.push(item(
             "What to do…",
             "",
-            TmuxLine::popup(&fix_popup(r.program, at)),
+            TmuxLine::popup(&fix_popup(r.program, at, false)),
         ));
     }
     // board 27: online and here; elsewhere greyed with why (the title)
@@ -720,7 +728,7 @@ mod tests {
     #[test]
     fn popups_take_the_whole_width_under_80_columns() {
         for (popup, pct) in [
-            (TmuxLine::popup(&fix_popup("/bin/daneel", 1)), 80),
+            (TmuxLine::popup(&fix_popup("/bin/daneel", 1, false)), 80),
             (TmuxLine::popup(&settings_popup("/bin/daneel", "")), 80),
             (TmuxLine::popup(&new_popup("/bin/daneel", None)), 90),
             (TmuxLine::popup(&doctor_popup("/bin/daneel")), 90),
@@ -1039,7 +1047,7 @@ mod tests {
         let line = |w: &[&str]| ShellLine::new([p].iter().chain(w).copied());
         let made = [
             (
-                of(fix_popup(p, 2)),
+                of(fix_popup(p, 2, false)),
                 (
                     true,
                     true,
@@ -1047,6 +1055,17 @@ mod tests {
                     60,
                     Some("what to do"),
                     line(&["fix", "--popup", "@2"]),
+                ),
+            ),
+            (
+                of(fix_popup(p, 2, true)),
+                (
+                    true,
+                    true,
+                    80,
+                    60,
+                    Some("what to do"),
+                    line(&["fix", "--popup", "--from-panel", "@2"]),
                 ),
             ),
             (

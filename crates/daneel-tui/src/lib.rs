@@ -32,7 +32,7 @@ pub mod unloaded;
 mod view;
 
 pub use daneel_client::utc_offset;
-pub use fix::popup as fix_popup;
+pub use fix::{Opened as FixOpened, popup as fix_popup};
 pub use model::{Own, Panel, STATE_NAMES};
 pub use newsession::popup as new_popup;
 pub use palette::{Kind, Palette, Run, Then as PaletteThen};

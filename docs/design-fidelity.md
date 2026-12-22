@@ -253,7 +253,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | In the picture | Today | What is missing |
 |---|---|---|
 | Glyph legend: ⚠ is what a person must fix; `daneel stops polling it until Check again`; re-checked on resume, when known_hosts, the identity file or ssh config change, after a doctor run, and every 10 min (`hosts.recheck_parked_s = 600`) | Yes: all five triggers exist (service.rs: resume, a poke, doctor, the 5 s look at the ssh files, `reconnect.parked_recheck_s`). The key is named `reconnect.parked_recheck_s` | |
-| What to do… title `tablet ⚠ host key · a person must act · from the chip menu: What to do…   esc` | Yes, the second part where the popup is wide enough for it; `esc` at the right | |
+| What to do… title `tablet ⚠ host key · a person must act · from the chip menu: What to do…   esc` | Yes, the second part where the popup is wide enough for it; `esc` at the right; opened from the panel's host menu it says `from the panel's host menu: What to do…` | |
 | The popup's rows in a label column: `ssh was offered`, `check it`, `on tablet itself`, `if they match` | Yes from 56 columns; narrower, the label is a line above its text. `daneel fix` prints the label and its text together; `--json` has the label as a line of tone `label` | |
 | `ssh was offered   ED25519 SHA256:… (unchecked)` | Yes | |
 | Keys `C check again · y copy the command · esc close` | Yes, with the dots | |

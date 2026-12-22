@@ -21,6 +21,10 @@ const TARGET: &str = "@daneel_target";
 /// by the command that `join` starts, which tmux keeps. nix/tmux/bar.nix has the same words (tests/menus.rs holds them equal).
 pub const VIEW_PANE: &str = "#{m:* view #{@daneel_host} *,#{pane_start_command}}";
 
+/// A window's name as its tab shows it: of a view's, the other machine's, from the title its agent gives the pane (`STATE|NAME`, then maybe
+/// `|INDEX FOLDER`), as bar.nix's shows and viewName read it.
+pub const SHOWN_NAME: &str = "#{?#{&&:#{@daneel_host},#{&&:#{m:* view #{@daneel_host} *,#{pane_start_command}},#{m:*|*,#{pane_title}}}},#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:pane_title},#{window_name}}";
+
 /// The target of the tab a client is in, while its view is there: with that ended and a pane of here left beside it, nobody there looks at the
 /// other machine's pane (audit: its asks were hidden from the toasts).
 pub const SHOWN_TARGET: &str =
@@ -474,7 +478,7 @@ pub fn settings_later(config: &Config) -> Result<(), &'static str> {
 pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    popup_later(config, &crate::menu::fix_popup(program, at))
+    popup_later(config, &crate::menu::fix_popup(program, at, true))
 }
 
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
