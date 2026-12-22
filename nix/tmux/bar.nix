@@ -428,13 +428,13 @@ let
     inherit verb yes;
   };
   # 20 rows, 19 on a view's tab (Host ▸ instead of New tab after this and Respawn)
-  tabRows = ''#{?${ofTab "#{@daneel_host}"},21,22}'';
+  tabNeed = ''#{?${ofTab "#{@daneel_host}"},21,22}'';
   menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.
     ''"Open here" "" { select-window -t "#{DANEEL_TAB}" }''
-    '' ${unbuilt tabRows "View only · not built yet"} v "" ${unbuilt tabRows "Peek · not built yet"} Space "" ""''
-    '' ${unbuilt tabRows "Move to ▸ · not built yet"} m "" ${unbuilt tabRows "Fork here… · not built yet"} f ""''
+    '' ${unbuilt tabNeed "View only · not built yet"} v "" ${unbuilt tabNeed "Peek · not built yet"} Space "" ""''
+    '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
     ''"#{?${ofTab (is "done")},,-}Mark seen" x { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} seen #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     # board Menu: off the queue for snooze.minutes (15) (Daneel's client service keeps it; it says to this client what came of it). Ids only.
@@ -445,7 +445,7 @@ let
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
     ''"#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
-    '' ${unbuilt tabRows "Swap with… · not built yet"} s ""''
+    '' ${unbuilt tabNeed "Swap with… · not built yet"} s ""''
     ''"#{?${ofTab "#{window_start_flag}"},-,}Swap left" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     ''"#{?${ofTab "#{window_end_flag}"},-,}Swap right" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the

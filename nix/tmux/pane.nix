@@ -94,10 +94,12 @@ let
   # on neither, also where the hand slipped by a row. popup_last_y is the first menu's top and this one's height, 6; Split is its fifth row, the fourth where Peek is left out (the same condition).
   # A window under 11 rows has no room under it.
   splitAt = "#{?#{||:#{e|>|:#{popup_last_y},#{popup_height}},#{e|<|:#{window_height},11}},#{e|-|:#{popup_last_y},1},#{e|+|:#{popup_last_y},#{?${short paneNeed},6,7}}}";
-  # Where no menu is left out the submenu is at the left edge. With Peek out the window is 8 lines or less and the submenu (clamped to rows 1 to 6)
-  # covers the Split row whatever -y is, and the release of the click chose its item there (measured: Above, 3 of 3): it begins to the right of the pane menu (popup_last_x
-  # is that menu's left edge; its longest item has 31 columns), where the release is not.
-  splitX = "#{?${short paneNeed},#{e|+|:#{popup_last_x},32},L}";
+  # Where no menu is left out the submenu is at the left edge. Where Peek is out (a window of 8 lines or less, or a client short enough for it)
+  # the submenu, clamped to rows 1 to 6, covers the Split row whatever -y is, and the release of the click chose its item there (measured: Above,
+  # 3 of 3). It then opens beside the pane menu: to its right (popup_last_x is that menu's left edge; its longest item has 31 columns) where it fits
+  # in the window, else to its left, else (no room on either side) against the window's right edge, where it covers least of the menu. A submenu that tmux pulls back from the edge covers the
+  # right end of the Split row, and a press there was lost (measured at 80 and 45 columns).
+  splitX = "#{?${short paneNeed},#{?#{e|<=|:#{e|+|:#{popup_last_x},#{e|+|:32,#{popup_width}}},#{window_width}},#{e|+|:#{popup_last_x},32},#{?#{e|>=|:#{popup_last_x},#{popup_width}},#{e|-|:#{popup_last_x},#{popup_width}},#{e|-|:#{window_width},#{popup_width}}}},L}";
   # expanded when that menu opens, not with this one
   late = lib.replaceStrings [ "#" ] [ "##" ];
   # At most half a window with its frame, so that there is room for it beside the pointer (from 66 columns: the longest item, a ticked one, has 31).

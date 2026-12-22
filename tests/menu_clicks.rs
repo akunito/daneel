@@ -185,15 +185,49 @@ fn the_pane_menu_drops_what_is_not_built_on_a_short_screen() {
             assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
         }
         assert_eq!(seen.contains("Peek"), built, "{h} rows:\n{seen}");
-        // Split ▸ is the fourth row without Peek: its menu opens as the button goes down and the release must not close it
-        d.click_slipping("Split", 3, 0);
-        let mark = format!("split{h}");
-        d.here.ok(&["rename-window", "-t", "lab:0", &mark]);
-        let seen = d.out.wait(&SEE, |t| t.contains(&mark));
-        assert!(seen.contains("Right"), "{h} rows, Split's menu:\n{seen}");
-        d.out.press_when("lab:0", "Right", &["Escape"]);
-        d.out.wait(&SEE, |t| !t.contains("Right"));
+        d.out.press_when("lab:0", "Close pane", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Close pane"));
     }
+}
+
+/// Split ▸ without Peek: its menu opens as the button goes down, and the release of a press at the left end, the middle or the right end of its
+/// row, with the pane menu near either edge, must not close it or choose in it (measured: a submenu that tmux pulled back from the right edge
+/// covered the right end).
+#[test]
+fn the_menu_of_split_stays_open_on_a_short_screen_at_both_edges() {
+    let Some(d) = desk("splitshort") else { return };
+    for (w, clicks) in [(80, [6, 75]), (45, [6, 40])] {
+        window_of(&d, w, PANE_ROWS + ROOM - 1);
+        for rc in clicks {
+            // 45 columns: the menu (26 wide) leaves 19, no room on either side for a 16-column submenu (measured: it covers the last columns of the row)
+            let ends = if w == 45 { 2 } else { 3 };
+            for end in 0..ends {
+                d.right_click(rc, 2, "Close pane");
+                let seen = d.out.wait(&SEE, |t| t.contains("Close pane"));
+                let (x, y) = d.at("Split");
+                let line = seen.lines().nth(y - 1).expect("the row");
+                // the cell before the menu's right border, 1-based
+                let right = line
+                    .chars()
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .rposition(|&c| c == '│')
+                    .expect("the border");
+                let at = [x, usize::midpoint(x, right), right][end];
+                d.click_at(at, y, 0, "Split");
+                let mark = format!("s{w}.{rc}.{end}");
+                d.here.ok(&["rename-window", "-t", "lab:0", &mark]);
+                let seen = d.out.wait(&SEE, |t| t.contains(&mark));
+                assert!(
+                    seen.contains("Right"),
+                    "{w} columns, menu at {rc}, press {end} at {at}:\n{seen}"
+                );
+                d.out.press_when("lab:0", "Right", &["Escape"]);
+                d.out.wait(&SEE, |t| !t.contains("Right"));
+            }
+        }
+    }
+    assert_eq!(d.here.ok(&["list-panes"]).lines().count(), 1);
 }
 
 /// A window taller than its client (window-size manual, as an ignore-size client leaves it): the client's lines decide what is left out.
