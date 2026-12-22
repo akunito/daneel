@@ -130,8 +130,8 @@ fn the_menu_of_split_stays_open() {
 }
 
 /// Rows that the tab menu has with every item (and rules), and the pane menu: the window's lines beyond them are `ROOM` (bar.nix `room`).
-/// A tab of this machine has no View only (a view's tab has it or Type into it: 19 either way, bar.nix tabNeed).
-const TAB_ROWS: usize = 19;
+/// A tab of this machine has no View only (a view's tab has it or Type into it: 18 either way, bar.nix tabNeed).
+const TAB_ROWS: usize = 18;
 const PANE_ROWS: usize = 7;
 const ROOM: usize = 2;
 /// The client of `w` columns whose window is `rows` lines tall: the bar takes its own lines from the client's.
@@ -215,6 +215,15 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     d.runs(&view, "cat");
     d.here
         .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    // as `daneel` opens one: its Host ▸ is a row of its menu (audit: without it the view's menu was a row short, whole either way)
+    d.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        &w,
+        "@daneel_target",
+        "host-b/1-2/3",
+    ]);
     // seven tabs, as the release check had: at 45 columns the bar takes three rows of them
     for _ in 0..5 {
         d.here.ok(&["new-window", "-d", "exec cat"]);
@@ -233,7 +242,10 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     );
     for (h, least) in [(16, true), (15, false), (13, false)] {
         window_of(&d, 45, h);
-        for (tab, last) in [("lab:0", "Kill"), (w.as_str(), "Close view")] {
+        for (tab, last, own) in [
+            ("lab:0", "Kill", "New tab after this"),
+            (w.as_str(), "Close view", "Host host-b"),
+        ] {
             d.here.ok(&["select-window", "-t", tab]);
             d.out.press_when("lab:0", READY, &["C-b", "u"]);
             let seen = d.out.wait(&SEE, |t| t.contains(last));
@@ -244,6 +256,7 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
                 "Snooze",
                 "Export as",
                 "New session…",
+                own,
                 last,
             ] {
                 assert!(seen.contains(item), "{h} rows, {tab}, no {item}:\n{seen}");

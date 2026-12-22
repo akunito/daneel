@@ -429,9 +429,9 @@ let
     asked = true;
     inherit verb yes;
   };
-  # 19 rows on either: a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or Type into it, which a tab of this
-  # machine has not
-  tabNeed = "21";
+  # 18 rows on either (12 items, 4 not built and 2 rules): a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or
+  # Type into it, which a tab of this machine has not
+  tabNeed = "20";
   # Without them, 12 items and 2 rules on either: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
   # cannot go, as tmux takes an empty name for a rule before it expands it (menu.c menu_add_item).

@@ -1625,7 +1625,7 @@ impl Panel {
         }
     }
 
-    /// Board 48's footers, 45 to 79 columns: `⏎ open · . menu · / filter · ? keys · preview hidden`. Whole hints, ` · ` between them; the
+    /// Board 48's footers, 43 to 79 columns (board 48's 45 is the client's: its popup gives the panel 43): `⏎ open · . menu · / filter · ? keys · preview hidden`. Whole hints, ` · ` between them; the
     /// filter hint and the preview note go together, and go first when there is no room for both.
     fn status_narrow(&self, f: &mut Frame, y: usize, mut x: usize) {
         let w = f.width();
@@ -2656,7 +2656,7 @@ mod tests {
         assert_eq!(narrow, rows.div_ceil(2), "two rows a pane");
     }
 
-    /// Narrow layouts: under 80 columns no preview; under 56 each queue row is two lines; under 45 the footer is only open and keys; a
+    /// Narrow layouts: under 80 columns no preview; under 56 each queue row is two lines; under 43 (the panel in a 45-column client's popup) the footer is only open and keys; a
     /// click on either line of a two-line row selects it.
     #[test]
     fn narrow_layouts() {
@@ -3166,7 +3166,7 @@ mod tests {
         assert_eq!(foot(&mut p, 42), "⏎ open · ? keys");
     }
 
-    /// Board 48's narrow rules hold: under 45 columns the footer is open and keys only; the hint comes after the keys, never in their place;
+    /// Board 48's narrow rules hold: under 43 columns (a 45-column client's popup) the footer is open and keys only; the hint comes after the keys, never in their place;
     /// an entry is two rows under 56, as a queue row is.
     #[test]
     fn the_missed_hint_and_list_keep_the_narrow_rules() {
