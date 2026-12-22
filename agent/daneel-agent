@@ -215,7 +215,15 @@ view_on() {
 	# hooks write the key down on the view's session and end the client outright, SIGKILL as close does: with every session it passes holding
 	# its own client-detached and client-session-changed, none of the user's runs (measured on 3.8a, 3 of 3). Each view has a table of its own,
 	# as its keys name its own sinks, and both go with it. Peek (pk): Escape and q 25 (closed), Enter 26 (open it), v 27 (View only).
+	# Anybody's client can end up in a sink (choose-tree, prefix ( and ), switch-client -l): a sink ends only the client the view's own
+	# client-attached wrote down, read-only, and sends any other back where it was (audit; tests/view.rs). A hook runs with no client, so
+	# #{client_pid} is the server's current client's (read in the 3.8a source, cmd_find_current_client; the same client in every run measured):
+	# the pid is looked up by #{hook_client}, with #{L:} (#{C:} is a search of the pane: 0 in a hook, measured), and only digits are killed. Keys typed after the switch find a table that refuses them all (`_none`), as the
+	# client's other tables could hold a switch-client into a session of the user's.
 	table=${view}_keys
+	none=${view}_none
+	mine="#{&&:#{==:#{hook_client},#{S:#{?#{==:#{session_name},$view},#{@dnl_client},}}},#{L:#{?#{&&:#{==:#{client_name},#{hook_client}},#{client_readonly}},1,}}}"
+	pid="#{L:#{?#{==:#{client_name},#{hook_client}},#{client_pid},}}"
 	case $pk in
 	1)
 		codes='25 26 27'
@@ -226,7 +234,7 @@ view_on() {
 		LOOK="bind-key -T $table i { switch-client -t '=${view}_24' }"
 		;;
 	esac
-	LOOK="$LOOK ; bind-key -T $table Any send-keys ; set-option -t '=$view:' key-table $table"
+	LOOK="$LOOK ; bind-key -T $table Any send-keys ; bind-key -T $none Any send-keys ; set-option -t '=$view:' key-table $table"
 	# A call of its own: a name that is there already (another viewer's) is refused and nothing else is done. In one list with the rest, its
 	# failure stopped the list and the rename below renamed the other viewer's session, whose own hook then ended it.
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
@@ -237,17 +245,27 @@ view_on() {
 	*) $limit tmux -N "$1" "$2" has-session -t "=$view" 2>/dev/null && fail name_taken 23 ; exit 22 ;;
 	esac
 	if [ "$ro" = 1 ]; then
+		made=
 		for code in $codes; do
 			sink=${view}_$code
 			# shellcheck disable=SC2086 # $limit is a command and its arguments
 			TERM=xterm-256color $limit tmux -N -u "$1" "$2" new-session -d -E -s "$sink" sleep 5 \; \
 				link-window -k -s "$window" -t "=$sink:^" \; \
 				set-option -t "=$sink:" status off \; \
+				set-option -t "=$sink:" prefix None \; \
+				set-option -t "=$sink:" prefix2 None \; \
+				set-option -t "=$sink:" key-table "$none" \; \
+				set-option -t "=$sink:" detach-on-destroy on \; \
 				set-option -t "=$sink:" destroy-unattached off \; \
 				set-hook -t "=$sink:" client-attached '' \; \
 				set-hook -t "=$sink:" client-detached '' \; \
 				set-hook -t "=$sink:" session-renamed "kill-session -t '=${sink}_'" \; \
-				set-hook -t "=$sink:" client-session-changed "set-option -t '=$view:' @dnl_end $code ; run-shell -b 'kill -KILL #{client_pid}'" 2>/dev/null || exit 22
+				set-hook -t "=$sink:" client-session-changed "if-shell -F '$mine' { set-option -t '=$view:' @dnl_end $code ; run-shell -b 'p=$pid; case \$p in \"\" | *[!0-9]*) ;; *) kill -KILL \$p ;; esac' } { run-shell -C \"switch-client -c '#{hook_client}' -l\" }" 2>/dev/null || {
+				# the ones made, ended as below; the view's session ends with its sleep
+				end_sinks "$1" "$2" "$made $code"
+				exit 22
+			}
+			made="$made $code"
 		done
 	fi
 	TERM=xterm-256color tmux -N -u "$1" "$2" \
@@ -261,7 +279,7 @@ view_on() {
 		set-option -t "=$view:" set-titles-string "$VIEW_TITLE" \; \
 		set-hook -t "=$view:" client-detached "kill-session -t '=$view:'" \; \
 		set-hook -t "=$view:" session-renamed "kill-session -t '=${view}_'" \; \
-		set-hook -t "=$view:" client-attached '' \; \
+		set-hook -t "=$view:" client-attached "if-shell -F '#{@dnl_client}' '' \"set-option -F -t '=$view:' @dnl_client '#{hook_client}'\"" \; \
 		set-hook -t "=$view:" client-focus-in "if-shell -F '$VIEW_SEEN' 'set-option -p @claude idle'" \; \
 		set-hook -t "=$view:" client-session-changed "if-shell -F '#{e|>|:#{session_attached},1}' { run-shell -C \"switch-client -c '#{hook_client}' -t '\\$from'\" }" \; \
 		if-shell -F -t "=$view:" "$VIEW_SEEN" "set-option -p -t '%$4' @claude idle" \; \
@@ -277,19 +295,24 @@ view_on() {
 	fi
 	# A client that was detached or got a TERM has no session any more by the time of client-detached, so its hook did not run; and what could not be
 	# attached never had one. Killing the session from here would run the user's hooks, as `set-hook -R` does; from a hook it does not (all measured on 3.7b).
-	# with the time limit of every other call: this shell ignores HUP here, so a server that does not answer would keep it for ever
+	# with the time limit of every other call: this shell ignores HUP here, so a server that does not answer would keep it for ever. A sink's
+	# kill is a 137 too, and its client left the view by switch-client, so the view's client-detached never ran: a read-only view is always
+	# renamed (a session gone already is no harm)
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
-	[ "$rc" -ge 128 ] || $limit tmux -N "$1" "$2" rename-session -t "=$view:" "${view}_" 2>/dev/null
-	# the sinks the same way (their session-renamed kills them, from a hook), and the view's own table
-	if [ "$ro" = 1 ]; then
-		for code in $codes; do
-			# shellcheck disable=SC2086 # $limit is a command and its arguments
-			$limit tmux -N "$1" "$2" rename-session -t "=${view}_$code:" "${view}_${code}_" 2>/dev/null
-		done
-		# shellcheck disable=SC2086 # $limit is a command and its arguments
-		$limit tmux -N "$1" "$2" unbind-key -a -T "$table" 2>/dev/null
-	fi
+	[ "$rc" -ge 128 ] && [ "$ro" != 1 ] || $limit tmux -N "$1" "$2" rename-session -t "=$view:" "${view}_" 2>/dev/null
+	[ "$ro" != 1 ] || end_sinks "$1" "$2" "$codes"
 	exit "$rc"
+}
+
+# A read-only view's sinks, ended as the view is (their session-renamed kills them, from a hook), and its two tables.
+# shellcheck disable=SC2329 # view_on runs it, through on_server
+end_sinks() {
+	for code in $3; do
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		$limit tmux -N "$1" "$2" rename-session -t "=${view}_$code:" "${view}_${code}_" 2>/dev/null
+	done
+	# shellcheck disable=SC2086 # $limit is a command and its arguments
+	$limit tmux -N "$1" "$2" unbind-key -a -T "$table" \; unbind-key -a -T "$none" 2>/dev/null
 }
 
 view() {

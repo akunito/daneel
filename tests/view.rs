@@ -365,6 +365,79 @@ fn peek_closes_or_hands_over_by_a_key() {
     );
 }
 
+/// A sink of Peek's ends only the client of its view (audit, HIGH): another client of the person's that gets there (choose-tree, prefix `(`
+/// and `)`) is sent back where it was, alive, and writes down no key; the peek goes on, and its own key ends it as before.
+#[test]
+fn a_sink_ends_only_its_own_client() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vsink", AGENT);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} peek {} {}; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    t.open_line(&line);
+    t.sees("SECOND");
+    let view = t.there.ok(&["list-clients", "-F", "#{session_name}"]);
+    let view = view.trim().to_owned();
+    // the person's own client of that server, on lab
+    let other = format!(
+        "env -u TMUX tmux -S {} attach-session -t =lab; echo other gone; exec sleep 1000",
+        t.there.sock()
+    );
+    t.here.ok(&["new-window", "-d", "-t", "lab:5", &other]);
+    let theirs = t.there.wait(
+        &["list-clients", "-F", "#{session_name} #{client_name}"],
+        |c| c.lines().any(|l| l.starts_with("lab ")),
+    );
+    let theirs = theirs
+        .lines()
+        .find_map(|l| l.strip_prefix("lab "))
+        .expect("the other client")
+        .to_owned();
+    for code in ["25", "26", "27"] {
+        t.there.ok(&[
+            "switch-client",
+            "-c",
+            &theirs,
+            "-t",
+            &format!("={view}_{code}"),
+        ]);
+        t.there.wait(
+            &["list-clients", "-F", "#{client_name} #{session_name}"],
+            |c| c.lines().any(|l| l == format!("{theirs} lab")),
+        );
+    }
+    assert_eq!(
+        t.there.ok(&[
+            "show-options",
+            "-qv",
+            "-t",
+            &format!("={view}:"),
+            "@dnl_end"
+        ]),
+        ""
+    );
+    let screen = t.here.ok(&["capture-pane", "-p", "-t", "lab:5"]);
+    assert!(!screen.contains("other gone"), "{screen}");
+    t.here.press_when("lab:0", "SECOND", &["Escape"]);
+    t.sees("rc 25");
+    t.no_view("Escape");
+    let left = t.there.ok(&["list-sessions", "-F", "#{session_name}"]);
+    assert!(!left.contains("_dnl_"), "{left}");
+    assert!(
+        t.there
+            .ok(&["list-clients", "-F", "#{client_name} #{session_name}"])
+            .lines()
+            .any(|l| l == format!("{theirs} lab")),
+        "the other client went"
+    );
+}
+
 /// A third word, `where`, puts the window's index and its folder after its name; without it, or with a word that this agent does not know (one of a
 /// later client), the title is what it was. A folder's name is anybody's: no `|` of it, nor a control character, which tmux writes as it is.
 #[test]
