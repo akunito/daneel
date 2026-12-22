@@ -72,6 +72,9 @@ const DOWN_TICK_S: i64 = 5;
 struct Backoff {
     step: u32,
     good_since: Option<Instant>,
+    /// One quick try for the first miss after answers, while the waits are up: given back by a stable stretch (release check T1; audit: at
+    /// every answer, a host that missed every other poll was asked as often as one that works).
+    quick: bool,
     /// reconnect.min_s, reconnect.max_s, reconnect.stable_s.
     first: Duration,
     last: Duration,
@@ -83,6 +86,7 @@ impl Backoff {
         Backoff {
             step: 0,
             good_since: None,
+            quick: true,
             first: r.min,
             last: r.max,
             stable: r.stable,
@@ -93,13 +97,16 @@ impl Backoff {
         let since = *self.good_since.get_or_insert(now);
         if now - since >= self.stable {
             self.step = 0;
+            self.quick = true;
         }
     }
 
     fn bad(&mut self) -> Duration {
-        // The first miss after answers is tried again at the shortest wait (the caller makes it no shorter than a poll): board 24 says lost at
-        // the second miss, which an outage's carried wait put up to 2 min off (release check T1). Its later misses go on from the step.
-        if self.good_since.take().is_some() {
+        // The first miss after answers, while the waits are up, is tried again at the shortest wait (the caller makes it no shorter than a
+        // poll), once until a stable stretch: board 24 says lost at the second miss, which an outage's carried wait put up to 2 min off
+        // (release check T1). The misses after it go on from the step.
+        if self.good_since.take().is_some() && self.step > 0 && self.quick {
+            self.quick = false;
             return self.first;
         }
         // 2^20 times the shortest wait passes any longest one there can be (0.1 s → 29 h), and stays far from overflowing.
@@ -2990,10 +2997,9 @@ mod tests {
         // its first miss is tried again soon (the test below), the next one where the waits were: 59 good seconds start nothing over
         assert_eq!(b.bad().as_millis(), 500);
         assert_eq!(b.bad().as_secs(), 120, "59 good seconds are not enough");
-        // The failure in between starts the minute again.
+        // The failure in between starts the minute again, and its quick try is spent
         b.good(t + Duration::from_secs(61));
         b.good(t + Duration::from_secs(120));
-        assert_eq!(b.bad().as_millis(), 500);
         assert_eq!(b.bad().as_secs(), 120);
         b.good(t + Duration::from_secs(200));
         b.good(t + Duration::from_secs(260));
@@ -3018,6 +3024,33 @@ mod tests {
         // the very first miss of all is the shortest too, and doubles from there
         let mut b = Backoff::new(&Reconnect::DEFAULT);
         assert_eq!((b.bad().as_millis(), b.bad().as_millis()), (500, 1000));
+        // and after a stable minute the waits start over as they say: 0.5, 1, 2 s (audit: an extra short one)
+        let mut b = Backoff::new(&Reconnect::DEFAULT);
+        b.bad();
+        b.bad();
+        b.good(t);
+        b.good(t + Duration::from_secs(60));
+        let ms: Vec<u128> = (0..3).map(|_| b.bad().as_millis()).collect();
+        assert_eq!(ms, [500, 1000, 2000]);
+    }
+
+    /// A host that answers one poll and misses the next, over and over, is backed off as before: one quick try in a while, not one at each
+    /// answer (audit of the quick first miss: it was asked as often as a host that works, 30 times a minute).
+    #[test]
+    fn a_host_that_misses_every_other_poll_is_still_backed_off() {
+        let mut b = Backoff::new(&Reconnect::DEFAULT);
+        let t = Instant::now();
+        let mut waits = Vec::new();
+        for i in 0..10 {
+            b.good(t + Duration::from_secs(i * 2));
+            waits.push(b.bad().as_millis());
+        }
+        assert_eq!(
+            waits,
+            [
+                500, 500, 1000, 2000, 4000, 8000, 16_000, 32_000, 64_000, 120_000
+            ]
+        );
     }
 
     /// reconnect.*: the waits follow the configuration.
