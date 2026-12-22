@@ -12,7 +12,7 @@
                                                                                                                         |
  host-a ● here                                                                                           !1 ✗1 ✓1 ⧗1 ·1 |
   ⧗ main:1 editor                   /srv/example/code         vim · an editor                                       now |
-    a session with quite a long n…  ere/one/would/like/it/to  agent                                                     |
+    a session with quite a long n…  /srv/example/a/path/…/to  agent                                                     |
  host-b ◐ stale, seen 5m ago · the host did not answer within 5 seconds                                           !1 ⧗1 |
   ⧗ 1 vim                           /srv/example              vim                                                   now |
  host-c … not known yet                                                                                                 |
