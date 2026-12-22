@@ -3,13 +3,13 @@
  NEED YOU · oldest first                     |
 ◆ ! host-a 0 review the change           now |
     asks permission                          |
-╭─ host-a — here ───────────────────────────╮|
-│ ⏎   Panel for host-a                      │|
-│ n   New session on host-a…                │|
-│ D   Doctor                                │|
-│ r   Rename (alias)…                       │|
-│ ,   Settings for host-a…    not built yet │|
-╰───────────────────────────────────────────╯|
+  ╭─ host-a — here ────────────╮             |
+  │ ⏎   Panel for host-a       │             |
+  │ n   New session on host-a… │         now |
+  │ D   Doctor                 │             |
+  │ r   Rename (alias)…        │             |
+  │ ,   Settings for host-a…   │             |
+  ╰────────────────────────────╯         now |
     done                                     |
   ✓ host-e 0 agent                       now |
     done                                     |
@@ -24,21 +24,21 @@ ddddddddddddddddddddddddddddddddddddddddddddd|
 effffffffgggggggggggggggeeeeeeeeeeeeeeeeeeeee|
 hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
 iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
-mmnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-mooooooooooooooooooooooooooooooooooooooooooom|
-mpnpppppppppppppppppppppppppppppppppppppppppm|
-mpnpppppppppppppppppppppppppppppppppppppppppm|
-mpnpppppppppppppppppppppppppppppppppppppppppm|
-mpqpppqqqqqqqqqqqqqqqqqqqqpppprrrrrrrrrrrrrpm|
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
+eemmnnnnnnnnnnnnnnnmmmmmmmmmmmmmeeeeeeeeeeeee|
+eemoooooooooooooooooooooooooooomeeeeeeeeeeeee|
+eempnppppppppppppppppppppppppppmeeeeeeeeeggge|
+eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
+eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
+eempnppppppppppppppppppppppppppmeeeeeeeeeeeee|
+eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeeeeeeggge|
 eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-eesettttttettttttteeeeeeeeeeeeeeeeeeeeeeeggge|
+eeqerrrrrrerrrrrrreeeeeeeeeeeeeeeeeeeeeeeggge|
 eeeeggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-etttttteseggggeeeeeeeeeeeeeeeeeeejeeuuessevve|
-eeveeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
+errrrrreqeggggeeeeeeeeeeeeeeeeeeejeesseqqette|
+eeteeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeggge|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-pwpqqqqqpppwwpqqqqqqpppwwwpqqqqqqqqqqqqqqqqpp|
+pupvvvvvpppuupvvvvvvpppuuupvvvvvvvvvvvvvvvvpp|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -56,10 +56,9 @@ m: fg=#c49bff bg=#1b2029
 n: fg=#c49bff bg=#1b2029 bold
 o: fg=#14181f bg=#82aaff bold
 p: fg=#c9d1dc bg=#1b2029
-q: fg=#949dad bg=#1b2029
-r: fg=#949dad bg=#1b2029 italic
-s: fg=#8fd18b bg=#171b23
-t: fg=#c9d1dc bg=#171b23 bold
-u: fg=#f27a80 bg=#171b23
-v: fg=#e6c07b bg=#171b23
-w: fg=#c9d1dc bg=#1b2029 bold
+q: fg=#8fd18b bg=#171b23
+r: fg=#c9d1dc bg=#171b23 bold
+s: fg=#f27a80 bg=#171b23
+t: fg=#e6c07b bg=#171b23
+u: fg=#c9d1dc bg=#1b2029 bold
+v: fg=#949dad bg=#1b2029

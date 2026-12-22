@@ -1405,7 +1405,6 @@ mod tests {
                         "Markdown transcript",
                         "View it in a tab",
                         "Copy as Markdown",
-                        "Settings for",
                     ]
                     .iter()
                     .any(|n| l.contains(n))
@@ -1413,7 +1412,8 @@ mod tests {
                     assert!(l.contains("not built yet"), "{w}: {l}\n{t}");
                     greyed += 1;
                 }
-                assert_eq!(greyed, if dir.is_empty() { 1 } else { 3 }, "{w}\n{t}");
+                // Host ▸ of an online host greys nothing since its Settings works (host-parity)
+                assert_eq!(greyed, if dir.is_empty() { 0 } else { 3 }, "{w}\n{t}");
                 if !dir.is_empty() {
                     let l = t.lines().find(|l| l.contains("saved to")).expect("saved");
                     assert!(l.contains("/pane"), "{w}: {l}");
