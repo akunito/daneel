@@ -2081,6 +2081,15 @@ fn space_in_the_panel_peeks() {
             env!("CARGO_BIN_EXE_daneel"),
             "panel",
         ]);
+        if key == "Enter" {
+            // the service has seen the first peek's seen: the panel draws what it last heard (audit: one poll later)
+            d.lab.wait("seen", |v| {
+                v.get("counts")
+                    .and_then(|c| c.get("done"))
+                    .and_then(daneel_json::Value::as_i64)
+                    == Some(0)
+            });
+        }
         let panel = d.out.press_when("lab:0", row, &["Space"]);
         if key == "Enter" {
             assert!(!panel.contains("✓ host-b 1 mine"), "seen: {panel}");
