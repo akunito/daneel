@@ -13,7 +13,7 @@
 mod scenes;
 mod support;
 
-use daneel_client::{BAR_COUNTS, BAR_COUNTS_WIDTH, BAR_FORMAT, BAR_HOSTS, VIEW_HEADER};
+use daneel_client::{BAR_COUNTS, BAR_COUNTS_WIDTH, BAR_FORMAT, BAR_HOSTS, SEEN_HOOKS, VIEW_HEADER};
 use daneel_json::Value;
 use daneel_lab::{Hosts, Server, check_golden, frame_text, parse_capture, tmux_present, until};
 use std::os::unix::fs::MetadataExt;
@@ -1893,6 +1893,138 @@ fn seen_on_one_client_is_seen_on_all() {
         &["show-options", "-pqv", "-t", "main:0", "@claude"],
     );
     assert!(opt.is_empty(), "the pane still says {opt:?}");
+}
+
+/// Shown is seen (the owner's decision, 2026-12-22): the bar's hooks (SEEN_HOOKS, as nix/tmux/bar.nix loads them) unset the done of the active
+/// pane of a window of here that a client is shown: by a window switch, by a switch to its session, and when a client gains focus; on both
+/// clients' bars and in a panel. An ask, a pane that is not the active one, a view's tab (@daneel_host, or a pane running the view command) and
+/// a window that only a control-mode client or clients without focus look at keep theirs.
+#[test]
+fn a_done_window_shown_is_seen() {
+    let Some(l) = Lab::bar("shownseen", POLL, true) else {
+        return;
+    };
+    let t = |args: &[&str]| l.h.tmux("host-c", args);
+    let conf = l.h.path("seen.conf");
+    std::fs::write(&conf, SEEN_HOOKS).expect("write");
+    t(&["source-file", conf.to_str().expect("UTF-8")]);
+    // as tmux-sensible has it: the clients' terminals say when they gain and lose focus
+    t(&["set-option", "-g", "focus-events", "on"]);
+    t(&["new-window", "-d", "-t", "main:1", "/bin/sh"]);
+    t(&["new-window", "-d", "-t", "main:2", "/bin/sh"]);
+    t(&["split-window", "-d", "-t", "main:2", "/bin/sh"]);
+    t(&["new-window", "-d", "-t", "main:3", "/bin/sh"]);
+    t(&["set-option", "-w", "-t", "main:3", "@daneel_host", "host-a"]);
+    // the words of a view's pane (own.rs show), which the service does not count as a pane of here; given as one string tmux would quote
+    // it in pane_start_command, and PANE_FILTER's $ would not match (measured on 3.8a)
+    t(&[
+        "new-window",
+        "-d",
+        "-t",
+        "main:4",
+        "/bin/sh",
+        "-c",
+        "exec sleep 600",
+        "daneel",
+        "view",
+        "host-a",
+        "12-34",
+        "5",
+    ]);
+    t(&["new-session", "-d", "-s", "side", "/bin/sh"]);
+    t(&["new-window", "-d", "-t", "side:7", "/bin/sh"]);
+    let set = |p: &str, s: &str| {
+        t(&["set-option", "-p", "-t", p, "@claude", s]);
+    };
+    for p in ["main:1", "main:2.1", "main:3", "main:4", "side:7"] {
+        set(p, "done");
+    }
+    set("main:2.0", "ask");
+    let state = |p: &str| t(&["show-options", "-pqv", "-t", p, "@claude"]);
+    let _s = l.service();
+    l.both_show("!1 ✓4");
+    start_panel(&l);
+    panel_wait(&l, "the done rows", &|p| {
+        p.contains("✓ host-c main:1 sh") && p.contains("✓ host-c side:7 sh")
+    });
+
+    // a window switch in the session both clients look at
+    t(&["select-window", "-t", "main:1"]);
+    l.both_show("!1 ✓3");
+    panel_wait(&l, "the row of the window shown gone", &|p| {
+        !p.contains("✓ host-c main:1 sh")
+            && p.contains("✓ host-c side:7 sh")
+            && p.contains("✓ host-c main:2 sh")
+    });
+    assert_eq!(state("main:1"), "");
+    for w in ["main:2", "main:3", "main:4"] {
+        t(&["select-window", "-t", w]);
+    }
+    // a control-mode client in the other session: a window switch there is seen by nobody
+    let control = format!(
+        "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 tmux -u -S {} -C attach -t side",
+        l.h.path("host-c/tmux").display()
+    );
+    l.h.tmux("outer", &["new-window", "-d", "-t", "main:5", &control]);
+    until(
+        "the control-mode client",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let c = t(&[
+                "list-clients",
+                "-F",
+                "#{client_session} #{client_control_mode}",
+            ]);
+            if c.contains("side 1") { Ok(()) } else { Err(c) }
+        },
+    );
+    // a hook of a command from outside runs in the server's own queue before the next command comes in (hooks.c, server.c, 3.8a)
+    t(&["select-window", "-t", "side:7"]);
+    assert_eq!(
+        state("side:7"),
+        "done",
+        "shown to a control-mode client only"
+    );
+    // a client switched to that session is shown it; the hooks of the switches before it have run by then (one queue, in order)
+    let a = l.h.tmux(
+        "outer",
+        &["display-message", "-p", "-t", "main:0", "#{pane_tty}"],
+    );
+    t(&["switch-client", "-c", &a, "-t", "side"]);
+    l.both_show("!1 ✓2");
+    panel_wait(&l, "the row of the session's window gone", &|p| {
+        !p.contains("✓ host-c side:7 sh")
+    });
+    let kept = ["main:2.0", "main:2.1", "main:3", "main:4", "side:7"].map(state);
+    assert_eq!(kept, ["ask", "done", "done", "done", ""]);
+
+    // neither client has focus: a done window shown is not seen until one gains it
+    set("main:1", "done");
+    l.both_show("!1 ✓3");
+    for w in ["main:0", "main:1"] {
+        l.h.press_when("outer", w, "!1 ✓3", &["-H", "1b", "5b", "4f"]);
+    }
+    until(
+        "no client with focus",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let c = t(&["list-clients", "-F", "#{client_flags}"]);
+            if c.lines()
+                .all(|f| !f.contains("focused") || f.contains("control-mode"))
+            {
+                Ok(())
+            } else {
+                Err(c)
+            }
+        },
+    );
+    t(&["select-window", "-t", "main:1"]);
+    assert_eq!(state("main:1"), "done", "shown to a client without focus");
+    l.h.press_when("outer", "main:1", "!1 ✓3", &["-H", "1b", "5b", "49"]);
+    l.both_show("!1 ✓2");
+    assert_eq!(state("main:1"), "");
 }
 
 /// Waits until the panel's screen satisfies `pred`.

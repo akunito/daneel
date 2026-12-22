@@ -502,6 +502,10 @@ let
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") [ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ]}}"''
     ];
+  # Shown is seen: what a client is shown of here, its active pane's done is unset. crates/daneel-client's SEEN_HOOKS (bar.rs says what each
+  # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.
+  seen = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ../seen-hooks.conf));
+  unseen = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") seen;
 in
 {
   inherit rows line;
@@ -546,7 +550,7 @@ in
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}},#{E:@daneel_tab}}"''
     ''setw -g window-status-current-format "${tab current}"''
-  ] ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
+  ] ++ seen ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -572,7 +576,7 @@ in
   # the hook runs the layout again only where something is scrolled
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ traces ++ unseen ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

@@ -51,6 +51,12 @@ for t in $TMUXES; do
   [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-pane-drag | wc -l)" -gt 10 ] || { echo "$t: no pane drag table" >&2; exit 1; }
   tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
+  # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
+  seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }
+  [ "$(seenHooks)" = 3 ] || { echo "$t: not the three hooks of shown is seen: $(tm show-hooks -g | grep -F '[13]')" >&2; exit 1; }
+  tm new-window -d -t main:9 /bin/sh; tm set -p -t main:9 @claude done; tm select-window -t main:9
+  [ "$(tm show -pqv -t main:9 @claude)" = done ] || { echo "$t: a window that no client looks at was marked seen" >&2; exit 1; }
+  tm select-window -t main:0; tm kill-window -t main:9
   tm list-keys -T prefix g | grep -q 'daneel' || tm list-keys -T prefix | grep -q ' g .*daneel' || { echo "$t: no prefix g" >&2; exit 1; }
   # board 31: Daneel's prefix keys are the strip's (g a b u v); prefix y stays tmux-yank's (the owner's answer, 2026-12-12), and
   # no other key of the prefix runs Daneel. Its negative: a stray bind y that runs it.
@@ -296,6 +302,10 @@ for t in $TMUXES; do
   # the pane drag's (board 21): its table, its detach hook, its variables
   [ "$(tm list-keys -T daneel-pane-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the pane drag table" >&2; exit 1; }
   ! tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: the undo left the pane drag's detach hook" >&2; exit 1; }
+  [ "$(tm show-hooks -g | grep -c '\[13\]')" = 0 ] || { echo "$t: the undo left a hook of shown is seen" >&2; exit 1; }
+  tm set-hook -g 'client-focus-in[13]' 'display-message x'
+  [ "$(tm show-hooks -g | grep -c '\[13\]')" = 1 ] || { echo "$t: a hook of shown is seen left behind passed the check" >&2; exit 1; }
+  tm set-hook -gu 'client-focus-in[13]'
   [ -z "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: the undo left a pane drag variable" >&2; exit 1; }
   # negatives: a hook and a variable left behind are seen
   tm set-hook -g 'client-detached[12]' 'display-message x'; tm set-environment -gh DPD_S x

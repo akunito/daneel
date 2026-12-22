@@ -164,6 +164,34 @@ pub const VIEW_HEADER: &str = concat!(
     "connecting\u{2026}}}#{R: ,#{pane_width}}#[default]"
 );
 
+/// Shown is seen (the owner's decision, 2026-12-22): a client shown a window of here unsets the done of its active pane, and nothing else.
+/// nix/seen-hooks.conf is this, for bar.nix to load (a test holds the file equal to it). What fires when a client is shown a window, measured on
+/// 3.8a: session-window-changed (select-window, a key or a click, switch-client within the session, the current window killed),
+/// client-session-changed (attach, switch-client to another session; attach fires client-attached too, which adds nothing) and client-focus-in.
+/// session-window-changed names no client (hook_client is empty), so one test for all three, a loop over the clients: one that looks at that
+/// session, not in control mode, with focus (a terminal without focus events always has it). A client that is exiting, dead or suspended is not in the loop (sort.c, sort_get_clients). A view's tab
+/// (@daneel_host) or a pane with own.rs show's words is the other machine's: its view session's hook does that there. A hook runs after the whole
+/// command list that fired it (measured on 3.8a: `select-window ; set @claude done` in one list ends seen), so own.rs show's new-window, which
+/// sets @daneel_host in the same list, is a view's tab by then. The done first and the rest only behind it: a window switch with two clients
+/// attached took 25.9 µs against 17.7 without the hooks and 21.8 with one that only runs `if -F 0`; the whole test in one if was 27.7, and
+/// with the pane done it costs about 43 more, once (measured on 3.8a, 4000 switches in one source-file, the best of five).
+macro_rules! seen_hook {
+    ($hook:literal) => {
+        concat!(
+            "set-hook -g '",
+            $hook,
+            r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,
+            r##"#{L:#{?#{&&:#{==:#{client_session},#{session_name}},#{&&:#{!:#{client_control_mode}},#{m:*focused*,#{client_flags}}}},1,}}}}" { set -pu @claude } }'"##,
+            "\n"
+        )
+    };
+}
+pub const SEEN_HOOKS: &str = concat!(
+    seen_hook!("session-window-changed"),
+    seen_hook!("client-session-changed"),
+    seen_hook!("client-focus-in")
+);
+
 /// How long a line may be shown, and how often it is renewed.
 const VALID: Duration = Duration::from_secs(30);
 pub(crate) const RENEW: Duration = Duration::from_secs(10);
@@ -571,6 +599,21 @@ mod tests {
             have == VIEW_HEADER,
             "nix/view-header.txt is not VIEW_HEADER: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client\n{VIEW_HEADER}"
         );
+    }
+
+    /// nix/seen-hooks.conf is SEEN_HOOKS, for bar.nix to read; DANEEL_UPDATE_GOLDEN=1 rewrites it.
+    #[test]
+    fn the_seen_hooks_file_is_the_hooks() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nix/seen-hooks.conf");
+        if std::env::var_os("DANEEL_UPDATE_GOLDEN").is_some() {
+            std::fs::write(file, SEEN_HOOKS).expect("write");
+        }
+        let have = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(
+            have == SEEN_HOOKS,
+            "nix/seen-hooks.conf is not SEEN_HOOKS: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client\n{SEEN_HOOKS}"
+        );
+        assert_eq!(SEEN_HOOKS.lines().count(), 3);
     }
 
     /// The header's colours are the theme's.

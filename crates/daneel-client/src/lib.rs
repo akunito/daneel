@@ -29,7 +29,9 @@ mod start;
 mod status;
 pub mod toast;
 
-pub use bar::{COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, VIEW_HEADER};
+pub use bar::{
+    COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, SEEN_HOOKS, VIEW_HEADER,
+};
 pub use clock::utc_offset;
 pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};

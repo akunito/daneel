@@ -102,6 +102,8 @@
           ./nix/settings-defaults.json
           # The view tab's header for pane.nix (crates/daneel-client/src/bar.rs's VIEW_HEADER keeps it in step).
           ./nix/view-header.txt
+          # The hooks of shown = seen for bar.nix (crates/daneel-client/src/bar.rs's SEEN_HOOKS keeps it in step).
+          ./nix/seen-hooks.conf
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
           ./agent
