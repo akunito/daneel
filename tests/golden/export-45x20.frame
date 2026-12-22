@@ -5,11 +5,11 @@
     asks permission                          |
   !╭─ export host-a · review the change as ─╮|
    │ 1   Plain text · the pane              │|
-  ✗│ 2   Markdown transcript  not built yet │|
+  ✗│ 2   Markdown transcript                │|
    │ 3   Rebuilt screen · its colours       │|
   ✗├────────────────────────────────────────┤|
-   │ v   View it in a tab     not built yet │|
-  ✓│ y   Copy as Markdown     not built yet │|
+   │ v   View it in a tab  not built yet    │|
+  ✓│ y   Copy as Markdown                   │|
    ├────────────────────────────────────────┤|
   ✓│     saved to ~/exports                 │|
    ╰────────────────────────────────────────╯|
@@ -26,11 +26,11 @@ hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiillli|
 iiiillllllllllllllliiiiiiiiiiiiiiiiiiiiiiiiii|
 eejmmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmm|
 eeemoooooooooooooooooooooooooooooooooooooooom|
-eepmqrqqqrrrrrrrrrrrrrrrrrrrqqsssssssssssssqm|
+eepmqnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqm|
 eeemqnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqm|
 eepmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
-eeemqrqqqrrrrrrrrrrrrrrrrqqqqqsssssssssssssqm|
-eetmqrqqqrrrrrrrrrrrrrrrrqqqqqsssssssssssssqm|
+eeemqrqqqrrrrrrrrrrrrrrrrqqsssssssssssssqqqqm|
+eetmqnqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqm|
 eeemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 eetmqqqqqrrrrrrrrrrrrrrrrrrqqqqqqqqqqqqqqqqqm|
 eeemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|

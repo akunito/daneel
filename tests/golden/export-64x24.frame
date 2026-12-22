@@ -5,11 +5,11 @@
        host-a · /srv/example/web · agent · last output now      |
   ╭─ export host-a · review the change as ──────────╮           |
   │ 1   Plain text · the pane                       │       now |
-  │ 2   Markdown transcript           not built yet │           |
+  │ 2   Markdown transcript                         │           |
   │ 3   Rebuilt screen · its colours                │       now |
   ├─────────────────────────────────────────────────┤       now |
   │ v   View it in a tab              not built yet │           |
- h│ y   Copy as Markdown              not built yet │1 ✗1 ✓1 ⧗1 |
+ h│ y   Copy as Markdown                            │1 ✗1 ✓1 ⧗1 |
   ├─────────────────────────────────────────────────┤       now |
   │     saved to ~/exports                          │           |
  h╰─────────────────────────────────────────────────╯r within 5…|
@@ -30,11 +30,11 @@ hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
 eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
 eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmeeeeeeeeeee|
 eemooooooooooooooooooooooooooooooooooooooooooooooooomeeeeeeeggge|
-eempqpppqqqqqqqqqqqqqqqqqqqppppppppppprrrrrrrrrrrrrpmeeeeeeeeeee|
+eempnpppppppppppppppppppppppppppppppppppppppppppppppmeeeeeeeeeee|
 eempnpppppppppppppppppppppppppppppppppppppppppppppppmeeeeeeeggge|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeeeeggge|
 eempqpppqqqqqqqqqqqqqqqqpppppppppppppprrrrrrrrrrrrrpmeeeeeeeeeee|
-esmpqpppqqqqqqqqqqqqqqqqpppppppppppppprrrrrrrrrrrrrpmeetteuuevve|
+esmpnpppppppppppppppppppppppppppppppppppppppppppppppmeetteuuevve|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeeeeggge|
 eempppppqqqqqqqqqqqqqqqqqqppppppppppppppppppppppppppmeeeeeeeeeee|
 esmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmggggggggggg|
