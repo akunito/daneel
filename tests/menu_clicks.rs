@@ -204,6 +204,66 @@ fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
     }
 }
 
+/// Panel release check F4: with three rows of tabs at 45 columns (four status lines) the window is 16 lines at 45×20, 15 at 45×19 or with a
+/// fourth row: the menu without its not-built items (14 rows and its border) is whole from 16 lines (measured: whole at 16, cut at 15, on a
+/// tab of this machine and on a view's); under that it also leaves out its least used (Copy target id, Swap left, Swap right) and is whole
+/// down to 13.
+#[test]
+fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
+    let Some(d) = desk("tabtight") else { return };
+    let (w, view) = d.tab("exec sh -c 'exec cat' x view host-b end");
+    d.runs(&view, "cat");
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    // seven tabs, as the release check had: at 45 columns the bar takes three rows of them
+    for _ in 0..5 {
+        d.here.ok(&["new-window", "-d", "exec cat"]);
+    }
+    // the bar's lines are its #() job's, run as the status is drawn: drawn again until they are three rows of tabs and the counts' line
+    d.size(45, 20);
+    daneel_lab::until(
+        "four status lines",
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        || {
+            d.here.ok(&["refresh-client", "-S"]);
+            let n = d.here.ok(&["display-message", "-p", "#{status}"]);
+            if n.trim() == "4" { Ok(()) } else { Err(n) }
+        },
+    );
+    for (h, least) in [(16, true), (15, false), (13, false)] {
+        window_of(&d, 45, h);
+        for (tab, last) in [("lab:0", "Kill"), (w.as_str(), "Close view")] {
+            d.here.ok(&["select-window", "-t", tab]);
+            d.out.press_when("lab:0", READY, &["C-b", "u"]);
+            let seen = d.out.wait(&SEE, |t| t.contains(last));
+            for item in [
+                "Open here",
+                "Rename…",
+                "Mark seen",
+                "Snooze",
+                "Export as",
+                "New session…",
+                last,
+            ] {
+                assert!(seen.contains(item), "{h} rows, {tab}, no {item}:\n{seen}");
+            }
+            let border = seen.lines().any(|l| l.contains('╰'));
+            assert!(border, "{h} rows, {tab}, no bottom border:\n{seen}");
+            for item in ["Copy target id", "Swap left", "Swap right"] {
+                assert_eq!(
+                    seen.contains(item),
+                    least,
+                    "{h} rows, {tab}, {item}:\n{seen}"
+                );
+            }
+            d.out.press_when("lab:0", last, &["Escape"]);
+            d.out.wait(&SEE, |t| !t.contains(last));
+        }
+        d.here.ok(&["select-window", "-t", "lab:0"]);
+    }
+}
+
 /// The pane menu the same: Peek goes on a screen one line short of it, Close pane stays.
 #[test]
 fn the_pane_menu_drops_what_is_not_built_on_a_short_screen() {

@@ -432,6 +432,10 @@ let
   # 19 rows on either: a view's tab has Host ▸ instead of New tab after this and Respawn, and View only or Type into it, which a tab of this
   # machine has not
   tabNeed = "21";
+  # Without them, 12 items and 2 rules on either: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
+  # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
+  # cannot go, as tmux takes an empty name for a rule before it expands it (menu.c menu_add_item).
+  tabLeast = "16";
   # the view's pane of the tab is View only (its option: tab.rs keeps it); the first's, which viewOfTab names (audit: any one's offered Type into
   # it for a first that types)
   roOfTab = "#{==:#{=1:${ofTab "#{P:#{?${view},#{?#{@daneel_view_ro},1,0},}}"}},1}";
@@ -460,10 +464,10 @@ let
     # be on any tab, so `daneel menu … W` targets the client's own pane (menu.rs At::Tab). Export as ▸: the formats into export.dir.
     ''"Export as ▸" e { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu export #{DANEEL_TAB} W >/dev/null 2>&1 || :" }''
     # Copy target id: as the panel's Y has it, HOST/PID-START/PANE (own.rs: #{pid}-#{start_time}); a view tab's is @daneel_target
-    ''"#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
+    ''"#{?${short tabLeast},,#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},,-}Copy target id#{?${ofTab "#{||:#{@daneel_target},#{DANEEL_SELF}}"},, · not known}}" Y { set-buffer -w -- "${ofTab target}" ; display-message -d 1500 "copied: ${ofTab target}" } ""''
     '' ${unbuilt tabNeed "Swap with… · not built yet"} s ""''
-    ''"#{?${ofTab "#{window_start_flag}"},-,}Swap left#{?${ofTab "#{window_start_flag}"}, · it is the first,}" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
-    ''"#{?${ofTab "#{window_end_flag}"},-,}Swap right#{?${ofTab "#{window_end_flag}"}, · it is the last,}" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?${short tabLeast},,#{?${ofTab "#{window_start_flag}"},-,}Swap left#{?${ofTab "#{window_start_flag}"}, · it is the first,}}" < { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|-|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
+    ''"#{?${short tabLeast},,#{?${ofTab "#{window_end_flag}"},-,}Swap right#{?${ofTab "#{window_end_flag}"}, · it is the last,}}" > { swap-window -s "#{session_id}:#{DANEEL_TAB}" -t "#{session_id}:#{e|+|:${ofTab "#{window_index}"},1}" ; select-window -t "#{session_id}:#{W:,#{window_id}}" }''
     # board 26 (letter table): t is a new tab after this one (prefix t is a new window); Mark, Swap marked and New at end are gone (the
     # drag's swap replaces them). A tab that shows another machine has no t and no R: an item whose name expands to nothing is no item
     # (menu.c, read on 3.7b).

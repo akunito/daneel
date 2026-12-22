@@ -1545,8 +1545,10 @@ impl Panel {
             }
             return;
         }
-        // A very narrow panel: only open and keys; the keys hint always, open only where its key is bound.
-        if w < 45 {
+        // A very narrow panel: only open and keys; the keys hint always, open only where its key is bound. Board 48's 45 columns are the
+        // client's: its popup is all of it with a border, so the panel has 43 there (Panel release check F6: a 45-column terminal never had
+        // the 45 footer).
+        if w < 43 {
             let mut x = 1;
             let open = self.key_of("open");
             if !open.is_empty() {
@@ -2498,8 +2500,9 @@ mod tests {
             "row {at} under the box {top}..{bottom}"
         );
         drop(f);
-        // a long filter and its count
+        // a long filter and its count (the shells shown: of none listed the count is 0 of 0, F7)
         let mut p = with(&answer);
+        p.show_shells(true);
         p.key(daneel_term::Key::Char('/'));
         for c in "abcdefghijklmnopqrstuvwxyz0123456789XY".chars() {
             p.key(daneel_term::Key::Char(c));
@@ -3114,6 +3117,53 @@ mod tests {
             t.lines().next().is_some_and(|l| l.contains("missed · 0")),
             "{t}"
         );
+    }
+
+    /// Panel release check F7: the filter's count is of the panes the panel would list, not of those it never lists (a shell, shells hidden):
+    /// an agent and a shell, the agent's name typed, is `1 of 1`; with the shells shown, `1 of 2`.
+    #[test]
+    fn the_filter_counts_what_it_could_list() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[pane(1, 1, r#""done""#), pane(2, 2, "null")]
+            ),
+        );
+        for (shells, want) in [(false, "1 of 1"), (true, "1 of 2")] {
+            let mut p = with(&answer);
+            p.show_shells(shells);
+            p.key(daneel_term::Key::Char('/'));
+            for c in "w1".chars() {
+                p.key(daneel_term::Key::Char(c));
+            }
+            let t = text(&mut p, 80, 20);
+            let search = t.lines().nth(1).expect("the search line");
+            assert!(search.contains(want), "{shells}: {search}");
+        }
+    }
+
+    /// Panel release check F6: board 48's 45 columns are the client's, whose popup gives the panel 43: there the footer is the 45 one (with
+    /// `. menu`), and only under 43 open and keys.
+    #[test]
+    fn a_45_column_client_has_the_45_footer() {
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host("host-a", true, &[pane(1, 1, r#""done""#)]),
+        );
+        let mut p = with(&answer);
+        let foot = |p: &mut Panel, w| {
+            text(p, w, 18)
+                .lines()
+                .last()
+                .expect("the footer")
+                .trim()
+                .to_owned()
+        };
+        let at43 = foot(&mut p, 43);
+        assert!(at43.contains(". menu") && at43.contains("? keys"), "{at43}");
+        assert_eq!(foot(&mut p, 42), "⏎ open · ? keys");
     }
 
     /// Board 48's narrow rules hold: under 45 columns the footer is open and keys only; the hint comes after the keys, never in their place;

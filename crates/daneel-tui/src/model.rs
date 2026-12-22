@@ -951,10 +951,15 @@ impl Panel {
         let key = |h: usize, p: usize| order(h, &hosts[h].panes[p]);
         let mut waiting = Vec::new();
         let mut others = Vec::new();
+        // the panes it could list, of which the filter's "N of M" counts (Panel release check F7: the shells it never lists were counted)
+        let mut listable = 0;
         for (h, host) in hosts.iter().enumerate() {
             for (p, r) in host.panes.iter().enumerate() {
-                if (!r.agent() && !self.show_shells)
-                    || !self.hay[h][p].contains(&needle)
+                if !r.agent() && !self.show_shells {
+                    continue;
+                }
+                listable += 1;
+                if !self.hay[h][p].contains(&needle)
                     || (self.only.is_some() && rank(r.state) != self.only)
                     || self.only_host.as_ref().is_some_and(|n| *n != host.name)
                 {
@@ -1032,7 +1037,7 @@ impl Panel {
             .iter()
             .filter(|l| matches!(l, Line::Pane { .. }))
             .count();
-        self.counted = (listed, hosts.iter().map(|h| h.panes.len()).sum());
+        self.counted = (listed, listable);
         let at = self.cur.at();
         self.cur.follow(
             |s| {
