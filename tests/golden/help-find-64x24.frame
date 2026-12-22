@@ -2,7 +2,7 @@
  /  snoo                                                        |
 ────────────────────────────────────────────────────────────────|
  find                                                           |
- u         undo the last move, snooze, seen                     |
+ u         undo the last snooze, seen, rename                   |
                                                                 |
  a session                                                      |
  z         snooze 15 m · unsnooze                               |
@@ -27,10 +27,10 @@ abbbbbbaacccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaa|
 dedffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg|
 dhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-didddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddd|
+dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddd|
+didddddddddiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -43,7 +43,7 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-dhhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiidddd|
+dhhhhhhjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddd|
 dhhhhhhhedddddddeddddddddedddddddeddddddddddeddddddddddddddddddd|
 ddddddddedddddddddedddddddddddddddeddddddedddddddddddddddddddddd|
 fkflllllllllllllllllllllfffkkfllllllllllllllfffkkkflllllffffffff|
@@ -56,7 +56,7 @@ e: fg=#c49bff bg=#171b23 bold
 f: fg=#c9d1dc bg=#1b2029
 g: fg=#2f3644 bg=#171b23
 h: fg=#c9d1dc bg=#171b23 bold
-i: fg=#949dad bg=#171b23
-j: fg=#14181f bg=#82aaff bold
+i: fg=#14181f bg=#82aaff bold
+j: fg=#949dad bg=#171b23
 k: fg=#c9d1dc bg=#1b2029 bold
 l: fg=#949dad bg=#1b2029

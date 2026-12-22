@@ -6,10 +6,10 @@
  Keys             4     panel.preset        vim ▾    config  machine                                |
  Theme           20     panel · panel.keys.*  dim = not built yet     writes are atomic, comments   |
  Motion           0     panel.keys.open     Enter    default machine  kept; a linked file is never  |
- Notifications    0     open  u                                       written (exit 3)              |
+ Notifications    0     open  t                                       written (exit 3)              |
  Privacy & expo…  0     ⚠ takes it from down                                                        |
  Plugins          0       down is left with no key                    files                         |
- Advanced         0     panel.keys.down     ["u"]    local   local    e export… P import…           |
+ Advanced         0     panel.keys.down     ["t"]    local   local    e export… P import…           |
                         panel.keys.up       Up k     default machine  export: the keys section, as  |
  layers, last wins      panel.keys.view     v                         TOML, to a file you name      |
  default                panel.keys.peek     Space                     import: a file's keys become  |

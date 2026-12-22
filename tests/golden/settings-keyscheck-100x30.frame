@@ -12,7 +12,7 @@
  Advanced         0     ✓ every action has a key                      e export… P import…           |
                         ✓ letter table: every letter means one thing  export: the keys section, as  |
  layers, last wins      ✓ C-i C-m C-h are refused: a terminal sends … TOML, to a file you name      |
- default                panel.keys.down     ["u"]    local   local    import: a file's keys become  |
+ default                panel.keys.down     ["t"]    local   local    import: a file's keys become  |
  config.toml            panel.keys.up       Up k     default machine  pending changes, as a diff;   |
  config.d/*             panel.keys.view     v                         checked like keys you press   |
  machine.host-a         panel.keys.peek     Space                                                   |
