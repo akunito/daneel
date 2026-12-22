@@ -2294,9 +2294,11 @@ fn the_forced_key_never_marks_or_renames() {
         "x unseen abc",
         "x retitle abc",
         "x unrename abc",
-        // View only: a view of its own, never the key's
+        // View only: a view of its own, never the key's; Peek the same
         "x look abc",
         "daneel-agent look abc",
+        "x peek abc",
+        "daneel-agent peek abc",
     ];
     let mut real = Vec::new();
     for shell in shells() {

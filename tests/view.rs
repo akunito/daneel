@@ -248,6 +248,10 @@ fn look_shows_the_window_and_passes_no_key() {
         return;
     }
     let t = Two::new("vlook", AGENT);
+    // i ends the client outright, through a sink: a detach-client from the key ran the user's client-detached there, 2 of 2
+    let hooks = t.there.root().join("user-hooks");
+    let save = format!("run-shell 'echo detached >> {}'", hooks.display());
+    t.there.ok(&["set-hook", "-g", "client-detached", &save]);
     let line = format!(
         "DANEEL_TMUX_SOCKET={} sh {} look {} {}; echo rc $?; exec sleep 1000",
         t.there.sock(),
@@ -280,11 +284,84 @@ fn look_shows_the_window_and_passes_no_key() {
     t.here.press_when("lab:0", "SECOND", &["i"]);
     t.sees("rc 24");
     t.no_view("i");
+    assert!(
+        !t.there.ok(&["list-keys"]).contains("_keys "),
+        "the view's table is left"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
+    );
     assert_eq!(
         t.there
             .ok(&["capture-pane", "-p", "-t", "lab:1"])
             .trim_end(),
         "SECOND"
+    );
+}
+
+/// Peek (board 45, coordinator 16:05: B, the read-only attach): `peek` shows the window as `look` does, its client read-only, with a key table
+/// of the view's own: Escape and q end it with 25 (closed), Enter with 26 (open it here), v with 27 (View only), any other key reaches nothing;
+/// each time the view's session, its sinks and its table gone, and a client-detached hook of the user's never ran (a detach-client from the key
+/// ran it, 4 of 4: the agent's sinks end the client outright).
+#[test]
+fn peek_closes_or_hands_over_by_a_key() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vpeek", AGENT);
+    let hooks = t.there.root().join("user-hooks");
+    let save = format!("run-shell 'echo detached >> {}'", hooks.display());
+    t.there.ok(&["set-hook", "-g", "client-detached", &save]);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} peek {} {}; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    for (keys, rc) in [
+        (&["x", "y", "Escape"][..], "rc 25"),
+        (&["q"][..], "rc 25"),
+        (&["Enter"][..], "rc 26"),
+        (&["v"][..], "rc 27"),
+    ] {
+        t.open_line(&line);
+        t.sees("SECOND");
+        assert_eq!(
+            t.there
+                .ok(&[
+                    "list-clients",
+                    "-F",
+                    "#{client_readonly} #{client_key_table}"
+                ])
+                .trim(),
+            format!(
+                "1 {}_keys",
+                t.there
+                    .ok(&["list-clients", "-F", "#{session_name}"])
+                    .trim()
+            )
+        );
+        t.here.press_when("lab:0", "SECOND", keys);
+        t.sees(rc);
+        t.no_view(rc);
+        // cat there would have given back what reached it
+        assert_eq!(
+            t.there
+                .ok(&["capture-pane", "-p", "-t", "lab:1"])
+                .trim_end(),
+            "SECOND",
+            "{keys:?}"
+        );
+    }
+    let keys = t.there.ok(&["list-keys"]);
+    assert!(!keys.contains("_keys "), "a view's table is left: {keys}");
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap_or_default(),
+        "",
+        "a hook of the user's ran there"
     );
 }
 
