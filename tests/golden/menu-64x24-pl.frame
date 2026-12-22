@@ -1,0 +1,73 @@
+ daneel  6 need you · 5 hosts · 3 online                    esc |
+────────────────────────────────────────────────────────────────|
+ NEED YOU · asks, errors, done · oldest first                   |
+◆ ! host-a 0 review the change  asks permission             now |
+       host-a · /srv/example/web · agent · last output now      |
+  ╭─ host-a 0 review the change · asks ──────────────────╮      |
+  │ ⏎   Otwórz tutaj                                     │  now |
+  │ v   Tylko podgląd      działa tu: Enter tam przenosi │      |
+  │ spc Zerknij                                          │  now |
+  │ m   Przenieś do ▸      jeszcze tego nie ma           │  now |
+  │ f   Rozwidl tutaj…     jeszcze tego nie ma           │      |
+ h│ c   Kontynuuj tutaj    jeszcze tego nie ma           │✓1 ⧗1 |
+  │ r   Zmień nazwę…                                     │  now |
+  │ x   Oznacz widziane    nie skończył                  │      |
+ h│ z   Drzemka 15 min                                   │hin 5…|
+  │ e   Eksportuj jako ▸                                 │  now |
+ h│ Y   Kopiuj id celu                                   │      |
+ h│ @   Komputer host-a ▸                                │      |
+ h│ w   Obudź host-a       to komputer, na którym jesteś │✗1 ✓1 |
+  │ X   Zamknij widok      to nie widok: działa tutaj    │      |
+  ╰──────────────────────────────────────────────────────╯      |
+                                                                |
+                                                                |
+ ⏎ do it   ↑↓ choose   esc back to the list                     |
+
+abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
+effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
+hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
+eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
+eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmeeeeee|
+eemoooooooooooooooooooooooooooooooooooooooooooooooooooooomeeggge|
+eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmeeeeee|
+eempnnnppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
+eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrpppppppppppmeeggge|
+eempqpppqqqqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrpppppppppppmeeeeee|
+esmpqpppqqqqqqqqqqqqqqqpppprrrrrrrrrrrrrrrrrrrpppppppppppmtteuue|
+eempnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
+eempqpppqqqqqqqqqqqqqqqpppprrrrrrrrrrrrppppppppppppppppppmeeeeee|
+esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmgggggg|
+eempnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
+esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeee|
+esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeee|
+esmpqpppqqqqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmvvette|
+eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrppppmeeeeee|
+eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+pwpqqqqqpppwwpqqqqqqpppwwwpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
+
+a: fg=#c9d1dc bg=#211b30
+b: fg=#c49bff bg=#211b30 bold
+c: fg=#949dad bg=#211b30
+d: fg=#2f3644 bg=#171b23
+e: fg=#c9d1dc bg=#171b23
+f: fg=#c49bff bg=#171b23
+g: fg=#949dad bg=#171b23
+h: fg=#c49bff bg=#2a3242
+i: fg=#c9d1dc bg=#2a3242
+j: fg=#14181f bg=#ff9e64 bold
+k: fg=#c9d1dc bg=#2a3242 bold
+l: fg=#949dad bg=#2a3242
+m: fg=#c49bff bg=#1b2029
+n: fg=#c49bff bg=#1b2029 bold
+o: fg=#14181f bg=#82aaff bold
+p: fg=#c9d1dc bg=#1b2029
+q: fg=#949dad bg=#1b2029
+r: fg=#949dad bg=#1b2029 italic
+s: fg=#c9d1dc bg=#171b23 bold
+t: fg=#8fd18b bg=#171b23
+u: fg=#e6c07b bg=#171b23
+v: fg=#f27a80 bg=#171b23
+w: fg=#c9d1dc bg=#1b2029 bold
