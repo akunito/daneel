@@ -245,8 +245,10 @@ fn the_log_has_the_changes_and_no_contents() {
     l.set_state("host-a", canary);
     let _s = l.service();
     l.wait("both hosts", served);
-    l.h.stop_tmux("host-b");
+    // the agent that answers nonsense first: a poll between the two saw the server gone (agent_error), the next one the agent
+    // (agent_protocol), two changes logged (the gate, 1 of 1 in a run)
     l.h.install_agent("host-b", "#!/bin/sh\necho CANARY-51d0\n");
+    l.h.stop_tmux("host-b");
     l.wait("the failure", |v| !ok(v, "host-b"));
     std::thread::sleep(Duration::from_millis(1500)); // sleep: what the service logs over a few polls of a failing host is counted
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
