@@ -701,7 +701,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         // The tab menu's Peek: what that tab shows, in Peek's popup on the client that chose it; what went wrong said to it.
         #[cfg(feature = "client")]
-        ["peek", window] if !a.json => {
+        ["peek", window] if !a.json && window.starts_with('@') => {
             let c = load(a)?;
             let done = daneel_client::own::peek_tab(&c, window);
             if let (Err(why), Some(client)) = (&done, daneel_client::own::whose(&c)) {

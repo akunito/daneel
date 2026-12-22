@@ -2160,13 +2160,29 @@ fn peek_of_a_tab_shows_what_it_shows() {
         d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
             !t.contains(title)
         });
+        d.wait(&["capture-pane", "-p", "-t", "main:0"], |t| {
+            t.contains("rc 0")
+        });
     }
-    // the view tab's own view, and no peek's, on host-b; none here
-    let v = d.views("host-b");
-    assert_eq!(
-        v.lines().filter(|s| s.starts_with("_dnl_")).count(),
-        1,
-        "{v}"
+    // the view tab's own view, and none of the peek's (its sinks go a moment after it: audit), on host-b; none here
+    daneel_lab::until(
+        "the peek gone there",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let v = d.views("host-b");
+            let view = |s: &&str| {
+                s.strip_prefix("_dnl_")
+                    .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            let peeks = ["_25", "_26", "_27", "_25_", "_26_", "_27_"];
+            let sinks = v.lines().any(|s| peeks.iter().any(|p| s.ends_with(p)));
+            if v.lines().filter(view).count() == 1 && !sinks {
+                Ok(())
+            } else {
+                Err(v)
+            }
+        },
     );
     d.wait(&["list-sessions", "-F", "#{session_name}"], |s| {
         !s.contains("_dnl_")
