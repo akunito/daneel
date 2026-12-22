@@ -681,3 +681,52 @@ fn a_pane_that_came_meanwhile_is_not_in_the_answer() {
     d.closed();
     assert!(d.there(&w));
 }
+
+/// View only from the tab menu (board 45; Menu-inventory: v on a view's tab, none on a tab of this machine): the view's pane starts again with
+/// View only in its environment and its option, and Type into it (i) the other way. Measured on 3.8a: respawn-pane -k -e reruns the pane's
+/// start command with that environment; without -e it has none (the option says it then).
+#[test]
+fn view_only_from_the_tab_menu() {
+    let Some(d) = desk("tabro") else { return };
+    // a tab of this machine: neither item
+    let (_, p) = d.tab("exec cat");
+    d.runs(&p, "cat");
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let menu = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(
+        !menu.contains("View only") && !menu.contains("Type into it"),
+        "{menu}"
+    );
+    d.out.press_when("lab:0", "Open here", &["Escape"]);
+    d.out.wait(&SEE, |t| !t.contains("Open here"));
+    // a view's tab
+    let (w, view) =
+        d.tab("exec sh -c 'echo RO=${DANEEL_VIEW_RO-none}; exec cat' x view host-b end");
+    d.runs(&view, "cat");
+    d.here
+        .ok(&["set-option", "-w", "-t", &w, "@daneel_host", "host-b"]);
+    let shows = |what: &str| {
+        d.here
+            .wait(&["capture-pane", "-p", "-t", &view], |t| t.contains(what));
+    };
+    let ro = || {
+        d.here
+            .ok(&["display-message", "-p", "-t", &view, "#{@daneel_view_ro}"])
+            .trim()
+            .to_owned()
+    };
+    shows("RO=none");
+    d.choose("View only", "v");
+    shows("RO=1");
+    assert_eq!(ro(), "1");
+    // View only now: its menu offers the other way, not View only again
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    let menu = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(
+        menu.contains("Type into it") && !menu.contains("View only"),
+        "{menu}"
+    );
+    d.out.press_when("lab:0", "Type into it", &["i"]);
+    shows("RO=0");
+    assert_eq!(ro(), "");
+}

@@ -287,7 +287,7 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
 | Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
 | `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |
-| `v View only` in menus | The panel's row menu; the tab and pane menus: greyed "not built yet" | View only from the tab and pane menus |
+| `v View only` in menus | The panel's row menu; a view's tab menu: `v View only`, or `i Type into it` where it is View only (the view's pane starts again with its mode); none on a tab of this machine (Menu-inventory). The pane menu has no View only on the board | |
 | Bar pills `1 api⧗ 2 web✓ 3 zsh`, then `laptop4 mobile!` | Yes: a view tab's pill has the host's chip and the agent's state there (the bar, above) | |
 | `prefix g daneel · prefix a next` and `desk  16:42` | `prefix g daneel` where there is room | `prefix a next` |
 | Hosts row seconds `server ◐ 0:12  ✗1 · stale, seen 14 s ago` | `· stale` under 60 s, then by the minute: the bar is drawn again only when the line changes | The seconds, with the frame-cost decision |
