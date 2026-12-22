@@ -983,14 +983,18 @@ fn the_pane_menu_splits_a_lone_pane() {
     starts("Split ▸", false, "Split");
     starts("Swap with…", false, "-Swap with");
     starts("Split ▸", true, "-Split");
-    // and why, after " · " (Panel release check F5); a lit item says nothing more
+    // and why, after " · " (Panel release check F5); a lit item says nothing more. The words alone, as above: in the sandbox · is _ (20 of 20
+    // slowed rounds red on " · one pane")
     let ends = |label: &str, view_tab: bool, want: &str| {
         let is = pane_item_in_one_pane(bind, label, view_tab);
         assert!(is.ends_with(want), "{is:?}, not ending {want:?}");
     };
-    ends("Swap with…", false, " · one pane");
-    ends("Split ▸", true, " · a view");
-    ends("Swap with…", true, " · a view");
+    ends("Swap with…", false, " one pane");
+    ends("Split ▸", true, " a view");
+    ends("Swap with…", true, " a view");
     let lit = pane_item_in_one_pane(bind, "Split ▸", false);
-    assert!(!lit.contains(" · "), "{lit:?}");
+    assert!(
+        !lit.contains("one pane") && !lit.contains("a view"),
+        "{lit:?}"
+    );
 }
