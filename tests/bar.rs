@@ -3388,65 +3388,109 @@ fn a_toast_is_seen_on_a_full_hosts_line() {
     t(&["set-option", "-g", "status", "2"]);
     t(&["set-option", "-g", "status-format[1]", BAR_HOSTS]);
     l.h.tmux("outer", &["set-option", "-g", "window-size", "manual"]);
-    l.h.tmux(
-        "outer",
-        &["resize-window", "-t", "main:0", "-x", "40", "-y", "12"],
-    );
     let _s = l.service();
-    let line = || {
-        let f = l.h.tmux("outer", &["capture-pane", "-p", "-t", "main:0"]);
-        f.lines().last().unwrap_or("").to_owned()
-    };
-    // full: the chips run into this machine's name on the right
-    daneel_lab::until(
-        "a full hosts line",
-        Duration::from_secs(10),
-        Duration::from_millis(20),
-        || {
-            let s = line();
-            (s.contains("host-a") && s.chars().count() >= 38)
-                .then_some(())
-                .ok_or(s)
-        },
-    );
     let config = daneel_core::config::load_dir(&l.h.path("c/daneel")).expect("config");
     let runtime = l.h.runtime();
-    let clients = l.h.tmux(
-        "host-c",
-        &["list-clients", "-F", "#{client_name} #{client_width}"],
-    );
-    let narrow = clients
-        .lines()
-        .find(|c| c.ends_with(" 40"))
-        .and_then(|c| c.split(' ').next())
-        .expect("the narrow client")
-        .to_owned();
     let toast = daneel_client::toast::Toast {
         kind: daneel_client::toast::Kind::Result,
         glyph: '◆',
         subject: "seen".to_owned(),
         text: "2 web · seen".to_owned(),
     };
-    daneel_lab::until(
-        "the service takes the toast",
-        Duration::from_secs(10),
-        Duration::from_millis(50),
-        || {
-            daneel_client::send_toast(&config, &runtime, Some(&narrow), &toast)
-                .map_err(|e| e.message)
-        },
-    );
-    let seen = daneel_lab::until(
-        "the toast on the line",
-        Duration::from_secs(5),
-        Duration::from_millis(10),
-        || {
-            let s = line();
-            s.contains("◆ 2 web · seen").then(|| s.clone()).ok_or(s)
-        },
-    );
-    // the chips gave way (cut with …), the toast is whole, and nothing ran past the line's 40 columns
-    assert!(seen.contains('…') && seen.chars().count() <= 40, "{seen:?}");
+    let last = |e: bool| {
+        let args: &[&str] = if e {
+            &["capture-pane", "-pe", "-t", "main:0"]
+        } else {
+            &["capture-pane", "-p", "-t", "main:0"]
+        };
+        l.h.tmux("outer", args)
+            .lines()
+            .last()
+            .unwrap_or("")
+            .to_owned()
+    };
+    // the line to its cell, at each width (re-audit: a room a cell off either way passed a looser check): the chips cut where they do
+    // not fit, the toast whole, this machine and the clock whole at the end
+    for (w, chips) in [
+        (40, "hosts …"),
+        (44, "hosts  hos…"),
+        (48, "hosts  host-a●…"),
+    ] {
+        l.h.tmux(
+            "outer",
+            &[
+                "resize-window",
+                "-t",
+                "main:0",
+                "-x",
+                &w.to_string(),
+                "-y",
+                "12",
+            ],
+        );
+        let narrow = daneel_lab::until(
+            "the client that wide",
+            Duration::from_secs(10),
+            Duration::from_millis(20),
+            || {
+                let c = l.h.tmux(
+                    "host-c",
+                    &["list-clients", "-F", "#{client_name} #{client_width}"],
+                );
+                c.lines()
+                    .find(|c| c.ends_with(&format!(" {w}")))
+                    .and_then(|c| c.split(' ').next())
+                    .map(str::to_owned)
+                    .ok_or(c)
+            },
+        );
+        daneel_lab::until(
+            "the service takes the toast",
+            Duration::from_secs(10),
+            Duration::from_millis(50),
+            || {
+                daneel_client::send_toast(&config, &runtime, Some(&narrow), &toast)
+                    .map_err(|e| e.message)
+            },
+        );
+        let seen = daneel_lab::until(
+            "the toast on the line",
+            Duration::from_secs(5),
+            Duration::from_millis(10),
+            || {
+                let s = last(false);
+                s.contains("◆ 2 web · seen").then(|| s.clone()).ok_or(s)
+            },
+        );
+        let (head, clock) = seen.split_at(seen.len() - 5);
+        assert!(
+            head == format!("{chips}   ◆ 2 web · seen  host-c  ")
+                && clock.bytes().enumerate().all(|(i, b)| if i == 2 {
+                    b == b':'
+                } else {
+                    b.is_ascii_digit()
+                }),
+            "{w}: {seen:?}"
+        );
+        // past the cut the chip's styles end (re-audit: tmux's trim copies none after its limit, and the toast took the chip's paper and bold):
+        // at the gap before the toast nothing is bold, and its paper is not the paper the … was drawn on where the cut is inside a chip
+        let e = last(true);
+        let cut = e.find('…').expect("the …");
+        let gap = cut + '…'.len_utf8() + e[cut..].find(' ').expect("the gap") - '…'.len_utf8();
+        let bold = |s: &str| s.rfind("\x1b[1m") > s.rfind("\x1b[0m").max(s.rfind("\x1b[22m"));
+        let paper = |s: &str| {
+            s.rfind("\x1b[48;")
+                .map(|i| s[i..].split('m').next().unwrap_or("").to_owned())
+        };
+        assert!(!bold(&e[..gap]), "{w}: bold at the toast's gap: {e:?}");
+        if w > 40 {
+            assert_ne!(
+                paper(&e[..gap]),
+                paper(&e[..cut]),
+                "{w}: the chip's paper at the toast's gap: {e:?}"
+            );
+        }
+    }
 }
 
 /// Board 23: a toast for one client is on its hosts line only, one for every client on both, and each goes when its time is up.

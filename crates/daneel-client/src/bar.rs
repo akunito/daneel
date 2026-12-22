@@ -47,6 +47,22 @@ macro_rules! hosts_room {
     };
 }
 
+/// The chips beside a toast: cut only where they do not fit (tmux adds the `…` wherever the text changed, trailing styles too: re-audit),
+/// then the styles that the cut may have left out closed (format_trim_left stops at the limit and copies no `#[…]` after it: the chip's
+/// `#[norange]` and paper would run on into the toast; re-audit, read in tmux 3.8a's format-draw.c). Two styles: a comma splits a
+/// conditional.
+macro_rules! hosts_beside_toast {
+    () => {
+        concat!(
+            "#{?#{e|>|:#{w:#{E:DANEEL_HOSTS}},#{e|+|:",
+            hosts_room_raw!(),
+            ",1}},#{=/",
+            hosts_room!(),
+            "/…:#{E:DANEEL_HOSTS}},#{E:DANEEL_HOSTS}}#[norange]#[default]"
+        )
+    };
+}
+
 macro_rules! hosts_room_raw {
     () => {
         concat!(
@@ -67,9 +83,9 @@ pub const HOSTS: &str = concat!(
     "#{?#{e|<|:%s,#{DANEEL_UNTIL}},",
     "#{?",
     toast_here!(),
-    ",#{=/",
-    hosts_room!(),
-    "/…:#{E:DANEEL_HOSTS}}#[range=user|toast]  ",
+    ",",
+    hosts_beside_toast!(),
+    "#[range=user|toast]  ",
     toast_text!(),
     "#[norange],#{E:DANEEL_HOSTS}}",
     ",#[fg=#949dad]daneel is not running#[default]}#[align=right]#[fg=#949dad]#{DANEEL_SELF}#{?#{==:#{DANEEL_CLOCK},0},,  %H:%M} "

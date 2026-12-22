@@ -99,7 +99,7 @@ in
         readOnly = true;
         default = (import ./tmux/formats.nix { palette = paletteOf (cfg.settings.theme.name or "dark"); }).hosts;
         defaultText = lib.literalMD "the format of docs/configuration.md, in the colours of `settings.theme`";
-        description = "A whole line of the tmux bar: every machine, and on the right this one and the time.";
+        description = "A whole line of the tmux bar: every machine, and on the right this one and the time. Beside a toast the machines are cut to leave it room, counting on nothing else on that line.";
       };
     };
 
