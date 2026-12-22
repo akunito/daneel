@@ -128,7 +128,7 @@ fn the_menu_of_split_stays_open() {
     assert_eq!(d.here.ok(&["list-panes"]).lines().count(), 1);
 }
 
-/// Rows that the tab menu has with every item (and rules), and the pane menu: the client's own lines beyond them are `ROOM` (bar.nix `unbuilt`).
+/// Rows that the tab menu has with every item (and rules), and the pane menu: the window's lines beyond them are `ROOM` (bar.nix `room`).
 const TAB_ROWS: usize = 20;
 const PANE_ROWS: usize = 7;
 const ROOM: usize = 2;
@@ -185,7 +185,33 @@ fn the_pane_menu_drops_what_is_not_built_on_a_short_screen() {
             assert!(seen.contains(item), "{h} rows, no {item}:\n{seen}");
         }
         assert_eq!(seen.contains("Peek"), built, "{h} rows:\n{seen}");
-        d.out.press_when("lab:0", "Close pane", &["Escape"]);
-        d.out.wait(&SEE, |t| !t.contains("Close pane"));
+        // Split ▸ is the fourth row without Peek: its menu opens as the button goes down and the release must not close it
+        d.click_slipping("Split", 3, 0);
+        let mark = format!("split{h}");
+        d.here.ok(&["rename-window", "-t", "lab:0", &mark]);
+        let seen = d.out.wait(&SEE, |t| t.contains(&mark));
+        assert!(seen.contains("Right"), "{h} rows, Split's menu:\n{seen}");
+        d.out.press_when("lab:0", "Right", &["Escape"]);
+        d.out.wait(&SEE, |t| !t.contains("Right"));
+    }
+}
+
+/// A window taller than its client (window-size manual, as an ignore-size client leaves it): the client's lines decide what is left out.
+#[test]
+fn the_tab_menu_drops_what_is_not_built_where_the_window_is_taller_than_the_client() {
+    let Some(d) = desk("tabtall") else { return };
+    window_of(&d, 45, TAB_ROWS + ROOM - 1);
+    d.here.ok(&["set-option", "-g", "window-size", "manual"]);
+    d.here
+        .ok(&["resize-window", "-t", "lab:0", "-x", "45", "-y", "28"]);
+    d.here.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{window_height}"],
+        |t| t.trim() == "28",
+    );
+    d.out.press_when("lab:0", READY, &["C-b", "u"]);
+    // tmux puts the menu at the window's bottom, so its last rows are under the client's whatever is left out: the items are what is looked at
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    for item in UNBUILT {
+        assert!(!seen.contains(item), "{item}:\n{seen}");
     }
 }

@@ -106,15 +106,21 @@ let
   ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
   # its columns, for the layout: " " + " ctx " + the digits + "% "
   ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
-  # A menu of `rows` rows (items and rules as drawn) is drawn from a window of rows + 2 lines, its border; with fewer tmux draws it cut or not at
-  # all (measured on 3.8a: 17 items in 19 lines, 18 cut; the bar's lines are not the window's). The items greyed for "not built yet" are
-  # then no items (a name that expands to nothing is none, measured), the rest as it is: Open here, Respawn and Kill never depend on it.
-  unbuilt = rows: label: ''"#{?#{e|<|:#{window_height},${toString (rows + 2)}},,-${label}}"'';
+  # A menu of `rows` rows (items and rules as drawn) is drawn whole from `rows` + 2 lines, its border; one row too tall it is drawn cut, without its
+  # bottom border, and far too tall not at all (measured on 3.8a: 17 items in 19 lines, 18 cut). The room is the smaller of the window's height and the
+  # client's minus its status lines (a window may be taller than the client: window-size largest, ignore-size). `need` is a format: rows + 2.
+  # The items greyed for "not built yet" are no items there (a name that expands to nothing is none, measured); Open here, Respawn and Kill never
+  # depend on it.
+  statusLines = "#{?#{m:[2-5],#{status}},#{status},#{?#{==:#{status},off},0,1}}";
+  clientRoom = "#{e|-|:#{client_height},${statusLines}}";
+  room = "#{?#{e|<|:#{window_height},${clientRoom}},#{window_height},${clientRoom}}";
+  short = need: "#{e|<|:${room},${need}}";
+  unbuilt = need: label: ''"#{?${short need},,-${label}}"'';
   menuStyle = "-b rounded -S fg=${ui},bg=${status} -s bg=${status},fg=${text} -H bg=${active},fg=${ground},bold";
 
   pane = import ./pane.nix {
     inherit lib;
-    bar = { inherit ui ground text active dim working asks done error menuStyle unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
+    bar = { inherit ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet; };
   };
 
   drag = import ./drag.nix {
@@ -421,7 +427,8 @@ let
     asked = true;
     inherit verb yes;
   };
-  tabRows = 20;
+  # 20 rows, 19 on a view's tab (Host ▸ instead of New tab after this and Respawn)
+  tabRows = ''#{?${ofTab "#{@daneel_host}"},21,22}'';
   menuItems = lib.concatStringsSep " " [
     # board 26's order and groups (hand check D4). ⏎ is no key here: an item keyed Enter takes Enter from every row, and shows "(Enter)"
     # (measured on 3.7b and 3.8a: Enter on another row ran it). What is not built is greyed, "not built yet", one wording everywhere.

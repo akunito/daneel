@@ -65,7 +65,7 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | In the picture | Today | What is missing |
 |---|---|---|
 | ⏎ Open here | Yes: this machine's pane, or a view tab of another's; dim on a host that is off, reconnecting or that a person must fix | |
-| v View only · spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet"; left out (as every greyed "not built yet" item of the bar's and the pane's menus, the counts menu and Export) where the window is too short for the whole menu (its rows + 2 lines), Open here, Respawn and Kill never | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
+| v View only · spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet"; left out (as every greyed "not built yet" item of the tab menu, the pane menu, the counts menu and Export) where the room (the smaller of the window and the client's lines without the bar's) is under the whole menu's rows + 2, Open here, Respawn and Kill never | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
 | r Rename… | This machine's tab, in the footer line (the Rename board's editor) | Another machine's tab |
 | x Mark seen · z Snooze 15 m | Yes, as on the list (Unsnooze when it is) | Mark seen of another machine's pane (R1b) |
 | e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |

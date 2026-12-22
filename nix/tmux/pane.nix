@@ -15,7 +15,7 @@
 # and a window's own is put back by the undo.
 { lib, bar }:
 let
-  inherit (bar) ui ground text active dim working asks done error menuStyle unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
+  inherit (bar) ui ground text active dim working asks done error menuStyle short unbuilt pill bright status host hostTag ctxChip slot selection view alone aloneArgs runs sure quiet;
   # Board 21: the title row is a band of the bar's colour across the pane, the clicks chip at its right end. Measured on 3.7b: #[fill=…] carries
   # the band's colour through the space between, and #[align=right] puts the chip at the end; tmux still draws its own two cells of border
   # before the format and a corner after it, and the board's line under the active pane's band has no row to be drawn in (the border is one).
@@ -88,15 +88,20 @@ let
   below = "#{?${fits},#{popup_mouse_top},#{popup_mouse_y}}";
   fits = "#{e|<|:#{e|+|:#{popup_mouse_y},#{popup_height}},#{window_height}}";
   beside = "#{?${fits},#{popup_mouse_centre_x},#{?#{e|<|:#{e|+|:#{popup_mouse_x},#{e|+|:#{popup_width},2}},#{window_width}},#{e|+|:#{popup_mouse_x},2},#{e|-|:#{popup_mouse_x},#{e|+|:#{popup_width},1}}}}";
+  # 7 rows (Peek's rule included) and its border
+  paneNeed = "9";
   # Split's menu ends over its item, or begins under it where the pane menu is at the top of the window: the release of the click that chose it is
-  # on neither, also where the hand slipped by a row. popup_last_y is the first menu's top and this one's height, 6; Split is its fifth row.
+  # on neither, also where the hand slipped by a row. popup_last_y is the first menu's top and this one's height, 6; Split is its fifth row, the fourth where Peek is left out (the same condition).
   # A window under 11 rows has no room under it.
-  splitAt = "#{?#{||:#{e|>|:#{popup_last_y},#{popup_height}},#{e|<|:#{window_height},11}},#{e|-|:#{popup_last_y},1},#{e|+|:#{popup_last_y},7}}";
+  splitAt = "#{?#{||:#{e|>|:#{popup_last_y},#{popup_height}},#{e|<|:#{window_height},11}},#{e|-|:#{popup_last_y},1},#{e|+|:#{popup_last_y},#{?${short paneNeed},6,7}}}";
+  # Where no menu is left out the submenu is at the left edge. With Peek out the window is 8 lines or less and the submenu (clamped to rows 1 to 6)
+  # covers the Split row whatever -y is, and the release of the click chose its item there (measured: Above, 3 of 3): it begins to the right of the pane menu (popup_last_x
+  # is that menu's left edge; its longest item has 31 columns), where the release is not.
+  splitX = "#{?${short paneNeed},#{e|+|:#{popup_last_x},32},L}";
   # expanded when that menu opens, not with this one
   late = lib.replaceStrings [ "#" ] [ "##" ];
   # At most half a window with its frame, so that there is room for it beside the pointer (from 66 columns: the longest item, a ticked one, has 31).
   menuTitle = "#{=/#{e|-|:#{e|/|:#{window_width},2},8}/…:pane #{pane_index} · ${program} · ${folder}}";
-  paneRows = 7;
   menu = lib.concatStringsSep " " [
     "display-menu -O ${menuStyle}"
     ''-T "#[fg=${ui}]#[bold]${menuTitle}" -t = -x "${beside}" -y "${below}"''
@@ -104,12 +109,12 @@ let
     # greyed where it would change nothing to be seen: a program that does not ask for the mouse, its clicks not turned off
     ''"#{?#{||:#{mouse_any_flag},#{@daneel_noclicks}},,-}Clicks go to the app#{?${app},  ✓,}" M { if -F "#{@daneel_noclicks}" { set -pu -t "${id}" @daneel_noclicks } { set -p -t "${id}" @daneel_noclicks 1 } ; refresh-client -S }''
     # a pane of another machine's (board Peek, not built yet)
-    '' ${unbuilt paneRows "Peek · not built yet"} Space "" ""''
+    '' ${unbuilt paneNeed "Peek · not built yet"} Space "" ""''
     # After the release: opened at the press (display-menu -O), the release of the same click closed it (hand check, 2026-12-14). The
     # pane is not in the template: a template replaces %1 to %9 as well as %%, so `swap-pane -s %12 -t '%%'` swapped the chosen pane with
     # itself plus a 2 (measured on 3.7b: no swap, by key or by click). It goes in a hidden variable that run-shell -C reads after.
     ''"${grey single}Swap with…" s { set-environment -gh DANEEL_SWAP "${id}" ; run-shell -d 0.3 ; display-panes -d 0 "run-shell -C \"swap-pane -s '##{DANEEL_SWAP}' -t '%%' ; set-environment -gu DANEEL_SWAP\"" }''
-    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x L -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
+    ''"${grey view}Split ▸" | { display-menu -O ${menuStyle} -T "#[fg=${ui}]#[bold]split pane ##{pane_index}" -t "${id}" -x "${late splitX}" -y "${late splitAt}" "Right" r { split-window -h -t "${id}" } "Below" b { split-window -v -t "${id}" } "Left" l { split-window -hb -t "${id}" } "Above" a { split-window -vb -t "${id}" } }''
     ''"${grey single}Break out to a tab" t { break-pane -s "${id}" }''
     ""
     ''"${grey view}Close pane" X { ${sure {

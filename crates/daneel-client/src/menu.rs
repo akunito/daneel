@@ -5,7 +5,7 @@
 //! escapes the labels and the title, which are plain text here (line.rs `everything_arrives_whole`).
 //!
 //! What is not built yet stays in its place, greyed, "· not built yet" in its label (one wording, as the tab menu's "Move to ▸ · not built
-//! yet"): never a key that silently does nothing. Where the window is too short for the whole menu they are left out (`argv_for`).
+//! yet"): never a key that silently does nothing. Where the room is too short for the whole menu they are left out (`argv_for`).
 //! Colours here are the running theme's, which for what is drawn on the bar is the bar's own (lib.rs `install_bar_theme`), so the pushed parts and the bar agree.
 
 use crate::line::{PanelArgs, Popup, ShellLine, TmuxLine, Value, drawn};
@@ -21,6 +21,19 @@ const DEADLINE: Duration = Duration::from_secs(1);
 
 /// Rows that a window keeps beyond a menu's own, its border: measured on 3.8a, 17 items draw whole in 19 lines and 18 do not.
 const ROOM: u32 = 2;
+
+/// The rows a menu may use: the smaller of the window's height and the client's minus its status lines (`off`, `on` or 2 to 5), as bar.nix
+/// `room` has it; unknown is no limit.
+fn room(window: Option<&str>, client: Option<&str>, status: Option<&str>) -> u32 {
+    let num = |s: Option<&str>| s.and_then(|s| s.parse::<u32>().ok());
+    let lines = match status {
+        Some("off") => 0,
+        Some(n) => num(Some(n)).filter(|n| (2..=5).contains(n)).unwrap_or(1),
+        None => 0,
+    };
+    let window = num(window).unwrap_or(u32::MAX);
+    num(client).map_or(window, |c| window.min(c.saturating_sub(lines)))
+}
 
 /// What was right-clicked (board 28): the counts, a host's chip, the rest of the bar.
 pub enum What<'a> {
@@ -67,7 +80,7 @@ pub fn open(
             "-c",
             client,
             concat!(
-                "#{window_height}\t#{pane_id}\t",
+                "#{window_height}\t#{client_height}\t#{status}\t#{pane_id}\t",
                 crate::client_key!(),
                 "\t#{DANEEL_HIDDEN}\t#{@daneel_panel_cmd}\t#{@daneel_palette_cmd}"
             ),
@@ -75,8 +88,8 @@ pub fn open(
         DEADLINE,
     )
     .ok_or_else(|| "that client is gone".to_owned())?;
-    let mut f = got.trim_end_matches('\n').splitn(6, '\t');
-    let height = f.next().and_then(|h| h.parse().ok()).unwrap_or(u32::MAX);
+    let mut f = got.trim_end_matches('\n').splitn(8, '\t');
+    let height = room(f.next(), f.next(), f.next());
     let pane = f
         .next()
         .filter(|p| p.starts_with('%'))
@@ -177,7 +190,7 @@ pub enum Entry {
         key: &'static str,
         run: TmuxLine,
         grey: bool,
-        /// Greyed for "not built yet": left out where the client is too short for the whole menu.
+        /// Greyed for "not built yet": left out where the room (`room`) is too short for the whole menu.
         unbuilt: bool,
     },
     Line,
@@ -613,8 +626,8 @@ impl Menu {
         self.argv_for(client, x, target, u32::MAX)
     }
 
-    /// The same for a window `height` rows tall: below what the whole menu needs (`ROOM`), the items greyed for "not built yet" and the
-    /// rule beside them are left out, and every other item stays. tmux draws nothing of a menu that does not fit (measured on 3.8a).
+    /// The same for `height` rows of room: below what the whole menu needs (`ROOM`), the items greyed for "not built yet" and the
+    /// rule beside them are left out, and every other item stays. One row too tall tmux draws a menu cut, without its bottom border, and far too tall not at all (measured on 3.8a).
     pub fn argv_for(&self, client: &str, x: &str, target: &str, height: u32) -> Vec<String> {
         let short = self
             .entries
@@ -1126,6 +1139,16 @@ mod tests {
         // Notifications… is built since the missed list (2026-12-22): the counts menu has no unbuilt item, so a short one is the same
         let short = c.argv_for("c", "1", "%3", rows + ROOM - 1);
         assert_eq!(short, c.argv("c", "1", "%3"));
+    }
+
+    /// A window taller than its client (ignore-size, window-size largest): the client's lines without the bar's are the room.
+    #[test]
+    fn the_room_is_the_smaller_of_window_and_client() {
+        assert_eq!(room(Some("19"), Some("20"), Some("on")), 19);
+        assert_eq!(room(Some("28"), Some("21"), Some("2")), 19);
+        assert_eq!(room(Some("28"), Some("21"), Some("off")), 21);
+        assert_eq!(room(Some("10"), Some("21"), Some("on")), 10);
+        assert_eq!(room(None, None, None), u32::MAX);
     }
 
     /// Audit of R3: tmux ends a command at a word's last `;`.
