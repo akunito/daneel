@@ -458,6 +458,8 @@
           lab-hermetic-negative = mkCheck "lab-hermetic-negative" (rust ++ [ tools.tmux ]) ''
             export DANEEL_DECOY_TMP=1 DANEEL_REQUIRE_TMUX=1
             hermetic() { TMUX=/nonexistent,1,0 scripts/check-lab-hermetic sh -c "$1" 2>"$TMPDIR/err"; }
+            # kill-server returns before that server has gone: a new-session at once reached it dying ("server exited unexpectedly", once on a
+            # busy builder, 2026-12-22), so the decoy that starts another one waits, at most 5 s, until nobody answers there (no pipe: the table splits at a bar).
             hermetic true || { cat "$TMPDIR/err" >&2; exit 1; }
             hermetic '[ -z "''${TMUX:-}" ]' || { echo "TMUX goes through" >&2; exit 1; }
             rc=0; hermetic 'exit 3' || rc=$?; [ "$rc" = 3 ] || { echo "the command's exit code 3 came back as $rc" >&2; exit 1; }
@@ -473,7 +475,7 @@
             tmux show-messages >/dev/null|show-messages
             tmux set -g @x 1; for i in $(seq 1100); do tmux show-messages; done >/dev/null|the log lost the first
             tmux set -g @x 1; tmux set -g message-limit 1; tmux show-messages >/dev/null|the log lost the first
-            tmux kill-server; tmux new-session -d -s live /bin/sh|another server
+            tmux kill-server; i=0; until case $(tmux has-session 2>&1) in *'no server running'*) true ;; *) false ;; esac; do i=$((i+1)); [ "$i" -ge 100 ] && break; sleep 0.05; done; tmux new-session -d -s live /bin/sh|another server
             daneel-agent hello; true|1 daneel-agent hello
             EOF
             [ ! -e "/tmp/tmux-$(id -u)/default" ] || { echo "the decoy's link is left" >&2; exit 1; }
