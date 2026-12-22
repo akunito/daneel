@@ -70,6 +70,10 @@ pub enum Then {
     NewAt(Option<String>, String),
     /// The host menu's Doctor: in a popup of its own, once the panel's has closed.
     Doctor,
+    /// The host menu's Settings for HOST…: the settings popup at its hosts section, once the panel's has closed.
+    Settings,
+    /// The host menu's What to do…: that host's fix popup, once the panel's has closed.
+    Fix(String),
     /// The host menu's Rename (alias)…: tmux's prompt for that host, once the panel's popup has closed.
     Alias(String),
     /// The host menu's Hide from bar (true) or Show in bar (false), for this client.

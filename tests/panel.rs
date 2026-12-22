@@ -980,6 +980,103 @@ fn the_panes_of_this_machine() {
     );
 }
 
+/// Host ▸ in the panel does what the bar's host chip menu does: "Settings for HOST…" opens the settings popup at its hosts section once the
+/// panel's popup has closed, and "What to do…" (a host a person must fix) opens that host's fix popup. The panel runs in a popup of a client
+/// that is really attached, as the people who press these keys have it.
+#[test]
+fn the_host_menu_opens_settings_and_what_to_do() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("hostm", 110, 30, CONFIG);
+    let runtime = s.root().join("r");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    let pid = s.ok(&["display-message", "-p", "#{pid}"]);
+    let pane = |id: &str, name: &str, state: &str| {
+        format!(
+            r#"{{"session":"lab","window":1,"pane_id":{id},"window_name":"{name}","command":"claude","state":"{state}","path":"/","title":"t","activity":5}}"#
+        )
+    };
+    let answer = format!(
+        r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{{"pid":{},"start_time":1}},"panes":[{}]}},{{"host":"host-b","error":{{"code":"host_auth","message":"refused"}},"current":true,"age_ms":1,"server":{{"pid":42,"start_time":99}},"panes":[{}]}}]}}"#,
+        pid.trim(),
+        pane("1", "mine", "idle"),
+        pane("5", "remote", "blocked")
+    );
+    let fake = Fake::start(&runtime, &answer);
+    // what the popups that the panel asks for read (they start in the lab server's environment)
+    s.ok(&[
+        "set-environment",
+        "-g",
+        "XDG_CONFIG_HOME",
+        &format!("{}/c", s.root().display()),
+    ]);
+    s.ok(&[
+        "set-environment",
+        "-g",
+        "XDG_RUNTIME_DIR",
+        &runtime.display().to_string(),
+    ]);
+    let script = s.root().join("panel.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel\nsleep 0.3\n",
+            s.root().display(),
+            runtime.display(),
+            env!("CARGO_BIN_EXE_daneel"),
+        ),
+    )
+    .expect("write");
+    let popup = format!(
+        "display-popup -E -w 90% -h 90% -e DANEEL_CLIENT=#{{client_name}} 'sh {}'",
+        script.display()
+    );
+    s.ok(&["bind-key", "g", "run-shell", "-C", &popup]);
+    let out = Server::start("hostmout");
+    let attach = format!(
+        "env -u TMUX -u TMUX_PANE tmux -u -S {} attach -t lab",
+        s.sock()
+    );
+    out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
+    let screen =
+        |want: &str| out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| t.contains(want));
+    // the panel's own menu: the host-b row is first (it asks); `.` opens the row menu, `@` its Host ▸
+    s.wait(&["list-clients", "-F", "#{client_name}"], |c| !c.is_empty());
+    out.press_when("lab:0", "$", &["C-b", "g"]);
+    out.press_when("lab:0", "remote", &["."]);
+    out.press_when("lab:0", "Copy target id", &["@"]);
+    let seen = screen("What to do…");
+    assert!(
+        seen.contains("Settings for host-b…") && seen.contains("host-b — a person must fix it"),
+        "{seen}"
+    );
+    // Settings: the panel's popup goes, the settings come at hosts
+    out.press_when("lab:0", "Settings for host-b…", &[","]);
+    let seen = screen("settings");
+    assert!(!seen.contains("Settings for host-b…"), "{seen}");
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("daneel settings › hosts")
+    });
+    // What to do: the fix popup of host-b, the second on the bar
+    out.press_when("lab:0", "daneel settings › hosts", &["Escape"]);
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        !t.contains("settings")
+    });
+    out.press_when("lab:0", "$", &["C-b", "g"]);
+    out.press_when("lab:0", "remote", &["."]);
+    out.press_when("lab:0", "Copy target id", &["@"]);
+    out.press_when("lab:0", "What to do…", &["w"]);
+    out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("─ what to do ─") && !t.contains("What to do…")
+    });
+    drop(fake);
+}
+
 /// Board 29: the row menu's items that act, in a real tmux. `.` then `Y` puts the target id in tmux's buffer; `X` closes the tab here that
 /// shows another machine's pane, and on this machine's it is dim and says why; `r` renames this machine's tab.
 #[test]

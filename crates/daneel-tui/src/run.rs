@@ -368,6 +368,21 @@ pub fn run(
                             Ok(()) => return Ok(()),
                             Err(why) => panel.say(why),
                         },
+                        Then::Settings => match own::settings_later(&mine) {
+                            Ok(()) => return Ok(()),
+                            Err(why) => panel.say(why),
+                        },
+                        // its place on the bar, as `daneel fix @N` counts
+                        Then::Fix(host) => {
+                            let Some(at) = mine.enabled_hosts().position(|h| h.name == host) else {
+                                panel.say("that machine is not in this configuration");
+                                continue;
+                            };
+                            match own::fix_later(&mine, at + 1) {
+                                Ok(()) => return Ok(()),
+                                Err(why) => panel.say(why),
+                            }
+                        }
                         // a name of this configuration only: it goes into a tmux command
                         Then::Alias(host) => {
                             let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {

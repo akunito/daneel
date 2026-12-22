@@ -68,6 +68,10 @@ pub(crate) enum Does {
     Alias,
     /// Hide from bar, or Show in bar where it is hidden (this client's bar).
     Hide,
+    /// Settings for HOST…: the settings popup at its hosts section, once the panel's has gone.
+    Settings,
+    /// What to do…: `daneel fix --popup` for a host a person must fix.
+    Fix,
     /// Greyed: not built yet.
     Nothing,
 }
@@ -488,14 +492,6 @@ impl Panel {
             Sub::Host => {
                 let s = state_of(h, self.own.name.as_deref());
                 let n = self.label(&h.name);
-                let later = |key, label: String| {
-                    Some(Item {
-                        key,
-                        label: Cow::Owned(label),
-                        why: Some(Cow::Borrowed(NOT_BUILT)),
-                        does: Does::Nothing,
-                    })
-                };
                 // the chip menu's labels (daneel_client::menu::host), with the host's name
                 let mut v = vec![
                     it(
@@ -512,6 +508,10 @@ impl Panel {
                         does: Does::New,
                     }),
                 ];
+                // board 44: only where a person must act (the chip menu gives it no key; the panel's `w`)
+                if s == HostState::Auth {
+                    v.insert(1, it("w", Cow::Borrowed("What to do…"), Does::Fix));
+                }
                 if matches!(
                     s,
                     HostState::Reconnecting | HostState::Auth | HostState::Off
@@ -529,7 +529,11 @@ impl Panel {
                     };
                     v.push(it("H", Cow::Borrowed(l), Does::Hide));
                 }
-                v.push(later(",", format!("Settings for {n}…")));
+                v.push(it(
+                    ",",
+                    Cow::Owned(format!("Settings for {n}…")),
+                    Does::Settings,
+                ));
                 v
             }
         }
@@ -610,6 +614,14 @@ impl Panel {
             }
             Does::New => Then::New(host),
             Does::Doctor => Then::Doctor,
+            Does::Settings => {
+                self.close_menu();
+                Then::Settings
+            }
+            Does::Fix => {
+                self.close_menu();
+                Then::Fix(host)
+            }
             Does::Alias => Then::Alias(host),
             Does::Hide => {
                 self.close_menu();
@@ -1239,6 +1251,53 @@ mod tests {
                 format: "txt"
             }
         );
+    }
+
+    /// The host menu's "Settings for HOST…" (the chip menu's `,`) and, where a person must fix the host, "What to do…" (`w`): enabled, each
+    /// its own `Then`, and "What to do…" only under the chip menu's condition.
+    #[test]
+    fn the_host_menu_has_settings_and_what_to_do() {
+        let item = |p: &Panel, label: &str| {
+            p.sub_items(Sub::Host)
+                .iter()
+                .flatten()
+                .find(|i| i.label.starts_with(label))
+                .map(|i| (i.key, i.why.as_ref().map(|w| w.to_string())))
+        };
+        for (host, pane) in [("host-a", 1), ("host-b", 5), ("host-c", 7)] {
+            let p = on(host, pane);
+            assert_eq!(
+                item(&p, "Settings for"),
+                Some((",", None)),
+                "{host}: settings is there, and enabled"
+            );
+            assert_eq!(item(&p, "What to do"), None, "{host}: nobody must fix it");
+        }
+        let mut b = on("host-b", 5);
+        b.key(Key::Char('@'));
+        assert_eq!(b.key(Key::Char(',')), Then::Settings);
+        assert!(b.menu.is_none(), "the panel goes, the popup comes");
+        // a host that a person must fix
+        let auth = ANSWER.replace(
+            r#"{"host":"host-b","current":true,"age_ms":1,"#,
+            r#"{"host":"host-b","error":{"code":"host_auth","message":"refused"},"current":true,"age_ms":1,"#,
+        );
+        assert_ne!(auth, ANSWER);
+        let mut b = on("host-b", 5);
+        b.news(
+            from_wire(&daneel_json::parse(&auth).expect("JSON")).expect("an answer"),
+            0,
+        );
+        assert_eq!(item(&b, "What to do"), Some(("w", None)));
+        b.key(Key::Char('@'));
+        let t = text(&mut b, 100, 40);
+        assert!(
+            t.contains("host-b — a person must fix it") && t.contains("What to do…"),
+            "{t}"
+        );
+        assert_eq!(b.key(Key::Char('w')), Then::Fix("host-b".to_owned()));
+        b.key(Key::Char('@'));
+        assert_eq!(b.key(Key::Char(',')), Then::Settings);
     }
 
     /// Audit D4c: the submenu's choice is its item, not its place, when news changes the list; a click is read only against the level that

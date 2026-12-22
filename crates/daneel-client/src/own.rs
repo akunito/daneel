@@ -379,10 +379,29 @@ pub fn panel_for(config: &Config, name: &str) -> Result<Option<std::process::Chi
 /// place (the panel would end by losing its terminal), and `run-shell -b -C -d 0.3 "display-popup -c CLIENT …"` from a popup's program
 /// opens it once that popup has gone. The delay lets the panel end by itself first; doctor's popup comes either way.
 pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
-    let client = client(config)?;
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    let popup = TmuxLine::popup_on(&crate::menu::doctor_popup(program), &client.name);
+    popup_later(config, &crate::menu::doctor_popup(program))
+}
+
+/// The host menu's "Settings for HOST…" from the panel: the settings popup at its hosts section, once the panel's has closed (as `doctor_later`).
+pub fn settings_later(config: &Config) -> Result<(), &'static str> {
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    popup_later(config, &crate::menu::settings_popup(program, "hosts"))
+}
+
+/// The host menu's "What to do…" from the panel: `daneel fix --popup @at`, once the panel's popup has closed (as `doctor_later`). `at` is the
+/// host's place on the bar, from 1.
+pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
+    let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
+    let program = program.to_str().ok_or("cannot tell where daneel is")?;
+    popup_later(config, &crate::menu::fix_popup(program, at))
+}
+
+fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
+    let client = client(config)?;
+    let popup = TmuxLine::popup_on(popup, &client.name);
     let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
