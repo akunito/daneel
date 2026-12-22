@@ -196,6 +196,7 @@ view_on() {
 	window=${found%% *}
 	from=${found#* }
 	view=_dnl_$named
+	reap "$1" "$2"
 	# the index as it is now in the session that has the pane: in the view's own the window is always the first
 	[ "$asked" != where ] ||
 		VIEW_TITLE="$VIEW_TITLE|#{S:#{?#{==:#{session_id},$from},#{W:#{?#{==:#{window_id},$window},#{window_index},}},}} $VIEW_FOLDER"
@@ -262,6 +263,7 @@ view_on() {
 				set-option -t "=$sink:" key-table "$none" \; \
 				set-option -t "=$sink:" detach-on-destroy on \; \
 				set-option -t "=$sink:" destroy-unattached off \; \
+				set-option -t "=$sink:" @dnl_agent "$$" \; \
 				set-hook -t "=$sink:" client-attached '' \; \
 				set-hook -t "=$sink:" client-detached '' \; \
 				set-hook -t "=$sink:" session-renamed "kill-session -t '=${sink}_'" \; \
@@ -280,6 +282,7 @@ view_on() {
 		set-option -t "=$view:" prefix2 None \; \
 		set-option -t "=$view:" detach-on-destroy on \; \
 		set-option -t "=$view:" destroy-unattached off \; \
+		set-option -t "=$view:" @dnl_agent "$$" \; \
 		set-option -t "=$view:" set-titles on \; \
 		set-option -t "=$view:" set-titles-string "$VIEW_TITLE" \; \
 		set-hook -t "=$view:" client-detached "kill-session -t '=$view:'" \; \
@@ -318,6 +321,40 @@ end_sinks() {
 	done
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
 	$limit tmux -N "$1" "$2" unbind-key -a -T "$table" \; unbind-key -a -T "$none" 2>/dev/null
+}
+
+# What an agent killed outright (SIGKILL, OOM) left: it never ended its view, so the view, its sinks and its two tables stayed, unattached (measured
+# on 3.8a, tests/view.rs: after its client went by a key, and by a hangup; the next view left them). Each view and sink holds its agent's pid
+# (@dnl_agent, from this shell, which waits in attach-session): one whose agent is gone and that no client is attached to is renamed as its agent
+# would have (its own session-renamed ends it, and none of the user's hooks runs), a sink only while its view is unattached too, and a view's
+# tables go with it. A pid used again keeps them: the safe side. The agent shares the server's pid namespace; one in another would look gone, and
+# its view is then kept by its client, attached, and its sinks by the view.
+# shellcheck disable=SC2329 # view_on runs it, through on_server
+reap() {
+	# shellcheck disable=SC2086 # $limit is a command and its arguments
+	all=$($limit tmux -N "$1" "$2" list-sessions -f '#{m:_dnl_*,#{session_name}}' -F '#{session_name} #{session_attached} #{@dnl_agent}' 2>/dev/null) || return 0
+	on=' '
+	for s in $(printf '%s\n' "$all" | while read -r n a _; do [ "$a" = 0 ] || printf '%s\n' "$n"; done); do on="$on$s "; done
+	printf '%s\n' "$all" | while read -r s a p; do
+		case $s in '' | *_) continue ;; esac
+		case $p in '' | *[!0-9]*) continue ;; esac
+		[ "$a" = 0 ] || continue
+		kill -0 "$p" 2>/dev/null && continue
+		case $s in *_2[4-7]) case $on in *" ${s%_*} "*) continue ;; esac ;; esac
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		$limit tmux -N "$1" "$2" rename-session -t "=$s:" "${s}_" 2>/dev/null
+		case $s in
+		*_2[4-7]) ;;
+		*)
+			# each on its own: a table that is not there is an error, which would stop the rest
+			# shellcheck disable=SC2086 # $limit is a command and its arguments
+			$limit tmux -N "$1" "$2" unbind-key -a -T "${s}_keys" 2>/dev/null
+			# shellcheck disable=SC2086 # $limit is a command and its arguments
+			$limit tmux -N "$1" "$2" unbind-key -a -T "${s}_none" 2>/dev/null
+			;;
+		esac
+	done
+	return 0
 }
 
 view() {

@@ -1704,3 +1704,92 @@ fn a_record_line_that_is_not_one_is_skipped() {
     ]);
     assert_eq!(view_count(&t.here), before);
 }
+
+/// An agent killed outright (SIGKILL, OOM) never ends its view: the view, its sinks and its two tables stayed, unattached, after its client went by a
+/// key (measured on 3.8a; by a hangup the same), and the next view left them. The next view's agent ends them: each holds its agent's pid.
+#[test]
+fn what_an_agent_killed_outright_left_goes_with_the_next_view() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vkill", AGENT);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} peek {} {}; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    let ours = || {
+        t.there
+            .ok(&["list-sessions", "-F", "#{session_name}"])
+            .lines()
+            .filter(|s| s.starts_with("_dnl_"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let tables = || {
+        t.there
+            .ok(&["list-keys", "-a"])
+            .lines()
+            .filter(|l| l.contains("_dnl_"))
+            .count()
+    };
+    t.open_line(&line);
+    t.sees("SECOND");
+    let client = t.there.ok(&["list-clients", "-F", "#{client_pid}"]);
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "ppid=", "-p", client.trim()])
+        .output()
+        .expect("ps");
+    let agent = String::from_utf8(ps.stdout).expect("UTF-8");
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", agent.trim()])
+        .status()
+        .expect("kill");
+    assert!(killed.success());
+    t.sees("rc 137");
+    // its client goes by its key, killed by the sink, and nothing ends the rest
+    t.here.press_when("lab:0", "SECOND", &["q"]);
+    t.there.wait(&["list-clients"], |c| c.trim().is_empty());
+    let left = ours();
+    assert_eq!(left.len(), 4, "a view and three sinks: {left:?}");
+    assert!(tables() > 0);
+    // one whose agent lives (this test's pid) stays, unattached as it is
+    t.there
+        .ok(&["new-session", "-d", "-s", "_dnl_9991", "exec sleep 1000"]);
+    let me = std::process::id().to_string();
+    t.there
+        .ok(&["set-option", "-t", "=_dnl_9991:", "@dnl_agent", &me]);
+    // the next view
+    t.open_line(&line);
+    t.sees("SECOND");
+    daneel_lab::until(
+        "the first view's leftovers gone",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let now = ours();
+            if left
+                .iter()
+                .any(|s| now.iter().any(|n| n.starts_with(s.as_str())))
+            {
+                Err(format!("{now:?}"))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    let now = ours();
+    assert_eq!(
+        now.len(),
+        5,
+        "the new view, its sinks and the living one: {now:?}"
+    );
+    assert!(now.iter().any(|s| s == "_dnl_9991"), "{now:?}");
+    t.there.ok(&["kill-session", "-t", "=_dnl_9991"]);
+    t.here.press_when("lab:0", "SECOND", &["q"]);
+    t.sees("rc 25");
+    t.no_view("rc 25");
+    assert_eq!(tables(), 0, "no table of either view");
+}
