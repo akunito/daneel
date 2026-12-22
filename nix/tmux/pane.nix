@@ -97,8 +97,10 @@ let
   # Where no menu is left out the submenu is at the left edge. Where Peek is out (a window of 8 lines or less, or a client short enough for it)
   # the submenu, clamped to rows 1 to 6, covers the Split row whatever -y is, and the release of the click chose its item there (measured: Above,
   # 3 of 3). It then opens beside the pane menu: to its right (popup_last_x is that menu's left edge; its longest item has 31 columns) where it fits
-  # in the window, else to its left, else (no room on either side) against the window's right edge, where it covers least of the menu. A submenu that tmux pulls back from the edge covers the
-  # right end of the Split row, and a press there was lost (measured at 80 and 45 columns).
+  # in the window, else to its left, else (no room on either side) against the window's right edge, where it covers least of the menu. Before this, a submenu that tmux pulled back from the edge covered the right end of the
+  # Split row and a press there was lost (measured at 80 and 45 columns). Left now, measured on 3.8a at 45 columns: a 26-wide
+  # menu and a 16-wide submenu leave no side with room, so the last 3 columns of the Split row lose a press (the submenu closes,
+  # nothing runs; | works). The menu flush against the side away from the pointer would leave room down to about 42 columns.
   splitX = "#{?${short paneNeed},#{?#{e|<=|:#{e|+|:#{popup_last_x},#{e|+|:32,#{popup_width}}},#{window_width}},#{e|+|:#{popup_last_x},32},#{?#{e|>=|:#{popup_last_x},#{popup_width}},#{e|-|:#{popup_last_x},#{popup_width}},#{e|-|:#{window_width},#{popup_width}}}},L}";
   # expanded when that menu opens, not with this one
   late = lib.replaceStrings [ "#" ] [ "##" ];
