@@ -112,8 +112,7 @@ impl Two {
         std::fs::create_dir_all(&bin).expect("mkdir");
         for (tool, says) in [("ps", ps.to_owned()), ("date", now.to_string())] {
             let path = bin.join(tool);
-            std::fs::write(&path, format!("#!/bin/sh\nprintf '%s\\n' '{says}'\n")).expect("write");
-            daneel_lab::assert_ok(&self.there.sh(&format!("chmod +x '{}'", path.display())));
+            daneel_lab::write_program(&path, &format!("#!/bin/sh\nprintf '%s\\n' '{says}'\n"));
         }
         let line = format!(
             "PATH='{}':$PATH DANEEL_TMUX_SOCKET={} sh {} close {} '{name}'; echo rc $?",
@@ -666,17 +665,13 @@ fn a_hangup_leaves_nothing_running_when_the_server_hangs() {
     let bin = t.there.root().join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let fake = bin.join("tmux");
-    std::fs::write(
+    daneel_lab::write_program(
         &fake,
-        format!(
+        &format!(
             "#!/bin/sh\ncase \" $* \" in *\" rename-session \"*) while :; do sleep 1; done ;; esac\nexec {} \"$@\"\n",
             real.trim()
         ),
-    )
-    .expect("write");
-    let mut mode = std::fs::metadata(&fake).expect("stat").permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
-    std::fs::set_permissions(&fake, mode).expect("chmod");
+    );
     let line = format!(
         "PATH={}:$PATH DANEEL_TMUX_TIMEOUT=1 {}",
         bin.display(),
@@ -1395,16 +1390,10 @@ fn stand_in(server: &Server) -> String {
     let bin = server.root().join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let program = bin.join("daneel");
-    std::fs::write(
+    daneel_lab::write_program(
         &program,
         "#!/bin/sh\nprintf 'SHOWS %s RO=%s\\n' \"$*\" \"${DANEEL_VIEW_RO-}\"\nexec cat\n",
-    )
-    .expect("write");
-    std::process::Command::new("chmod")
-        .arg("755")
-        .arg(&program)
-        .status()
-        .expect("chmod");
+    );
     program.to_str().expect("UTF-8").to_owned()
 }
 

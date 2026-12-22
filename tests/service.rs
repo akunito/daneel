@@ -226,7 +226,8 @@ fn a_host_for_a_person_is_parked_until_something_changes() {
     std::fs::create_dir_all(l.h.path(".ssh")).expect("mkdir");
     std::fs::write(l.h.path(".ssh/known_hosts"), "# changed\n").expect("write");
     tried("a change of known_hosts", before);
-    daneel_lab::write_program(&agent, &good);
+    // written beside it and renamed over it: host-a is tried meanwhile (audit)
+    l.h.install_agent("host-a", &good);
     let o = l.daneel(&["connect", "host-a"]).output().expect("spawn");
     assert!(o.status.success(), "{o:?}");
     l.wait("mended", |v| ok(v, "host-a"));

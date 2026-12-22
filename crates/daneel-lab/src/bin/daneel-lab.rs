@@ -36,6 +36,7 @@ const HELP: &str = "usage: daneel-lab [--json] COMMAND
   down                    stop everything, remove the lab, check that nothing is left
 
 DANEEL_LAB_NAME=NAME ([a-z0-9], 1 to 8): a lab of that name, beside the others; every command then works on that one.
+Unset or empty: the default lab.
 
 Exit status: 0 done, 1 failed, 2 wrong usage.";
 

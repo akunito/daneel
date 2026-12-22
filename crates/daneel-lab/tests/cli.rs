@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
+/// The default lab: a DANEEL_LAB_NAME of the shell that runs the tests (a lab of a release check) is none of this test's (audit).
 fn lab(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_daneel-lab"))
         .args(args)
+        .env_remove("DANEEL_LAB_NAME")
         .current_dir(cwd)
         .output()
         .expect("spawn daneel-lab")
@@ -58,12 +60,7 @@ fn up_and_down_and_how_they_fail() {
     let base = daneel_lab::LabRoot::new("clitest");
     std::fs::create_dir_all(base.path()).expect("mkdir");
     let fake = base.path().join("daneel");
-    std::fs::write(&fake, "#!/bin/sh\nwhile :; do sleep 1; done\n").expect("write");
-    std::process::Command::new("chmod")
-        .args(["+x"])
-        .arg(&fake)
-        .status()
-        .expect("chmod");
+    daneel_lab::write_program(&fake, "#!/bin/sh\nwhile :; do sleep 1; done\n");
     let fake_s = fake.to_str().expect("utf-8");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
 
@@ -135,6 +132,7 @@ fn up_and_down_and_how_they_fail() {
     // an up killed while its servers start: down finds it and removes it
     let mut up = Command::new(env!("CARGO_BIN_EXE_daneel-lab"))
         .args(["up", "--daneel", fake_s])
+        .env_remove("DANEEL_LAB_NAME")
         .current_dir(base.path())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -196,6 +194,20 @@ fn two_named_labs_side_by_side() {
         let o = named(bad, &["up", "--daneel", fake_s]);
         assert_eq!(o.status.code(), Some(2), "{bad}: {}", said(&o));
     }
+    // a panic on the way leaves neither lab up (audit: the next run found "a lab is up already")
+    struct Down(PathBuf);
+    impl Drop for Down {
+        fn drop(&mut self) {
+            for n in ["tw1", "tw2"] {
+                let _ = Command::new(env!("CARGO_BIN_EXE_daneel-lab"))
+                    .arg("down")
+                    .env("DANEEL_LAB_NAME", n)
+                    .current_dir(&self.0)
+                    .output();
+            }
+        }
+    }
+    let _down = Down(base.path().to_owned());
     let root_of = |name: &str| {
         PathBuf::from(
             std::fs::read_to_string(pointer_of(name))

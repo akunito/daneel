@@ -536,12 +536,8 @@ fn a_script_is_no_idle_shell() {
     // a builtin alone, so that there is no other program to see
     let fifo = d.here.root().join("fifo");
     let text = format!("#!/bin/sh\necho building\nread x <'{}'\n", fifo.display());
-    std::fs::write(&script, text).expect("write");
-    daneel_lab::assert_ok(&d.here.sh(&format!(
-        "chmod +x '{}'; mkfifo '{}'",
-        script.display(),
-        fifo.display()
-    )));
+    daneel_lab::write_program(&script, &text);
+    daneel_lab::assert_ok(&d.here.sh(&format!("mkfifo '{}'", fifo.display())));
     let line = script.to_str().expect("UTF-8");
     // an editor that was put aside with Ctrl-Z is behind an idle shell, with what was not saved
     for (typed, waits, stop, asks) in [
