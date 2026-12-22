@@ -240,16 +240,21 @@ for t in $TMUXES; do
   tm select-pane -t "$vp" -T 'busy|web|4 mobile'; nm=$(tm display -p -t "$vp" '#{E:window-status-format}'); tm select-pane -t "$vp" -T ''
   case $nm in *'|4'*|*mobile*) echo "$t: a view tab's name: $nm" >&2; exit 1 ;; *' web'*) ;; *) echo "$t: a view tab without its name: $nm" >&2; exit 1 ;; esac
   # R1b: the pill of a view tab is the other machine's state, from the title its view writes (STATE|NAME, the agent's VIEW_TITLE: that
-  # machine's @claude as it is), and that machine's chip, in the same pill; read as the bar reads it, the window with the view's pane active.
+  # machine's @claude as it is), and that machine's chip, in the same pill; read from the window (the pill when it is not the current tab),
+  # with the view's pane active.
   # Its words map as a pane of here's do (claudeState): the drawn pill of blocked:permission is ask's, of working busy's (audit of R1b: they
   # drew no mark), and each of those draws a mark that a pill without a state has not.
   tm select-pane -t "$vp"
   rp() { tm select-pane -t "$vp" -T "$1"; printf '%s %s' "$(tm display -p -t main:v '#{E:@daneel_tab_state}')" "$(tm display -p -t main:v '#{E:window-status-format}')"; }
   ra=$(rp 'ask|web'); rq=$(rp 'blocked:permission|web'); rk=$(rp 'blocked|web'); rb=$(rp 'busy|web'); rw=$(rp 'working|web'); rd=$(rp 'done|web'); rn=$(rp '|web')
+  # with a pane of here active, the tab says that pane's agent, not the view's (the README says so; re-review of R1b: nothing held it)
+  tm select-pane -t "$vp" -T 'ask|web'; tm select-pane -t "$sp"; ro=$(tm display -p -t main:v '#{E:@daneel_tab_state}')
+  tm set -p -t "$sp" @claude blocked:permission; rs=$(tm display -p -t main:v '#{E:@daneel_tab_state}'); tm set -pu -t "$sp" @claude
   tm select-pane -t "$vp" -T ''; tm select-pane -t "$sp"
+  [ "$ro/$rs" = /ask ] || { echo "$t: a view tab with a pane of here active, its agent none / asks: $ro/$rs" >&2; exit 1; }
   case "${ra%% *}/${rq%% *}/${rk%% *}/${rb%% *}/${rw%% *}/${rd%% *}/${rn%% *}" in ask/ask/ask/busy/busy/done/) ;; *)
     echo "$t: a view tab's state from its machine: ${ra%% *}/${rq%% *}/${rk%% *}/${rb%% *}/${rw%% *}/${rd%% *}/${rn%% *}" >&2; exit 1 ;; esac
-  [ "${rq#* }" = "${ra#* }" ] && [ "${rk#* }" = "${ra#* }" ] && [ "${rw#* }" = "${rb#* }" ] || { echo "$t: a view tab's pill differs for one state's words: $rq / $ra" >&2; exit 1; }
+  [ "${rq#* }" = "${ra#* }" ] && [ "${rk#* }" = "${ra#* }" ] && [ "${rw#* }" = "${rb#* }" ] || { echo "$t: a view tab's pill differs for one state's words: blocked:permission $rq / blocked $rk / ask $ra / working $rw / busy $rb" >&2; exit 1; }
   for r in "$ra" "$rb" "$rd"; do [ "${r#* }" != "${rn#* }" ] || { echo "$t: a view tab's pill draws no mark for ${r%% *}: $r" >&2; exit 1; }; done
   for r in "$ra" "$rb" "$rn"; do printf '%s' "$r" | grep -qF 'hostb' || { echo "$t: a view tab's pill without its machine's chip: $r" >&2; exit 1; }; done
   tm set -p -t "$sp" @claude blocked:permission; tm select-pane -t "$sp" -T 'docs | api'
