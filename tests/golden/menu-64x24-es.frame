@@ -7,9 +7,9 @@
   │ ⏎   Abrir aquí                                             │|
   │ v   Solo ver              se ejecuta aquí: Intro va a él   │|
   │ spc Ojear                                                  │|
-  │ m   Mover a ▸             aún no está hecho                │|
-  │ f   Bifurcar aquí…        aún no está hecho                │|
- h│ c   Continuar aquí        aún no está hecho                │|
+  │ m   Mover a ▸             aún no disponible                │|
+  │ f   Bifurcar aquí…        aún no disponible                │|
+ h│ c   Continuar aquí        aún no disponible                │|
   │ r   Renombrar…                                             │|
   │ x   Marcar visto          no ha terminado                  │|
  h│ z   Posponer 15 min                                        │|
@@ -21,7 +21,7 @@
   ╰────────────────────────────────────────────────────────────╯|
                                                                 |
                                                                 |
- ⏎ do it   ↑↓ choose   esc back to the list                     |
+ ⏎ hacerlo   ↑↓ elegir   esc a la lista                         |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -46,7 +46,7 @@ eempqpppqqqqqqqqqqqqpppppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpm|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-ptpqqqqqpppttpqqqqqqppptttpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
+ptpqqqqqqqpppttpqqqqqqppptttpqqqqqqqqqqppppppppppppppppppppppppp|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold

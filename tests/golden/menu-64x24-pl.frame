@@ -7,9 +7,9 @@
   │ ⏎   Otwórz tutaj                                     │  now |
   │ v   Tylko podgląd      działa tu: Enter tam przenosi │      |
   │ spc Zerknij                                          │  now |
-  │ m   Przenieś do ▸      jeszcze tego nie ma           │  now |
-  │ f   Rozwidl tutaj…     jeszcze tego nie ma           │      |
- h│ c   Kontynuuj tutaj    jeszcze tego nie ma           │✓1 ⧗1 |
+  │ m   Przenieś do ▸      jeszcze niedostępne           │  now |
+  │ f   Rozwidl tutaj…     jeszcze niedostępne           │      |
+ h│ c   Kontynuuj tutaj    jeszcze niedostępne           │✓1 ⧗1 |
   │ r   Zmień nazwę…                                     │  now |
   │ x   Oznacz widziane    nie skończył                  │      |
  h│ z   Drzemka 15 min                                   │hin 5…|
@@ -21,7 +21,7 @@
   ╰──────────────────────────────────────────────────────╯      |
                                                                 |
                                                                 |
- ⏎ do it   ↑↓ choose   esc back to the list                     |
+ ⏎ wykonaj   ↑↓ wybierz   esc wróć do listy                     |
 
 abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -46,7 +46,7 @@ eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrppppmeeeeee|
 eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-pwpqqqqqpppwwpqqqqqqpppwwwpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
+pwpqqqqqqqpppwwpqqqqqqqpppwwwpqqqqqqqqqqqqqppppppppppppppppppppp|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
