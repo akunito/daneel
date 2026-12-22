@@ -991,7 +991,7 @@ fn the_host_menu_opens_settings_and_what_to_do() {
     let s = server("hostm", 110, 30, CONFIG);
     let runtime = s.root().join("r");
     let config = format!(
-        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{}}}},"tmux":{{"socket":"{}"}}}}"#,
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{"ssh":"host-b.invalid"}}}},"tmux":{{"socket":"{}"}}}}"#,
         s.sock()
     );
     std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
@@ -1062,7 +1062,8 @@ fn the_host_menu_opens_settings_and_what_to_do() {
     out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
         t.contains("daneel settings › hosts")
     });
-    // What to do: the fix popup of host-b, the second on the bar
+    // What to do: the fix popup of host-b, the second on the bar; which host it is for is what a wrong @N would get wrong (audit: @1 and
+    // @0 passed a wait for the title alone). Its ssh goes to .invalid, which never resolves (RFC 6761): no lookup of a real host-b.
     out.press_when("lab:0", "daneel settings › hosts", &["Escape"]);
     out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
         !t.contains("settings")
@@ -1072,7 +1073,7 @@ fn the_host_menu_opens_settings_and_what_to_do() {
     out.press_when("lab:0", "Copy target id", &["@"]);
     out.press_when("lab:0", "What to do…", &["w"]);
     out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
-        t.contains("─ what to do ─") && !t.contains("What to do…")
+        t.contains("─ what to do ─") && t.contains("host-b ⚠") && !t.contains("What to do…")
     });
     drop(fake);
 }
