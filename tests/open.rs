@@ -2081,12 +2081,16 @@ fn space_in_the_panel_peeks() {
             env!("CARGO_BIN_EXE_daneel"),
             "panel",
         ]);
-        d.out.press_when("lab:0", row, &["Space"]);
+        let panel = d.out.press_when("lab:0", row, &["Space"]);
+        if key == "Enter" {
+            assert!(!panel.contains("✓ host-b 1 mine"), "seen: {panel}");
+        }
         // tmux clips a title at its border: at this width the header ends at "v view only"
         d.sees(0, "peek host-b 1 mine · live, read-only · ⏎ open");
         d.out.press_when("lab:0", "THIS IS host-b", &[key]);
-        d.wait(&["list-windows", "-a", "-F", "#{window_index}"], |w| {
-            !w.lines().any(|l| l == "5")
+        // the key closed the popup (the panel's window went before it)
+        d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            !t.contains("peek host-b")
         });
         if key == "Escape" {
             d.no_view("host-b");

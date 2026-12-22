@@ -116,8 +116,13 @@ impl TmuxLine {
     }
 
     /// The same popup, for `run-shell -C` in an argv, on the client named.
-    pub(crate) fn popup_on(p: &Popup, client: &str) -> Self {
-        TmuxLine(p.command(&expanded(client, 1), Some(client), 1))
+    /// A popup on that client, in the place of its popup if one is there: on 3.8a display-popup on a client with a popup only changes that one's
+    /// title and style (popup_present, cmd-display-menu.c), and `display-popup -C` first closes it; with none there it does nothing (measured).
+    pub(crate) fn popup_replacing(p: &Popup, client: &str) -> Self {
+        let who = expanded(client, 1);
+        let mut s = format!("display-popup -C -c {} ; ", word(&who));
+        s.push_str(&p.command(&who, Some(client), 1));
+        TmuxLine(s)
     }
 
     /// tmux's prompt with `shown` in it. What is typed goes into the variable `into` as it is (%%% quotes it for "…": measured on 3.7b and 3.8a,
@@ -422,10 +427,11 @@ mod tests {
             named: true,
             line: ShellLine::new(["x"]),
         };
-        let on = TmuxLine::popup_on(&p, "/dev/pts/7");
+        let on = TmuxLine::popup_replacing(&p, "/dev/pts/7");
         assert!(
-            on.as_str()
-                .starts_with("display-popup -c \"/dev/pts/7\" -E -E "),
+            on.as_str().starts_with(
+                "display-popup -C -c \"/dev/pts/7\" ; display-popup -c \"/dev/pts/7\" -E -E "
+            ),
             "{on:?}"
         );
         assert!(
@@ -615,13 +621,33 @@ mod tests {
             "{shell}: an item's popup"
         );
         s.clear();
-        let on = TmuxLine::popup_on(&popup(), client);
+        let on = TmuxLine::popup_replacing(&popup(), client);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         assert_eq!(given(&out, "a popup later"), want, "{shell}: a popup later");
         s.clear();
         let argv = popup().argv(client, None, 80);
         s.t.ok(&argv.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(given(&out, "a popup"), want, "{shell}: a popup");
+
+        // a popup in the place of one that is there (the panel's, not gone yet): on 3.8a display-popup alone only retitled that one, and
+        // what was asked for never ran (audit of Peek's panel)
+        let lingers = Popup {
+            title: Some("lingers".into()),
+            line: ShellLine::new(["sleep", "100"]),
+            ..popup()
+        };
+        s.clear();
+        let argv = lingers.argv(client, None, 80);
+        let mut gone = s.t.command().args(&argv).spawn().expect("spawn tmux");
+        s.screen("lingers");
+        let on = TmuxLine::popup_replacing(&popup(), client);
+        s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
+        assert_eq!(
+            given(&out, "a popup in the place of one"),
+            want,
+            "{shell}: a popup in the place of one"
+        );
+        let _ = gone.wait();
 
         // a title is plain text, a format or a style of it drawn as it is, both ways (Peek's names a window of another machine)
         const TITLE: &str = "T #{pid} ##{x #[bg=red] %H $HOME";
@@ -633,7 +659,7 @@ mod tests {
             ..popup()
         };
         s.clear();
-        let on = TmuxLine::popup_on(&titled(), client);
+        let on = TmuxLine::popup_replacing(&titled(), client);
         s.t.ok(&["run-shell", "-b", "-C", on.as_str()]);
         s.eyes.press_when("lab:0", TITLE, &["Escape"]);
         s.clear();

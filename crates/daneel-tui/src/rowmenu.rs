@@ -913,6 +913,7 @@ mod tests {
         let mut b = on("host-b", 5);
         assert_eq!(why(&b, Do::Open), None, "another machine's: a view of it");
         assert_eq!(why(&b, Do::View), None, "and View only of it");
+        assert_eq!(why(&b, Do::Peek), None, "and a peek of it");
         b.streamed(vec!["host-b".to_owned()]);
         assert_eq!(
             why(&b, Do::Open).as_deref(),
@@ -922,6 +923,10 @@ mod tests {
             "board 44: a streamed host's panes cannot open in a tab"
         );
         assert_eq!(why(&b, Do::View), why(&b, Do::Open), "nor as View only");
+        assert_eq!(why(&b, Do::Peek), why(&b, Do::Open), "nor peeked");
+        // and where Open cannot, Peek cannot, for the same reason
+        let c = on("host-c", 7);
+        assert_eq!(why(&c, Do::Peek).as_deref(), Some("host-c is off"));
         // panel item 5: another machine's over the person's own ssh, where its agent is installed and it answers
         let streamed = Some(
             "its agent is sent along with every call: to change a pane there it has to be installed there",

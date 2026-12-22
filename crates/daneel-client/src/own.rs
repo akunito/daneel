@@ -457,9 +457,9 @@ pub fn panel_for(config: &Config, name: &str) -> Result<Option<std::process::Chi
         .map_err(|_| "tmux did not take it")
 }
 
-/// The host menu's Doctor from the panel, in a popup of its own. Measured on 3.7b: a popup asked for while the panel's is open takes its
-/// place (the panel would end by losing its terminal), and `run-shell -b -C -d 0.3 "display-popup -c CLIENT …"` from a popup's program
-/// opens it once that popup has gone. The delay lets the panel end by itself first; doctor's popup comes either way.
+/// The host menu's Doctor from the panel, in a popup of its own, 0.3 s later, by `run-shell -b -C -d 0.3` from the panel's program: the delay
+/// lets the panel end by itself first. On 3.8a a popup asked for while the panel's is still there only retitles it (audit of Peek's panel:
+/// on a loaded machine the panel's had not gone by then, and nothing opened), so the panel's is closed first (`popup_replacing`).
 pub fn doctor_later(config: &Config) -> Result<(), &'static str> {
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
@@ -499,28 +499,31 @@ pub fn peek_later(
         "#{client_width} #{client_height}",
     ];
     let size = local_tmux(config, &size, DEADLINE).ok_or(NO_ANSWER)?;
-    let mut size = size
-        .split_whitespace()
-        .map(|n| n.parse::<u32>().unwrap_or(0));
-    let (w, h) = (size.next().unwrap_or(0), size.next().unwrap_or(0));
-    // as Popup::command sizes it: all of the client under 80 columns, else 80 %; 80 % of its height
-    let w = if w < 80 { w } else { w * 80 / 100 };
-    if w < 40 || h * 80 / 100 < 10 {
+    let mut size = size.split_whitespace().map(str::parse::<u32>);
+    let (Some(Ok(w)), Some(Ok(h))) = (size.next(), size.next()) else {
+        return Err(NO_ANSWER);
+    };
+    if !fits_a_peek(w, h) {
         return Err("too small for a peek: 40×10 at least");
     }
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
-    let popup = crate::menu::peek_popup(program, &host.name, server, pane, title);
-    let popup = TmuxLine::popup_on(&popup, &client.name);
-    let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or("tmux did not take it")
+    popup_later(
+        config,
+        &crate::menu::peek_popup(program, &host.name, server, pane, title),
+    )
+}
+
+/// Whether a client of that size has room for Peek's popup: 40×10 with its border, sized as Popup::command does it (all of a client under 80
+/// columns, else 80 %; 80 % of its height).
+fn fits_a_peek(width: u32, height: u32) -> bool {
+    let w = if width < 80 { width } else { width * 80 / 100 };
+    w >= 40 && height * 80 / 100 >= 10
 }
 
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
     let client = client(config)?;
-    let popup = TmuxLine::popup_on(popup, &client.name);
+    let popup = TmuxLine::popup_replacing(popup, &client.name);
     let args = ["run-shell", "-b", "-C", "-d", "0.3", popup.as_str()];
     local_tmux(config, &args, DEADLINE)
         .map(drop)
@@ -1764,6 +1767,19 @@ pub fn whose(config: &Config) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Peek's popup needs 40×10 with its border: a client of 40 columns has it (all of it under 80), one of 39 not; 80 columns give 64; 13
+    /// rows give 10, 12 give 9.
+    #[test]
+    fn a_peek_needs_forty_by_ten() {
+        assert!(super::fits_a_peek(40, 13));
+        assert!(!super::fits_a_peek(39, 13));
+        assert!(super::fits_a_peek(80, 13));
+        assert!(!super::fits_a_peek(80, 12));
+        assert!(super::fits_a_peek(200, 50));
+        assert!(!super::fits_a_peek(0, 0));
+    }
+
     use super::{
         active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup,
         parse_was, turn,
