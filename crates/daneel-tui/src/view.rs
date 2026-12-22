@@ -3064,6 +3064,20 @@ mod tests {
             unknown[1].place(unknown.iter().copied()),
             "host-a main:1 zsh"
         );
+        // Release check of 185f14b, D3: a name in two sessions collides whatever the numbers (`# desk 14 vim`, `# desk 2 vim`); in one
+        // session the numbers tell them apart
+        let at = |session: &'static str, window: i64, pane: i64| Spot {
+            window,
+            name: "vim",
+            ..spot(session, pane)
+        };
+        let two = [at("main", 14, 1), at("misc", 2, 2), at("main", 3, 3)];
+        let place = |i: usize| two[i].place(two.iter().copied());
+        assert_eq!(place(0), "host-a main:14 vim");
+        assert_eq!(place(1), "host-a misc:2 vim");
+        assert_eq!(place(2), "host-a main:3 vim");
+        let one = [at("main", 14, 1), at("main", 2, 2)];
+        assert_eq!(one[0].place(one.iter().copied()), "host-a 14 vim");
     }
 
     /// Hand check (hc3): three entries of three panes that all read `host-a 1 zsh` tell themselves apart in the list; a unique one is as it was.

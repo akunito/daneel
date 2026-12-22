@@ -22,23 +22,26 @@ pub struct Spot<'a> {
 }
 
 impl Spot<'_> {
-    /// `all` holds this spot as well.
+    /// `all` holds this spot as well. A name collides with the same name of the same label in another session, whatever the numbers
+    /// (release check of 185f14b, D3: `desk 14 vim` and `desk 2 vim` were two sessions'); in one session the numbers tell them apart, and
+    /// where those are alike too, the pane.
     pub fn apart<'b>(&self, all: impl Iterator<Item = Spot<'b>>) -> Apart {
-        let (mut same, mut same_session) = (0, 0);
+        let (mut other, mut twins) = (false, 0);
         for o in all {
-            if o.label == self.label && o.window == self.window && o.name == self.name {
-                same += 1;
-                if o.session == self.session {
-                    same_session += 1;
+            if o.label == self.label && o.name == self.name {
+                if o.session != self.session {
+                    other = true;
+                } else if o.window == self.window {
+                    twins += 1;
                 }
             }
         }
-        if same <= 1 {
-            Apart::Alone
-        } else if same_session <= 1 && !self.session.is_empty() {
+        if twins > 1 || (other && self.session.is_empty()) {
+            Apart::Pane
+        } else if other {
             Apart::Session
         } else {
-            Apart::Pane
+            Apart::Alone
         }
     }
 
