@@ -769,6 +769,49 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
         .to_owned()
 }
 
+/// Panel release check F8: a window's name as its tab shows it (own.rs SHOWN_NAME, for the Export submenu's title): of a view's, the other
+/// machine's, from the title its agent gives the view's pane, as bar.nix's shows and viewName read it; of any other, its own; of a view whose
+/// title is not its agent's yet, its own too.
+#[test]
+fn a_view_is_named_as_its_tab_shows_it() {
+    if !daneel_lab::tmux_present() {
+        return;
+    }
+    let s = daneel_lab::Server::start("menus-shown");
+    s.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:1",
+        "-n",
+        "mine",
+        "exec sleep 1000",
+    ]);
+    daneel_lab::view_tab(|a| s.ok(a), "lab:0", "host-b/1-1/7");
+    let shown = |t: &str| {
+        s.ok(&[
+            "display-message",
+            "-p",
+            "-t",
+            t,
+            daneel_client::own::SHOWN_NAME,
+        ])
+        .trim_end()
+        .to_owned()
+    };
+    s.ok(&["rename-window", "-t", "lab:0", "host-b"]);
+    assert_eq!(shown("lab:0"), "host-b", "no title of its agent yet");
+    s.ok(&["select-pane", "-t", "lab:0", "-T", "done|review|6 /srv"]);
+    assert_eq!(shown("lab:0"), "review");
+    s.ok(&["select-pane", "-t", "lab:0", "-T", "|a b"]);
+    assert_eq!(shown("lab:0"), "a b");
+    assert_eq!(shown("lab:1"), "mine");
+    // a title of that kind on a pane that is no view: its window's own name
+    s.ok(&["select-pane", "-t", "lab:1", "-T", "done|review"]);
+    assert_eq!(shown("lab:1"), "mine");
+}
+
 /// Board 48: under 80 columns a popup takes the whole width; every one of the configuration's says so, or is the one for 140 columns and more.
 #[test]
 fn every_popup_of_the_configuration_is_full_width_when_narrow() {

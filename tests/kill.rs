@@ -741,7 +741,7 @@ fn view_only_from_the_tab_menu() {
         }
     };
     // the title its agent gives a view's pane: the menu names the tab as its pill does, the other machine's name (Panel release check F8:
-    // "host-b · host-b"); the Export submenu reads the same (own.rs SHOWN_NAME)
+    // "host-b · host-b"); the Export submenu reads the same (own.rs SHOWN_NAME: tests/menus.rs)
     d.here
         .ok(&["select-pane", "-t", &view, "-T", "done|review|6 /srv"]);
     let seen = menu("Close view");
@@ -750,22 +750,6 @@ fn view_only_from_the_tab_menu() {
         "{seen}"
     );
     assert!(seen.contains("host-b · review"), "{seen}");
-    let shown = |t: &str| {
-        d.here.ok(&[
-            "display-message",
-            "-p",
-            "-t",
-            t,
-            daneel_client::own::SHOWN_NAME,
-        ])
-    };
-    assert_eq!(shown(&w).trim_end(), "review");
-    assert_eq!(
-        shown(&p).trim_end(),
-        d.here
-            .ok(&["display-message", "-p", "-t", &p, "#{window_name}"])
-            .trim_end()
-    );
     d.out.press_when("lab:0", "Close view", &["v"]);
     ran("only", "1");
     // View only now: its menu offers the other way, not View only again
