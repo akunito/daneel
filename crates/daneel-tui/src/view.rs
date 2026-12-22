@@ -2,13 +2,13 @@
 
 use crate::model::{Line, Panel, STATES, queued, rank, says};
 use crate::rowmenu::SAVED_TO;
-
-/// The width of "not built yet": the least a reason keeps when the box is narrow.
-const NOT_BUILT_COLS: usize = 13;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
 use std::time::{Duration, Instant};
+
+/// The width of "not built yet": the least a reason keeps when the box is narrow.
+const NOT_BUILT_COLS: usize = 13;
 
 const fn ink(fg: u32) -> Style {
     Style {
@@ -1410,14 +1410,14 @@ impl Panel {
             .as_deref()
             .or(self.trouble.filter(|_| !self.lines.is_empty()));
         if let Some(t) = what {
-            // "saved to <path> (N lines)": the path keeps its file name
+            // "saved to <path> (N lines)": the path keeps its file name; a line that fits is drawn as it is, with nothing allocated
             match t.strip_prefix(SAVED_TO).and_then(|r| r.rsplit_once(" (")) {
-                Some((path, rest)) => {
+                Some((path, rest)) if columns(t) > w.saturating_sub(x) => {
                     let room = w.saturating_sub(x + columns(SAVED_TO) + columns(rest) + 2);
                     let said = format!("{SAVED_TO}{} ({rest}", daneel_term::path_fit(path, room));
                     f.put(x, y, &said, warn_style(), w);
                 }
-                None => {
+                _ => {
                     f.put(x, y, t, warn_style(), w);
                 }
             }
