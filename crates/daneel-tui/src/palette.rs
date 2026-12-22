@@ -770,7 +770,14 @@ impl Palette {
             y = 4;
         }
         let foot = if big { 5 } else { 1 };
-        let rows = h.saturating_sub(y + foot);
+        // Release check of 185f14b, D2: no tab or session, as the service says none (host rows or not); why, under them, in a row of the list where it is full.
+        // (Reading this machine's tabs from tmux would need the agent run here, as the service runs it: not done.)
+        let why = self.no_hosts.as_ref().filter(|_| {
+            !self.shown.is_empty()
+                && !self.needle.starts_with('>')
+                && !self.items.iter().any(|i| i.kind == Kind::Session)
+        });
+        let rows = h.saturating_sub(y + foot + usize::from(why.is_some()));
         if self.cur.at() < self.top {
             self.top = self.cur.at();
         } else if rows > 0 && self.cur.at() >= self.top + rows {
@@ -800,6 +807,16 @@ impl Palette {
                     w,
                 );
             }
+        }
+        if let Some(why) = why {
+            let at = y + self.shown.len().min(rows);
+            f.put(
+                1,
+                at,
+                &format!("tabs come from the service · {why}"),
+                dim_style(),
+                w,
+            );
         }
         for r in 0..rows {
             let Some(&(_, i, hit)) = self.shown.get(self.top + r) else {
@@ -1436,6 +1453,42 @@ mod tests {
                 assert_eq!(t.contains("1 host not read"), unread, "{q}: {t}");
             }
         }
+    }
+
+    /// Release check of 185f14b, D2: with the service stopped the palette listed its actions only, and said nothing of why no tab was there.
+    #[test]
+    fn only_actions_says_why() {
+        let mut p = Palette::new(Uses::default(), Vec::new(), None, None, NOW);
+        p.no_hosts("the service is not running: daneel client run");
+        for (w, h) in [(80, 24), (60, 14)] {
+            let t = text(&p.render(w, h));
+            assert!(
+                t.contains("tabs come from the service · the service is not running"),
+                "{w}x{h}: {t}"
+            );
+        }
+        // audit: host rows and no tab, as while no host has answered, say it too
+        let mut p = Palette::new(Uses::default(), Vec::new(), None, None, NOW);
+        let mut hosts = from_wire(
+            &daneel_json::parse(
+                r#"{"hosts":[{"host":"host-a","ok":false,"current":false},{"host":"host-b","ok":false,"current":false}]}"#,
+            )
+            .expect("JSON"),
+        );
+        let Some(daneel_client::panel::Answer::Hosts(hosts)) = hosts.take() else {
+            panic!("no hosts");
+        };
+        p.news(&hosts);
+        let t = text(&p.render(80, 24));
+        assert!(
+            t.contains("tabs come from the service · no host has answered yet"),
+            "{t}"
+        );
+        // and not where a tab is listed, whatever the reason says (audit: the reason was unset here, so this could not fail)
+        let mut p = palette("", r#""ask""#);
+        p.no_hosts = Some("nothing yet · 1 host not read".into());
+        let t = text(&p.render(80, 24));
+        assert!(!t.contains("tabs come from the service"), "{t}");
     }
 
     #[test]
