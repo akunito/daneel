@@ -31,7 +31,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   palette                 find any action, agent pane or host by a few letters, and run it
   panel [STATE]           look through the panes of every host, from the running service;
                           STATE: only those that are asks, error, done or working;
-                          --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys
+                          --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys;
+                          --missed: open on the missed notifications
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
@@ -122,6 +123,8 @@ struct Args {
     all: bool,
     /// `panel --keys`: it opens on its keys (help).
     keys: bool,
+    /// `panel --missed`: it opens on the missed notifications (the counts menu's Notifications…).
+    missed: bool,
     /// `config set|unset --scope`: which file; local.toml when not given.
     scope: Option<config::keys::Scope>,
     words: Vec<String>,
@@ -235,6 +238,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         changed: false,
         all: false,
         keys: false,
+        missed: false,
         scope: None,
         words: Vec::new(),
     };
@@ -323,6 +327,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.all = true;
         } else if arg == "--keys" {
             a.keys = true;
+        } else if arg == "--missed" {
+            a.missed = true;
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -389,6 +395,16 @@ fn run(a: &Args) -> Result<Output, Error> {
     }
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
+    }
+    if a.missed && words.first() != Some(&"panel") {
+        return Err(usage("--missed goes with panel"));
+    }
+    if a.missed && a.keys {
+        return Err(usage("--keys or --missed: the panel opens on one of them"));
+    }
+    // the missed list is every host's and not of one state: a filter given with it would filter nothing it shows (audit)
+    if a.missed && (a.host.is_some() || words.len() > 1) {
+        return Err(usage("--missed goes with panel alone"));
     }
     if a.popup && !matches!(words.as_slice(), ["fix" | "new", ..]) {
         return Err(usage("--popup goes with fix or new"));
@@ -517,6 +533,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 state,
                 host.as_deref(),
                 a.keys,
+                a.missed,
             )?;
             Ok(Output::ok(String::new(), Value::Null))
         }

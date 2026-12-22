@@ -94,6 +94,7 @@ impl TmuxLine {
             PanelArgs::None => String::new(),
             PanelArgs::Asks => " asks".to_owned(),
             PanelArgs::Keys => " --keys".to_owned(),
+            PanelArgs::Missed => " --missed".to_owned(),
             PanelArgs::Host(at) => format!(" --host @{at}"),
         };
         TmuxLine(expanded(&option.replace(" @ARGS@", &args), 1))
@@ -180,6 +181,8 @@ pub(crate) enum PanelArgs {
     None,
     Asks,
     Keys,
+    /// On its missed list (the counts menu's Notifications…).
+    Missed,
     /// The host at that place on the bar, 1 first.
     Host(usize),
 }
@@ -450,6 +453,7 @@ mod tests {
         assert_eq!(made(PanelArgs::None), "P ##{x}");
         assert_eq!(made(PanelArgs::Asks), "P asks ##{x}");
         assert_eq!(made(PanelArgs::Keys), "P --keys ##{x}");
+        assert_eq!(made(PanelArgs::Missed), "P --missed ##{x}");
         assert_eq!(made(PanelArgs::Host(3)), "P --host @3 ##{x}");
     }
 

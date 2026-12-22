@@ -114,8 +114,13 @@ fn resize(s: &Server, w: usize, h: usize) {
 }
 
 fn run(s: &Server, root: &Path, runtime: &Path) {
+    run_with(s, root, runtime, "");
+}
+
+/// `run` with the panel's own arguments after `panel`.
+fn run_with(s: &Server, root: &Path, runtime: &Path, args: &str) {
     let cmd = format!(
-        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
+        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel{args}; echo rc $?; exec sleep 1000",
         root.display(),
         runtime.display(),
         env!("CARGO_BIN_EXE_daneel")
@@ -181,6 +186,44 @@ fn tmux_shows_the_golden_frames() {
 }
 
 /// Board 47: `N` shows the list; leaving it by esc, by `N`, or by closing the panel sends the ids that were shown, once each time.
+/// Item 7 (decided 2026-12-22): the counts menu's Notifications… opens the panel with `--missed`: on its missed list, no key pressed; Escape goes
+/// on to the queue, as from N.
+#[test]
+fn the_panel_opens_on_its_missed_list_when_asked() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("missedopen", 120, 30, CONFIG);
+    let runtime = s.root().join("r");
+    let fake = Fake::start(&runtime, scenes::MISSED);
+    run_with(&s, s.root(), &runtime, " --missed");
+    wait_for(&s, |t| t.contains("missed · 5"));
+    s.press_when(PANE, "missed · 5", &["Escape"]);
+    // what it showed is told to the service, as after N (audit: the fake keeps the five, so the footer alone proves nothing)
+    daneel_lab::until(
+        "the clear after esc",
+        Duration::from_secs(5),
+        Duration::from_millis(10),
+        || {
+            let got: Vec<Vec<u64>> = fake
+                .clears()
+                .iter()
+                .map(|l| {
+                    let mut v: Vec<u64> = l.split(',').filter_map(|i| i.parse().ok()).collect();
+                    v.sort_unstable();
+                    v
+                })
+                .collect();
+            if got == [vec![5, 6, 7, 8, 9]] {
+                Ok(())
+            } else {
+                Err(format!("{:?}", fake.clears()))
+            }
+        },
+    );
+    wait_for(&s, |t| t.contains(" hosts") && !t.contains("missed · "));
+}
+
 #[test]
 fn leaving_the_missed_list_tells_the_service() {
     if !tmux_present() {
@@ -454,6 +497,26 @@ fn errors_are_errors() {
             "--host goes with panel and doctor",
         ),
         (CONFIG, &["panel", "--host"], 2, "--host needs a name"),
+        (CONFIG, &["ls", "--missed"], 2, "--missed goes with panel"),
+        (
+            CONFIG,
+            &["panel", "--missed", "--keys"],
+            2,
+            "--keys or --missed",
+        ),
+        (CONFIG, &["panel", "--missed"], 1, "not in a terminal"),
+        (
+            CONFIG,
+            &["panel", "--missed", "asks"],
+            2,
+            "--missed goes with panel alone",
+        ),
+        (
+            CONFIG,
+            &["panel", "--missed", "--host", "host-a"],
+            2,
+            "--missed goes with panel alone",
+        ),
         (r#"{"hosts":{}}"#, &["panel"], 1, "no enabled hosts"),
         (
             r#"{"panel":{"keys":{"up":["x","x"]}}}"#,

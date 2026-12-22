@@ -1016,7 +1016,7 @@ impl Panel {
         self.missed_cur.choose(at, on);
     }
 
-    fn missed_show(&mut self) {
+    pub(crate) fn missed_show(&mut self) {
         if self.missed_open {
             return;
         }

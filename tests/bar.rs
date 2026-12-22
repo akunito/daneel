@@ -618,7 +618,7 @@ fn the_bar_menus_open_on_their_client() {
         &[
             "needs you · 1 asks",
             "Snooze all asks (1)",
-            "Notifications… · not built yet",
+            "Notifications…",
         ],
     );
     key("z");
@@ -626,6 +626,18 @@ fn the_bar_menus_open_on_their_client() {
         let c = t(&["display-message", "-p", "#{DANEEL_STATUS}"]);
         if c.contains('!') { Err(c) } else { Ok(()) }
     });
+    // Notifications… (decided 2026-12-22): the panel on its missed list (tests/panel.rs has the panel's side)
+    open(&["counts", "3"]);
+    shows("the counts menu", &["Notifications…"]);
+    let on = ["main:0", "main:1"]
+        .into_iter()
+        .find(|w| {
+            l.h.tmux("outer", &["capture-pane", "-p", "-t", w])
+                .contains("Notifications…")
+        })
+        .expect("the menu's window");
+    l.h.press_when("outer", on, "Notifications…", &["N"]);
+    shows("its N item", &["panel --missed"]);
     // board 30 in the panel, in its popup: @ then D closes the panel, and doctor's popup comes in its place
     let panel = format!(
         "display-popup -c '{client}' -E -w 90% -h 90% \"DANEEL_CLIENT='{client}' '{}' panel\"",

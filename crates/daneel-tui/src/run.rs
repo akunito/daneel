@@ -112,6 +112,7 @@ pub fn run(
     state: Option<&str>,
     host: Option<&str>,
     keys: bool,
+    missed: bool,
 ) -> Result<(), Error> {
     if config.enabled_hosts().next().is_none() {
         return Err(Error::new(
@@ -138,6 +139,10 @@ pub fn run(
     }
     // `panel --keys`: the bar menu's "Keys and help" (board 28)
     panel.help = keys;
+    // `panel --missed`: the counts menu's Notifications… (decided 2026-12-22); Escape goes on to the queue, as from N
+    if missed {
+        panel.missed_show();
+    }
     panel.utc_offset(daneel_client::utc_offset());
     let service = runtime.to_owned();
     let mut terminal = match Terminal::open() {

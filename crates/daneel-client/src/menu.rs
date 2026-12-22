@@ -344,7 +344,14 @@ pub fn counts(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         ),
     });
     entries.push(Entry::Line);
-    entries.push(grey("Notifications… · not built yet", "N"));
+    // decided 2026-12-22: the missed list, never greyed (an empty one says "nothing missed"); its count as the panel's N has it (audit)
+    let missed: usize = hosts.iter().map(|h| h.missed.len()).sum();
+    let notifications = if missed > 0 {
+        format!("Notifications… ({missed})")
+    } else {
+        "Notifications…".to_owned()
+    };
+    entries.push(item(notifications, "N", r.panel(PanelArgs::Missed)));
     Menu { title, entries }
 }
 
@@ -920,9 +927,33 @@ mod tests {
             &R,
         );
         assert_eq!(calm.title, "nothing needs you");
-        for k in ["a", "x", "z", "N"] {
+        for k in ["a", "x", "z"] {
             assert!(label(&calm, k).is_some_and(|(_, g)| g), "{k}");
         }
+        assert_eq!(label(&calm, "N"), Some(("Notifications…".into(), false)));
+        // with what was missed, its count, every host's (audit)
+        let mut told = host("host-a", Health::Ok, Some(1), vec![]);
+        let one = crate::panel::Missed {
+            id: 1,
+            server: crate::panel::ServerId {
+                pid: 1,
+                start_time: 1,
+            },
+            pane: 1,
+            window: 1,
+            session: String::new(),
+            name: "x".into(),
+            kind: "asks".into(),
+            at: 0,
+            now: "working".into(),
+        };
+        told.missed = vec![one.clone(), one.clone()];
+        let mut other = host("host-b", Health::Ok, Some(1), vec![]);
+        other.missed = vec![one];
+        assert_eq!(
+            label(&counts(&[told, other], Some("host-a"), &R), "N"),
+            Some(("Notifications… (3)".into(), false))
+        );
         // a host whose answer no longer holds is not counted
         let gone = host(
             "host-b",
