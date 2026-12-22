@@ -327,32 +327,35 @@ end_sinks() {
 # on 3.8a, tests/view.rs: after its client went by a key, and by a hangup; the next view left them). Each view and sink holds its agent's pid
 # (@dnl_agent, from this shell, which waits in attach-session): one whose agent is gone and that no client is attached to is renamed as its agent
 # would have (its own session-renamed ends it, and none of the user's hooks runs), a sink only while its view is unattached too, and a view's
-# tables go with it. A pid used again keeps them: the safe side. The agent shares the server's pid namespace; one in another would look gone, and
-# its view is then kept by its client, attached, and its sinks by the view.
+# tables go with it, or with its last sinks where the view went already (a hangup's client-detached can end it). A pid used again keeps them:
+# the safe side; so does another user's (kill -0 refuses it: ps says whether it is there; a server shared by server-access). An agent in
+# another pid namespace than the one that reaps would look gone: its view is kept while its client is attached, and its sinks with it; a view
+# of an older agent holds no pid and stays.
 # shellcheck disable=SC2329 # view_on runs it, through on_server
 reap() {
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
 	all=$($limit tmux -N "$1" "$2" list-sessions -f '#{m:_dnl_*,#{session_name}}' -F '#{session_name} #{session_attached} #{@dnl_agent}' 2>/dev/null) || return 0
 	on=' '
 	for s in $(printf '%s\n' "$all" | while read -r n a _; do [ "$a" = 0 ] || printf '%s\n' "$n"; done); do on="$on$s "; done
+	here=' '
+	for s in $(printf '%s\n' "$all" | while read -r n _; do printf '%s\n' "$n"; done); do here="$here$s "; done
 	printf '%s\n' "$all" | while read -r s a p; do
 		case $s in '' | *_) continue ;; esac
 		case $p in '' | *[!0-9]*) continue ;; esac
 		[ "$a" = 0 ] || continue
-		kill -0 "$p" 2>/dev/null && continue
+		{ kill -0 "$p" 2>/dev/null || ps -p "$p" >/dev/null 2>&1; } && continue
 		case $s in *_2[4-7]) case $on in *" ${s%_*} "*) continue ;; esac ;; esac
 		# shellcheck disable=SC2086 # $limit is a command and its arguments
 		$limit tmux -N "$1" "$2" rename-session -t "=$s:" "${s}_" 2>/dev/null
-		case $s in
-		*_2[4-7]) ;;
-		*)
-			# each on its own: a table that is not there is an error, which would stop the rest
-			# shellcheck disable=SC2086 # $limit is a command and its arguments
-			$limit tmux -N "$1" "$2" unbind-key -a -T "${s}_keys" 2>/dev/null
-			# shellcheck disable=SC2086 # $limit is a command and its arguments
-			$limit tmux -N "$1" "$2" unbind-key -a -T "${s}_none" 2>/dev/null
-			;;
-		esac
+		v=$s
+		case $s in *_2[4-7]) v=${s%_*} ;; esac
+		# a sink's view that is still there keeps its tables (its own reap, or its agent's end, unbinds them)
+		if [ "$v" != "$s" ]; then case $here in *" $v "*) continue ;; esac; fi
+		# each on its own: a table that is not there is an error, which would stop the rest
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		$limit tmux -N "$1" "$2" unbind-key -a -T "${v}_keys" 2>/dev/null
+		# shellcheck disable=SC2086 # $limit is a command and its arguments
+		$limit tmux -N "$1" "$2" unbind-key -a -T "${v}_none" 2>/dev/null
 	done
 	return 0
 }

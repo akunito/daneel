@@ -1755,12 +1755,32 @@ fn what_an_agent_killed_outright_left_goes_with_the_next_view() {
     let left = ours();
     assert_eq!(left.len(), 4, "a view and three sinks: {left:?}");
     assert!(tables() > 0);
-    // one whose agent lives (this test's pid) stays, unattached as it is
-    t.there
-        .ok(&["new-session", "-d", "-s", "_dnl_9991", "exec sleep 1000"]);
+    // ones whose agent lives stay, unattached as they are: this test's pid, and pid 1, another user's where this is no root (kill -0 refuses it);
+    // a sink whose view went already, of an agent gone, goes, and its view's table with it (audit). Names no agent makes (audit: a pid's prefix).
     let me = std::process::id().to_string();
+    let mut gone = std::process::Command::new("true").spawn().expect("true");
+    let dead = gone.id().to_string();
+    gone.wait().expect("wait");
+    for (name, pid) in [
+        ("_dnl_live", me.as_str()),
+        ("_dnl_root", "1"),
+        ("_dnl_orphan_25", &dead),
+    ] {
+        t.there
+            .ok(&["new-session", "-d", "-s", name, "exec sleep 1000"]);
+        let at = format!("={name}:");
+        t.there.ok(&["set-option", "-t", &at, "@dnl_agent", pid]);
+    }
+    // as the agent makes a sink: its renaming ends it
+    t.there.ok(&[
+        "set-hook",
+        "-t",
+        "=_dnl_orphan_25:",
+        "session-renamed",
+        "kill-session -t '=_dnl_orphan_25_'",
+    ]);
     t.there
-        .ok(&["set-option", "-t", "=_dnl_9991:", "@dnl_agent", &me]);
+        .ok(&["bind-key", "-T", "_dnl_orphan_keys", "x", "refresh-client"]);
     // the next view
     t.open_line(&line);
     t.sees("SECOND");
@@ -1770,10 +1790,8 @@ fn what_an_agent_killed_outright_left_goes_with_the_next_view() {
         std::time::Duration::from_millis(10),
         || {
             let now = ours();
-            if left
-                .iter()
-                .any(|s| now.iter().any(|n| n.starts_with(s.as_str())))
-            {
+            let was = |n: &String| left.iter().any(|s| *n == *s || *n == format!("{s}_"));
+            if now.iter().any(|n| was(n) || n.starts_with("_dnl_orphan")) {
                 Err(format!("{now:?}"))
             } else {
                 Ok(())
@@ -1783,11 +1801,13 @@ fn what_an_agent_killed_outright_left_goes_with_the_next_view() {
     let now = ours();
     assert_eq!(
         now.len(),
-        5,
-        "the new view, its sinks and the living one: {now:?}"
+        6,
+        "the new view, its sinks and the two living ones: {now:?}"
     );
-    assert!(now.iter().any(|s| s == "_dnl_9991"), "{now:?}");
-    t.there.ok(&["kill-session", "-t", "=_dnl_9991"]);
+    for kept in ["_dnl_live", "_dnl_root"] {
+        assert!(now.iter().any(|s| s == kept), "{kept}: {now:?}");
+        t.there.ok(&["kill-session", "-t", &format!("={kept}")]);
+    }
     t.here.press_when("lab:0", "SECOND", &["q"]);
     t.sees("rc 25");
     t.no_view("rc 25");
