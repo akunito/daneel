@@ -2,7 +2,7 @@
  /  find a key or what it does                                                                                                                        |
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
  every list and menu                              a session                                        copy mode · on a selection                         |
- ↑↓        move                                   v         view only · snapshot if asleep         gy        copy as Markdown                         |
+ ↑↓        move                                   v         view only · i types into it            gy        copy as Markdown                         |
  Home End  first · last                           ␣         peek, no tab                           gt gi     translate · improve                      |
  ←→        other host                             m         move to ▸                              gs        send to a session…                       |
  ⏎         do it · open here                      f         fork here                              go        preview the path                         |
@@ -43,7 +43,7 @@ abbbbbbaacccccccccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa
 dedfggggggggggggggggggggggggggfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd|
 hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddiiiiiiiiiddddddddddddddddddddddddddddddddddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddd|
-deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddddddddeddddddddddddddddddddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
 deeeeeeeedddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjjjjdddddddddddddddddddddddddddjjjjjdddddjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
 deedddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 deddddddddddddddddddddddddddddddddddddddddddddddddjdddddddddjjjjjjjjjddddddddddddddddddddddddddddddjjddddddddjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|

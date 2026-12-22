@@ -11,12 +11,12 @@
  Plugins          0       down is left with no key                    files                         |
  Advanced         0     panel.keys.down     ["t"]    local   local    e export… P import…           |
                         panel.keys.up       Up k     default machine  export: the keys section, as  |
- layers, last wins      panel.keys.view     v                         TOML, to a file you name      |
- default                panel.keys.peek     Space                     import: a file's keys become  |
- config.toml            panel.keys.move     m                         pending changes, as a diff;   |
- config.d/*             panel.keys.fork     f                         checked like keys you press   |
- machine.host-a         panel.keys.continue c                                                       |
- local.toml             panel.keys.wake     w                                                       |
+ layers, last wins      panel.keys.peek     Space                     TOML, to a file you name      |
+ default                panel.keys.move     m                         import: a file's keys become  |
+ config.toml            panel.keys.fork     f                         pending changes, as a diff;   |
+ config.d/*             panel.keys.continue c                         checked like keys you press   |
+ machine.host-a         panel.keys.wake     w                                                       |
+ local.toml                                                                                         |
                                                                                                     |
                                                                                                     |
                                                                                                     |
@@ -42,12 +42,12 @@ aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccaaaaaaaaaaaaaaaaaaaabbbbbaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaacccccaaacccccaaaacccccccccccccccccccaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaccccaaaaacccccccacccccccaaccccccccccccccccccccccccccccaa|
-acccccccccccccccccaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
-acccccccaaaaaaaaaaaaaaaacccccccccccccccaaaaacccccaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
+acccccccccccccccccaaaaaacccccccccccccccaaaaacccccaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccaaaaaa|
+acccccccaaaaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccaa|
 acccccccccccaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
-accccccccccaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
-accccccccccccccaaaaaaaaacccccccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-accccccccccaaaaaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaacccccccccccccccccccacaaaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccaaa|
+accccccccccccccaaaaaaaaacccccccccccccccaaaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+accccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
