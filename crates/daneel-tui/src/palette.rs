@@ -335,7 +335,7 @@ impl Palette {
             if host.server.is_none() {
                 continue;
             }
-            let agent = |p: &&PaneRow| p.state.is_some();
+            let agent = |p: &&PaneRow| p.agent();
             panes.extend(
                 (0..host.panes.len())
                     .filter(|&p| agent(&&host.panes[p]))
@@ -345,7 +345,7 @@ impl Palette {
             let tab = |p: usize| (&host.panes[p].session, host.panes[p].window);
             of.sort_by(|&a, &b| tab(a).cmp(&tab(b)));
             for same in of.chunk_by(|&a, &b| tab(a) == tab(b)) {
-                if same.iter().all(|&p| host.panes[p].state.is_none()) {
+                if same.iter().all(|&p| !host.panes[p].agent()) {
                     let active = same.iter().find(|&&p| host.panes[p].active);
                     tabs.extend(active.or(same.first()).map(|&p| (h, p)));
                 }
@@ -414,7 +414,7 @@ impl Palette {
             self.items.push(Item {
                 kind: Kind::Session,
                 // a tab without an agent by itself: another of its panes may be active the next time
-                id: if pane.state.is_some() || tab_id.is_empty() {
+                id: if pane.agent() || tab_id.is_empty() {
                     pane_id
                 } else {
                     tab_id.clone()
@@ -435,7 +435,7 @@ impl Palette {
                     pane.session.clone(),
                     pane.path.rsplit('/').next().unwrap_or("").to_owned(),
                 ],
-                tab: pane.state.is_none(),
+                tab: !pane.agent(),
                 of: tab_id,
                 name_end,
                 why_not: None,

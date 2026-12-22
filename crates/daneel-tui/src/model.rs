@@ -246,9 +246,9 @@ pub struct Panel {
     pub(crate) menu: Option<crate::rowmenu::Open>,
     /// Its tab's new name being typed, in the footer: the server's number and the pane, the line editor.
     pub(crate) renaming: Option<(Named, crate::rename::Rename)>,
-    /// The tabs here that show another machine's pane (their `@daneel_target`), looked up when the menu opens: Close view is dim on a
-    /// pane that has none. `None`: not looked up.
-    pub(crate) views: Option<Vec<String>>,
+    /// The tabs here that show another machine's pane (their `@daneel_target`, and whether one types into it), looked up when the menu
+    /// opens: Close view is dim on a pane that has none, View only where the first is one to type into. `None`: not looked up.
+    pub(crate) views: Option<Vec<(String, bool)>>,
     /// Looked up for this menu already (where tmux did not answer, `views` stays `None`: not known, Close view is not dim).
     pub(crate) looked: bool,
     /// Which level `menu_rows` were drawn for: the menu (`None`) or a submenu. A click is read only against the level it was drawn for
@@ -946,7 +946,7 @@ impl Panel {
         let mut others = Vec::new();
         for (h, host) in hosts.iter().enumerate() {
             for (p, r) in host.panes.iter().enumerate() {
-                if (r.state.is_none() && !self.show_shells)
+                if (!r.agent() && !self.show_shells)
                     || !self.hay[h][p].contains(&needle)
                     || (self.only.is_some() && rank(r.state) != self.only)
                     || self.only_host.as_ref().is_some_and(|n| *n != host.name)
@@ -981,7 +981,7 @@ impl Panel {
             && !hosts.is_empty()
             && hosts
                 .iter()
-                .all(|h| h.health == Health::Ok && h.panes.iter().all(|p| p.state.is_none()));
+                .all(|h| h.health == Health::Ok && h.panes.iter().all(|p| !p.agent()));
         self.tabs.clear();
         if self.calm {
             for h in hosts {

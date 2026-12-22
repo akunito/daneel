@@ -144,6 +144,17 @@ impl Panel {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
 
+    /// The first view here of that pane, as `own::view` goes to it: whether one types into it. `None`: none, or not looked up.
+    fn typing_view(&self, h: &HostPanes, p: &PaneRow) -> Option<bool> {
+        let s = h.server?;
+        let target = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
+        self.views
+            .as_ref()?
+            .iter()
+            .find(|(t, _)| *t == target)
+            .map(|&(_, typing)| typing)
+    }
+
     /// Why a call over ssh to that host's panes cannot go now; `None`: it can (audit D4c: one to a host that does not answer froze the panel
     /// until ssh gave up).
     fn unreachable(&self, h: &HostPanes) -> Option<Cow<'static, str>> {
@@ -187,6 +198,10 @@ impl Panel {
             // View only is a view (board 45): of a pane of this machine there is none, Enter goes to it
             Do::View if local || here => Some(Cow::Borrowed("it runs here: Enter goes to it")),
             // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
+            // own::view refuses it (audit): what would be typed in the view it goes to reaches that machine; said before the key (F3)
+            Do::View if self.typing_view(h, p) == Some(true) => Some(Cow::Borrowed(
+                "a view to type into is open for it: Enter goes to it",
+            )),
             Do::Open | Do::View if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
                 "its agent is sent along with every call: to show a pane it has to be installed there",
             )),
@@ -219,10 +234,11 @@ impl Panel {
             Do::CloseView if here => Some(Cow::Borrowed("it is no view: it runs here")),
             Do::CloseView => no_server().or_else(|| {
                 // the views open here, once the run loop has looked (when the menu opens)
-                let s = h.server?;
-                let target = format!("{}/{}-{}/{}", h.name, s.pid, s.start_time, p.pane_id);
-                let views = self.views.as_ref()?;
-                (!views.contains(&target)).then_some(Cow::Borrowed("not open here"))
+                h.server?;
+                self.views.as_ref()?;
+                self.typing_view(h, p)
+                    .is_none()
+                    .then_some(Cow::Borrowed("not open here"))
             }),
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
             Do::Export => self.unreachable(h),
@@ -1185,10 +1201,22 @@ mod tests {
     #[test]
     fn never_silent() {
         let mut b = on("host-b", 5);
-        b.views = Some(vec!["host-b/3-4/9".to_owned()]);
+        b.views = Some(vec![("host-b/3-4/9".to_owned(), true)]);
         assert_eq!(why(&b, Do::CloseView).as_deref(), Some("not open here"));
-        b.views = Some(vec!["host-b/3-4/5".to_owned()]);
+        assert_eq!(why(&b, Do::View), None);
+        b.views = Some(vec![("host-b/3-4/5".to_owned(), false)]);
         assert_eq!(why(&b, Do::CloseView), None);
+        assert_eq!(why(&b, Do::View), None, "a view only: v goes to it");
+        // F3: the first view of it is one to type into: View only says what v would have said, before the key
+        b.views = Some(vec![
+            ("host-b/3-4/5".to_owned(), true),
+            ("host-b/3-4/5".to_owned(), false),
+        ]);
+        assert_eq!(why(&b, Do::CloseView), None);
+        assert_eq!(
+            why(&b, Do::View).as_deref(),
+            Some("a view to type into is open for it: Enter goes to it")
+        );
         let mut p = on("host-a", 1);
         p.beyond = true;
         assert_eq!(p.key(Key::Char('Y')), Then::Stay);

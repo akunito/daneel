@@ -321,17 +321,21 @@ pub fn copy(config: &Config, text: &str) -> Result<(), &'static str> {
         .ok_or("tmux did not take it")
 }
 
-/// The panes of another machine's that a tab here shows, as `host/server/pane` (their `@daneel_target`): Close view is dim on the others.
-/// `None`: tmux does not answer, so it is not known.
-pub fn views(config: &Config) -> Option<Vec<String>> {
+/// The panes of another machine's that a tab here shows, as `host/server/pane` (their `@daneel_target`), each with whether that view is one
+/// to type into (`@daneel_view_ro` is not 1, as `view` reads it), in list-panes order (`view` goes to the first): Close view is dim on the
+/// others, and View only where the first is one to type into (Panel release check F3). `None`: tmux does not answer, so it is not known.
+pub fn views(config: &Config) -> Option<Vec<(String, bool)>> {
     let filter = format!("#{{&&:#{{{TARGET}}},{VIEW_PANE}}}");
-    let what = format!("#{{{TARGET}}}");
+    let what = format!("#{{{TARGET}}}\t#{{@daneel_view_ro}}");
     let all = ["list-panes", "-a", "-f", &filter, "-F", &what];
     let all = local_tmux(config, &all, DEADLINE)?;
     Some(
         all.lines()
             .filter(|l| !l.is_empty())
-            .map(str::to_owned)
+            .map(|l| {
+                let (target, ro) = l.split_once('\t').unwrap_or((l, ""));
+                (target.to_owned(), ro != "1")
+            })
             .collect(),
     )
 }

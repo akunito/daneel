@@ -134,6 +134,17 @@ pub struct PaneRow {
     pub tab: i64,
 }
 
+/// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too, after its done was
+/// seen (Panel release check F2). bwrap, a sandbox one runs in, as agent/daneel-agent's VIEW_TITLE has it.
+pub const AGENT_COMMANDS: [&str; 4] = ["claude", "opencode", "codex", "bwrap"];
+
+impl PaneRow {
+    /// An agent's pane: one with a state, or that runs an agent (a shell is none, and the panel lists it only with panel.show_shells).
+    pub fn agent(&self) -> bool {
+        self.state.is_some() || AGENT_COMMANDS.contains(&self.command.as_str())
+    }
+}
+
 impl HostPanes {
     /// It does not answer, and did until less than `stale.after_s` ago.
     pub fn is_stale(&self) -> bool {
@@ -231,7 +242,7 @@ pub fn order(host: usize, p: &PaneRow) -> (usize, bool, i64, usize, &str, i64, i
             Some(r) => 2 * r,
             None => 2 * STATES,
         },
-        p.state.is_none(),
+        !p.agent(),
         match p.activity {
             _ if !waits(p) => 0,
             0 => i64::MAX,

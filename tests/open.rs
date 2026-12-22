@@ -1182,6 +1182,118 @@ fn the_panel_marks_seen_and_renames_another_machines_pane() {
     assert_eq!(claude.trim(), "", "host-b's own tmux");
 }
 
+/// The row of host-b's main:1 under host-b's name, as an agent's with no state.
+const AGENT_ROW: &str = "1 x'$(x) #{pid}  claude";
+
+/// Panel release check F2: a pane that runs an agent stays a row once its done is seen (no state, out of NEED YOU), so that its view can still be
+/// closed from the row menu; before, seen unset its state and the row went, Close view with it. The agent is one by its name as tmux reads it
+/// (argv[0]: measured on 3.8a, `exec -a claude bash` shows `claude`; coreutils programs are one program that goes by argv[0], and end).
+#[test]
+fn a_seen_agent_stays_a_row_and_its_view_closes_from_it() {
+    let Some(d) = Desk::new("oagent") else { return };
+    let _service = d.lab.service();
+    d.lab.h.tmux(
+        "host-b",
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            "main:1",
+            r#"printf 'THIS IS host-b'; exec bash -c 'exec -a claude bash -c "while :; do sleep 1; done"'"#,
+        ],
+    );
+    let of = |f: &str| {
+        let t = d
+            .lab
+            .h
+            .tmux("host-b", &["display-message", "-p", "-t", "main:1", f]);
+        t.trim().to_owned()
+    };
+    daneel_lab::until(
+        "the agent runs",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+        || {
+            let c = of("#{pane_current_command}");
+            if c == "claude" { Ok(()) } else { Err(c) }
+        },
+    );
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    let done = |n: i64| {
+        move |v: &daneel_json::Value| {
+            v.get("counts")
+                .and_then(|c| c.get("done"))
+                .and_then(daneel_json::Value::as_i64)
+                == Some(n)
+        }
+    };
+    d.lab.wait("it is done", done(1));
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    // the one row under NEED YOU; once seen, the one row of all (no other pane here or there runs an agent)
+    d.out.press_when("lab:0", "NEED YOU", &["Home"]);
+    d.out.press_when("lab:0", "host-b 1 x'$(x)", &["."]);
+    d.out.press_when("lab:0", "Mark seen", &["x"]);
+    d.sees(0, "seen: it no longer waits");
+    assert_eq!(of("#{@claude}"), "", "host-b's own tmux");
+    d.lab.wait("seen", done(0));
+    // listed still, under its host and not NEED YOU, with no state
+    let row = || {
+        daneel_lab::until(
+            "the row without a state",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(20),
+            || {
+                let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+                // the row under host-b's name (the preview's title says "host-b 1 x'$(x)" too: the test once took that for the row)
+                let row = t.lines().find(|l| l.contains(AGENT_ROW)).unwrap_or("");
+                if !t.contains("NEED YOU") && !row.is_empty() && !row.contains("done") {
+                    Ok(())
+                } else {
+                    Err(t)
+                }
+            },
+        )
+    };
+    row();
+    // its view (a view shown is seen there too, by the agent's hook: it had no done left to lose), then closed from the row menu
+    d.here(&["select-window", "-t", "main:0"]);
+    d.open("host-b");
+    d.sees(0, "THIS IS host-b");
+    d.here(&["select-window", "-t", "main:5"]);
+    row();
+    // the view's tab moved the list under the cursor (model.rs SLID): the first key may only say so, and then the next is meant
+    d.out.press_when("lab:0", AGENT_ROW, &["Home"]);
+    d.out.press_when("lab:0", AGENT_ROW, &["."]);
+    daneel_lab::until(
+        "the row menu",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(20),
+        || {
+            let t = d.out.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+            if t.contains("Close view") {
+                Ok(())
+            } else if t.contains("press again for this one") {
+                d.out
+                    .press_when("lab:0", "press again for this one", &["."]);
+                Err(t)
+            } else {
+                Err(t)
+            }
+        },
+    );
+    d.out.press_when("lab:0", "Close view", &["X"]);
+    d.no_view("host-b");
+}
+
 /// Item 14 landing B (10:45): `u` undoes another machine's rename and seen from the panel, through its agent's retitle, unrename and unseen
 /// over the person's own login; against an agent of before (no retitle) it renames as before and has nothing to undo.
 #[test]
@@ -1930,6 +2042,13 @@ fn view_only_from_the_panel_types_nothing_until_i() {
         env!("CARGO_BIN_EXE_daneel"),
         "panel",
     ]);
+    // F3 (Panel release check): the row menu says it on View only before the key, once it has looked at the views here
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["."]);
+    d.out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.lines()
+            .any(|l| l.contains("View only") && l.contains("a view to type"))
+    });
+    d.out.press_when("lab:0", "Close view", &["Escape"]);
     d.out.press_when("lab:0", "✓ host-b 1 mine", &["v"]);
     d.sees(0, "a view to type into is open for it: Enter goes to it");
     d.out

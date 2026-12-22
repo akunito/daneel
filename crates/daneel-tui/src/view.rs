@@ -1309,7 +1309,7 @@ impl Panel {
                 Some(0) if p.snoozed > 0 => snoozed += 1,
                 Some(i) => n[i] += 1,
                 // a shell is no row and no count unless panel.show_shells (ANSWER panel-shells (b))
-                None if (p.state.is_some() || self.show_shells) && w >= 80 => idle += 1,
+                None if (p.agent() || self.show_shells) && w >= 80 => idle += 1,
                 None => {}
             }
         }
@@ -2410,6 +2410,39 @@ mod tests {
             t.contains("w1") && t.contains("w2") && t.contains("w3"),
             "{t}"
         );
+    }
+
+    /// Panel release check F2: a pane that runs an agent is a row with no state too (its done seen, before its hook says another), counted
+    /// with the idle `·`, and the panel is not "no agent is running"; a shell with no state is still none.
+    #[test]
+    fn an_agent_with_no_state_is_a_row() {
+        let of = |id: u32, command: &str| {
+            pane(id, id, "null").replace(r#""command":"zsh""#, &format!(r#""command":"{command}""#))
+        };
+        let answer = format!(
+            r#"{{"hosts":[{}]}}"#,
+            host(
+                "host-a",
+                true,
+                &[
+                    of(1, "claude"),
+                    of(2, "zsh"),
+                    of(3, "opencode"),
+                    of(4, "codex"),
+                    of(5, "bwrap"),
+                    of(6, "claudex")
+                ]
+            )
+        );
+        let mut p = with(&answer);
+        let t = text(&mut p, 80, 20);
+        assert!(
+            ["w1", "w3", "w4", "w5"].iter().all(|w| t.contains(w))
+                && !t.contains("w2")
+                && !t.contains("w6"),
+            "{t}"
+        );
+        assert!(t.contains("·4") && !t.contains("no agent"), "{t}");
     }
 
     /// Board 43 C: a filter that matches nothing says what was searched, on how many hosts, which of them only in a last snapshot, and how
