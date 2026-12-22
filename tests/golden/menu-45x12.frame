@@ -1,6 +1,6 @@
 ╭─ host-b 0 agent · reconnecting ───────────╮|
 │ c   Continue here   not built yet         │|
-│ r   Rename…         so far only on this m…│|
+│ r   Rename…         host-b is reconnecting│|
 │ x   Mark seen       it is not done        │|
 │ z   Snooze 15 m                           │|
 │ e   Export as ▸     host-b is reconnecting│|
