@@ -50,12 +50,14 @@ let
   viewName = "#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:#{q/h:pane_title}}";
   # @claude as the core reads it (state.rs from_wire): blocked and blocked:* are ask, working is busy (hand check D4, round 3: the bar knew
   # only ask). Globs, not s/…/: a regex is compiled at each evaluation (≈ 13 µs in a #{W:} loop, bar.nix's measure above). A view's title
-  # carries the bar's words already.
+  # carries the other machine's @claude as it is (agent VIEW_TITLE), so it is read the same way, by globs on the title, and the one s/// is
+  # left for the words that pass as they are (audit of R1b: blocked:permission and working there drew no mark).
   claudeState = "#{?#{m:blocked*,#{@claude}},ask,#{?#{==:#{@claude},working},busy,#{@claude}}}";
-  stateText = "#{?#{@daneel_host},#{?${shows},#{s/[|].*//:pane_title},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,runs}}}";
+  viewState = "#{?#{m:blocked*,#{pane_title}},ask,#{?#{m:working[|]*,#{pane_title}},busy,#{s/[|].*//:pane_title}}}";
+  stateText = "#{?#{@daneel_host},#{?${shows},${viewState},#{?#{@claude},${claudeState},}},#{?#{@claude},${claudeState},#{?${quiet},,runs}}}";
   # In an option, read with #{E:}: a format pays ≈ 50 ns a byte to skip an unchosen branch, again at every level around it, and the state was
   # written out a dozen times in each tab line (measured, D3 frame cost); #{E:} costs nothing and is read from depth 0.
-  # @daneel_tab_state, not @daneel_state: that name is for an option of a mirror's window (docs/concepts.md), which tmux would find first
+  # @daneel_tab_state, not @daneel_state: that name was planned for an option of a mirror's window, which tmux would find first
   state = "#{E:@daneel_tab_state}";
   is = s: "#{==:${state},${s}}";
   # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
