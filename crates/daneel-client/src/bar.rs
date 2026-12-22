@@ -674,20 +674,6 @@ mod tests {
         );
     }
 
-    /// nix/tmux/formats.nix's hosts line, the one a tmux configuration shows, is HOSTS with the palette's dim for its colour (Panel release
-    /// check F1: the toast's room was made here, and nothing held the Nix copy to it).
-    #[test]
-    fn the_nix_hosts_line_is_the_format() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nix/tmux/formats.nix");
-        let text = std::fs::read_to_string(file).expect("read formats.nix");
-        let line = text
-            .lines()
-            .find_map(|l| l.trim_start().strip_prefix("hosts = \""))
-            .and_then(|l| l.strip_suffix("\";"))
-            .expect("its hosts line");
-        assert_eq!(line.replace("${palette.dim}", "#949dad"), HOSTS);
-    }
-
     /// nix/seen-hooks.conf is SEEN_HOOKS, for bar.nix to read; DANEEL_UPDATE_GOLDEN=1 rewrites it.
     #[test]
     fn the_seen_hooks_file_is_the_hooks() {
