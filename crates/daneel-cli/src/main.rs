@@ -33,7 +33,8 @@ usage: daneel [--json] [--config FILE] COMMAND
                           STATE: only those that are asks, error, done or working;
                           --host NAME: only that host's (@N: the N-th host of the bar); --keys: open on its keys;
                           --missed: open on the missed notifications
-  open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N
+  open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
+                          --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
                           --format txt|ansi, --out FILE (- for stdout), --no-redact; export @WINDOW: what that tab shows
   snooze HOST SERVER PANE take an ask off the queue for snooze.minutes (15): still shown, not counted, not next;
@@ -125,6 +126,8 @@ struct Args {
     keys: bool,
     /// `panel --missed`: it opens on the missed notifications (the counts menu's Notifications…).
     missed: bool,
+    /// `open --read-only` (and the tab's own `view --read-only`): View only, board 45.
+    read_only: bool,
     /// `config set|unset --scope`: which file; local.toml when not given.
     scope: Option<config::keys::Scope>,
     words: Vec<String>,
@@ -239,6 +242,7 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
         all: false,
         keys: false,
         missed: false,
+        read_only: false,
         scope: None,
         words: Vec::new(),
     };
@@ -329,6 +333,8 @@ fn args(raw: Vec<OsString>) -> Result<Args, Error> {
             a.keys = true;
         } else if arg == "--missed" {
             a.missed = true;
+        } else if arg == "--read-only" {
+            a.read_only = true;
         } else if arg == "--no-redact" {
             if std::mem::replace(&mut a.no_redact, true) {
                 return Err(usage("--no-redact is given twice"));
@@ -395,6 +401,9 @@ fn run(a: &Args) -> Result<Output, Error> {
     }
     if a.keys && words.first() != Some(&"panel") {
         return Err(usage("--keys goes with panel"));
+    }
+    if a.read_only && !matches!(words.first(), Some(&"open" | &"view")) {
+        return Err(usage("--read-only goes with open"));
     }
     if a.missed && words.first() != Some(&"panel") {
         return Err(usage("--missed goes with panel"));
@@ -655,9 +664,17 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         // What is in that tab.
         #[cfg(feature = "client")]
+        // `--read-only`: View only (board 45), the agent's `look`
         ["view", name, server, pane] if !a.json => {
             let c = load(a)?;
-            daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
+            daneel_tui::view(
+                &c,
+                host(&c, name)?,
+                server,
+                pane,
+                runtime().as_deref(),
+                a.read_only,
+            )?;
             Ok(Output::ok(String::new(), Value::Null))
         }
         #[cfg(feature = "client")]
@@ -1120,7 +1137,12 @@ fn run(a: &Args) -> Result<Output, Error> {
             let c = load(a)?;
             let pane = pane_number(pane)?;
             server_id(server)?;
-            daneel_client::own::join(&c, host(&c, name)?, server, pane.into())
+            let open = if a.read_only {
+                daneel_client::own::look
+            } else {
+                daneel_client::own::join
+            };
+            open(&c, host(&c, name)?, server, pane.into())
                 .map_err(|e| Error::new(Code::Unknown, e))?;
             Ok(Output::ok(String::new(), Value::Null))
         }

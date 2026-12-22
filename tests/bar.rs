@@ -3800,7 +3800,7 @@ fn drawn(s: &str) -> String {
 
 #[test]
 fn the_view_header_says_where_and_what() {
-    use daneel_core::theme::{ASKS, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING};
+    use daneel_core::theme::{ACTIVE, ASKS, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING};
     if !tmux_present() {
         return;
     }
@@ -4010,6 +4010,38 @@ fn the_view_header_says_where_and_what() {
         said("done|web"),
         " host-b  \u{203a} web \u{b7} input goes to host-b \u{b7} \u{2713} host-b: done"
     );
+    // View only (board 45): blue under it, and VIEW ONLY at every width, with "i type into it" where "input goes to" would be
+    s.ok(&["set-option", "-p", "-t", &pane, "@daneel_view_ro", "1"]);
+    assert_eq!(
+        said("done|web"),
+        " host-b  \u{203a} web \u{b7} VIEW ONLY \u{b7} i type into it \u{b7} \u{2713} host-b: done"
+    );
+    assert!(
+        raw("done|web").contains(&format!("#[us=#{ACTIVE:06x}]")),
+        "{}",
+        raw("done|web")
+    );
+    assert!(!raw("done|web").contains(&format!("#[us=#{UI:06x}]")));
+    assert_eq!(
+        at("76", "ask|web"),
+        " host-b  \u{203a} web \u{b7} VIEW ONLY \u{b7} ! asks"
+    );
+    raw(&title);
+    for w in 42..=170 {
+        wide(&w.to_string());
+        let text = words(&s.ok(&["-u", "display-message", "-p", "-t", &pane, VIEW_HEADER]));
+        assert!(text.contains("VIEW ONLY"), "{w}: {text}");
+        assert!(text.ends_with("asks permission"), "{w}: {text}");
+        assert!(text.chars().count() <= w - 2, "{w}: {text}");
+        // the name gives way where 8 columns of it do not fit beside VIEW ONLY: 11 of chip, 9 of name, 12 of VIEW ONLY, 20 of state
+        let named = text.chars().filter(|c| *c == 'a').count() >= 8;
+        assert!(
+            named || text.contains("\u{203a} VIEW ONLY \u{b7}"),
+            "{w}: {text}"
+        );
+        assert!(named || w < 54, "{w}: {text}");
+    }
+    s.ok(&["set-option", "-p", "-u", "-t", &pane, "@daneel_view_ro"]);
     s.ok(&["kill-server"]);
 }
 

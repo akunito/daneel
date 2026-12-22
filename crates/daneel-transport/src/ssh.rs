@@ -276,6 +276,8 @@ pub enum Ended {
     /// Its pane is not there any more (agent exit 21), or its tmux there started again since (20, `server_gone`): another pane may be the same
     /// one by its agent or its place (r1b-2b).
     Lost { error: Error, server_gone: bool },
+    /// View only, ended by `i` (agent exit 24): open it again as a view to type into.
+    Typing,
 }
 
 /// The number a view's session there is named by, `_dnl_N` (R1b: Close view asks the agent to end that session's client): 64 random bits, so
@@ -296,6 +298,7 @@ pub fn view(
     server: &str,
     pane: &str,
     named: &str,
+    read_only: bool,
     login: Option<std::sync::mpsc::Sender<bool>>,
 ) -> Ended {
     if host.streamed {
@@ -338,7 +341,9 @@ pub fn view(
         c.args(["-o", "BatchMode=yes"]);
     }
     // `where`: its window's index and folder in the title too; an agent of before ignores the word
-    let call = quote::join([host.agent.as_str(), "view", server, pane, "where", named]);
+    // View only is a verb of its own: an agent of before refuses it, so it is never a view to type into
+    let verb = if read_only { "look" } else { "view" };
+    let call = quote::join([host.agent.as_str(), verb, server, pane, "where", named]);
     c.arg("--").arg(&host.ssh).arg(call);
     // Its own words only: what it asks for goes to the terminal, and what is at the other end writes there too, through osc::Strip (no clipboard
     // write, no passthrough). ssh keeps the terminal on stdin: raw mode and the window's size are read there (OpenSSH 10.5p1: sshtty.c
@@ -388,7 +393,7 @@ pub fn view(
     };
     // What it wrote last is on the screen before anything is said about how it ended; not forever, should something else hold the pipe open.
     let _ = relaying.recv_timeout(Duration::from_secs(1));
-    if let (Some(l), Some(0 | 2 | 20..=23 | 126 | 127)) = (&login, status.code()) {
+    if let (Some(l), Some(0 | 2 | 20..=24 | 126 | 127)) = (&login, status.code()) {
         let _ = l.send(true);
     }
     let error = |code, m: &str| Error::new(code, m);
@@ -418,6 +423,11 @@ pub fn view(
         Some(23) => Ended::Broken(error(
             Code::AgentError,
             "a view of that name is there already",
+        )),
+        Some(24) if read_only => Ended::Typing,
+        Some(2) if read_only => Ended::Gone(error(
+            Code::AgentMissing,
+            "its daneel-agent is too old for View only: nothing was shown (install it again there)",
         )),
         Some(2) => Ended::Gone(error(
             Code::AgentMissing,
@@ -1243,6 +1253,57 @@ mod offered_tests {
             assert_eq!(e.code, is, "{code} {out:?}: {}", e.message);
             assert!(e.message.contains(says), "{code} {out:?}: {}", e.message);
         }
+    }
+
+    /// View only: `look`, never `view`, so an agent of before refuses it; its 24 is `i` (only for `look`: a view's 24 is no such thing), and
+    /// its refusal says View only is what it cannot do.
+    #[test]
+    fn view_only_asks_for_look_and_hears_its_endings() {
+        let lab = daneel_lab::LabRoot::new("lookends");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (prog, conf, said, code) = (
+            lab.path().join("ssh"),
+            lab.path().join("c.toml"),
+            lab.path().join("said"),
+            lab.path().join("code"),
+        );
+        std::fs::write(
+            &prog,
+            format!(
+                "#!/bin/sh\nfor a; do last=$a; done\nprintf '%s' \"$last\" >{}\nexit $(cat {})\n",
+                said.display(),
+                code.display()
+            ),
+        )
+        .expect("write");
+        std::fs::set_permissions(&prog, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .expect("chmod");
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let ended = |c: &str, ro: bool| {
+            std::fs::write(&code, c).expect("write");
+            let e = view(&config, &host, "1-2", "3", "4", ro, None);
+            (e, std::fs::read_to_string(&said).expect("said"))
+        };
+        let (e, call) = ended("24", true);
+        assert!(matches!(e, Ended::Typing), "{e:?}");
+        assert_eq!(call, "daneel-agent look 1-2 3 where 4");
+        let (e, _) = ended("2", true);
+        let Ended::Gone(e) = e else { panic!("{e:?}") };
+        assert!(e.message.contains("too old for View only"), "{e:?}");
+        let (e, call) = ended("24", false);
+        assert!(matches!(e, Ended::Broken(_)), "{e:?}");
+        assert_eq!(call, "daneel-agent view 1-2 3 where 4");
     }
 
     /// rename refuses such a name before ssh runs at all (the ssh here leaves a file when it does), and sends a good one.

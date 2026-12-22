@@ -1811,6 +1811,107 @@ fn enter_in_the_panel() {
     assert_eq!(d.tabs().len(), 3);
 }
 
+/// View only (board 45): `v` in the panel on another machine's row opens a view whose client there is read-only: what is typed reaches nothing
+/// and tmux there says so; `i` opens it again, in the same tab, as a view to type into.
+#[test]
+fn view_only_from_the_panel_types_nothing_until_i() {
+    let Some(d) = Desk::new("olook") else { return };
+    let _service = d.lab.service();
+    d.lab
+        .h
+        .tmux("host-b", &["rename-window", "-t", "main:1", "mine"]);
+    d.lab.h.tmux(
+        "host-b",
+        &["set-option", "-p", "-t", "main:1", "@claude", "done"],
+    );
+    d.lab.wait("it is done", |v| {
+        v.get("counts")
+            .and_then(|c| c.get("done"))
+            .and_then(daneel_json::Value::as_i64)
+            == Some(1)
+    });
+    d.here(&[
+        "new-window",
+        "-t",
+        "main:5",
+        env!("CARGO_BIN_EXE_daneel"),
+        "panel",
+    ]);
+    d.out.press_when("lab:0", "✓ host-b 1 mine", &["v"]);
+    d.sees(0, "THIS IS host-b");
+    let view = || {
+        let all = d.here(&[
+            "list-panes",
+            "-a",
+            "-F",
+            "#{@daneel_view_ro}|#{pane_start_command}",
+        ]);
+        all.lines()
+            .filter(|l| l.contains(" view "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let one = view();
+    assert!(
+        one.len() == 1 && one[0].starts_with("1|") && one[0].contains(" view --read-only host-b "),
+        "{one:?}"
+    );
+    let clients = || {
+        d.lab.h.tmux(
+            "host-b",
+            &["list-clients", "-F", "#{session_name} #{client_readonly}"],
+        )
+    };
+    assert!(
+        clients()
+            .lines()
+            .any(|l| l.starts_with("_dnl_") && l.ends_with(" 1")),
+        "{}",
+        clients()
+    );
+    d.out
+        .press_when("lab:0", "THIS IS host-b", &["z", "q", "Enter"]);
+    d.sees(0, "Client is read-only");
+    let there = || {
+        d.lab
+            .h
+            .tmux("host-b", &["capture-pane", "-p", "-t", "main:1"])
+    };
+    assert!(!there().contains("zq"), "{}", there());
+    // i: the same tab, a view to type into
+    d.out.press_when("lab:0", "THIS IS host-b", &["i"]);
+    daneel_lab::until(
+        "a view to type into",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(20),
+        || {
+            let c = clients();
+            let v = view();
+            (v.len() == 1
+                && v[0].starts_with('|')
+                && c.lines()
+                    .any(|l| l.starts_with("_dnl_") && l.ends_with(" 0")))
+            .then_some(())
+            .ok_or(format!("{v:?} {c:?}"))
+        },
+    );
+    d.out
+        .press_when("lab:0", "THIS IS host-b", &["hello", "Enter"]);
+    daneel_lab::until(
+        "typed there",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(20),
+        || there().contains("hello").then_some(()).ok_or_else(there),
+    );
+    assert!(!there().contains("zq"), "{}", there());
+    assert_eq!(
+        d.tabs().iter().filter(|t| t.ends_with(" host-b")).count(),
+        1,
+        "{:?}",
+        d.tabs()
+    );
+}
+
 /// `prefix a`: what asks, then what is done, round again, and a word when nothing waits.
 #[test]
 fn prefix_a_goes_down_the_queue() {

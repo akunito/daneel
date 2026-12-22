@@ -182,11 +182,13 @@ impl Panel {
         };
         match d {
             Do::Open if local => None,
+            // View only is a view (board 45): of a pane of this machine there is none, Enter goes to it
+            Do::View if local || here => Some(Cow::Borrowed("it runs here: Enter goes to it")),
             // board 44: its ssh holds the terminal, so the agent cannot come along on stdin (own::join says the same)
-            Do::Open if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
+            Do::Open | Do::View if self.streamed.contains(&h.name) => Some(Cow::Borrowed(
                 "its agent is sent along with every call: to show a pane it has to be installed there",
             )),
-            Do::Open => match state_of(h, self.own.name.as_deref()) {
+            Do::Open | Do::View => match state_of(h, self.own.name.as_deref()) {
                 HostState::Here => Some(Cow::Borrowed("this machine does not answer")),
                 HostState::Online => no_server(),
                 HostState::Off => Some(Cow::Owned(format!("{} is off", self.label(&h.name)))),
@@ -246,6 +248,11 @@ impl Panel {
                     pane: p.pane_id,
                 }),
             },
+            Do::View => then(Then::Look {
+                host: h.name.clone(),
+                server: server?,
+                pane: p.pane_id,
+            }),
             Do::Rename => Some(Can::Rename {
                 to: match self.local() {
                     Some((server, pane)) => Named::Here { server, pane },
@@ -831,11 +838,17 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        for d in [Do::View, Do::Peek, Do::Move, Do::Fork, Do::Continue] {
+        for d in [Do::Peek, Do::Move, Do::Fork, Do::Continue] {
             assert_eq!(why(&p, d), not_built, "{d:?}");
         }
+        // View only is a view: none of a pane of here
+        assert_eq!(
+            why(&p, Do::View).as_deref(),
+            Some("it runs here: Enter goes to it")
+        );
         let mut b = on("host-b", 5);
         assert_eq!(why(&b, Do::Open), None, "another machine's: a view of it");
+        assert_eq!(why(&b, Do::View), None, "and View only of it");
         b.streamed(vec!["host-b".to_owned()]);
         assert_eq!(
             why(&b, Do::Open).as_deref(),
@@ -844,6 +857,7 @@ mod tests {
             ),
             "board 44: a streamed host's panes cannot open in a tab"
         );
+        assert_eq!(why(&b, Do::View), why(&b, Do::Open), "nor as View only");
         // panel item 5: another machine's over the person's own ssh, where its agent is installed and it answers
         let streamed = Some(
             "its agent is sent along with every call: to change a pane there it has to be installed there",

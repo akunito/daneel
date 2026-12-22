@@ -38,6 +38,12 @@ pub enum Then {
         server: i64,
         pane: i64,
     },
+    /// View only (board 45): a view of a pane of another one whose keys reach nothing there.
+    Look {
+        host: String,
+        server: ServerId,
+        pane: i64,
+    },
     /// With a pane of another one.
     Join {
         host: String,

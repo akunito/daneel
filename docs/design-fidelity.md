@@ -35,7 +35,7 @@ tmux here is the supported one (`nix/versions.txt`). *Deployed* means what a con
 | The last six lines of the selected pane, in colour | For panes of this machine | Those of the others: R1b |
 | `⏎ open` | Yes | On other machines in a tab of this one |
 | `x mark seen` | On this machine, and on another over your own ssh (the panel, a view's tab menu, the counts menu) | |
-| `v view only`, `e export`, `. menu` | Not there, and not in the line of keys either | R1b, P2 and F2. A key that does nothing yet is not shown |
+| `v view only`, `e export`, `. menu` | The keys work (`v` on another machine's pane); not in the line of keys, for room | |
 
 ## The menu of a tab (`menu.png`)
 
@@ -65,7 +65,8 @@ One right-click, the menu of what is under the pointer: a tab, its tab menu (abo
 | In the picture | Today | What is missing |
 |---|---|---|
 | ⏎ Open here | Yes: this machine's pane, or a view tab of another's; dim on a host that is off, reconnecting or that a person must fix | |
-| v View only · spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet"; left out (as every greyed "not built yet" item of the tab menu, the pane menu and Export) where the room (the smaller of the window and the client's lines without the bar's) is under the whole menu's rows + 2, Open here, Respawn and Kill never | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
+| v View only | Yes: another machine's pane in a view tab whose client there is read-only (`daneel-agent look`); dim on this machine's ("it runs here: Enter goes to it") and where Open is dim | |
+| spc Peek · m Move to ▸ · f Fork here… · c Continue here | Dim, "not built yet"; left out (as every greyed "not built yet" item of the tab menu, the pane menu and Export) where the room (the smaller of the window and the client's lines without the bar's) is under the whole menu's rows + 2, Open here, Respawn and Kill never | Their dialogs and phases (Move, Fork and Continue boards; Peek: lifecycle) |
 | r Rename… | This machine's tab, in the footer line (the Rename board's editor) | Another machine's tab |
 | x Mark seen · z Snooze 15 m | Yes, as on the list (Unsnooze when it is); another machine's pane over your own ssh | |
 | e Export as ▸ · @ Host ▸ | Dim, "not built yet" | The submenus: D4c |
@@ -274,19 +275,19 @@ The header is `VIEW_HEADER`, a string of the Nix module (`nix/view-header.txt`, 
 | In the picture | Today | What is missing |
 |---|---|---|
 | The header `laptop › mobile › 4:mobile` (host, project, window) | The same: the host as the bar's chip, the folder of the window's active pane as the project, its index and its name in bold; the host and the name alone where there is no room for all of it, or from an agent of before (`view … where`) | |
-| `input goes to laptop`, changing with the state | `input goes to laptop`, always | A header that changes with the view's mode: `VIEW_HEADER` and a view-only mode |
-| The underline by state: purple live, yellow connecting, blue read-only, grey dashed lost | The same, but for read-only: an underline of its own colour along the whole row (a terminal without coloured underlines has it in the text's colour) | Read-only: there is no view-only mode yet |
+| `input goes to laptop`, changing with the state | `input goes to laptop`; in View only `VIEW ONLY · i type into it` in its place (`VIEW ONLY` at every width: the tab's name gives way first) | |
+| The underline by state: purple live, yellow connecting, blue read-only, grey dashed lost | The same: an underline of its own colour along the whole row (a terminal without coloured underlines has it in the text's colour) | |
 | `!` on its orange plate, then `laptop: asks permission` | The same, and the other states with their glyphs. What does not fit goes in this order: `viewed from` (counted with a name and place of up to 30 columns; with longer ones the place can go first), the project and the index, `input goes to` and the host's name in the state with it (the chip has it), the end of the tab's name; the state stays whole down to 36 columns and the host's name | |
 | Connecting: `· connecting… 0.4 s · keys dropped`, and after 5 s `still connecting · esc closes` | `laptop › connecting…` | A timer in the header, and the keys dropped, not queued, while it connects: `VIEW_HEADER` and a drop window in the tab (only the 1 s deaf period after a loss exists) |
 | Lost: `· ◐ connection lost 0:14 · waits` | `laptop › ◐ connection lost · r tries again · Enter closes` | The counter and `waits`: `VIEW_HEADER` |
 | Lost: `laptop is back online · r reconnects` (proposed) | None | A line when the host's chip turns ● again |
 | The body of the lost frame and its keys | Yes: the same lines, `r tries again · Enter closes this`, a deaf first second; since R1b it also tries again by itself when the service sees its host come back (never after a refused login), and says so on the keys line | |
-| View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | None | A view-only mode of the tab |
+| View only: `VIEW ONLY · i type into it`; prefix and tmux keys kept, another key flashes the header | Yes, `v` in the panel and `daneel open --read-only`: the client there is attached read-only (tmux's `-r`), so what is typed reaches nothing; prefix and this machine's tmux keys are this machine's. Another key: tmux's own "Client is read-only" on the view's last line, not a flash of the header (the key goes to the other machine's tmux, which draws that line). `i`: the same tab, opened again as a view to type into (one more login) | The flash in the header |
 | One pane, the view | Yes. A pane that somebody splits off in a view tab is one of this machine's: its own title row and menu; the header stays with the view's pane. When the view ends, in whatever way, that pane stays and the tab is one of here again. An agent in the split pane is listed, counted and marked on the tab as any of this machine's, there and from other machines | |
 | Peek: `peek laptop 4 mobile · live, read-only   esc` | Greyed "not built yet" | The popup |
 | Someone else attached: `· input to laptop · ◉2 laptop 120×40`; `laptop's own terminal is attached, so this view never resizes` | None | The count of attached clients on the host (R1b) |
 | `T take over`; laptop's bar `desk took over 4 mobile` 8 s with take back | None | Take over |
-| `v View only` in menus | Greyed "not built yet" | View-only |
+| `v View only` in menus | The panel's row menu; the tab and pane menus: greyed "not built yet" | View only from the tab and pane menus |
 | Bar pills `1 api⧗ 2 web✓ 3 zsh`, then `laptop4 mobile!` | Yes: a view tab's pill has the host's chip and the agent's state there (the bar, above) | |
 | `prefix g daneel · prefix a next` and `desk  16:42` | `prefix g daneel` where there is room | `prefix a next` |
 | Hosts row seconds `server ◐ 0:12  ✗1 · stale, seen 14 s ago` | `· stale` under 60 s, then by the minute: the bar is drawn again only when the line changes | The seconds, with the frame-cost decision |

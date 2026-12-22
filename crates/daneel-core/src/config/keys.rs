@@ -461,6 +461,15 @@ pub const ALL: &[Key] = &[
         PANEL_KEY,
     ),
     key(
+        "panel.keys.view",
+        Keys,
+        None,
+        "the preset's",
+        Machine,
+        Open,
+        PANEL_KEY,
+    ),
+    key(
         "poll.interval_ms",
         Int(500, 3_600_000),
         Some("2000"),

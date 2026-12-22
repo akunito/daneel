@@ -163,7 +163,7 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (tested in the lab only so far) |
 | In the panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | new session on… / rename / export… / copy its id |
 | In the panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | mark seen / snooze / missed notifications |
-| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key (what is not built yet is dim: <kbd>v</kbd> view only, <kbd>Space</kbd> peek, <kbd>m</kbd> move, <kbd>c</kbd> continue, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
+| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it (what is not built yet is dim: <kbd>Space</kbd> peek, <kbd>m</kbd> move, <kbd>c</kbd> continue, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
 | On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
 
 Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is planned in English, Spanish and Polish; `--json` output is never translated.

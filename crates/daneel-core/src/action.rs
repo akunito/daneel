@@ -359,7 +359,7 @@ pub static ACTIONS: &[Action] = &[
         id: "panel.view",
         args: &[],
         risk: Risk::None,
-        summary: "open the pane read-only (not built yet)",
+        summary: "a view of the pane whose keys reach nothing there (i types into it)",
         panel: true,
     },
     Action {

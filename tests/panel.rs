@@ -500,6 +500,12 @@ fn errors_are_errors() {
         (CONFIG, &["ls", "--missed"], 2, "--missed goes with panel"),
         (
             CONFIG,
+            &["panel", "--read-only"],
+            2,
+            "--read-only goes with open",
+        ),
+        (
+            CONFIG,
             &["panel", "--missed", "--keys"],
             2,
             "--keys or --missed",

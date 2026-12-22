@@ -61,16 +61,36 @@ macro_rules! view_self {
         )
     };
 }
-/// The columns that are left for the tab's name.
+/// View only's " · i type into it": where "input goes to" would be and there is room for it besides 12 of the tab's name (" · VIEW ONLY · i type
+/// into it" is 29 columns where " · input goes to HOST" is 17 and the name once: 59, the name twice and 12).
+macro_rules! view_hint {
+    () => {
+        concat!("#{&&:", view_input!(), ",", view_room!("71", "2"), "}")
+    };
+}
+/// The columns that are left for the tab's name. View only (`@daneel_view_ro`): " · VIEW ONLY · i type into it" (29 columns) where
+/// " · input goes to HOST" (17 and the name) would be, " · VIEW ONLY" (12) in its place without the hint, and " · VIEW ONLY" (12) more where
+/// there is no room for "input goes to".
 macro_rules! view_left {
     () => {
         concat!(
-            "#{e|-|:#{pane_width},#{?",
+            "#{e|-|:#{e|-|:#{pane_width},#{?",
             view_input!(),
             ",#{e|+|:#{?",
             view_self!(),
-            ",#{e|+|:62,#{w:DANEEL_SELF}},47},#{e|*|:3,#{w:@daneel_host}}},#{e|+|:28,#{w:@daneel_host}}}}"
+            ",#{e|+|:62,#{w:DANEEL_SELF}},47},#{e|*|:3,#{w:@daneel_host}}},#{e|+|:28,#{w:@daneel_host}}}},#{?@daneel_view_ro,#{?",
+            view_input!(),
+            ",#{?",
+            view_hint!(),
+            ",#{e|-|:12,#{w:@daneel_host}},#{e|-|:0,#{e|+|:5,#{w:@daneel_host}}}},12},0}}"
         )
+    };
+}
+
+/// View only, and no room for 8 columns of the tab's name beside VIEW ONLY: the name gives way (the tab's pill has it), VIEW ONLY and the state stay.
+macro_rules! view_no_name {
+    () => {
+        concat!("#{&&:#{@daneel_view_ro},#{e|<|:", view_left!(), ",8}}")
     };
 }
 
@@ -97,20 +117,27 @@ pub const VIEW_HEADER: &str = concat!(
     view_chip!("#[dashed-underscore]#[us=#949dad]"),
     "\u{25d0} connection lost \u{b7} r tries again \u{b7} Enter closes",
     ",#{?#{m:*|*,#{pane_title}},",
-    view_chip!("#[underscore]#[us=#c49bff]"),
+    view_chip!("#[underscore]#{?@daneel_view_ro,#[us=#82aaff],#[us=#c49bff]}"),
     "#{?",
+    view_no_name!(),
+    ",,#{?",
     view_where!(),
     ",#{s/^[0-9]+ //:#{s/^.*[|]//:#{q/h:pane_title}}} \u{203a} #[fg=#eef2f7]#[bold]#{s/ .*$//:#{s/^.*[|]//:#{q/h:pane_title}}}:,#[fg=#eef2f7]#[bold]}#{=/#{?#{e|<|:",
     view_left!(),
     ",8},8,",
     view_left!(),
-    "}/\u{2026}:#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:#{q/h:pane_title}}}#[nobold]#[fg=#949dad]",
+    "}/\u{2026}:#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:#{q/h:pane_title}}}}#[nobold]#[fg=#949dad]",
     "#{?",
     view_self!(),
     ", \u{b7} viewed from #{DANEEL_SELF},}",
-    "#{?",
+    // View only says so whatever the width: what is typed reaches nothing
+    "#{?@daneel_view_ro,#{?",
+    view_no_name!(),
+    ",, \u{b7} }#[fg=#82aaff]#[bold]VIEW ONLY#[nobold]#{?",
+    view_hint!(),
+    ",#[fg=#949dad] \u{b7} i type into it,}#[fg=#949dad],#{?",
     view_input!(),
-    ", \u{b7} input goes to #{@daneel_host},}",
+    ", \u{b7} input goes to #{@daneel_host},}}",
     "#{?#{||:#{m:busy|*,#{pane_title}},#{m:working|*,#{pane_title}}},#[fg=#949dad] \u{b7} #[fg=#e6c07b]\u{29d7}#[fg=#e6c07b] #{?",
     view_input!(),
     ",#{@daneel_host}: ,}working,",
@@ -550,10 +577,11 @@ mod tests {
     #[test]
     fn the_view_header_uses_the_theme() {
         use daneel_core::theme::{
-            ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
+            ACTIVE, ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
         };
+        // ACTIVE: View only's blue (board 45)
         let mut want: Vec<String> = [
-            ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
+            ACTIVE, ASKS, BRIGHT, DIM, DONE, ERROR, GROUND, HOST, HOST_TAG, UI, WORKING,
         ]
         .iter()
         .map(|c| format!("{c:06x}"))

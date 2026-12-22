@@ -72,6 +72,7 @@ The same in JSON:
 | `panel.keys.missed` | `N` | the notifications that were missed, in place of the queue |
 | `panel.keys.new` | `n` | a new session on the host of the selected row |
 | `panel.keys.undo` | `u` | undoes the last snooze, seen or rename done in the panel, for 30 s after it |
+| `panel.keys.view` | `v` | View only: a view of another machine's pane whose keys reach nothing there; `i` in it types into it |
 | `poll.interval_ms` | `2000` | how often `client run` asks each host (500 to 3600000) |
 | `poll.timeout_ms` | `5000` | how long a host has to answer (100 to 60000) |
 | `ssh.program` | `ssh` | the ssh to run |

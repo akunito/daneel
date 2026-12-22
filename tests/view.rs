@@ -239,6 +239,54 @@ fn it_shows_the_window_and_passes_the_keys() {
     assert_eq!(t.views(), 0);
 }
 
+/// View only (board 45): `look` shows the window as `view` does, its client read-only there: what is typed reaches nothing, any key but `i`
+/// shows tmux's own read-only line, and `i` ends it with 24 for the client here to open a view to type into, the view's session gone.
+#[test]
+fn look_shows_the_window_and_passes_no_key() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("vlook", AGENT);
+    let line = format!(
+        "DANEEL_TMUX_SOCKET={} sh {} look {} {}; echo rc $?; exec sleep 1000",
+        t.there.sock(),
+        t.agent.display(),
+        t.server().trim(),
+        t.pane("lab:1")
+    );
+    t.open_line(&line);
+    t.sees("SECOND");
+    assert_eq!(
+        t.there
+            .ok(&["list-clients", "-F", "#{session_name} #{client_readonly}"])
+            .trim(),
+        format!(
+            "{} 1",
+            t.there
+                .ok(&["list-clients", "-F", "#{session_name}"])
+                .trim()
+        )
+    );
+    t.here.press_when("lab:0", "SECOND", &["x", "y", "Enter"]);
+    t.sees("Client is read-only");
+    // cat there would have given back what reached it
+    assert_eq!(
+        t.there
+            .ok(&["capture-pane", "-p", "-t", "lab:1"])
+            .trim_end(),
+        "SECOND"
+    );
+    t.here.press_when("lab:0", "SECOND", &["i"]);
+    t.sees("rc 24");
+    t.no_view("i");
+    assert_eq!(
+        t.there
+            .ok(&["capture-pane", "-p", "-t", "lab:1"])
+            .trim_end(),
+        "SECOND"
+    );
+}
+
 /// A third word, `where`, puts the window's index and its folder after its name; without it, or with a word that this agent does not know (one of a
 /// later client), the title is what it was. A folder's name is anybody's: no `|` of it, nor a control character, which tmux writes as it is.
 #[test]

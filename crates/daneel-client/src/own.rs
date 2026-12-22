@@ -167,7 +167,13 @@ fn go(config: &Config, client: &Client, places: &[String]) -> Result<(), &'stati
 /// A pane of another machine, in a tab of the session that the panel's client is in: the one that there is for it, or a new one. `server` is
 /// `<pid>-<start time>`.
 pub fn join(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(), &'static str> {
-    join_as(config, &client(config)?, host, server, pane)
+    join_as(config, &client(config)?, host, server, pane, false)
+}
+
+/// View only (board 45): as `join`, a view whose keys reach nothing there (the agent's `look`). A tab that there is for that pane already is gone
+/// to as it is: one tab for one pane (Close view, the mirror pills and the panel's marks go by its target).
+pub fn look(config: &Config, host: &Host, server: &str, pane: i64) -> Result<(), &'static str> {
+    join_as(config, &client(config)?, host, server, pane, true)
 }
 
 fn join_as(
@@ -176,6 +182,7 @@ fn join_as(
     host: &Host,
     server: &str,
     pane: i64,
+    read_only: bool,
 ) -> Result<(), &'static str> {
     if host.streamed {
         // Its ssh holds the terminal, so the agent cannot come along on stdin (found by the two-host VM test of the dotfiles that use this).
@@ -196,17 +203,16 @@ fn join_as(
     // More than one word: no shell.
     let session = format!("{}:", client.session);
     let pane = pane.to_string();
-    let args = [
-        "new-window",
-        "-t",
-        &session,
-        "-n",
-        &host.name,
-        program,
-        "view",
-        &host.name,
-        server,
-        &pane,
+    let verb: &[&str] = if read_only {
+        &["view", "--read-only"]
+    } else {
+        &["view"]
+    };
+    let mut args = Vec::with_capacity(40);
+    args.extend(["new-window", "-t", &session, "-n", &host.name, program]);
+    args.extend_from_slice(verb);
+    args.extend([host.name.as_str(), server, &pane]);
+    args.extend([
         ";",
         // The current one of that session, as the window has just become.
         "set-option",
@@ -229,7 +235,7 @@ fn join_as(
         &session,
         "allow-rename",
         "off",
-    ];
+    ]);
     let ok = local_tmux(config, &args, DEADLINE);
     ok.map(drop).ok_or("the tab cannot be opened")
 }
@@ -1449,6 +1455,7 @@ fn show_as(
         found,
         &format!("{}-{}", server.pid, server.start_time),
         pane,
+        false,
     )
 }
 
@@ -1672,7 +1679,7 @@ mod tests {
             name: "c".into(),
             session: "s".into(),
         };
-        let said = super::join_as(&config, &client, &host, "1-2", 3).expect_err("streamed");
+        let said = super::join_as(&config, &client, &host, "1-2", 3, false).expect_err("streamed");
         assert_eq!(
             said,
             "its agent is sent along with every call: to show a pane it has to be installed there · install the agent on that host and set deliver = \"installed\""

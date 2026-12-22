@@ -59,7 +59,7 @@ pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
     (
         "a session",
         &[
-            e(D(Do::View), "view only · snapshot if asleep", false),
+            e(D(Do::View), "view only · i types into it", true),
             e(D(Do::Peek), "peek, no tab", false),
             e(D(Do::Move), "move to ▸", false),
             e(D(Do::Fork), "fork here", false),
