@@ -405,7 +405,7 @@ impl Settings {
         out
     }
 
-    /// The file every host's keys come from, when it is one (board 40: `hosts from config.toml · nix`).
+    /// The file every host's keys come from, when it is one (board 40: `hosts from config.json · nix`).
     fn hosts_from(&self) -> Option<String> {
         let mut name: Option<String> = None;
         for fld in self
@@ -466,14 +466,15 @@ impl Settings {
         } else {
             format!("machine.{}", self.me)
         };
+        let shared = if self.linked(Scope::Shared) {
+            format!("{} · nix", self.shared)
+        } else {
+            self.shared.to_owned()
+        };
         let layers = [
             "layers, last wins",
             "default",
-            if self.linked(Scope::Shared) {
-                "config.toml · nix"
-            } else {
-                "config.toml"
-            },
+            &shared,
             "config.d/*",
             &machine,
             if self.linked(Scope::Local) {
@@ -1721,7 +1722,11 @@ impl Settings {
                     line!(x, &format!("→ {}", file_of(scope)), head_style());
                     // board 37: why it is the local file that gets the change
                     if scope == Scope::Local && self.linked(Scope::Shared) {
-                        line!(x, "config.toml is Home Manager's", dim_style());
+                        line!(
+                            x,
+                            &format!("{} is Home Manager's", self.shared),
+                            dim_style()
+                        );
                     }
                 }
                 let (mark, st) = if p.wrong.is_some() {

@@ -43,6 +43,8 @@ fn type_in(s: &mut Settings, text: &str) {
     }
 }
 
+/// Linked shared and machine layers. The shared file is config.toml here, linked by hand (Settings' default); Home Manager links
+/// config.json, which the_linked_shared_file_is_named_as_it_is draws.
 fn nix() -> Vec<(Scope, String)> {
     let why = "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)";
     vec![
@@ -467,4 +469,37 @@ fn the_hosts_notes_need_room() {
     assert!(wide.contains("Off: never asked, kept in"), "{wide}");
     let short = screen(&s, 150, 12);
     assert!(!short.contains("The alias is what a chip"), "{short}");
+}
+
+/// Release check of 185f14b, D1: Home Manager writes config.json, and the popup said config.toml where it is linked.
+#[test]
+fn the_linked_shared_file_is_named_as_it_is() {
+    let dir = std::env::temp_dir().join(format!("daneel-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    assert_eq!(daneel_tui::settings::shared_file(&dir), "config.toml");
+    std::os::unix::fs::symlink("/nix/store/x-daneel-config.json", dir.join("config.json"))
+        .expect("link");
+    assert_eq!(daneel_tui::settings::shared_file(&dir), "config.json");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut s = bar();
+    s.locked = nix();
+    s.shared = "config.json";
+    let t = screen(&s, 120, 30);
+    // the rail of layers (a field's source column names its own file: this fixture's are config.toml)
+    let rail = |t: &str, f: &str| t.lines().any(|l| l.trim_start().starts_with(f));
+    assert!(
+        rail(&t, "config.json · nix") && !rail(&t, "config.toml"),
+        "{t}"
+    );
+    s.key(Key::Char('E'));
+    s.key(Key::Backspace);
+    type_in(&mut s, "2");
+    s.key(Key::Enter);
+    let t = screen(&s, 120, 34);
+    assert!(
+        t.contains("config.json is Home Manager's") && !t.contains("config.toml is Home Manager's"),
+        "{t}"
+    );
 }

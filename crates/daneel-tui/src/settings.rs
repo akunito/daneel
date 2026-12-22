@@ -453,6 +453,8 @@ pub struct Settings {
     pub typing: bool,
     /// Scopes whose file is not written here, and why (edit::writable).
     pub locked: Vec<(Scope, String)>,
+    /// The shared layer's file: config.json, which Home Manager links, or config.toml (`shared_file`).
+    pub shared: &'static str,
     /// A line for the footer: what was done, or what waits.
     pub said: Option<String>,
     /// Keys applied that need the service to read again (R).
@@ -528,6 +530,7 @@ impl Settings {
             search: None,
             typing: false,
             locked,
+            shared: "config.toml",
             said: None,
             reload: Vec::new(),
             me: String::new(),
@@ -1713,9 +1716,15 @@ impl Settings {
         if let Some(why) = self.locked(Scope::Shared) {
             // where a host goes instead, for whoever has this popup before them: no option of the command line, and E is for a value
             self.said = Some(if why.contains("Home Manager") {
-                "Home Manager writes config.toml: add the host there, programs.daneel.settings.hosts.NAME.ssh = \"ALIAS\";".to_owned()
+                format!(
+                    "Home Manager writes {}: add the host there, programs.daneel.settings.hosts.NAME.ssh = \"ALIAS\";",
+                    self.shared
+                )
             } else {
-                "hosts go into config.toml, and that is not Daneel's to write here: add the host by hand".to_owned()
+                format!(
+                    "hosts go into {}, and that is not Daneel's to write here: add the host by hand",
+                    self.shared
+                )
             });
             return None;
         }
@@ -2159,6 +2168,7 @@ impl Settings {
         if let Some(explained) = explained {
             let keep = (self.section, self.search.take(), self.typing);
             let mut fresh = Settings::new(explained, std::mem::take(&mut self.locked), keep.0);
+            fresh.shared = self.shared;
             fresh.pending = std::mem::take(&mut self.pending);
             fresh.offers = std::mem::take(&mut self.offers);
             fresh.doctor = self.doctor.take();
@@ -2326,6 +2336,15 @@ pub fn import_keys(s: &mut Settings, path: &Path) {
     }
 }
 
+/// The shared layer's file as it is: config.json where there is one (Home Manager links that name), else config.toml. Layers refuse both.
+pub fn shared_file(dir: &Path) -> &'static str {
+    if std::fs::symlink_metadata(dir.join("config.json")).is_ok() {
+        "config.json"
+    } else {
+        "config.toml"
+    }
+}
+
 /// The file a scope writes, as the pending list names it.
 pub fn scope_file(s: Scope) -> &'static str {
     match s {
@@ -2413,6 +2432,7 @@ pub fn popup(
         }
     };
     let mut s = Settings::new(rows, locked(dir), section);
+    s.shared = shared_file(dir);
     s.me = name(dir);
     s.offers = offers;
     s.offers_unread = offers_unread;
@@ -2479,6 +2499,7 @@ pub fn popup(
                     let (written, failed) = apply(dir, &s.plan());
                     // re-review 1: an Apply may name this machine (or lock a file): what is writable, and the name, are read again
                     s.locked = locked(dir);
+                    s.shared = shared_file(dir);
                     s.me = name(dir);
                     // what the files say now; a configuration that no longer loads keeps its rows, and what was written leaves the pending list
                     s.applied(&written, failed.as_ref(), explain().ok());
@@ -4393,6 +4414,36 @@ pub(crate) mod tests {
             Vec::new(),
             Section::Hosts,
         )
+    }
+
+    /// Release check of 185f14b, D1: where Home Manager links the shared file, `+` names that file (it said config.toml for a config.json).
+    #[test]
+    fn adding_a_host_names_the_linked_file() {
+        for (file, linked) in [
+            ("config.json", true),
+            ("config.toml", true),
+            ("config.json", false),
+        ] {
+            let mut s = no_hosts();
+            s.shared = file;
+            let why = if linked {
+                "set it in Home Manager (programs.daneel.settings)"
+            } else {
+                "change it there"
+            };
+            s.locked = vec![(Scope::Shared, why.to_owned())];
+            s.key(Key::Char('+'));
+            let said = s.said.clone().unwrap_or_default();
+            assert!(
+                said.contains(file)
+                    && !said.contains(if file == "config.json" {
+                        "config.toml"
+                    } else {
+                        "config.json"
+                    }),
+                "{said}"
+            );
+        }
     }
 
     /// F1: with 0 hosts `+` changed the title and footer only; name, ssh and deliver were typed blind.

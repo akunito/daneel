@@ -241,7 +241,8 @@ fn type_text(s: &mut Settings, text: &str) {
 
 fn settings_frames() {
     let nix = || {
-        // what edit::writable says of a config.json Home Manager links
+        // what edit::writable says of a linked shared file: here a config.toml linked by hand, as Settings has no shared file set (Home
+        // Manager links config.json, drawn by fidelity_a's the_linked_shared_file_is_named_as_it_is)
         let why = "set it in Home Manager (programs.daneel.settings; y copies the line), or override it here in local.toml (E)";
         vec![
             (Scope::Shared, why.to_owned()),

@@ -133,10 +133,10 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | `daneel settings › bar`, the machine and `Home Manager install`, `●3 pending`, `esc` | Yes; a `✗N wrong` joins them while a value is wrong, which helps find the field | |
 | A field set in Nix: `set in Nix · read-only here · E override in local.toml · y copy as Nix` | `set in Nix · ⏎ or E writes local.toml · y copy as Nix` (read-only wording where local.toml is linked too) | Nothing: ⏎ also writes local.toml, so the line says both keys; |
 | An enum shows its choices in the row, the current one marked (`wrap scroll cut`, `index-name ▾`) | Yes: the choices side by side, the current one bold and underlined; a row too narrow for them shows the current one and `▾` | |
-| The source column: `config.json · nix`, `local.toml ●`, `config.d/team.toml` | Yes: a file Home Manager links reads `config.toml · nix`; a `config.d` file shows its own name; a field with a change pending shows the file it goes to and ` ●` | The linked file is `config.toml`, not the board's `config.json` |
+| The source column: `config.json · nix`, `local.toml ●`, `config.d/team.toml` | Yes: a file Home Manager links reads `config.json · nix`; a `config.d` file shows its own name; a field with a change pending shows the file it goes to and ` ●` | |
 | A list of states shows `! ✗ ✓ ⧗` | Yes for the lists of states (`notify.on`, `notify.quiet_allow`); `bar.counts.include` is not a key yet | The key itself |
 | `↓ 2 more · phone.narrow_cols 64 · bar.counts_fixed on` when rows are cut | Yes: the last line of the list says how many rows are cut (the actions that are not built count too) and the next two with their values; not under the token table, which follows the rows. In the hosts table the table itself scrolls to the cursor's host and its last line says how many hosts are cut | |
-| `→ local.toml` with `config.json is Home Manager's` under it | Yes, as `config.toml is Home Manager's` | |
+| `→ local.toml` with `config.json is Home Manager's` under it | Yes, as `config.json is Home Manager's` (the shared file that is there: `config.toml` where there is no `config.json`) | |
 | `running now: on · 85 · 8` | No | The running service's values: the popup would ask the service, which today only answers `reload` |
 | The preview of the bar with the pending values | No | A model of the bar per field, drawn by the popup |
 | `writes are atomic, comments kept; a linked file is never written (exit 3)` | Yes, in the right column where there is room | |
@@ -173,7 +173,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | In the picture | Today | What is missing |
 |---|---|---|
 | `desk · 3 hosts + 1 being added`, `●2 pending` | Yes: this machine's name, the filed hosts and the ones being added | |
-| The rail: `config.json · nix` | Yes, as `config.toml · nix` (and `local.toml · nix` when that is linked) | |
+| The rail: `config.json · nix` | Yes, as `config.json · nix` (the shared file that is there, and `local.toml · nix` when that is linked) | |
 | `4 hosts · order, alias, on, ssh, deliver, wake, colour · every one shared` and `hosts from config.json · nix` | Yes: the count with the ones being added; `every one shared` when every filed host is in the shared file; `hosts from <file>[ · nix]` beside it or under it | |
 | The `↕` handle and `alt+↑↓ or drag ↕ to reorder` | No | Reordering: the order is the file's |
 | This machine's row first, with `this machine · no ssh` and `built in` | Yes: this machine is the first row; `deliver` reads `built in`; only its alias changes, and ⏎, space, `E`, `Z`, `y` and `I` on the other cells all give the same reason; where a file switches it off its row reads `off`, and that cell can be switched on; `X` is allowed when its table is in a file and says what it removes | A host that is this machine and is in no file is not a row |
