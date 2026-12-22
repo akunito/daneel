@@ -79,16 +79,29 @@ pub fn now() -> Lang {
     }
 }
 
+/// The languages a speaker has reviewed: the only ones `auto` picks. A draft is drawn only when its `ui.lang` is set: a person with a
+/// Spanish locale must not get one menu in unreviewed Spanish and the rest in English. Spanish joins after a speaker's review (the plan's
+/// last landing), Polish after a speaker's.
+pub const REVIEWED: &[Lang] = &[];
+
 /// `auto`: the first of LC_ALL, LC_MESSAGES, LANG that is set and not empty, as the C library takes them for messages; `es…` is Spanish,
-/// anything else English. Never Polish: its drafts are not reviewed, so it is only ever chosen by `ui.lang = "pl"`.
+/// `pl…` Polish, once reviewed (REVIEWED); anything else English.
 pub fn from_locale(get: impl Fn(&str) -> Option<String>) -> Lang {
+    from_locale_in(REVIEWED, get)
+}
+
+/// `from_locale` with another list of reviewed languages: the tests hold what `auto` does today and what it will do.
+pub fn from_locale_in(reviewed: &[Lang], get: impl Fn(&str) -> Option<String>) -> Lang {
     for k in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Some(v) = get(k).filter(|v| !v.is_empty()) {
-            return if v.starts_with("es") {
+            let l = if v.starts_with("es") {
                 Lang::Es
+            } else if v.starts_with("pl") {
+                Lang::Pl
             } else {
                 Lang::En
             };
+            return if reviewed.contains(&l) { l } else { Lang::En };
         }
     }
     Lang::En
@@ -263,6 +276,8 @@ pub struct Entry {
     pub t: &'static T,
     pub same: bool,
     pub cut_ok: bool,
+    /// Its doc comment: where exactly it is seen, what a slot holds; the review list shows it.
+    pub note: &'static str,
 }
 
 /// Where a person sees its texts (the review list's third column), and the texts.
@@ -283,8 +298,8 @@ pub struct Surface {
 /// ```
 #[macro_export]
 macro_rules! texts {
-    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[$m:meta])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*) => {
-        $( $(#[$m])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
+    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*) => {
+        $( $(#[doc = $doc])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
         $(#[$sm])*
         pub static $surface: $crate::Surface = $crate::Surface {
             name: $name,
@@ -293,6 +308,7 @@ macro_rules! texts {
                 t: &$id,
                 same: $crate::marked!(same; $($($flag)*)?),
                 cut_ok: $crate::marked!(cut_ok; $($($flag)*)?),
+                note: concat!("" $(, $doc)*),
             }, )* ],
         };
     };
@@ -330,7 +346,11 @@ pub fn review(l: Lang) -> String {
                 e.id,
                 cell(e.t.en),
                 cell(e.t.of(l)),
-                s.name
+                if e.note.is_empty() {
+                    std::borrow::Cow::Borrowed(s.name)
+                } else {
+                    std::borrow::Cow::Owned(format!("{}: {}", s.name, cell(e.note.trim())))
+                }
             ));
         }
     }

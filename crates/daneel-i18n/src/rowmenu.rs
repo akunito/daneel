@@ -6,7 +6,8 @@ crate::texts! {
 
     OPEN_HERE = "Open here", "Abrir aquí", "Otwórz tutaj";
     VIEW_ONLY = "View only", "Solo ver", "Tylko podgląd";
-    PEEK = "Peek", "Ojear", "Zerknij";
+    /// the item that shows the pane live in a popup, read-only (a noun: "Vistazo")
+    PEEK = "Peek", "Vistazo", "Zerknij";
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
     FORK_HERE = "Fork here…", "Bifurcar aquí…", "Rozwidl tutaj…";
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
@@ -25,9 +26,11 @@ crate::texts! {
     WAKE = "Wake {0}", "Despertar {0}", "Obudź {0}";
     CLOSE_VIEW = "Close view", "Cerrar vista", "Zamknij widok";
 
+    /// beside an item that does nothing yet, dim
     NOT_BUILT = "not built yet", "aún no disponible", "jeszcze niedostępne";
     /// the line under the export items, before the folder
     SAVED_TO = "saved to ", "se guarda en ", "zapisywane w ";
+    /// why an item is dim: the host answers but has no tmux server
     NO_SERVER = "no tmux server answers there", "allí no responde ningún servidor tmux", "żaden serwer tmux tam nie odpowiada";
     /// {0}: the host
     IS_OFF = "{0} is off", "{0} está apagado", "{0} jest wyłączony";
@@ -43,14 +46,19 @@ crate::texts! {
     TYPING_VIEW_OPEN = "a view to type into is open for it: Enter goes to it", "ya tiene abierta una vista para escribir: Intro te lleva a ella", "ma otwarty widok do pisania: Enter tam przenosi";
     AGENT_SENT_SHOW = "its agent is sent along with every call: to show a pane it has to be installed there", "su agente va con cada llamada: para mostrar un panel tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by pokazać panel, musi być tam zainstalowany";
     AGENT_SENT_CHANGE = "its agent is sent along with every call: to change a pane there it has to be installed there", "su agente va con cada llamada: para cambiar un panel allí tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by zmienić tam panel, musi być tam zainstalowany";
+    /// why Mark seen is dim: the agent has not finished
     NOT_DONE = "it is not done", "no ha terminado", "nie skończył";
+    /// why Snooze is dim: the agent asks nothing
     DOES_NOT_ASK = "it does not ask", "no pregunta nada", "o nic nie pyta";
     NO_VIEW_RUNS_HERE = "it is no view: it runs here", "no es una vista: se ejecuta aquí", "to nie widok: działa tutaj";
+    /// why Close view is dim: no view of that pane is open on this machine
     NOT_OPEN_HERE = "not open here", "no está abierto aquí", "nie jest tu otwarty";
     MACHINE_YOU_ARE_ON = "it is the machine you are on", "es el equipo en el que estás", "to komputer, na którym jesteś";
     /// WoL: Wake-on-LAN, as README.es.md names it; the long forms were cut at 45 columns
     NO_WAKE_ADDRESS = "no wake address", "sin dirección WoL", "brak adresu WoL";
+    /// said at the bottom when a key needs a row and none is selected
     NOTHING_SELECTED = "nothing is selected", "no hay nada seleccionado", "nic nie jest zaznaczone";
+    /// said at the bottom when the selected pane has closed meanwhile
     PANE_GONE = "that pane is gone", "ese panel ya no existe", "tego panelu już nie ma";
 
     PLAIN_TEXT = "Plain text · the pane", "Texto plano · el panel", "Zwykły tekst · panel";
@@ -63,9 +71,11 @@ crate::texts! {
     PANEL_FOR = "Panel for {0}", "Panel de {0}", "Panel dla {0}";
     /// {0}: the host
     NEW_SESSION_ON = "New session on {0}…", "Nueva sesión en {0}…", "Nowa sesja na {0}…";
+    /// why New session is dim in the Host submenu
     NOT_ONLINE = "not online", "no está en línea", "nie jest online";
     WHAT_TO_DO = "What to do…", "Qué hacer…", "Co zrobić…";
     RETRY_NOW = "Retry now", "Reintentar ahora", "Ponów teraz";
+    /// the Host submenu's item that checks the connection to that host
     DOCTOR = "Doctor", "Diagnóstico", "Diagnostyka";
     RENAME_ALIAS = "Rename (alias)…", "Renombrar (alias)…", "Zmień nazwę (alias)…";
     SHOW_IN_BAR = "Show in bar", "Mostrar en la barra", "Pokaż na pasku";
@@ -76,19 +86,27 @@ crate::texts! {
     /// the export submenu's title: {0} the host, {1} the tab
     /// a tab's name makes it any width: cut at its end, it keeps what it exports and of which host
     EXPORT_TITLE [cut_ok] = " export {0} · {1} as ", " exportar {0} · {1} como ", " eksport {0} · {1} jako ";
+    /// the Host submenu's title, after the host: its state (this machine)
     HERE = "here", "aquí", "tutaj";
+    /// the Host submenu's title, after the host: its state
     ONLINE [same] = "online", "en línea", "online";
+    /// the Host submenu's and the row menu's title, after the host or pane: its state
     RECONNECTING = "reconnecting", "reconectando", "ponowne łączenie";
+    /// the Host submenu's and the row menu's title: its state (a login or key needs you)
     PERSON_MUST_FIX = "a person must fix it", "necesita que intervengas", "wymaga ręcznej interwencji";
+    /// the Host submenu's and the row menu's title: its state (the host does not answer)
     OFF = "off", "apagado", "wyłączony";
     /// the row menu's title, after the pane: it is snoozed
     SNOOZED = "snoozed", "pospuesto", "odłożony";
 
     /// "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way
     ITEM_WHY [same] = "{0}: {1}", "{0}: {1}", "{0}: {1}";
-    /// the footer while the menu is open
+    /// the footer while the menu is open: ⏎ …
     DO_IT = "do it", "hacerlo", "wykonaj";
+    /// the footer while the menu is open: ↑↓ …
     CHOOSE = "choose", "elegir", "wybierz";
+    /// the footer while the menu is open: esc …
     BACK_TO_LIST = "back to the list", "a la lista", "wróć do listy";
+    /// the footer while a submenu is open: esc …
     BACK_TO_MENU = "back to the menu", "al menú", "wróć do menu";
 }

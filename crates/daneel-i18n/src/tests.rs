@@ -154,24 +154,40 @@ fn decimals_follow_the_language() {
 }
 
 #[test]
-fn auto_takes_the_locale_and_never_polish() {
+fn auto_takes_a_reviewed_language_of_the_locale() {
     let env = |pairs: &'static [(&'static str, &'static str)]| {
         move |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1.to_owned())
     };
-    assert_eq!(from_locale(env(&[])), Lang::En);
-    assert_eq!(from_locale(env(&[("LANG", "es_ES.UTF-8")])), Lang::Es);
-    assert_eq!(
-        from_locale(env(&[("LANG", "pl_PL.UTF-8")])),
-        Lang::En,
-        "Polish only by its setting"
+    let es = env(&[("LANG", "es_ES.UTF-8")]);
+    // today: no language is reviewed, so auto is English on a Spanish desk, and Spanish is there only by its setting (one menu in
+    // unreviewed Spanish and the rest in English is worse than English); the last landing adds Spanish here
+    assert!(
+        REVIEWED.is_empty(),
+        "{REVIEWED:?}: a language joins only after its review"
     );
-    // LC_ALL before LC_MESSAGES before LANG; an empty one is skipped
+    assert_eq!(from_locale(es), Lang::En);
+    assert_eq!(resolve(Choice::Auto, es), Lang::En);
+    assert_eq!(resolve(Choice::Is(Lang::Es), es), Lang::Es);
+    assert_eq!(resolve(Choice::Is(Lang::Pl), es), Lang::Pl);
+    // once reviewed, auto takes it: by LC_ALL, then LC_MESSAGES, then LANG, the first set and not empty
+    let es_too = |get| from_locale_in(&[Lang::Es], get);
+    assert_eq!(from_locale_in(&[Lang::Es], es), Lang::Es);
+    assert_eq!(es_too(env(&[])), Lang::En);
     assert_eq!(
-        from_locale(env(&[("LC_ALL", "C"), ("LANG", "es_ES.UTF-8")])),
+        es_too(env(&[("LANG", "pl_PL.UTF-8")])),
+        Lang::En,
+        "Polish not reviewed"
+    );
+    assert_eq!(
+        from_locale_in(&[Lang::Es, Lang::Pl], env(&[("LANG", "pl_PL.UTF-8")])),
+        Lang::Pl
+    );
+    assert_eq!(
+        es_too(env(&[("LC_ALL", "C"), ("LANG", "es_ES.UTF-8")])),
         Lang::En
     );
     assert_eq!(
-        from_locale(env(&[
+        es_too(env(&[
             ("LC_ALL", ""),
             ("LC_MESSAGES", "es_ES"),
             ("LANG", "en_US")
@@ -179,15 +195,10 @@ fn auto_takes_the_locale_and_never_polish() {
         Lang::Es
     );
     assert_eq!(
-        from_locale(env(&[("LC_MESSAGES", "C"), ("LANG", "es_ES.UTF-8")])),
+        es_too(env(&[("LC_MESSAGES", "C"), ("LANG", "es_ES.UTF-8")])),
         Lang::En,
         "the lab's pin"
     );
-    assert_eq!(
-        resolve(Choice::Is(Lang::Pl), env(&[("LANG", "es_ES")])),
-        Lang::Pl
-    );
-    assert_eq!(resolve(Choice::Auto, env(&[("LANG", "es_ES")])), Lang::Es);
     for w in ["auto", "en", "es", "pl"] {
         assert_eq!(Choice::parse(w).map(Choice::word), Some(w));
     }

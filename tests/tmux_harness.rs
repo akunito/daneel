@@ -201,7 +201,12 @@ fn the_lab_is_english_on_a_spanish_desk() {
     let spanish =
         |k: &str| matches!(k, "LANG" | "LC_ALL").then(|| std::ffi::OsString::from("es_ES.UTF-8"));
     let given = |k: &str| spanish(k).and_then(|v| v.into_string().ok());
-    assert_eq!(daneel_i18n::from_locale(given), daneel_i18n::Lang::Es);
+    // as it will be once Spanish is reviewed: the pin must hold then too
+    let es_reviewed = [daneel_i18n::Lang::Es];
+    assert_eq!(
+        daneel_i18n::from_locale_in(&es_reviewed, given),
+        daneel_i18n::Lang::Es
+    );
     let lab = LabRoot::new("english");
     let mut c = std::process::Command::new("true");
     daneel_lab::lab_env_from(&mut c, lab.path(), spanish);
@@ -211,7 +216,7 @@ fn the_lab_is_english_on_a_spanish_desk() {
         .collect();
     let got = |k: &str| env.iter().find(|e| e.0 == k).map(|e| e.1.clone());
     assert_eq!(
-        daneel_i18n::from_locale(got),
+        daneel_i18n::from_locale_in(&es_reviewed, got),
         daneel_i18n::Lang::En,
         "{env:?}"
     );

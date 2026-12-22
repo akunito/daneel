@@ -21,9 +21,13 @@ fn asked(config: &Config) -> Option<String> {
 
 /// The locale fields of an answer to ASK.
 fn locale(said: &str) -> Lang {
+    locale_in(said, daneel_i18n::REVIEWED)
+}
+
+fn locale_in(said: &str, reviewed: &[Lang]) -> Lang {
     let mut f = said.trim_end_matches('\n').split('\t').skip(1);
     let (all, messages, lang) = (f.next(), f.next(), f.next());
-    daneel_i18n::from_locale(|k| {
+    daneel_i18n::from_locale_in(reviewed, |k| {
         match k {
             "LC_ALL" => all,
             "LC_MESSAGES" => messages,
@@ -75,6 +79,9 @@ pub fn install(config: &Config) -> Lang {
 #[cfg(test)]
 #[test]
 fn an_answer_is_read_in_its_order() {
+    // today Spanish is not reviewed, so auto is English; the order is read as it will be once it is
+    assert_eq!(locale("\t\t\tes_ES.UTF-8\n"), Lang::En);
+    let locale = |s| locale_in(s, &[Lang::Es]);
     assert_eq!(locale("\t\t\tes_ES.UTF-8\n"), Lang::Es);
     assert_eq!(
         locale("en\t\tC\tes_ES.UTF-8\n"),

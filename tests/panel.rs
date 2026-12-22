@@ -1889,4 +1889,13 @@ fn the_row_menu_speaks_the_language_chosen() {
         s.press_when(PANE, "host-a 0", &["."]);
         wait_for(&s, |t| t.contains(item) && t.contains(seen));
     }
+    // auto on a Spanish desk, nothing published: English while Spanish is not reviewed (daneel_i18n::REVIEWED). The
+    // lab's LC_MESSAGES=C is taken away so that LANG is what auto reads.
+    s.ok(&["set-environment", "-gu", "LC_MESSAGES"]);
+    s.ok(&["set-environment", "-g", "LANG", "es_ES.UTF-8"]);
+    let said = s.ok(&["display-message", "-p", "#{LC_ALL}|#{LC_MESSAGES}|#{LANG}"]);
+    assert_eq!(said.trim(), "||es_ES.UTF-8");
+    run(&s, s.root(), &runtime);
+    s.press_when(PANE, "host-a 0", &["."]);
+    wait_for(&s, |t| t.contains("Open here") && t.contains("Mark seen"));
 }
