@@ -52,6 +52,10 @@ pub fn capture(config: &Config, server: i64, pane: i64) -> Option<String> {
 struct Client {
     name: String,
     session: String,
+    /// Its own size, as list-clients formats each client for itself: `display-message -c` reads another's when this one's session is not
+    /// the one it finds (cmd-display-message.c; audit, tests: named_reads_the_clients_own_size).
+    width: u32,
+    height: u32,
 }
 
 fn client(config: &Config) -> Result<Client, &'static str> {
@@ -78,12 +82,32 @@ fn client(config: &Config) -> Result<Client, &'static str> {
 /// A client of this machine's tmux by its name.
 fn named(config: &Config, name: &str) -> Result<Client, &'static str> {
     let name = name.to_owned();
-    let all = ["list-clients", "-F", "#{session_id} #{client_name}"];
+    let all = [
+        "list-clients",
+        "-F",
+        "#{session_id} #{client_width} #{client_height} #{client_name}",
+    ];
     let all = local_tmux(config, &all, DEADLINE).ok_or(NO_ANSWER)?;
-    let mut all = all.lines().filter_map(|l| l.split_once(' '));
-    let session = all.find(|(_, c)| *c == name);
-    let session = session.ok_or("that tmux client is gone")?.0.to_owned();
-    Ok(Client { name, session })
+    for l in all.lines() {
+        let mut f = l.splitn(4, ' ');
+        let (Some(session), Some(w), Some(h), Some(c)) = (f.next(), f.next(), f.next(), f.next())
+        else {
+            continue;
+        };
+        if c == name {
+            let (Ok(width), Ok(height)) = (w.parse(), h.parse()) else {
+                return Err(NO_ANSWER);
+            };
+            let session = session.to_owned();
+            return Ok(Client {
+                name,
+                session,
+                width,
+                height,
+            });
+        }
+    }
+    Err("that tmux client is gone")
 }
 
 /// The client of this machine that was used last (its `client_activity`), for what the service does on its own, as a desktop
@@ -491,18 +515,7 @@ pub fn peek_later(
     title: &str,
 ) -> Result<(), &'static str> {
     let client = client(config)?;
-    let size = [
-        "display-message",
-        "-p",
-        "-c",
-        &client.name,
-        "#{client_width} #{client_height}",
-    ];
-    let size = local_tmux(config, &size, DEADLINE).ok_or(NO_ANSWER)?;
-    let mut size = size.split_whitespace().map(str::parse::<u32>);
-    let (Some(Ok(w)), Some(Ok(h))) = (size.next(), size.next()) else {
-        return Err(NO_ANSWER);
-    };
+    let (w, h) = (client.width, client.height);
     if !fits_a_peek(w, h) {
         return Err("too small for a peek: 40×10 at least");
     }
@@ -521,16 +534,7 @@ fn fits_a_peek(width: u32, height: u32) -> bool {
 
 fn popup_later(config: &Config, popup: &Popup) -> Result<(), &'static str> {
     let client = client(config)?;
-    let width = [
-        "display-message",
-        "-p",
-        "-c",
-        &client.name,
-        "#{client_width}",
-    ];
-    let width = local_tmux(config, &width, DEADLINE).ok_or(NO_ANSWER)?;
-    let width = width.trim().parse().map_err(|_| NO_ANSWER)?;
-    popup_on_later(config, popup, &client.name, width)
+    popup_on_later(config, popup, &client.name, client.width)
 }
 
 /// On `client`, of `columns`, as it is now: the popup's width is the client's own (a format would be read for the most recently active one).
@@ -1868,6 +1872,67 @@ mod tests {
     use daneel_core::state::{AgentState, Block};
     use std::time::Duration;
 
+    /// A client's own size, with another client of another session the newest: what list-clients gives for it. display-message -c gives the
+    /// other's there (measured on 3.8a, kept below: it takes the session it finds, and its best client when the one named is not on it;
+    /// audit of the minor batch: Peek and a popup later read the width that way).
+    #[test]
+    fn named_reads_the_clients_own_size() {
+        if !daneel_lab::tmux_present() {
+            return;
+        }
+        let t = daneel_lab::Server::start("ownsz");
+        let eyes = daneel_lab::Server::start("ownsze");
+        eyes.ok(&["resize-window", "-t", "lab:0", "-x", "200", "-y", "50"]);
+        let tmux = |then: &str| {
+            format!(
+                "env -u TMUX TERM=xterm-256color tmux -u -S {} {then}",
+                t.sock()
+            )
+        };
+        eyes.ok(&["respawn-pane", "-k", "-t", "lab:0", &tmux("attach -t lab")]);
+        let wide = t.wait(&["list-clients", "-F", "#{client_name}"], |c| {
+            c.lines().count() == 1
+        });
+        let wide = wide.trim().to_owned();
+        eyes.ok(&[
+            "new-window",
+            "-d",
+            "-t",
+            "lab:1",
+            &tmux("new-session -s work"),
+        ]);
+        eyes.ok(&["resize-window", "-t", "lab:1", "-x", "60", "-y", "30"]);
+        t.wait(&["list-clients", "-F", "#{client_name}"], |c| {
+            c.lines().count() == 2
+        });
+        daneel_lab::until(
+            "the narrow client the newest",
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(50),
+            || {
+                eyes.press_when("lab:1", "$", &[" "]);
+                let now = t.ok(&["display-message", "-p", "#{client_name} #{client_width}"]);
+                if now.trim().ends_with(" 60") {
+                    Ok(())
+                } else {
+                    Err(now)
+                }
+            },
+        );
+        let other = t.ok(&["display-message", "-p", "-c", &wide, "#{client_width}"]);
+        assert_eq!(
+            other.trim(),
+            "60",
+            "the gotcha, measured on 3.8a: -c names the client, not whose size"
+        );
+        let mut config = daneel_core::config::from_value(daneel_json::parse("{}").expect("JSON"))
+            .expect("config");
+        config.tmux_socket = Some(t.sock().to_owned());
+        let c = super::named(&config, &wide).expect("the wide client");
+        assert_eq!(c.width, 200);
+        assert!(c.height >= 40, "{}", c.height);
+    }
+
     /// Board 44: a host whose agent is sent along says why a pane cannot be shown, and the way out; before any tmux is asked.
     #[test]
     fn a_streamed_host_says_why_and_how_to_show_its_pane() {
@@ -1886,6 +1951,8 @@ mod tests {
         let client = super::Client {
             name: "c".into(),
             session: "s".into(),
+            width: 120,
+            height: 40,
         };
         let said = super::join_as(&config, &client, &host, "1-2", 3, false).expect_err("streamed");
         assert_eq!(

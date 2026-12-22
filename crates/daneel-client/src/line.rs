@@ -123,7 +123,7 @@ impl TmuxLine {
     pub(crate) fn popup_replacing(p: &Popup, client: &str, columns: u32) -> Self {
         let who = expanded(client, 1);
         let mut s = format!("display-popup -C -c {} ; ", word(&who));
-        s.push_str(&p.command(&who, Some((client, columns)), 1));
+        s.push_str(&p.command(&who, Some(columns), 1));
         TmuxLine(s)
     }
 
@@ -257,17 +257,18 @@ impl Popup {
     }
 
     /// As a command that is expanded `n` times before display-popup has it. `who`: the client, ready for that.
-    fn command(&self, who: &str, on: Option<(&str, u32)>, n: u32) -> String {
+    /// `columns`: of the client named (`-c who`), or none for a menu item's own client, whose width the format reads.
+    fn command(&self, who: &str, columns: Option<u32>, n: u32) -> String {
         let mut s = "display-popup ".to_owned();
-        if on.is_some() {
+        if columns.is_some() {
             let _ = write!(s, "-c {} ", word(who));
         }
         if self.closes {
             s.push_str("-E -E ");
         }
         // measured on 3.7b: a client of 70 columns got a popup of 70, one of 100 got the percentage; a menu item's own client is the format's
-        let wide = match on {
-            Some((_, columns)) => format!("{}%", if columns < 80 { 100 } else { self.wide }),
+        let wide = match columns {
+            Some(columns) => format!("{}%", if columns < 80 { 100 } else { self.wide }),
             None => format!("#{{?#{{e|<|:#{{client_width}},80}},100%,{}%}}", self.wide),
         };
         for (flag, v) in self.options(wide, n) {
