@@ -1870,7 +1870,13 @@ fn the_row_menu_speaks_the_language_chosen() {
     };
     let config = s.root().join("c/daneel/config.json");
     for (set, published, item, seen) in [
-        (r#","ui":{"lang":"es"}"#, None, "Abrir aquí", "Marcar visto"),
+        // the setting first, before what the service published (audit)
+        (
+            r#","ui":{"lang":"es"}"#,
+            Some("pl"),
+            "Abrir aquí",
+            "Marcar visto",
+        ),
         ("", Some("pl"), "Otwórz tutaj", "Oznacz widziane"),
         ("", None, "Open here", "Mark seen"),
     ] {

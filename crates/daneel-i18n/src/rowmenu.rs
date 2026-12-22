@@ -25,22 +25,22 @@ crate::texts! {
     WAKE = "Wake {0}", "Despertar {0}", "Obudź {0}";
     CLOSE_VIEW = "Close view", "Cerrar vista", "Zamknij widok";
 
-    NOT_BUILT = "not built yet", "aún no está hecho", "jeszcze tego nie ma";
+    NOT_BUILT = "not built yet", "aún no disponible", "jeszcze niedostępne";
     /// the line under the export items, before the folder
-    SAVED_TO = "saved to ", "se guarda en ", "zapis do ";
+    SAVED_TO = "saved to ", "se guarda en ", "zapisywane w ";
     NO_SERVER = "no tmux server answers there", "allí no responde ningún servidor tmux", "żaden serwer tmux tam nie odpowiada";
     /// {0}: the host
     IS_OFF = "{0} is off", "{0} está apagado", "{0} jest wyłączony";
     /// {0}: the host
-    IS_RECONNECTING = "{0} is reconnecting", "{0} se está reconectando", "{0} łączy się ponownie";
+    IS_RECONNECTING = "{0} is reconnecting", "{0}: reconectando", "{0}: łączenie";
     /// {0}: the host
-    MUST_FIX = "{0}: a person must fix it", "{0}: tiene que arreglarlo una persona", "{0}: musi to naprawić człowiek";
+    MUST_FIX = "{0}: a person must fix it", "{0}: necesita que intervengas", "{0}: wymaga ręcznej interwencji";
     /// {0}: the host
     IS_ONLINE = "{0} is online", "{0} está en línea", "{0} jest online";
     THIS_DOES_NOT_ANSWER = "this machine does not answer", "este equipo no responde", "ten komputer nie odpowiada";
     ONLY_HERE_SO_FAR = "so far only on this machine", "de momento solo en este equipo", "na razie tylko na tym komputerze";
     RUNS_HERE = "it runs here: Enter goes to it", "se ejecuta aquí: Intro va a él", "działa tu: Enter tam przenosi";
-    TYPING_VIEW_OPEN = "a view to type into is open for it: Enter goes to it", "ya tiene abierta una vista para escribir: Intro va a ella", "ma otwarty widok do pisania: Enter tam przenosi";
+    TYPING_VIEW_OPEN = "a view to type into is open for it: Enter goes to it", "ya tiene abierta una vista para escribir: Intro te lleva a ella", "ma otwarty widok do pisania: Enter tam przenosi";
     AGENT_SENT_SHOW = "its agent is sent along with every call: to show a pane it has to be installed there", "su agente va con cada llamada: para mostrar un panel tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by pokazać panel, musi być tam zainstalowany";
     AGENT_SENT_CHANGE = "its agent is sent along with every call: to change a pane there it has to be installed there", "su agente va con cada llamada: para cambiar un panel allí tiene que estar instalado allí", "agent jest wysyłany z każdym wywołaniem: by zmienić tam panel, musi być tam zainstalowany";
     NOT_DONE = "it is not done", "no ha terminado", "nie skończył";
@@ -48,8 +48,8 @@ crate::texts! {
     NO_VIEW_RUNS_HERE = "it is no view: it runs here", "no es una vista: se ejecuta aquí", "to nie widok: działa tutaj";
     NOT_OPEN_HERE = "not open here", "no está abierto aquí", "nie jest tu otwarty";
     MACHINE_YOU_ARE_ON = "it is the machine you are on", "es el equipo en el que estás", "to komputer, na którym jesteś";
-    /// a reason may be cut at the box's edge (view.rs); no short form says it in Spanish or Polish
-    NO_WAKE_ADDRESS [cut_ok] = "no wake address", "sin dirección para despertarlo", "brak adresu do wybudzenia";
+    /// WoL: Wake-on-LAN, as README.es.md names it; the long forms were cut at 45 columns
+    NO_WAKE_ADDRESS = "no wake address", "sin dirección WoL", "brak adresu WoL";
     NOTHING_SELECTED = "nothing is selected", "no hay nada seleccionado", "nic nie jest zaznaczone";
     PANE_GONE = "that pane is gone", "ese panel ya no existe", "tego panelu już nie ma";
 
@@ -62,24 +62,33 @@ crate::texts! {
     /// {0}: the host
     PANEL_FOR = "Panel for {0}", "Panel de {0}", "Panel dla {0}";
     /// {0}: the host
-    NEW_SESSION_ON = "New session on {0}…", "Sesión nueva en {0}…", "Nowa sesja na {0}…";
+    NEW_SESSION_ON = "New session on {0}…", "Nueva sesión en {0}…", "Nowa sesja na {0}…";
     NOT_ONLINE = "not online", "no está en línea", "nie jest online";
     WHAT_TO_DO = "What to do…", "Qué hacer…", "Co zrobić…";
     RETRY_NOW = "Retry now", "Reintentar ahora", "Ponów teraz";
     DOCTOR = "Doctor", "Diagnóstico", "Diagnostyka";
     RENAME_ALIAS = "Rename (alias)…", "Renombrar (alias)…", "Zmień nazwę (alias)…";
     SHOW_IN_BAR = "Show in bar", "Mostrar en la barra", "Pokaż na pasku";
-    HIDE_FROM_BAR = "Hide from bar", "Ocultar de la barra", "Ukryj z paska";
+    HIDE_FROM_BAR = "Hide from bar", "Ocultar de la barra", "Ukryj na pasku";
     /// {0}: the host
     SETTINGS_FOR = "Settings for {0}…", "Ajustes de {0}…", "Ustawienia: {0}…";
 
     /// the export submenu's title: {0} the host, {1} the tab
-    EXPORT_TITLE = " export {0} · {1} as ", " exportar {0} · {1} como ", " eksport {0} · {1} jako ";
+    /// a tab's name makes it any width: cut at its end, it keeps what it exports and of which host
+    EXPORT_TITLE [cut_ok] = " export {0} · {1} as ", " exportar {0} · {1} como ", " eksport {0} · {1} jako ";
     HERE = "here", "aquí", "tutaj";
     ONLINE [same] = "online", "en línea", "online";
-    RECONNECTING = "reconnecting", "reconectando", "łączenie";
-    PERSON_MUST_FIX = "a person must fix it", "tiene que arreglarlo una persona", "musi to naprawić człowiek";
+    RECONNECTING = "reconnecting", "reconectando", "ponowne łączenie";
+    PERSON_MUST_FIX = "a person must fix it", "necesita que intervengas", "wymaga ręcznej interwencji";
     OFF = "off", "apagado", "wyłączony";
     /// the row menu's title, after the pane: it is snoozed
     SNOOZED = "snoozed", "pospuesto", "odłożony";
+
+    /// "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way
+    ITEM_WHY [same] = "{0}: {1}", "{0}: {1}", "{0}: {1}";
+    /// the footer while the menu is open
+    DO_IT = "do it", "hacerlo", "wykonaj";
+    CHOOSE = "choose", "elegir", "wybierz";
+    BACK_TO_LIST = "back to the list", "a la lista", "wróć do listy";
+    BACK_TO_MENU = "back to the menu", "al menú", "wróć do menu";
 }

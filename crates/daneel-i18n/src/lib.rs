@@ -232,34 +232,26 @@ impl fmt::Display for Decimal {
         if self.lang == Lang::En {
             return write!(f, "{:.*}", self.places, self.value);
         }
-        // a fixed buffer: a decimal is at most a few dozen bytes, and this is drawn per frame
-        let mut buf = [0u8; 64];
-        let mut w = Buf(&mut buf, 0);
-        fmt::Write::write_fmt(&mut w, format_args!("{:.*}", self.places, self.value))?;
-        let n = w.1;
-        let s = std::str::from_utf8(&buf[..n]).map_err(|_| fmt::Error)?;
-        match s.split_once('.') {
-            Some((a, b)) => {
-                f.write_str(a)?;
-                f.write_str(",")?;
-                f.write_str(b)
-            }
-            None => f.write_str(s),
-        }
+        // written through, the point turned into a comma: no buffer to outgrow (audit: 1e62 overflowed a fixed one, and a fmt::Error
+        // from Display panics in to_string, which aborts the release)
+        fmt::Write::write_fmt(
+            &mut Comma(f),
+            format_args!("{:.*}", self.places, self.value),
+        )
     }
 }
 
-struct Buf<'a>(&'a mut [u8], usize);
+struct Comma<'a, 'b>(&'a mut fmt::Formatter<'b>);
 
-impl fmt::Write for Buf<'_> {
+impl fmt::Write for Comma<'_, '_> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let end = self.1 + s.len();
-        self.0
-            .get_mut(self.1..end)
-            .ok_or(fmt::Error)?
-            .copy_from_slice(s.as_bytes());
-        self.1 = end;
-        Ok(())
+        let mut rest = s;
+        while let Some(i) = rest.find('.') {
+            self.0.write_str(&rest[..i])?;
+            self.0.write_str(",")?;
+            rest = &rest[i + 1..];
+        }
+        self.0.write_str(rest)
     }
 }
 
@@ -280,7 +272,15 @@ pub struct Surface {
     pub entries: &'static [Entry],
 }
 
-/// The statics of one surface and its list: `ID [same, cut_ok] = "en", "es", "pl";` (the marks optional).
+/// The statics of one surface and its list: `ID [same, cut_ok] = "en", "es", "pl";` (the marks optional). A mark it does not know does not
+/// compile:
+/// ```
+/// daneel_i18n::texts! { S = "s"; A [cut_ok, same] = "a", "a", "c"; }
+/// assert!(S.entries[0].cut_ok && S.entries[0].same);
+/// ```
+/// ```compile_fail
+/// daneel_i18n::texts! { S = "s"; A [cut_okk] = "a", "b", "c"; }
+/// ```
 #[macro_export]
 macro_rules! texts {
     ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[$m:meta])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*) => {
@@ -298,15 +298,16 @@ macro_rules! texts {
     };
 }
 
+/// Only the known marks: a misspelt one (`cut_okk`) matches no rule and does not compile (audit: it was read as no mark).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! marked {
     (same; ) => { false };
     (same; same $($r:ident)*) => { true };
-    (same; $o:ident $($r:ident)*) => { $crate::marked!(same; $($r)*) };
+    (same; cut_ok $($r:ident)*) => { $crate::marked!(same; $($r)*) };
     (cut_ok; ) => { false };
     (cut_ok; cut_ok $($r:ident)*) => { true };
-    (cut_ok; $o:ident $($r:ident)*) => { $crate::marked!(cut_ok; $($r)*) };
+    (cut_ok; same $($r:ident)*) => { $crate::marked!(cut_ok; $($r)*) };
 }
 
 /// The list a person reviews a language by: English, the translation, where it is seen. Generated from the table (review-es.md,

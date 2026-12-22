@@ -356,10 +356,9 @@ impl Panel {
             return Then::Stay;
         };
         if let Some(why) = self.why(d, h, p) {
-            let said = format!(
-                "{}: {why}",
-                label(d, p, self.snooze_minutes, self.label(&h.name))
-            );
+            let said = t::ITEM_WHY
+                .fill(&[&label(d, p, self.snooze_minutes, self.label(&h.name)), &why])
+                .to_string();
             self.brief(said);
             return Then::Stay;
         }
@@ -651,7 +650,7 @@ impl Panel {
             return Then::Stay;
         };
         if let Some(why) = &it.why {
-            let said = format!("{}: {why}", it.label);
+            let said = t::ITEM_WHY.fill(&[&it.label, why]).to_string();
             self.brief(said);
             return Then::Stay;
         }
@@ -674,7 +673,11 @@ impl Panel {
                     }
                 }
                 None => {
-                    self.brief(format!("{}: {}", t::EXPORT.get(), t::NO_SERVER.get()));
+                    self.brief(
+                        t::ITEM_WHY
+                            .fill(&[&t::EXPORT.get(), &t::NO_SERVER.get()])
+                            .to_string(),
+                    );
                     Then::Stay
                 }
             },
@@ -684,11 +687,11 @@ impl Panel {
                     Then::CopyMarkdown { host, server, pane }
                 }
                 None => {
-                    self.brief(format!(
-                        "{}: {}",
-                        t::COPY_MARKDOWN.get(),
-                        t::NO_SERVER.get()
-                    ));
+                    self.brief(
+                        t::ITEM_WHY
+                            .fill(&[&t::COPY_MARKDOWN.get(), &t::NO_SERVER.get()])
+                            .to_string(),
+                    );
                     Then::Stay
                 }
             },

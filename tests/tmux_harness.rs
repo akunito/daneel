@@ -215,9 +215,23 @@ fn the_lab_is_english_on_a_spanish_desk() {
         daneel_i18n::Lang::En,
         "{env:?}"
     );
-    // tmux still draws UTF-8: the LC_ALL is the LC_CTYPE it stood for
+    // tmux still draws UTF-8, and numbers and dates stay: the LC_ALL is the LANG and LC_CTYPE it stood for
     assert_eq!(got("LC_CTYPE").as_deref(), Some("es_ES.UTF-8"));
+    assert_eq!(got("LANG").as_deref(), Some("es_ES.UTF-8"));
     assert_eq!(got("LC_ALL"), None);
+    // an English LC_ALL over a Spanish LANG: it still wins every category but messages (audit)
+    let mixed = |k: &str| match k {
+        "LC_ALL" => Some(std::ffi::OsString::from("en_US.UTF-8")),
+        "LANG" => Some(std::ffi::OsString::from("es_ES.UTF-8")),
+        _ => None,
+    };
+    let mut m = std::process::Command::new("true");
+    daneel_lab::lab_env_from(&mut m, lab.path(), mixed);
+    let lang = m
+        .get_envs()
+        .find(|(k, _)| *k == "LANG")
+        .and_then(|(_, v)| v);
+    assert_eq!(lang, Some(std::ffi::OsStr::new("en_US.UTF-8")));
     if !tmux_present() {
         return;
     }

@@ -114,8 +114,10 @@ pub fn lab_env_from<'c>(
             c.env(k, v);
         }
     }
+    // what LC_ALL set (characters, numbers, dates) stays set by LANG and LC_CTYPE; only messages are English (audit: a bash printf in a
+    // lab pane would have taken LANG's decimal comma)
     if let Some(v) = get("LC_ALL").filter(|v| !v.is_empty()) {
-        c.env("LC_CTYPE", v);
+        c.env("LANG", &v).env("LC_CTYPE", v);
     }
     c.env("LC_MESSAGES", "C");
     c.env("SHELL", "/bin/sh")

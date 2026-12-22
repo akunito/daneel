@@ -71,33 +71,71 @@ const PLACES: [(usize, usize, &[&str]); 8] = [
     (64, 24, &["Down", "."]),
 ];
 
-/// Every text of the row menu that English draws whole somewhere is drawn whole in `l` there too, unless marked cut_ok; a text with a
-/// slot is looked for by its words before the first slot. Then its golden frame. Returns how many texts were looked at, for the caller's
-/// floor.
+/// The values the scene gives the slots: its hosts, its tab, the snooze minutes.
+const VALUES: [&str; 5] = ["host-a", "host-b", "15", "review the change", "agent"];
+
+/// Every text of the surface in one language, each slot filled with each of VALUES: (id, the values' indexes, the text).
+fn forms(l: Lang) -> Vec<(&'static str, [usize; 2], String)> {
+    let mut out = Vec::new();
+    for e in daneel_i18n::rowmenu::ROWMENU.entries {
+        let t = e.t.of(l);
+        let slots = daneel_i18n::slots(e.t.en);
+        let (a, b) = (
+            if slots & 1 != 0 { VALUES.len() } else { 1 },
+            if slots & 2 != 0 { VALUES.len() } else { 1 },
+        );
+        for (x, vx) in VALUES.iter().enumerate().take(a) {
+            for (y, vy) in VALUES.iter().enumerate().take(b) {
+                out.push((e.id, [x, y], t.replace("{0}", vx).replace("{1}", vy)));
+            }
+        }
+    }
+    out
+}
+
+/// How often a text is drawn as itself: its matches less those inside a longer text of the table that holds it ("apagado" inside
+/// "host-b está apagado", "Export" inside "Export as ▸"; audit).
+fn drawn_as_itself(form: &str, frame: &str, all: &[(&str, [usize; 2], String)]) -> usize {
+    let inside: usize = all
+        .iter()
+        .filter(|(_, _, g)| g.len() > form.len() && g.contains(form))
+        .map(|(_, _, g)| frame.matches(g.as_str()).count() * g.matches(form).count())
+        .sum();
+    frame.matches(form).count().saturating_sub(inside)
+}
+
+/// Every text of the row menu that English draws whole somewhere is drawn whole in `l` there too, unless marked cut_ok: its slots filled
+/// with the scene's values, counted where the place draws it more often than the bare panel (whose own words are not all translated
+/// yet). Then its golden frame. Returns how many distinct texts were looked at, for the caller's floor.
 pub fn row_menu(l: Lang, golden: &str) -> usize {
-    // each place with the bare panel at its size: a text counts where the place draws it more often than the panel alone (the panel's
-    // own words are not all translated yet, and "online" is one of them)
     let frames = |l| {
         daneel_i18n::set(l);
         PLACES.map(|(w, h, k)| (plain(&drawn(w, h, k)), plain(&drawn(w, h, &[]))))
     };
     let en = frames(Lang::En);
     let there = frames(l);
-    let words = |s: &'static str| s.split('{').next().unwrap_or(s).trim();
-    let mut looked = 0;
+    let (en_forms, forms_there) = (forms(Lang::En), forms(l));
+    let mut looked = std::collections::HashSet::new();
     let mut cut = Vec::new();
-    for e in daneel_i18n::rowmenu::ROWMENU.entries {
-        let (want_en, want) = (words(e.t.en), words(e.t.of(l)));
-        if want_en.is_empty() || want.is_empty() {
-            continue;
-        }
+    for ((id, at, form_en), (_, _, form)) in en_forms.iter().zip(&forms_there) {
+        let e = daneel_i18n::rowmenu::ROWMENU
+            .entries
+            .iter()
+            .find(|e| e.id == *id)
+            .expect("its entry");
         for (i, (f, bare)) in en.iter().enumerate() {
-            if f.matches(want_en).count() > bare.matches(want_en).count() {
-                looked += 1;
-                let (g, gbare) = &there[i];
-                if g.matches(want).count() <= gbare.matches(want).count() && !e.cut_ok {
-                    cut.push(format!("{} at {:?}: {want:?} not whole", e.id, PLACES[i]));
-                }
+            if drawn_as_itself(form_en, f, &en_forms) <= drawn_as_itself(form_en, bare, &en_forms) {
+                continue;
+            }
+            looked.insert(*id);
+            let (g, gbare) = &there[i];
+            if drawn_as_itself(form, g, &forms_there) <= drawn_as_itself(form, gbare, &forms_there)
+                && !e.cut_ok
+            {
+                cut.push(format!(
+                    "{id} {at:?} at {:?}: {form:?} not whole",
+                    PLACES[i]
+                ));
             }
         }
     }
@@ -115,5 +153,5 @@ pub fn row_menu(l: Lang, golden: &str) -> usize {
     let f = drawn(64, 24, &["."]);
     check_golden(golden, &frame_text((0..f.height()).map(|y| f.row(y))));
     daneel_i18n::set(Lang::En);
-    looked
+    looked.len()
 }

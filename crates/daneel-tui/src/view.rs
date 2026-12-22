@@ -1477,17 +1477,19 @@ impl Panel {
             return;
         }
         if let Some(m) = &self.menu {
+            use daneel_i18n::rowmenu as t;
             let back = if m.sub.is_some() {
-                "back to the menu"
+                t::BACK_TO_MENU.get()
             } else {
-                "back to the list"
+                t::BACK_TO_LIST.get()
             };
             for (k, label) in [
-                (theme::glyph("⏎"), "do it"),
-                (theme::glyph("↑↓"), "choose"),
+                (theme::glyph("⏎"), t::DO_IT.get()),
+                (theme::glyph("↑↓"), t::CHOOSE.get()),
                 ("esc", back),
             ] {
-                if x + columns(k) + 1 + label.len() < w {
+                // columns, not bytes: "volver a la lista" has no more bytes than columns, "wróć" has (audit)
+                if x + columns(k) + 1 + columns(label) < w {
                     x = hint(f, x, y, k, label);
                 }
             }

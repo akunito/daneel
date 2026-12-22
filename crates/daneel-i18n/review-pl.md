@@ -20,12 +20,12 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | HOST | Host {0} ▸ | Komputer {0} ▸ | row menu (panel: . or right click on a row) |
 | WAKE | Wake {0} | Obudź {0} | row menu (panel: . or right click on a row) |
 | CLOSE_VIEW | Close view | Zamknij widok | row menu (panel: . or right click on a row) |
-| NOT_BUILT | not built yet | jeszcze tego nie ma | row menu (panel: . or right click on a row) |
-| SAVED_TO | saved to  | zapis do  | row menu (panel: . or right click on a row) |
+| NOT_BUILT | not built yet | jeszcze niedostępne | row menu (panel: . or right click on a row) |
+| SAVED_TO | saved to  | zapisywane w  | row menu (panel: . or right click on a row) |
 | NO_SERVER | no tmux server answers there | żaden serwer tmux tam nie odpowiada | row menu (panel: . or right click on a row) |
 | IS_OFF | {0} is off | {0} jest wyłączony | row menu (panel: . or right click on a row) |
-| IS_RECONNECTING | {0} is reconnecting | {0} łączy się ponownie | row menu (panel: . or right click on a row) |
-| MUST_FIX | {0}: a person must fix it | {0}: musi to naprawić człowiek | row menu (panel: . or right click on a row) |
+| IS_RECONNECTING | {0} is reconnecting | {0}: łączenie | row menu (panel: . or right click on a row) |
+| MUST_FIX | {0}: a person must fix it | {0}: wymaga ręcznej interwencji | row menu (panel: . or right click on a row) |
 | IS_ONLINE | {0} is online | {0} jest online | row menu (panel: . or right click on a row) |
 | THIS_DOES_NOT_ANSWER | this machine does not answer | ten komputer nie odpowiada | row menu (panel: . or right click on a row) |
 | ONLY_HERE_SO_FAR | so far only on this machine | na razie tylko na tym komputerze | row menu (panel: . or right click on a row) |
@@ -38,7 +38,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NO_VIEW_RUNS_HERE | it is no view: it runs here | to nie widok: działa tutaj | row menu (panel: . or right click on a row) |
 | NOT_OPEN_HERE | not open here | nie jest tu otwarty | row menu (panel: . or right click on a row) |
 | MACHINE_YOU_ARE_ON | it is the machine you are on | to komputer, na którym jesteś | row menu (panel: . or right click on a row) |
-| NO_WAKE_ADDRESS | no wake address | brak adresu do wybudzenia | row menu (panel: . or right click on a row) |
+| NO_WAKE_ADDRESS | no wake address | brak adresu WoL | row menu (panel: . or right click on a row) |
 | NOTHING_SELECTED | nothing is selected | nic nie jest zaznaczone | row menu (panel: . or right click on a row) |
 | PANE_GONE | that pane is gone | tego panelu już nie ma | row menu (panel: . or right click on a row) |
 | PLAIN_TEXT | Plain text · the pane | Zwykły tekst · panel | row menu (panel: . or right click on a row) |
@@ -54,12 +54,17 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | DOCTOR | Doctor | Diagnostyka | row menu (panel: . or right click on a row) |
 | RENAME_ALIAS | Rename (alias)… | Zmień nazwę (alias)… | row menu (panel: . or right click on a row) |
 | SHOW_IN_BAR | Show in bar | Pokaż na pasku | row menu (panel: . or right click on a row) |
-| HIDE_FROM_BAR | Hide from bar | Ukryj z paska | row menu (panel: . or right click on a row) |
+| HIDE_FROM_BAR | Hide from bar | Ukryj na pasku | row menu (panel: . or right click on a row) |
 | SETTINGS_FOR | Settings for {0}… | Ustawienia: {0}… | row menu (panel: . or right click on a row) |
 | EXPORT_TITLE |  export {0} · {1} as  |  eksport {0} · {1} jako  | row menu (panel: . or right click on a row) |
 | HERE | here | tutaj | row menu (panel: . or right click on a row) |
 | ONLINE | online | online | row menu (panel: . or right click on a row) |
-| RECONNECTING | reconnecting | łączenie | row menu (panel: . or right click on a row) |
-| PERSON_MUST_FIX | a person must fix it | musi to naprawić człowiek | row menu (panel: . or right click on a row) |
+| RECONNECTING | reconnecting | ponowne łączenie | row menu (panel: . or right click on a row) |
+| PERSON_MUST_FIX | a person must fix it | wymaga ręcznej interwencji | row menu (panel: . or right click on a row) |
 | OFF | off | wyłączony | row menu (panel: . or right click on a row) |
 | SNOOZED | snoozed | odłożony | row menu (panel: . or right click on a row) |
+| ITEM_WHY | {0}: {1} | {0}: {1} | row menu (panel: . or right click on a row) |
+| DO_IT | do it | wykonaj | row menu (panel: . or right click on a row) |
+| CHOOSE | choose | wybierz | row menu (panel: . or right click on a row) |
+| BACK_TO_LIST | back to the list | wróć do listy | row menu (panel: . or right click on a row) |
+| BACK_TO_MENU | back to the menu | wróć do menu | row menu (panel: . or right click on a row) |

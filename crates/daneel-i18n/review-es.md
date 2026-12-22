@@ -20,17 +20,17 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | HOST | Host {0} ▸ | Equipo {0} ▸ | row menu (panel: . or right click on a row) |
 | WAKE | Wake {0} | Despertar {0} | row menu (panel: . or right click on a row) |
 | CLOSE_VIEW | Close view | Cerrar vista | row menu (panel: . or right click on a row) |
-| NOT_BUILT | not built yet | aún no está hecho | row menu (panel: . or right click on a row) |
+| NOT_BUILT | not built yet | aún no disponible | row menu (panel: . or right click on a row) |
 | SAVED_TO | saved to  | se guarda en  | row menu (panel: . or right click on a row) |
 | NO_SERVER | no tmux server answers there | allí no responde ningún servidor tmux | row menu (panel: . or right click on a row) |
 | IS_OFF | {0} is off | {0} está apagado | row menu (panel: . or right click on a row) |
-| IS_RECONNECTING | {0} is reconnecting | {0} se está reconectando | row menu (panel: . or right click on a row) |
-| MUST_FIX | {0}: a person must fix it | {0}: tiene que arreglarlo una persona | row menu (panel: . or right click on a row) |
+| IS_RECONNECTING | {0} is reconnecting | {0}: reconectando | row menu (panel: . or right click on a row) |
+| MUST_FIX | {0}: a person must fix it | {0}: necesita que intervengas | row menu (panel: . or right click on a row) |
 | IS_ONLINE | {0} is online | {0} está en línea | row menu (panel: . or right click on a row) |
 | THIS_DOES_NOT_ANSWER | this machine does not answer | este equipo no responde | row menu (panel: . or right click on a row) |
 | ONLY_HERE_SO_FAR | so far only on this machine | de momento solo en este equipo | row menu (panel: . or right click on a row) |
 | RUNS_HERE | it runs here: Enter goes to it | se ejecuta aquí: Intro va a él | row menu (panel: . or right click on a row) |
-| TYPING_VIEW_OPEN | a view to type into is open for it: Enter goes to it | ya tiene abierta una vista para escribir: Intro va a ella | row menu (panel: . or right click on a row) |
+| TYPING_VIEW_OPEN | a view to type into is open for it: Enter goes to it | ya tiene abierta una vista para escribir: Intro te lleva a ella | row menu (panel: . or right click on a row) |
 | AGENT_SENT_SHOW | its agent is sent along with every call: to show a pane it has to be installed there | su agente va con cada llamada: para mostrar un panel tiene que estar instalado allí | row menu (panel: . or right click on a row) |
 | AGENT_SENT_CHANGE | its agent is sent along with every call: to change a pane there it has to be installed there | su agente va con cada llamada: para cambiar un panel allí tiene que estar instalado allí | row menu (panel: . or right click on a row) |
 | NOT_DONE | it is not done | no ha terminado | row menu (panel: . or right click on a row) |
@@ -38,7 +38,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NO_VIEW_RUNS_HERE | it is no view: it runs here | no es una vista: se ejecuta aquí | row menu (panel: . or right click on a row) |
 | NOT_OPEN_HERE | not open here | no está abierto aquí | row menu (panel: . or right click on a row) |
 | MACHINE_YOU_ARE_ON | it is the machine you are on | es el equipo en el que estás | row menu (panel: . or right click on a row) |
-| NO_WAKE_ADDRESS | no wake address | sin dirección para despertarlo | row menu (panel: . or right click on a row) |
+| NO_WAKE_ADDRESS | no wake address | sin dirección WoL | row menu (panel: . or right click on a row) |
 | NOTHING_SELECTED | nothing is selected | no hay nada seleccionado | row menu (panel: . or right click on a row) |
 | PANE_GONE | that pane is gone | ese panel ya no existe | row menu (panel: . or right click on a row) |
 | PLAIN_TEXT | Plain text · the pane | Texto plano · el panel | row menu (panel: . or right click on a row) |
@@ -47,7 +47,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | VIEW_IN_TAB | View it in a tab | Verlo en pestaña | row menu (panel: . or right click on a row) |
 | COPY_MARKDOWN | Copy as Markdown | Copiar como Markdown | row menu (panel: . or right click on a row) |
 | PANEL_FOR | Panel for {0} | Panel de {0} | row menu (panel: . or right click on a row) |
-| NEW_SESSION_ON | New session on {0}… | Sesión nueva en {0}… | row menu (panel: . or right click on a row) |
+| NEW_SESSION_ON | New session on {0}… | Nueva sesión en {0}… | row menu (panel: . or right click on a row) |
 | NOT_ONLINE | not online | no está en línea | row menu (panel: . or right click on a row) |
 | WHAT_TO_DO | What to do… | Qué hacer… | row menu (panel: . or right click on a row) |
 | RETRY_NOW | Retry now | Reintentar ahora | row menu (panel: . or right click on a row) |
@@ -60,6 +60,11 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | HERE | here | aquí | row menu (panel: . or right click on a row) |
 | ONLINE | online | en línea | row menu (panel: . or right click on a row) |
 | RECONNECTING | reconnecting | reconectando | row menu (panel: . or right click on a row) |
-| PERSON_MUST_FIX | a person must fix it | tiene que arreglarlo una persona | row menu (panel: . or right click on a row) |
+| PERSON_MUST_FIX | a person must fix it | necesita que intervengas | row menu (panel: . or right click on a row) |
 | OFF | off | apagado | row menu (panel: . or right click on a row) |
 | SNOOZED | snoozed | pospuesto | row menu (panel: . or right click on a row) |
+| ITEM_WHY | {0}: {1} | {0}: {1} | row menu (panel: . or right click on a row) |
+| DO_IT | do it | hacerlo | row menu (panel: . or right click on a row) |
+| CHOOSE | choose | elegir | row menu (panel: . or right click on a row) |
+| BACK_TO_LIST | back to the list | a la lista | row menu (panel: . or right click on a row) |
+| BACK_TO_MENU | back to the menu | al menú | row menu (panel: . or right click on a row) |

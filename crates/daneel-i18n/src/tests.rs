@@ -133,6 +133,15 @@ fn decimals_follow_the_language() {
     assert_eq!(d(Lang::En), "2.2");
     assert_eq!(d(Lang::Es), "2,2");
     assert_eq!(d(Lang::Pl), "2,2");
+    // no buffer to outgrow (audit: 1e62 overflowed one, and to_string panics on a fmt::Error)
+    let big = Decimal {
+        value: 1e300,
+        places: 30,
+        lang: Lang::Pl,
+    }
+    .to_string();
+    assert_eq!(big.matches(',').count(), 1);
+    assert!(big.len() > 330, "{}", big.len());
     assert_eq!(
         Decimal {
             value: 3.0,

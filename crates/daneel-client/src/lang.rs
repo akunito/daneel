@@ -48,8 +48,10 @@ pub(crate) fn service(config: &Config) -> Lang {
             None => return Lang::En,
         },
     };
+    // the first decision wins, and is the one drawn: two threads deciding at once cannot leave them apart (audit)
+    let l = *ONCE.get_or_init(|| l);
     daneel_i18n::set(l);
-    *ONCE.get_or_init(|| l)
+    l
 }
 
 /// A popup's language, set for this process: its setting, else what the service published, else decided as the service would (no service,

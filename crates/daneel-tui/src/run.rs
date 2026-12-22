@@ -617,7 +617,13 @@ pub fn run(
                                 match save(&mine, h, &server, pane, format, mine.open.redact_export)
                                 {
                                     Ok((path, e)) => {
-                                        format!("saved to {} ({})", path.display(), e.summary())
+                                        // the row menu's own prefix, which view.rs finds to fit the path
+                                        format!(
+                                            "{}{} ({})",
+                                            daneel_i18n::rowmenu::SAVED_TO.get(),
+                                            path.display(),
+                                            e.summary()
+                                        )
                                     }
                                     Err(e) => format!("export failed: {}", e.message),
                                 },
