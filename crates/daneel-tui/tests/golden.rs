@@ -158,7 +158,8 @@ fn keys_settings() -> Settings {
             explained("panel.keys.open", None, &[]),
             explained(
                 "panel.keys.down",
-                Some(Array(vec![Str("u".into())])),
+                // a letter no action has: `u` is undo's since item 14
+                Some(Array(vec![Str("t".into())])),
                 &["local.toml"],
             ),
             explained("panel.keys.up", None, &[]),
@@ -308,7 +309,8 @@ fn settings_frames() {
             "settings-capture-100x30" => {
                 s.key(Key::Down);
                 s.key(Key::Enter);
-                s.key(Key::Char('u'));
+                // down's own key (keys_settings)
+                s.key(Key::Char('t'));
             }
             "settings-keyscheck-100x30" => {
                 s.key(Key::Down);

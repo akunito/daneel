@@ -564,24 +564,142 @@ pub fn alias_later(config: &Config, host: &str, label: &str) -> Result<(), &'sta
         .ok_or("tmux did not take it")
 }
 
+/// What a tab was before `rename`, for the panel's undo (item 14): its name as rename-window takes it back, the window's own
+/// automatic-rename (`None`: it had none, the session's held), and the window and the name that rename left, which must still be so for
+/// undo (audit: the pane may have moved to another window, or the tab been renamed since). Measured on 3.8a: rename-window sets the window's
+/// own automatic-rename off, and unsetting it gives the name back to tmux; show-options -w -t %N shows the window's own value only, empty
+/// when it is inherited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Was {
+    pub name: String,
+    pub auto: Option<bool>,
+    pub window: String,
+    pub left: String,
+}
+
 /// Board 29's "Rename…": the tab of this machine's pane, if it is still of the server with that number (it may have started anew while
-/// the name was typed, and its pane numbers with it).
-pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<(), &'static str> {
+/// the name was typed, and its pane numbers with it). What it was, for undo.
+pub fn rename(config: &Config, server: i64, pane: i64, name: &str) -> Result<Was, &'static str> {
     let id = format!("%{pane}");
-    let pid = local_tmux(
-        config,
-        &["display-message", "-p", "-t", &id, "#{pid}"],
-        DEADLINE,
-    );
-    if pid.and_then(|p| p.trim().parse().ok()) != Some(server) {
-        return Err("that pane is gone");
-    }
+    let (old, auto) = window_was(config, server, &id)?;
     // `--`: a name may begin with a minus.
     let name = daneel_transport::literal(name);
-    let args = ["rename-window", "-t", &id, "--", &name];
-    local_tmux(config, &args, DEADLINE)
-        .map(drop)
-        .ok_or("that pane is gone")
+    let args = [
+        "rename-window",
+        "-t",
+        &id,
+        "--",
+        &name,
+        ";",
+        "display-message",
+        "-p",
+        "-t",
+        &id,
+        "#{window_id}\t#{window_name}",
+    ];
+    let out = local_tmux(config, &args, DEADLINE).ok_or("that pane is gone")?;
+    let (window, left) = out
+        .strip_suffix('\n')
+        .unwrap_or(&out)
+        .split_once('\t')
+        .ok_or("that pane is gone")?;
+    Ok(Was {
+        name: old,
+        auto,
+        window: window.to_owned(),
+        left: left.to_owned(),
+    })
+}
+
+/// Item 14: the tab back to what `rename` found, if that pane is still in that window of the server with that number and the tab has the
+/// name rename left (else it says why). Whether tmux names it now (the window's automatic-rename as it holds, for the words).
+pub fn rename_back(
+    config: &Config,
+    server: i64,
+    pane: i64,
+    was: &Was,
+) -> Result<bool, &'static str> {
+    let id = format!("%{pane}");
+    let look = [
+        "display-message",
+        "-p",
+        "-t",
+        &id,
+        "#{pid}\t#{pane_id}\t#{window_id}\t#{window_name}",
+    ];
+    let out = local_tmux(config, &look, DEADLINE).ok_or("that pane is gone")?;
+    let mut it = out.strip_suffix('\n').unwrap_or(&out).splitn(4, '\t');
+    let (pid, pane_id, window, name) = (it.next(), it.next(), it.next(), it.next());
+    if pid.and_then(|p| p.parse().ok()) != Some(server) || pane_id != Some(id.as_str()) {
+        return Err("that pane is gone");
+    }
+    if window != Some(was.window.as_str()) || name != Some(was.left.as_str()) {
+        return Err("its tab has changed since: left as it is");
+    }
+    let name = daneel_transport::literal(&was.name);
+    let w = was.window.as_str();
+    let mut args = vec!["rename-window", "-t", w, "--", &name];
+    // after rename-window, which sets it off: the window's own value as it was
+    match was.auto {
+        None => args.extend([";", "set-option", "-w", "-u", "-t", w, "automatic-rename"]),
+        Some(true) => args.extend([";", "set-option", "-w", "-t", w, "automatic-rename", "on"]),
+        Some(false) => {}
+    }
+    args.extend([";", "display-message", "-p", "-t", w, "#{automatic-rename}"]);
+    let out = local_tmux(config, &args, DEADLINE).ok_or("that pane is gone")?;
+    Ok(out.trim() == "1")
+}
+
+/// The tab's name and its own automatic-rename, if the pane is there on the server with that number. Measured on 3.8a: display-message -t
+/// of a pane that is gone does not fail (it printed the server's pid and an empty pane_id), so the id it prints is compared; show-options -t
+/// of one fails.
+fn window_was(
+    config: &Config,
+    server: i64,
+    id: &str,
+) -> Result<(String, Option<bool>), &'static str> {
+    let args = [
+        "display-message",
+        "-p",
+        "-t",
+        id,
+        "#{pid}\t#{pane_id}\t#{window_name}",
+        ";",
+        "show-options",
+        "-w",
+        "-t",
+        id,
+        "automatic-rename",
+    ];
+    let out = local_tmux(config, &args, DEADLINE).ok_or("that pane is gone")?;
+    parse_was(&out, server, id).ok_or("that pane is gone")
+}
+
+/// `PID\tPANE\tNAME` and, when the window has one of its own, `automatic-rename on|off` on the last line (a name may not hold a tab or any
+/// control character: rename-window refuses them, measured on 3.8a). The name as rename-window takes it back: tmux shows a `\` of a name as
+/// `\\` (measured on 3.8a: `a\b` reads `a\\b`).
+fn parse_was(out: &str, server: i64, id: &str) -> Option<(String, Option<bool>)> {
+    let out = out.strip_suffix('\n').unwrap_or(out);
+    let (head, auto) = match out.rsplit_once('\n') {
+        Some((head, "automatic-rename on")) => (head, Some(true)),
+        Some((head, "automatic-rename off")) => (head, Some(false)),
+        _ => (out, None),
+    };
+    let mut parts = head.splitn(3, '\t');
+    let (pid, pane, name) = (parts.next()?, parts.next()?, parts.next()?);
+    if pid.parse() != Ok(server) || pane != id {
+        return None;
+    }
+    let mut taken = String::with_capacity(name.len());
+    let mut chars = name.chars();
+    while let Some(c) = chars.next() {
+        taken.push(if c == '\\' {
+            chars.next().unwrap_or(c)
+        } else {
+            c
+        });
+    }
+    Some((taken, auto))
 }
 
 /// The agent's `close` over the user's own login, before the pane here goes: a new connection, as views have no master to share.
@@ -684,18 +802,61 @@ fn close_pane(
     Ok(how)
 }
 
-/// One that is done has been seen. Only if it still is.
-pub fn seen(config: &Config, server: i64, pane: i64) -> Result<(), &'static str> {
+/// Item 14: one that `seen` marked is done again, only if it is as seen left it: on the server with that number, its @claude still unset,
+/// and the same command in front (audit: an agent that ends unsets @claude too, and a shell would read done).
+pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<(), &'static str> {
+    let id = format!("%{pane}");
+    let look = [
+        "display-message",
+        "-p",
+        "-t",
+        &id,
+        "#{pid}\t#{pane_id}\t#{@claude}\t#{pane_current_command}",
+    ];
+    let out = local_tmux(config, &look, DEADLINE).ok_or("that pane is gone")?;
+    let out = out.strip_suffix('\n').unwrap_or(&out);
+    if !out.starts_with(&format!("{server}\t{id}\t")) {
+        return Err("that pane is gone");
+    }
+    if out != format!("{server}\t{id}\t\t{command}") {
+        return Err("it has changed since: left as it is");
+    }
+    // looked at again where it is set: the pane id in the condition too, as display-message and if-shell -F of a pane that is gone do not
+    // fail (measured on 3.8a)
+    let is = format!(
+        "#{{&&:#{{==:#{{pid}},{server}}},#{{&&:#{{==:#{{pane_id}},{id}}},#{{==:#{{@claude}},}}}}}}"
+    );
+    let set = format!("set-option -p -t {id} @claude done");
+    let args = ["if-shell", "-F", "-t", &id, &is, &set];
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or("that pane is gone")
+}
+
+/// One that is done has been seen. Only if it still is: `Some` with the command in front of it, for undo, when it was done and is seen
+/// now; `None` when it was no longer done (audit: the panel's answer may be two seconds old).
+pub fn seen(config: &Config, server: i64, pane: i64) -> Result<Option<String>, &'static str> {
     let id = format!("%{pane}");
     let is = format!("#{{&&:#{{==:#{{pid}},{server}}},#{{==:#{{@claude}},done}}}}");
     let unset = format!("set-option -p -u -t {id} @claude");
-    // Neither of the two fails for a pane that is gone (measured on 3.7b).
-    let args = ["display-message", "-p", "-t", &id, "#{pid} #{pane_id}", ";"];
+    // Neither of the two fails for a pane that is gone (measured on 3.7b). What it was is printed before if-shell acts, in the same call.
+    let args = [
+        "display-message",
+        "-p",
+        "-t",
+        &id,
+        "#{pid}\t#{pane_id}\t#{@claude}\t#{pane_current_command}",
+        ";",
+    ];
     let set = ["if-shell", "-F", "-t", &id, &is, &unset];
-    let out = local_tmux(config, &[&args[..], &set].concat(), DEADLINE);
-    out.filter(|o| o.trim() == format!("{server} {id}"))
-        .map(drop)
-        .ok_or("that pane is gone")
+    let out =
+        local_tmux(config, &[&args[..], &set].concat(), DEADLINE).ok_or("that pane is gone")?;
+    let out = out.strip_suffix('\n').unwrap_or(&out);
+    let mut it = out.splitn(4, '\t');
+    if it.next().and_then(|p| p.parse().ok()) != Some(server) || it.next() != Some(id.as_str()) {
+        return Err("that pane is gone");
+    }
+    Ok((it.next() == Some("done")).then(|| it.next().unwrap_or("").to_owned()))
 }
 
 /// `prefix a`: the client goes to the next pane that waits for somebody, on any machine. In the panel's order (the most urgent first, and in it
@@ -1334,8 +1495,30 @@ pub fn whose(config: &Config) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup, turn,
+        active_of, been, bound, hidden_after, hidden_in, in_chain, nothing_next, panel_popup,
+        parse_was, turn,
     };
+
+    /// Item 14: what a tab was, from display-message and show-options in one call; a pane that is gone, or of another server, is none.
+    #[test]
+    fn what_a_tab_was() {
+        let w = |n: &str, auto| Some((n.to_owned(), auto));
+        assert_eq!(parse_was("7\t%3\tmine\n", 7, "%3"), w("mine", None));
+        assert_eq!(
+            parse_was("7\t%3\tmine\nautomatic-rename off\n", 7, "%3"),
+            w("mine", Some(false))
+        );
+        assert_eq!(
+            parse_was("7\t%3\ta b\nautomatic-rename on\n", 7, "%3"),
+            w("a b", Some(true))
+        );
+        // tmux shows a `\` as `\\` (measured on 3.8a): taken back as one
+        assert_eq!(parse_was("7\t%3\ta\\\\b\\\\\n", 7, "%3"), w("a\\b\\", None));
+        // as tmux printed it for a pane that is gone (measured on 3.8a): the pid, an empty id
+        assert_eq!(parse_was("7\t\t\n", 7, "%3"), None);
+        assert_eq!(parse_was("8\t%3\tmine\n", 7, "%3"), None);
+        assert_eq!(parse_was("", 7, "%3"), None);
+    }
     use crate::Stale;
     use crate::panel::{Health, HostPanes, PaneRow, ServerId};
     use daneel_core::state::{AgentState, Block};

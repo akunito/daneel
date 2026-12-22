@@ -380,11 +380,12 @@ mod tests {
         {
             let text = std::fs::read_to_string(f).expect("read");
             let mut found = glued(&text);
-            // two constants of the bar's (bar.rs), and `seen` with an id (own.rs)
+            // two constants of the bar's (bar.rs), and `seen` and `unseen` with an id (own.rs)
             let known = [
                 r##""run-shell -b \"#{@daneel_rows}\"","##,
                 r#""set-environment -gu DANEEL_FRAME","#,
                 r#"let unset = format!("set-option -p -u -t {id} @claude");"#,
+                r#"let set = format!("set-option -p -t {id} @claude done");"#,
             ];
             found.retain(|l| !known.contains(&l.trim()));
             assert!(found.is_empty(), "{}: {found:?}", f.display());

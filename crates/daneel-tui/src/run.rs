@@ -1,4 +1,4 @@
-use crate::model::{Own, Panel, Peek, Then};
+use crate::model::{Own, Panel, Peek, Then, Undo};
 use daneel_client::panel::Answer;
 use daneel_client::{own, panel_now};
 use daneel_core::config::Config;
@@ -348,47 +348,88 @@ pub fn run(
                             on,
                         } => {
                             let minutes = if on { mine.snooze_minutes } else { 0 };
-                            let id = format!("{}-{}", server.pid, server.start_time);
-                            let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-                            panel.say(
-                                match daneel_client::snooze(
-                                    &mine, &service, &host, &id, pane, minutes,
-                                ) {
-                                    Ok(()) if on => format!(
-                                        "snoozed for {minutes} minutes: off the queue, still shown"
-                                    )
-                                    .into(),
-                                    Ok(()) => Cow::Borrowed("back in the queue"),
-                                    Err(e) if e.message.contains("not snoozed") => {
-                                        Cow::Borrowed("it is not snoozed any more")
-                                    }
-                                    Err(e) if e.message.contains("does not ask") => {
-                                        Cow::Borrowed("it no longer asks")
-                                    }
-                                    Err(e) if e.message.starts_with("restart") => Cow::Borrowed(
-                                        "restart the service: it does not know snooze",
-                                    ),
-                                    Err(e) if e.code == Code::NoService => {
-                                        Cow::Borrowed(daneel_client::no_service())
-                                    }
-                                    Err(_) => Cow::Borrowed("the service did not take it"),
-                                },
-                            )
-                        }
-                        Then::Seen { server, pane } => {
-                            panel.say(match own::seen(&mine, server, pane) {
-                                Ok(()) => "seen: it no longer waits",
+                            let done = snooze(&mine, &service, &host, server, pane, minutes);
+                            panel.did(done.is_ok().then_some(Undo::Snooze {
+                                host,
+                                server,
+                                pane,
+                                on,
+                            }));
+                            panel.say(match done {
+                                Ok(()) if on => format!(
+                                    "snoozed for {minutes} minutes: off the queue, still shown"
+                                )
+                                .into(),
+                                Ok(()) => Cow::Borrowed("back in the queue"),
                                 Err(why) => why,
                             })
                         }
+                        Then::Seen { server, pane } => match own::seen(&mine, server, pane) {
+                            Ok(Some(command)) => {
+                                panel.did(Some(Undo::Seen {
+                                    server,
+                                    pane,
+                                    command,
+                                }));
+                                panel.say("seen: it no longer waits");
+                            }
+                            // audit: nothing changed, nothing to undo
+                            Ok(None) => {
+                                panel.did(None);
+                                panel.say("it is not done any more");
+                            }
+                            Err(why) => {
+                                panel.did(None);
+                                panel.say(why);
+                            }
+                        },
                         Then::Rename { server, pane, name } => {
-                            panel.say(match own::rename(&mine, server, pane, &name) {
-                                Ok(()) => "renamed",
-                                Err(why) => why,
+                            match own::rename(&mine, server, pane, &name) {
+                                Ok(was) => {
+                                    panel.did(Some(Undo::Rename { server, pane, was }));
+                                    panel.say("renamed");
+                                }
+                                Err(why) => {
+                                    panel.did(None);
+                                    panel.say(why);
+                                }
+                            }
+                        }
+                        // item 14: what the panel did last, back; `u` took it, so it is not undone twice
+                        Then::Undo(Undo::Snooze {
+                            host,
+                            server,
+                            pane,
+                            on,
+                        }) => {
+                            let minutes = if on { 0 } else { mine.snooze_minutes };
+                            panel.say(
+                                match snooze(&mine, &service, &host, server, pane, minutes) {
+                                    Ok(()) if on => Cow::Borrowed("undone: back in the queue"),
+                                    Ok(()) => format!("snoozed again, {minutes} min").into(),
+                                    Err(why) => Cow::Owned(format!("not undone: {why}")),
+                                },
+                            )
+                        }
+                        Then::Undo(Undo::Seen {
+                            server,
+                            pane,
+                            command,
+                        }) => panel.say(match own::unseen(&mine, server, pane, &command) {
+                            Ok(()) => Cow::Borrowed("undone: done again"),
+                            Err(why) => Cow::Owned(format!("not undone: {why}")),
+                        }),
+                        Then::Undo(Undo::Rename { server, pane, was }) => {
+                            panel.say(match own::rename_back(&mine, server, pane, &was) {
+                                Ok(true) => Cow::Borrowed("undone: tmux names it again"),
+                                Ok(false) => Cow::Owned(format!("undone: {} again", was.name)),
+                                Err(why) => Cow::Owned(format!("not undone: {why}")),
                             })
                         }
                         // panel item 5: another machine's pane, over the person's own ssh; it blocks, so it is said first (as Export)
                         Then::SeenThere { host, server, pane } => {
+                            // item 14's first landing undoes this machine's only: nothing older is undone after it
+                            panel.did(None);
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
                                 panel.say("that machine is not in this configuration");
                                 continue;
@@ -419,6 +460,7 @@ pub fn run(
                             pane,
                             name,
                         } => {
+                            panel.did(None);
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
                                 panel.say("that machine is not in this configuration");
                                 continue;
@@ -699,6 +741,28 @@ pub fn palette(config: &Config, runtime: &Path) -> Result<Option<crate::Run>, Er
             }
         }
     }
+}
+
+/// The service's snooze of one pane (`minutes` 0: unsnooze), and why not in the panel's words.
+fn snooze(
+    config: &Config,
+    service: &Path,
+    host: &str,
+    server: daneel_client::panel::ServerId,
+    pane: i64,
+    minutes: i64,
+) -> Result<(), Cow<'static, str>> {
+    let id = format!("{}-{}", server.pid, server.start_time);
+    let pane = u32::try_from(pane).unwrap_or(u32::MAX);
+    daneel_client::snooze(config, service, host, &id, pane, minutes).map_err(|e| {
+        Cow::Borrowed(match e {
+            e if e.message.contains("not snoozed") => "it is not snoozed any more",
+            e if e.message.contains("does not ask") => "it no longer asks",
+            e if e.message.starts_with("restart") => "restart the service: it does not know snooze",
+            e if e.code == Code::NoService => daneel_client::no_service(),
+            _ => "the service did not take it",
+        })
+    })
 }
 
 #[cfg(test)]

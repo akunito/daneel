@@ -342,6 +342,13 @@ pub static ACTIONS: &[Action] = &[
         panel: true,
     },
     Action {
+        id: "panel.undo",
+        args: &[],
+        risk: Risk::None,
+        summary: "the last snooze, seen or rename done in the panel, for 30 s",
+        panel: true,
+    },
+    Action {
         id: "panel.up",
         args: &[],
         risk: Risk::None,

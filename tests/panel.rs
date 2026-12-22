@@ -1409,6 +1409,162 @@ fn z_snoozes_an_ask() {
     wait_for(&s, |t| t.contains("rc 0"));
 }
 
+/// Item 14 (decided 2026-12-22): `u` undoes the last snooze, seen or rename the panel did, once, for 30 s. Seen and rename on this tmux, as it
+/// is: done again, and the tab's name and its own automatic-rename as they were (measured on 3.8a: rename-window sets it off).
+#[test]
+fn u_undoes_the_last_snooze_seen_or_rename() {
+    if !tmux_present() {
+        return;
+    }
+    let s = server("undo", 110, 30, CONFIG);
+    let runtime = s.root().join("r");
+    let config = format!(
+        r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}}}},"snooze":{{"minutes":20}},"tmux":{{"socket":"{}"}}}}"#,
+        s.sock()
+    );
+    std::fs::write(s.root().join("c/daneel/config.json"), config).expect("write");
+    // one named as it was made (its own automatic-rename off), one that tmux names
+    s.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:1",
+        "-n",
+        "old",
+        "exec sleep 1000",
+    ]);
+    s.ok(&["new-window", "-d", "-t", "lab:2", "exec sleep 1000"]);
+    let of = |w: &str, f: &str| {
+        s.ok(&["display-message", "-p", "-t", w, f])
+            .trim()
+            .to_owned()
+    };
+    let (one, two) = (of("lab:1", "#{pane_id}"), of("lab:2", "#{pane_id}"));
+    let server_of = of("lab:1", r#"{"pid":#{pid},"start_time":#{start_time}}"#);
+    s.ok(&["set-option", "-p", "-t", &one, "@claude", "done"]);
+    let row = |pane: &str, w: u32, name: &str, state: &str| {
+        format!(
+            r#"{{"session":"lab","window":{w},"pane_id":{},"window_name":"{name}","command":"claude","state":"{state}","path":"/","title":"t","activity":5}}"#,
+            &pane[1..]
+        )
+    };
+    let answer = format!(
+        r#"{{"hosts":[{{"host":"host-a","ok":true,"current":true,"age_ms":1,"server":{server_of},"panes":[{},{}]}}]}}"#,
+        row(&one, 1, "old", "done"),
+        row(&two, 2, "auto", "blocked")
+    );
+    let fake = Fake::start(&runtime, &answer);
+    run(&s, s.root(), &runtime);
+    let claude = || of(&one, "#{@claude}");
+    let own_auto = |w: &str| {
+        s.ok(&["show-options", "-w", "-t", w, "automatic-rename"])
+            .trim()
+            .to_owned()
+    };
+    // seen, then u: done again; u again: nothing, it was undone
+    s.press_when(PANE, "host-a 1 old", &["End", "x"]);
+    wait_for(&s, |t| t.contains("seen: it no longer waits"));
+    assert_eq!(claude(), "");
+    s.press_when(PANE, "no longer waits", &["u"]);
+    wait_for(&s, |t| t.contains("undone: done again"));
+    assert_eq!(claude(), "done");
+    s.press_when(PANE, "undone: done again", &["u"]);
+    wait_for(&s, |t| t.contains("nothing to undo"));
+    // seen, and something came since (audit): left as it is
+    s.press_when(PANE, "nothing to undo", &["x"]);
+    wait_for(&s, |t| t.contains("seen: it no longer waits"));
+    s.ok(&["set-option", "-p", "-t", &one, "@claude", "working"]);
+    s.press_when(PANE, "no longer waits", &["u"]);
+    wait_for(&s, |t| t.contains("not undone: it has changed since"));
+    assert_eq!(claude(), "working");
+    // x on one the panel still shows done, that is not any more (audit): nothing to undo after it
+    s.ok(&["set-option", "-p", "-u", "-t", &one, "@claude"]);
+    s.press_when(PANE, "it has changed since", &["x"]);
+    wait_for(&s, |t| t.contains("it is not done any more"));
+    s.press_when(PANE, "not done any more", &["u"]);
+    wait_for(&s, |t| t.contains("nothing to undo"));
+    assert_eq!(claude(), "");
+    // seen, and its program ended since (audit: that unsets @claude too): left as it is
+    s.ok(&["set-option", "-p", "-t", &one, "@claude", "done"]);
+    s.press_when(PANE, "nothing to undo", &["x"]);
+    wait_for(&s, |t| t.contains("seen: it no longer waits"));
+    s.ok(&["respawn-pane", "-k", "-t", &one, "exec cat"]);
+    s.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &one,
+            "#{pane_current_command}",
+        ],
+        |c| c.trim() == "cat",
+    );
+    s.press_when(PANE, "no longer waits", &["u"]);
+    wait_for(&s, |t| t.contains("not undone: it has changed since"));
+    assert_eq!(claude(), "");
+    s.ok(&["set-option", "-p", "-t", &one, "@claude", "done"]);
+    // the tab named as it was made: its name back, its automatic-rename still its own and off
+    s.press_when(PANE, "it has changed since", &["r"]);
+    s.press_when(PANE, "rename 1 old › old", &["C-u"]);
+    // the line emptied (audit: "rename 1 old ›" was on the screen before C-u)
+    wait_for(&s, |t| t.contains("rename 1 old ›") && !t.contains("› old"));
+    s.press_when(PANE, "rename 1 old ›", &["-l", "new"]);
+    s.press_when(PANE, "rename 1 old › new", &["Enter"]);
+    wait_for(&s, |t| t.contains("renamed"));
+    assert_eq!(of("lab:1", "#{window_name}"), "new");
+    s.press_when(PANE, "renamed", &["u"]);
+    wait_for(&s, |t| t.contains("undone: old again"));
+    assert_eq!(of("lab:1", "#{window_name}"), "old");
+    assert_eq!(own_auto("lab:1"), "automatic-rename off");
+    // renamed, then renamed again by somebody else (audit): left as it is
+    s.press_when(PANE, "undone: old again", &["r"]);
+    s.press_when(PANE, "rename 1 old › old", &["C-u"]);
+    wait_for(&s, |t| t.contains("rename 1 old ›") && !t.contains("› old"));
+    s.press_when(PANE, "rename 1 old ›", &["-l", "again"]);
+    s.press_when(PANE, "rename 1 old › again", &["Enter"]);
+    wait_for(&s, |t| t.contains("renamed"));
+    s.ok(&["rename-window", "-t", "lab:1", "theirs"]);
+    s.press_when(PANE, "renamed", &["u"]);
+    wait_for(&s, |t| t.contains("not undone: its tab has changed since"));
+    assert_eq!(of("lab:1", "#{window_name}"), "theirs");
+    // the tab tmux names: renamed, then tmux names it again (the window's own automatic-rename unset)
+    assert_eq!(own_auto("lab:2"), "");
+    s.press_when(PANE, "its tab has changed since", &["Home", "r"]);
+    s.press_when(PANE, "rename 2 auto › auto", &["C-u"]);
+    wait_for(&s, |t| {
+        t.contains("rename 2 auto ›") && !t.contains("› auto")
+    });
+    s.press_when(PANE, "rename 2 auto ›", &["-l", "mine"]);
+    s.press_when(PANE, "rename 2 auto › mine", &["Enter"]);
+    wait_for(&s, |t| t.contains("renamed"));
+    assert_eq!(own_auto("lab:2"), "automatic-rename off");
+    s.press_when(PANE, "renamed", &["u"]);
+    wait_for(&s, |t| t.contains("undone: tmux names it again"));
+    assert_eq!(own_auto("lab:2"), "");
+    // tmux names it again; not when (measured on 3.8a: a window no client shows kept its name for seconds), so no name is waited for
+    // (under load one read at the start was the one before: a test bug, fixed)
+    assert_eq!(of("lab:2", "#{automatic-rename}"), "1");
+    // snooze, then u: back in the queue, through the service
+    // the selection is on it already: Home there would mark it past the edge, and the next key would only bring it back
+    s.press_when(PANE, "tmux names it again", &["z"]);
+    wait_for(&s, |t| t.contains("snoozed for 20 minutes"));
+    s.press_when(PANE, "snoozed for 20 minutes", &["u"]);
+    wait_for(&s, |t| t.contains("undone: back in the queue"));
+    let snoozes = fake.snoozes();
+    assert_eq!(snoozes.len(), 2, "{snoozes:?}");
+    assert!(
+        snoozes[0].ends_with(&format!(" {} 20", &two[1..]))
+            && snoozes[1].ends_with(&format!(" {} 0", &two[1..])),
+        "{snoozes:?}"
+    );
+    // seen, and the pane gone since (audit)
+    s.press_when(PANE, "undone: back in the queue", &["End", "x"]);
+    wait_for(&s, |t| t.contains("seen: it no longer waits"));
+    s.ok(&["kill-window", "-t", "lab:1"]);
+    s.press_when(PANE, "no longer waits", &["u"]);
+    wait_for(&s, |t| t.contains("not undone: that pane is gone"));
+}
+
 /// The rename line takes a name as it is: tmux would expand `#{x}` in rename-window (measured on 3.7b and 3.8a), and end the command at a
 /// final `;`.
 #[test]

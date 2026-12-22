@@ -53,7 +53,7 @@ pub(crate) const SECTIONS: &[(&str, &[Entry])] = &[
             e(T("a"), "next that needs you (prefix a)", false),
             e(T("b"), "back where it began (prefix b)", false),
             e(D(Do::Missed), "missed notifications", true),
-            e(T("u"), "undo the last move, snooze, seen", false),
+            e(D(Do::Undo), "undo the last snooze, seen, rename", true),
         ],
     ),
     (
@@ -591,14 +591,15 @@ impl Panel {
                 match does {
                     // the selected pane is out of sight (`beyond`): the list's first key brings it back and does nothing else, so from here
                     // too, and it says so (audit D4d: it was silent)
-                    Some(_) if self.beyond => {
+                    // undo is not the row's (audit)
+                    Some(d) if self.beyond && d != Do::Undo => {
                         self.close_help();
                         self.beyond = false;
                         self.brief("the selected pane is back in sight: do it there".to_owned());
                         Then::Stay
                     }
                     // the list of missed ones is under the help: ⏎ goes to its entry, and the queue's keys are not for it
-                    Some(d) if self.missed_open => {
+                    Some(d) if self.missed_open && d != Do::Undo => {
                         self.close_help();
                         if d == Do::Open {
                             self.missed_go()
@@ -842,6 +843,57 @@ mod tests {
         p
     }
 
+    /// Item 14: u undoes what the panel did last, once, and only for 30 s; with nothing done, it says what it would undo.
+    #[test]
+    fn u_undoes_the_last_once_and_for_30_s() {
+        use crate::model::{UNDO_FOR, Undo};
+        let mut p = panel();
+        assert!(matches!(p.key(Key::Char('u')), Then::Stay));
+        assert!(
+            p.message
+                .as_deref()
+                .is_some_and(|m| m.starts_with("nothing to undo"))
+        );
+        let seen = Undo::Seen {
+            server: 1,
+            pane: 1,
+            command: "claude".into(),
+        };
+        p.did(Some(seen.clone()));
+        assert_eq!(p.key(Key::Char('u')), Then::Undo(seen.clone()));
+        assert!(matches!(p.key(Key::Char('u')), Then::Stay), "once");
+        // done long enough ago: nothing
+        p.did(Some(seen.clone()));
+        let then = p.undo.as_mut().expect("kept");
+        // checked: a clock that started under 31 s ago has no such instant (a VM just booted)
+        let Some(past) =
+            std::time::Instant::now().checked_sub(UNDO_FOR + std::time::Duration::from_secs(1))
+        else {
+            return;
+        };
+        then.0 = past;
+        assert!(matches!(p.key(Key::Char('u')), Then::Stay));
+        // from the help's find, with the selection past an edge or the missed list open: undo is not the row's (audit)
+        for (beyond, missed) in [(true, false), (false, true)] {
+            p.did(Some(seen.clone()));
+            p.beyond = beyond;
+            p.missed_open = missed;
+            p.key(Key::Char('?'));
+            typed(&mut p, "/undo");
+            p.key(Key::Enter);
+            assert_eq!(
+                p.key(Key::Enter),
+                Then::Undo(seen.clone()),
+                "{beyond} {missed}"
+            );
+            p.missed_open = false;
+        }
+        // an action it cannot undo leaves nothing older to undo
+        p.did(Some(seen));
+        p.did(None);
+        assert!(matches!(p.key(Key::Char('u')), Then::Stay));
+    }
+
     fn typed(p: &mut Panel, s: &str) {
         for c in s.chars() {
             p.key(Key::Char(c));
@@ -1020,7 +1072,8 @@ mod tests {
         p.key(Key::Char('?'));
         typed(&mut p, "/rename");
         p.key(Key::Enter);
-        assert_eq!(entries(&p).len(), 1);
+        // rename, and undo's "the last snooze, seen, rename"
+        assert_eq!(entries(&p).len(), 2);
         p.key(Key::Esc);
         assert!(p.help && p.help_state.find.is_empty());
         assert!(entries(&p).len() > 30, "all of it again");

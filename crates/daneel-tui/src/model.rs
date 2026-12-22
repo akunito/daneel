@@ -107,7 +107,35 @@ pub enum Then {
     Hide(String, bool),
     /// Board 47: the list of missed ones was shown and is left; the service drops those entries (by id).
     MissedDone(Vec<u64>),
+    /// Item 14: `u`, within 30 s of what it undoes.
+    Undo(Undo),
 }
+
+/// Item 14 (decided 2026-12-22): what `u` undoes, the last snooze, seen or rename the panel did, for `UNDO_FOR` after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// It was snoozed (`on`) or unsnoozed: the other again; an unsnooze undone is a fresh snooze of snooze.minutes (decided 09:35).
+    Snooze {
+        host: String,
+        server: ServerId,
+        pane: i64,
+        on: bool,
+    },
+    /// This machine's pane marked seen: done again, if it still is as seen left it (`command` in front of it).
+    Seen {
+        server: i64,
+        pane: i64,
+        command: String,
+    },
+    /// This machine's tab renamed: its name and its own automatic-rename back.
+    Rename {
+        server: i64,
+        pane: i64,
+        was: daneel_client::own::Was,
+    },
+}
+
+pub(crate) const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// This machine.
 #[derive(Clone, Default)]
@@ -253,6 +281,8 @@ pub struct Panel {
         std::time::Instant,
     )>,
     pub(crate) missed_top: usize,
+    /// What `u` undoes and when it was done: only the last action, and none after one that cannot be undone.
+    pub(crate) undo: Option<(std::time::Instant, Undo)>,
 }
 
 const MAX_FILTER: usize = 100;
@@ -280,6 +310,7 @@ impl Panel {
             until: None,
             menu: None,
             renaming: None,
+            undo: None,
             views: None,
             looked: false,
             export_dir: String::new(),
@@ -538,6 +569,15 @@ impl Panel {
                 self.arrange_from_the_top();
             }
             Do::Filter => self.typing = true,
+            Do::Undo => {
+                return match self.undo.take() {
+                    Some((at, u)) if at.elapsed() <= UNDO_FOR => Then::Undo(u),
+                    _ => {
+                        self.say("nothing to undo: a snooze, seen or rename is, for 30 s");
+                        Then::Stay
+                    }
+                };
+            }
             Do::Help => self.help = true,
             Do::Missed => self.missed_show(),
             Do::Down => self.step(1),
@@ -660,6 +700,11 @@ impl Panel {
     /// Seconds east of UTC, as `date +%z` says them.
     pub fn utc_offset(&mut self, seconds: i64) {
         self.utc_offset = seconds;
+    }
+
+    /// What the action just done lets `u` undo; `None` after one it cannot (another machine's seen or rename, so far), or that failed.
+    pub fn did(&mut self, undo: Option<Undo>) {
+        self.undo = undo.map(|u| (std::time::Instant::now(), u));
     }
 
     pub fn say(&mut self, what: impl Into<Cow<'static, str>>) {
