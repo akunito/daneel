@@ -400,7 +400,10 @@ fn forced_command_allows_only_the_verbs() {
     assert_eq!(s.ok(&["display-message", "-p", "ok"]), "ok");
 }
 
-/// Streamed, a script that stops arriving half way does nothing, and one that arrives is not read by what it runs.
+/// Streamed, a script that stops arriving half way does nothing, and one that arrives is not read by what it runs. A cut in the first word of a line
+/// that is not in a function ran that word: `view` (of `view() {`) started vim's `view`, which waited for ever (2026-12-22); the script is one
+/// `{ }` group now, read whole before anything runs. Cut there, and at steps; with no PATH, so that whatever runs says so on stderr rather than
+/// running, and a word that ran fails.
 #[test]
 fn half_a_script_does_nothing() {
     let Some(s) = tmux_present().then(|| Server::start("half")) else {
@@ -408,21 +411,50 @@ fn half_a_script_does_nothing() {
     };
     let text = std::fs::read_to_string(AGENT).expect("read");
     let file = s.root().join("script");
-    let run = |shell: &str, text: &str| {
+    let empty = s.root().join("nothing");
+    std::fs::create_dir_all(&empty).expect("mkdir");
+    let run = |shell: &str, text: &str, path: Option<&std::path::Path>| {
         std::fs::write(&file, text).expect("write");
-        let o = Command::new(shell)
-            .args(["-s", "--", "snapshot", NONCE])
+        let mut c = Command::new(shell);
+        if let Some(p) = path {
+            c.env("PATH", p);
+        }
+        c.args(["-s", "--", "snapshot", NONCE])
             .env("DANEEL_TMUX_SOCKET", s.sock())
             .stdin(std::fs::File::open(&file).expect("open"))
             .output()
-            .expect("spawn agent");
-        o.stdout
+            .expect("spawn agent")
     };
-    let body = text.rfind("main \"$@\"").expect("the call");
+    let mut cuts: Vec<usize> = (0..text.len()).step_by(text.len() / 60 + 1).collect();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if !line.starts_with(['\t', ' ', '#', '\n']) {
+            cuts.extend((start + 1..start + line.len()).take(8));
+        }
+        start += line.len();
+    }
+    // up to the group's closing brace: with it the script is whole
+    let whole = text.trim_end().len() - 1;
+    cuts.retain(|&end| end <= whole);
     for shell in shells() {
-        assert_eq!(read(&run(shell, &text)).expect("an answer").panes.len(), 1);
-        for end in (0..=body).rev().step_by(text.len() / 60 + 1) {
-            assert_eq!(run(shell, &text[..end]), b"", "{shell}, {end} bytes");
+        let o = run(shell, &text, None);
+        assert_eq!(read(&o.stdout).expect("an answer").panes.len(), 1);
+        let path = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+            .map(|d| d.join(shell))
+            .find(|p| p.is_file())
+            .expect("the shell");
+        let shell = path.to_str().expect("UTF-8");
+        for &end in &cuts {
+            let o = run(shell, &text[..end], Some(&empty));
+            let err = String::from_utf8_lossy(&o.stderr);
+            // with no PATH, a word that runs is "not found" (dash: `NAME: not found`, bash: `NAME: command not found`)
+            let ran = err.lines().find(|l| l.contains("not found"));
+            assert_eq!(
+                (o.stdout.as_slice(), ran),
+                (&b""[..], None),
+                "{shell}, {end} bytes, cut at {:?}",
+                &text[end.saturating_sub(40)..end]
+            );
         }
     }
 }
