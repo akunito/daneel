@@ -1367,6 +1367,63 @@ mod tests {
             .collect()
     }
 
+    /// The line about the chosen pane keeps the end of its path, the file name's place, at any width.
+    #[test]
+    fn the_about_line_keeps_the_end_of_a_path() {
+        let long = "/srv/example/projects/alpha/beta/gamma/checkout-name";
+        let mut p = Palette::new(
+            Uses::default(),
+            Vec::new(),
+            Some("host-a".to_owned()),
+            None,
+            NOW,
+        );
+        let mut h = hosts(r#""ask""#);
+        for r in &mut h[1].panes {
+            r.path = long.to_owned();
+        }
+        p.news(&h);
+        typed(&mut p, "#mobile");
+        for (w, cut) in [(45, true), (120, false)] {
+            let t = text(&p.render(w, 30));
+            let l = t
+                .lines()
+                .find(|l| l.contains("checkout-name"))
+                .unwrap_or_else(|| panic!("{w}:\n{t}"));
+            assert_eq!(l.contains('…'), cut, "{w}: {l}");
+            assert_eq!(l.contains(long), !cut, "{w}: {l}");
+        }
+    }
+
+    /// The head of the about line has the width of the popup less its two margins: that long it is whole, a column more it is cut.
+    #[test]
+    fn the_about_line_is_cut_exactly_at_its_edge() {
+        for (len, cut) in [(43, false), (44, true)] {
+            let name = "checkout-name";
+            let long = format!("/srv/{}/{name}", "d".repeat(len - 6 - name.len()));
+            let mut p = Palette::new(
+                Uses::default(),
+                Vec::new(),
+                Some("host-a".to_owned()),
+                None,
+                NOW,
+            );
+            let mut h = hosts(r#""ask""#);
+            for r in &mut h[1].panes {
+                r.path = long.clone();
+            }
+            p.news(&h);
+            typed(&mut p, "#mobile");
+            let t = text(&p.render(45, 30));
+            let l = t
+                .lines()
+                .find(|l| l.contains("checkout-name"))
+                .unwrap_or_else(|| panic!("{t}"));
+            assert_eq!(l.contains(&long), !cut, "{len}: {l}");
+            assert!(l.contains("checkout-name"), "{len}: {l}");
+        }
+    }
+
     /// Audit of 583b583: what Enter says reaches a small popup too (it overflowed below 48 columns); under 24 columns there is only
     /// board 44's "too small".
     #[test]

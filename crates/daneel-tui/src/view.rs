@@ -2,6 +2,9 @@
 
 use crate::model::{Line, Panel, STATES, queued, rank, says};
 use crate::rowmenu::SAVED_TO;
+
+/// The width of "not built yet": the least a reason keeps when the box is narrow.
+const NOT_BUILT_COLS: usize = 13;
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
@@ -326,21 +329,25 @@ impl Panel {
         let mut inner =
             (1 + kw + 1 + lw + if rw > 0 { 2 + rw } else { 0 } + 1).max(columns(&title) + 2);
         // A box that does not fit its panel: the reason of a greyed item is never what is lost. The labels of the rows that have one
-        // give way (cut with `…`), the other rows may run into that column.
-        // a reason may be cut at the box's edge, but keeps at least this many columns ("not built yet")
-        let rwmin = rw.min(14);
+        // give way (cut with `…`), the other rows may run into that column. A reason may be cut at the box's edge, but keeps at least
+        // `NOT_BUILT_COLS` columns.
+        let rwmin = rw.min(NOT_BUILT_COLS);
         if rw > 0 && 1 + kw + 1 + lw + 2 + rwmin + 1 + 2 > w {
-            let with_why = shown
-                .iter()
-                .filter_map(|&i| all[i].as_ref())
-                .filter(|t| t.2.as_deref().is_some_and(|r| !r.is_empty()))
-                .map(|t| columns(&t.1))
-                .max()
-                .unwrap_or(0);
+            let has_why = |t: &ItemText| t.2.as_deref().is_some_and(|r| !r.is_empty());
+            let (mut with_why, mut bare) = (0, 0);
+            for t in shown.iter().filter_map(|&i| all[i].as_ref()) {
+                let n = columns(&t.1);
+                if has_why(t) {
+                    with_why = with_why.max(n);
+                } else {
+                    bare = bare.max(n);
+                }
+            }
             let room = (w.saturating_sub(2 + 1 + kw + 1 + 1 + 2 + rwmin)).max(4);
             lw = with_why.min(room);
-            inner =
-                (1 + kw + 1 + lw.max(columns(SAVED_TO) + 1) + 2 + rw + 1).max(columns(&title) + 2);
+            inner = (1 + kw + 1 + lw + 2 + rw + 1)
+                .max(1 + kw + 1 + bare + 1)
+                .max(columns(&title) + 2);
         }
         let width = (inner + 2).min(w);
         if width < 3 {
@@ -1403,7 +1410,17 @@ impl Panel {
             .as_deref()
             .or(self.trouble.filter(|_| !self.lines.is_empty()));
         if let Some(t) = what {
-            f.put(x, y, t, warn_style(), w);
+            // "saved to <path> (N lines)": the path keeps its file name
+            match t.strip_prefix(SAVED_TO).and_then(|r| r.rsplit_once(" (")) {
+                Some((path, rest)) => {
+                    let room = w.saturating_sub(x + columns(SAVED_TO) + columns(rest) + 2);
+                    let said = format!("{SAVED_TO}{} ({rest}", daneel_term::path_fit(path, room));
+                    f.put(x, y, &said, warn_style(), w);
+                }
+                None => {
+                    f.put(x, y, t, warn_style(), w);
+                }
+            }
             return;
         }
         if self.help {

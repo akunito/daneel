@@ -98,10 +98,10 @@ enum Can {
 
 const NOT_BUILT: &str = "not built yet";
 
-/// A submenu's item that can be done: not dim, and not the line that only says something.
 /// The line under the export items that says where the files go.
 pub(crate) const SAVED_TO: &str = "saved to ";
 
+/// A submenu's item that can be done: not dim, and not the line that only says something.
 fn choosable(it: &Option<Item>) -> bool {
     it.as_ref()
         .is_some_and(|it| it.why.is_none() && it.does != Does::Nothing)
@@ -1419,6 +1419,233 @@ mod tests {
                     assert!(l.contains("/pane"), "{w}: {l}");
                 }
             }
+        }
+    }
+
+    fn at(l: &str, what: &str) -> usize {
+        let b = l.find(what).unwrap_or_else(|| panic!("{what} in {l}"));
+        l[..b].chars().count()
+    }
+
+    /// The box keeps its size where everything fits, and the trigger is exact: the rule starts at 50 columns for Export (1+3+1+28
+    /// label, 2+13 reason, 1+2 borders = 51 fits).
+    #[test]
+    fn the_box_changes_only_where_it_does_not_fit() {
+        let export = |w: usize| {
+            let mut b = on("host-b", 5);
+            b.key(Key::Char('e'));
+            let t = text(&mut b, w, 20);
+            t.lines()
+                .find(|l| l.contains("Markdown"))
+                .expect("row")
+                .to_owned()
+        };
+        // fits at 51: reasons aligned after the widest label (28), the box is as wide as its content
+        let l = export(51);
+        assert_eq!(at(&l, "not built yet"), 36, "{l}");
+        assert!(l.contains("Markdown transcript "), "{l}");
+        // one column less: the labels with a reason give way to 19, the reason moves left
+        let l = export(50);
+        assert_eq!(at(&l, "not built yet"), 29, "{l}");
+        assert!(l.contains("Markdown transcript "), "{l}");
+        let l = export(64);
+        assert_eq!(at(&l, "not built yet"), 38, "{l}");
+        // the main menu at every width: its box is as it was before the rule (measured on the code before it)
+        for (w, border, rename) in [
+            (
+                40,
+                "╭─ host-b 4 mobile · asks ─────────────╮",
+                "│ r   Rename…         so far only on t…│",
+            ),
+            (
+                45,
+                "╭─ host-b 4 mobile · asks ──────────────────╮",
+                "│ r   Rename…         so far only on this m…│",
+            ),
+            (
+                64,
+                "╭─ host-b 4 mobile · asks ────────────────────────╮",
+                "│ r   Rename…         so far only on this machine │",
+            ),
+            (
+                80,
+                "╭─ host-b 4 mobile · asks ────────────────────────╮",
+                "│ r   Rename…         so far only on this machine │",
+            ),
+        ] {
+            let mut b = on("host-b", 5);
+            b.key(Key::Char('.'));
+            let t = text(&mut b, w, 20);
+            assert!(t.contains(border) && t.contains(rename), "{w}:\n{t}");
+        }
+    }
+
+    /// The path that says where exports go shows whole where the panel has room (it did at 64 and 80 columns before the rule), and keeps
+    /// its file name where it does not.
+    #[test]
+    fn the_saved_to_line_is_whole_where_the_panel_has_room() {
+        let dir = "/tmp/lab-1234/exports/Downloads/pane";
+        for (w, whole) in [(80, true), (64, true), (45, false)] {
+            let mut b = on("host-b", 5);
+            b.export_dir = dir.to_owned();
+            b.key(Key::Char('e'));
+            let t = text(&mut b, w, 20);
+            let l = t.lines().find(|l| l.contains("saved to")).expect("line");
+            assert_eq!(l.contains(dir), whole, "{w}: {l}");
+            assert!(l.contains("/pane"), "{w}: {l}");
+            // the reasons are there at every width
+            assert_eq!(t.matches("not built yet").count(), 3, "{w}:\n{t}");
+        }
+    }
+
+    /// Where the rule is on and the path line is the widest row, the box is as wide as that line needs (a 32-column directory at 50).
+    #[test]
+    fn the_box_has_room_for_the_widest_line_that_has_no_reason() {
+        let dir = format!("/tmp/{}/x", "d".repeat(25));
+        assert_eq!(dir.len(), 32);
+        let mut b = on("host-b", 5);
+        b.export_dir = dir.clone();
+        b.key(Key::Char('e'));
+        let t = text(&mut b, 50, 20);
+        let l = t.lines().find(|l| l.contains("saved to")).expect("line");
+        assert!(l.contains(&dir), "{l}");
+        assert_eq!(t.matches("not built yet").count(), 3, "{t}");
+    }
+
+    /// The line after an export keeps the file name at 45 columns, and the rest of it.
+    #[test]
+    fn the_status_line_after_an_export_keeps_the_file_name() {
+        let mut b = on("host-b", 5);
+        b.say("saved to /tmp/lab-1234/exports/Downloads/pane-name.txt (12 lines)");
+        for w in [45, 64, 100] {
+            let t = text(&mut b, w, 20);
+            let l = t.lines().find(|l| l.contains("saved to")).expect("line");
+            assert!(l.contains("pane-name.txt (12 lines)"), "{w}: {l}");
+            assert_eq!(
+                w >= 100,
+                l.contains("/tmp/lab-1234/exports/Downloads/"),
+                "{w}: {l}"
+            );
+        }
+    }
+
+    /// The detail line of the selected row keeps the end of a long path.
+    #[test]
+    fn the_detail_line_keeps_the_end_of_a_path() {
+        let answer = ANSWER.replace(
+            r#""pane_id":5,"window_name":"mobile","command":"claude","state":"blocked","path":"/""#,
+            r#""pane_id":5,"window_name":"mobile","command":"claude","state":"blocked","path":"/srv/example/projects/alpha/beta/gamma/checkout-name""#,
+        );
+        let mut p = panel();
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        while !p
+            .selected()
+            .is_some_and(|(h, r)| h.name == "host-b" && r.pane_id == 5)
+        {
+            p.key(Key::Down);
+        }
+        for w in [64, 100] {
+            let t = text(&mut p, w, 20);
+            let l = t
+                .lines()
+                .find(|l| l.contains("checkout-name"))
+                .unwrap_or_else(|| panic!("{w}:\n{t}"));
+            assert_eq!(l.contains('…'), w == 64, "{w}: {l}");
+            assert!(
+                w == 100 || l.trim_end().ends_with("/checkout-name"),
+                "{w}: {l}"
+            );
+        }
+    }
+
+    /// The export box row by row where the rule works (the labels that have a reason give way, never the reason, and the box is as wide as
+    /// its widest row): the columns of the labels, of the reasons and of the borders, from 30 columns to where it all fits.
+    #[test]
+    fn the_export_box_at_every_narrow_width() {
+        for (w, border, row) in [
+            (
+                30,
+                "╭─ export host-b · mobile a…─╮",
+                "│ 2   Markdo…  not built yet │",
+            ),
+            (
+                36,
+                "╭─ export host-b · mobile as ──────╮",
+                "│ 2   Markdown tra…  not built yet │",
+            ),
+            (
+                40,
+                "╭─ export host-b · mobile as ──────────╮",
+                "│ 2   Markdown transcr…  not built yet │",
+            ),
+            (
+                44,
+                "╭─ export host-b · mobile as ────────────╮",
+                "│ 2   Markdown transcript  not built yet │",
+            ),
+            (
+                51,
+                "╭─ export host-b · mobile as ─────────────────────╮",
+                "│ 2   Markdown transcript           not built yet │",
+            ),
+            (
+                52,
+                "╭─ export host-b · mobile as ─────────────────────╮",
+                "│ 2   Markdown transcript           not built yet │",
+            ),
+        ] {
+            let mut b = on("host-b", 5);
+            b.export_dir = "~/e".to_owned();
+            b.key(Key::Char('e'));
+            let t = text(&mut b, w, 20);
+            assert!(t.contains(border) && t.contains(row), "{w}:\n{t}");
+        }
+    }
+
+    fn path_of(n: usize) -> String {
+        let name = "checkout-name";
+        format!("/srv/{}/{name}", "d".repeat(n - 6 - name.len()))
+    }
+
+    /// The edges, to the column: the detail line leaves one column after its path, the status line fits its whole text.
+    #[test]
+    fn a_path_is_cut_exactly_where_the_line_ends() {
+        for (len, cut) in [(47, false), (48, true)] {
+            let long = path_of(len);
+            let answer = ANSWER.replace(
+                r#""pane_id":5,"window_name":"mobile","command":"claude","state":"blocked","path":"/""#,
+                &format!(r#""pane_id":5,"window_name":"mobile","command":"claude","state":"blocked","path":"{long}""#),
+            );
+            let mut p = panel();
+            p.news(
+                from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            while !p
+                .selected()
+                .is_some_and(|(h, r)| h.name == "host-b" && r.pane_id == 5)
+            {
+                p.key(Key::Down);
+            }
+            let t = text(&mut p, 64, 20);
+            let l = t
+                .lines()
+                .find(|l| l.contains("checkout-name"))
+                .unwrap_or_else(|| panic!("{t}"));
+            assert_eq!(l.contains(&long), !cut, "{len}: {l}");
+            assert_eq!(l.contains('…'), cut, "{len}: {l}");
+        }
+        for (len, cut) in [(43, false), (44, true)] {
+            let long = path_of(len);
+            let mut b = on("host-b", 5);
+            b.say(format!("saved to {long} (12 lines)"));
+            let t = text(&mut b, 64, 20);
+            let l = t.lines().find(|l| l.contains("saved to")).expect("line");
+            assert_eq!(l.contains(&long), !cut, "{len}: {l}");
+            assert!(l.contains("checkout-name (12 lines)"), "{len}: {l}");
         }
     }
 
