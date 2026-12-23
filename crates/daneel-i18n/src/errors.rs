@@ -88,7 +88,7 @@ crate::texts! {
     /// a view's tab: its pane was not found again; {0}: why the view ended (the English message)
     NOT_FOUND_AGAIN = "{0} · no one pane there is that one by its agent's session or its window's name · r looks again", "{0} · allí ningún panel es ese, ni por la sesión de su agente ni por el nombre de su ventana · r vuelve a buscar", "{0} · żaden panel tam nie jest tym ani po sesji agenta, ani po nazwie okna · r szuka ponownie";
     /// a view's tab: found again, but the tab cannot start it
-    NOT_STARTED_AS_VIEW = "this pane was not started as that view (a `daneel view` typed in a shell, say), so it is not started again as another one · open that pane from the panel", "este panel no se inició como esa vista (un `daneel view` escrito en una shell, por ejemplo), así que no se reinicia como otra · abre ese panel desde el Panel", "ten panel nie został uruchomiony jako ten widok (np. `daneel view` wpisany w powłoce), więc nie zostanie uruchomiony ponownie jako inny · otwórz ten panel z Panelu";
+    NOT_STARTED_AS_VIEW = "this pane was not started as that view (a `daneel view` typed in a shell, say), so it is not started again as another one · open that pane from the panel", "este panel no se inició como esa vista (un `daneel view` escrito en una shell, por ejemplo), así que no se reinicia como otra · abre ese panel desde el tablero", "ten panel nie został uruchomiony jako ten widok (np. `daneel view` wpisany w powłoce), więc nie zostanie uruchomiony ponownie jako inny · otwórz ten panel z tablicy";
     /// a view's tab: its tmux does not say whether it is View only; r and Enter are keys
     TRY_AGAIN_OR_CLOSE = "r tries again · Enter closes this", "r lo intenta de nuevo · Enter cierra esto", "r próbuje ponownie · Enter zamyka to";
     /// setup: Home Manager writes the configuration, and the lines for it were shown
@@ -137,9 +137,9 @@ crate::texts! {
     /// setup: a file changed between the plan and the write; ⏎ is the key
     CHANGED_MEANWHILE = "a file changed meanwhile: nothing was written · ⏎ shows the change again", "un archivo cambió mientras tanto: no se escribió nada · ⏎ vuelve a mostrar el cambio", "plik zmienił się w międzyczasie: nic nie zapisano · ⏎ pokazuje zmianę ponownie";
     /// panel, a peek at another machine's pane; {0}: what went wrong (a refused login or key)
-    NOT_ASKED_AGAIN = "{0} · not asked again in this panel", "{0} · no se vuelve a preguntar en este panel", "{0} · ten panel nie zapyta ponownie";
+    NOT_ASKED_AGAIN = "{0} · not asked again in this panel", "{0} · no se vuelve a preguntar en este tablero", "{0} · ta tablica nie zapyta ponownie";
     /// panel, a peek; {0}: the host
-    REFUSED_LOGIN = "{0} refused your login: not asked again in this panel", "{0} rechazó tu inicio de sesión: no se vuelve a preguntar en este panel", "{0} odrzucił twoje logowanie: ten panel nie zapyta ponownie";
+    REFUSED_LOGIN = "{0} refused your login: not asked again in this panel", "{0} rechazó tu inicio de sesión: no se vuelve a preguntar en este tablero", "{0} odrzucił twoje logowanie: ta tablica nie zapyta ponownie";
     /// panel: a row's machine left the configuration
     NOT_IN_CONFIG = "that machine is not in this configuration", "esa máquina no está en esta configuración", "tej maszyny nie ma w tej konfiguracji";
     /// panel, u; {0}: why
@@ -157,7 +157,7 @@ crate::texts! {
     /// panel: Snooze of a pane that asks nothing now
     NO_LONGER_ASKS = "it no longer asks", "ya no pregunta nada", "już o nic nie pyta";
     /// panel: a service of before, which has no snooze
-    RESTART_FOR_SNOOZE = "restart the service: it does not know snooze", "reinicia el servicio: no sabe posponer", "uruchom usługę ponownie: nie zna drzemki";
+    RESTART_FOR_SNOOZE = "restart the service: it does not know snooze", "reinicia el servicio: no sabe posponer", "uruchom usługę ponownie: nie zna polecenia „odłóż”";
     /// panel: the service refused the snooze
     SNOOZE_NOT_TAKEN = "the service did not take it", "el servicio no lo aceptó", "usługa tego nie przyjęła";
     /// panel footer (45 columns, whole) and settings: no service, with the user unit's command
