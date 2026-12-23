@@ -3721,11 +3721,35 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     };
     let _s = l.service();
     l.both_show("");
+    // The same changes first with nothing frozen, then with this machine's server frozen: held up, each would wait out the bar's push
+    // (its 1 s deadline) besides the poll; a busy machine slows both runs alike. The time itself is a measurement (DANEEL_TIMING=1), out of
+    // the gate (coordinator, 12:55: a bound that measures the machine).
+    // done last: the line after the server goes on says ✓1
+    let changes = [
+        ("wait", "idle"),
+        ("ask", "blocked"),
+        ("busy", "working"),
+        ("done", "done"),
+    ];
+    let run = || -> Vec<Duration> {
+        changes
+            .iter()
+            .map(|(set, want)| {
+                l.set_state("host-a", set);
+                l.wait(want, |v| state(v, "host-a") == Some(*want))
+            })
+            .collect()
+    };
+    let free = run();
     let frozen = l.h.freeze_tmux("host-c");
-    for (set, want) in [("ask", "blocked"), ("busy", "working"), ("done", "done")] {
-        l.set_state("host-a", set);
-        let took = l.wait(want, |v| state(v, "host-a") == Some(want));
-        assert!(took < Duration::from_millis(1000), "{want}: {took:?}");
+    let held = run();
+    eprintln!("a frozen server: unfrozen {free:?}, frozen {held:?}");
+    assert!(!held_up(&free, &held), "unfrozen {free:?}, frozen {held:?}");
+    if std::env::var_os("DANEEL_TIMING").is_some() {
+        assert!(
+            held.iter().all(|t| *t < Duration::from_millis(1000)),
+            "{held:?}"
+        );
     }
     let logged = |ev: &str| {
         daneel_lab::until(
@@ -3752,6 +3776,29 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     l.both_show("✓1");
     // The line may be there first: a push that was killed is still done once the server goes on.
     logged("bar.up");
+}
+
+/// Whether the changes seen with a server frozen took longer than the same ones unfrozen allow: twice the slowest unfrozen one. Held up by
+/// the frozen server, each change waits out the bar's push (1 s) on top of its poll (500 ms here): 1.5 s against 1 s on a calm machine,
+/// 1.9 s against 1.8 s where a busy one makes a poll 900 ms (measured unfrozen and frozen alike: 430-510 ms).
+fn held_up(free: &[Duration], frozen: &[Duration]) -> bool {
+    let most = free.iter().max().copied().unwrap_or_default() * 2;
+    frozen.iter().any(|t| *t > most)
+}
+
+/// Its negative: changes that each wait out a 1 s push are held up, on a calm machine and on a busy one; changes as quick as unfrozen,
+/// or as slow as a busy machine makes both, are not.
+#[test]
+fn held_up_tells_a_wait_from_a_busy_machine() {
+    let ms = |v: &[u64]| {
+        v.iter()
+            .map(|m| Duration::from_millis(*m))
+            .collect::<Vec<_>>()
+    };
+    assert!(held_up(&ms(&[430, 490, 500]), &ms(&[1430, 1490, 1500])));
+    assert!(held_up(&ms(&[800, 900, 900]), &ms(&[1800, 1900, 1900])));
+    assert!(!held_up(&ms(&[430, 490, 500]), &ms(&[490, 500, 500])));
+    assert!(!held_up(&ms(&[900, 1100, 1200]), &ms(&[1000, 1500, 1700])));
 }
 
 /// With no socket in the configuration, the server is found where the environment says, and only there.
