@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/land and scripts/flake-check against a local bare origin, a fake nix and a fake systemd-run: no network, no nix, no hooks.
 set -eu
-unset NIX_CONFIG DANEEL_BUILDERS DANEEL_MAX_JOBS DANEEL_HEAVY_LOCK DANEEL_LAND_LOCKED
+unset NIX_CONFIG DANEEL_BUILDERS DANEEL_MAX_JOBS DANEEL_HEAVY_LOCK DANEEL_LAND_LOCK DANEEL_LAND_LOCKED
 src=$(cd "$(dirname "$0")" && pwd)
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -22,6 +22,10 @@ if [ -n "${FAKE_TIMES:-}" ]; then
 	echo start >>"$FAKE_TIMES"
 	sleep 1 # sleep: holds the check long enough for a second land to start and have to wait on the lock
 	echo end >>"$FAKE_TIMES"
+fi
+if [ -n "${FAKE_HELD:-}" ]; then
+	# whether the machine's lock is held at this call: the timed build alone must hold it
+	if flock -n "$FAKE_LOCK" true; then echo "free $1" >>"$FAKE_HELD"; else echo "held $1" >>"$FAKE_HELD"; fi
 fi
 if [ -n "${FAKE_DAEMON:-}" ]; then
 	# a daemon the check starts (a test's tmux server outlives its test): its stdio is not the land's, its other fds are what it inherits
@@ -89,7 +93,7 @@ echo "check-land: log file holds the output ok"
 has 'MemoryMax=12G' "$t/scope"
 [ ! -s "$t/env" ] || [ "$(tr -d '\n' <"$t/env")" = "" ] || fail "NIX_CONFIG set without DANEEL_BUILDERS"
 
-DANEEL_BUILDERS='ssh://builder-a x86_64-linux' DANEEL_HEAVY_LOCK="$t/lock" scripts/land --dry-run >"$t/dry.out" 2>&1 || { cat "$t/dry.out"; fail "dry run"; }
+DANEEL_BUILDERS='ssh://builder-a x86_64-linux' DANEEL_LAND_LOCK="$t/lock" scripts/land --dry-run >"$t/dry.out" 2>&1 || { cat "$t/dry.out"; fail "dry run"; }
 has 'builders = ssh://builder-a x86_64-linux' "$t/env"
 has 'builders-use-substitutes = true' "$t/env"
 has 'max-jobs = 1' "$t/env"
@@ -251,9 +255,9 @@ for w in w2 w3; do
 	git -C "$t/$w" commit -qm "commit of $w"
 done
 : >"$t/times"
-(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l2.out" 2>&1) &
+(cd "$t/w2" && DANEEL_LAND_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l2.out" 2>&1) &
 p2=$!
-(cd "$t/w3" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l3.out" 2>&1) &
+(cd "$t/w3" && DANEEL_LAND_LOCK="$t/lock" FAKE_TIMES="$t/times" scripts/land >"$t/l3.out" 2>&1) &
 p3=$!
 wait "$p2" || { cat "$t/l2.out"; fail "first locked land"; }
 wait "$p3" || { cat "$t/l3.out"; fail "second locked land"; }
@@ -266,11 +270,37 @@ case "$top|$below" in
 *) fail "origin main holds [$top] over [$below], not both commits" ;;
 esac
 [ "$($og rev-parse main~2)" = "$old" ] || fail "the two commits do not sit on the main of before"
-echo "check-land: the lock serialises two lands, fetch and rebase inside it ok"
+echo "check-land: the land lock serialises two lands, fetch and rebase inside it ok"
+
+# a land that names only the machine's lock takes its order from <that lock>.land: two such lands serialise as above, and the machine's
+# lock is free while they wait on each other
+: >"$t/times"
+for w in w2 w3; do
+	git -C "$t/$w" fetch -q origin
+	git -C "$t/$w" rebase -q origin/main
+	echo "$w again" >"$t/$w/$w.txt"
+	git -C "$t/$w" commit -qam "again of $w"
+done
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy2" FAKE_TIMES="$t/times" scripts/land >"$t/m2.out" 2>&1) &
+p2=$!
+(cd "$t/w3" && DANEEL_HEAVY_LOCK="$t/heavy2" FAKE_TIMES="$t/times" scripts/land >"$t/m3.out" 2>&1) &
+p3=$!
+wait "$p2" || { cat "$t/m2.out"; fail "first land on the machine's lock alone"; }
+wait "$p3" || { cat "$t/m3.out"; fail "second land on the machine's lock alone"; }
+[ "$(tr '\n' ' ' <"$t/times")" = "start end start end start end start end " ] || fail "lands on the machine's lock alone overlapped: $(tr '\n' ' ' <"$t/times")"
+[ -e "$t/heavy2.land" ] || fail "no land lock beside the machine's"
+echo "check-land: a land on the machine's lock alone is ordered by a lock beside it ok"
+
+# the machine's lock round the timed build only: held while tmux-bar is built from the commit, free during the flake check after it
+: >"$t/held"
+(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/h.out" 2>&1) || { cat "$t/h.out"; fail "land with the heavy lock"; }
+[ "$(tr '\n' ' ' <"$t/held")" = "held build free flake " ] || fail "the heavy lock is not round the timed build alone: $(tr '\n' ' ' <"$t/held")"
+grep -q "fake nix: build git+file://.*#checks\.$(uname -m)-linux\.tmux-bar" "$t/h.out" "$(sed -n 's/^flake-check: log //p' "$t/h.out" | head -n 1)" || fail "the timed build is not of the commit's tmux-bar"
+echo "check-land: the heavy lock holds the timed build alone ok"
 
 # a daemon started inside the land does not hold the lock after it: flock passes its fd to the command and to everything that starts
 # (measured 2026-12-15: a test's leaked tmux server held the heavy lock and every worker's queued job waited on it); flock -o keeps it
-(cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/lock" FAKE_DAEMON="$t/daemon" scripts/land --dry-run >"$t/d.out" 2>&1) || { cat "$t/d.out"; fail "land with a daemon"; }
+(cd "$t/w2" && DANEEL_LAND_LOCK="$t/lock" FAKE_DAEMON="$t/daemon" scripts/land --dry-run >"$t/d.out" 2>&1) || { cat "$t/d.out"; fail "land with a daemon"; }
 daemon=$(cat "$t/daemon")
 kill -0 "$daemon" || fail "the daemon is not running"
 flock -n "$t/lock" true || { kill "$daemon"; fail "a daemon of the land still holds the lock"; }

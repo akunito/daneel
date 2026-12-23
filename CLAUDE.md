@@ -49,5 +49,5 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all --check
 nix flake check                  # everything above in the sandbox, plus negative tests of the guards
 scripts/flake-check -L           # the same on the commit (work may go on in the tree meanwhile), written down: pre-push asks for that record and runs no test again; its log goes to a file it names
-scripts/land                     # fetch, rebase on origin/main, flake-check, push, the SHA confirmed (DANEEL_HEAVY_LOCK, DANEEL_BUILDERS optional; --dry-run)
+scripts/land                     # fetch, rebase on origin/main, flake-check, push, the SHA confirmed (DANEEL_LAND_LOCK orders lands, DANEEL_HEAVY_LOCK holds the timed check only, DANEEL_BUILDERS; all optional; --dry-run)
 ```

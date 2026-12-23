@@ -42,7 +42,14 @@ mkdir -p "$logdir"
 log="$logdir/$(printf %.12s "$tree")-$(date +%s).log"
 echo "flake-check: log $log"
 rc=0
-nix flake check "$url" --no-update-lock-file --system "$system" "$@" >"$log" 2>&1 || rc=$?
+: >"$log"
+if [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
+	# the one timed check that runs on this machine (tmux-bar: the benchmark feature), alone: built first, from the same commit, under the lock;
+	# the flake check after it finds it built and runs nothing timed here, so it takes no lock (2026-12-23: the lock round whole lands and
+	# gates held about three hours of waits a day, mostly for work done on the builders)
+	flock -o "$DANEEL_HEAVY_LOCK" nix build "$url#checks.$system.tmux-bar" --no-link --no-update-lock-file "$@" >>"$log" 2>&1 || rc=$?
+fi
+[ "$rc" -ne 0 ] || nix flake check "$url" --no-update-lock-file --system "$system" "$@" >>"$log" 2>&1 || rc=$?
 # newest first, the 21st on goes; log names have no spaces
 # shellcheck disable=SC2012
 ls -1t "$logdir"/*.log | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
