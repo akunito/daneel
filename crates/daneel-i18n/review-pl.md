@@ -522,8 +522,8 @@ A word ending in * stands for any ending of it.
 | SCOPE_LOCAL | local | lokalny | the settings popup (daneel settings): scope column: a key set in local.toml |
 | SCOPE_SHARED | shared | współdzielony | the settings popup (daneel settings): scope column: a key set in config.toml |
 | SCOPE_MACHINE | machine | maszyna | the settings popup (daneel settings): scope column: a key set in this machine's table |
-| APPLY_OPEN | open | otwórz | the settings popup (daneel settings): apply word (apply: open): a popup reads the change, no reload |
-| APPLY_RESTART | restart | restartuj | the settings popup (daneel settings): apply word (apply: restart): the service restarts |
+| APPLY_OPEN | open | przy otwarciu | the settings popup (daneel settings): apply word (apply: open): a popup reads the change, no reload |
+| APPLY_RESTART | restart | po restarcie | the settings popup (daneel settings): apply word (apply: restart): the service restarts |
 | NONE | none | brak | the settings popup (daneel settings): value cell: no key of the preset, or none assigned |
 | ON | on | włączony | the settings popup (daneel settings): hosts "on" cell: the host is asked |
 | BUILT_IN | built in | wbudowany | the settings popup (daneel settings): this machine's deliver cell: nothing to stream |
@@ -551,12 +551,12 @@ A word ending in * stands for any ending of it.
 | THEME_SUBLINE | {0} fields · {1} tokens, no colour, glyphs, the contrast rule | {0} pól · {1} tokens, bez kolorów, glify, zasada kontrastu | the settings popup (daneel settings): theme sub-line; {0}: fields count, {1}: tokens count |
 | N_FIELDS | {0} fields | {0} pól | the settings popup (daneel settings): under the section head: how many fields |
 | PANEL_KEYS_SUFFIX |  · panel keys |  · klawisze tablicy | the settings popup (daneel settings): "N fields · panel keys" suffix |
-| NO_KEY_MATCHES | no key matches: / again to change the search | żaden klawisz nie pasuje: / ponownie, by zmienić wyszukiwanie | the settings popup (daneel settings): empty-search why (the / key empties the search) |
+| NO_KEY_MATCHES | no key matches: / again to change the search | żaden klucz nie pasuje: / ponownie, by zmienić wyszukiwanie | the settings popup (daneel settings): empty-search why (the / key empties the search) |
 | NO_PLUGINS_YET | no plugins yet | nie ma jeszcze wtyczek | the settings popup (daneel settings): empty plugins why |
-| NO_KEY_OF_SECTION | no key of this section is known | żaden klawisz tej sekcji nie jest znany | the settings popup (daneel settings): empty section why |
+| NO_KEY_OF_SECTION | no key of this section is known | żaden klucz tej sekcji nie jest znany | the settings popup (daneel settings): empty section why |
 | NO_MATCH | no match | brak trafień | the settings popup (daneel settings): empty result line (a search) |
 | NOTHING_HERE_YET | nothing here yet | jeszcze nic tu nie ma | the settings popup (daneel settings): empty result line (a section with nothing) |
-| KEY_HEAD | key | klawisz | the settings popup (daneel settings): column head |
+| KEY_HEAD | key | klucz | the settings popup (daneel settings): column head |
 | VALUE_HEAD | value | wartość | the settings popup (daneel settings): column head |
 | SOURCE_HEAD | source | źródło | the settings popup (daneel settings): column head |
 | SCOPE_HEAD | scope | zakres | the settings popup (daneel settings): column head |
@@ -619,7 +619,7 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | ADD_HOST_TITLE | add host | dodaj komputer | the settings popup (daneel settings): pending column block title (+ is the key) |
 | ADD_HOST_BLOCK | Name, then ssh (offered from ~/.ssh/config, as init --detect), then deliver, then the doctor live. Nothing that grants access is automated: a key line is printed for a person to add. | Nazwa, potem ssh (proponowane z ~/.ssh/config, jak init --detect), potem deliver, potem diagnostyka na żywo. Nic, co przyznaje dostęp, nie jest automatyzowane: drukowana jest linia klucza, aby dodała ją osoba. | the settings popup (daneel settings): pending column block: the add flow, step by step |
 | HOME_MANAGER_TITLE | home manager | home manager | the settings popup (daneel settings): pending column block title (Home Manager writes the file) |
-| HOME_MANAGER_BLOCK | With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix. | Gdy komputery są zadeklarowane w Nix, edycja tutaj zapisuje ten sam klawisz do local.toml (nadpisz lokalnie) lub jest kopiowana jako Nix. | the settings popup (daneel settings): pending column block: an edit of a host declared in Nix |
+| HOME_MANAGER_BLOCK | With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix. | Gdy komputery są zadeklarowane w Nix, edycja tutaj zapisuje ten sam klucz do local.toml (nadpisz lokalnie) lub jest kopiowana jako Nix. | the settings popup (daneel settings): pending column block: an edit of a host declared in Nix |
 | NAME | name | nazwa | the settings popup (daneel settings): hosts table column heads: the name, the alias, whether it is on, the ssh, the deliver, the wake, the colour, what it is now |
 | SSH | ssh | ssh | the settings popup (daneel settings): hosts table column head: the ssh it connects to |
 | DELIVER | deliver | deliver | the settings popup (daneel settings): hosts table column head: how the agent is delivered |
@@ -635,7 +635,7 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | HINT_SECTION | ←→ section | ←→ sekcja | the settings popup (daneel settings): footer hint (←→ moves between sections) |
 | HINT_EDIT | ⏎ edit | ⏎ edytuj | the settings popup (daneel settings): footer hint (⏎ edits) |
 | HINT_TOGGLE | space toggle | space przełącz | the settings popup (daneel settings): footer hint (space toggles) |
-| HINT_SEARCH | / search all keys | / szukaj we wszystkich klawiszach | the settings popup (daneel settings): footer hint (/ searches every key) |
+| HINT_SEARCH | / search all keys | / szukaj we wszystkich kluczach | the settings popup (daneel settings): footer hint (/ searches every key) |
 | HINT_WAKE_COLOUR | wake, colour: not built yet | obudź, kolor: jeszcze niedostępne | the settings popup (daneel settings): footer hint (hosts table: wake and colour are not built) |
 | FOOT_ESC_CLOSE | esc close | esc zamknij | the settings popup (daneel settings): footer (esc closes) |
 | FOOT_GO | ⏎ go · esc cancels | ⏎ idź · esc anuluje | the settings popup (daneel settings): footer (⏎ goes, esc cancels) |
@@ -662,7 +662,7 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | HOST_IN_CONFIG_D | {0} is set in config.d: change it there with daneel config set | {0} jest ustawiony w config.d: zmień to tam przez daneel config set | the settings popup (daneel settings): said (add, a host in config.d); {0}: the host |
 | OWN_MACHINE | {0} is this machine: on, ssh and deliver are built in; only the alias changes | {0} to ta maszyna: włączony, ssh i deliver są wbudowane; zmienia się tylko alias | the settings popup (daneel settings): said: this machine's own row; {0}: its name |
 | MARKED_REMOVAL | {0} is marked for removal: u reverts it | {0} jest oznaczony do usunięcia: u to cofa | the settings popup (daneel settings): said (remove); {0}: the host |
-| NOT_A_KEY | {0} is not a key: the hosts table (D6d) changes it | {0} nie jest kluczem: zmienia go tabela komputerów (D6d) | the settings popup (daneel settings): said: a row that is no key; {0}: the key |
+| NOT_A_KEY | {0} is not a key: the hosts table changes it | {0} nie jest kluczem: zmienia go tabela komputerów | the settings popup (daneel settings): said: a row that is no key; {0}: the key |
 | READ_ONLY_HERE_WHY | {0} is read-only here: {1} | {0} jest tutaj tylko do odczytu: {1} | the settings popup (daneel settings): said: the change's file is read-only; {0}: the key or host, {1}: why |
 | CAPTURE_REFUSED | {0}: tried {1} · {2} {3} · refused, {4} kept | {0}: spróbowano {1} · {2} {3} · odrzucono, {4} zostaje | the settings popup (daneel settings): said (a refused capture); {0}: the name, {1}: what was tried, {2}: the ✗ mark, {3}: why, {4}: what it keeps |
 | ALSO_KEY_OF | {0} is also the key of {1} | {0} jest też klawiszem {1} | the settings popup (daneel settings): said (a taken key); {0}: the key, {1}: the other action |
@@ -702,7 +702,7 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | RELOADING | reloading the service… (about 2 s) | przeładowywanie usługi… (ok. 2 s) | the settings popup (daneel settings): said (a reload begins) |
 | SERVICE_READ_AGAIN | the service read the configuration again | usługa ponownie przeczytała konfigurację | the settings popup (daneel settings): said (the reload finished) |
 | WAITING_FOR_SERVICE | waiting for the service to read the configuration · esc leaves without it | oczekiwanie, aż usługa przeczyta konfigurację · esc wychodzi bez tego | the settings popup (daneel settings): said (closing, waiting for the service) |
-| LEFT_BEFORE_RELOAD | left before the service was reloaded: daneel client reload if it keeps its old settings | wyszedłeś przed przeładowaniem usługi: daneel client reload, jeśli zachowa stare ustawienia | the settings popup (daneel settings): toast on the way out (daneel client reload is the command) |
+| LEFT_BEFORE_RELOAD | left before the service was reloaded: daneel client reload if it keeps its old settings | zamknięto przed przeładowaniem usługi: daneel client reload, jeśli zachowa stare ustawienia | the settings popup (daneel settings): toast on the way out (daneel client reload is the command) |
 | DANEEL_NOT_FOUND | this daneel cannot be found; run daneel client reload | nie znaleziono tego daneel; uruchom daneel client reload | the settings popup (daneel settings): reload error reason (daneel client reload is the command) |
 | IT_FAILED | it failed | nie powiodło się | the settings popup (daneel settings): reload error reason (nothing else was said) |
 | NO_ANSWER_IN | no answer in {0} s | brak odpowiedzi po {0} s | the settings popup (daneel settings): reload error reason; {0}: the seconds waited |

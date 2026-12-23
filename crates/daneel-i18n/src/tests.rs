@@ -529,10 +529,32 @@ fn names_the_design(s: &str) -> bool {
             .map_or(0, |r| r.iter().take_while(|c| c.is_ascii_digit()).count());
         starts && (2..=5).contains(&caps) && b.get(i + caps) == Some(&b'-') && digits >= 2
     });
-    numbered("board ") || numbered("phase ") || l.contains("ticket") || ticket
+    // a design note's id in brackets: (D6d), (D4a), (F5)
+    let note = s.match_indices('(').any(|(i, _)| {
+        let r = &b[i + 1..];
+        r.first()
+            .is_some_and(|c| matches!(c, b'D' | b'F' | b'N' | b'M'))
+            && r.get(1).is_some_and(u8::is_ascii_digit)
+            && r[1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .count()
+                <= 3
+            && r[1..].iter().find(|c| !c.is_ascii_alphanumeric()) == Some(&b')')
+    });
+    numbered("board ")
+        || numbered("boards ")
+        || numbered("phase ")
+        || numbered("tablero ")
+        || numbered("fase ")
+        || numbered("tablica ")
+        || numbered("etap ")
+        || note
+        || l.contains("ticket")
+        || ticket
 }
 
-/// A text for a person never names a board, a phase or a ticket of the design (09:20).
+/// A text for a person never names a board, a phase or a ticket of the design.
 #[test]
 fn no_text_names_the_design() {
     for (s, e) in every() {

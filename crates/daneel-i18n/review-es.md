@@ -523,8 +523,8 @@ A word ending in * stands for any ending of it.
 | SCOPE_LOCAL | local | local | the settings popup (daneel settings): scope column: a key set in local.toml |
 | SCOPE_SHARED | shared | compartido | the settings popup (daneel settings): scope column: a key set in config.toml |
 | SCOPE_MACHINE | machine | máquina | the settings popup (daneel settings): scope column: a key set in this machine's table |
-| APPLY_OPEN | open | abrir | the settings popup (daneel settings): apply word (apply: open): a popup reads the change, no reload |
-| APPLY_RESTART | restart | reiniciar | the settings popup (daneel settings): apply word (apply: restart): the service restarts |
+| APPLY_OPEN | open | al abrir | the settings popup (daneel settings): apply word (apply: open): a popup reads the change, no reload |
+| APPLY_RESTART | restart | al reiniciar | the settings popup (daneel settings): apply word (apply: restart): the service restarts |
 | NONE | none | ninguna | the settings popup (daneel settings): value cell: no key of the preset, or none assigned |
 | ON | on | activado | the settings popup (daneel settings): hosts "on" cell: the host is asked |
 | BUILT_IN | built in | integrado | the settings popup (daneel settings): this machine's deliver cell: nothing to stream |
@@ -552,12 +552,12 @@ A word ending in * stands for any ending of it.
 | THEME_SUBLINE | {0} fields · {1} tokens, no colour, glyphs, the contrast rule | {0} campos · {1} tokens, sin color, glifos, la regla de contraste | the settings popup (daneel settings): theme sub-line; {0}: fields count, {1}: tokens count |
 | N_FIELDS | {0} fields | {0} campos | the settings popup (daneel settings): under the section head: how many fields |
 | PANEL_KEYS_SUFFIX |  · panel keys |  · teclas del tablero | the settings popup (daneel settings): "N fields · panel keys" suffix |
-| NO_KEY_MATCHES | no key matches: / again to change the search | ninguna tecla coincide: / de nuevo para cambiar la búsqueda | the settings popup (daneel settings): empty-search why (the / key empties the search) |
+| NO_KEY_MATCHES | no key matches: / again to change the search | ninguna clave coincide: / de nuevo para cambiar la búsqueda | the settings popup (daneel settings): empty-search why (the / key empties the search) |
 | NO_PLUGINS_YET | no plugins yet | aún no hay complementos | the settings popup (daneel settings): empty plugins why |
-| NO_KEY_OF_SECTION | no key of this section is known | no se conoce ninguna tecla de esta sección | the settings popup (daneel settings): empty section why |
+| NO_KEY_OF_SECTION | no key of this section is known | no se conoce ninguna clave de esta sección | the settings popup (daneel settings): empty section why |
 | NO_MATCH | no match | sin coincidencia | the settings popup (daneel settings): empty result line (a search) |
 | NOTHING_HERE_YET | nothing here yet | aún no hay nada aquí | the settings popup (daneel settings): empty result line (a section with nothing) |
-| KEY_HEAD | key | tecla | the settings popup (daneel settings): column head |
+| KEY_HEAD | key | clave | the settings popup (daneel settings): column head |
 | VALUE_HEAD | value | valor | the settings popup (daneel settings): column head |
 | SOURCE_HEAD | source | fuente | the settings popup (daneel settings): column head |
 | SCOPE_HEAD | scope | ámbito | the settings popup (daneel settings): column head |
@@ -620,7 +620,7 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | ADD_HOST_TITLE | add host | añadir equipo | the settings popup (daneel settings): pending column block title (+ is the key) |
 | ADD_HOST_BLOCK | Name, then ssh (offered from ~/.ssh/config, as init --detect), then deliver, then the doctor live. Nothing that grants access is automated: a key line is printed for a person to add. | Nombre, luego ssh (ofrecido desde ~/.ssh/config, como init --detect), luego deliver, luego el diagnóstico en vivo. Nada que conceda acceso se automatiza: se imprime una línea de clave para que la añada una persona. | the settings popup (daneel settings): pending column block: the add flow, step by step |
 | HOME_MANAGER_TITLE | home manager | home manager | the settings popup (daneel settings): pending column block title (Home Manager writes the file) |
-| HOME_MANAGER_BLOCK | With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix. | Con los equipos declarados en Nix, editar aquí escribe la misma tecla en local.toml (sobrescribir en local) o se copia como Nix. | the settings popup (daneel settings): pending column block: an edit of a host declared in Nix |
+| HOME_MANAGER_BLOCK | With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix. | Con los equipos declarados en Nix, editar aquí escribe la misma clave en local.toml (sobrescribir en local) o se copia como Nix. | the settings popup (daneel settings): pending column block: an edit of a host declared in Nix |
 | NAME | name | nombre | the settings popup (daneel settings): hosts table column heads: the name, the alias, whether it is on, the ssh, the deliver, the wake, the colour, what it is now |
 | SSH | ssh | ssh | the settings popup (daneel settings): hosts table column head: the ssh it connects to |
 | DELIVER | deliver | deliver | the settings popup (daneel settings): hosts table column head: how the agent is delivered |
@@ -636,7 +636,7 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | HINT_SECTION | ←→ section | ←→ sección | the settings popup (daneel settings): footer hint (←→ moves between sections) |
 | HINT_EDIT | ⏎ edit | ⏎ editar | the settings popup (daneel settings): footer hint (⏎ edits) |
 | HINT_TOGGLE | space toggle | space alternar | the settings popup (daneel settings): footer hint (space toggles) |
-| HINT_SEARCH | / search all keys | / buscar en todas las teclas | the settings popup (daneel settings): footer hint (/ searches every key) |
+| HINT_SEARCH | / search all keys | / buscar en todas las claves | the settings popup (daneel settings): footer hint (/ searches every key) |
 | HINT_WAKE_COLOUR | wake, colour: not built yet | despertar, color: aún no disponible | the settings popup (daneel settings): footer hint (hosts table: wake and colour are not built) |
 | FOOT_ESC_CLOSE | esc close | esc cerrar | the settings popup (daneel settings): footer (esc closes) |
 | FOOT_GO | ⏎ go · esc cancels | ⏎ ir · esc cancela | the settings popup (daneel settings): footer (⏎ goes, esc cancels) |
@@ -663,7 +663,7 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | HOST_IN_CONFIG_D | {0} is set in config.d: change it there with daneel config set | {0} está definido en config.d: cámbialo allí con daneel config set | the settings popup (daneel settings): said (add, a host in config.d); {0}: the host |
 | OWN_MACHINE | {0} is this machine: on, ssh and deliver are built in; only the alias changes | {0} es esta máquina: activado, ssh y deliver están integrados; solo cambia el alias | the settings popup (daneel settings): said: this machine's own row; {0}: its name |
 | MARKED_REMOVAL | {0} is marked for removal: u reverts it | {0} está marcado para eliminar: u lo revierte | the settings popup (daneel settings): said (remove); {0}: the host |
-| NOT_A_KEY | {0} is not a key: the hosts table (D6d) changes it | {0} no es una clave: la tabla de equipos (D6d) la cambia | the settings popup (daneel settings): said: a row that is no key; {0}: the key |
+| NOT_A_KEY | {0} is not a key: the hosts table changes it | {0} no es una clave: la tabla de equipos la cambia | the settings popup (daneel settings): said: a row that is no key; {0}: the key |
 | READ_ONLY_HERE_WHY | {0} is read-only here: {1} | {0} es de solo lectura aquí: {1} | the settings popup (daneel settings): said: the change's file is read-only; {0}: the key or host, {1}: why |
 | CAPTURE_REFUSED | {0}: tried {1} · {2} {3} · refused, {4} kept | {0}: se probó {1} · {2} {3} · rechazado, {4} se mantiene | the settings popup (daneel settings): said (a refused capture); {0}: the name, {1}: what was tried, {2}: the ✗ mark, {3}: why, {4}: what it keeps |
 | ALSO_KEY_OF | {0} is also the key of {1} | {0} es también la tecla de {1} | the settings popup (daneel settings): said (a taken key); {0}: the key, {1}: the other action |
@@ -678,7 +678,7 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | SET_NOWHERE_DEFAULT | {0}: set nowhere, the default | {0}: no definido en ningún sitio, el valor por defecto | the settings popup (daneel settings): said (I on a key set nowhere); {0}: the key |
 | OVER |  over  |  sobre  | the settings popup (daneel settings): said (I): the word that joins the layers, winner first |
 | NOTHING_TO_APPLY | nothing to apply | nada que aplicar | the settings popup (daneel settings): said (A with nothing pending) |
-| PENDING_NOT_APPLIED | {0} pending, not applied: esc again leaves them, A applies | {0} pendientes, sin aplicar: esc otra vez las deja, A aplica | the settings popup (daneel settings): said (esc with changes pending); {0}: how many |
+| PENDING_NOT_APPLIED | {0} pending, not applied: esc again leaves them, A applies | {0} pendientes, sin aplicar: esc otra vez los deja, A aplica | the settings popup (daneel settings): said (esc with changes pending); {0}: how many |
 | HOST_NEEDS_NAME | a host needs a name | un equipo necesita un nombre | the settings popup (daneel settings): said (add step 1) |
 | NAME_STARTS_LT | a name cannot start with < | un nombre no puede empezar por < | the settings popup (daneel settings): said (add step 1) |
 | NAME_32_CHARS | a name has at most 32 characters | un nombre tiene como máximo 32 caracteres | the settings popup (daneel settings): said (add step 1) |

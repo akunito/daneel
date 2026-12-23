@@ -59,9 +59,9 @@ crate::texts! {
     /// scope column: a key set in this machine's table
     SCOPE_MACHINE = "machine", "máquina", "maszyna";
     /// apply word (apply: open): a popup reads the change, no reload
-    APPLY_OPEN = "open", "abrir", "otwórz";
+    APPLY_OPEN = "open", "al abrir", "przy otwarciu";
     /// apply word (apply: restart): the service restarts
-    APPLY_RESTART = "restart", "reiniciar", "restartuj";
+    APPLY_RESTART = "restart", "al reiniciar", "po restarcie";
     /// value cell: no key of the preset, or none assigned
     NONE = "none", "ninguna", "brak";
     /// hosts "on" cell: the host is asked
@@ -121,18 +121,18 @@ crate::texts! {
     PANEL_KEYS_SUFFIX = " · panel keys", " · teclas del tablero", " · klawisze tablicy";
 
     /// empty-search why (the / key empties the search)
-    NO_KEY_MATCHES = "no key matches: / again to change the search", "ninguna tecla coincide: / de nuevo para cambiar la búsqueda", "żaden klawisz nie pasuje: / ponownie, by zmienić wyszukiwanie";
+    NO_KEY_MATCHES = "no key matches: / again to change the search", "ninguna clave coincide: / de nuevo para cambiar la búsqueda", "żaden klucz nie pasuje: / ponownie, by zmienić wyszukiwanie";
     /// empty plugins why
     NO_PLUGINS_YET = "no plugins yet", "aún no hay complementos", "nie ma jeszcze wtyczek";
     /// empty section why
-    NO_KEY_OF_SECTION = "no key of this section is known", "no se conoce ninguna tecla de esta sección", "żaden klawisz tej sekcji nie jest znany";
+    NO_KEY_OF_SECTION = "no key of this section is known", "no se conoce ninguna clave de esta sección", "żaden klucz tej sekcji nie jest znany";
     /// empty result line (a search)
     NO_MATCH = "no match", "sin coincidencia", "brak trafień";
     /// empty result line (a section with nothing)
     NOTHING_HERE_YET = "nothing here yet", "aún no hay nada aquí", "jeszcze nic tu nie ma";
 
     /// column head
-    KEY_HEAD = "key", "tecla", "klawisz";
+    KEY_HEAD = "key", "clave", "klucz";
     /// column head
     VALUE_HEAD = "value", "valor", "wartość";
     /// column head
@@ -257,7 +257,7 @@ crate::texts! {
     /// pending column block title (Home Manager writes the file)
     HOME_MANAGER_TITLE [same] = "home manager", "home manager", "home manager";
     /// pending column block: an edit of a host declared in Nix
-    HOME_MANAGER_BLOCK = "With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix.", "Con los equipos declarados en Nix, editar aquí escribe la misma tecla en local.toml (sobrescribir en local) o se copia como Nix.", "Gdy komputery są zadeklarowane w Nix, edycja tutaj zapisuje ten sam klawisz do local.toml (nadpisz lokalnie) lub jest kopiowana jako Nix.";
+    HOME_MANAGER_BLOCK = "With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix.", "Con los equipos declarados en Nix, editar aquí escribe la misma clave en local.toml (sobrescribir en local) o se copia como Nix.", "Gdy komputery są zadeklarowane w Nix, edycja tutaj zapisuje ten sam klucz do local.toml (nadpisz lokalnie) lub jest kopiowana jako Nix.";
 
     /// hosts table column heads: the name, the alias, whether it is on, the ssh, the deliver, the wake, the colour, what it is now
     NAME = "name", "nombre", "nazwa";
@@ -293,7 +293,7 @@ crate::texts! {
     /// footer hint (space toggles)
     HINT_TOGGLE = "space toggle", "space alternar", "space przełącz";
     /// footer hint (/ searches every key)
-    HINT_SEARCH = "/ search all keys", "/ buscar en todas las teclas", "/ szukaj we wszystkich klawiszach";
+    HINT_SEARCH = "/ search all keys", "/ buscar en todas las claves", "/ szukaj we wszystkich kluczach";
     /// footer hint (hosts table: wake and colour are not built)
     HINT_WAKE_COLOUR = "wake, colour: not built yet", "despertar, color: aún no disponible", "obudź, kolor: jeszcze niedostępne";
 
@@ -351,7 +351,7 @@ crate::texts! {
     /// said (remove); {0}: the host
     MARKED_REMOVAL = "{0} is marked for removal: u reverts it", "{0} está marcado para eliminar: u lo revierte", "{0} jest oznaczony do usunięcia: u to cofa";
     /// said: a row that is no key; {0}: the key
-    NOT_A_KEY = "{0} is not a key: the hosts table (D6d) changes it", "{0} no es una clave: la tabla de equipos (D6d) la cambia", "{0} nie jest kluczem: zmienia go tabela komputerów (D6d)";
+    NOT_A_KEY = "{0} is not a key: the hosts table changes it", "{0} no es una clave: la tabla de equipos la cambia", "{0} nie jest kluczem: zmienia go tabela komputerów";
     /// said: the change's file is read-only; {0}: the key or host, {1}: why
     READ_ONLY_HERE_WHY = "{0} is read-only here: {1}", "{0} es de solo lectura aquí: {1}", "{0} jest tutaj tylko do odczytu: {1}";
     /// said (a refused capture); {0}: the name, {1}: what was tried, {2}: the ✗ mark, {3}: why, {4}: what it keeps
@@ -381,7 +381,7 @@ crate::texts! {
     /// said (A with nothing pending)
     NOTHING_TO_APPLY = "nothing to apply", "nada que aplicar", "nic do zastosowania";
     /// said (esc with changes pending); {0}: how many
-    PENDING_NOT_APPLIED = "{0} pending, not applied: esc again leaves them, A applies", "{0} pendientes, sin aplicar: esc otra vez las deja, A aplica", "{0} oczekujących, niezastosowanych: esc ponownie je zostawia, A stosuje";
+    PENDING_NOT_APPLIED = "{0} pending, not applied: esc again leaves them, A applies", "{0} pendientes, sin aplicar: esc otra vez los deja, A aplica", "{0} oczekujących, niezastosowanych: esc ponownie je zostawia, A stosuje";
     /// said (add step 1)
     HOST_NEEDS_NAME = "a host needs a name", "un equipo necesita un nombre", "komputer potrzebuje nazwy";
     /// said (add step 1)
@@ -431,7 +431,7 @@ crate::texts! {
     /// said (closing, waiting for the service)
     WAITING_FOR_SERVICE = "waiting for the service to read the configuration · esc leaves without it", "esperando a que el servicio lea la configuración · esc sale sin ella", "oczekiwanie, aż usługa przeczyta konfigurację · esc wychodzi bez tego";
     /// toast on the way out (daneel client reload is the command)
-    LEFT_BEFORE_RELOAD = "left before the service was reloaded: daneel client reload if it keeps its old settings", "saliste antes de recargar el servicio: daneel client reload si conserva sus ajustes antiguos", "wyszedłeś przed przeładowaniem usługi: daneel client reload, jeśli zachowa stare ustawienia";
+    LEFT_BEFORE_RELOAD = "left before the service was reloaded: daneel client reload if it keeps its old settings", "saliste antes de recargar el servicio: daneel client reload si conserva sus ajustes antiguos", "zamknięto przed przeładowaniem usługi: daneel client reload, jeśli zachowa stare ustawienia";
     /// reload error reason (daneel client reload is the command)
     DANEEL_NOT_FOUND = "this daneel cannot be found; run daneel client reload", "no se encuentra este daneel; ejecuta daneel client reload", "nie znaleziono tego daneel; uruchom daneel client reload";
     /// reload error reason (nothing else was said)

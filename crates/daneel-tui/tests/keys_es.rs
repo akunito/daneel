@@ -48,7 +48,7 @@ fn a_keys_description_is_drawn_in_spanish() {
     // the description line may be cut at the popup's width: its first words are there, the English's are not
     assert!(es.contains("la línea de equipos termina"), "{es}");
     assert!(!es.contains("the hosts line ends"), "{es}");
-    // the popup's own words: its section, its footer's keys kept as typed (S2)
+    // the popup's own words: its section, its footer's keys kept as typed
     assert!(es.contains("Barra"), "{es}");
     assert!(es.contains("A aplicar · U revertir todo"), "{es}");
     assert!(!es.contains("A apply"), "{es}");
