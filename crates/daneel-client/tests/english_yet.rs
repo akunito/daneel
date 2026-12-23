@@ -43,15 +43,12 @@ fn what_is_not_translated_stays_english() {
         unread(&hosts).as_deref(),
         Some("nada aún · 1 equipo sin leer")
     );
-    // the bar's counts menu: English, its title and its greyed lines
+    // the bar's counts menu: translated now (daneel menu installs ui.lang), its title and its greyed lines in the process's language
     let m = counts(&hosts, &r);
     daneel_i18n::set(Lang::En);
-    assert_eq!(m.title, "nothing yet · 1 host not read");
+    assert_eq!(m.title, "nada aún · 1 equipo sin leer");
     let all = format!("{m:?}");
-    assert!(
-        !all.contains("aún") && all.contains("nothing yet · 1 host not read"),
-        "{all}"
-    );
+    assert!(!all.contains("nothing yet"), "{all}");
     // the forms by language and count
     let two = [
         host("host-a", Health::Unknown),

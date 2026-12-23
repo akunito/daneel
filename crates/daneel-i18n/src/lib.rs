@@ -15,6 +15,7 @@ pub mod errors;
 pub mod glossary;
 pub mod help;
 pub mod keys;
+pub mod menus;
 pub mod palette;
 pub mod rowmenu;
 pub mod settings;
@@ -33,6 +34,7 @@ pub static SURFACES: &[&Surface] = &[
     &settings::SETTINGS,
     &actions::SUMMARIES,
     &client::CLIENT,
+    &menus::MENUS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

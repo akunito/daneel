@@ -1121,7 +1121,7 @@ fn next_as(config: &Config, client: &Client, hosts: &[HostPanes]) -> Result<(), 
             &client.name,
             crate::toast::Kind::Result,
             "next",
-            "nothing else waits for you",
+            daneel_i18n::menus::NOTHING_ELSE_WAITS.get(),
         );
         return Ok(());
     };
@@ -1303,19 +1303,24 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
     if let Some(why) = crate::panel::unread_in(hosts, daneel_i18n::Lang::En) {
         return why.into_owned();
     }
-    let mut said = String::from("nothing needs you");
+    let mut said = daneel_i18n::palette::NOTHING_NEEDS_YOU.get().to_owned();
     if working > 0 {
-        let _ = write!(said, " · {working} working");
+        let _ = write!(
+            said,
+            "{}",
+            daneel_i18n::menus::WORKING_PIECE.fill(&[&working])
+        );
     }
     // Board 43 adds ", listed in the panel", which never fits in board 23's 48 cells after "nothing needs you · 1 snoozed".
     if snoozed > 0 {
-        let _ = write!(said, " · {snoozed} snoozed");
+        let _ = write!(
+            said,
+            "{}",
+            daneel_i18n::menus::SNOOZED_PIECE.fill(&[&snoozed])
+        );
     }
     said
 }
-
-/// Board 43's prefix b with nowhere to go back to.
-pub(crate) const NOWHERE: &str = "no place to go back to · the chain starts at the next jump";
 
 /// `prefix b`: the client goes back to where its chain of `next` began; from there, `b` again comes back to where it left.
 pub fn back(config: &Config) -> Result<(), &'static str> {
@@ -1323,7 +1328,12 @@ pub fn back(config: &Config) -> Result<(), &'static str> {
     forget_gone(config);
     // Board 43: not a failure, the state of a chain not begun.
     let nowhere = || {
-        tell_led(config, &client.name, "back", NOWHERE);
+        tell_led(
+            config,
+            &client.name,
+            "back",
+            daneel_i18n::menus::NOWHERE.get(),
+        );
         Ok(())
     };
     let Some(Place { pid, at: now, .. }) = place(config, &client.name)? else {
@@ -1555,7 +1565,11 @@ pub fn peek_tab(config: &Config, window: &str) -> Result<(), &'static str> {
     let named = format!("#{{window_index}} {SHOWN_NAME}");
     let named = ["display-message", "-p", "-t", window, &named];
     let named = local_tmux(config, &named, DEADLINE).ok_or(NO_ANSWER)?;
-    let title = format!("peek {host} {}", named.trim_end_matches('\n'));
+    let title = format!(
+        "{}{}",
+        daneel_i18n::menus::PEEK_TITLE.fill(&[&host]),
+        named.trim_end_matches('\n')
+    );
     peek_later(config, found, &server, pane.into(), &title)
 }
 

@@ -1,0 +1,76 @@
+//! The bar's tmux menus (daneel menu) and the words own.rs draws in them: the toasts `prefix a` and `prefix b` say on the hosts line, and
+//! Peek's popup title. Spanish: Spain, tú, the words of README.es.md; Polish: a draft, chosen only by ui.lang = "pl" until a speaker reviews it.
+
+crate::texts! {
+    MENUS = "the bar's tmux menus (daneel menu) and the words own.rs draws in them";
+
+    /// the toast `prefix a` says on the hosts line when its chain has been at every pane that waits
+    NOTHING_ELSE_WAITS = "nothing else waits for you", "nada más te espera", "nic innego na ciebie nie czeka";
+    /// the toast's piece after "nothing needs you": {0} how many panes are working
+    WORKING_PIECE = " · {0} working", " · {0} en curso", " · {0} pracuje";
+    /// the toast's piece after "nothing needs you": {0} how many panes are snoozed
+    SNOOZED_PIECE = " · {0} snoozed", " · {0} pospuesto", " · {0} odłożony";
+    /// the toast `prefix b` says on the hosts line when no chain began
+    NOWHERE = "no place to go back to · the chain starts at the next jump", "no hay adónde volver · la cadena empieza en el siguiente salto", "nie ma dokąd wrócić · łańcuch zaczyna się od następnego skoku";
+    /// Peek's popup title, before the window's name: {0} the host as shown
+    PEEK_TITLE = "peek {0} ", "vistazo {0} ", "zerknij {0} ";
+
+    /// the counts menu's title: {0} how many ask, {1} how many are in error, {2} how many are done
+    COUNTS_TITLE = "needs you · {0} asks · {1} error · {2} done", "te necesita · {0} preguntas · {1} error · {2} hechos", "potrzebuje cię · {0} pyta · {1} błąd · {2} zrobione";
+    /// why Next that needs you is greyed: nothing waits
+    NOTHING_WAITS = "nothing waits", "nada espera", "nic nie czeka";
+    /// why Mark all done seen is greyed: no pane is done
+    NONE_IS_DONE = "none is done", "ninguno está hecho", "żaden nie jest zrobiony";
+    /// why Snooze all asks is greyed: no pane asks
+    NONE_ASKS = "none asks", "ninguno pregunta", "żaden nie pyta";
+    /// the counts menu's first item: Daneel's panel
+    PANEL = "Panel", "Tablero", "Tablica";
+    /// the counts menu's second item: the panel, only the panes that ask
+    ONLY_ASKS = "Only what asks", "Solo lo que pregunta", "Tylko to, co pyta";
+    /// the counts menu's Back item
+    BACK_ITEM = "Back", "Volver", "Wstecz";
+    /// the counts menu's item: mark every done pane seen
+    MARK_ALL_DONE_SEEN = "Mark all done seen", "Marcar todo lo hecho como visto", "Oznacz wszystko zrobione jako widziane";
+    /// the counts menu's item with its count: {0} how many are done
+    MARK_ALL_DONE_SEEN_COUNT = "Mark all done seen ({0})", "Marcar todo lo hecho como visto ({0})", "Oznacz wszystko zrobione jako widziane ({0})";
+    /// the counts menu's item: snooze every pane that asks
+    SNOOZE_ALL_ASKS = "Snooze all asks", "Posponer todas las preguntas", "Odłóż wszystkie pytania";
+    /// the counts menu's item with its count: {0} how many ask
+    SNOOZE_ALL_ASKS_COUNT = "Snooze all asks ({0})", "Posponer todas las preguntas ({0})", "Odłóż wszystkie pytania ({0})";
+    /// the counts menu's item with its count: {0} how many are snoozed
+    UNSNOOZE_ALL_COUNT = "Unsnooze all ({0})", "Reactivar todas ({0})", "Przywróć wszystkie ({0})";
+    /// the counts menu's item: the missed notifications
+    NOTIFICATIONS = "Notifications…", "Avisos…", "Powiadomienia…";
+    /// the counts menu's item with its count: {0} how many were missed
+    NOTIFICATIONS_COUNT = "Notifications… ({0})", "Avisos… ({0})", "Powiadomienia… ({0})";
+    /// the fix popup's title (lower case)
+    WHAT_TO_DO_TITLE = "what to do", "qué hacer", "co zrobić";
+    /// Peek's popup title, its key words for a pane of this machine (⏎ and esc stay as typed)
+    PEEK_KEYS_OPEN = " · ⏎ open · esc", " · ⏎ abrir · esc", " · ⏎ otwórz · esc";
+    /// Peek's popup title, its key words for another machine's pane (v, ⏎ and esc stay as typed)
+    PEEK_KEYS_VIEW = " · ⏎ open · v view only · esc", " · ⏎ abrir · v solo ver · esc", " · ⏎ otwórz · v tylko podgląd · esc";
+    /// Peek's popup title: the pane is shown live, read-only
+    PEEK_LIVE = " · live, read-only", " · en vivo, solo lectura", " · na żywo, tylko do odczytu";
+    /// the setup popup's title
+    SETUP_TITLE = "setup", "configuración", "konfiguracja";
+    /// the new-session dialog's title (lower case)
+    NEW_SESSION_TITLE = "new session", "nueva sesión", "nowa sesja";
+    /// the Export as ▸ menu's title: {0} the host, {1} the tab
+    EXPORT_MENU_TITLE = "export {0} · {1} as", "exportar {0} · {1} como", "eksport {0} · {1} jako";
+    /// the bar menu's item: the command palette
+    COMMAND_PALETTE_ITEM = "Command palette", "Paleta de órdenes", "Paleta poleceń";
+    /// the bar menu's item: the help screen
+    KEYS_AND_HELP = "Keys and help", "Teclas y ayuda", "Klawisze i pomoc";
+    /// the bar menu's item: the setup, at its hosts
+    ADD_A_HOST = "Add a host…", "Añadir un equipo…", "Dodaj komputer…";
+    /// the suffix of a greyed bar-menu item when the configuration does not load
+    CONFIG_DOES_NOT_LOAD = " · the configuration does not load", " · la configuración no carga", " · konfiguracja się nie wczytuje";
+    /// the bar menu's title with no configuration to read
+    CONFIG_DOES_NOT_LOAD_TITLE = "daneel · the configuration does not load", "daneel · la configuración no carga", "daneel · konfiguracja się nie wczytuje";
+    /// tmux's prompt for Rename (alias)…: {0} the host's name
+    ALIAS_PROMPT = "alias of {0} (empty: the name):", "alias de {0} (vacío: el nombre):", "alias {0} (pusty: nazwa):";
+    /// a host chip menu's title: {0} the host as shown, {1} its state (both are texts of this table); one text, so that a language can order them its way
+    HOST_TITLE [same] = "{0} — {1}", "{0} — {1}", "{0} — {1}";
+
+    @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
+}

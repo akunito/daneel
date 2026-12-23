@@ -258,7 +258,10 @@ pub(crate) fn alias_prompt(
     };
     TmuxLine::prompt(
         client.map(|c| c.0),
-        (label, &format!("alias of {name} (empty: the name):")),
+        (
+            label,
+            &daneel_i18n::menus::ALIAS_PROMPT.fill(&[&name]).to_string(),
+        ),
         ("DANEEL_ALIAS_IN_", pid),
         &[("DANEEL_CLIENT", who), ("DANEEL_PROMPTED", pid)],
         &ShellLine::new([program, "alias", host]),
@@ -305,7 +308,7 @@ fn grey(label: impl Into<String>, key: &'static str) -> Entry {
 /// Greyed because the feature is not built: the one kind that a short screen drops (`Menu::argv_for`).
 fn grey_unbuilt(label: &str, key: &'static str) -> Entry {
     Entry::Item {
-        label: format!("{label} · not built yet"),
+        label: format!("{label} · {}", daneel_i18n::rowmenu::NOT_BUILT.get()),
         key,
         run: TmuxLine::default(),
         grey: true,
@@ -328,46 +331,90 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
             }
         }
     }
-    // English until the bar's menus are translated, as the rest of this menu
-    let unread = crate::panel::unread_in(hosts, daneel_i18n::Lang::En);
+    let unread = crate::panel::unread_in(hosts, daneel_i18n::now());
     let title = if asks + error + done > 0 {
-        format!("needs you · {asks} asks · {error} error · {done} done")
+        daneel_i18n::menus::COUNTS_TITLE
+            .fill(&[&asks, &error, &done])
+            .to_string()
     } else {
-        unread.as_deref().unwrap_or("nothing needs you").to_owned()
+        unread
+            .as_deref()
+            .unwrap_or(daneel_i18n::palette::NOTHING_NEEDS_YOU.get())
+            .to_owned()
     };
     // greyed: why there is nothing to do it to
     let none = |what: &str, why: &str| format!("{what} · {}", unread.as_deref().unwrap_or(why));
     let mut entries = vec![
-        item("Panel", "", r.panel(PanelArgs::None)),
-        item("Only what asks", "!", r.panel(PanelArgs::Asks)),
+        item(
+            daneel_i18n::menus::PANEL.get(),
+            "",
+            r.panel(PanelArgs::None),
+        ),
+        item(
+            daneel_i18n::menus::ONLY_ASKS.get(),
+            "!",
+            r.panel(PanelArgs::Asks),
+        ),
         Entry::Line,
     ];
     entries.push(if asks + error + done > 0 {
-        item("Next that needs you", "a", r.run(&["next"]))
+        item(
+            daneel_i18n::palette::NEXT_THAT_NEEDS_YOU.get(),
+            "a",
+            r.run(&["next"]),
+        )
     } else {
-        grey(none("Next that needs you", "nothing waits"), "a")
+        grey(
+            none(
+                daneel_i18n::palette::NEXT_THAT_NEEDS_YOU.get(),
+                daneel_i18n::menus::NOTHING_WAITS.get(),
+            ),
+            "a",
+        )
     });
-    entries.push(item("Back", "b", r.run(&["back"])));
+    entries.push(item(
+        daneel_i18n::menus::BACK_ITEM.get(),
+        "b",
+        r.run(&["back"]),
+    ));
     entries.push(Entry::Line);
     // every machine's: another's over the person's own ssh (item 5, `seen --all`)
     entries.push(if done > 0 {
         item(
-            format!("Mark all done seen ({done})"),
+            daneel_i18n::menus::MARK_ALL_DONE_SEEN_COUNT
+                .fill(&[&done])
+                .to_string(),
             "x",
             r.run(&["seen", "--all"]),
         )
     } else {
-        grey(none("Mark all done seen", "none is done"), "x")
+        grey(
+            none(
+                daneel_i18n::menus::MARK_ALL_DONE_SEEN.get(),
+                daneel_i18n::menus::NONE_IS_DONE.get(),
+            ),
+            "x",
+        )
     });
     entries.push(match (asks, snoozed) {
-        (0, 0) => grey(none("Snooze all asks", "none asks"), "z"),
+        (0, 0) => grey(
+            none(
+                daneel_i18n::menus::SNOOZE_ALL_ASKS.get(),
+                daneel_i18n::menus::NONE_ASKS.get(),
+            ),
+            "z",
+        ),
         (0, s) => item(
-            format!("Unsnooze all ({s})"),
+            daneel_i18n::menus::UNSNOOZE_ALL_COUNT
+                .fill(&[&s])
+                .to_string(),
             "z",
             r.run(&["unsnooze", "--all"]),
         ),
         (a, _) => item(
-            format!("Snooze all asks ({a})"),
+            daneel_i18n::menus::SNOOZE_ALL_ASKS_COUNT
+                .fill(&[&a])
+                .to_string(),
             "z",
             r.run(&["snooze", "--all"]),
         ),
@@ -376,9 +423,11 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
     // decided 2026-12-22: the missed list, never greyed (an empty one says "nothing missed"); its count as the panel's N has it (audit)
     let missed: usize = hosts.iter().map(|h| h.missed.len()).sum();
     let notifications = if missed > 0 {
-        format!("Notifications… ({missed})")
+        daneel_i18n::menus::NOTIFICATIONS_COUNT
+            .fill(&[&missed])
+            .to_string()
     } else {
-        "Notifications…".to_owned()
+        daneel_i18n::menus::NOTIFICATIONS.get().to_owned()
     };
     entries.push(item(notifications, "N", r.panel(PanelArgs::Missed)));
     Menu { title, entries }
@@ -392,7 +441,7 @@ pub(crate) fn fix_popup(program: &str, at: usize, from: Option<&str>) -> Popup {
         Some(from) => ShellLine::new([program, "fix", "--popup", "--from", from, &at]),
         None => ShellLine::new([program, "fix", "--popup", &at]),
     };
-    asks("what to do", 80, 60, line)
+    asks(daneel_i18n::menus::WHAT_TO_DO_TITLE.get(), 80, 60, line)
 }
 
 /// Peek's popup (board 45, B): 80 % × 80 %, the header in its border with the keys (no size note); `daneel peek` closes it with its key, and
@@ -411,11 +460,11 @@ pub(crate) fn peek_popup(
 ) -> Popup {
     let pane = pane.to_string();
     let keys = if here {
-        " · ⏎ open · esc"
+        daneel_i18n::menus::PEEK_KEYS_OPEN.get()
     } else {
-        " · ⏎ open · v view only · esc"
+        daneel_i18n::menus::PEEK_KEYS_VIEW.get()
     };
-    const LIVE: &str = " · live, read-only";
+    let live = daneel_i18n::menus::PEEK_LIVE.get();
     // Popup's width rule; tmux 3.8a draws a title from x=2 in nx-4 cells (screen-write.c:938-939, read), and line.rs wraps it in a blank
     // each side
     let wide = if columns < 80 {
@@ -424,10 +473,10 @@ pub(crate) fn peek_popup(
         columns * 80 / 100
     } as usize;
     let room = wide.saturating_sub(6 + daneel_term::columns(keys));
-    let mut said = String::with_capacity(title.len() + LIVE.len() + keys.len() + 3);
-    if daneel_term::columns(title) + daneel_term::columns(LIVE) <= room {
+    let mut said = String::with_capacity(title.len() + live.len() + keys.len() + 3);
+    if daneel_term::columns(title) + daneel_term::columns(live) <= room {
         said.push_str(title);
-        said.push_str(LIVE);
+        said.push_str(live);
     } else {
         let (n, cut) = daneel_term::fits(title, room);
         said.push_str(&title[..n]);
@@ -450,12 +499,17 @@ pub(crate) fn peek_popup(
 pub(crate) fn settings_popup(program: &str, section: &str) -> Popup {
     let at = (!section.is_empty()).then_some(section);
     let line = ShellLine::new([program, "settings"].into_iter().chain(at));
-    asks("settings", 80, 84, line)
+    asks(daneel_i18n::help::SETTINGS_KEY.get(), 80, 84, line)
 }
 
 /// Boards 42 and 43's setup, at its hosts.
 pub(crate) fn setup_popup(program: &str) -> Popup {
-    asks("setup", 90, 90, ShellLine::new([program, "setup", "hosts"]))
+    asks(
+        daneel_i18n::menus::SETUP_TITLE.get(),
+        90,
+        90,
+        ShellLine::new([program, "setup", "hosts"]),
+    )
 }
 
 /// Board 46's dialog, for the host at `at` on the bar or the first that can take one; named the client, for its toast.
@@ -467,7 +521,7 @@ pub(crate) fn new_popup(program: &str, at: Option<usize>) -> Popup {
             .into_iter()
             .chain(on.into_iter().flatten()),
     );
-    asks("new session", 90, 80, line)
+    asks(daneel_i18n::menus::NEW_SESSION_TITLE.get(), 90, 80, line)
 }
 
 /// The same for a tab's machine and folder, as an argv: a folder's name is anything.
@@ -481,7 +535,7 @@ fn new_popup_argv(
 ) -> Vec<String> {
     let args = [program, "new", "--popup", "--on", host];
     asks(
-        "new session",
+        daneel_i18n::menus::NEW_SESSION_TITLE.get(),
         90,
         80,
         ShellLine::new(args.into_iter().chain(folder)),
@@ -506,7 +560,12 @@ pub(crate) fn doctor_popup(program: &str) -> Popup {
     Popup {
         closes: false,
         named: false,
-        ..asks("doctor", 90, 80, ShellLine::new([program, "doctor"]))
+        ..asks(
+            daneel_i18n::help::DOCTOR_HELP.get(),
+            90,
+            80,
+            ShellLine::new([program, "doctor"]),
+        )
     }
 }
 
@@ -516,32 +575,37 @@ pub fn export(host: &str, window: &str, id: &str, dir: &str, r: &Reach) -> Menu 
     Menu {
         // not cut: a title wider than its client is clipped at its edge and the menu drawn (measured on 3.8a at 45 columns, re-audit of
         // F8); #{client_width} in -T expanded to nothing there, and a cut by it left no title at all
-        title: format!("export {} · {} as", host, window),
+        title: daneel_i18n::menus::EXPORT_MENU_TITLE
+            .fill(&[&host, &window])
+            .to_string(),
         entries: vec![
             item(
-                "Plain text · the pane",
+                daneel_i18n::rowmenu::PLAIN_TEXT.get(),
                 "1",
                 r.run(&["export", id, "--format", "txt"]),
             ),
             item(
-                "Markdown transcript",
+                daneel_i18n::rowmenu::MARKDOWN_TRANSCRIPT.get(),
                 "2",
                 r.run(&["export", id, "--format", "md"]),
             ),
             item(
-                "Rebuilt screen · its colours",
+                daneel_i18n::rowmenu::REBUILT_SCREEN.get(),
                 "3",
                 r.run(&["export", id, "--format", "ansi"]),
             ),
             Entry::Line,
-            grey_unbuilt("View it in a tab", "v"),
+            grey_unbuilt(daneel_i18n::rowmenu::VIEW_IN_TAB.get(), "v"),
             item(
-                "Copy as Markdown",
+                daneel_i18n::rowmenu::COPY_MARKDOWN.get(),
                 "y",
                 r.run(&["export", id, "--format", "md", "--copy"]),
             ),
             Entry::Line,
-            grey(format!("saved to {}", dir), ""),
+            grey(
+                format!("{}{}", daneel_i18n::rowmenu::SAVED_TO.get(), dir),
+                "",
+            ),
         ],
     }
 }
@@ -561,22 +625,24 @@ pub fn host(
 ) -> Menu {
     let n = label;
     let said = match s {
-        HostState::Here => "here",
-        HostState::Online => "online",
-        HostState::Reconnecting => "reconnecting",
-        HostState::Auth => "a person must fix it",
-        HostState::Off => "off",
+        HostState::Here => daneel_i18n::rowmenu::HERE.get(),
+        HostState::Online => daneel_i18n::rowmenu::ONLINE.get(),
+        HostState::Reconnecting => daneel_i18n::rowmenu::RECONNECTING.get(),
+        HostState::Auth => daneel_i18n::rowmenu::PERSON_MUST_FIX.get(),
+        HostState::Off => daneel_i18n::rowmenu::OFF.get(),
     };
-    let title = format!("{n} — {said}");
+    let title = daneel_i18n::menus::HOST_TITLE
+        .fill(&[&n, &said])
+        .to_string();
     let mut entries = vec![item(
-        format!("Panel for {n}"),
+        daneel_i18n::rowmenu::PANEL_FOR.fill(&[&n]).to_string(),
         "",
         r.panel(PanelArgs::Host(at)),
     )];
     // board 44: only where a person must act; board 27 gives it no key
     if s == HostState::Auth {
         entries.push(item(
-            "What to do…",
+            daneel_i18n::rowmenu::WHAT_TO_DO.get(),
             "",
             TmuxLine::popup(&fix_popup(r.program, at, from)),
         ));
@@ -584,12 +650,15 @@ pub fn host(
     // board 27: online and here; elsewhere greyed with why (the title)
     if matches!(s, HostState::Here | HostState::Online) {
         entries.push(item(
-            format!("New session on {n}…"),
+            daneel_i18n::rowmenu::NEW_SESSION_ON.fill(&[&n]).to_string(),
             "n",
             TmuxLine::popup(&new_popup(r.program, Some(at))),
         ));
     } else {
-        entries.push(grey(format!("New session on {n}…"), "n"));
+        entries.push(grey(
+            daneel_i18n::rowmenu::NEW_SESSION_ON.fill(&[&n]).to_string(),
+            "n",
+        ));
     }
     // board 27's two lines: after what opens, and after what mends
     entries.push(Entry::Line);
@@ -598,33 +667,41 @@ pub fn host(
         HostState::Reconnecting | HostState::Auth | HostState::Off
     ) {
         entries.push(item(
-            "Retry now",
+            daneel_i18n::rowmenu::RETRY_NOW.get(),
             "C",
             r.run(&["connect", &format!("@{at}")]),
         ));
     }
     entries.push(item(
-        "Doctor",
+        daneel_i18n::rowmenu::DOCTOR.get(),
         "D",
         TmuxLine::popup(&doctor_popup(r.program)),
     ));
     entries.push(Entry::Line);
     entries.push(item(
-        "Rename (alias)…",
+        daneel_i18n::rowmenu::RENAME_ALIAS.get(),
         "r",
         alias_prompt(r.program, None, label, &h.name, &format!("@{at}")),
     ));
     // board 27: for this client only (own::hide); "here" has no H
     if s != HostState::Here {
         entries.push(if hidden {
-            item("Show in bar", "H", r.run(&["show", &format!("@{at}")]))
+            item(
+                daneel_i18n::rowmenu::SHOW_IN_BAR.get(),
+                "H",
+                r.run(&["show", &format!("@{at}")]),
+            )
         } else {
-            item("Hide from bar", "H", r.run(&["hide", &format!("@{at}")]))
+            item(
+                daneel_i18n::rowmenu::HIDE_FROM_BAR.get(),
+                "H",
+                r.run(&["hide", &format!("@{at}")]),
+            )
         });
     }
     // the hosts section; the host's own row comes with D6d's table
     entries.push(item(
-        format!("Settings for {n}…"),
+        daneel_i18n::rowmenu::SETTINGS_FOR.fill(&[&n]).to_string(),
         ",",
         TmuxLine::popup(&settings_popup(r.program, "hosts")),
     ));
@@ -638,24 +715,34 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
         .filter(|h| matches!(state_of(h, own), HostState::Here | HostState::Online))
         .count();
     let here = own.map_or(String::new(), |o| format!(" · {}", o));
-    let s = if hosts.len() == 1 { "" } else { "s" };
-    let title = format!("daneel{here} · {} host{s}, {online} online", hosts.len());
+    let n = hosts.len() as u64;
+    let title = daneel_i18n::menus::BAR_TITLE
+        .fill(n, &[&here, &n, &online])
+        .to_string();
     let mut entries = vec![
-        item("Daneel panel", "", r.panel(PanelArgs::None)),
         item(
-            "Command palette",
+            daneel_i18n::palette::DANEEL_PANEL_ACTION.get(),
+            "",
+            r.panel(PanelArgs::None),
+        ),
+        item(
+            daneel_i18n::menus::COMMAND_PALETTE_ITEM.get(),
             ":",
             TmuxLine::of_the_bar(r.palette, PanelArgs::None),
         ),
         item(
-            "New session…",
+            daneel_i18n::palette::NEW_SESSION.get(),
             "n",
             TmuxLine::popup(&new_popup(r.program, None)),
         ),
         Entry::Line,
-        item("Keys and help", "?", r.panel(PanelArgs::Keys)),
         item(
-            "Settings…",
+            daneel_i18n::menus::KEYS_AND_HELP.get(),
+            "?",
+            r.panel(PanelArgs::Keys),
+        ),
+        item(
+            daneel_i18n::palette::SETTINGS.get(),
             ",",
             TmuxLine::popup(&settings_popup(r.program, "")),
         ),
@@ -664,7 +751,11 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
     if !hosts.is_empty() && hosts.iter().all(|h| own == Some(h.name.as_str())) {
         entries.insert(
             3,
-            item("Add a host…", "+", TmuxLine::popup(&setup_popup(r.program))),
+            item(
+                daneel_i18n::menus::ADD_A_HOST.get(),
+                "+",
+                TmuxLine::popup(&setup_popup(r.program)),
+            ),
         );
     }
     Menu { title, entries }
@@ -672,20 +763,34 @@ pub fn bar(hosts: &[HostPanes], own: Option<&str>, r: &Reach) -> Menu {
 
 /// F5 a: the bar's menu with no configuration to read: Settings (it shows the broken one and reads it again), the rest greyed.
 pub fn bar_unloaded(r: &Reach) -> Menu {
-    const WHY: &str = " · the configuration does not load";
+    let why = daneel_i18n::menus::CONFIG_DOES_NOT_LOAD.get();
     Menu {
-        title: "daneel · the configuration does not load".to_owned(),
+        title: daneel_i18n::menus::CONFIG_DOES_NOT_LOAD_TITLE
+            .get()
+            .to_owned(),
         entries: vec![
             item(
-                "Settings…",
+                daneel_i18n::palette::SETTINGS.get(),
                 "",
                 TmuxLine::popup(&settings_popup(r.program, "")),
             ),
             Entry::Line,
-            grey(format!("Daneel panel{WHY}"), "g"),
-            grey(format!("Command palette{WHY}"), ":"),
-            grey(format!("New session…{WHY}"), "n"),
-            grey(format!("Keys and help{WHY}"), "?"),
+            grey(
+                format!("{}{}", daneel_i18n::palette::DANEEL_PANEL_ACTION.get(), why),
+                "g",
+            ),
+            grey(
+                format!("{}{}", daneel_i18n::menus::COMMAND_PALETTE_ITEM.get(), why),
+                ":",
+            ),
+            grey(
+                format!("{}{}", daneel_i18n::palette::NEW_SESSION.get(), why),
+                "n",
+            ),
+            grey(
+                format!("{}{}", daneel_i18n::menus::KEYS_AND_HELP.get(), why),
+                "?",
+            ),
         ],
     }
 }
