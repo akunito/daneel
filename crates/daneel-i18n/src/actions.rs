@@ -8,7 +8,7 @@ crate::texts! {
     /// drawn: under the palette's list, when this action is selected
     CLIENT_BACK = "back to where next came from", "volver a donde estabas", "wróć na miejsce sprzed skoku";
     /// drawn: under the palette's list, when this action is selected
-    CLIENT_NEXT = "the next pane that waits for somebody, on any host", "el siguiente panel que espera, en cualquier equipo", "następny panel, który czeka, gdziekolwiek";
+    CLIENT_NEXT = "the next pane that waits for somebody, on any host", "el siguiente panel que espera, en cualquier equipo", "następny czekający panel, na dowolnym komputerze";
     CLIENT_RELOAD = "the service reads the configuration again (a restart of the user service)", "el servicio vuelve a leer la configuración (un reinicio del servicio de usuario)", "usługa ponownie wczytuje konfigurację (restart usługi użytkownika)";
     /// configured values against what the running service runs
     CONFIG_DIFF = "what is configured against what the running service runs", "lo configurado frente a lo que ejecuta el servicio en marcha", "to, co skonfigurowane, wobec tego, co uruchamia działająca usługa";
