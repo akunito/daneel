@@ -123,6 +123,21 @@ for t in $TMUXES; do
   rootKey MouseDown3Status | grep -qF 'DANEEL_RIGHT_MENU' || { echo "$t: the right click does not read mouse.right_click_menu" >&2; exit 1; }
   rootKey MouseDown3Status | grep -qF 'New At End' || { echo "$t: no tmux menu when Daneel's is off" >&2; exit 1; }
   rootKey MouseDown1Status | grep -qF 'DANEEL_DRAG_ON' || { echo "$t: the press does not read mouse.drag.enabled" >&2; exit 1; }
+  # Every root press of Daneel's (MouseDown, SecondClick, TripleClick that BAR_ON binds; tmux's own, as MouseDown1Border, are not its) takes
+  # DANEEL_PRESSED before anything else, whichever branch it then runs: a
+  # stale one lets a release with no press of its own reach a program (pane.nix). A double click is no press (tmux fires it after the
+  # release). list-keys prints a binding as `bind-key -T root KEY COMMAND \; …` (measured on 3.8a). Its negative: one that takes it only
+  # in a branch is told.
+  takesFirst() { case $1 in "set-environment -gu DANEEL_PRESSED \\; "*) return 0 ;; *) return 1 ;; esac; }
+  presses=0
+  ours=" $(grep -oE '^bind -n (M-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*' "$BAR_ON" | awk '{print $3}' | tr '\n' ' ')"
+  while read -r k b; do
+    case $ours in *" $k "*) ;; *) continue ;; esac
+    presses=$((presses + 1))
+    takesFirst "$b" || { echo "$t: $k does not take DANEEL_PRESSED first: ${b:0:120}" >&2; exit 1; }
+  done < <(tm list-keys -T root | sed -nE 's/^bind-key +(-r +)?-T root +((M-)?(MouseDown|SecondClick|TripleClick)[0-9][A-Za-z0-9]*) +/\2 /p')
+  [ "$presses" -ge 10 ] || { echo "$t: only $presses root presses were read" >&2; exit 1; }
+  if takesFirst 'if-shell -F 1 { set-environment -gu DANEEL_PRESSED }'; then echo "$t: a press that takes it in a branch only passed" >&2; exit 1; fi
   rootKey MouseDown1Status | grep -qF 'switch-client -t =' || { echo "$t: no tmux press when the drag is off" >&2; exit 1; }
   rootKey MouseDown1Status | grep -qF 'DANEEL_COUNTS_CLICK' || { echo "$t: the counts do not read mouse.counts_click" >&2; exit 1; }
   rootKey DoubleClick1Status | grep -qF 'DANEEL_DOUBLE_CLICK' || { echo "$t: the double click does not read mouse.double_click" >&2; exit 1; }

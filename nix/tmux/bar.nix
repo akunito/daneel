@@ -492,7 +492,7 @@ let
   # what any of these run-shells prints goes over the active pane in view mode (hand check D4): the client hears it by a toast instead
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
   # the menu's press is not a pane's: whatever a pane's press left set, the menu item's release must not reach that program (audit)
-  rightPress = "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
+  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } "
@@ -568,7 +568,7 @@ in
   # A toast goes at the release too: gone at the press, its cells have no range by the release, which then opened the bar's menu (audit
   # of the hand check D4). The press of an older Daneel on the bare bar is taken away (it opened a menu that the release closed).
   menu = "unbind -q -n MouseDown3StatusDefault\n"
-    + "bind -n MouseDown3Status { if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
+    + "bind -n MouseDown3Status { set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
     + "bind -n MouseUp3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
@@ -577,7 +577,8 @@ in
   # a press on the counts opens the panel; on a tab it may be the start of a drag
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
   # a click on a toast opens the panel (board 23: what it is about)
-  drag = drag.lines (press: "if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } }");
+  # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""

@@ -34,8 +34,10 @@ let
   # The pane is in a hidden variable of the server, set where a press is handed on and taken by any release.
   pressed = ''set-environment -ghF DANEEL_PRESSED "#{pane_id}"'';
   # A press not handed on takes it (audit: copy mode's own MouseDragEnd1Pane binding runs instead of the root one, so a selection left it set
-  # for the next stray release): a title's click, the menu's press.
+  # for the next stray release): every press takes it first, whichever branch then runs, and one handed on sets it again (bar-check holds
+  # every root press so). A double click is no press: tmux fires it after the second release (below).
   unpressed = "set-environment -gu DANEEL_PRESSED";
+  isPress = k: lib.hasPrefix "MouseDown" k || lib.hasPrefix "SecondClick" k || lib.hasPrefix "TripleClick" k;
   # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
   # (@daneel_noclicks); then they are tmux's selection and Daneel's menu, as in a shell. The wheel is not a click: the user's tmux configuration has it.
   app = "#{&&:#{mouse_any_flag},#{!:#{@daneel_noclicks}}}";
@@ -157,7 +159,7 @@ let
   releases = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" ]) [ "1" "2" "3" ];
   passed = map (n: "SecondClick${n}Pane") [ "1" "2" "3" ]
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
-  pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
+  pass = ''${unpressed} ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
   # the click timer's, after the release (DoubleClick1Pane, above): handed on, taking no press (audit: a right double click left it set,
   # and a tab menu item's release reached the program)
   echoed = [ "DoubleClick2Pane" "DoubleClick3Pane" ];
@@ -188,7 +190,7 @@ in
     # a title's click, or a drag of it that did not lift (mouse.drag.enabled off), ends there
     "bind -n MouseUp1Control3 { set-environment -gu DPD_A }"
     "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A }"
-  ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
+  ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${lib.optionalString (isPress k) "${unpressed} ; "}${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
     ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
