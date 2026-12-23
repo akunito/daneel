@@ -1299,7 +1299,8 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
             }
         }
     }
-    if let Some(why) = crate::panel::unread(hosts) {
+    // English until this message is translated, as the rest of it
+    if let Some(why) = crate::panel::unread_in(hosts, daneel_i18n::Lang::En) {
         return why.into_owned();
     }
     let mut said = String::from("nothing needs you");

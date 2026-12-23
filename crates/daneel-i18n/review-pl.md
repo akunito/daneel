@@ -220,7 +220,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | CLOSES | closes | zamyka | command palette |
 | NO_OTHER_HOST | no other host is configured · daneel init --detect | nie skonfigurowano innego komputera · daneel init --detect | command palette: the command is a name: daneel init --detect |
 | TABS_FROM_SERVICE | tabs come from the service · {0} | karty pochodzą z usługi · {0} | command palette: {0}: why the service has no tabs |
-| RECENT | recent | ostatnie | command palette |
+| RECENT | recent | ostatnio | command palette |
 | NOT_HEARD | not heard from yet | jeszcze nic od niego nie słychać | command palette |
 | NEW_AT | {0} › new | {0} › nowa | command palette: {0}: the host |
 | NEW_SESSION_ON_HOST | New session on {0} | Nowa sesja na {0} | command palette: {0}: the host |

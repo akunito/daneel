@@ -219,6 +219,14 @@ impl P {
         }
     }
 
+    /// As `fill`, in a language other than the process's: for a surface not translated yet that says one of these texts.
+    pub fn fill_in<'a>(&self, l: Lang, n: u64, args: &'a [&'a dyn fmt::Display]) -> Fill<'a> {
+        Fill {
+            text: self.of(l, n),
+            args,
+        }
+    }
+
     pub fn of(&self, l: Lang, n: u64) -> &'static str {
         match l {
             Lang::En => self.en[usize::from(n != 1)],
@@ -293,7 +301,8 @@ pub struct Entry {
     pub same: bool,
     pub cut_ok: bool,
     /// `cut_with_line`: may be cut only where the English cuts a text of its line, the others with this mark (the help's legend, cut at
-    /// its edge in English at 45 columns): never where its whole line is whole in English (audit: a plain cut_ok hid cuts at 64).
+    /// its edge in English at 45 columns): never where its whole line is whole in English (audit: a plain cut_ok hid cuts at 64). The
+    /// test knows places, not lines: one English cut excuses every text with this mark at that place, so give it to one line's texts only.
     pub cut_with_line: bool,
     /// Its doc comment: where exactly it is seen, what a slot holds; the review list shows it.
     pub note: &'static str,

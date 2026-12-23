@@ -64,7 +64,7 @@ crate::texts! {
     NO_OTHER_HOST = "no other host is configured · daneel init --detect", "no hay otro equipo configurado · daneel init --detect", "nie skonfigurowano innego komputera · daneel init --detect";
     /// {0}: why the service has no tabs
     TABS_FROM_SERVICE = "tabs come from the service · {0}", "las pestañas vienen del servicio · {0}", "karty pochodzą z usługi · {0}";
-    RECENT = "recent", "reciente", "ostatnie";
+    RECENT = "recent", "reciente", "ostatnio";
 
     NOT_HEARD = "not heard from yet", "aún no se sabe nada de él", "jeszcze nic od niego nie słychać";
 

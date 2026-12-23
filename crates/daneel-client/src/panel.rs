@@ -37,14 +37,28 @@ impl Answer {
 /// waits, is there or was found asks this first (hand check b5b1d7c N6, as a class: not read is not empty). A service that has just started
 /// lists its hosts before one has answered, and this machine's own answers long before the ssh ones.
 pub fn unread(hosts: &[HostPanes]) -> Option<std::borrow::Cow<'static, str>> {
+    unread_in(hosts, daneel_i18n::now())
+}
+
+/// `unread` in a given language: English for the surfaces not translated yet, so that one phrase of them is not in another language
+/// (audit of i18n landing 3a: the bar's menu, `prefix a`'s message and the panel's header).
+pub fn unread_in(
+    hosts: &[HostPanes],
+    l: daneel_i18n::Lang,
+) -> Option<std::borrow::Cow<'static, str>> {
     let n = not_read(hosts);
     use daneel_i18n::common as t;
     if n > 0 && n == hosts.len() {
-        Some(t::NO_HOST_ANSWERED.get().into())
+        Some(t::NO_HOST_ANSWERED.of(l).into())
     } else if n > 0 {
-        Some(t::NOTHING_YET.fill(n as u64, &[&n]).to_string().into())
+        Some(
+            t::NOTHING_YET
+                .fill_in(l, n as u64, &[&n])
+                .to_string()
+                .into(),
+        )
     } else if !hosts.is_empty() && !hosts.iter().any(HostPanes::counts) {
-        Some(t::NO_HOST_ANSWERS.get().into())
+        Some(t::NO_HOST_ANSWERS.of(l).into())
     } else {
         None
     }

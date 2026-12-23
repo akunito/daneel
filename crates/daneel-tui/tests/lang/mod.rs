@@ -242,22 +242,38 @@ fn cuts(
         en_forms.iter().zip(&forms_there).zip(&en_whole)
     {
         let (ok, with_line) = mark(id);
-        // texts with one English are one on the screen (the help's "back" of the prefix table and of its footer): any of their
-        // translations whole there is this one whole
-        let alike: Vec<&str> = en_forms
+        // texts with one English are one on the screen (the help's "back" of the prefix table and of its footer): their translations,
+        // each counted once, are drawn whole as often as that English, up to how many ids share it (audit: "any of them" let one cut hide
+        // behind another; the cap: an English text cut at its edge still holds a shorter one, "next that needs you (prefi…")
+        let ids = en_forms
+            .iter()
+            .filter(|(i, _, e)| e == form_en && i != id)
+            .map(|(i, _, _)| *i)
+            .collect::<HashSet<_>>()
+            .len()
+            + 1;
+        let mut alike: Vec<&str> = en_forms
             .iter()
             .zip(&forms_there)
             .filter(|((_, _, e), _)| e == form_en)
             .map(|(_, (_, _, t))| t.as_str())
             .collect();
-        for (p, ((g, gbare, place), _)) in there.iter().zip(en).enumerate() {
+        alike.sort_unstable();
+        alike.dedup();
+        for (p, ((g, gbare, place), (f, bare, _))) in there.iter().zip(en).enumerate() {
             if !whole_at[p] {
                 continue;
             }
             looked.insert(*id);
-            let drawn = alike.iter().any(|t| {
-                drawn_as_itself(t, g, &forms_there) > drawn_as_itself(t, gbare, &forms_there)
-            });
+            let more = |t: &str, x: &str, y: &str, all: &[Form]| {
+                drawn_as_itself(t, x, all).saturating_sub(drawn_as_itself(t, y, all))
+            };
+            let want = more(form_en, f, bare, &en_forms).min(ids);
+            let drawn = alike
+                .iter()
+                .map(|t| more(t, g, gbare, &forms_there))
+                .sum::<usize>()
+                >= want;
             if !drawn && !ok && !(with_line && line_cut[p]) {
                 cut.push(format!("{id} #{at} at {place}: {form:?} not whole"));
             }
@@ -308,6 +324,14 @@ pub fn the_check_finds_a_cut(l: Lang) {
         &[line(a.of(l), b.of(l)), line(&cut(a.of(l)), &cut(b.of(l)))],
     )
     .1;
+    assert!(found.is_empty(), "{found:?}");
+    // two texts with one English, both drawn: one cut is found though the other is whole
+    let (x, y) = (&daneel_i18n::help::BACK, &daneel_i18n::help::FOOT_BACK);
+    assert_eq!(x.en, y.en);
+    let two = |p: &str, q: &str| (format!(" {p} \n {q} \n"), String::new(), "made".to_owned());
+    let found = cuts(l, help, &[two(x.en, y.en)], &[two(&cut(x.of(l)), y.of(l))]).1;
+    assert!(!found.is_empty(), "one of two alike cut: {found:?}");
+    let found = cuts(l, help, &[two(x.en, y.en)], &[two(x.of(l), y.of(l))]).1;
     assert!(found.is_empty(), "{found:?}");
     // the subtraction: a short text cut, a longer one that holds it whole
     let pair = daneel_i18n::SURFACES

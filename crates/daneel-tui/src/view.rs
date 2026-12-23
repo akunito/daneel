@@ -473,7 +473,8 @@ impl Panel {
                     if unread == 1 { "" } else { "s" }
                 )
             }
-            0 => daneel_client::panel::unread(&self.hosts)
+            // English until the panel's header is translated, as the narrower line above it
+            0 => daneel_client::panel::unread_in(&self.hosts, daneel_i18n::Lang::En)
                 .map_or("nothing needs you".to_owned(), |w| w.into_owned()),
             1 => "1 needs you".to_owned(),
             n => format!("{n} need you"),

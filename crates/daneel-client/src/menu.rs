@@ -328,7 +328,8 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
             }
         }
     }
-    let unread = crate::panel::unread(hosts);
+    // English until the bar's menus are translated, as the rest of this menu
+    let unread = crate::panel::unread_in(hosts, daneel_i18n::Lang::En);
     let title = if asks + error + done > 0 {
         format!("needs you · {asks} asks · {error} error · {done} done")
     } else {
