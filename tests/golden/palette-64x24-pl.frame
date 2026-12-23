@@ -18,7 +18,7 @@
  # host-a 12 build — done                                 sesja |
  # host-e main:0 agent %0 — done                          sesja |
 ────────────────────────────────────────────────────────────────|
- panel.show · pokaż panele każdego komputera i wybierz jeden    |
+ panel.show · panele każdego komputera, do wyboru               |
                                                                 |
 ────────────────────────────────────────────────────────────────|
  ⏎ uruchom   ↑↓ wybierz   tab uzupełnij   esc zamknij           |
@@ -43,7 +43,7 @@ aeaaaaaaaaaaaaaaaaaaaaaaaaaakkkkkaaaaaaaaaaaaaaaaaaaaaaaaaeeeeea|
 aeaaaaaaaaaaaaaaaaaaallllaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeea|
 aeaaaaaaaaaaaaaaaaaaaaaaaaaallllaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeea|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-aggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaa|
+aggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 agaeeeeeeeaaaggaeeeeeeeaaagggaeeeeeeeeeaaagggaeeeeeeeaaaaaaaaaaa|
