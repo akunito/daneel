@@ -1,19 +1,21 @@
 //! The action registry's summaries (daneel_core::action::ACTIONS), drawn under the palette's list (`id · what it does`); `daneel actions` prints the English, untouched. Spanish: Spain, tú; Polish: a draft, chosen only by ui.lang = "pl" until a speaker reviews it.
 
 crate::texts! {
-    ACTIONS = "actions (palette: the line under the list)";
+    SUMMARIES = "action summaries (the palette draws those marked drawn; `daneel actions` prints the English)";
 
     ACTION_LIST = "list the actions", "listar las acciones", "wypisz akcje";
-    /// the back of the next-that-needs-you jump: next is that jump
-    CLIENT_BACK = "back to where next came from", "volver a donde estabas antes del salto al siguiente", "wróć tam, gdzie byłeś przed skokiem do następnego";
-    CLIENT_NEXT = "the next pane that waits for somebody, on any host", "el siguiente panel que espera a alguien, en cualquier equipo", "następny panel, który na kogoś czeka, na dowolnym komputerze";
-    CLIENT_RELOAD = "the service reads the configuration again (a restart of the user service)", "el servicio vuelve a leer la configuración (un reinicio del servicio de usuario)", "usługa ponownie czyta konfigurację (restart usługi użytkownika)";
+    /// the back of the next-that-needs-you jump
+    /// drawn: under the palette's list, when this action is selected
+    CLIENT_BACK = "back to where next came from", "volver a antes del salto", "wróć na miejsce sprzed skoku";
+    /// drawn: under the palette's list, when this action is selected
+    CLIENT_NEXT = "the next pane that waits for somebody, on any host", "el siguiente panel que espera, en cualquier equipo", "następny panel, który czeka, gdziekolwiek";
+    CLIENT_RELOAD = "the service reads the configuration again (a restart of the user service)", "el servicio vuelve a leer la configuración (un reinicio del servicio de usuario)", "usługa ponownie wczytuje konfigurację (restart usługi użytkownika)";
     /// configured values against what the running service runs
     CONFIG_DIFF = "what is configured against what the running service runs", "lo configurado frente a lo que ejecuta el servicio en marcha", "to, co skonfigurowane, wobec tego, co uruchamia działająca usługa";
     CONFIG_EXPLAIN = "say what is configured, and where", "decir qué está configurado y dónde", "powiedz, co jest skonfigurowane i gdzie";
     CONFIG_EXPORT = "what the configuration sets, as TOML to carry to another machine", "lo que fija la configuración, como TOML para llevarlo a otro equipo", "to, co ustawia konfiguracja, jako TOML do przeniesienia na inny komputer";
     /// one configuration key
-    CONFIG_GET = "one key: its value, default, file, scope and what applies it", "una clave: su valor, el de por defecto, fichero, ámbito y qué la aplica", "jeden klucz: wartość, domyślną, plik, zakres i to, co go stosuje";
+    CONFIG_GET = "one key: its value, default, file, scope and what applies it", "una clave: su valor, el valor por defecto, el fichero, el ámbito y qué la aplica", "jeden klucz: jego wartość, wartość domyślna, plik, zakres i to, co go stosuje";
     CONFIG_IMPORT = "every key of a file, in one checked change", "cada clave de un fichero, en un solo cambio comprobado", "każdy klucz pliku, w jednej sprawdzonej zmianie";
     CONFIG_LIST = "every key with its value and where it comes from", "cada clave con su valor y de dónde viene", "każdy klucz z wartością i tym, skąd pochodzi";
     CONFIG_SET = "set a key in local.toml", "fijar una clave en local.toml", "ustaw klucz w local.toml";
@@ -22,7 +24,7 @@ crate::texts! {
     DOCTOR_RUN = "check the configuration and every host", "comprobar la configuración y cada equipo", "sprawdź konfigurację i każdy komputer";
     ERROR_LIST = "list the error codes", "listar los códigos de error", "wypisz kody błędów";
     INIT_DETECT = "propose a configuration", "proponer una configuración", "zaproponuj konfigurację";
-    PALETTE_SHOW = "find any action, agent pane or host by a few letters, and run it", "encontrar cualquier acción, panel de agente o equipo por unas letras y ejecutarlo", "znajdź dowolną akcję, panel agenta lub komputer po kilku literach i uruchom go";
+    PALETTE_SHOW = "find any action, agent pane or host by a few letters, and run it", "encontrar cualquier acción, panel de agente o equipo con unas pocas letras y ejecutarlo", "znajdź dowolną akcję, panel agenta lub komputer po kilku literach i uruchom go";
     PANEL_CLOSE = "close the panel", "cerrar el tablero", "zamknij tablicę";
     /// the tab is a view: the pane's home is another machine
     PANEL_CLOSE_VIEW = "close the tab that shows the pane here (a view of another machine's)", "cerrar la pestaña que muestra aquí el panel (una vista del panel de otro equipo)", "zamknij kartę pokazującą tutaj panel (widok panelu z innego komputera)";
@@ -49,23 +51,27 @@ crate::texts! {
     PANEL_PEEK = "a glance at the pane, read-only, no tab", "un vistazo al panel, solo lectura, sin pestaña", "zerknij na panel, tylko do odczytu, bez karty";
     PANEL_PREV_GROUP = "the first pane of the machine before", "el primer panel del equipo anterior", "pierwszy panel poprzedniego komputera";
     /// the tab is this machine's: the pane may be another's
-    PANEL_RENAME = "rename the pane's tab (this machine's)", "renombrar la pestaña del panel (la de este equipo)", "zmień nazwę karty panelu (tego komputera)";
+    PANEL_RENAME = "rename the pane's tab (this machine's)", "renombrar la pestaña del panel (la de este equipo)", "zmień nazwę karty panelu (karty na tym komputerze)";
     PANEL_SEEN = "a pane that is done no longer waits", "un panel terminado ya no espera", "skończony panel już nie czeka";
-    PANEL_SHOW = "show every machine's panes and pick one", "mostrar los paneles de cada equipo y elegir uno", "pokaż panele każdego komputera i wybierz jeden";
+    /// drawn: under the palette's list, when this action is selected
+    PANEL_SHOW = "show every machine's panes and pick one", "los paneles de cada equipo, para elegir uno", "panele każdego komputera, do wyboru";
     /// snooze/unsnooze: a question off the queue for 15 minutes, or back on it
-    PANEL_SNOOZE = "an ask off the queue for 15 minutes, or back on it", "posponer una pregunta durante 15 minutos, o reactivarla", "odłóż pytanie na 15 minut lub przywróć je";
-    PANEL_STATE = "only show what asks, failed, is done or works", "mostrar solo lo que pregunta, ha fallado, está hecho o está en curso", "pokaż tylko to, co pyta, nie udało się, jest zrobione lub pracuje";
+    PANEL_SNOOZE = "an ask off the queue for 15 minutes, or back on it", "posponer una pregunta durante 15 minutos o reactivarla", "odłóż pytanie na 15 minut lub przywróć je";
+    /// drawn: under the palette's list, when this action is selected
+    PANEL_STATE = "only show what asks, failed, is done or works", "solo pregunta, error, hecho o en curso", "tylko: pyta, błąd, zrobione lub pracuje";
     /// undo, for 30 s: the last snooze, seen or rename in the panel
-    PANEL_UNDO = "the last snooze, seen or rename done in the panel, for 30 s", "deshacer lo último pospuesto, visto o renombrado en el tablero, durante 30 s", "cofnij ostatnie odłożenie, widziane lub zmianę nazwy w tablicy, przez 30 s";
+    PANEL_UNDO = "the last snooze, seen or rename done in the panel, for 30 s", "deshacer lo último pospuesto, visto o renombrado en el tablero, en los 30 s siguientes", "cofnij ostatnie odłożenie, oznaczenie jako widziane lub zmianę nazwy w tablicy, w ciągu 30 s";
     PANEL_UP = "the pane before", "el panel anterior", "poprzedni panel";
     /// view only: i types into it
-    PANEL_VIEW = "a view of the pane whose keys reach nothing there (i types into it)", "una vista del panel cuyas teclas no llegan allí (i escribe en él)", "widok panelu, którego klawisze tam nie docierają (i pisze w nim)";
+    PANEL_VIEW = "a view of the pane whose keys reach nothing there (i types into it)", "una vista del panel donde tus teclas no llegan (con i escribes en él)", "widok panelu: klawisze do niego nie docierają (klawisz i: pisanie w nim)";
     PANEL_WAKE = "wake the pane's host (not built yet)", "despertar el equipo del panel (aún no disponible)", "obudź komputer panelu (jeszcze niedostępne)";
     SESSION_LIST = "list the tmux panes of every host", "listar los paneles de tmux de cada equipo", "wypisz panele tmux każdego komputera";
-    /// the New session dialog, as drawn on the design board 46
-    SESSION_NEW = "a tmux window in a folder of a host, with an agent or a shell (board 46's dialog)", "una ventana de tmux en una carpeta de un equipo, con un agente o un shell (el diálogo del board 46)", "okno tmux w katalogu komputera, z agentem lub shellem (okno dialogowe boardu 46)";
-    /// the Settings popup, as drawn on the design boards 37-40
-    SETTINGS_SHOW = "every key, where it comes from, pending changes and Apply (boards 37-40's popup)", "cada clave, de dónde viene, los cambios pendientes y Apply (la ventana emergente de los boards 37-40)", "każdy klucz, skąd pochodzi, oczekujące zmiany i Apply (popup z boardów 37-40)";
+    /// the New session dialog
+    /// drawn: under the palette's list, when this action is selected
+    SESSION_NEW = "a tmux window in a folder of a host, with an agent or a shell", "una ventana de tmux en una carpeta de un equipo, con agente o shell", "okno tmux w katalogu komputera, z agentem lub shellem";
+    /// the Settings popup; Apply is its button, English until Settings is translated (change both together)
+    /// drawn: under the palette's list, when this action is selected
+    SETTINGS_SHOW = "every key, where it comes from, pending changes and Apply", "cada clave, de dónde viene, los cambios pendientes y Apply", "każdy klucz, skąd pochodzi, oczekujące zmiany i Apply";
 }
 
 pub static BY_ACTION: &[(&str, &crate::T)] = &[
@@ -122,7 +128,9 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("settings.show", &SETTINGS_SHOW),
 ];
 
-/// An action's summary in the language set, by its id (BY_ACTION is sorted as daneel_core's ACTIONS: a test in daneel-tui holds it so).
+/// An action's summary in the language set, by its id. BY_ACTION is daneel_core's ACTIONS, held so by daneel-tui's
+/// the_actions_table_is_the_registry, and ACTIONS is sorted by id, held by daneel-core's actions_are_sorted_for_the_search: the search
+/// stands on both.
 pub fn summary(id: &str) -> Option<&'static str> {
     BY_ACTION
         .binary_search_by(|(a, _)| a.cmp(&id))

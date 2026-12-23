@@ -30,7 +30,7 @@ pub static SURFACES: &[&Surface] = &[
     &errors::CHIPS,
     &keys::KEYS,
     &settings::SETTINGS,
-    &actions::ACTIONS,
+    &actions::SUMMARIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

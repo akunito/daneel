@@ -380,14 +380,16 @@ pub static ACTIONS: &[Action] = &[
         id: "session.new",
         args: &[],
         risk: Risk::None,
-        summary: "a tmux window in a folder of a host, with an agent or a shell (board 46's dialog)",
+        // board 46's dialog
+        summary: "a tmux window in a folder of a host, with an agent or a shell",
         panel: false,
     },
     Action {
         id: "settings.show",
         args: &[],
         risk: Risk::None,
-        summary: "every key, where it comes from, pending changes and Apply (boards 37-40's popup)",
+        // boards 37-40's popup
+        summary: "every key, where it comes from, pending changes and Apply",
         panel: false,
     },
 ];

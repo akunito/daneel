@@ -1111,6 +1111,27 @@ fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
 mod tests {
     use super::*;
 
+    /// The summaries the table notes as drawn are those of the palette's own rows (ACTIONS): the language width check looks at those.
+    #[test]
+    fn the_drawn_summaries_are_the_palettes() {
+        let mut drawn: Vec<&str> = daneel_i18n::actions::BY_ACTION
+            .iter()
+            .filter(|(_, t)| {
+                daneel_i18n::actions::SUMMARIES
+                    .entries
+                    .iter()
+                    .any(|e| std::ptr::eq(e.t, *t) && e.note.contains("drawn:"))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        let mut listed: Vec<&str> = ACTIONS.iter().map(|(id, _, _)| *id).collect();
+        listed.dedup();
+        drawn.sort_unstable();
+        listed.sort_unstable();
+        listed.dedup();
+        assert_eq!(drawn, listed);
+    }
+
     /// The table of the actions' summaries is the registry's: every action once, in its order, its English the registry's.
     #[test]
     fn the_actions_table_is_the_registry() {

@@ -48,6 +48,11 @@ fn panel(w: usize, h: usize, keys: &[&str]) -> Frame {
 
 /// The palette with scenes::HOSTS, as golden_light.rs draws it, after typing `typed`.
 fn palette(w: usize, h: usize, typed: &str) -> Frame {
+    palette_at(w, h, typed, 0)
+}
+
+/// The same, with the selection moved `down` rows: the line under the list says the selected one's summary.
+fn palette_at(w: usize, h: usize, typed: &str, down: usize) -> Frame {
     let uses = daneel_tui::Uses::parse("panel.show 9 1799999000\n");
     let keys = vec![
         ("a".to_owned(), "client.next"),
@@ -64,7 +69,20 @@ fn palette(w: usize, h: usize, typed: &str) -> Frame {
     for c in typed.chars() {
         p.key(Key::Char(c));
     }
+    for _ in 0..down {
+        p.key(Key::Down);
+    }
     p.render(w, h)
+}
+
+/// A frame's rows, each trimmed, joined by one space: a text the palette wraps over two lines (the line under the list) reads whole, as
+/// it does to a person; a cut one still ends in "…".
+fn joined(f: &Frame) -> String {
+    plain(f)
+        .lines()
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn plain(f: &Frame) -> String {
@@ -535,24 +553,45 @@ pub fn surfaces(l: Lang) {
             .collect()
     });
     unseen(pal, &looked, UNSEEN_PALETTE);
-    // the actions' summaries: the one under the list (palette.show's, then the first row's)
-    let acts = &daneel_i18n::actions::ACTIONS;
-    let looked = whole(l, acts, &|| {
-        PALETTE
+    // the actions' summaries: the selected one's, under the list, for each of the palette's own nine rows, narrowest to wide (audit:
+    // one summary only was looked at)
+    // only the selected one's summary is drawn there: the check is over the six the palette lists (noted "drawn:", held equal to its
+    // list by palette.rs's the_drawn_summaries_are_the_palettes), not over a short one seen inside a cut English ("the next pane")
+    let all = &daneel_i18n::actions::SUMMARIES;
+    let drawn: &'static [daneel_i18n::Entry] = Box::leak(
+        all.entries
             .iter()
-            .map(|(w, h, typed)| {
-                (
-                    plain(&palette(*w, *h, typed)),
-                    String::new(),
-                    format!("palette {w}x{h} {typed:?}"),
-                )
+            .filter(|e| e.note.contains("drawn:"))
+            .map(|e| daneel_i18n::Entry {
+                id: e.id,
+                t: e.t,
+                same: e.same,
+                cut_ok: e.cut_ok,
+                cut_with_line: e.cut_with_line,
+                note: e.note,
             })
-            .collect()
-    });
-    assert!(
-        !looked.is_empty(),
-        "no action's summary drawn whole in English"
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
     );
+    let acts: &'static Surface = Box::leak(Box::new(Surface {
+        name: all.name,
+        entries: drawn,
+        plurals: &[],
+    }));
+    let looked = whole(l, acts, &|| {
+        let mut v = Vec::new();
+        for w in (24..=64).step_by(4) {
+            for down in 0..9 {
+                v.push((
+                    joined(&palette_at(w, 24, "", down)),
+                    String::new(),
+                    format!("palette {w}x24 down {down}"),
+                ));
+            }
+        }
+        v
+    });
+    unseen(acts, &looked, &[]);
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(
