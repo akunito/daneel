@@ -14,7 +14,19 @@ use daneel_i18n::help;
 use daneel_i18n::settings as t;
 use daneel_term::{BOLD, Frame, Style, UNDERLINE, columns, rgb};
 
-const LEFT: usize = 20;
+/// The section rail: 20 columns (a title has 15), wider by as much as a title of the language is longer than 15 where its English fits
+/// in them: a title whole wherever its English is, and no wider for one the English rail cuts too (Privacy & export). Computed once a
+/// frame (render), no allocation.
+fn left() -> usize {
+    let mut over = 0;
+    for s in Section::ALL {
+        let t = s.title_text();
+        if columns(t.en) <= 15 {
+            over = over.max(columns(t.get()).saturating_sub(15));
+        }
+    }
+    20 + over
+}
 const RIGHT: usize = 30;
 fn selected_style() -> Style {
     Style {
@@ -192,10 +204,11 @@ impl Settings {
             top = 2;
         }
         let end = h - 2;
+        let left = left();
         if rail {
-            self.sections(&mut f, top, end, wide);
+            self.sections(&mut f, top, end, wide, left);
         }
-        let x0 = if rail { LEFT + 2 } else { 1 };
+        let x0 = if rail { left + 2 } else { 1 };
         let x1 = if wide { w - RIGHT - 1 } else { w - 1 };
         self.main(&mut f, x0, x1 - x0, top, end);
         if wide {
@@ -438,7 +451,7 @@ impl Settings {
             .is_some_and(|why| why.contains("Home Manager"))
     }
 
-    fn sections(&self, f: &mut Frame, top: usize, end: usize, wide: bool) {
+    fn sections(&self, f: &mut Frame, top: usize, end: usize, wide: bool, left: usize) {
         for (i, s) in Section::ALL.iter().enumerate() {
             let y = top + i;
             if y >= end {
@@ -450,13 +463,13 @@ impl Settings {
             } else {
                 words_style()
             };
-            fill(f, 0, y, LEFT, style);
-            let x = f.put(1, y, s.title(), style, LEFT - 5);
+            fill(f, 0, y, left, style);
+            let x = f.put(1, y, s.title(), style, left - 5);
             if p > 0 {
-                f.put(x + 1, y, &format!("●{p}"), style, LEFT - 2 - x);
+                f.put(x + 1, y, &format!("●{p}"), style, left - 2 - x);
             }
             let n = n.to_string();
-            f.put(LEFT - 1 - columns(&n), y, &n, style, 3);
+            f.put(left - 1 - columns(&n), y, &n, style, 3);
         }
         if !wide {
             return;
@@ -488,7 +501,7 @@ impl Settings {
             if y >= end {
                 return;
             }
-            f.put(1, y, l, dim_style(), LEFT - 2);
+            f.put(1, y, l, dim_style(), left - 2);
         }
     }
 
@@ -627,10 +640,17 @@ impl Settings {
         };
         let common = common_prefix(names());
         let longest = names().map(str::len).max().unwrap_or(0);
-        // "read-only" is a column longer than a scope's name (release check of f893cde: it was "read-on…")
+        // as wide as its longest word and a gap: a scope's name, or "read-only" where a scope is locked (release check of f893cde: it
+        // was "read-on…"); 8 and 10 in English, and the words of another language whole
         let only = self.locked.iter().any(|(s, _)| !self.linked(*s));
         let scope = if mw >= 44 {
-            8 + 2 * usize::from(only)
+            let words = [Scope::Local, Scope::Shared, Scope::Machine].map(scope_word);
+            let widest = words.iter().map(|w| columns(w)).max().unwrap_or(0);
+            1 + if only {
+                widest.max(columns(t::READ_ONLY.get()))
+            } else {
+                widest
+            }
         } else {
             0
         };
@@ -1234,8 +1254,19 @@ impl Settings {
             .unwrap_or(0)
             .max(4)
             + 2;
-        // name, alias, on, ssh, deliver, wake, colour, now
-        let widths = [nw, widest(0, 5, 24), 4, widest(2, 3, 30), 11, 14, 9, 4];
+        // name, alias, on, ssh, deliver, wake, colour, now: the on column as wide as its words (on, off), every column as its head and a
+        // gap at least (the English is narrower than each, so its widths are as they were)
+        let on = 1 + columns(t::ON.get()).max(columns(help::LEGEND_OFF.get()));
+        let mut widths = [
+            nw,
+            widest(0, 5, 24),
+            on.max(4),
+            widest(2, 3, 30),
+            11,
+            14,
+            9,
+            4,
+        ];
         let heads = [
             t::NAME.get(),
             t::ALIAS.get(),
@@ -1246,6 +1277,9 @@ impl Settings {
             t::COLOUR.get(),
             t::NOW.get(),
         ];
+        for (w, h) in widths.iter_mut().zip(heads) {
+            *w = (*w).max(columns(h) + 1);
+        }
         let mut at = [0usize; 8];
         let mut used = 2;
         let mut shown = 0;

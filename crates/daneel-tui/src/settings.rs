@@ -46,18 +46,23 @@ impl Section {
     ];
 
     pub fn title(self) -> &'static str {
+        self.title_text().get()
+    }
+
+    /// Its title in every language (the rail's width compares the drawn ones with the English).
+    pub fn title_text(self) -> &'static daneel_i18n::T {
         match self {
-            Section::General => t::SEC_GENERAL.get(),
-            Section::Hosts => t::SEC_HOSTS.get(),
-            Section::Bar => t::SEC_BAR.get(),
-            Section::Mouse => t::SEC_MOUSE.get(),
-            Section::Keys => t::SEC_KEYS.get(),
-            Section::Theme => t::SEC_THEME.get(),
-            Section::Motion => t::SEC_MOTION.get(),
-            Section::Notifications => t::SEC_NOTIFICATIONS.get(),
-            Section::Privacy => t::SEC_PRIVACY.get(),
-            Section::Plugins => t::SEC_PLUGINS.get(),
-            Section::Advanced => t::SEC_ADVANCED.get(),
+            Section::General => &t::SEC_GENERAL,
+            Section::Hosts => &t::SEC_HOSTS,
+            Section::Bar => &t::SEC_BAR,
+            Section::Mouse => &t::SEC_MOUSE,
+            Section::Keys => &t::SEC_KEYS,
+            Section::Theme => &t::SEC_THEME,
+            Section::Motion => &t::SEC_MOTION,
+            Section::Notifications => &t::SEC_NOTIFICATIONS,
+            Section::Privacy => &t::SEC_PRIVACY,
+            Section::Plugins => &t::SEC_PLUGINS,
+            Section::Advanced => &t::SEC_ADVANCED,
         }
     }
 
