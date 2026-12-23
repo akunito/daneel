@@ -1,6 +1,7 @@
 #!/bin/sh
 # L0 gate. Enable once per clone: git config core.hooksPath .githooks
-# Checks the working tree (fmt, clippy, crate graph) and the staged content (private terms).
+# Checks the working tree (scripts/check-fast: fmt, clippy both ways, shellcheck, the guards; the crate graph) and the staged content
+# (private terms).
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
@@ -14,13 +15,9 @@ if ! cargo --version >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
 fi
 
 scripts/scan-private-terms --staged
-cargo fmt --all --check
-cargo clippy --offline --locked --workspace --all-targets --all-features --quiet -- -D warnings
+scripts/check-fast
 scripts/check-crate-graph
 scripts/check-test-sleeps >/dev/null
 scripts/check-feature-map >/dev/null
 scripts/check-glyphs >/dev/null
 scripts/check-theme >/dev/null
-for f in agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*; do
-	sh -n "$f"
-done

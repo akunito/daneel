@@ -273,7 +273,6 @@
           barConf = barConfOf pkgs p.full;
           # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
-          shellFiles = "agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*";
           # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
           tmuxBarOn =
             name: tmuxes:
@@ -380,13 +379,9 @@
             DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux}/bin/tmux scripts/check-lab-hermetic cargo test --offline --locked --workspace --all-features --no-fail-fast
           '';
 
-          fmt = mkCheck "fmt" (rust ++ [ tools.rustfmt ]) ''
-            cargo fmt --all --check
-          '';
-
-          clippy = mkCheck "clippy" (rust ++ [ tools.clippy ]) ''
-            cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings
-            cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+          # the pre-commit hook's own list (fmt, clippy both ways, shellcheck, the guards): one script, so neither has a check the other lacks
+          fast = mkCheck "fast" (rust ++ [ tools.rustfmt tools.clippy tools.shellcheck tools.gitMinimal ]) ''
+            DANEEL_BAR_CHECK=${./nix/tmux/bar-check.sh} scripts/check-fast
           '';
 
           crate-graph = mkCheck "crate-graph" (rust ++ [ tools.jq ]) ''
@@ -593,9 +588,7 @@
           '';
 
           shell = mkCheck "shell" (rust ++ [ tools.jq tools.shellcheck tools.tmux ]) ''
-            for f in ${shellFiles}; do sh -n "$f"; done
-            shellcheck -s sh -x -P SCRIPTDIR ${shellFiles}
-            shellcheck ${./nix/tmux/bar-check.sh}
+            # the shell files themselves: checks.fast (scripts/check-fast)
             # the scripts that Nix writes for the bar, as they are run: found in its lines, so a new one is among them
             written=$(grep -ohE '/nix/store/[a-z0-9]{32}-[A-Za-z0-9._-]+' ${barConfTest.on} | sort -u | while read -r f; do if [ -f "$f" ] && head -n 1 "$f" | grep -q '^#!.*bash'; then echo "$f"; fi; done)
             for n in daneel-away daneel-drag-shadow daneel-pane-flash tmux-status-rows; do

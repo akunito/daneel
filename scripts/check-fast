@@ -1,0 +1,13 @@
+#!/bin/sh
+# The fast checks, one list run by the pre-commit hook and by the gate (checks.fast): a check the hook skips cannot pass the gate, nor
+# can the gate hold one the hook lacks. Under a minute warm. The gate stays the authority: it runs this and everything else.
+set -eu
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+cargo fmt --all --check
+cargo clippy --offline --locked --workspace --all-targets --all-features --quiet -- -D warnings
+cargo clippy --offline --locked --workspace --all-targets --quiet -- -D warnings
+# the shell files by shellcheck, not sh -n: sh -n passes what it refuses (an unquoted variable, a word split)
+shellcheck -s sh -x -P SCRIPTDIR agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*
+# the gate gives its own copy (its source has no nix/); a clone has the file
+shellcheck "${DANEEL_BAR_CHECK:-nix/tmux/bar-check.sh}"
+cargo test --offline --locked -p daneel-lab --test guards --quiet
