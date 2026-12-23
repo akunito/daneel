@@ -1,5 +1,5 @@
 ╭─ host-b 0 agent · reconnecting ───────────╮|
-│ c   Continue here   not built yet         │|
+│ c   Continue here   continuing is off: se…│|
 │ r   Rename…         host-b is reconnecting│|
 │ x   Mark seen       it is not done        │|
 │ z   Snooze 15 m                           │|
@@ -12,7 +12,7 @@
  ⏎ do it   ↑↓ choose   esc back to the list  |
 
 aabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaa|
-acdcccdddddddddddddccceeeeeeeeeeeeeccccccccca|
+acdcccdddddddddddddccceeeeeeeeeeeeeeeeeeeeeea|
 acdcccdddddddccccccccceeeeeeeeeeeeeeeeeeeeeea|
 acdcccdddddddddccccccceeeeeeeeeeeeeecccccccca|
 acbccccccccccccccccccccccccccccccccccccccccca|

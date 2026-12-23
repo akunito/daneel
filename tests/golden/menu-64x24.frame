@@ -3,22 +3,22 @@
  NEED YOU · asks, errors, done · oldest first                   |
 ◆ ! host-a 0 review the change  asks permission             now |
        host-a · /srv/example/web · agent · last output now      |
-  ╭─ host-a 0 review the change · asks ────────────────╮        |
-  │ ⏎   Open here                                      │    now |
-  │ v   View only       it runs here: Enter goes to it │        |
-  │ spc Peek                                           │    now |
-  │ m   Move to ▸       not built yet                  │    now |
-  │ f   Fork here…      not built yet                  │        |
- h│ c   Continue here   not built yet                  │1 ✓1 ⧗1 |
-  │ r   Rename…                                        │    now |
-  │ x   Mark seen       it is not done                 │        |
- h│ z   Snooze 15 m                                    │ithin 5…|
-  │ e   Export as ▸                                    │    now |
- h│ Y   Copy target id                                 │        |
- h│ @   Host host-a ▸                                  │        |
- h│ w   Wake host-a     it is the machine you are on   │  ✗1 ✓1 |
-  │ X   Close view      it is no view: it runs here    │        |
-  ╰────────────────────────────────────────────────────╯        |
+  ╭─ host-a 0 review the change · asks ─────────────────────╮   |
+  │ ⏎   Open here                                           │ow |
+  │ v   View only       it runs here: Enter goes to it      │   |
+  │ spc Peek                                                │ow |
+  │ m   Move to ▸       not built yet                       │ow |
+  │ f   Fork here…      not built yet                       │   |
+ h│ c   Continue here   continuing is off: set sync.command │⧗1 |
+  │ r   Rename…                                             │ow |
+  │ x   Mark seen       it is not done                      │   |
+ h│ z   Snooze 15 m                                         │ 5…|
+  │ e   Export as ▸                                         │ow |
+ h│ Y   Copy target id                                      │   |
+ h│ @   Host host-a ▸                                       │   |
+ h│ w   Wake host-a     it is the machine you are on        │✓1 |
+  │ X   Close view      it is no view: it runs here         │   |
+  ╰─────────────────────────────────────────────────────────╯   |
                                                                 |
                                                                 |
  ⏎ do it   ↑↓ choose   esc back to the list                     |
@@ -28,25 +28,25 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
 hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
 eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
-eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmeeeeeeee|
-eemoooooooooooooooooooooooooooooooooooooooooooooooooooomeeeeggge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmeeeeeeee|
-eempnnnppppppppppppppppppppppppppppppppppppppppppppppppmeeeeggge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrppppppppppppppppppmeeeeggge|
-eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrppppppppppppppppppmeeeeeeee|
-esmpqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrppppppppppppppppppmteuuevve|
-eempnppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeggge|
-eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrpppppppppppppppppmeeeeeeee|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppmgggggggg|
-eempnppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeggge|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeeeee|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeeeee|
-esmpqpppqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrpppmeetteuue|
-eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrppppmeeeeeeee|
-eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeeeee|
+eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmmmmeee|
+eemooooooooooooooooooooooooooooooooooooooooooooooooooooooooomgge|
+eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppmeee|
+eempnnnpppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
+eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrpppppppppppppppppppppppmgge|
+eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrpppppppppppppppppppppppmeee|
+esmpqpppqqqqqqqqqqqqqppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmtte|
+eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
+eempqpppqqqqqqqqqppppppprrrrrrrrrrrrrrppppppppppppppppppppppmeee|
+esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmggg|
+eempnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmgge|
+esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
+esmpnpppppppppppppppppppppppppppppppppppppppppppppppppppppppmeee|
+esmpqpppqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrppppppppmuue|
+eempqpppqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrpppppppppmeee|
+eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-pwpqqqqqpppwwpqqqqqqpppwwwpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
+pvpqqqqqpppvvpqqqqqqpppvvvpqqqqqqqqqqqqqqqqppppppppppppppppppppp|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
@@ -67,7 +67,6 @@ p: fg=#c9d1dc bg=#1b2029
 q: fg=#949dad bg=#1b2029
 r: fg=#949dad bg=#1b2029 italic
 s: fg=#c9d1dc bg=#171b23 bold
-t: fg=#f27a80 bg=#171b23
+t: fg=#e6c07b bg=#171b23
 u: fg=#8fd18b bg=#171b23
-v: fg=#e6c07b bg=#171b23
-w: fg=#c9d1dc bg=#1b2029 bold
+v: fg=#c9d1dc bg=#1b2029 bold
