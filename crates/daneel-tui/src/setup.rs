@@ -6,6 +6,7 @@ use crate::erase::erase;
 use crate::view::{
     dim_style, head_style, hints_of, put_hints, small, too_small, trouble_style, words_style,
 };
+use daneel_i18n::setup as t;
 use daneel_term::{Frame, Key};
 
 /// A host the second step offers: from ~/.ssh/config, or already in the configuration.
@@ -82,13 +83,34 @@ pub struct Setup {
     pub dir: String,
 }
 
-const STEPS: [&str; 5] = [
-    "this machine",
-    "hosts to watch",
-    "check them",
-    "keys preset",
-    "write",
+const STEPS: [&daneel_i18n::T; 5] = [
+    &t::STEP_MACHINE,
+    &t::STEP_HOSTS,
+    &t::STEP_CHECK,
+    &t::STEP_PRESET,
+    &t::STEP_WRITE,
 ];
+
+/// Where the name comes from, drawn: the keys are the English words the popup and its tests hold.
+fn name_from_said(from: &str) -> &str {
+    match from {
+        "as configured" => t::AS_CONFIGURED.get(),
+        "from the hostname" => t::FROM_HOSTNAME.get(),
+        "r gives it one" => t::GIVES_ONE.get(),
+        "typed" => t::TYPED.get(),
+        other => other,
+    }
+}
+
+/// Why a name of ~/.ssh/config is left out, drawn: detect's three reasons (daneel init --detect prints them in English).
+fn left_out_said(why: &str) -> &str {
+    match why {
+        "this machine" => t::STEP_MACHINE.get(),
+        "this machine, by name" => t::WHY_THIS_MACHINE_BY_NAME.get(),
+        "git" => t::WHY_GIT.get(),
+        other => other,
+    }
+}
 
 impl Setup {
     pub fn new(
@@ -156,10 +178,7 @@ impl Setup {
     fn next(&mut self) -> Option<Ask> {
         match self.step {
             1 if !self.name_ok() => {
-                self.error = Some(
-                    "a name is 1 to 32 of a-z, 0-9 and -, starting with a letter or digit"
-                        .to_owned(),
-                );
+                self.error = Some(t::NAME_CHARS.get().to_owned());
                 None
             }
             1 => {
@@ -203,10 +222,7 @@ impl Setup {
                 Key::Enter => {
                     self.naming = false;
                     if !self.name_ok() {
-                        self.error = Some(
-                            "a name is 1 to 32 of a-z, 0-9 and -, starting with a letter or digit"
-                                .to_owned(),
-                        );
+                        self.error = Some(t::NAME_CHARS.get().to_owned());
                     }
                 }
                 Key::Char(c)
@@ -278,9 +294,11 @@ impl Setup {
             1,
             1,
             &if self.name.is_empty() {
-                format!("first run · step {} of 5", self.step)
+                t::SETUP_TITLE.fill(&[&self.step]).to_string()
             } else {
-                format!("first run on {} · step {} of 5", self.name, self.step)
+                t::SETUP_TITLE_ON
+                    .fill(&[&self.name, &self.step])
+                    .to_string()
             },
             head_style(),
             w,
@@ -298,7 +316,7 @@ impl Setup {
             };
         }
         let on = self.hosts.iter().filter(|h| h.on).count();
-        for (i, title) in STEPS.iter().enumerate() {
+        for (i, title) in STEPS.iter().map(|t| t.get()).enumerate() {
             let n = i + 1;
             let (mark, style) = match n.cmp(&self.step) {
                 std::cmp::Ordering::Less => (daneel_core::theme::glyph("✓"), dim_style()),
@@ -306,14 +324,16 @@ impl Setup {
                 std::cmp::Ordering::Greater => ("·", dim_style()),
             };
             let what = match n {
-                1 => format!("{title} {} · {} · r changes it", self.name, self.name_from),
-                2 => format!(
-                    "{title} from ~/.ssh/config · each one on is polled every {} s",
-                    self.every_s
+                1 => format!(
+                    "{title} {} · {} · {}",
+                    self.name,
+                    name_from_said(self.name_from),
+                    t::R_CHANGES_IT.get()
                 ),
-                3 => format!("{title} daneel doctor on what you ticked"),
+                2 => format!("{title} {}", t::LINE_HOSTS.fill(&[&self.every_s])),
+                3 => format!("{title} {}", t::LINE_CHECK.get()),
                 4 => format!("{title} ▸ {}", self.presets.join(" ")),
-                _ => format!("{title} config.toml (shared) + local.toml (this machine)"),
+                _ => format!("{title} {}", t::LINE_WRITE.get()),
             };
             line!(1, &format!("{mark} {n} {what}"), style);
             if n != self.step {
@@ -321,15 +341,15 @@ impl Setup {
             }
             match n {
                 1 if self.naming => {
-                    line!(5, &format!("name: {}█", self.name), words_style());
+                    line!(
+                        5,
+                        &t::NAME_PROMPT.fill(&[&self.name]).to_string(),
+                        words_style()
+                    );
                 }
                 2 => {
                     if self.hosts.is_empty() {
-                        line!(
-                            5,
-                            "no host in ~/.ssh/config: add one later with daneel config set hosts.NAME.ssh ALIAS",
-                            dim_style()
-                        );
+                        line!(5, t::NO_SSH_HOST.get(), dim_style());
                     }
                     for (i, hst) in self.hosts.iter().enumerate() {
                         let mark = if hst.on { "[x]" } else { "[ ]" };
@@ -343,53 +363,40 @@ impl Setup {
                     for u in &self.unfit {
                         line!(
                             5,
-                            &format!("· {u} not a host name here · left out"),
+                            &format!("· {u} {} · {}", t::WHY_GIT.get(), t::LEFT_OUT.get()),
                             dim_style()
                         );
                     }
                     for (n, why) in &self.left_out {
-                        let why = if *why == "git" {
-                            "not a host name here"
-                        } else {
-                            why
-                        };
-                        line!(5, &format!("· {n} {why} · left out"), dim_style());
-                    }
-                    if self.not_read > 0 {
-                        let (what, its) = if self.not_read_files.is_empty() {
-                            (
-                                format!(
-                                    "{} included file{} not read",
-                                    self.not_read,
-                                    if self.not_read == 1 { "" } else { "s" }
-                                ),
-                                "their",
-                            )
-                        } else {
-                            (
-                                format!("{} included, not read", self.not_read_files.join(", ")),
-                                if self.not_read_files.len() == 1 {
-                                    "its"
-                                } else {
-                                    "their"
-                                },
-                            )
-                        };
-                        let its = if self.not_read == 1 { "its" } else { its };
                         line!(
                             5,
-                            &format!("· {what} · add {its} hosts by hand"),
+                            &format!("· {n} {} · {}", left_out_said(why), t::LEFT_OUT.get()),
                             dim_style()
                         );
+                    }
+                    if self.not_read > 0 {
+                        let n = self.not_read as u64;
+                        let (what, one) = if self.not_read_files.is_empty() {
+                            (t::NOT_READ.fill(n, &[&n]).to_string(), false)
+                        } else {
+                            (
+                                t::NOT_READ_FILES
+                                    .fill(&[&self.not_read_files.join(", ")])
+                                    .to_string(),
+                                self.not_read_files.len() == 1,
+                            )
+                        };
+                        let add = if one || self.not_read == 1 {
+                            &t::ADD_ITS
+                        } else {
+                            &t::ADD_THEIR
+                        };
+                        line!(5, &format!("· {what} · {}", add.get()), dim_style());
                     }
                 }
                 3 => {
                     if on == 0 {
-                        line!(
-                            5,
-                            "nothing ticked: only this machine is watched",
-                            dim_style()
-                        );
+                        line!(5, t::NOTHING_TICKED.get(), dim_style());
                     }
                     for (host, c) in &self.checks {
                         match c {
@@ -397,8 +404,9 @@ impl Setup {
                                 line!(
                                     5,
                                     &format!(
-                                        "{} {host} agent {agent} · tmux {tmux}",
-                                        daneel_core::theme::glyph("✓")
+                                        "{} {}",
+                                        daneel_core::theme::glyph("✓"),
+                                        t::CHECK_OK.fill(&[host, agent, tmux])
                                     ),
                                     words_style()
                                 );
@@ -431,9 +439,7 @@ impl Setup {
                     {
                         line!(
                             5,
-                            &daneel_core::theme::keys_text(
-                                "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar"
-                            ),
+                            &daneel_core::theme::keys_text(t::AFTER_A_FAILURE.get()),
                             dim_style()
                         );
                     }
@@ -476,11 +482,11 @@ impl Setup {
             (Some(e), None) => (e.clone(), trouble_style()),
             (None, None) => {
                 let keys = match self.step {
-                    1 => "⏎ next step  r changes the name  esc leave · nothing is written",
-                    2 => "space tick  ↑↓ move  ⏎ next step  ← back  esc leave · nothing is written",
-                    3 => "C checks again  ⏎ next step  ← back  esc leave · nothing is written",
-                    4 => "↑↓ pick  ⏎ next step  ← back  esc leave · nothing is written",
-                    _ => "⏎ write it  ← back  esc leave · nothing is written",
+                    1 => t::KEYS_1.get(),
+                    2 => t::KEYS_2.get(),
+                    3 => t::KEYS_3.get(),
+                    4 => t::KEYS_4.get(),
+                    _ => t::KEYS_5.get(),
                 };
                 hints = Some(keys);
                 (String::new(), dim_style())
@@ -628,7 +634,7 @@ fn trees(
 
 /// For a configuration Home Manager writes: the hosts as its lines.
 fn nix_lines(tree: &daneel_json::Value) -> Vec<String> {
-    let mut out = vec!["add to programs.daneel.settings, then home-manager switch:".to_owned()];
+    let mut out = vec![t::NIX_ADD.get().to_owned()];
     for (name, keys) in tree
         .get("hosts")
         .and_then(|h| match h {
@@ -830,7 +836,7 @@ pub fn popup(
                 None => {}
                 Some(Ask::Leave) => return Ok(()),
                 Some(Ask::Check(_)) => {
-                    s.busy = Some("checking… (esc leaves; nothing is written)");
+                    s.busy = Some(t::CHECKING.get());
                     let c = proposal(&base, &s.name, &s.hosts);
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
                     let started = std::thread::Builder::new().spawn(move || {
@@ -858,7 +864,7 @@ pub fn popup(
                         match edit::import(dir, scope, &tree, true) {
                             Ok((c, _)) => {
                                 plans.push(Plan {
-                                    file: format!("{} would become:", shown(&c.file)),
+                                    file: t::WOULD_BECOME.fill(&[&shown(&c.file)]).to_string(),
                                     diff: diff(c.before().unwrap_or(""), &c.text),
                                 });
                                 planned.push((scope, tree, c.text.clone()));
@@ -866,7 +872,7 @@ pub fn popup(
                             // only the hosts may go elsewhere (audit: a managed local file is an error of its own)
                             Err(e) if e.code == Code::ManagedFile && scope == Scope::Shared => {
                                 plans.push(Plan {
-                                    file: format!("{}: what to add there instead", e.message),
+                                    file: t::ADD_THERE.fill(&[&e.message]).to_string(),
                                     diff: nix_lines(&tree),
                                 });
                                 // import's own words name an option of the command line
@@ -885,15 +891,9 @@ pub fn popup(
                     s.plan = (!failed).then_some(plans);
                     if !failed && managed.is_some() {
                         s.error = Some(if planned.is_empty() {
-                            daneel_core::theme::keys_text(
-                                "⏎ closes: the hosts go where the lines above say",
-                            )
-                            .into_owned()
+                            daneel_core::theme::keys_text(t::HM_CLOSES.get()).into_owned()
                         } else {
-                            daneel_core::theme::keys_text(
-                                "⏎ writes local.toml and closes: the hosts go where the lines above say",
-                            )
-                            .into_owned()
+                            daneel_core::theme::keys_text(t::HM_WRITES_LOCAL.get()).into_owned()
                         });
                     }
                 }
@@ -930,16 +930,10 @@ pub fn popup(
                         }
                         _ => daneel_client::start(),
                     };
-                    let mut said = format!(
-                        "configuration written · {} host{} on · {next}",
-                        on.len(),
-                        if on.len() == 1 { "" } else { "s" }
-                    );
+                    let n = on.len() as u64;
+                    let mut said = t::WRITTEN.fill(n, &[&n, &next]).to_string();
                     if !elsewhere.is_empty() {
-                        said.push_str(&format!(
-                            " · still off where another file says so: {}",
-                            elsewhere.join(", ")
-                        ));
+                        said.push_str(&t::STILL_OFF.fill(&[&elsewhere.join(", ")]).to_string());
                     }
                     drop(terminal);
                     match daneel_client::own::whose(&now) {

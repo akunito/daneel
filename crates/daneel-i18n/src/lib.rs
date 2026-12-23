@@ -16,11 +16,13 @@ pub mod glossary;
 pub mod help;
 pub mod keys;
 pub mod menus;
+pub mod newsession;
 pub mod notify;
 pub mod own;
 pub mod palette;
 pub mod rowmenu;
 pub mod settings;
+pub mod setup;
 
 /// Every surface, for the tests and the review list.
 pub static SURFACES: &[&Surface] = &[
@@ -39,6 +41,8 @@ pub static SURFACES: &[&Surface] = &[
     &menus::MENUS,
     &notify::NOTIFY,
     &own::OWN,
+    &setup::SETUP,
+    &newsession::NEW_SESSION,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

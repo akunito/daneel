@@ -46,6 +46,229 @@ fn panel(w: usize, h: usize, keys: &[&str]) -> Frame {
     p.render(w, h)
 }
 
+/// The first-run setup at each of its steps, with every line a step can draw: the name's sources, the names left out and why, files
+/// not read, a check that answered and one that failed, the plan of both kinds, and the footers of an error and of a check running.
+fn setup_states() -> Vec<(String, daneel_tui::Setup)> {
+    use daneel_i18n::setup as t;
+    use daneel_tui::{Checked, Offered, Plan, Setup};
+    let offered = |on: bool| {
+        vec![
+            Offered {
+                name: "host-a".into(),
+                ssh: "host-a".into(),
+                on,
+            },
+            Offered {
+                name: "host-b".into(),
+                ssh: "host-b".into(),
+                on: false,
+            },
+        ]
+    };
+    let at = |step: usize, on: bool, from: &'static str| {
+        let mut s = Setup::new("host-a".into(), from, offered(on), &["default", "vim"]);
+        s.step = step;
+        s
+    };
+    let mut v = Vec::new();
+    for from in [
+        "as configured",
+        "from the hostname",
+        "r gives it one",
+        "typed",
+    ] {
+        v.push((format!("step 1 {from}"), at(1, true, from)));
+    }
+    let mut s = Setup::new(
+        String::new(),
+        "r gives it one",
+        offered(true),
+        &["default", "vim"],
+    );
+    s.step = 1;
+    v.push(("step 1 no name".into(), s));
+    let mut s = at(1, true, "typed");
+    s.naming = true;
+    v.push(("step 1 naming".into(), s));
+    let mut s = at(1, true, "typed");
+    s.error = Some(t::NAME_CHARS.get().to_owned());
+    v.push(("step 1 name rule".into(), s));
+    let mut s = at(2, true, "as configured");
+    s.unfit = vec!["host-b".into()];
+    s.left_out = vec![
+        ("host-e".into(), "this machine"),
+        ("host-d".into(), "this machine, by name"),
+        ("host-b".into(), "git"),
+    ];
+    s.not_read = 1;
+    v.push(("step 2 left out, one file".into(), s));
+    for (n, files) in [
+        (2, vec![]),
+        (1, vec!["extra.conf"]),
+        (2, vec!["extra.conf", "extra.conf"]),
+    ] {
+        let mut s = at(2, true, "as configured");
+        s.not_read = n;
+        s.not_read_files = files.into_iter().map(String::from).collect();
+        v.push((format!("step 2 not read {n}"), s));
+    }
+    let mut s = Setup::new("host-c".into(), "as configured", Vec::new(), &["default"]);
+    s.step = 2;
+    v.push(("step 2 no host".into(), s));
+    let mut s = at(3, true, "as configured");
+    s.checks = vec![
+        (
+            "host-a".into(),
+            Checked::Ok {
+                agent: "1".into(),
+                tmux: "2".into(),
+            },
+        ),
+        (
+            "host-b".into(),
+            Checked::Failed(daneel_core::Error::new(
+                daneel_core::Code::Unknown,
+                "no answer",
+            )),
+        ),
+    ];
+    v.push(("step 3 checked".into(), s));
+    v.push((
+        "step 3 nothing ticked".into(),
+        at(3, false, "as configured"),
+    ));
+    let mut s = at(3, true, "as configured");
+    s.busy = Some(t::CHECKING.get());
+    v.push(("step 3 checking".into(), s));
+    v.push(("step 4".into(), at(4, true, "as configured")));
+    for (name, error) in [
+        ("", None),
+        (" home manager", Some(&t::HM_CLOSES)),
+        (" home manager + local", Some(&t::HM_WRITES_LOCAL)),
+    ] {
+        let mut s = at(5, true, "as configured");
+        s.plan = Some(vec![
+            Plan {
+                file: t::WOULD_BECOME.fill(&[&"extra.conf"]).to_string(),
+                diff: vec!["+ self = \"host-c\"".into()],
+            },
+            Plan {
+                file: t::ADD_THERE.fill(&[&"extra.conf"]).to_string(),
+                diff: vec![t::NIX_ADD.get().into()],
+            },
+        ]);
+        s.error = error.map(|e| daneel_core::theme::keys_text(e.get()).into_owned());
+        v.push((format!("step 5{name}"), s));
+    }
+    v
+}
+
+/// The new-session dialog: hosts with each reason, the folder field with its notes and suggestions, a program not on PATH, a name taken,
+/// both kinds of "then", what it says while it creates, and no host at all.
+fn new_session_states() -> Vec<(String, daneel_tui::Dialog, Vec<String>, Option<String>)> {
+    use daneel_i18n::newsession as t;
+    use daneel_tui::{Dialog, NewField, Offer, Seen};
+    let host = |name: &str, why: Option<String>| Offer {
+        name: name.into(),
+        label: name.into(),
+        why,
+        taken: vec!["src".into()],
+    };
+    // each reason a host is not offered, on host-b (the slots take the scene's values)
+    let reasons = || {
+        vec![
+            daneel_i18n::rowmenu::IS_RECONNECTING
+                .fill(&[&"host-b"])
+                .to_string(),
+            t::NEW_HOST_AUTH.fill(&[&"host-b"]).to_string(),
+            t::NO_HOST_NAMED.fill(&[&"host-b"]).to_string(),
+            daneel_i18n::rowmenu::IS_OFF.fill(&[&"host-b"]).to_string(),
+        ]
+    };
+    let offers = || vec![host("host-a", None), host("host-b", reasons().pop())];
+    let seen = || Seen {
+        at: "~/".into(),
+        programs: vec!["claude".into()],
+        home: Some("/srv/example".into()),
+        dirs: vec!["src".into(), "notes".into()],
+        recent: vec!["~/src".into()],
+    };
+    let mut v = Vec::new();
+    for (here, other) in [("host-a", "here"), ("host-b", "other")] {
+        for at in [NewField::Host, NewField::Folder, NewField::Then] {
+            for folder in ["~/", "~/src/"] {
+                let mut d = Dialog::new(offers(), Some("host-a"), Some(here), folder, true);
+                d.seen = Some(seen());
+                d.at = at;
+                d.program = 1;
+                v.push((
+                    format!("{other} at {at:?} in {folder}"),
+                    d,
+                    Vec::new(),
+                    None,
+                ));
+            }
+        }
+    }
+    for (i, why) in reasons().into_iter().enumerate() {
+        let mut d = Dialog::new(
+            vec![host("host-a", None), host("host-b", Some(why))],
+            Some("host-a"),
+            Some("host-a"),
+            "~/",
+            true,
+        );
+        d.host = 1;
+        v.push((format!("reason {i}"), d, Vec::new(), None));
+    }
+    let mut d = Dialog::new(offers(), Some("host-a"), Some("host-a"), "~/src/", true);
+    d.name = Some("src".into());
+    d.note = Some(t::MORE_FOLDERS.get().into());
+    d.at = NewField::Folder;
+    v.push(("name typed, more folders".into(), d, Vec::new(), None));
+    let made = t::WINDOW_MADE.fill(&[&"2", &"src", &"src"]).to_string();
+    for (local, last) in [(true, t::GOING_THERE.get()), (false, t::OPENING_VIEW.get())] {
+        let d = Dialog::new(offers(), Some("host-a"), Some("host-a"), "~/src/", local);
+        let progress = vec![
+            t::CREATING_ON.fill(&[&"host-a"]).to_string(),
+            format!("{} {made}", daneel_core::theme::glyph("✓")),
+            format!(
+                "{} {}",
+                daneel_core::theme::glyph("✓"),
+                t::STARTED.fill(&[&"agent"])
+            ),
+            format!("{} {last}", daneel_core::theme::glyph("⧗")),
+        ];
+        v.push((
+            format!("creating, local {local}"),
+            d,
+            progress,
+            Some(t::CREATING_BUSY.fill(&[&"host-a"]).to_string()),
+        ));
+    }
+    let d = Dialog::new(offers(), Some("host-a"), Some("host-a"), "~/", true);
+    v.push((
+        "asking".into(),
+        d,
+        Vec::new(),
+        Some(t::ASKING.fill(&[&"host-a"]).to_string()),
+    ));
+    let mut d = Dialog::new(offers(), Some("host-a"), Some("host-a"), "~/", true);
+    d.maybe = Some(format!(
+        "{} · {}",
+        t::CREATED_ON.fill(&[&"src", &"host-a"]),
+        t::ESC_CLOSES.get()
+    ));
+    v.push(("maybe there".into(), d, Vec::new(), None));
+    v.push((
+        "no host".into(),
+        Dialog::new(Vec::new(), None, None, "~/", true),
+        Vec::new(),
+        None,
+    ));
+    v
+}
+
 /// The palette with scenes::HOSTS, as golden_light.rs draws it, after typing `typed`.
 fn palette(w: usize, h: usize, typed: &str) -> Frame {
     palette_at(w, h, typed, 0)
@@ -121,7 +344,11 @@ const PALETTE: [(usize, usize, &str); 5] = [
 
 /// The values the scenes give the slots: their hosts, a tab, the snooze minutes, the keys preset, the other close key, counts. KIND_WHY and
 /// TABS_FROM_SERVICE take texts of the table and a reason no scene draws: not looked at (UNSEEN).
-const VALUES: [&str; 15] = [
+const VALUES: [&str; 19] = [
+    "extra.conf",
+    "src",
+    "~/src",
+    "~",
     "q",
     "26",
     "29",
@@ -145,17 +372,19 @@ type Form = (&'static str, usize, String);
 
 /// Every text of the surface in one language, each slot filled with each of VALUES (a plural at each of COUNTS): (id, which filling,
 /// the text).
-fn forms(s: &Surface, l: Lang) -> Vec<Form> {
+fn forms(s: &Surface, l: Lang, values: &[&str]) -> Vec<Form> {
     let mut out = Vec::new();
     for e in s.entries {
         let t = e.t.of(l);
         let slots = daneel_i18n::slots(e.t.en);
-        let n = |bit| if slots & bit != 0 { VALUES.len() } else { 1 };
-        let (a, b, c) = (n(1), n(2), n(4));
-        for (x, vx) in VALUES.iter().enumerate().take(a) {
-            for (y, vy) in VALUES.iter().enumerate().take(b) {
-                for (z, vz) in VALUES.iter().enumerate().take(c) {
-                    let at = (x * VALUES.len() + y) * VALUES.len() + z;
+        // a slot the text has not: one pass, whatever the values (with no value in a frame, a text with no slot still has its form; the
+        // negative below found it missing)
+        let pick = |bit| if slots & bit != 0 { values } else { &[""][..] };
+        let (a, b, c) = (pick(1), pick(2), pick(4));
+        for (x, vx) in a.iter().enumerate() {
+            for (y, vy) in b.iter().enumerate() {
+                for (z, vz) in c.iter().enumerate() {
+                    let at = (x * values.len() + y) * values.len() + z;
                     let text = t.replace("{0}", vx).replace("{1}", vy).replace("{2}", vz);
                     out.push((e.id, at, text));
                 }
@@ -227,7 +456,14 @@ fn cuts(
     en: &[Place],
     there: &[Place],
 ) -> (HashSet<&'static str>, Vec<String>) {
-    let (en_forms, forms_there) = (forms(s, Lang::En), forms(s, l));
+    // only the values some frame holds: a form with another value is in no frame (exact). Every value, cubed in a text of three slots,
+    // made the new-session pass take 247 s a language.
+    let values: Vec<&str> = VALUES
+        .iter()
+        .copied()
+        .filter(|v| en.iter().chain(there).any(|(f, _, _)| f.contains(v)))
+        .collect();
+    let (en_forms, forms_there) = (forms(s, Lang::En, &values), forms(s, l, &values));
     let mark = |id: &str| {
         s.entries
             .iter()
@@ -491,6 +727,11 @@ const UNSEEN_PALETTE: &[&str] = &[
     "TABS_FROM_SERVICE",
 ];
 
+/// The toast after writing: the bar's, not the setup's frame.
+const UNSEEN_SETUP: &[&str] = &["STILL_OFF", "WRITTEN"];
+/// The toast after creating: the bar's (CREATED_ON is also in the dialog's "may be there" line).
+const UNSEEN_NEW_SESSION: &[&str] = &["NOT_OPENED_HERE", "NO_SERVER_ID"];
+
 fn unseen(s: &Surface, looked: &HashSet<&'static str>, want: &[&str]) {
     let mut not: Vec<&str> = s
         .entries
@@ -593,6 +834,41 @@ pub fn surfaces(l: Lang) {
         v
     });
     unseen(acts, &looked, &[]);
+    // the setup and the new-session dialog, every width from their smallest to wide (they had no golden frame before)
+    let setup = &daneel_i18n::setup::SETUP;
+    let looked = whole(l, setup, &|| {
+        let states = setup_states();
+        let mut v = Vec::new();
+        for w in 24..=100 {
+            for (name, s) in &states {
+                v.push((
+                    joined(&s.render(w, 24)),
+                    String::new(),
+                    format!("setup {w}x24 {name}"),
+                ));
+            }
+        }
+        v
+    });
+    unseen(setup, &looked, UNSEEN_SETUP);
+    let new = &daneel_i18n::newsession::NEW_SESSION;
+    let looked = whole(l, new, &|| {
+        let states = new_session_states();
+        // up to 80 columns, where the longest line already fits; the focus states that change what is drawn (the program and name
+        // fields draw their reasons whatever has the focus): every width and state took 247 s a language
+        let mut v = Vec::new();
+        for w in 24..=80 {
+            for (name, d, progress, busy) in &states {
+                v.push((
+                    plain(&d.render(progress, busy.as_deref(), w, 24)),
+                    String::new(),
+                    format!("new session {w}x24 {name}"),
+                ));
+            }
+        }
+        v
+    });
+    unseen(new, &looked, UNSEEN_NEW_SESSION);
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(
@@ -603,5 +879,24 @@ pub fn surfaces(l: Lang) {
     golden("menu-64x24", panel(64, 24, &["."]));
     golden("help-64x30", panel(64, 30, &["?"]));
     golden("palette-64x24", palette(64, 24, ""));
+    let states = setup_states();
+    golden(
+        "setup-64x24",
+        states
+            .iter()
+            .find(|s| s.0 == "step 2 left out, one file")
+            .expect("the state")
+            .1
+            .render(64, 24),
+    );
+    let states = new_session_states();
+    let d = &states
+        .iter()
+        .find(|s| s.0 == "other at Folder in ~/src/")
+        .expect("the state");
+    golden(
+        "new-session-64x24",
+        d.1.render(&d.2, d.3.as_deref(), 64, 24),
+    );
     daneel_i18n::set(Lang::En);
 }

@@ -126,7 +126,7 @@ pub static TERMS: &[Term] = &[
         pl: &["diagnosty*"],
         own: false,
         // the command, kept as it is typed
-        except: &["LINES_SHOWN", "STILL", "NEEDS_PERSON"],
+        except: &["LINES_SHOWN", "STILL", "NEEDS_PERSON", "LINE_CHECK"],
         note: "the check of every machine (the command stays `daneel doctor`)",
     },
     Term {

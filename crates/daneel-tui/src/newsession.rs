@@ -57,9 +57,17 @@ pub fn offers(
         let state = known.map_or(HostState::Online, |h| state_of(h, own));
         let why = match state {
             HostState::Here | HostState::Online => None,
-            HostState::Reconnecting => Some(format!("{n} is reconnecting")),
-            HostState::Auth => Some(format!("{n} needs you to fix its connection")),
-            HostState::Off if want == Some(*n) => Some(format!("{n} is off")),
+            HostState::Reconnecting => {
+                Some(daneel_i18n::rowmenu::IS_RECONNECTING.fill(&[n]).to_string())
+            }
+            HostState::Auth => Some(
+                daneel_i18n::newsession::NEW_HOST_AUTH
+                    .fill(&[n])
+                    .to_string(),
+            ),
+            HostState::Off if want == Some(*n) => {
+                Some(daneel_i18n::rowmenu::IS_OFF.fill(&[n]).to_string())
+            }
             HostState::Off => continue,
         };
         let o = Offer {
@@ -181,7 +189,11 @@ impl Dialog {
                 hosts.push(Offer {
                     name: n.to_owned(),
                     label: n.to_owned(),
-                    why: Some(format!("no host {n:?} in the configuration")),
+                    why: Some(
+                        daneel_i18n::newsession::NO_HOST_NAMED
+                            .fill(&[&n])
+                            .to_string(),
+                    ),
                     taken: Vec::new(),
                 });
                 hosts.len() - 1
@@ -238,8 +250,11 @@ impl Dialog {
     pub fn program_why(&self, i: usize) -> Option<String> {
         let p = PROGRAMS[i];
         let seen = self.seen.as_ref()?;
-        (p != "shell" && !seen.programs.iter().any(|s| s == p))
-            .then(|| format!("not on {}'s PATH", self.label()))
+        (p != "shell" && !seen.programs.iter().any(|s| s == p)).then(|| {
+            daneel_i18n::newsession::NOT_ON_PATH
+                .fill(&[&self.label()])
+                .to_string()
+        })
     }
 
     /// `p` as `~/…` when it is in the chosen host's home (the agent sends recent folders absolute, the dialog starts from `~/`): one form
@@ -313,7 +328,7 @@ impl Dialog {
             return Some(m.clone());
         }
         if self.hosts.is_empty() {
-            return Some("no host is configured · daneel init --detect".to_owned());
+            return Some(daneel_i18n::newsession::NO_HOST_CONFIGURED.get().to_owned());
         }
         if let Some((_, e)) = &self.error {
             return Some(e.clone());
@@ -512,7 +527,13 @@ impl Dialog {
             return small(w, h);
         }
         let mut f = Frame::new(w, h);
-        f.put(1, 0, "new session", head_style(), w);
+        f.put(
+            1,
+            0,
+            daneel_i18n::newsession::NEW_TITLE.get(),
+            head_style(),
+            w,
+        );
         if w > 16 {
             f.put(w - 4, 0, "esc", dim_style(), w);
         }
@@ -546,7 +567,12 @@ impl Dialog {
             Some((e, m)) if *e == field => Some(m.as_str()),
             _ => None,
         };
-        label(&mut f, y, Field::Host, "host");
+        label(
+            &mut f,
+            y,
+            Field::Host,
+            daneel_i18n::newsession::LABEL_HOST.get(),
+        );
         let mut x = col;
         for (i, o) in self.hosts.iter().enumerate() {
             let style = if i == self.host {
@@ -561,7 +587,12 @@ impl Dialog {
                 words_style()
             };
             let mark = if o.why.is_some() {
-                format!("{} {} {}", o.label, theme::glyph("◐"), "not now")
+                format!(
+                    "{} {} {}",
+                    o.label,
+                    theme::glyph("◐"),
+                    daneel_i18n::newsession::NOT_NOW.get()
+                )
             } else {
                 o.label.clone()
             };
@@ -588,7 +619,12 @@ impl Dialog {
             y += 1;
         }
         y += 1;
-        label(&mut f, y, Field::Folder, "folder");
+        label(
+            &mut f,
+            y,
+            Field::Folder,
+            daneel_i18n::newsession::LABEL_FOLDER.get(),
+        );
         if y < last {
             let mut x = f.put(col, y, &self.folder, words_style(), w);
             if self.at == Field::Folder {
@@ -597,7 +633,9 @@ impl Dialog {
             f.put(
                 x + 2,
                 y,
-                &format!("tab completes, on {}", self.label()),
+                &daneel_i18n::newsession::TAB_COMPLETES
+                    .fill(&[&self.label()])
+                    .to_string(),
                 dim_style(),
                 w,
             );
@@ -630,19 +668,33 @@ impl Dialog {
                 let then = if dir.is_empty() {
                     String::new()
                 } else {
-                    format!(", then {h}'s {dir}")
+                    daneel_i18n::newsession::THEN_DIR
+                        .fill(&[&h, &dir])
+                        .to_string()
                 };
                 let ssh = if self.hosts.get(self.host).map(|o| &o.name) == self.here.as_ref() {
                     ""
                 } else {
-                    "; read over your ssh"
+                    daneel_i18n::newsession::OVER_SSH.get()
                 };
-                line!(col, &format!("recent on {h} first{then}{ssh}"), dim_style());
+                line!(
+                    col,
+                    &format!(
+                        "{}{then}{ssh}",
+                        daneel_i18n::newsession::RECENT_FIRST.fill(&[&h])
+                    ),
+                    dim_style()
+                );
                 y += 1;
             }
         }
         y += 1;
-        label(&mut f, y, Field::Program, "program");
+        label(
+            &mut f,
+            y,
+            Field::Program,
+            daneel_i18n::newsession::LABEL_PROGRAM.get(),
+        );
         let mut x = col;
         // board 46: the reason beside the program; where that pushes shell off the line (audit), the chosen one's alone below it
         let whys: Vec<Option<String>> = (0..PROGRAMS.len()).map(|i| self.program_why(i)).collect();
@@ -691,7 +743,12 @@ impl Dialog {
             y += 1;
         }
         y += 1;
-        label(&mut f, y, Field::Name, "name");
+        label(
+            &mut f,
+            y,
+            Field::Name,
+            daneel_i18n::newsession::LABEL_NAME.get(),
+        );
         if y < last {
             let x = f.put(
                 col,
@@ -711,14 +768,17 @@ impl Dialog {
             };
             if let Some(n) = self.taken() {
                 let (lead, style) = if self.name.is_none() {
-                    ("the folder's name; ", dim_style())
+                    (daneel_i18n::newsession::FOLDERS_NAME.get(), dim_style())
                 } else {
                     ("", trouble_style())
                 };
                 f.put(
                     x + 2,
                     y,
-                    &format!("{lead}\"{n}\" is taken on {}", self.label()),
+                    &format!(
+                        "{lead}{}",
+                        daneel_i18n::newsession::NEW_NAME_TAKEN.fill(&[&n, &self.label()])
+                    ),
                     style,
                     w,
                 );
@@ -730,7 +790,12 @@ impl Dialog {
             y += 1;
         }
         y += 1;
-        label(&mut f, y, Field::Then, "then");
+        label(
+            &mut f,
+            y,
+            Field::Then,
+            daneel_i18n::newsession::LABEL_THEN.get(),
+        );
         let (a, b) = if self.open_here {
             ("(•)", "( )")
         } else {
@@ -740,11 +805,11 @@ impl Dialog {
             self.here.is_some() && self.hosts.get(self.host).map(|h| &h.name) == self.here.as_ref();
         // hand check f7200f5: on this machine "then" is board 46's "go there": the client switches to the new window
         let here = if local {
-            format!("{a} go to it")
+            format!("{a} {}", daneel_i18n::newsession::GO_TO_IT.get())
         } else {
-            format!("{a} open it here as a view tab")
+            format!("{a} {}", daneel_i18n::newsession::OPEN_AS_VIEW.get())
         };
-        let there = format!("{b} leave it running there");
+        let there = format!("{b} {}", daneel_i18n::newsession::LEAVE_RUNNING.get());
         // on one line where both fit, else two
         if col + here.chars().count() + 2 + there.chars().count() < w {
             if y < last {
@@ -757,11 +822,7 @@ impl Dialog {
             line!(col, &there, words_style());
         }
         y += 2;
-        line!(
-            col,
-            "[ ] in a new git worktree · later: it writes to the repository",
-            dim_style()
-        );
+        line!(col, daneel_i18n::newsession::WORKTREE.get(), dim_style());
         y += 2;
         for p in progress {
             line!(1, p, words_style());
@@ -775,7 +836,7 @@ impl Dialog {
                 f.put(1, last, &why, trouble_style(), w);
             }
             _ => {
-                let keys = "⏎ create  tab next field  ↑↓ pick  ←→ host, program  esc cancel";
+                let keys = daneel_i18n::newsession::NEW_KEYS.get();
                 put_hints(&mut f, (1, last, w - 1), &hints_of(keys), 1, dim_style());
             }
         }
@@ -819,7 +880,12 @@ pub fn popup(
         let Some(h) = config.enabled_hosts().find(|h| h.name == host) else {
             return;
         };
-        show(t, d, &[], Some(&format!("asking {host}…")));
+        show(
+            t,
+            d,
+            &[],
+            Some(&daneel_i18n::newsession::ASKING.fill(&[&host]).to_string()),
+        );
         // "~/src/" is asked as "~/src", "/" as itself
         let asked = if at == "/" {
             "/"
@@ -840,7 +906,7 @@ pub fn popup(
                 });
                 d.note = l
                     .more
-                    .then(|| "more folders there than are listed".to_owned());
+                    .then(|| daneel_i18n::newsession::MORE_FOLDERS.get().to_owned());
                 d.pick = 0;
             }
             // what new would refuse too: on the folder, where it is to be changed
@@ -889,38 +955,50 @@ pub fn popup(
                         continue;
                     };
                     let began = std::time::Instant::now();
-                    progress = vec![format!("creating on {host}")];
+                    progress = vec![
+                        daneel_i18n::newsession::CREATING_ON
+                            .fill(&[&host])
+                            .to_string(),
+                    ];
                     show(
                         &mut terminal,
                         &d,
                         &progress,
-                        Some(&format!("creating on {host}… (it is not stopped by esc)")),
+                        Some(
+                            &daneel_i18n::newsession::CREATING_BUSY
+                                .fill(&[&host])
+                                .to_string(),
+                        ),
                     );
                     // a name typed is the user's (asked for once); the folder's is made unique there (-2 …)
                     let given = d.name.is_some().then_some(name.as_str());
                     match daneel_client::new::create(config, h, &folder, program, given, runtime) {
                         Ok((made, m)) => {
                             progress.push(format!(
-                                "{} tmux window {} \"{made}\" in {folder}",
+                                "{} {}",
                                 daneel_core::theme::glyph("✓"),
-                                m.index
+                                daneel_i18n::newsession::WINDOW_MADE
+                                    .fill(&[&m.index, &made, &folder])
                             ));
                             if program != "shell" {
                                 progress.push(format!(
-                                    "{} {program} started",
-                                    daneel_core::theme::glyph("✓")
+                                    "{} {}",
+                                    daneel_core::theme::glyph("✓"),
+                                    daneel_i18n::newsession::STARTED.fill(&[&program])
                                 ));
                             }
-                            let mut said = format!("{made} · created on {host}");
+                            let mut said = daneel_i18n::newsession::CREATED_ON
+                                .fill(&[&made, &host])
+                                .to_string();
                             if open_here {
                                 progress.push(timed(
                                     &format!(
                                         "{} {}",
                                         daneel_core::theme::glyph("⧗"),
                                         if h.local {
-                                            "going there…"
+                                            daneel_i18n::newsession::GOING_THERE.get()
                                         } else {
-                                            "opening the view tab…"
+                                            daneel_i18n::newsession::OPENING_VIEW.get()
                                         }
                                     ),
                                     began.elapsed(),
@@ -932,14 +1010,19 @@ pub fn popup(
                                 let went = if h.local {
                                     let pid =
                                         m.server.split_once('-').and_then(|(p, _)| p.parse().ok());
-                                    pid.ok_or("its tmux said no server id").and_then(|pid| {
-                                        daneel_client::own::open(config, pid, m.pane)
-                                    })
+                                    pid.ok_or(daneel_i18n::newsession::NO_SERVER_ID.get())
+                                        .and_then(|pid| {
+                                            daneel_client::own::open(config, pid, m.pane)
+                                        })
                                 } else {
                                     daneel_client::own::join(config, h, &m.server, m.pane)
                                 };
                                 if let Err(why) = went {
-                                    said.push_str(&format!(" · not opened here: {why}"));
+                                    said.push_str(
+                                        &daneel_i18n::newsession::NOT_OPENED_HERE
+                                            .fill(&[&why])
+                                            .to_string(),
+                                    );
                                 }
                             }
                             if let Some(client) = daneel_client::own::whose(config) {
@@ -959,7 +1042,10 @@ pub fn popup(
                             // it may be there: not asked for again from here (the panel shows it, if it is); the transport's English
                             // message says so, whatever language is drawn
                             if e.message.contains("may be there") {
-                                d.maybe = Some(format!("{said} · esc closes"));
+                                d.maybe = Some(format!(
+                                    "{said} · {}",
+                                    daneel_i18n::newsession::ESC_CLOSES.get()
+                                ));
                                 continue;
                             }
                             let field = match e.code {
