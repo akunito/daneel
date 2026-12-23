@@ -10,5 +10,7 @@ test:gate_bar_latency night
 test:gate_cost_of_a_poll by-hand
 test:cost_of_an_accessor by-hand
 test:spanish_bar test the_bars_words_are_drawn_in_the_services_language
+# tmux-bar-timing's hand: on the benchmark laptop under `heavy timed` (alone on the machine), once in every release check and whenever
+# drag.nix or its timers change (decided 2026-12-23: what main's code reaches on the lab machine is not widened for a 17 ms animation)
 measure:tmux-bar-timing by-hand
 script:scripts/check-mutants by-hand
