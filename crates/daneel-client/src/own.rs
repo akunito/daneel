@@ -1088,7 +1088,7 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
 
 /// The paste on this machine: TEXT into the prompt of the pane, never sent (the person's own Enter sends it), only on the server SERVER
 /// (`pid-start_time`) and only where the pane is open (not dead, its input not off), runs an agent (claude or opencode by its name, or bwrap
-/// with a conversation id: bwrap runs anything; a shell has bracketed paste too), has bracketed paste on and its @claude is idle or done. One
+/// with a conversation id: bwrap runs anything; a shell has bracketed paste too), has bracketed paste on and its @claude is idle, done or wait (at its prompt: the hook's idle_prompt). One
 /// tmux call loads the text from stdin into a buffer of its own, checks, and pastes it or drops it, so nothing can change between the check
 /// and the paste (measured on 3.8a: load-buffer from stdin is done before the if-shell after it, 16 KiB 10 of 10; a gone pane takes the
 /// else branch when its id is in the condition; a dead pane keeps its bracket_paste_flag, and paste-buffer into it fails and leaves the
@@ -1109,7 +1109,7 @@ pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pas
         "#{==:#{pane_input_off},0}",
         "#{==:#{bracket_paste_flag},1}",
         "#{||:#{m/r:^(claude|opencode)$,#{pane_current_command}},#{&&:#{==:#{pane_current_command},bwrap},#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}}}}",
-        "#{||:#{==:#{@claude},idle},#{==:#{@claude},done}}",
+        "#{m/r:^(idle|done|wait)$,#{@claude}}",
     ]
     .iter()
     .fold(format!("#{{==:#{{pane_id}},{id}}}"), |a, x| and(a, x));

@@ -129,7 +129,8 @@ pub enum Pasted {
     NotAgent,
     /// Its program has not turned bracketed paste on: a newline in the text would send what is before it.
     NoBracketedPaste,
-    /// The agent is not at its prompt: working, asking (a permission or a question, whose menu a text could answer), in error, or no state.
+    /// The agent is not at its prompt as far as its state says (idle, done or wait are): working, asking (a permission or a question, whose
+    /// menu a text could answer), in error, or no state.
     Busy,
 }
 

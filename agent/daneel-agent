@@ -42,7 +42,8 @@
 #   daneel-agent paste SERVER PANE    the paste: the text on stdin (1 byte to 16 KiB, no control byte but newline and tab) goes into the pane's
 #                                     prompt as one bracketed paste and is never sent (no Enter: the person's own key sends it), only on that
 #                                     server, and only where the pane runs an agent (its command claude or opencode, or bwrap with a
-#                                     conversation id), is open, has bracketed paste on and its `@claude` is idle or done: the text, the check and the paste are one tmux call, and no
+#                                     conversation id), is open, has bracketed paste on and its `@claude` is idle, done or wait
+#                                     (at its prompt: the hook's idle_prompt): the text, the check and the paste are one tmux call, and no
 #                                     buffer is left either way. Prints `OK pasted` or `OK refused WHY` (not_agent, no_bracketed_paste, busy);
 #                                     exit status as seen's, ERR bad_text. Over the user's own login only
 #   daneel-agent retitle SERVER PANE NAME
@@ -646,7 +647,7 @@ paste_on() {
 	is=$(and_all "#{==:#{pane_id},%$4}" "#{==:#{pid}-#{start_time},$3}" "#{==:#{pane_dead},0}" "#{==:#{pane_input_off},0}" \
 		"#{==:#{bracket_paste_flag},1}" \
 		"#{||:#{m/r:^(claude|opencode)\$,#{pane_current_command}},#{&&:#{==:#{pane_current_command},bwrap},#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}}}}" \
-		"#{||:#{==:#{@claude},idle},#{==:#{@claude},done}}")
+		"#{m/r:^(idle|done|wait)\$,#{@claude}}")
 	# shellcheck disable=SC2086 # $limit is a command and its arguments
 	found=$(printf '%s' "$text" | $limit tmux -N -u "$1" "$2" display-message -p '#{pid}-#{start_time}' \; \
 		list-panes -a -f "#{==:#{pane_id},%$4}" -F 'p#{s/[^a-z]/_/:@claude}|#{bracket_paste_flag}|#{pane_dead}#{pane_input_off}|#{?#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}},s,-}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}' \; \

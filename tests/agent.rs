@@ -2490,6 +2490,14 @@ fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
     );
     let both = format!("{cat_v}^[[200~two^[[201~");
     s.wait(&["display-message", "-p", "x"], |_| read(&got) == both);
+    // wait (the hook's idle_prompt: at its prompt): pasted too
+    set(&on, "wait");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &on], b"3"),
+        (Some(0), "OK pasted\n".into())
+    );
+    let both = format!("{both}^[[200~3^[[201~");
+    s.wait(&["display-message", "-p", "x"], |_| read(&got) == both);
     std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: an Enter after the paste would come within it; none: nothing to wait for
     assert_eq!(read(&got), both, "nothing more came: no Enter ({first})");
     no_buffer();

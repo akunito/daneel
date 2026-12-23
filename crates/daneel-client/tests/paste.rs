@@ -156,6 +156,11 @@ fn a_paste_here_goes_only_into_an_idle_agent_and_sends_nothing() {
     assert_eq!(paste_to(&c, here, id, on, "two"), Ok(Pasted::Pasted));
     let both = format!("{want}^[[200~two^[[201~");
     s.wait(&["display-message", "-p", "x"], |_| read(&got) == both);
+    // wait (the hook's idle_prompt: at its prompt): pasted too
+    set(on, "wait");
+    assert_eq!(paste(&c, id, on, "3"), Ok(Pasted::Pasted));
+    let both = format!("{both}^[[200~3^[[201~");
+    s.wait(&["display-message", "-p", "x"], |_| read(&got) == both);
     std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: an Enter after the paste would come within it; none: nothing to wait for
     assert_eq!(read(&got), both);
     no_buffer(); // a dead pane (remain-on-exit) keeps its name and its bracket_paste_flag (measured on 3.8a): gone, and no buffer left
