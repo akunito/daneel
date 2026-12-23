@@ -1,0 +1,7 @@
+now 1800000000
+host host-a
+session fss2thryub2dxpakd6dfprveuu claude 1
+session t7b5khuvwe3jrvetml2u2z77fu claude 2
+project p1
+project p2
+refused unknown_session
