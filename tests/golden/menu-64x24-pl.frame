@@ -1,19 +1,19 @@
- daneel  6 need you · 5 hosts · 3 online                    esc |
+ daneel  6 czeka · 3 z 5 online                na host-a ◆  esc |
 ────────────────────────────────────────────────────────────────|
- NEED YOU · asks, errors, done · oldest first                   |
-◆ ! host-a 0 review the change  asks permission             now |
-       host-a · /srv/example/web · agent · last output now      |
+ CZEKA · pyta, błędy, zrobione · najstarsze najpierw            |
+◆ ! host-a 0 review the change  asks permission           teraz |
+       host-a · /srv/example/web · agent · wyjście teraz        |
   ╭─ host-a 0 review the change · asks ──────────────────╮      |
-  │ ⏎   Otwórz tutaj                                     │  now |
+  │ ⏎   Otwórz tutaj                                     │teraz |
   │ v   Tylko podgląd      działa tu: Enter tam przenosi │      |
-  │ spc Zerknij                                          │  now |
-  │ m   Przenieś do ▸      jeszcze niedostępne           │  now |
+  │ spc Zerknij                                          │teraz |
+  │ m   Przenieś do ▸      jeszcze niedostępne           │teraz |
   │ f   Rozwidl tutaj…     jeszcze niedostępne           │      |
  h│ c   Kontynuuj tutaj    jeszcze niedostępne           │✓1 ⧗1 |
-  │ r   Zmień nazwę…                                     │  now |
+  │ r   Zmień nazwę…                                     │teraz |
   │ x   Oznacz widziane    nie skończył                  │      |
- h│ z   Odłóż na 15 min                                  │hin 5…|
-  │ e   Eksportuj jako ▸                                 │  now |
+ h│ z   Odłóż na 15 min                                  │n 5 s…|
+  │ e   Eksportuj jako ▸                                 │teraz |
  h│ Y   Kopiuj id celu                                   │      |
  h│ @   Komputer host-a ▸                                │      |
  h│ w   Obudź host-a       to komputer, na którym jesteś │✗1 ✓1 |
@@ -23,51 +23,53 @@
                                                                 |
  ⏎ wykonaj   ↑↓ wybierz   esc wróć do listy                     |
 
-abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
-hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
-eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
-eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmeeeeee|
-eemoooooooooooooooooooooooooooooooooooooooooooooooooooooomeeggge|
-eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmeeeeee|
-eempnnnppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
-eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrpppppppppppmeeggge|
-eempqpppqqqqqqqqqqqqqqppppprrrrrrrrrrrrrrrrrrrpppppppppppmeeeeee|
-esmpqpppqqqqqqqqqqqqqqqpppprrrrrrrrrrrrrrrrrrrpppppppppppmtteuue|
-eempnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
-eempqpppqqqqqqqqqqqqqqqpppprrrrrrrrrrrrppppppppppppppppppmeeeeee|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmgggggg|
-eempnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeggge|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeee|
-esmpnppppppppppppppppppppppppppppppppppppppppppppppppppppmeeeeee|
-esmpqpppqqqqqqqqqqqqppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrpmvvette|
-eempqpppqqqqqqqqqqqqqpppppprrrrrrrrrrrrrrrrrrrrrrrrrrppppmeeeeee|
-eemmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmeeeeee|
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
-pwpqqqqqqqpppwwpqqqqqqqpppwwwpqqqqqqqqqqqqqppppppppppppppppppppp|
+abbbbbbaaaaaaaaacccccccccccccccaaaaaaaaaaaaaaaacccddddddeeaaaaaa|
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
+ghhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiigggggggggggg|
+jklkmmmmmmkmmmmmmmmmmmmmmmmmmmkkkkkkkkkkkkkkkkkkkkkkkkkkkknnnnnk|
+gggggggiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiigggggggg|
+ggoopppppppppppppppppppppppppppppppppppooooooooooooooooooogggggg|
+ggoqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqoiiiiig|
+ggorsrrrsssssssssssssrrrrrrtttttttttttttttttttttttttttttrogggggg|
+ggorppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrroiiiiig|
+ggorsrrrsssssssssssssrrrrrrtttttttttttttttttttrrrrrrrrrrroiiiiig|
+ggorsrrrssssssssssssssrrrrrtttttttttttttttttttrrrrrrrrrrrogggggg|
+guorsrrrsssssssssssssssrrrrtttttttttttttttttttrrrrrrrrrrrovvgwwg|
+ggorprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrroiiiiig|
+ggorsrrrsssssssssssssssrrrrttttttttttttrrrrrrrrrrrrrrrrrrogggggg|
+guorprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrroiiiiii|
+ggorprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrroiiiiig|
+guorprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrogggggg|
+guorprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrogggggg|
+guorsrrrssssssssssssrrrrrrrtttttttttttttttttttttttttttttroxxgvvg|
+ggorsrrrsssssssssssssrrrrrrttttttttttttttttttttttttttrrrrogggggg|
+ggoooooooooooooooooooooooooooooooooooooooooooooooooooooooogggggg|
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg|
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg|
+ryrsssssssrrryyrsssssssrrryyyrsssssssssssssrrrrrrrrrrrrrrrrrrrrr|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
 c: fg=#949dad bg=#211b30
-d: fg=#2f3644 bg=#171b23
-e: fg=#c9d1dc bg=#171b23
-f: fg=#c49bff bg=#171b23
-g: fg=#949dad bg=#171b23
-h: fg=#c49bff bg=#2a3242
-i: fg=#c9d1dc bg=#2a3242
-j: fg=#14181f bg=#ff9e64 bold
-k: fg=#c9d1dc bg=#2a3242 bold
-l: fg=#949dad bg=#2a3242
-m: fg=#c49bff bg=#1b2029
-n: fg=#c49bff bg=#1b2029 bold
-o: fg=#14181f bg=#82aaff bold
-p: fg=#c9d1dc bg=#1b2029
-q: fg=#949dad bg=#1b2029
-r: fg=#949dad bg=#1b2029 italic
-s: fg=#c9d1dc bg=#171b23 bold
-t: fg=#8fd18b bg=#171b23
-u: fg=#e6c07b bg=#171b23
-v: fg=#f27a80 bg=#171b23
-w: fg=#c9d1dc bg=#1b2029 bold
+d: fg=#c9d1dc bg=#211b30 bold
+e: fg=#c49bff bg=#211b30
+f: fg=#2f3644 bg=#171b23
+g: fg=#c9d1dc bg=#171b23
+h: fg=#c49bff bg=#171b23
+i: fg=#949dad bg=#171b23
+j: fg=#c49bff bg=#2a3242
+k: fg=#c9d1dc bg=#2a3242
+l: fg=#14181f bg=#ff9e64 bold
+m: fg=#c9d1dc bg=#2a3242 bold
+n: fg=#949dad bg=#2a3242
+o: fg=#c49bff bg=#1b2029
+p: fg=#c49bff bg=#1b2029 bold
+q: fg=#14181f bg=#82aaff bold
+r: fg=#c9d1dc bg=#1b2029
+s: fg=#949dad bg=#1b2029
+t: fg=#949dad bg=#1b2029 italic
+u: fg=#c9d1dc bg=#171b23 bold
+v: fg=#8fd18b bg=#171b23
+w: fg=#e6c07b bg=#171b23
+x: fg=#f27a80 bg=#171b23
+y: fg=#c9d1dc bg=#1b2029 bold

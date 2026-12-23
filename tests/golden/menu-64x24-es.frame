@@ -1,8 +1,8 @@
- daneel  6 need you · 5 hosts · 3 online                    esc |
+ daneel  6 te necesitan · 5 equipos · 3 en línea            esc |
 ────────────────────────────────────────────────────────────────|
- NEED YOU · asks, errors, done · oldest first                   |
-◆ ! host-a 0 review the change  asks permission             now |
-       host-a · /srv/example/web · agent · last output now      |
+ TE NECESITA · por edad                                         |
+◆ ! host-a 0 review the change  asks permission           ahora |
+       host-a · /srv/example/web · agent · salida: ahora        |
   ╭─ host-a 0 review the change · asks ────────────────────────╮|
   │ ⏎   Abrir aquí                                             │|
   │ v   Solo ver              se ejecuta aquí: Intro va a él   │|
@@ -23,11 +23,11 @@
                                                                 |
  ⏎ ejecutar   ↑↓ elegir   esc a la lista                        |
 
-abbbbbbaaaaaaaaaaaacccccccccccccccccccccaaaaaaaaaaaaaaaaaaaaaaaa|
+abbbbbbaaaaaaaaaaaaaaaacccccccccccccccccccccccccaaaaaaaaaaaaaaaa|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
-effffffffggggggggggggggggggggggggggggggggggggeeeeeeeeeeeeeeeeeee|
-hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiiiillli|
-eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggggeeeeee|
+efffffffffffgggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|
+hijikkkkkkikkkkkkkkkkkkkkkkkkkiiiiiiiiiiiiiiiiiiiiiiiiiiiillllli|
+eeeeeeegggggggggggggggggggggggggggggggggggggggggggggggggeeeeeeee|
 eemmnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnmmmmmmmmmmmmmmmmmmmmmmmmm|
 eemoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooom|
 eempqpppqqqqqqqqpppppppppppppprrrrrrrrrrrrrrrrrrrrrrrrrrrrrrpppm|
