@@ -535,6 +535,24 @@ pub fn surfaces(l: Lang) {
             .collect()
     });
     unseen(pal, &looked, UNSEEN_PALETTE);
+    // the actions' summaries: the one under the list (palette.show's, then the first row's)
+    let acts = &daneel_i18n::actions::ACTIONS;
+    let looked = whole(l, acts, &|| {
+        PALETTE
+            .iter()
+            .map(|(w, h, typed)| {
+                (
+                    plain(&palette(*w, *h, typed)),
+                    String::new(),
+                    format!("palette {w}x{h} {typed:?}"),
+                )
+            })
+            .collect()
+    });
+    assert!(
+        !looked.is_empty(),
+        "no action's summary drawn whole in English"
+    );
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(

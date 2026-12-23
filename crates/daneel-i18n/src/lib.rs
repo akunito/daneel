@@ -8,6 +8,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+pub mod actions;
 pub mod common;
 pub mod errors;
 pub mod glossary;
@@ -29,6 +30,7 @@ pub static SURFACES: &[&Surface] = &[
     &errors::CHIPS,
     &keys::KEYS,
     &settings::SETTINGS,
+    &actions::ACTIONS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

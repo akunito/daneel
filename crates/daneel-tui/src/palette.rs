@@ -305,7 +305,10 @@ impl Palette {
                     format!("{id}:{state}"),
                 ),
             };
-            let summary = action::find(id).map_or("", |a| a.summary);
+            // in the language set; the registry's English for an action the table has not (a test holds the table whole)
+            let summary = daneel_i18n::actions::summary(id)
+                .or_else(|| action::find(id).map(|a| a.summary))
+                .unwrap_or("");
             self.items.push(Item {
                 kind: Kind::Action,
                 key: self
@@ -1107,6 +1110,23 @@ fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table of the actions' summaries is the registry's: every action once, in its order, its English the registry's.
+    #[test]
+    fn the_actions_table_is_the_registry() {
+        let table: Vec<(&str, &str)> = daneel_i18n::actions::BY_ACTION
+            .iter()
+            .map(|(id, t)| (*id, t.en))
+            .collect();
+        let registry: Vec<(&str, &str)> =
+            action::ACTIONS.iter().map(|a| (a.id, a.summary)).collect();
+        assert_eq!(table, registry);
+        assert_eq!(
+            daneel_i18n::actions::summary("panel.show"),
+            Some(action::find("panel.show").map(|a| a.summary).unwrap_or(""))
+        );
+        assert_eq!(daneel_i18n::actions::summary("no.such"), None);
+    }
 
     /// settings.rs and the tests compare with model::SLID; what is shown is the table's: one English.
     #[test]
