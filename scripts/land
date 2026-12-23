@@ -1,9 +1,10 @@
 #!/bin/sh
 # The one way a worker lands a branch on main: clean tree, rebase on origin/main, scripts/flake-check -L (log path in its output), push, confirm.
 #   land [--dry-run]    --dry-run stops after the check and prints what it would push
-# DANEEL_LAND_LOCK    path of a lock file: the whole land (fetch, rebase, check, push) runs under `flock` on it, by re-executing this script once, so two
-#                     lands keep their order and never push over each other
-# DANEEL_HEAVY_LOCK   path of the machine's lock for timed and heavy work: taken by scripts/flake-check round the one timed check only, not round the land
+# DANEEL_HEAVY_LOCK   path of the machine's lock for timed and heavy work: the land orders itself on <that path>.land round the whole land (fetch,
+#                     rebase, check, push), by re-executing this script once, so two lands keep their order and never push over each other; and
+#                     scripts/flake-check takes the machine's lock itself round the one timed check only. The land lock has no setting of its own
+#                     (DANEEL_LAND_LOCK is refused): two lands on two different land locks would not exclude each other (2026-12-23 review).
 # DANEEL_BUILDERS     a Nix remote-builder spec line, several builders separated by ` ; ` as nix.conf has them: the check runs with NIX_CONFIG `builders = ...`, builders-use-substitutes and max-jobs
 # DANEEL_MAX_JOBS     max-jobs with DANEEL_BUILDERS (default 1); 2 when two builders take the checks. Host names stay in these variables, never in this public script
 # The pre-push hook checks that the tree was green; nothing is forced. A conflict aborts the rebase and lists the files.
@@ -14,15 +15,13 @@ case "${1:-}" in
 --dry-run) dry=1 ;;
 *) echo "usage: land [--dry-run]" >&2; exit 2 ;;
 esac
-# a caller that names only the machine's lock (as every land did before the two locks) still gets its lands in order: on a lock of its own
-# beside it, never the machine's (2026-12-23 audit: without it two such lands race, and with two push URLs the remotes can part)
-if [ -z "${DANEEL_LAND_LOCK:-}" ] && [ -n "${DANEEL_HEAVY_LOCK:-}" ]; then
-	DANEEL_LAND_LOCK=$DANEEL_HEAVY_LOCK.land
-	export DANEEL_LAND_LOCK
+if [ -n "${DANEEL_LAND_LOCK:-}" ]; then
+	echo "land: DANEEL_LAND_LOCK is no setting: the order is kept on \$DANEEL_HEAVY_LOCK.land (a land on another lock would not exclude those on that one)" >&2
+	exit 2
 fi
-if [ -n "${DANEEL_LAND_LOCK:-}" ] && [ -z "${DANEEL_LAND_LOCKED:-}" ]; then
+if [ -n "${DANEEL_HEAVY_LOCK:-}" ] && [ -z "${DANEEL_LAND_LOCKED:-}" ]; then
 	self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
-	DANEEL_LAND_LOCKED=1 exec flock -o "$DANEEL_LAND_LOCK" "$self" "$@"
+	DANEEL_LAND_LOCKED=1 exec flock -o "$DANEEL_HEAVY_LOCK.land" "$self" "$@"
 fi
 cd "$(git rev-parse --show-toplevel)"
 if [ -n "$(git status --porcelain)" ]; then
