@@ -413,6 +413,14 @@ fn hostile_text_is_drawn_as_text() {
                     f.clone_from(s);
                 }
             }
+            // and an ended session's text, the E list's (audit: it was not under this guard)
+            h.ended.push(daneel_client::panel::Ended {
+                id: daneel_client::SessionId::parse("0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3")
+                    .expect("an id"),
+                window_name: s.clone(),
+                path: s.clone(),
+                at: NOW,
+            });
         }
         let mut p = Panel::new(
             Keymap::preset("default").expect("there is one"),
@@ -439,6 +447,15 @@ fn hostile_text_is_drawn_as_text() {
             r.paste(s);
             clean(&r.render(w), "rename, pasted");
         }
+        p.key(Key::Char('E'));
+        assert!(
+            p.ended_open && !p.ended_rows.is_empty(),
+            "the ended list is open, with the hostile entries"
+        );
+        for (w, h) in [(30, 10), (45, 20), (120, 40)] {
+            clean(&p.render(w, h), "ended list");
+        }
+        p.key(Key::Esc);
         p.key(Key::Char('/'));
         p.paste(s);
         clean(&p.render(64, 24), "panel, filtered");

@@ -70,6 +70,8 @@ The same in JSON:
 | `panel.keys.host` | `@` | the menu of the pane's host (`host ▸` in the row's menu) |
 | `panel.keys.close_view` | `X` | closes the view of another machine's pane here, and its tab where nothing else is in it |
 | `panel.keys.missed` | `N` | the notifications that were missed, in place of the queue |
+| `panel.keys.continue` | `c` | continue a session that ended on another machine here |
+| `panel.keys.ended` | `E` | the sessions that ended, in place of the queue |
 | `panel.keys.new` | `n` | a new session on the host of the selected row |
 | `panel.keys.undo` | `u` | undoes the last snooze, seen or rename done in the panel, for 30 s after it |
 | `panel.keys.view` | `v` | View only: a view of another machine's pane whose keys reach nothing there; `i` in it types into it |
@@ -79,6 +81,7 @@ The same in JSON:
 | `ssh.program` | `ssh` | the ssh to run |
 | `ssh.config` | the user's own | `ssh -F`; an absolute path |
 | `ssh.identity` | the user's keys | the key `ls`, `doctor` and the service log in with, and no agent; needed where the service runs without one, as under systemd. With it, ssh logs in by a key only: a host that wants hostbased or Kerberos besides refuses the login, and a key on a hardware token (PKCS11Provider) is not taken |
+| `sync.command` | unset (`none`) | the program that moves a session's files between machines for Continue here, a lease-based sync program, spoken to by two commands, never through a shell: `lease ID` and `wrap-strict --resume ID` (one that never forks); a name found on `PATH` or an absolute path. Unset, continuing a session of another machine is off. Continue here asks the lease first and says its answer in the panel; then it opens a tab in the same absolute folder on this machine (inside the home or a `new_roots` folder, not through a link) whose program is the strict wrap; a refusal stays on that tab's screen in words until a key. It needs each Claude pane's `@claude_session`, which your Claude Code hook sets for now |
 | `stale.after_s` | `600` | a host that has not answered for this long is off on its chip (`· off since HH:MM`); until then what it last said still holds (`◐ since HH:MM`, from the second poll it missed) (60 to 86400) |
 | `counts.stale_hosts` | `true` | whether what a stale host last said is in the counts of the bar and the panel |
 | `snooze.minutes` | `15` | how long `daneel snooze`, the panel's `z` and the tab menu take an ask off the queue (1 to 240) |

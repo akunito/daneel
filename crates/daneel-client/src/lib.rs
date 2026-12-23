@@ -12,10 +12,15 @@
 pub mod again;
 mod bar;
 pub mod clock;
+pub mod continue_here;
 mod desktop;
 mod doctor;
+pub mod ended;
 pub mod export;
 pub mod fix;
+pub mod folder;
+#[cfg(test)]
+mod folder_rules;
 pub mod lang;
 mod line;
 mod list;
@@ -35,6 +40,7 @@ pub use bar::{
     COUNTS as BAR_COUNTS, FORMAT as BAR_FORMAT, HOSTS as BAR_HOSTS, SEEN_HOOKS, VIEW_HEADER,
 };
 pub use clock::utc_offset;
+pub use daneel_proto::SessionId;
 pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
 pub use list::{list, picker};

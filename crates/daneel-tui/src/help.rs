@@ -54,6 +54,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
             e(T("a"), &t::NEXT_NEEDS_PREFIX, false),
             e(T("b"), &t::BACK_WHERE_BEGAN, false),
             e(D(Do::Missed), &t::MISSED_NOTIFICATIONS, true),
+            e(D(Do::Ended), &t::ENDED_SESSIONS, true),
             e(D(Do::Undo), &t::UNDO_LAST, true),
         ],
     ),
@@ -64,7 +65,7 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
             e(D(Do::Peek), &t::PEEK_NO_TAB, true),
             e(D(Do::Move), &t::MOVE_TO_HELP, false),
             e(D(Do::Fork), &t::FORK_HERE_HELP, false),
-            e(D(Do::Continue), &t::CONTINUE_HERE_HELP, false),
+            e(D(Do::Continue), &t::CONTINUE_HERE_HELP, true),
             e(T("T"), &t::TAKE_IT_OVER, false),
             e(D(Do::Rename), &t::RENAME_KEY, true),
             e(D(Do::Seen), &t::MARK_SEEN_KEY, true),
@@ -599,9 +600,11 @@ impl Panel {
                         Then::Stay
                     }
                     // the list of missed ones is under the help: ⏎ goes to its entry, and the queue's keys are not for it
-                    Some(d) if self.missed_open && d != Do::Undo => {
+                    Some(d) if (self.missed_open || self.ended_open) && d != Do::Undo => {
                         self.close_help();
-                        if d == Do::Open {
+                        if matches!(d, Do::Open | Do::Continue) && self.ended_open {
+                            self.ended_go()
+                        } else if d == Do::Open {
                             self.missed_go()
                         } else {
                             self.brief(t::BACK_TO_QUEUE.get().to_owned());

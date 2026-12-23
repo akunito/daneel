@@ -4,7 +4,7 @@ use crate::line::{Popup, ShellLine, TmuxLine, drawn};
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
-use daneel_proto::MIRROR_OPTION;
+use daneel_proto::{MIRROR_OPTION, SessionId};
 use daneel_transport::{local_tmux, local_tmux_opened_child};
 use std::fmt::Write;
 use std::time::Duration;
@@ -503,6 +503,58 @@ pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
     let program = std::env::current_exe().map_err(|_| "cannot tell where daneel is")?;
     let program = program.to_str().ok_or("cannot tell where daneel is")?;
     popup_later(config, &crate::menu::fix_popup(program, at, Some("panel")))
+}
+
+/// Continue here: the lease asked first (its answer is the panel's to say, and no tab opens), then one tmux call opens the tab whose program
+/// is the strict wrap, in the same folder here, checked as the agent's new checks one (folder.rs). The panel waits on the lease (at most
+/// continue_here's deadline).
+pub fn continue_later(
+    config: &Config,
+    id: &SessionId,
+    path: &str,
+) -> Result<(), std::borrow::Cow<'static, str>> {
+    let sync = config
+        .sync_command
+        .as_deref()
+        .ok_or("continuing is off: set sync.command")?;
+    // the other machine's absolute folder, never a `~` of it read with this login's home (tmux reports no `~` path: such a word is forged)
+    if !path.starts_with('/') {
+        return Err("that folder is not an absolute path".into());
+    }
+    let home = std::env::var("HOME").ok();
+    let roots = config
+        .hosts
+        .iter()
+        .find(|h| h.local)
+        .map_or(&[][..], |h| h.new_roots.as_slice());
+    let real =
+        crate::folder::check(path, "continue", home.as_deref(), roots).map_err(|r| match r {
+            crate::folder::Refused::NoFolder => "that folder does not exist here",
+            crate::folder::Refused::OutsideHome | crate::folder::Refused::NoAccess => {
+                "that folder is not in this login's home or a new root"
+            }
+            crate::folder::Refused::NoHome => "this login has no home",
+            _ => "that folder is refused",
+        })?;
+    // the same path, not one a link here leads to: the session belongs to that folder (the plan)
+    if real.to_str() != Some(path) {
+        return Err("that folder is a link here, not the same path".into());
+    }
+    crate::continue_here::ask(config, sync, id)?;
+    let c = client(config)?;
+    let argv = crate::folder::tab_argv(
+        &c.session,
+        &real,
+        "continue",
+        sync,
+        id,
+        &crate::continue_here::tab_end(),
+    )
+    .ok_or("that folder's name is not UTF-8 here")?;
+    let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+    local_tmux(config, &args, DEADLINE)
+        .map(drop)
+        .ok_or_else(|| "tmux did not open the tab".into())
 }
 
 /// Peek (board 45): `daneel peek` in a popup of the panel's client, once the panel is gone (one popup a client); `title` plain text, the
@@ -2090,6 +2142,8 @@ mod tests {
             stale: Stale::DEFAULT,
             down: None,
             missed: Vec::new(),
+            ended: Vec::new(),
+            ended_since: 0,
         }
     }
 

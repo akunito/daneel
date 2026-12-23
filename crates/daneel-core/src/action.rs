@@ -169,8 +169,8 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "panel.continue",
         args: &[],
-        risk: Risk::None,
-        summary: "continue the pane's session here (not built yet)",
+        risk: Risk::Confirm,
+        summary: "continue a session that ended on another machine here, in a new tab",
         panel: true,
     },
     Action {
@@ -185,6 +185,13 @@ pub static ACTIONS: &[Action] = &[
         args: &[],
         risk: Risk::None,
         summary: "the next pane",
+        panel: true,
+    },
+    Action {
+        id: "panel.ended",
+        args: &[],
+        risk: Risk::None,
+        summary: "the sessions that ended, in place of the queue",
         panel: true,
     },
     Action {

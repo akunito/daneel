@@ -34,6 +34,7 @@ crate::texts! {
     NEXT_NEEDS_PREFIX = "next that needs you (prefix a)", "siguiente pendiente (prefijo a)", "następny do zrobienia (prefiks a)";
     BACK_WHERE_BEGAN = "back where it began (prefix b)", "volver atrás (prefijo b)", "wróć na start (prefiks b)";
     MISSED_NOTIFICATIONS = "missed notifications", "avisos perdidos", "nieodebrane powiadomienia";
+    ENDED_SESSIONS = "ended sessions";
     UNDO_LAST = "undo the last snooze, seen, rename", "deshacer lo último: posponer, visto, renombrar", "cofnij ostatnie: odłożenie, widziane, zmianę nazwy";
 
     VIEW_ONLY_I_TYPES = "view only · i types into it", "solo ver · i escribe en él", "tylko podgląd · i pisze";

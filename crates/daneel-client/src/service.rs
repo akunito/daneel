@@ -52,6 +52,8 @@ struct Toasting {
     /// Board 47's list of what was shown as a toast or sent to the desktop, for the panel's `N`. A leaf lock: taken under a host's state, never
     /// the other way round.
     missed: Mutex<crate::missed::List>,
+    /// Continue here's: the sessions seen to end (ended.rs). A leaf lock, as `missed`.
+    ended: Mutex<crate::ended::List>,
 }
 
 impl Toasting {
@@ -301,6 +303,7 @@ pub fn serve(
         )),
         news: Mutex::new(Vec::new()),
         missed: Mutex::new(crate::missed::List::default()),
+        ended: Mutex::new(crate::ended::List::new(unix_now())),
     };
     // the notification's, and the bar's
     let (leaving, bar_leaving) = (
@@ -1036,6 +1039,12 @@ fn watch(
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
                 lock(&toasting.missed).seen(&host.name, &r);
+                lock(&toasting.ended).seen(
+                    &host.name,
+                    held.last.as_ref().map(|(b, _)| b),
+                    &r,
+                    unix_now(),
+                );
                 // ANSWER d5e (2): an ask or error that is new since the answer before is a toast; only when that answer is the one just
                 // before (audit: after an error, a park, a suspend it can be hours old, and every ask since would be replayed)
                 let news = if notify.tmux && fresh_before(&held, came_back, resumed) {
@@ -2018,8 +2027,17 @@ fn panel_text(
         let i = hosts.iter().position(|h| h.name == name)?;
         held[i].last.as_ref().map(|(r, _)| r)
     });
+    // an id live on any host's last answer is not ended, whichever host's list has it (audit: one host's answer alone was believed)
+    let ended = lock(&toasting.ended).to_json(|id| {
+        held.iter().any(|s| {
+            s.last
+                .as_ref()
+                .is_some_and(|(r, _)| r.panes.iter().any(|p| p.claude_session == id))
+        })
+    });
     if let Value::Object(o) = &mut wire {
         o.push(("missed".to_owned(), missed));
+        o.push(("ended".to_owned(), ended));
     }
     wire.to_string()
 }
@@ -2287,6 +2305,8 @@ mod tests {
             stale: crate::Stale::DEFAULT,
             down: None,
             missed: Vec::new(),
+            ended: Vec::new(),
+            ended_since: 0,
         };
         let asks = Some(AgentState::Blocked(daneel_core::state::Block::Unspecified));
         let here = [host(asks, 0)];
@@ -2688,6 +2708,7 @@ mod tests {
             queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
             news: Mutex::new(Vec::new()),
             missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -2759,6 +2780,7 @@ mod tests {
             queue: Mutex::new((crate::toast::Toasts::with([0; 4]), Vec::new())),
             news: Mutex::new(Vec::new()),
             missed: Mutex::new(crate::missed::List::default()),
+            ended: Mutex::new(crate::ended::List::new(0)),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),

@@ -40,6 +40,20 @@ crate::texts! {
     ORDER_SHORT = " · oldest first", " · por edad", " · najstarsze";
     /// the missed list when nothing was missed
     NOTHING_MISSED = "nothing missed", "nada perdido", "nic nieodebranego";
+    /// the title of the ended list when nothing is listed and a state is not known
+    ENDED = "ended";
+    /// the title of the ended list; {0}: how many
+    ENDED_COUNT = "ended · {0}";
+    /// under the ended list's title; {0}: HH:MM since when the service has seen sessions end
+    ENDED_NOTE_SINCE = "seen ending since {0} · a restart forgets";
+    /// the same, the service not saying since when
+    ENDED_NOTE = "seen ending · a restart forgets";
+    /// the empty ended list; {0}: HH:MM
+    NONE_ENDED_SINCE = "none seen ending since {0}";
+    /// the empty ended list, the service not saying since when
+    NONE_ENDED = "this service keeps no list of the sessions that ended";
+    /// the ended list's footer hint beside ⏎
+    CONTINUE_HINT = "continue";
     /// a missed entry whose pane is gone; {0}: its kind (asks, error, done)
     GONE_AFTER = "{0} · gone", "{0} · fuera", "{0} · nie ma";
     /// a missed entry whose state changed since; {0}: its kind, {1}: its state now

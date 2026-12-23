@@ -6,6 +6,7 @@ use daneel_core::theme;
 use daneel_i18n::panelview as pv;
 use daneel_i18n::rowmenu::{NOT_BUILT, SAVED_TO};
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 const fn ink(fg: u32) -> Style {
@@ -131,7 +132,12 @@ impl Panel {
             f.paint(y, on(text_style(), theme::panel()));
         }
         // board 48: under 80 columns the filter row shows only while a filter is typed or set
-        let search = w >= 80 || self.typing || self.narrowed() || self.help || self.missed_open;
+        let search = w >= 80
+            || self.typing
+            || self.narrowed()
+            || self.help
+            || self.missed_open
+            || self.ended_open;
         let head = if h >= 10 && w >= 30 {
             2 + usize::from(search)
         } else {
@@ -157,6 +163,8 @@ impl Panel {
             self.help_text(&mut f, head, body);
         } else if self.missed_open {
             self.missed_list(&mut f, head, body);
+        } else if self.ended_open {
+            self.ended_list(&mut f, head, body);
         } else {
             self.list(&mut f, head, body);
         }
@@ -165,7 +173,7 @@ impl Panel {
         }
         if self.help {
             self.rows.fill(None);
-        } else if !self.missed_open {
+        } else if !self.missed_open && !self.ended_open {
             self.row_menu(&mut f, head);
         }
         if foot > 0 {
@@ -196,6 +204,7 @@ impl Panel {
             && h >= 16 + self.preview_lines
             && !self.help
             && !self.missed_open
+            && !self.ended_open
     }
 
     /// Board 29: the selected pane's menu, a box over the list under its row, or above it where there is no room below. Where neither has
@@ -222,9 +231,7 @@ impl Panel {
                             (
                                 it.key.to_owned(),
                                 it.label,
-                                it.why
-                                    .or((it.key.is_empty())
-                                        .then_some(std::borrow::Cow::Borrowed(""))),
+                                it.why.or((it.key.is_empty()).then_some(Cow::Borrowed(""))),
                             )
                         })
                     })
@@ -457,6 +464,17 @@ impl Panel {
             f.put(ex, 0, "esc ", text_style(), 4);
             return;
         }
+        if self.ended_open {
+            let n = self.ended_rows.len();
+            let t = match self.trouble {
+                Some(_) if n == 0 => pv::ENDED.get().to_owned(),
+                _ => pv::ENDED_COUNT.fill(&[&n]).to_string(),
+            };
+            f.put(x, 0, &t, text_style(), f.width());
+            let ex = f.width().saturating_sub(5);
+            f.put(ex, 0, "esc ", text_style(), 4);
+            return;
+        }
         let all = || self.hosts.iter().filter(|h| h.counts());
         // Snoozed: off the queue (board Panel counts it out of "need you", and shows it).
         let need = all().flat_map(|h| &h.panes).filter(|p| queued(p)).count();
@@ -531,6 +549,17 @@ impl Panel {
         let w = f.width();
         // the filter does not reach the list of missed ones: its row stays empty
         if self.missed_open && !self.help {
+            return;
+        }
+        // there the ended list says what it is
+        if self.ended_open && !self.help {
+            let since = self.ended_since();
+            let note = if since == 0 {
+                Cow::Borrowed(pv::ENDED_NOTE.get())
+            } else {
+                Cow::Owned(pv::ENDED_NOTE_SINCE.fill(&[&self.clock(since)]).to_string())
+            };
+            f.put(1, y, &note, faint_style(), w.saturating_sub(1));
             return;
         }
         if self.help {
@@ -863,6 +892,77 @@ impl Panel {
                 let x = f.put(11, y, place, name, w.saturating_sub(11));
                 f.put(x + 2, y, &words, faint_style(), w.saturating_sub(x + 2));
             }
+        }
+    }
+
+    /// `at` (unix seconds) as HH:MM here.
+    fn clock(&self, at: i64) -> String {
+        let secs = (at + self.utc_offset).rem_euclid(86_400);
+        format!("{:02}:{:02}", secs / 3600, secs / 60 % 60)
+    }
+
+    /// The sessions the service saw end, newest first: `16:41  laptop api  /srv/example`. Under 56 columns an entry is two rows, as a missed
+    /// one is, the folder under it.
+    fn ended_list(&mut self, f: &mut Frame, above: usize, body: usize) {
+        let (w, n) = (f.width(), self.ended_rows.len());
+        if n == 0 {
+            let since = self.ended_since();
+            let t = match self.trouble {
+                Some(t) => Cow::Borrowed(t),
+                None if since == 0 => Cow::Borrowed(pv::NONE_ENDED.get()),
+                None => Cow::Owned(pv::NONE_ENDED_SINCE.fill(&[&self.clock(since)]).to_string()),
+            };
+            f.put(1, above, &t, faint_style(), w);
+            return;
+        }
+        let tall = if w < 56 { 2 } else { 1 };
+        let room = body / tall;
+        if room == 0 {
+            return;
+        }
+        let at = self.ended_cur.at().min(n - 1);
+        self.page = room;
+        self.ended_top = self.ended_top.min(at).max((at + 1).saturating_sub(room));
+        self.ended_top = self.ended_top.min(n.saturating_sub(room));
+        for (row, &(h, e)) in self
+            .ended_rows
+            .iter()
+            .enumerate()
+            .skip(self.ended_top)
+            .take(room)
+        {
+            let y = above + (row - self.ended_top) * tall;
+            let (host, e) = (&self.hosts[h], &self.hosts[h].ended[e]);
+            if row == at {
+                for r in 0..tall {
+                    f.paint(y + r, on(text_style(), theme::selected()));
+                }
+                f.put(0, y, theme::glyph("◆"), own_style(), 1);
+            }
+            f.put(2, y, &self.clock(e.at), faint_style(), 5);
+            let room = w.saturating_sub(9);
+            let x = f.put(9, y, self.label(&host.name), faint_style(), room);
+            // another machine's name never takes the folder's room: on one line it has 24 columns at most, half of what is left if less
+            // (audit: a long one hid the folder, and blanks in it could draw a folder of its own)
+            let left = w.saturating_sub(x + 1);
+            let name_room = if w < 56 {
+                left
+            } else {
+                left.min(24).min(left / 2)
+            };
+            let x = f.put(x + 1, y, &e.window_name, head_style(), name_room);
+            let (x, y) = if w < 56 { (9, y + 1) } else { (x + 2, y) };
+            let room = w.saturating_sub(x);
+            // the folder's end says which it is
+            let (x, room) = if columns(&e.path) > room {
+                (
+                    f.put(x, y, "…", faint_style(), room),
+                    room.saturating_sub(1),
+                )
+            } else {
+                (x, room)
+            };
+            f.put(x, y, tail(&e.path, room), faint_style(), room);
         }
     }
 
@@ -1527,6 +1627,37 @@ impl Panel {
             };
             for (k, label) in [
                 (self.key_of("open"), daneel_i18n::newsession::GO_TO_IT.get()),
+                (arrows, pv::CHOOSE_HINT.get()),
+                (back, pv::BACK_HINT.get()),
+            ] {
+                if !k.is_empty() && x + columns(&k) + 1 + columns(label) < w {
+                    x = hint(f, x, y, &k, label);
+                }
+            }
+            return;
+        }
+        if self.ended_open {
+            let (up, down) = (self.key_of("up"), self.key_of("down"));
+            let arrows = if up == "Up" && down == "Down" {
+                theme::glyph("↑↓").to_owned()
+            } else {
+                format!("{up}{down}")
+            };
+            let back = if self.has_key("close", "Esc") {
+                "esc".to_owned()
+            } else {
+                self.key_of("ended")
+            };
+            for (k, label) in [
+                // no ⏎ continue offered where continuing is off (audit)
+                (
+                    if self.continues {
+                        self.key_of("open")
+                    } else {
+                        String::new()
+                    },
+                    pv::CONTINUE_HINT.get(),
+                ),
                 (arrows, pv::CHOOSE_HINT.get()),
                 (back, pv::BACK_HINT.get()),
             ] {
@@ -3156,6 +3287,122 @@ mod tests {
         p.missed_open = false;
         p.key(Key::Char('N'));
         assert_ne!(p.key(Key::Enter), Then::Stay);
+    }
+
+    const ENDED_A: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+    const ENDED_B: &str = "1f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+
+    /// Two hosts, each with a session that ended (host-b's later), the service seeing since 14:00.
+    fn ended_answer(since: i64, entries: bool) -> String {
+        let item = |host: &str, id: &str, name: &str, at: i64| {
+            format!(
+                r#"{{"host":"{host}","id":"{id}","window_name":"{name}","path":"/srv/example/{name}","at":{at}}}"#
+            )
+        };
+        let items = if entries {
+            [
+                item("host-a", ENDED_A, "api", 55_000),
+                item("host-b", ENDED_B, "web", 58_000),
+            ]
+            .join(",")
+        } else {
+            String::new()
+        };
+        let host = |h: &str| {
+            format!(
+                r#"{{"host":"{h}","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[]}}"#
+            )
+        };
+        format!(
+            r#"{{"hosts":[{},{}],"ended":{{"since":{since},"items":[{items}]}}}}"#,
+            host("host-a"),
+            host("host-b")
+        )
+    }
+
+    #[test]
+    fn e_lists_what_ended_newest_first_and_enter_continues() {
+        use daneel_term::Key;
+        let mut p = with(&ended_answer(50_400, true));
+        p.continues = true;
+        assert_eq!(p.key(Key::Char('E')), crate::model::Then::Stay);
+        let t = text(&mut p, 100, 30);
+        let lines: Vec<String> = t
+            .lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        assert!(lines[0].contains("ended · 2"), "{t}");
+        assert!(
+            lines[1].contains("seen ending since 14:00 · a restart forgets"),
+            "{t}"
+        );
+        let rows: Vec<&str> = lines
+            .iter()
+            .map(|l| l.trim_start_matches('◆').trim_start())
+            .filter(|l| l.starts_with(char::is_numeric))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                "16:06 host-b web /srv/example/web",
+                "15:16 host-a api /srv/example/api"
+            ],
+            "{t}"
+        );
+        // the first row, host-b's: continued; host-a's is this machine's own (the panel is host-a): refused with the row menu's words
+        let b = crate::model::Then::Continue {
+            host: "host-b".to_owned(),
+            id: daneel_client::SessionId::parse(ENDED_B).expect("an id"),
+            path: "/srv/example/web".to_owned(),
+        };
+        assert_eq!(p.key(Key::Enter), b);
+        assert_eq!(p.key(Key::Char('c')), b, "`c` too");
+        p.key(Key::Down);
+        assert_eq!(p.key(Key::Enter), crate::model::Then::Stay);
+        assert_eq!(p.message.as_deref(), Some("it is here already"));
+        p.key(Key::Up);
+        // news that puts a newer entry first: the chosen one stays chosen (audit: the same answer again proved nothing)
+        let newer = ended_answer(50_400, true).replacen(
+            r#""items":["#,
+            r#""items":[{"host":"host-b","id":"2f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","window_name":"db","path":"/srv/example/db","at":59000},"#,
+            1,
+        );
+        assert!(newer.contains("/srv/example/db"), "{newer}");
+        p.news(
+            from_wire(&daneel_json::parse(&newer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        assert_eq!(p.key(Key::Enter), b);
+        p.continues = false;
+        assert_eq!(p.key(Key::Enter), crate::model::Then::Stay);
+        assert_eq!(
+            p.message.as_deref(),
+            Some("continuing is off: set sync.command")
+        );
+        for back in [Key::Esc, Key::Char('E')] {
+            p.ended_show();
+            assert_eq!(p.key(back), crate::model::Then::Stay, "{back:?}");
+            assert!(!p.ended_open, "{back:?}");
+        }
+        // q closes the panel, as in the missed list
+        p.ended_show();
+        assert_eq!(p.key(Key::Char('q')), crate::model::Then::Close);
+    }
+
+    #[test]
+    fn an_empty_ended_list_says_since_when() {
+        use daneel_term::Key;
+        for (since, said) in [
+            (50_400, "none seen ending since 14:00"),
+            (0, "this service keeps no list of the sessions that ended"),
+        ] {
+            let mut p = with(&ended_answer(since, false));
+            p.key(Key::Char('E'));
+            let t = text(&mut p, 100, 30);
+            let row = t.lines().find(|l| l.contains(said)).expect("said");
+            assert_eq!(row.trim(), said, "{t}");
+            assert_eq!(p.key(Key::Enter), crate::model::Then::Stay, "nothing there");
+        }
     }
 
     /// An empty list says so, and the queue's footer has no `N missed`.

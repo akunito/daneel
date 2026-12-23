@@ -28,9 +28,10 @@ crate::texts! {
     PANEL_CLOSE = "close the panel", "cerrar el tablero", "zamknij tablicę";
     /// the tab is a view: the pane's home is another machine
     PANEL_CLOSE_VIEW = "close the tab that shows the pane here (a view of another machine's)", "cerrar la pestaña que muestra aquí el panel (una vista del panel de otro equipo)", "zamknij kartę pokazującą tutaj panel (widok panelu z innego komputera)";
-    PANEL_CONTINUE = "continue the pane's session here (not built yet)", "continuar aquí la sesión del panel (aún no disponible)", "kontynuuj tutaj sesję panelu (jeszcze niedostępne)";
+    PANEL_CONTINUE = "continue a session that ended on another machine here, in a new tab";
     PANEL_COPY_ID = "copy the pane's target id (host/server/pane)", "copiar el id de destino del panel (equipo/servidor/panel)", "kopiuj id celu panelu (komputer/serwer/panel)";
     PANEL_DOWN = "the next pane", "el siguiente panel", "następny panel";
+    PANEL_ENDED = "the sessions that ended, in place of the queue";
     PANEL_EXPORT = "export the pane", "exportar el panel", "eksportuj panel";
     PANEL_FILTER = "only show what contains a text", "mostrar solo lo que contiene un texto", "pokaż tylko to, co zawiera tekst";
     PANEL_FIRST = "the first pane", "el primer panel", "pierwszy panel";
@@ -97,6 +98,7 @@ pub static BY_ACTION: &[(&str, &crate::T)] = &[
     ("panel.continue", &PANEL_CONTINUE),
     ("panel.copy_id", &PANEL_COPY_ID),
     ("panel.down", &PANEL_DOWN),
+    ("panel.ended", &PANEL_ENDED),
     ("panel.export", &PANEL_EXPORT),
     ("panel.filter", &PANEL_FILTER),
     ("panel.first", &PANEL_FIRST),

@@ -28,6 +28,8 @@ pub struct Config {
     pub ssh_config: Option<String>,
     /// The key the poller logs in with, instead of whatever the user's agent holds.
     pub ssh_identity: Option<String>,
+    /// What moves a session's files between machines (sync.command), a lease-based sync program; none: continuing is off
+    pub sync_command: Option<String>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -452,6 +454,23 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ));
     }
 
+    let y = t.table("sync")?;
+    y.only(&keys::under("sync"))?;
+    // "none", the docs' word for unset, is unset (audit: it turned continuing on)
+    let sync_command = y
+        .str("command")?
+        .filter(|c| *c != "none")
+        .map(str::to_owned);
+    // a name found on PATH, or an absolute path: a relative one would be found from the project folder the tab runs in (audit)
+    if sync_command.as_deref().is_some_and(|c| {
+        bad_word(c) || c.ends_with(';') || (c.contains('/') && !c.starts_with('/'))
+    }) {
+        return Err(invalid(
+            "sync.command",
+            "must be a program name or an absolute path",
+        ));
+    }
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -746,6 +765,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ssh_program,
         ssh_config,
         ssh_identity,
+        sync_command,
         log_level,
         tmux_socket,
         tmux_push,

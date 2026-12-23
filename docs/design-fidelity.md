@@ -150,7 +150,7 @@ The marks and the colours are those of the picture, in one place for what Daneel
 | `keys 38 fields · prefix, root, panel and phone keys` | `keys N fields · panel keys`: the groups that exist | The prefix, root and phone groups, with their keys |
 | A key that is also tmux-yank's: `y is tmux-yank's` | No | The prefix and root keys are the Nix module's; they are read here only when daneel owns them |
 | `panel · panel.keys.*  apply: open · dim = not built yet · vim keys in grey` | Yes, above the first panel key; a narrow popup keeps the part that fits | |
-| Actions that are not built, dim | Yes, where there is room: `move`, `fork`, `continue`, `wake` with their keys, dim, below the panel keys; where the list is cut they are counted in its `↓ N more` line. Every built action has a registry key (`panel.keys.menu`, `rename`, `export`, `copy_id`, `host`, `close_view`, `missed`, `new`, `view`, `peek` too); those not built have none | The actions themselves |
+| Actions that are not built, dim | Yes, where there is room: `move`, `fork`, `wake` with their keys, dim, below the panel keys; where the list is cut they are counted in its `↓ N more` line. Every built action has a registry key (`panel.keys.menu`, `rename`, `export`, `copy_id`, `host`, `close_view`, `missed`, `new`, `view`, `peek` too); those not built have none | The actions themselves |
 | A refused capture: `snooze: tried x · ✗ x is also the key of panel.keys.seen · refused, z kept` | Yes, for a key another action holds in a file that cannot be written and for a key that cannot be one | |
 | `PHONE.FKEYS  F1 next  F2 panel  F3 back  shared` | No | The phone's keys: the phone phase |
 | `keys check  live · daneel keys check` | Yes | |

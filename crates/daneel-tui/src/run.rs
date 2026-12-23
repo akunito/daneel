@@ -50,6 +50,7 @@ fn configure(panel: &mut Panel, config: &Config) {
         .filter_map(|h| Some((h.name.clone(), h.alias.clone()?)))
         .collect();
     panel.snooze_minutes = config.snooze_minutes;
+    panel.continues = config.sync_command.is_some();
     panel.preview_lines = usize::from(config.open.preview_lines);
     panel.show_shells(config.open.show_shells);
     panel.streamed(
@@ -328,6 +329,12 @@ pub fn run(
                         Then::MissedDone(ids) => {
                             // not told: the list goes on at the next start of the service, which forgets it anyway
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
+                        }
+                        Then::Continue { id, path, .. } => {
+                            match own::continue_later(&mine, &id, &path) {
+                                Ok(()) => return Ok(()),
+                                Err(why) => panel.say(why),
+                            }
                         }
                         Then::PeekAt {
                             host,

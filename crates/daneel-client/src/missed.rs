@@ -246,7 +246,7 @@ impl List {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use daneel_proto::{Agent, Pane, Server};
 

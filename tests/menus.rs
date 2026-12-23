@@ -63,6 +63,8 @@ fn host(name: &str, health: Health, age: Option<u64>, panes: Vec<PaneRow>) -> Ho
         stale: Stale::DEFAULT,
         down: None,
         missed: Vec::new(),
+        ended: Vec::new(),
+        ended_since: 0,
     }
 }
 

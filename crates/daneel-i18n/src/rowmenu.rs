@@ -39,6 +39,18 @@ crate::texts! {
 
     /// beside an item that does nothing yet, dim
     NOT_BUILT = "not built yet", "aún no disponible", "jeszcze niedostępne";
+    /// why Continue here is dim: no sync.command in the configuration
+    CONTINUING_IS_OFF = "continuing is off: set sync.command";
+    /// why Continue here is dim on an OpenCode pane
+    OPENCODE_NEVER_COPIED = "OpenCode sessions are never copied";
+    /// why Continue here is dim on this machine's pane
+    HERE_ALREADY = "it is here already";
+    /// why Continue here is dim: the host does not answer now
+    ASLEEP = "asleep: its session may still be open";
+    /// why Continue here is dim: an agent runs in the pane
+    OPEN_THERE = "open there";
+    /// why Continue here is dim: the pane has no session id
+    NO_SESSION = "no session to continue";
     /// the line under the export items, before the folder
     SAVED_TO = "saved to ", "se guarda en ", "zapisywane w ";
     /// why an item is dim: the host answers but has no tmux server

@@ -34,6 +34,12 @@ fn config_defaults_and_values() {
         (c.ssh_program.as_str(), c.ssh_config.as_deref(), c.log_level),
         ("ssh", None, Level::Info)
     );
+    // continuing a session of another machine is off until a sync program is named
+    assert_eq!(c.sync_command, None);
+    let y = cfg(r#"{"hosts":{"host-a":{}},"sync":{"command":"/opt/sync-tool"}}"#).expect("valid");
+    assert_eq!(y.sync_command.as_deref(), Some("/opt/sync-tool"));
+    let n = cfg(r#"{"hosts":{"host-a":{}},"sync":{"command":"none"}}"#).expect("valid");
+    assert_eq!(n.sync_command, None);
     let h: Vec<_> = c
         .hosts
         .iter()
@@ -111,6 +117,11 @@ fn config_errors_name_the_key() {
         (r#"{"ssh":{"identity":"key"}}"#, "ssh.identity"),
         (r#"{"ssh":{"identity":"/a%h"}}"#, "ssh.identity"),
         (r#"{"ssh":{"program":"-x"}}"#, "ssh.program"),
+        (r#"{"sync":{"command":""}}"#, "sync.command"),
+        (r#"{"sync":{"command":"-x"}}"#, "sync.command"),
+        (r#"{"sync":{"command":"bin/sync"}}"#, "sync.command"),
+        (r#"{"sync":{"command":"/opt/sync;"}}"#, "sync.command"),
+        (r#"{"sync":{"command":"sync-tool","x":1}}"#, "sync.x"),
         ("{\"ssh\":{\"config\":\"/a\\u0000\"}}", "ssh.config"),
         (
             r#"{"hosts":{"host-a":{"ssh":"me@-oProxyCommand=x"}}}"#,

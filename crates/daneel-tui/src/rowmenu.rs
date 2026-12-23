@@ -4,7 +4,7 @@
 use crate::model::{Named, Panel, Then, with_name};
 use crate::rename::{Done, Rename};
 use daneel_client::menu::{HostState, state_of};
-use daneel_client::panel::{HostPanes, PaneRow, ServerId};
+use daneel_client::panel::{AGENT_COMMANDS, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::Do;
 use daneel_core::state::AgentState;
 use daneel_i18n::rowmenu as t;
@@ -136,6 +136,47 @@ pub(crate) fn label(d: Do, p: &PaneRow, snooze_minutes: i64, shown: &str) -> Cow
 }
 
 impl Panel {
+    /// Why a session of `h` cannot be continued here, or `None`: the one reason of the row menu (`pane`, its row) and of the ended list's
+    /// Enter (no pane), so that the two never differ (audit). Built nothing: drawn twice a second.
+    pub(crate) fn continue_why(
+        &self,
+        h: &HostPanes,
+        id: Option<&daneel_client::SessionId>,
+        pane: Option<&PaneRow>,
+    ) -> Option<&'static str> {
+        if !self.continues {
+            return Some(t::CONTINUING_IS_OFF.get());
+        }
+        if pane.is_some_and(|p| p.command == "opencode") {
+            return Some(t::OPENCODE_NEVER_COPIED.get());
+        }
+        if self.here(h) {
+            return Some(t::HERE_ALREADY.get());
+        }
+        // a suspended machine can still have that Claude open
+        if !matches!(state_of(h, self.own.name.as_deref()), HostState::Online) {
+            return Some(t::ASLEEP.get());
+        }
+        let open = |p: &PaneRow| {
+            AGENT_COMMANDS.contains(&p.command.as_str())
+                || matches!(p.state, Some(AgentState::Working | AgentState::Blocked(_)))
+        };
+        if pane.is_some_and(open) {
+            return Some(t::OPEN_THERE.get());
+        }
+        let Some(id) = id else {
+            return Some(t::NO_SESSION.get());
+        };
+        // the same session on any other pane of any host, this machine's included, whatever its command: a continued tab's pane says
+        // daneel or claude, idle or done, and is live all the same (audit: the session was continued twice here)
+        let elsewhere = self.hosts.iter().any(|o| {
+            o.panes.iter().any(|q| {
+                q.claude_session.as_ref() == Some(id) && !pane.is_some_and(|p| std::ptr::eq(p, q))
+            })
+        });
+        elsewhere.then_some(t::OPEN_THERE.get())
+    }
+
     fn here(&self, h: &HostPanes) -> bool {
         self.own.name.as_deref() == Some(h.name.as_str())
     }
@@ -256,6 +297,9 @@ impl Panel {
             // a remote export goes over ssh: not to a host that does not answer (audit D4c: it froze the panel until ssh gave up)
             Do::Export => self.unreachable(h),
             Do::Host => None,
+            Do::Continue => self
+                .continue_why(h, p.claude_session.as_ref(), Some(p))
+                .map(Cow::Borrowed),
             // no wake address in the configuration yet (hosts.<n>.wake)
             Do::Wake if here => Some(Cow::Borrowed(t::MACHINE_YOU_ARE_ON.get())),
             Do::Wake if state_of(h, None) == HostState::Online => Some(Cow::Owned(
@@ -329,6 +373,11 @@ impl Panel {
                     h.name, s.pid, s.start_time, p.pane_id
                 )))
             }
+            Do::Continue => then(Then::Continue {
+                host: h.name.clone(),
+                id: p.claude_session?,
+                path: p.path.clone(),
+            }),
             Do::CloseView => then(Then::CloseView {
                 host: h.name.clone(),
                 server: server?,
@@ -848,6 +897,7 @@ mod tests {
                 home: None,
             },
         );
+        p.continues = true;
         p.news(
             from_wire(&daneel_json::parse(ANSWER).expect("JSON")).expect("an answer"),
             0,
@@ -903,7 +953,7 @@ mod tests {
             why(&p, Do::Wake).as_deref(),
             Some("it is the machine you are on")
         );
-        for d in [Do::Move, Do::Fork, Do::Continue] {
+        for d in [Do::Move, Do::Fork] {
             assert_eq!(why(&p, d), not_built, "{d:?}");
         }
         // Peek of this machine's pane: its built-in agent shows it
@@ -979,6 +1029,107 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("host-c 1 notes · off"), "{t}");
+    }
+
+    /// Continue here's reasons, the first that holds: each case also holds every later one that it can.
+    #[test]
+    fn a_session_live_on_another_pane_is_not_continued_whatever_its_command() {
+        // the killed Claude's shell keeps its id; another pane carries it too, a continued tab, idle, its command daneel's (audit: it was
+        // continued twice, since only an agent's command or a busy state counted)
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let pane = |n: i64, command: &str, state: &str| {
+            format!(
+                r#"{{"session":"s","window":{n},"pane_id":{n},"window_name":"w","command":"{command}","state":"{state}","path":"/srv/example","title":"","claude_session":"{ID}"}}"#
+            )
+        };
+        let answer = format!(
+            r#"{{"hosts":[{{"host":"host-b","current":true,"age_ms":1,"server":{{"pid":1,"start_time":2}},"panes":[{},{}]}}]}}"#,
+            pane(3, "bash", "done"),
+            pane(4, "daneel", "idle")
+        );
+        let mut p = panel();
+        p.continues = true;
+        p.news(
+            from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+            0,
+        );
+        p.cur.meant();
+        let (h, q) = p.selected().expect("a row");
+        assert_eq!(q.pane_id, 3, "the shell's row");
+        let _ = h;
+        assert_eq!(why(&p, Do::Continue), Some(t::OPEN_THERE.en.to_owned()));
+    }
+
+    #[test]
+    fn continue_here_says_why_in_order() {
+        const ID: &str = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let row = |host: &str, command: &str, id: Option<&str>, continues: bool| {
+            let pane = |n: i64| {
+                let id = id.map_or("null".to_owned(), |i| format!("\"{i}\""));
+                format!(
+                    r#"{{"session":"s","window":1,"pane_id":{n},"window_name":"w","command":"{command}","state":"done","path":"/srv/example","title":"","claude_session":{id}}}"#
+                )
+            };
+            let health = if host == "host-c" {
+                r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#
+            } else {
+                r#""age_ms":1"#
+            };
+            let answer = format!(
+                r#"{{"hosts":[{{"host":"{host}","current":true,{health},"server":{{"pid":1,"start_time":2}},"panes":[{}]}}]}}"#,
+                pane(3)
+            );
+            let mut p = panel();
+            p.continues = continues;
+            p.news(
+                from_wire(&daneel_json::parse(&answer).expect("JSON")).expect("an answer"),
+                0,
+            );
+            p
+        };
+        let said = |p: &Panel| why(p, Do::Continue);
+        let is = |t: &daneel_i18n::T| Some(t.en.to_owned());
+        assert_eq!(
+            said(&row("host-a", "opencode", None, false)),
+            is(&t::CONTINUING_IS_OFF)
+        );
+        assert_eq!(
+            said(&row("host-a", "opencode", None, true)),
+            is(&t::OPENCODE_NEVER_COPIED)
+        );
+        assert_eq!(
+            said(&row("host-a", "claude", None, true)),
+            is(&t::HERE_ALREADY)
+        );
+        assert_eq!(said(&row("host-c", "claude", None, true)), is(&t::ASLEEP));
+        // a shell with an id on a host that does not answer: never offered
+        assert_eq!(said(&row("host-c", "bash", Some(ID), true)), is(&t::ASLEEP));
+        assert_eq!(
+            said(&row("host-b", "claude", None, true)),
+            is(&t::OPEN_THERE)
+        );
+        assert_eq!(
+            said(&row("host-b", "bwrap", Some(ID), true)),
+            is(&t::OPEN_THERE)
+        );
+        assert_eq!(said(&row("host-b", "bash", None, true)), is(&t::NO_SESSION));
+        let mut p = row("host-b", "bash", Some(ID), true);
+        // the helper's first answer had another row selected
+        p.cur.meant();
+        assert!(p.selected().is_some());
+        assert_eq!(said(&p), None);
+        assert_eq!(
+            p.key(Key::Char('c')),
+            Then::Continue {
+                host: "host-b".to_owned(),
+                id: daneel_client::SessionId::parse(ID).expect("an id"),
+                path: "/srv/example".to_owned(),
+            }
+        );
+        // from the menu too, which closes
+        p.key(Key::Char('.'));
+        assert!(matches!(p.key(Key::Char('c')), Then::Continue { .. }));
+        assert!(p.menu.is_none());
     }
 
     /// Every item's key on the list too; a dim one says why, for a while.

@@ -34,6 +34,8 @@ pub enum Do {
     CloseView,
     /// Board 47: the notifications that were missed, in place of the queue.
     Missed,
+    /// Continue here's list: the sessions the service saw end, in place of the queue.
+    Ended,
     /// Board 46: a new session, on the selected row's host and in its folder.
     New,
     /// Item 14 (decided 2026-12-22): the last snooze, seen or rename done from the panel, for 30 s.
@@ -78,6 +80,7 @@ const ALL: &[Entry] = &[
     (Do::Wake, "wake", &["w"], &[]),
     (Do::CloseView, "close_view", &["X"], &[]),
     (Do::Missed, "missed", &["N"], &[]),
+    (Do::Ended, "ended", &["E"], &[]),
     (Do::New, "new", &["n"], &[]),
     (Do::Undo, "undo", &["u"], &[]),
 ];
@@ -319,6 +322,7 @@ mod tests {
                 ("w", Do::Wake),
                 ("X", Do::CloseView),
                 ("N", Do::Missed),
+                ("E", Do::Ended),
                 ("n", Do::New),
                 ("u", Do::Undo),
             ] {

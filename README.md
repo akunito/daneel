@@ -86,7 +86,7 @@ New in this project:
 <table>
   <tr>
     <td width="50%"><img src="docs/img/move.png" alt="A move in progress at step 5 of 9 with a handoff card, and a move refused because the agent is busy"><br><sub><b>Move</b> — nine visible steps, refused while the agent is busy or the input box is not empty</sub></td>
-    <td width="50%"><img src="docs/img/continue.png" alt="The panel on laptop while desk sleeps: wake desk, sessions that can continue here, a held lease and a handoff card"><br><sub><b>Continue here</b> — the desktop sleeps; the sessions it released continue on the laptop</sub></td>
+    <td width="50%"><img src="docs/img/continue.png" alt="The panel on laptop after desk ended its sessions: wake desk, sessions that can continue here, a held lease and a handoff card"><br><sub><b>Continue here</b> — the desktop ended its sessions; they continue on the laptop</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/img/fork.png" alt="Dialog for a session already open on laptop: view from here, take it over, or open a named copy"><br><sub><b>Already open elsewhere</b> — view it, take it over, or open a named copy</sub></td>
@@ -163,7 +163,7 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (tested in the lab only so far) |
 | In the panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | new session on… / rename / export… / copy its id |
 | In the panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | mark seen / snooze / missed notifications |
-| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only (what is not built yet is dim: <kbd>m</kbd> move, <kbd>c</kbd> continue, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
+| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only, <kbd>E</kbd> the sessions that ended (what is not built yet is dim: <kbd>m</kbd> move, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
 | On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
 
 Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
@@ -200,7 +200,7 @@ For Claude Code sessions. Before anything moves, Daneel checks that the agent is
 
 <p align="center"><img src="docs/diagrams/shutdown-continue.svg" width="880" alt="desk shuts down and uploads its three sessions; they reopen as tabs on laptop while laptop's own sessions keep running"></p>
 
-When a machine shuts down, its Claude Code sessions close and the sync uploads them and releases their leases. Your other machines show it as asleep or off, with the time of its last snapshot, and offer *continue here* for each released session; the ones you pick reopen as new tabs with the same session ids. A session whose lease is still held (it was working at shutdown) is not taken: you wake the machine or open a named copy.
+When you end a Claude Code session on one machine, or close its tab, the sync uploads it and releases its lease, and your other machines list it among the sessions seen to end, with *continue here*; the ones you pick reopen as new tabs with the same session ids. The list is what each machine's service saw end since it started (it says since when), so a session that ended while nobody was watching, or before a restart, is not on it. A machine that is asleep or off is never continued from: a suspended machine may still have its sessions open, and its rows say so. A session whose lease is still held is not taken: you wake the machine or open a named copy.
 
 ### The same session on two machines
 

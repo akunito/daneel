@@ -952,6 +952,8 @@ mod tests {
             stale: Stale::DEFAULT,
             down: None,
             missed: Vec::new(),
+            ended: Vec::new(),
+            ended_since: 0,
         }
     }
 

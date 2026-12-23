@@ -1,5 +1,6 @@
 use crate::cursor::Cursor;
 use crate::erase::erase;
+use daneel_client::SessionId;
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
 use daneel_core::keymap::{Do, Keymap};
 use daneel_term::{Key, Style, styled};
@@ -130,6 +131,12 @@ pub enum Then {
     Hide(String, bool),
     /// Board 47: the list of missed ones was shown and is left; the service drops those entries (by id).
     MissedDone(Vec<u64>),
+    /// Continue here: that session, resumed on this machine; `path` is the other machine's word (ended.rs).
+    Continue {
+        host: String,
+        id: SessionId,
+        path: String,
+    },
     /// Item 14: `u`, within 30 s of what it undoes.
     Undo(Undo),
 }
@@ -319,6 +326,14 @@ pub struct Panel {
         std::time::Instant,
     )>,
     pub(crate) missed_top: usize,
+    /// `E`: the sessions the service saw end, in the queue's place.
+    pub(crate) ended_open: bool,
+    /// Newest first: host and entry, as indexes into `hosts`.
+    pub(crate) ended_rows: Vec<(usize, usize)>,
+    pub(crate) ended_cur: Cursor<(String, SessionId)>,
+    pub(crate) ended_top: usize,
+    /// `sync.command` is set: without it no session can be continued.
+    pub continues: bool,
     /// What `u` undoes and when it was done: only the last action, and none after one that cannot be undone.
     pub(crate) undo: Option<(std::time::Instant, Undo)>,
 }
@@ -379,6 +394,11 @@ impl Panel {
             missed_cur: Cursor::default(),
             acted: None,
             missed_top: 0,
+            ended_open: false,
+            ended_rows: Vec::new(),
+            ended_cur: Cursor::default(),
+            ended_top: 0,
+            continues: false,
         }
     }
 
@@ -424,6 +444,7 @@ impl Panel {
                 self.hay = hosts.iter().map(hay).collect();
                 self.hosts = hosts;
                 self.missed_arrange();
+                self.ended_arrange();
                 None
             }
             other => other.trouble(),
@@ -524,6 +545,9 @@ impl Panel {
         if self.missed_open {
             return self.missed_key(k);
         }
+        if self.ended_open {
+            return self.ended_key(k);
+        }
         if self.typing {
             let before = self.filter.clone();
             match k {
@@ -618,6 +642,7 @@ impl Panel {
             }
             Do::Help => self.help = true,
             Do::Missed => self.missed_show(),
+            Do::Ended => self.ended_show(),
             Do::Down => self.step(1),
             Do::Up => self.step(-1),
             Do::PageDown => self.page_step(true),
@@ -642,7 +667,7 @@ impl Panel {
             self.close_help();
             return Then::Stay;
         }
-        if self.missed_open {
+        if self.missed_open || self.ended_open {
             return Then::Stay;
         }
         let (x, y) = (usize::from(m.x), usize::from(m.y));
@@ -856,6 +881,11 @@ impl Panel {
         let missed = row.map(|&r| missed_id(&self.hosts, r));
         (queue.is_none() || queue.as_ref() == self.cur.on())
             && (!self.missed_open || missed.is_none() || missed.as_ref() == self.missed_cur.on())
+            && (!self.ended_open
+                || self
+                    .ended_rows
+                    .get(self.ended_cur.at())
+                    .is_none_or(|&r| self.ended_cur.on() == Some(&ended_id(&self.hosts, r))))
     }
 
     /// Another filter: the first match, unless what is selected is one too, and either was asked for.
@@ -1200,6 +1230,103 @@ impl Panel {
             }
         }
     }
+}
+
+impl Panel {
+    /// The sessions of every host, newest first.
+    fn ended_arrange(&mut self) {
+        self.ended_rows.clear();
+        for (h, host) in self.hosts.iter().enumerate() {
+            self.ended_rows
+                .extend((0..host.ended.len()).map(|e| (h, e)));
+        }
+        let hosts = &self.hosts;
+        // stable: the service's order among those of one time
+        self.ended_rows
+            .sort_by_key(|&(h, e)| std::cmp::Reverse(hosts[h].ended[e].at));
+        if self.ended_open {
+            let (hosts, rows) = (&self.hosts, &self.ended_rows);
+            self.ended_cur.follow(
+                |on| {
+                    rows.iter()
+                        .position(|&(h, e)| hosts[h].name == on.0 && hosts[h].ended[e].id == on.1)
+                },
+                |at| rows.len().checked_sub(1).map(|last| at.min(last)),
+                |i| rows.get(i).map(|&r| ended_id(hosts, r)),
+            );
+        }
+    }
+
+    pub(crate) fn ended_show(&mut self) {
+        if self.ended_open {
+            return;
+        }
+        self.ended_open = true;
+        self.ended_cur = Cursor::default();
+        self.ended_top = 0;
+        self.ended_arrange();
+    }
+
+    /// Since when the service has seen sessions end (unix seconds); 0: it does not say.
+    pub(crate) fn ended_since(&self) -> i64 {
+        self.hosts.iter().map(|h| h.ended_since).max().unwrap_or(0)
+    }
+
+    fn ended_key(&mut self, k: Key) -> Then {
+        let at = self.ended_cur.at();
+        let last = self.ended_rows.len().saturating_sub(1);
+        let page = self.page.saturating_sub(1).max(1);
+        let to = match with_name(k, |n| self.keys.find(n)) {
+            // as the missed list: Esc and E go back, q closes the panel
+            Some(Do::Close) if k != Key::Esc => return Then::Close,
+            Some(Do::Close | Do::Ended) => {
+                self.ended_open = false;
+                return Then::Stay;
+            }
+            Some(Do::Open | Do::Continue) => return self.ended_go(),
+            Some(Do::Help) => {
+                self.help = true;
+                return Then::Stay;
+            }
+            Some(Do::Down) => (at + 1).min(last),
+            Some(Do::Up) => at.saturating_sub(1),
+            Some(Do::PageDown) => (at + page).min(last),
+            Some(Do::PageUp) => at.saturating_sub(page),
+            Some(Do::First) => 0,
+            Some(Do::Last) => last,
+            _ => return Then::Stay,
+        };
+        let on = self.ended_rows.get(to).map(|&r| ended_id(&self.hosts, r));
+        self.ended_cur.choose(to, on);
+        Then::Stay
+    }
+
+    /// ⏎ or `c` on an entry.
+    pub(crate) fn ended_go(&mut self) -> Then {
+        let Some(&(h, e)) = self.ended_rows.get(self.ended_cur.at()) else {
+            return Then::Stay;
+        };
+        if self.ended_cur.takes_slid() {
+            self.say(daneel_i18n::common::SLID.get());
+            return Then::Stay;
+        }
+        // the row menu's reasons, the same function (audit: an asleep host's entry, this machine's, one live again were continued)
+        let why = self.continue_why(&self.hosts[h], Some(&self.hosts[h].ended[e].id), None);
+        if let Some(why) = why {
+            self.say(why);
+            return Then::Stay;
+        }
+        let (host, e) = (&self.hosts[h], &self.hosts[h].ended[e]);
+        Then::Continue {
+            host: host.name.clone(),
+            id: e.id,
+            path: e.path.clone(),
+        }
+    }
+}
+
+fn ended_id(hosts: &[HostPanes], (h, e): (usize, usize)) -> (String, SessionId) {
+    (hosts[h].name.clone(), hosts[h].ended[e].id)
 }
 
 /// The pane of a missed entry.

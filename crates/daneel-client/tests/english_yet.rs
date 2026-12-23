@@ -26,6 +26,8 @@ fn host(name: &str, health: Health) -> HostPanes {
         stale: Stale::DEFAULT,
         down: None,
         missed: Vec::new(),
+        ended: Vec::new(),
+        ended_since: 0,
     }
 }
 

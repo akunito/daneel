@@ -84,6 +84,10 @@ crate::texts! {
     PANEL_KEYS_CLOSE_VIEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.missed amounts to
     PANEL_KEYS_MISSED_UNSET = "the preset's", "las del preajuste", "z presetu";
+    /// settings: what an unset panel.keys.continue amounts to
+    PANEL_KEYS_CONTINUE_UNSET = "the preset's";
+    /// settings: what an unset panel.keys.ended amounts to
+    PANEL_KEYS_ENDED_UNSET = "the preset's";
     /// settings: what an unset panel.keys.new amounts to
     PANEL_KEYS_NEW_UNSET = "the preset's", "las del preajuste", "z presetu";
     /// settings: what an unset panel.keys.undo amounts to
@@ -106,6 +110,9 @@ crate::texts! {
     SSH_IDENTITY = "the key the service logs in with (absolute, no \" or %)", "la clave con la que inicia sesión el servicio (absoluta, sin \" ni %)", "klucz, którym loguje się usługa (bezwzględna ścieżka, bez \" ani %)";
     /// settings: what an unset ssh.identity amounts to
     SSH_IDENTITY_UNSET = "the user's keys", "las claves del usuario", "klucze użytkownika";
+    SYNC_COMMAND = "the program that moves a session's files between machines, a lease-based sync program, spoken to by its lease and wrap-strict commands (one that never forks), never through a shell";
+    /// settings: what an unset sync.command amounts to
+    SYNC_COMMAND_UNSET = "none: continuing a session of another machine is off";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

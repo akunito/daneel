@@ -89,6 +89,20 @@ pub struct HostPanes {
     /// Board 47: what the service showed as a toast or sent to the desktop for this host's panes and the person may have missed, newest
     /// first (the service's order).
     pub missed: Vec<Missed>,
+    /// Continue here's: this host's sessions the service saw end (ended.rs), newest first.
+    pub ended: Vec<Ended>,
+    /// Unix seconds: the service has seen sessions end since then; 0 from a service that does not send it.
+    pub ended_since: i64,
+}
+
+/// A session the service saw end on this host. `path` is the other machine's word, only carried: the continue checks it before anything is
+/// opened in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub id: SessionId,
+    pub window_name: String,
+    pub path: String,
+    pub at: i64,
 }
 
 /// One entry of the service's missed list.
@@ -148,6 +162,7 @@ pub struct PaneRow {
     /// the first tab of every server).
     pub tab: i64,
     /// Its Claude session's id, when the other machine sent one that is a UUID (`SessionId`: a word of another form is dropped here).
+    /// None too where the pane has an `@opencode_session`: an OpenCode session is never copied.
     pub claude_session: Option<SessionId>,
 }
 
@@ -322,6 +337,37 @@ pub fn from_wire(v: &Value) -> Option<Answer> {
             h.missed.push(m);
         }
     }
+    // the same for the ended list; its id is checked again here (SessionId), as anything from the wire is
+    let ended = v.get("ended");
+    let since = ended
+        .and_then(|e| e.get("since"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    for h in &mut hosts {
+        h.ended_since = since;
+    }
+    for e in ended
+        .and_then(|e| e.get("items"))
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+    {
+        let text = |k| e.get(k).and_then(Value::as_str);
+        if let (Some(host), Some(id), Some(window_name), Some(path), Some(at)) = (
+            text("host"),
+            text("id").and_then(SessionId::parse),
+            text("window_name"),
+            text("path"),
+            e.get("at").and_then(Value::as_i64),
+        ) && let Some(h) = hosts.iter_mut().find(|h| h.name == host)
+        {
+            h.ended.push(Ended {
+                id,
+                window_name: window_name.to_owned(),
+                path: path.to_owned(),
+                at,
+            });
+        }
+    }
     Some(Answer::Hosts(hosts))
 }
 
@@ -393,6 +439,8 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         stale,
         down: int(v, "down_at"),
         missed: Vec::new(),
+        ended: Vec::new(),
+        ended_since: 0,
     })
 }
 
@@ -421,6 +469,11 @@ fn pane(v: &Value) -> Option<PaneRow> {
         tab: int("window_id").unwrap_or(-1),
         claude_session: v
             .get("claude_session")
+            .filter(|_| {
+                v.get("opencode_session")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            })
             .and_then(Value::as_str)
             .and_then(SessionId::parse),
     })
@@ -724,5 +777,71 @@ mod tests {
         assert_eq!(of(id).map(|i| i.as_str().to_owned()).as_deref(), Some(id));
         assert_eq!(of("0a1b-2c"), None);
         assert_eq!(of(""), None);
+    }
+
+    /// A pane with an `@opencode_session` has no Claude id to continue, whatever `@claude_session` it still has.
+    #[test]
+    fn an_opencode_pane_has_no_session_to_continue() {
+        let v = |opencode: &str| {
+            daneel_json::parse(&format!(
+                r#"{{"session":"s","window":0,"pane_id":1,"window_name":"w","command":"bash","path":"/srv/example","title":"","claude_session":"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","opencode_session":{opencode}}}"#
+            ))
+            .expect("JSON")
+        };
+        let of = |o| super::pane(&v(o)).expect("a pane").claude_session;
+        assert!(of("null").is_some() && of("\"\"").is_some());
+        assert_eq!(of("\"ses_1\""), None);
+    }
+
+    /// The service's ended list comes to the panel under its host, the id checked again; a service that sends none leaves it empty.
+    #[test]
+    fn the_ended_sessions_come_to_their_host() {
+        let row = Row {
+            host: "host-a",
+            error: None,
+            reply: None,
+            age: None,
+            snoozed: Vec::new(),
+        };
+        let mut wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT);
+        let Some(Answer::Hosts(h)) = from_wire(&wire) else {
+            panic!("{wire}");
+        };
+        assert!(h[0].ended.is_empty() && h[0].ended_since == 0);
+        let id = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        let item = |host: &str, id: &str| {
+            Value::object([
+                ("host", Value::from(host)),
+                ("id", Value::from(id)),
+                ("window_name", Value::from("w")),
+                ("path", Value::from("/srv/example")),
+                ("at", Value::from(5_i64)),
+            ])
+        };
+        let ended = Value::object([
+            ("since", Value::from(3_i64)),
+            (
+                "items",
+                Value::Array(vec![
+                    item("host-a", id),
+                    item("host-a", "0a1b-2c"),
+                    item("host-x", id),
+                ]),
+            ),
+        ]);
+        if let Value::Object(o) = &mut wire {
+            o.push(("ended".to_owned(), ended));
+        }
+        let Some(Answer::Hosts(h)) = from_wire(&wire) else {
+            panic!("{wire}");
+        };
+        assert_eq!(h[0].ended_since, 3);
+        assert_eq!(
+            h[0].ended
+                .iter()
+                .map(|e| (e.id.as_str(), e.path.as_str(), e.at))
+                .collect::<Vec<_>>(),
+            [(id, "/srv/example", 5)]
+        );
     }
 }

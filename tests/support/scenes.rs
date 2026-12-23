@@ -16,6 +16,19 @@ pub struct Scene {
 pub const HOSTS: &str = include_str!("../fixtures/panel.json");
 pub const MISSED: &str = include_str!("../fixtures/panel-missed.json");
 pub const OTHER: &str = r#"{"other_config":true}"#;
+/// Continue here's list: two sessions seen ending (16:32 and 16:41), the service seeing since 16:00.
+pub const ENDED: &str = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":700,"server":{"pid":10,"start_time":100},"panes":[]},{"host":"host-b","current":true,"age_ms":700,"server":{"pid":11,"start_time":101},"panes":[]}],"ended":{"since":1800028800,"items":[{"host":"host-b","id":"1f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","window_name":"review the change","path":"/srv/example/a/path/that/does/not/end/where/one/would/like/it/to","at":1800031260},{"host":"host-a","id":"0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3","window_name":"api","path":"/srv/example/api","at":1800030720}]}}"#;
+pub const NONE_ENDED: &str = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":700,"server":{"pid":10,"start_time":100},"panes":[]}],"ended":{"since":1800028800,"items":[]}}"#;
+
+const fn ended(name: &'static str, w: usize, h: usize, answer: &'static str) -> Scene {
+    Scene {
+        name,
+        w,
+        h,
+        answer,
+        keys: &["E"],
+    }
+}
 
 const fn scene(name: &'static str, w: usize, h: usize, keys: &'static [&'static str]) -> Scene {
     Scene {
@@ -87,6 +100,10 @@ pub const SCENES: &[Scene] = &[
         answer: MISSED,
         keys: &["N"],
     },
+    ended("panel-ended-100x40", 100, 40, ENDED),
+    ended("panel-ended-45x20", 45, 20, ENDED),
+    ended("panel-ended-empty-100x40", 100, 40, NONE_ENDED),
+    ended("panel-ended-empty-45x20", 45, 20, NONE_ENDED),
     Scene {
         name: "other-45x20",
         w: 45,
