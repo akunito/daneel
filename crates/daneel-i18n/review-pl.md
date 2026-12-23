@@ -491,8 +491,229 @@ A word ending in * stands for any ending of it.
 | NOTIFY_GROUP_S | how long a notification takes in new items by replacing itself: after it, a new item is shown as a new notification (0: always new) | jak długo powiadomienie przyjmuje nowe elementy, zastępując siebie: po tym czasie nowy element jest pokazywany jako nowe powiadomienie (0: zawsze nowe) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a notification takes in new items by replacing itself: after it, a new item is shown as a new notification (0: always new) |
 | NOTIFY_QUIET_HOURS | HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end | HH:MM-HH:MM czasu tej maszyny, gdy pulpit milczy (komunikat i tablica nie); to, co nadal czeka, zostaje powiedziane, gdy się kończą | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end |
 | NOTIFY_QUIET_ALLOW | what is said through quiet hours anyway | co jest mówione mimo godzin ciszy | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: what is said through quiet hours anyway |
-| NOTIFY_TOAST_FAILURE_S | how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) (board 23) | jak długo komunikat jest pokazywany na linii komputerów: twoja akcja się nie powiodła albo komputer potrzebuje człowieka (✗ ⚠) (board 23) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) (board 23) |
-| NOTIFY_TOAST_HOST_S | how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) (board 23) | jak długo komunikat jest pokazywany na linii komputerów: komputer odpada lub wraca (◐ ●) (board 23) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) (board 23) |
-| NOTIFY_TOAST_RESULT_S | how long a toast is shown on the hosts line: what you just did (◆) (board 23) | jak długo komunikat jest pokazywany na linii komputerów: to, co właśnie zostało zrobione (◆) (board 23) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: what you just did (◆) (board 23) |
-| NOTIFY_TOAST_HINT_S | how long a toast is shown on the hosts line: a hint (?) (board 23) | jak długo komunikat jest pokazywany na linii komputerów: podpowiedź (?) (board 23) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: a hint (?) (board 23) |
+| NOTIFY_TOAST_FAILURE_S | how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) | jak długo komunikat jest pokazywany na linii komputerów: twoja akcja się nie powiodła albo komputer potrzebuje człowieka (✗ ⚠) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) |
+| NOTIFY_TOAST_HOST_S | how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) | jak długo komunikat jest pokazywany na linii komputerów: komputer odpada lub wraca (◐ ●) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) |
+| NOTIFY_TOAST_RESULT_S | how long a toast is shown on the hosts line: what you just did (◆) | jak długo komunikat jest pokazywany na linii komputerów: to, co właśnie zostało zrobione (◆) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: what you just did (◆) |
+| NOTIFY_TOAST_HINT_S | how long a toast is shown on the hosts line: a hint (?) | jak długo komunikat jest pokazywany na linii komputerów: podpowiedź (?) | configuration keys (settings: a key's description line; the CLI prints the English): settings, notify: how long a toast is shown on the hosts line: a hint (?) |
 | MOTION_DROP_FLASH_MS | how long a dropped tab stays in the drag's colour; 0: not at all | jak długo upuszczona karta pozostaje w kolorze przeciągania; 0: wcale | configuration keys (settings: a key's description line; the CLI prints the English): settings, motion: how long a dropped tab stays in the drag's colour; 0: not at all |
+| SEC_GENERAL | General | Ogólne | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_HOSTS | Hosts | Komputery | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_BAR | Bar | Pasek | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_MOUSE | Mouse & drag | Mysz i przeciąganie | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_KEYS | Keys | Klawisze | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_THEME | Theme | Motyw | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_MOTION | Motion | Ruch | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_NOTIFICATIONS | Notifications | Powiadomienia | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_PRIVACY | Privacy & export | Prywatność i eksport | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_PLUGINS | Plugins | Wtyczki | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_ADVANCED | Advanced | Zaawansowane | the settings popup (daneel settings): section title, in the left rail and the narrow header |
+| SEC_GENERAL_W | general | ogólne | the settings popup (daneel settings): the section's word as the header and the main head draw it (`daneel settings › bar`) |
+| SEC_HOSTS_W | hosts | komputery | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_BAR_W | bar | pasek | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_MOUSE_W | mouse | mysz | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_KEYS_W | keys | klawisze | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_THEME_W | theme | motyw | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_MOTION_W | motion | ruch | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_NOTIFICATIONS_W | notifications | powiadomienia | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_PRIVACY_W | privacy | prywatność | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_PLUGINS_W | plugins | wtyczki | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| SEC_ADVANCED_W | advanced | zaawansowane | the settings popup (daneel settings): the section's word as the header and the main head draw it |
+| MACHINE_TABLE | machine table | tabela maszyny | the settings popup (daneel settings): source cell and the layers rail: a key set in this machine's own table |
+| SCOPE_LOCAL | local | lokalny | the settings popup (daneel settings): scope column: a key set in local.toml |
+| SCOPE_SHARED | shared | współdzielony | the settings popup (daneel settings): scope column: a key set in config.toml |
+| SCOPE_MACHINE | machine | maszyna | the settings popup (daneel settings): scope column: a key set in this machine's table |
+| APPLY_OPEN | open | otwórz | the settings popup (daneel settings): apply word (apply: open): a popup reads the change, no reload |
+| APPLY_RESTART | restart | restartuj | the settings popup (daneel settings): apply word (apply: restart): the service restarts |
+| NONE | none | brak | the settings popup (daneel settings): value cell: no key of the preset, or none assigned |
+| ON | on | włączony | the settings popup (daneel settings): hosts "on" cell: the host is asked |
+| BUILT_IN | built in | wbudowany | the settings popup (daneel settings): this machine's deliver cell: nothing to stream |
+| THIS_MACHINE_NO_SSH | this machine · no ssh | ta maszyna · brak ssh | the settings popup (daneel settings): this machine's ssh cell |
+| NIX_TAG |  · nix |  · nix | the settings popup (daneel settings): source cell suffix: the file is Home Manager's (linked) |
+| READ_ONLY | read-only | tylko do odczytu | the settings popup (daneel settings): scope column (locked): another program writes that file |
+| NIX_SCOPE | nix | nix | the settings popup (daneel settings): scope column (linked): Home Manager writes that file |
+| DEFAULT | default | domyślne | the settings popup (daneel settings): source cell and layers rail: set nowhere, the built-in value |
+| ADDING | adding | dodawanie | the settings popup (daneel settings): last cell of a host being added |
+| ADDING_DOCTOR | adding · doctor | dodawanie · diagnostyka | the settings popup (daneel settings): last cell of an added host, where both words fit |
+| HEADER_TITLE | daneel settings › {0} | ustawienia daneel › {0} | the settings popup (daneel settings): header title; {0}: the section's word |
+| ESC | esc | esc | the settings popup (daneel settings): header right hint, and the broken frame's |
+| UNDER | {0}{1} under {2} | {0}{1} poniżej {2} | the settings popup (daneel settings): header "N under 4.5"; {0}: the ✗ mark, {1}: how many, {2}: the floor |
+| WRONG | {0}{1} wrong | {0}{1} błędnych | the settings popup (daneel settings): header "N wrong"; {0}: the ✗ mark, {1}: how many |
+| HEADER_PENDING | ●{0} pending | ●{0} oczekujących | the settings popup (daneel settings): header "●N pending"; {0}: how many |
+| HOME_MANAGER_INSTALL | Home Manager install | instalacja Home Manager | the settings popup (daneel settings): header install text: Home Manager writes the configuration |
+| FILES | files | pliki | the settings popup (daneel settings): header install text: a configuration of plain files |
+| HOSTS_SUBLINE | {0} · order, alias, on, ssh, deliver, wake, colour{1} | {0} · kolejność, alias, on, ssh, deliver, wake, colour{1} | the settings popup (daneel settings): hosts table sub-line; {0}: the hosts count as "N host(s)", {1}: " · every one shared" or nothing |
+| EVERY_HOST | every host | każdy komputer | the settings popup (daneel settings): shared-keys label under the hosts table |
+| EVERY_ONE_SHARED |  · every one shared |  · wszystkie współdzielone | the settings popup (daneel settings): hosts sub-line suffix: every key of the table is shared |
+| HOSTS_FROM | hosts from {0} | komputery z {0} | the settings popup (daneel settings): hosts source line; {0}: the file they all come from |
+| HOSTS_ABOVE | ↑ {0} hosts above | ↑ {0} komputerów wyżej | the settings popup (daneel settings): "↑ N hosts above" count line; {0}: how many |
+| MORE | ↓ {0} more | ↓ {0} więcej | the settings popup (daneel settings): a cut pending column's count line, the first keys left after it; {0}: how many |
+| MORE_HOSTS | ↓ {0} more hosts | ↓ {0} komputerów więcej | the settings popup (daneel settings): "↓ N more hosts" count line; {0}: how many |
+| THEME_SUBLINE | {0} fields · {1} tokens, no colour, glyphs, the contrast rule | {0} pól · {1} tokens, bez kolorów, glify, zasada kontrastu | the settings popup (daneel settings): theme sub-line; {0}: fields count, {1}: tokens count |
+| N_FIELDS | {0} fields | {0} pól | the settings popup (daneel settings): under the section head: how many fields |
+| PANEL_KEYS_SUFFIX |  · panel keys |  · klawisze tablicy | the settings popup (daneel settings): "N fields · panel keys" suffix |
+| NO_KEY_MATCHES | no key matches: / again to change the search | żaden klawisz nie pasuje: / ponownie, by zmienić wyszukiwanie | the settings popup (daneel settings): empty-search why (the / key empties the search) |
+| NO_PLUGINS_YET | no plugins yet | nie ma jeszcze wtyczek | the settings popup (daneel settings): empty plugins why |
+| NO_KEY_OF_SECTION | no key of this section is known | żaden klawisz tej sekcji nie jest znany | the settings popup (daneel settings): empty section why |
+| NO_MATCH | no match | brak trafień | the settings popup (daneel settings): empty result line (a search) |
+| NOTHING_HERE_YET | nothing here yet | jeszcze nic tu nie ma | the settings popup (daneel settings): empty result line (a section with nothing) |
+| KEY_HEAD | key | klawisz | the settings popup (daneel settings): column head |
+| VALUE_HEAD | value | wartość | the settings popup (daneel settings): column head |
+| SOURCE_HEAD | source | źródło | the settings popup (daneel settings): column head |
+| SCOPE_HEAD | scope | zakres | the settings popup (daneel settings): column head |
+| PREFIX_NOTE | prefix keys · set in the Nix module | klawisze prefiksu · ustawiane w module Nix | the settings popup (daneel settings): prefix note line (Nix writes the panel's keys) |
+| ROW_NOTE | {0} · default {1} · apply: {2} | {0} · domyślnie {1} · zastosuj: {2} | the settings popup (daneel settings): note under a row; {0}: the key's doc, {1}: the default, {2}: the apply word |
+| CAPTURING | {0}  {1}█  capturing · press the new key | {0}  {1}█  przechwytywanie · naciśnij nowy klawisz | the settings popup (daneel settings): capture note; {0}: the action's name, {1}: the keys kept |
+| ALREADY_ITS_KEY | {0} already its key | {0} jest już jej klawiszem | the settings popup (daneel settings): capture note (already its key); {0}: the ✓ mark |
+| TAKES_IT_FROM | {0} takes it from {1} | {0} zabiera ją z {1} | the settings popup (daneel settings): capture note (takes it); {0}: the ⚠ mark, {1}: the other action |
+| NO_OTHER_PANEL | {0} no other panel action has {1} | {0} żadna inna akcja tablicy nie ma {1} | the settings popup (daneel settings): capture note (free); {0}: the ✓ mark, {1}: the key |
+| APPLY_WAITS_UNTIL | {0} {1} · Apply waits until it is | {0} {1} · Zastosowanie czeka, aż będzie poprawne | the settings popup (daneel settings): note under a wrong row; {0}: the ✗ mark, {1}: what is wrong |
+| SET_IN_NIX_WRITE | set in Nix · ⏎ or E writes local.toml · y copy as Nix | ustawione w Nix · ⏎ lub E zapisuje local.toml · y kopiuj jako Nix | the settings popup (daneel settings): locked-row note (a Nix file, local.toml free) |
+| SET_IN_NIX_READONLY | set in Nix · read-only here · y copy as Nix | ustawione w Nix · tylko do odczytu tutaj · y kopiuj jako Nix | the settings popup (daneel settings): locked-row note (a Nix file, local.toml locked too) |
+| READONLY_WRITE | read-only here · ⏎ or E writes local.toml | tylko do odczytu tutaj · ⏎ lub E zapisuje local.toml | the settings popup (daneel settings): locked-row note (no Nix file, local.toml free) |
+| READ_ONLY_HERE | read-only here | tylko do odczytu tutaj | the settings popup (daneel settings): locked-row note and cell line |
+| SET_IN_NIX_READONLY_HERE | set in Nix · read-only here | ustawione w Nix · tylko do odczytu tutaj | the settings popup (daneel settings): cell note of a Nix-linked host's key |
+| CELL_NOTE | {0} · {1} · default {2} · apply: {3} | {0} · {1} · domyślnie {2} · zastosuj: {3} | the settings popup (daneel settings): cell note (hosts table); {0}: the key, {1}: the doc, {2}: the default, {3}: the apply word |
+| PANEL_WORD | panel | tablica | the settings popup (daneel settings): the panel group header's first word, and its narrow form |
+| PANEL_KEYS_FULL | apply: open · dim = not built yet · vim keys in grey | zastosuj: otwórz · dim = jeszcze niedostępne · klawisze vim na szaro | the settings popup (daneel settings): after "panel · panel.keys.*  ": the full panel group line |
+| PANEL_KEYS_DIM | dim = not built yet | dim = jeszcze niedostępne | the settings popup (daneel settings): after "panel · panel.keys.*  ": the shorter panel group line |
+| TOKEN_HEAD | token | token | the settings popup (daneel settings): token table head |
+| DARK | dark | dark | the settings popup (daneel settings): token table head (the dark preset's name) |
+| LIGHT | light | light | the settings popup (daneel settings): token table head (the light preset's name) |
+| USED_FOR | used for | służy do | the settings popup (daneel settings): token table head: what the token is for |
+| CONTRAST_WIDE | contrast dark · light | kontrast dark · light | the settings popup (daneel settings): token table head (wide): the contrast of both presets |
+| CONTRAST | contrast | kontrast | the settings popup (daneel settings): token table head (narrow) |
+| YOURS_WITH | ↳ {0} {1}  — {2} yours {3} {4} | ↳ {0} {1}  — {2} twoje {3} {4} | the settings popup (daneel settings): own-token line; {0}: the token, {1}: the value, {2}: the file, {3}: the ratio, {4}: the mark |
+| YOURS_PLAIN | ↳ {0} {1}  — {2} yours {3} | ↳ {0} {1}  — {2} twoje {3} | the settings popup (daneel settings): own-token line without a ratio; {0}: the token, {1}: the value, {2}: the file, {3}: the mark |
+| ON_IT | on it {0} · {1} | na nim {0} · {1} | the settings popup (daneel settings): token contrast figure; {0}, {1}: the two ratios |
+| GROUND | ground | tło | the settings popup (daneel settings): token contrast (a single ground): measured on the ground only |
+| HOSTS_HINT | ⏎ edit a cell · tab cell · + add host · D doctor · X remove | ⏎ edytuj komórkę · tab komórka · + dodaj komputer · D diagnostyka · X usuń | the settings popup (daneel settings): hosts table hint line (⏎, tab, +, D, X are keys) |
+| ADD_STEPS_START | add host  1 name  | dodaj komputer  1 nazwa  | the settings popup (daneel settings): add-flow steps line's prefix |
+| STEP_2_SSH |  › 2 ssh  |  › 2 ssh  | the settings popup (daneel settings): add-flow steps line (step 2) |
+| STEP_3_DELIVER |  › 3 deliver  |  › 3 deliver  | the settings popup (daneel settings): add-flow steps line (step 3) |
+| STEP_4_DOCTOR |  › 4 doctor |  › 4 diagnostyka | the settings popup (daneel settings): add-flow steps line (step 4) |
+| STEP_1_NAME | 1 name  | 1 nazwa  | the settings popup (daneel settings): steps line when cut (step 1) |
+| STEP_2_SSH_CUT | 2 ssh  | 2 ssh  | the settings popup (daneel settings): steps line when cut (step 2) |
+| STEP_3_DELIVER_CUT | 3 deliver  | 3 deliver  | the settings popup (daneel settings): steps line when cut (step 3) |
+| STEP_FROM_CONFIG |    ssh from ~/.ssh/config |    ssh z ~/.ssh/config | the settings popup (daneel settings): steps line suffix (step 2): the ssh names offered |
+| STEP_4_LINE | 4 doctor: A apply, then D · on stays off until you turn it on | 4 diagnostyka: A zastosuj, potem D · pozostaje wyłączony, dopóki go nie włączysz | the settings popup (daneel settings): add step 4 line (A applies, then D) |
+| NO_OTHER_NAME | no other name in ~/.ssh/config: type one | brak innej nazwy w ~/.ssh/config: wpisz jedną | the settings popup (daneel settings): add step 2, no offers |
+| OFFERS | offers | propozycje | the settings popup (daneel settings): add step 2 label (the ssh names on offer) |
+| KEYS_CHECK_LIVE | keys check  live · daneel keys check | sprawdzenie klawiszy  na żywo · daneel keys check | the settings popup (daneel settings): keys-check block title (daneel keys check is the command) |
+| PENDING | pending | oczekujący | the settings popup (daneel settings): own-token source (the file word of a change not applied yet) |
+| PENDING_COL_HEAD | pending · {0} | oczekujące · {0} | the settings popup (daneel settings): pending column head; {0}: how many |
+| NOTHING_PENDING | nothing pending | nic oczekującego | the settings popup (daneel settings): pending column: nothing waits |
+| IS_HOME_MANAGERS | {0} is Home Manager's | {0} należy do Home Manager | the settings popup (daneel settings): pending column note; {0}: the shared file |
+| PENDING_FOOT | A apply  U revert all | A zastosuj  U cofnij wszystko | the settings popup (daneel settings): pending column footer (A and U are keys) |
+| APPLY_RELOADS | apply reloads · snoozes end | zastosowanie przeładowuje · odłożenia się kończą | the settings popup (daneel settings): pending column: a reload or restart key is among the changes |
+| RELOAD_NOW | R reload the service now | R przeładuj usługę teraz | the settings popup (daneel settings): pending column (a reload waits) |
+| WRITES_ATOMIC | writes are atomic, comments kept; a linked file is never written (exit 3) | zapisy są atomowe, komentarze zachowane; plik podlinkowany nigdy nie jest zapisywany (exit 3) | the settings popup (daneel settings): pending column block: what a write is |
+| EXPORT_IMPORT_BLOCK | e export… P import…
+export: the keys section, as TOML, to a file you name
+import: a file's keys become pending changes, as a diff; checked like keys you press | e eksportuj… P importuj…
+eksport: sekcja klawiszy, jako TOML, do pliku, który nazwiesz
+import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane jak klawisze, które naciskasz | the settings popup (daneel settings): pending column block (the keys section's export and import) |
+| ALIAS | alias | alias | the settings popup (daneel settings): pending column block title (the hosts' alias) |
+| ALIAS_BLOCK | The alias is what a chip and a pill's host tag say (at most 12 columns). | Alias to, co mówią czip i znacznik komputera pigułki (co najwyżej 12 kolumn). | the settings popup (daneel settings): pending column block: what the alias is |
+| ON_SSH_DELIVER_TITLE | on, ssh, deliver | włączony, ssh, deliver | the settings popup (daneel settings): pending column block title (the hosts' on, ssh and deliver columns) |
+| ON_SSH_DELIVER_BLOCK | Off: never asked, kept in the file; set in a machine's own table, it hides a host from that machine only. Streamed needs nothing installed but its panes cannot open in a tab, and its key may run anything. | Off: nigdy nie pytany, zachowany w pliku; ustawiony w tabeli maszyny, ukrywa komputer tylko dla tej maszyny. Streamed nie wymaga niczego zainstalowanego, ale jego panele nie mogą otwierać się w karcie, a jego klawisz może uruchomić cokolwiek. | the settings popup (daneel settings): pending column block: off and streamed (the enabled and deliver values, kept as typed) |
+| ADD_HOST_TITLE | add host | dodaj komputer | the settings popup (daneel settings): pending column block title (+ is the key) |
+| ADD_HOST_BLOCK | Name, then ssh (offered from ~/.ssh/config, as init --detect), then deliver, then the doctor live. Nothing that grants access is automated: a key line is printed for a person to add. | Nazwa, potem ssh (proponowane z ~/.ssh/config, jak init --detect), potem deliver, potem diagnostyka na żywo. Nic, co przyznaje dostęp, nie jest automatyzowane: drukowana jest linia klucza, aby dodała ją osoba. | the settings popup (daneel settings): pending column block: the add flow, step by step |
+| HOME_MANAGER_TITLE | home manager | home manager | the settings popup (daneel settings): pending column block title (Home Manager writes the file) |
+| HOME_MANAGER_BLOCK | With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix. | Gdy komputery są zadeklarowane w Nix, edycja tutaj zapisuje ten sam klawisz do local.toml (nadpisz lokalnie) lub jest kopiowana jako Nix. | the settings popup (daneel settings): pending column block: an edit of a host declared in Nix |
+| NAME | name | nazwa | the settings popup (daneel settings): hosts table column heads: the name, the alias, whether it is on, the ssh, the deliver, the wake, the colour, what it is now |
+| SSH | ssh | ssh | the settings popup (daneel settings): hosts table column head: the ssh it connects to |
+| DELIVER | deliver | deliver | the settings popup (daneel settings): hosts table column head: how the agent is delivered |
+| COLOUR | colour | kolor | the settings popup (daneel settings): hosts table column head: the colour chip |
+| NOW | now | teraz | the settings popup (daneel settings): hosts table column head: what it is now (adding) |
+| LAYERS_LAST_WINS | layers, last wins | warstwy, ostatnia wygrywa | the settings popup (daneel settings): layers rail heading |
+| REMOVED | (removed) | (usunięty) | the settings popup (daneel settings): a host's table is pending removal: the value cell says so |
+| DEFAULT_PAREN | (default) | (domyślne) | the settings popup (daneel settings): a key pending unset: the value cell says so |
+| BEING_ADDED |  + {0} being added |  + {0} dodawanych | the settings popup (daneel settings): header, after the host count; {0}: how many are being added |
+| EXPORT_PROMPT | export keys to (a file that is not there yet; ~/ is home):  | eksportuj klawisze do (pliku, którego jeszcze nie ma; ~/ to home):  | the settings popup (daneel settings): the text-edit prompt line (e) |
+| IMPORT_PROMPT | import keys from (a file; ~/ is home):  | importuj klawisze z (pliku; ~/ to home):  | the settings popup (daneel settings): the text-edit prompt line (P) |
+| HINT_FIELD | ↑↓ field | ↑↓ pole | the settings popup (daneel settings): footer hint (↑↓ moves between fields) |
+| HINT_SECTION | ←→ section | ←→ sekcja | the settings popup (daneel settings): footer hint (←→ moves between sections) |
+| HINT_EDIT | ⏎ edit | ⏎ edytuj | the settings popup (daneel settings): footer hint (⏎ edits) |
+| HINT_TOGGLE | space toggle | space przełącz | the settings popup (daneel settings): footer hint (space toggles) |
+| HINT_SEARCH | / search all keys | / szukaj we wszystkich klawiszach | the settings popup (daneel settings): footer hint (/ searches every key) |
+| HINT_WAKE_COLOUR | wake, colour: not built yet | obudź, kolor: jeszcze niedostępne | the settings popup (daneel settings): footer hint (hosts table: wake and colour are not built) |
+| FOOT_ESC_CLOSE | esc close | esc zamknij | the settings popup (daneel settings): footer (esc closes) |
+| FOOT_GO | ⏎ go · esc cancels | ⏎ idź · esc anuluje | the settings popup (daneel settings): footer (⏎ goes, esc cancels) |
+| FOOT_NEXT | ⏎ next · esc cancel | ⏎ dalej · esc anuluj | the settings popup (daneel settings): footer (add step 1) |
+| FOOT_SSH_NAMES | ↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel | ↑↓ nazwy ssh z ~/.ssh/config · ⏎ dalej · esc anuluj | the settings popup (daneel settings): footer (add step 2) |
+| FOOT_DELIVER | space or ↑↓ deliver · ⏎ add, off for now · joins off until the doctor passes · esc cancel | space lub ↑↓ deliver · ⏎ dodaj, wyłączony na razie · dołącza wyłączony, dopóki diagnostyka nie przejdzie · esc anuluj | the settings popup (daneel settings): footer (add step 3) |
+| FOOT_DOCTOR_AGAIN | A apply · D doctor again · joins off until the doctor passes · esc cancel | A zastosuj · D diagnostyka ponownie · dołącza wyłączony, dopóki diagnostyka nie przejdzie · esc anuluj | the settings popup (daneel settings): footer (add step 4) |
+| FOOT_TAKE_IT | ⏎ take it  tab another  ⌫ none  esc keep | ⏎ weź  tab inna  ⌫ brak  esc zachowaj | the settings popup (daneel settings): footer (capture, a key was pressed) |
+| FOOT_ANY_KEY | any key is taken, esc and ⏎ too · ctrl-c cancels | przechwytywany jest każdy klawisz, też esc i ⏎ · ctrl-c anuluje | the settings popup (daneel settings): footer (capture, nothing pressed yet) |
+| FOOT_KEYS_RELOAD | K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close | K sprawdź klawisze  e eksportuj  P importuj · R przeładuj · A zastosuj · U cofnij wszystko · Z domyślne · esc zamknij | the settings popup (daneel settings): footer (keys + a reload waits) |
+| FOOT_KEYS | K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close | K sprawdź klawisze  e eksportuj  P importuj · A zastosuj · U cofnij wszystko · u cofnij · Z domyślne · esc zamknij | the settings popup (daneel settings): footer (keys) |
+| FOOT_COLOUR | type a colour, #rrggbb · ⏎ take it · esc cancels | wpisz kolor, #rrggbb · ⏎ weź · esc anuluje | the settings popup (daneel settings): footer (a token is being edited) |
+| FOOT_THEME | A apply · u revert · Z default · y copy as Nix · I explain | A zastosuj · u cofnij · Z domyślne · y kopiuj jako Nix · I wyjaśnij | the settings popup (daneel settings): footer (theme table) |
+| FOOT_HOSTS | A apply · u revert field · + add host · D doctor · E override locally · esc back · close | A zastosuj · u cofnij pole · + dodaj komputer · D diagnostyka · E nadpisz lokalnie · esc wstecz · zamknij | the settings popup (daneel settings): footer (hosts) |
+| FOOT_HOSTS_RELOAD | R reload · A apply · u revert field · + add host · D doctor · E override locally · esc back · close | R przeładuj · A zastosuj · u cofnij pole · + dodaj komputer · D diagnostyka · E nadpisz lokalnie · esc wstecz · zamknij | the settings popup (daneel settings): footer (hosts + a reload waits) |
+| FOOT_FIELDS_RELOAD | R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close | R przeładuj usługę teraz · A zastosuj · U cofnij wszystko · u cofnij pole · Z domyślne · E nadpisz lokalnie · y kopiuj jako Nix · esc zamknij | the settings popup (daneel settings): footer (fields + a reload waits) |
+| FOOT_FIELDS | A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close | A zastosuj · U cofnij wszystko · u cofnij pole · Z domyślne · E nadpisz lokalnie · y kopiuj jako Nix · I wyjaśnij · esc zamknij | the settings popup (daneel settings): footer (fields) |
+| SEARCH_LABEL | search: {0} | szukaj: {0} | the settings popup (daneel settings): search line label; {0}: what is typed and the cursor |
+| BROKEN_TITLE | daneel settings · the configuration does not load | ustawienia daneel · konfiguracja się nie wczytuje | the settings popup (daneel settings): broken-frame title |
+| BROKEN_NOTE | … (daneel config validate shows all of it) | … (daneel config validate pokazuje to wszystko) | the settings popup (daneel settings): broken-frame note (daneel config validate is the command) |
+| BROKEN_FOOT | fix the file, then R reads it again · esc close | napraw plik, potem R przeczyta go ponownie · esc zamknij | the settings popup (daneel settings): broken-frame footer (R reads the files again) |
+| HIDDEN_SETS_AFTER | {0} sets it after config.toml: change it there, or E overrides it here | {0} ustawia to po config.toml: zmień to tam albo E nadpisze to tutaj | the settings popup (daneel settings): said: the winning layer, after config.toml; {0}: the source |
+| HOST_IN_MANY_FILES | {0} is set in more than one file: remove it in each with daneel config unset | {0} jest ustawiony w więcej niż jednym pliku: usuń go w każdym przez daneel config unset | the settings popup (daneel settings): said (add, a host in several files); {0}: the host |
+| HOST_IN_CONFIG_D | {0} is set in config.d: change it there with daneel config set | {0} jest ustawiony w config.d: zmień to tam przez daneel config set | the settings popup (daneel settings): said (add, a host in config.d); {0}: the host |
+| OWN_MACHINE | {0} is this machine: on, ssh and deliver are built in; only the alias changes | {0} to ta maszyna: włączony, ssh i deliver są wbudowane; zmienia się tylko alias | the settings popup (daneel settings): said: this machine's own row; {0}: its name |
+| MARKED_REMOVAL | {0} is marked for removal: u reverts it | {0} jest oznaczony do usunięcia: u to cofa | the settings popup (daneel settings): said (remove); {0}: the host |
+| NOT_A_KEY | {0} is not a key: the hosts table (D6d) changes it | {0} nie jest kluczem: zmienia go tabela komputerów (D6d) | the settings popup (daneel settings): said: a row that is no key; {0}: the key |
+| READ_ONLY_HERE_WHY | {0} is read-only here: {1} | {0} jest tutaj tylko do odczytu: {1} | the settings popup (daneel settings): said: the change's file is read-only; {0}: the key or host, {1}: why |
+| CAPTURE_REFUSED | {0}: tried {1} · {2} {3} · refused, {4} kept | {0}: spróbowano {1} · {2} {3} · odrzucono, {4} zostaje | the settings popup (daneel settings): said (a refused capture); {0}: the name, {1}: what was tried, {2}: the ✗ mark, {3}: why, {4}: what it keeps |
+| ALSO_KEY_OF | {0} is also the key of {1} | {0} jest też klawiszem {1} | the settings popup (daneel settings): said (a taken key); {0}: the key, {1}: the other action |
+| NOT_WRITTEN_APPLY | {0} is not written yet: A apply, then D | {0} nie jest jeszcze zapisany: A zastosuj, potem D | the settings popup (daneel settings): said (D on a host not written yet); {0}: the host |
+| DOCTOR_RUNNING | a doctor is running: esc drops it | diagnostyka działa: esc ją przerywa | the settings popup (daneel settings): said: a doctor is already running |
+| DOCTOR_OF | doctor of {0}… | diagnostyka {0}… | the settings popup (daneel settings): said, while the doctor runs; {0}: the host |
+| EVERY_CHANGE_REVERTED | every change reverted | wszystkie zmiany cofnięte | the settings popup (daneel settings): said (U reverted everything) |
+| DEFAULT_ALREADY | {0} is the default already | {0} jest już domyślne | the settings popup (daneel settings): said (Z on the default); {0}: the key |
+| NOT_SET_IN | {0} is not set in {1}; {2} sets it | {0} nie jest ustawiony w {1}; {2} to ustawia | the settings popup (daneel settings): said (Z on a key set elsewhere); {0}: the key, {1}: the file, {2}: the source |
+| NO_VALUE_TO_COPY | {0} has no value to copy: {1} | {0} nie ma wartości do skopiowania: {1} | the settings popup (daneel settings): said (y on a value that is empty); {0}: the key, {1}: "⏎ types one" |
+| TYPES_ONE | ⏎ types one | ⏎ wpisuje jeden | the settings popup (daneel settings): said (inside NO_VALUE_TO_COPY): ⏎ types the value |
+| SET_NOWHERE_DEFAULT | {0}: set nowhere, the default | {0}: nieustawione nigdzie, wartość domyślna | the settings popup (daneel settings): said (I on a key set nowhere); {0}: the key |
+| OVER |  over  |  nad  | the settings popup (daneel settings): said (I): the word that joins the layers, winner first |
+| NOTHING_TO_APPLY | nothing to apply | nic do zastosowania | the settings popup (daneel settings): said (A with nothing pending) |
+| PENDING_NOT_APPLIED | {0} pending, not applied: esc again leaves them, A applies | {0} oczekujących, niezastosowanych: esc ponownie je zostawia, A stosuje | the settings popup (daneel settings): said (esc with changes pending); {0}: how many |
+| HOST_NEEDS_NAME | a host needs a name | komputer potrzebuje nazwy | the settings popup (daneel settings): said (add step 1) |
+| NAME_STARTS_LT | a name cannot start with < | nazwa nie może zaczynać się od < | the settings popup (daneel settings): said (add step 1) |
+| NAME_32_CHARS | a name has at most 32 characters | nazwa ma co najwyżej 32 znaki | the settings popup (daneel settings): said (add step 1) |
+| NAME_RULE | a name is lower-case letters, digits and -, starting with a letter or a digit | nazwa to małe litery, cyfry i -, zaczynająca się literą lub cyfrą | the settings popup (daneel settings): said (add step 1) |
+| HOST_ALREADY | {0} is a host already | {0} jest już komputerem | the settings popup (daneel settings): said (add step 1); {0}: the name |
+| HM_WRITES | Home Manager writes {0}: add the host there, programs.daneel.settings.hosts.NAME.ssh = "ALIAS"; | Home Manager zapisuje {0}: dodaj tam komputer, programs.daneel.settings.hosts.NAME.ssh = "ALIAS"; | the settings popup (daneel settings): said (add, locked shared); {0}: the file Home Manager writes |
+| HOSTS_GO_INTO | hosts go into {0}, and that is not Daneel's to write here: add the host by hand | komputery trafiają do {0}, a tego Daneel tu nie zapisuje: dodaj komputer ręcznie | the settings popup (daneel settings): said (add, locked shared); {0}: the file the hosts go into |
+| ADDING_CANCELLED | adding {0} cancelled | dodawanie {0} anulowane | the settings popup (daneel settings): said (add cancelled); {0}: the name |
+| SSH_NEEDS_NAME | ssh needs a name: an alias of ~/.ssh/config or user@host | ssh potrzebuje nazwy: alias z ~/.ssh/config lub user@host | the settings popup (daneel settings): said (add step 2, empty ssh) |
+| NOT_WRITTEN_DROPPED | {0} was not written: its pending changes are dropped | {0} nie został zapisany: jego oczekujące zmiany są odrzucane | the settings popup (daneel settings): said (remove of a host never written); {0}: the host |
+| MARKED_REMOVAL_ALREADY | {0} is marked for removal already: u reverts it | {0} jest już oznaczony do usunięcia: u to cofa | the settings popup (daneel settings): said (remove, already marked); {0}: the host |
+| REMOVE_SELF | {0} is this machine: removes its table hosts.{0} from {1} (its alias and the rest it sets there); the machine stays{2} | {0} to ta maszyna: usuwa swoją tabelę hosts.{0} z {1} (jej alias i reszta, którą tam ustawia); maszyna zostaje{2} | the settings popup (daneel settings): said (remove of this machine); {0}: the name, {1}: the file, {2}: the shared-file tail |
+| LOSE_HOST_SHARED |  here, and other machines that share that file lose this host |  tutaj, a inne maszyny współdzielące ten plik tracą ten komputer | the settings popup (daneel settings): said (remove of this machine, shared file): the tail after REMOVE_SELF |
+| KEYS_WRITTEN_TO | keys written to {0}{1} | klawisze zapisane do {0}{1} | the settings popup (daneel settings): said (export); {0}: the path, {1}: the pending tail |
+| PENDING_NOT_IN |  (pending changes are not in it: A applies them) |  (oczekujące zmiany nie są w nim: A je stosuje) | the settings popup (daneel settings): said (export, with pending changes); the leading space is kept |
+| APPLIED_SHOWN | applied {0}: shown the next time a popup opens | zastosowano {0}: pokaże się przy następnym otwarciu okna | the settings popup (daneel settings): said (apply); {0}: how many |
+| APPLIED_RELOAD | applied {0} · R reloads the service now (about 2 s) | zastosowano {0} · R przeładowuje usługę teraz (ok. 2 s) | the settings popup (daneel settings): said (apply + a reload waits); {0}: how many |
+| APPLIED | applied | zastosowano | the settings popup (daneel settings): the reload message's fallback word |
+| COPIED | copied: {0} | skopiowano: {0} | the settings popup (daneel settings): said (copy as Nix); {0}: the line |
+| WAITING_FOR_DOCTOR | waiting for the doctor of {0} to close its connection… | oczekiwanie na diagnostykę {0}, aby zamknęła połączenie… | the settings popup (daneel settings): said (leaving, a doctor still runs); {0}: the hosts, joined |
+| SERVICE_READS_AFTER | the service reads it after the reload that runs | usługa przeczyta to po trwającym przeładowaniu | the settings popup (daneel settings): said (a reload was asked while one runs) |
+| RELOADING | reloading the service… (about 2 s) | przeładowywanie usługi… (ok. 2 s) | the settings popup (daneel settings): said (a reload begins) |
+| SERVICE_READ_AGAIN | the service read the configuration again | usługa ponownie przeczytała konfigurację | the settings popup (daneel settings): said (the reload finished) |
+| WAITING_FOR_SERVICE | waiting for the service to read the configuration · esc leaves without it | oczekiwanie, aż usługa przeczyta konfigurację · esc wychodzi bez tego | the settings popup (daneel settings): said (closing, waiting for the service) |
+| LEFT_BEFORE_RELOAD | left before the service was reloaded: daneel client reload if it keeps its old settings | wyszedłeś przed przeładowaniem usługi: daneel client reload, jeśli zachowa stare ustawienia | the settings popup (daneel settings): toast on the way out (daneel client reload is the command) |
+| DANEEL_NOT_FOUND | this daneel cannot be found; run daneel client reload | nie znaleziono tego daneel; uruchom daneel client reload | the settings popup (daneel settings): reload error reason (daneel client reload is the command) |
+| IT_FAILED | it failed | nie powiodło się | the settings popup (daneel settings): reload error reason (nothing else was said) |
+| NO_ANSWER_IN | no answer in {0} s | brak odpowiedzi po {0} s | the settings popup (daneel settings): reload error reason; {0}: the seconds waited |
+| DOCTOR_SUMMARY | {0} checks · {1} ok · {2} need a person · {3} optional | {0} sprawdzeń · {1} ok · {2} wymaga człowieka · {3} opcjonalne | the settings popup (daneel settings): doctor summary line; {0}: the checks, {1}: ok, {2}: need a person, {3}: optional |
+| HOSTS | {0} host / {0} hosts | {0} komputer / {0} komputery / {0} komputerów | the settings popup (daneel settings): settings: the hosts count, in the hosts table sub-lines (by the count: 1 / 2-4 / 5+) |
+| SEARCH_ACT | {0} match · ⏎ or ↓ to act on them / {0} matches · ⏎ or ↓ to act on them | {0} trafienie · ⏎ lub ↓, by na nich działać / {0} trafienia · ⏎ lub ↓, by na nich działać / {0} trafień · ⏎ lub ↓, by na nich działać | the settings popup (daneel settings): settings: the search line while typing, by the match count (by the count: 1 / 2-4 / 5+) |
+| SEARCH_END | {0} match · esc ends the search here / {0} matches · esc ends the search here | {0} trafienie · esc kończy tu wyszukiwanie / {0} trafienia · esc kończy tu wyszukiwanie / {0} trafień · esc kończy tu wyszukiwanie | the settings popup (daneel settings): settings: the search line once ⏎ or ↓ ended the typing, by the match count (by the count: 1 / 2-4 / 5+) |
+| INCLUDED_NOT_READ | {0} included file not read / {0} included files not read | {0} dołączony plik nieodczytany / {0} dołączone pliki nieodczytane / {0} dołączonych plików nieodczytanych | the settings popup (daneel settings): settings, add step 2: ssh Include files not read, by the count (by the count: 1 / 2-4 / 5+) |
+| APPLY_WAITS_WRONG | apply waits: {0} field is wrong / apply waits: {0} fields are wrong | zastosowanie czeka: {0} pole jest błędne / zastosowanie czeka: {0} pola są błędne / zastosowanie czeka: {0} pól jest błędnych | the settings popup (daneel settings): settings: Apply waits while fields are wrong, by the count (by the count: 1 / 2-4 / 5+) |
+| CAPTURE_LEFT |   {0} is left with no key /   {0} are left with no key |   {0} zostaje bez klawisza /   {0} zostają bez klawisza /   {0} zostaje bez klawisza | the settings popup (daneel settings): settings, capture: actions left with no key, by the count of the names (by the count: 1 / 2-4 / 5+) |
+| REMOVAL_DROPPED | {0} pending change of {1} dropped: the removal replaces it / {0} pending changes of {1} dropped: the removal replaces them | {0} oczekująca zmiana {1} odrzucona: usunięcie ją zastępuje / {0} oczekujące zmiany {1} odrzucone: usunięcie je zastępuje / {0} oczekujących zmian {1} odrzuconych: usunięcie je zastępuje | the settings popup (daneel settings): settings, remove: pending changes dropped, by the count (by the count: 1 / 2-4 / 5+) |
+| IMPORTED | imported {0} key / imported {0} keys | zaimportowano {0} klawisz / zaimportowano {0} klawisze / zaimportowano {0} klawiszy | the settings popup (daneel settings): settings, import: keys imported, by the count (by the count: 1 / 2-4 / 5+) |
+| OTHER_ACTION_LOSE |  · {0} other action loses a key /  · {0} other actions lose a key |  · {0} inna akcja traci klawisz /  · {0} inne akcje tracą klawisz /  · {0} innych akcji traci klawisz | the settings popup (daneel settings): settings, import: other actions that lose a key, by the count (by the count: 1 / 2-4 / 5+) |
+| OTHER_SETTING_LEFT |  · {0} other setting left out (config import takes those) /  · {0} other settings left out (config import takes those) |  · {0} inne ustawienie pominięte (config import je bierze) /  · {0} inne ustawienia pominięte (config import je bierze) /  · {0} innych ustawień pominiętych (config import je bierze) | the settings popup (daneel settings): settings, import: other settings left out, by the count (by the count: 1 / 2-4 / 5+) |

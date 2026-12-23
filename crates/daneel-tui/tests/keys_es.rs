@@ -1,4 +1,4 @@
-//! A key's description in the settings in Spanish, the CLI's in English: a test binary of its own, as the language is process-wide.
+//! The settings in Spanish (a key's description, the popup's own words), the CLI's in English: a test binary of its own, as the language is process-wide.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -48,6 +48,10 @@ fn a_keys_description_is_drawn_in_spanish() {
     // the description line may be cut at the popup's width: its first words are there, the English's are not
     assert!(es.contains("la línea de equipos termina"), "{es}");
     assert!(!es.contains("the hosts line ends"), "{es}");
+    // the popup's own words: its section, its footer's keys kept as typed (S2)
+    assert!(es.contains("Barra"), "{es}");
+    assert!(es.contains("A aplicar · U revertir todo"), "{es}");
+    assert!(!es.contains("A apply"), "{es}");
     // what an unset key without a default amounts to (tmux.socket), in Spanish too
     let unset = text(&advanced);
     assert!(unset.contains("se encuentra como lo haría tmux"), "{unset}");

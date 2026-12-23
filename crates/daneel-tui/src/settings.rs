@@ -9,6 +9,7 @@ use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
 use daneel_core::keymap::{Claim, Keymap, key_list};
 use daneel_i18n::errors;
+use daneel_i18n::settings as t;
 use daneel_json::Value as Json;
 use daneel_term::Key;
 use std::path::{Path, PathBuf};
@@ -46,21 +47,21 @@ impl Section {
 
     pub fn title(self) -> &'static str {
         match self {
-            Section::General => "General",
-            Section::Hosts => "Hosts",
-            Section::Bar => "Bar",
-            Section::Mouse => "Mouse & drag",
-            Section::Keys => "Keys",
-            Section::Theme => "Theme",
-            Section::Motion => "Motion",
-            Section::Notifications => "Notifications",
-            Section::Privacy => "Privacy & export",
-            Section::Plugins => "Plugins",
-            Section::Advanced => "Advanced",
+            Section::General => t::SEC_GENERAL.get(),
+            Section::Hosts => t::SEC_HOSTS.get(),
+            Section::Bar => t::SEC_BAR.get(),
+            Section::Mouse => t::SEC_MOUSE.get(),
+            Section::Keys => t::SEC_KEYS.get(),
+            Section::Theme => t::SEC_THEME.get(),
+            Section::Motion => t::SEC_MOTION.get(),
+            Section::Notifications => t::SEC_NOTIFICATIONS.get(),
+            Section::Privacy => t::SEC_PRIVACY.get(),
+            Section::Plugins => t::SEC_PLUGINS.get(),
+            Section::Advanced => t::SEC_ADVANCED.get(),
         }
     }
 
-    /// As `daneel settings SECTION` takes it, and as the header says it (`daneel settings › bar`).
+    /// As `daneel settings SECTION` takes it: the English word, compared with the command line.
     pub fn word(self) -> &'static str {
         match self {
             Section::General => "general",
@@ -74,6 +75,23 @@ impl Section {
             Section::Privacy => "privacy",
             Section::Plugins => "plugins",
             Section::Advanced => "advanced",
+        }
+    }
+
+    /// The section's word as the header and the main head draw it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::General => t::SEC_GENERAL_W.get(),
+            Section::Hosts => t::SEC_HOSTS_W.get(),
+            Section::Bar => t::SEC_BAR_W.get(),
+            Section::Mouse => t::SEC_MOUSE_W.get(),
+            Section::Keys => t::SEC_KEYS_W.get(),
+            Section::Theme => t::SEC_THEME_W.get(),
+            Section::Motion => t::SEC_MOTION_W.get(),
+            Section::Notifications => t::SEC_NOTIFICATIONS_W.get(),
+            Section::Privacy => t::SEC_PRIVACY_W.get(),
+            Section::Plugins => t::SEC_PLUGINS_W.get(),
+            Section::Advanced => t::SEC_ADVANCED_W.get(),
         }
     }
 
@@ -202,7 +220,7 @@ impl Field {
     /// The source cell: `default`, `local.toml`, `machine table`, `config.toml` or `config.d/NAME`.
     pub fn source(&self) -> String {
         let Some(s) = self.from.first() else {
-            return "default".to_owned();
+            return t::DEFAULT.get().to_owned();
         };
         let path = s
             .rsplit_once(':')
@@ -213,7 +231,7 @@ impl Field {
             .and_then(|n| n.to_str())
             .unwrap_or(path);
         match layer_of(s, self.machine.first() == Some(&true)) {
-            Layer::Machine => "machine table".to_owned(),
+            Layer::Machine => t::MACHINE_TABLE.get().to_owned(),
             Layer::Part => format!("config.d/{name}"),
             Layer::PartMachine => format!("config.d/{name} [machine]"),
             _ => name.to_owned(),
@@ -242,12 +260,7 @@ impl Field {
             (Scope::Shared, Layer::Part | Layer::PartMachine)
                 | (Scope::Machine, Layer::PartMachine)
         );
-        hides.then(|| {
-            format!(
-                "{} sets it after config.toml: change it there, or E overrides it here",
-                self.source()
-            )
-        })
+        hides.then(|| t::HIDDEN_SETS_AFTER.fill(&[&self.source()]).to_string())
     }
 }
 
@@ -346,10 +359,9 @@ pub fn doctor_summary(text: &str) -> String {
             optional += 1;
         }
     }
-    format!(
-        "{} checks · {ok} ok · {need} need a person · {optional} optional",
-        ok + need + optional
-    )
+    t::DOCTOR_SUMMARY
+        .fill(&[&(ok + need + optional), &ok, &need, &optional])
+        .to_string()
 }
 
 /// Board 38: a key being captured for one `panel.keys.*` field.
@@ -609,7 +621,7 @@ impl Settings {
                     value: p.to.clone(),
                     pending: true,
                     wrong: p.wrong.is_some(),
-                    file: "pending".to_owned(),
+                    file: t::PENDING.get().to_owned(),
                 });
             }
         }
@@ -847,9 +859,7 @@ impl Settings {
             for (i, src) in f.from.iter().enumerate() {
                 let l = layer_of(src, f.machine.get(i) == Some(&true));
                 if layer.is_some_and(|x| x != l) {
-                    return Err(format!(
-                        "{h} is set in more than one file: remove it in each with daneel config unset"
-                    ));
+                    return Err(t::HOST_IN_MANY_FILES.fill(&[&h]).to_string());
                 }
                 layer = Some(l);
             }
@@ -859,9 +869,9 @@ impl Settings {
             Some(Layer::Local) => Ok(Some(Scope::Local)),
             Some(Layer::Machine) => Ok(Some(Scope::Machine)),
             Some(Layer::Config) => Ok(Some(Scope::Shared)),
-            Some(Layer::Part | Layer::PartMachine) => Err(format!(
-                "{h} is set in config.d: change it there with daneel config set"
-            )),
+            Some(Layer::Part | Layer::PartMachine) => {
+                Err(t::HOST_IN_CONFIG_D.fill(&[&h]).to_string())
+            }
         }
     }
 
@@ -989,10 +999,7 @@ impl Settings {
     }
 
     fn own_reason(&self) -> String {
-        format!(
-            "{} is this machine: on, ssh and deliver are built in; only the alias changes",
-            self.me
-        )
+        t::OWN_MACHINE.fill(&[&self.me]).to_string()
     }
 
     /// The cursor's cell as a field: the one there is, or one built from the registry's `<name>` key (not set anywhere, Shared) and added after
@@ -1006,7 +1013,7 @@ impl Settings {
         if let Some(h) = self.host_at()
             && self.removing(h)
         {
-            self.said = Some(format!("{h} is marked for removal: u reverts it"));
+            self.said = Some(t::MARKED_REMOVAL.fill(&[&h]).to_string());
             return None;
         }
         let at = self.fields.iter().position(|f| f.key == key);
@@ -1104,13 +1111,10 @@ impl Settings {
     /// Why the current field cannot be changed where its change would go, if it cannot.
     fn why_not(&self, f: &Field, scope: Scope) -> Option<String> {
         if f.spec.is_none() {
-            return Some(format!(
-                "{} is not a key: the hosts table (D6d) changes it",
-                f.key
-            ));
+            return Some(t::NOT_A_KEY.fill(&[&f.key]).to_string());
         }
         if let Some(why) = self.locked(scope) {
-            return Some(format!("{} is read-only here: {why}", f.key));
+            return Some(t::READ_ONLY_HERE_WHY.fill(&[&f.key, &why]).to_string());
         }
         if scope != Scope::Local && self.pending_of(&f.key).is_none() {
             return f.hidden();
@@ -1293,11 +1297,10 @@ impl Settings {
             .find(|(n, _)| *n == name)
             .map(|(_, k)| k.join(" "))
             .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| "none".to_owned());
-        format!(
-            "{name}: tried {tried} · {} {why} · refused, {kept} kept",
-            daneel_core::theme::glyph("✗")
-        )
+            .unwrap_or_else(|| t::NONE.get().to_owned());
+        t::CAPTURE_REFUSED
+            .fill(&[&name, &tried, &daneel_core::theme::glyph("✗"), &why, &kept])
+            .to_string()
     }
 
     fn take(&mut self) -> Option<Ask> {
@@ -1318,7 +1321,7 @@ impl Settings {
         let others = match self.without(&[c.field.as_str()], &mine, c.scope) {
             Ok(o) => o,
             Err((other, _)) => {
-                let why = format!("{k} is also the key of {other}");
+                let why = t::ALSO_KEY_OF.fill(&[&k, &other]).to_string();
                 self.said = Some(self.refused(&c.field, &k, &why));
                 return None;
             }
@@ -1344,7 +1347,8 @@ impl Settings {
         if let Some(why) = self.why_not(f, scope) {
             self.said = Some(match self.locked(own) {
                 Some(first) if scope != own => {
-                    format!("{} is read-only here: {first}; {why}", f.key)
+                    let why = format!("{first}; {why}");
+                    t::READ_ONLY_HERE_WHY.fill(&[&f.key, &why]).to_string()
                 }
                 _ => why,
             });
@@ -1468,14 +1472,14 @@ impl Settings {
             Key::Char('D') if self.host_at().is_some() => {
                 let h = self.host_at()?.to_owned();
                 if !self.filed(&h) {
-                    self.said = Some(format!("{h} is not written yet: A apply, then D"));
+                    self.said = Some(t::NOT_WRITTEN_APPLY.fill(&[&h]).to_string());
                     return None;
                 }
                 if self.doctor.as_ref().is_some_and(|d| !d.done) {
-                    self.said = Some("a doctor is running: esc drops it".to_owned());
+                    self.said = Some(t::DOCTOR_RUNNING.get().to_owned());
                     return None;
                 }
-                self.said = Some(format!("doctor of {h}…"));
+                self.said = Some(t::DOCTOR_OF.fill(&[&h]).to_string());
                 self.doctor_runs += 1;
                 self.doctor = Some(Doctored {
                     run: self.doctor_runs,
@@ -1566,7 +1570,7 @@ impl Settings {
                 self.pending.clear();
                 self.adding = None;
                 self.relist(true);
-                self.said = Some("every change reverted".to_owned());
+                self.said = Some(t::EVERY_CHANGE_REVERTED.get().to_owned());
             }
             Key::Char('Z') => {
                 let f = self.current()?;
@@ -1578,14 +1582,11 @@ impl Settings {
                 // audit D6a 8: only what that layer sets can be taken out of it
                 if !f.set_in(scope) {
                     self.said = Some(if f.from.is_empty() {
-                        format!("{} is the default already", f.key)
+                        t::DEFAULT_ALREADY.fill(&[&f.key]).to_string()
                     } else {
-                        format!(
-                            "{} is not set in {}; {} sets it",
-                            f.key,
-                            scope_file(scope),
-                            f.source()
-                        )
+                        t::NOT_SET_IN
+                            .fill(&[&f.key, &scope_file(scope), &f.source()])
+                            .to_string()
                     });
                     return None;
                 }
@@ -1603,11 +1604,8 @@ impl Settings {
                 let f = self.current()?;
                 let v = self.now(f);
                 if v.is_empty() && f.value.is_none() {
-                    self.said = Some(format!(
-                        "{} has no value to copy: {}",
-                        f.key,
-                        daneel_core::theme::keys_text("⏎ types one")
-                    ));
+                    let one = daneel_core::theme::keys_text(t::TYPES_ONE.get());
+                    self.said = Some(t::NO_VALUE_TO_COPY.fill(&[&f.key, &one]).to_string());
                     return None;
                 }
                 return Some(Ask::Copy(edit::nix_setting(&f.key, &v)));
@@ -1615,20 +1613,17 @@ impl Settings {
             Key::Char('I') => {
                 let f = self.current()?;
                 self.said = Some(if f.from.is_empty() {
-                    format!("{}: set nowhere, the default", f.key)
+                    t::SET_NOWHERE_DEFAULT.fill(&[&f.key]).to_string()
                 } else {
-                    format!("{}: {}", f.key, f.from.join(" over "))
+                    format!("{}: {}", f.key, f.from.join(t::OVER.get()))
                 });
             }
             Key::Char('A') => {
                 if self.pending.is_empty() {
-                    self.said = Some("nothing to apply".to_owned());
+                    self.said = Some(t::NOTHING_TO_APPLY.get().to_owned());
                 } else if self.wrong() > 0 {
                     let n = self.wrong();
-                    self.said = Some(format!(
-                        "apply waits: {n} field{} wrong",
-                        if n == 1 { " is" } else { "s are" }
-                    ));
+                    self.said = Some(t::APPLY_WAITS_WRONG.fill(n as u64, &[&n]).to_string());
                 } else {
                     return Some(Ask::Apply);
                 }
@@ -1638,9 +1633,7 @@ impl Settings {
             Key::Esc => {
                 let n = self.pending.len();
                 self.leaving = true;
-                self.said = Some(format!(
-                    "{n} pending, not applied: esc again leaves them, A applies"
-                ));
+                self.said = Some(t::PENDING_NOT_APPLIED.fill(&[&n]).to_string());
             }
             Key::Ctrl('c') => return Some(Ask::Leave),
             _ => {}
@@ -1695,23 +1688,20 @@ impl Settings {
     /// Why a name cannot be a new host, if it cannot.
     fn name_problem(&self, name: &str) -> Option<String> {
         if name.is_empty() {
-            return Some("a host needs a name".to_owned());
+            return Some(t::HOST_NEEDS_NAME.get().to_owned());
         }
         if name.starts_with('<') {
-            return Some("a name cannot start with <".to_owned());
+            return Some(t::NAME_STARTS_LT.get().to_owned());
         }
         if name.chars().count() > 32 {
-            return Some("a name has at most 32 characters".to_owned());
+            return Some(t::NAME_32_CHARS.get().to_owned());
         }
         // the configuration's own rule (a name becomes a tmux session's, a file's): nothing taken here is refused at Check
         if !daneel_core::config::valid_name(name) {
-            return Some(
-                "a name is lower-case letters, digits and -, starting with a letter or a digit"
-                    .to_owned(),
-            );
+            return Some(t::NAME_RULE.get().to_owned());
         }
         if self.hosts().contains(&name) {
-            return Some(format!("{name} is a host already"));
+            return Some(t::HOST_ALREADY.fill(&[&name]).to_string());
         }
         None
     }
@@ -1721,15 +1711,9 @@ impl Settings {
         if let Some(why) = self.locked(Scope::Shared) {
             // where a host goes instead, for whoever has this popup before them: no option of the command line, and E is for a value
             self.said = Some(if why.contains("Home Manager") {
-                format!(
-                    "Home Manager writes {}: add the host there, programs.daneel.settings.hosts.NAME.ssh = \"ALIAS\";",
-                    self.shared
-                )
+                t::HM_WRITES.fill(&[&self.shared]).to_string()
             } else {
-                format!(
-                    "hosts go into {}, and that is not Daneel's to write here: add the host by hand",
-                    self.shared
-                )
+                t::HOSTS_GO_INTO.fill(&[&self.shared]).to_string()
             });
             return None;
         }
@@ -1753,7 +1737,7 @@ impl Settings {
         if a.step == 4 {
             self.pending.retain(|p| !p.key.starts_with(&own));
         }
-        self.said = Some(format!("adding {} cancelled", a.name));
+        self.said = Some(t::ADDING_CANCELLED.fill(&[&a.name]).to_string());
         self.relist(true);
         Some(Ask::Check)
     }
@@ -1829,8 +1813,7 @@ impl Settings {
             }
             (2, Key::Enter) => {
                 if a.ssh.is_empty() {
-                    self.said =
-                        Some("ssh needs a name: an alias of ~/.ssh/config or user@host".to_owned());
+                    self.said = Some(t::SSH_NEEDS_NAME.get().to_owned());
                 } else {
                     self.said = None;
                     a.step = 3;
@@ -1877,13 +1860,11 @@ impl Settings {
                 self.adding = None;
             }
             self.relist(true);
-            self.said = Some(format!(
-                "{h} was not written: its pending changes are dropped"
-            ));
+            self.said = Some(t::NOT_WRITTEN_DROPPED.fill(&[&h]).to_string());
             return Some(Ask::Check);
         }
         if self.removing(&h) {
-            self.said = Some(format!("{h} is marked for removal already: u reverts it"));
+            self.said = Some(t::MARKED_REMOVAL_ALREADY.fill(&[&h]).to_string());
             return None;
         }
         let scope = match self.host_home(&h) {
@@ -1895,7 +1876,8 @@ impl Settings {
             }
         };
         if let Some(why) = self.locked(scope) {
-            self.said = Some(format!("hosts.{h} is read-only here: {why}"));
+            let key = format!("hosts.{h}");
+            self.said = Some(t::READ_ONLY_HERE_WHY.fill(&[&key, &why]).to_string());
             return None;
         }
         // the removal replaces them: a cell edit pending in another file would write the host back
@@ -1911,21 +1893,22 @@ impl Settings {
             wrong: None,
         });
         self.said = if dropped > 0 {
-            Some(format!(
-                "{dropped} pending change{} of {h} dropped: the removal replaces {}",
-                if dropped == 1 { "" } else { "s" },
-                if dropped == 1 { "it" } else { "them" }
-            ))
+            Some(
+                t::REMOVAL_DROPPED
+                    .fill(dropped as u64, &[&dropped, &h])
+                    .to_string(),
+            )
         } else if h == self.me {
-            Some(format!(
-                "{h} is this machine: removes its table hosts.{h} from {} (its alias and the rest it sets there); the machine stays{}",
-                scope_file(scope),
-                if scope == Scope::Shared {
-                    " here, and other machines that share that file lose this host"
-                } else {
-                    ""
-                }
-            ))
+            let tail = if scope == Scope::Shared {
+                t::LOSE_HOST_SHARED.get()
+            } else {
+                ""
+            };
+            Some(
+                t::REMOVE_SELF
+                    .fill(&[&h, &scope_file(scope), &tail])
+                    .to_string(),
+            )
         } else {
             None
         };
@@ -2061,19 +2044,19 @@ impl Settings {
                 }
             }
         }
-        let mut said = format!("imported {done} key{}", if done == 1 { "" } else { "s" });
+        let mut said = t::IMPORTED.fill(done as u64, &[&done]).to_string();
         if moved > 0 {
-            let one = moved == 1;
-            said.push_str(&format!(
-                " · {moved} other action{} lose{} a key",
-                if one { "" } else { "s" },
-                if one { "s" } else { "" }
-            ));
+            said.push_str(
+                &t::OTHER_ACTION_LOSE
+                    .fill(moved as u64, &[&moved])
+                    .to_string(),
+            );
         }
-        said.push_str(&format!(
-            " · {left} other setting{} left out (config import takes those)",
-            if left == 1 { "" } else { "s" }
-        ));
+        said.push_str(
+            &t::OTHER_SETTING_LEFT
+                .fill(left as u64, &[&left])
+                .to_string(),
+        );
         self.said = Some(said);
     }
 
@@ -2200,10 +2183,8 @@ impl Settings {
         self.adding = adding;
         let n = done.len();
         self.said = Some(match failed {
-            None if self.reload.is_empty() => {
-                format!("applied {n}: shown the next time a popup opens")
-            }
-            None => format!("applied {n} · R reloads the service now (about 2 s)"),
+            None if self.reload.is_empty() => t::APPLIED_SHOWN.fill(&[&n]).to_string(),
+            None => t::APPLIED_RELOAD.fill(&[&n]).to_string(),
             Some(e) if written && !self.reload.is_empty() => errors::WRITTEN_THEN_RELOAD
                 .fill(&[&e.said_bare()])
                 .to_string(),
@@ -2319,15 +2300,12 @@ pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
         })
     });
     match wrote {
-        Ok(()) => format!(
-            "keys written to {}{}",
-            path.display(),
-            if pending {
-                " (pending changes are not in it: A applies them)"
-            } else {
-                ""
-            }
-        ),
+        Ok(()) => {
+            let tail = if pending { t::PENDING_NOT_IN.get() } else { "" };
+            t::KEYS_WRITTEN_TO
+                .fill(&[&path.display(), &tail])
+                .to_string()
+        }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             errors::THERE_ALREADY.fill(&[&path.display()]).to_string()
         }
@@ -2520,7 +2498,7 @@ pub fn popup(
                     // until the service reads it, it answers nobody who did (hand check b5b1d7c N6: an empty panel): not left to R
                     if failed.is_none() && !s.reload.is_empty() {
                         let n = s.said.as_deref().and_then(|t| t.split(" · ").next());
-                        let done = n.unwrap_or("applied").to_owned();
+                        let done = n.unwrap_or(t::APPLIED.get()).to_owned();
                         reloads.ask(&mut s, Some(done));
                     }
                 }
@@ -2530,7 +2508,7 @@ pub fn popup(
                         .map_err(|e| e.said_bare().to_string())
                         .and_then(|c| daneel_client::own::copy(&c, &line).map_err(str::to_owned));
                     s.said = Some(match told {
-                        Ok(()) => format!("copied: {line}"),
+                        Ok(()) => t::COPIED.fill(&[&line]).to_string(),
                         Err(why) => errors::NOT_COPIED_WHY.fill(&[&why, &line]).to_string(),
                     });
                 }
@@ -2635,10 +2613,8 @@ fn join_doctors(
         .map(|(n, _)| n.as_str())
         .collect();
     if !running.is_empty() {
-        s.said = Some(format!(
-            "waiting for the doctor of {} to close its connection…",
-            running.join(", ")
-        ));
+        let joined = running.join(", ");
+        s.said = Some(t::WAITING_FOR_DOCTOR.fill(&[&joined]).to_string());
         show(s);
     }
     for (_, h) in handles.drain(..) {
@@ -2742,7 +2718,7 @@ impl Reloads<'_> {
         if self.runs.is_none() {
             return self.start(s, done);
         }
-        let then = "the service reads it after the reload that runs";
+        let then = t::SERVICE_READS_AFTER.get();
         s.said = Some(
             done.as_ref()
                 .map_or(then.to_owned(), |d| format!("{d} · {then}")),
@@ -2753,7 +2729,7 @@ impl Reloads<'_> {
     fn start(&mut self, s: &mut Settings, done: Option<String>) {
         use std::io::Write;
         let keys = std::mem::take(&mut s.reload);
-        let now = "reloading the service… (about 2 s)";
+        let now = t::RELOADING.get();
         s.said = Some(
             done.as_ref()
                 .map_or(now.to_owned(), |d| format!("{d} · {now}")),
@@ -2796,7 +2772,7 @@ impl Reloads<'_> {
             let _ = h.join();
         }
         let said = match result {
-            Ok(()) => "the service read the configuration again".to_owned(),
+            Ok(()) => t::SERVICE_READ_AGAIN.get().to_owned(),
             Err(e) => {
                 // still to be read: R stays
                 for k in keys {
@@ -2831,10 +2807,7 @@ impl Reloads<'_> {
         let sent = Instant::now() + Duration::from_millis(500);
         s.closing = self.runs.is_some();
         while self.runs.is_some() {
-            s.said = Some(
-                "waiting for the service to read the configuration · esc leaves without it"
-                    .to_owned(),
-            );
+            s.said = Some(t::WAITING_FOR_SERVICE.get().to_owned());
             let left = sent.saturating_duration_since(Instant::now());
             let limit = if left.is_zero() {
                 Duration::from_secs(1)
@@ -2857,10 +2830,7 @@ impl Reloads<'_> {
                 }
                 Some(Heard::Doctor(..)) => {}
                 None if out == Turn::Gone || out == Turn::Out && left.is_zero() => {
-                    return Some(
-                        "left before the service was reloaded: daneel client reload if it keeps its old settings"
-                            .to_owned(),
-                    );
+                    return Some(t::LEFT_BEFORE_RELOAD.get().to_owned());
                 }
                 None => {}
             }
@@ -2872,8 +2842,7 @@ impl Reloads<'_> {
 
 /// `daneel client reload`, this daneel's own, or why it did not.
 fn reload() -> Result<(), String> {
-    let me = std::env::current_exe()
-        .map_err(|_| "this daneel cannot be found; run daneel client reload".to_owned())?;
+    let me = std::env::current_exe().map_err(|_| t::DANEEL_NOT_FOUND.get().to_owned())?;
     // longer than what it waits for itself (daneel-cli: systemctl, then the service's answer)
     let end = std::time::Duration::from_secs(60);
     let mut c = std::process::Command::new(me);
@@ -2884,10 +2853,10 @@ fn reload() -> Result<(), String> {
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
             let line = err.lines().find(|l| !l.trim().is_empty());
-            Err(line.unwrap_or("it failed").trim().to_owned())
+            Err(line.unwrap_or(t::IT_FAILED.get()).trim().to_owned())
         }
         Err(daneel_transport::RunError::Timeout) => {
-            Err(format!("no answer in {} s", end.as_secs()))
+            Err(t::NO_ANSWER_IN.fill(&[&end.as_secs()]).to_string())
         }
         Err(e) => Err(format!("{e:?}")),
     }

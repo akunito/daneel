@@ -511,3 +511,71 @@ fn a_foreign_head_is_found() {
     let es = review(Lang::Es);
     assert!(foreign_in_head(&format!("{} zabij", head_of(&es)), Lang::Es) == ["zabij"]);
 }
+
+/// Where a word of the design's own comes in: a board, a phase, a ticket (`(board 23)` was in four descriptions, in every language).
+fn names_the_design(s: &str) -> bool {
+    let l = s.to_lowercase();
+    let numbered = |word: &str| {
+        l.match_indices(word)
+            .any(|(i, w)| l[i + w.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    };
+    // a ticket: two to five capitals, a hyphen, two digits or more (ABC-12, WXYZ-345; not UTF-8, x86-64)
+    let b = s.as_bytes();
+    let ticket = (0..b.len()).any(|i| {
+        let caps = b[i..].iter().take_while(|c| c.is_ascii_uppercase()).count();
+        let starts = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        let digits = b
+            .get(i + caps + 1..)
+            .map_or(0, |r| r.iter().take_while(|c| c.is_ascii_digit()).count());
+        starts && (2..=5).contains(&caps) && b.get(i + caps) == Some(&b'-') && digits >= 2
+    });
+    numbered("board ") || numbered("phase ") || l.contains("ticket") || ticket
+}
+
+/// A text for a person never names a board, a phase or a ticket of the design (09:20).
+#[test]
+fn no_text_names_the_design() {
+    for (s, e) in every() {
+        for l in Lang::ALL {
+            assert!(
+                !names_the_design(e.t.of(l)),
+                "{} {}: {:?}",
+                s.name,
+                e.id,
+                e.t.of(l)
+            );
+        }
+    }
+    for s in SURFACES {
+        for p in s.plurals {
+            for f in p.p.en.iter().chain(&p.p.es).chain(&p.p.pl) {
+                assert!(!names_the_design(f), "{} {}: {f:?}", s.name, p.id);
+            }
+        }
+    }
+}
+
+/// It can fail: each spelling, and not on the words that look like it.
+#[test]
+fn the_design_guard_sees_each_spelling() {
+    for bad in [
+        "shown on the line (board 23)",
+        "Board 7: the panel",
+        "as in phase 2",
+        "see the ticket",
+        "fixed by ABC-12",
+        "WXYZ-345 says",
+    ] {
+        assert!(names_the_design(bad), "{bad}");
+    }
+    for good in [
+        "the board's keys",
+        "a phase of the moon",
+        "UTF-8 text",
+        "the Ctrl-A key",
+        "x86-64",
+        "a tab board",
+    ] {
+        assert!(!names_the_design(good), "{good}");
+    }
+}

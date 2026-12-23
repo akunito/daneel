@@ -15,6 +15,7 @@ pub mod help;
 pub mod keys;
 pub mod palette;
 pub mod rowmenu;
+pub mod settings;
 
 /// Every surface, for the tests and the review list.
 pub static SURFACES: &[&Surface] = &[
@@ -27,6 +28,7 @@ pub static SURFACES: &[&Surface] = &[
     &errors::LINES,
     &errors::CHIPS,
     &keys::KEYS,
+    &settings::SETTINGS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

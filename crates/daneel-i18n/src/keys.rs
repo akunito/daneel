@@ -270,14 +270,14 @@ crate::texts! {
     NOTIFY_QUIET_HOURS = "HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end", "HH:MM-HH:MM de la hora de esta máquina en que el escritorio permanece en silencio (el aviso y el tablero no); lo que siga esperando se dice al terminar", "HH:MM-HH:MM czasu tej maszyny, gdy pulpit milczy (komunikat i tablica nie); to, co nadal czeka, zostaje powiedziane, gdy się kończą";
     /// settings, notify: what is said through quiet hours anyway
     NOTIFY_QUIET_ALLOW = "what is said through quiet hours anyway", "qué se dice durante las horas de silencio de todas formas", "co jest mówione mimo godzin ciszy";
-    /// settings, notify: how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) (board 23)
-    NOTIFY_TOAST_FAILURE_S = "how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠) (board 23)", "cuánto tiempo se muestra un aviso en la línea de equipos: tu acción falló, o un equipo necesita a una persona (✗ ⚠) (board 23)", "jak długo komunikat jest pokazywany na linii komputerów: twoja akcja się nie powiodła albo komputer potrzebuje człowieka (✗ ⚠) (board 23)";
-    /// settings, notify: how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) (board 23)
-    NOTIFY_TOAST_HOST_S = "how long a toast is shown on the hosts line: a host drops or comes back (◐ ●) (board 23)", "cuánto tiempo se muestra un aviso en la línea de equipos: un equipo se cae o vuelve (◐ ●) (board 23)", "jak długo komunikat jest pokazywany na linii komputerów: komputer odpada lub wraca (◐ ●) (board 23)";
-    /// settings, notify: how long a toast is shown on the hosts line: what you just did (◆) (board 23)
-    NOTIFY_TOAST_RESULT_S = "how long a toast is shown on the hosts line: what you just did (◆) (board 23)", "cuánto tiempo se muestra un aviso en la línea de equipos: lo que acabas de hacer (◆) (board 23)", "jak długo komunikat jest pokazywany na linii komputerów: to, co właśnie zostało zrobione (◆) (board 23)";
-    /// settings, notify: how long a toast is shown on the hosts line: a hint (?) (board 23)
-    NOTIFY_TOAST_HINT_S = "how long a toast is shown on the hosts line: a hint (?) (board 23)", "cuánto tiempo se muestra un aviso en la línea de equipos: una pista (?) (board 23)", "jak długo komunikat jest pokazywany na linii komputerów: podpowiedź (?) (board 23)";
+    /// settings, notify: how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠)
+    NOTIFY_TOAST_FAILURE_S = "how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠)", "cuánto tiempo se muestra un aviso en la línea de equipos: tu acción falló, o un equipo necesita a una persona (✗ ⚠)", "jak długo komunikat jest pokazywany na linii komputerów: twoja akcja się nie powiodła albo komputer potrzebuje człowieka (✗ ⚠)";
+    /// settings, notify: how long a toast is shown on the hosts line: a host drops or comes back (◐ ●)
+    NOTIFY_TOAST_HOST_S = "how long a toast is shown on the hosts line: a host drops or comes back (◐ ●)", "cuánto tiempo se muestra un aviso en la línea de equipos: un equipo se cae o vuelve (◐ ●)", "jak długo komunikat jest pokazywany na linii komputerów: komputer odpada lub wraca (◐ ●)";
+    /// settings, notify: how long a toast is shown on the hosts line: what you just did (◆)
+    NOTIFY_TOAST_RESULT_S = "how long a toast is shown on the hosts line: what you just did (◆)", "cuánto tiempo se muestra un aviso en la línea de equipos: lo que acabas de hacer (◆)", "jak długo komunikat jest pokazywany na linii komputerów: to, co właśnie zostało zrobione (◆)";
+    /// settings, notify: how long a toast is shown on the hosts line: a hint (?)
+    NOTIFY_TOAST_HINT_S = "how long a toast is shown on the hosts line: a hint (?)", "cuánto tiempo se muestra un aviso en la línea de equipos: una pista (?)", "jak długo komunikat jest pokazywany na linii komputerów: podpowiedź (?)";
     /// settings, motion: how long a dropped tab stays in the drag's colour; 0: not at all
     MOTION_DROP_FLASH_MS = "how long a dropped tab stays in the drag's colour; 0: not at all", "cuánto tiempo una pestaña soltada se queda en el color del arrastre; 0: nada", "jak długo upuszczona karta pozostaje w kolorze przeciągania; 0: wcale";
 }

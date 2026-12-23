@@ -10,6 +10,8 @@ use daneel_core::config::edit;
 use daneel_core::config::keys::{self, Apply, Scope};
 use daneel_core::keymap::Claim;
 use daneel_core::theme;
+use daneel_i18n::help;
+use daneel_i18n::settings as t;
 use daneel_term::{BOLD, Frame, Style, UNDERLINE, columns, rgb};
 
 const LEFT: usize = 20;
@@ -53,7 +55,7 @@ fn file_short(s: Scope) -> &'static str {
     match s {
         Scope::Local => "local.toml",
         Scope::Shared => "config.toml",
-        Scope::Machine => "machine table",
+        Scope::Machine => t::MACHINE_TABLE.get(),
     }
 }
 
@@ -67,17 +69,17 @@ fn file_of(s: Scope) -> &'static str {
 
 fn scope_word(s: Scope) -> &'static str {
     match s {
-        Scope::Local => "local",
-        Scope::Shared => "shared",
-        Scope::Machine => "machine",
+        Scope::Local => t::SCOPE_LOCAL.get(),
+        Scope::Shared => t::SCOPE_SHARED.get(),
+        Scope::Machine => t::SCOPE_MACHINE.get(),
     }
 }
 
 fn apply_word(a: Apply) -> &'static str {
     match a {
-        Apply::Open => "open",
-        Apply::Reload => "reload",
-        Apply::Restart => "restart",
+        Apply::Open => t::APPLY_OPEN.get(),
+        Apply::Reload => help::RELOAD.get(),
+        Apply::Restart => t::APPLY_RESTART.get(),
     }
 }
 
@@ -133,7 +135,7 @@ fn state_glyphs(spec: Option<&keys::Key>, value: &str) -> Option<String> {
         out.push_str(theme::glyph(g));
     }
     Some(if out.is_empty() {
-        "none".to_owned()
+        t::NONE.get().to_owned()
     } else {
         out
     })
@@ -150,7 +152,7 @@ fn being(n: usize) -> String {
     if n == 0 {
         String::new()
     } else {
-        format!(" + {n} being added")
+        t::BEING_ADDED.fill(&[&n]).to_string()
     }
 }
 
@@ -159,8 +161,11 @@ fn to_of(p: &Pending) -> &str {
         .key
         .strip_prefix("hosts.")
         .is_some_and(|r| !r.contains('.'));
-    p.to.as_deref()
-        .unwrap_or(if table { "(removed)" } else { "(default)" })
+    p.to.as_deref().unwrap_or(if table {
+        t::REMOVED.get()
+    } else {
+        t::DEFAULT_PAREN.get()
+    })
 }
 
 impl Settings {
@@ -197,10 +202,8 @@ impl Settings {
             self.pending_col(&mut f, w - RIGHT, RIGHT - 1, top, end, wrong);
         }
         let asking = match self.prompt {
-            Some(Prompt::Export) => {
-                Some("export keys to (a file that is not there yet; ~/ is home): ")
-            }
-            Some(Prompt::Import) => Some("import keys from (a file; ~/ is home): "),
+            Some(Prompt::Export) => Some(t::EXPORT_PROMPT.get()),
+            Some(Prompt::Import) => Some(t::IMPORT_PROMPT.get()),
             None => None,
         };
         match (&self.said, asking, &self.edit) {
@@ -220,20 +223,20 @@ impl Settings {
                 (1, h - 2, w - 2),
                 &if self.table() {
                     vec![
-                        ("", "↑↓ field"),
-                        (" ", "←→ section"),
-                        (" ", "⏎ edit"),
-                        (" ", "space toggle"),
-                        (" ", "/ search all keys"),
-                        (" · ", "wake, colour: not built yet"),
+                        ("", t::HINT_FIELD.get()),
+                        (" ", t::HINT_SECTION.get()),
+                        (" ", t::HINT_EDIT.get()),
+                        (" ", t::HINT_TOGGLE.get()),
+                        (" ", t::HINT_SEARCH.get()),
+                        (" · ", t::HINT_WAKE_COLOUR.get()),
                     ]
                 } else {
                     vec![
-                        ("", "↑↓ field"),
-                        (" ", "←→ section"),
-                        (" ", "⏎ edit"),
-                        (" ", "space toggle"),
-                        (" ", "/ search all keys"),
+                        ("", t::HINT_FIELD.get()),
+                        (" ", t::HINT_SECTION.get()),
+                        (" ", t::HINT_EDIT.get()),
+                        (" ", t::HINT_TOGGLE.get()),
+                        (" ", t::HINT_SEARCH.get()),
                     ]
                 },
                 1,
@@ -241,44 +244,42 @@ impl Settings {
             ),
         };
         let foot = if self.closing {
-            "esc close"
+            t::FOOT_ESC_CLOSE.get()
         } else if self.prompt.is_some() {
-            "⏎ go · esc cancels"
+            t::FOOT_GO.get()
         } else if let Some(a) = self.adding.as_ref().filter(|a| a.step < 4) {
             match a.step {
-                1 => "⏎ next · esc cancel",
-                2 => "↑↓ ssh names from ~/.ssh/config · ⏎ next · esc cancel",
-                _ => {
-                    "space or ↑↓ deliver · ⏎ add, off for now · joins off until the doctor passes · esc cancel"
-                }
+                1 => t::FOOT_NEXT.get(),
+                2 => t::FOOT_SSH_NAMES.get(),
+                _ => t::FOOT_DELIVER.get(),
             }
         } else if self.adding.is_some() {
-            "A apply · D doctor again · joins off until the doctor passes · esc cancel"
+            t::FOOT_DOCTOR_AGAIN.get()
         } else if self.capture.as_ref().is_some_and(|c| c.last.is_some()) {
-            "⏎ take it  tab another  ⌫ none  esc keep"
+            t::FOOT_TAKE_IT.get()
         } else if self.capture.is_some() {
-            "any key is taken, esc and ⏎ too · ctrl-c cancels"
+            t::FOOT_ANY_KEY.get()
         } else if self.section == Section::Keys && self.search.is_none() && !self.reload.is_empty()
         {
             // R stays while a reload waits (audit D6b2 6)
-            "K keys check  e export  P import · R reload · A apply · U revert all · Z default · esc close"
+            t::FOOT_KEYS_RELOAD.get()
         } else if self.section == Section::Keys && self.search.is_none() {
-            "K keys check  e export  P import · A apply · U revert all · u revert · Z default · esc close"
+            t::FOOT_KEYS.get()
         } else if self.edit.is_some() && self.token_at().is_some() {
-            "type a colour, #rrggbb · ⏎ take it · esc cancels"
+            t::FOOT_COLOUR.get()
         } else if self.theme_table() && self.reload.is_empty() {
-            "A apply · u revert · Z default · y copy as Nix · I explain"
+            t::FOOT_THEME.get()
         } else if self.table() && self.reload.is_empty() {
-            "A apply · u revert field · + add host · D doctor · E override locally · esc back · close"
+            t::FOOT_HOSTS.get()
         } else if self.table() {
-            "R reload · A apply · u revert field · + add host · D doctor · E override locally · esc back · close"
+            t::FOOT_HOSTS_RELOAD.get()
         } else if !self.reload.is_empty() {
-            "R reload the service now · A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · esc close"
+            t::FOOT_FIELDS_RELOAD.get()
         } else {
-            "A apply · U revert all · u revert field · Z default · E override locally · y copy as Nix · I explain · esc close"
+            t::FOOT_FIELDS.get()
         };
-        // `esc back · close` is one key's words in two pieces: both stay
-        let keep = if foot.ends_with("esc back · close") {
+        // `esc back · close` is one key's words in two pieces: both stay (the hosts table's two footers)
+        let keep = if foot == t::FOOT_HOSTS.get() || foot == t::FOOT_HOSTS_RELOAD.get() {
             2
         } else {
             1
@@ -294,16 +295,11 @@ impl Settings {
     }
 
     fn header(&self, f: &mut Frame, w: usize, wrong: usize) {
-        let left = f.put(
-            1,
-            0,
-            &format!("daneel settings › {}", self.section.word()),
-            head_style(),
-            w - 2,
-        );
+        let title = t::HEADER_TITLE.fill(&[&self.section.name()]).to_string();
+        let left = f.put(1, 0, &title, head_style(), w - 2);
         // right to left: esc, then what is wrong, then what is under the floor, then what is pending
         let mut x = w - 4;
-        f.put(x, 0, "esc", dim_style(), 3);
+        f.put(x, 0, t::ESC.get(), dim_style(), 3);
         let under = if self.section == Section::Theme && self.search.is_none() {
             // the tokens, not the pairs: one that fails on four grounds is one
             let mut inks: Vec<&str> = self.theme_now().low().iter().map(|l| l.0).collect();
@@ -313,19 +309,21 @@ impl Settings {
             0
         };
         if under > 0 {
-            let t = format!("{}{under} under {:.1}", theme::glyph("✗"), theme::FLOOR);
-            x = x.saturating_sub(columns(&t) + 2);
-            f.put(x, 0, &t, trouble_style(), w - x);
+            let word = t::UNDER
+                .fill(&[&theme::glyph("✗"), &under, &format!("{:.1}", theme::FLOOR)])
+                .to_string();
+            x = x.saturating_sub(columns(&word) + 2);
+            f.put(x, 0, &word, trouble_style(), w - x);
         }
         if wrong > 0 {
-            let t = format!("{}{wrong} wrong", theme::glyph("✗"));
-            x = x.saturating_sub(columns(&t) + 2);
-            f.put(x, 0, &t, trouble_style(), w - x);
+            let word = t::WRONG.fill(&[&theme::glyph("✗"), &wrong]).to_string();
+            x = x.saturating_sub(columns(&word) + 2);
+            f.put(x, 0, &word, trouble_style(), w - x);
         }
         if !self.pending.is_empty() {
-            let t = format!("●{} pending", self.pending.len());
-            x = x.saturating_sub(columns(&t) + 2);
-            f.put(x, 0, &t, head_style(), w - x);
+            let word = t::HEADER_PENDING.fill(&[&self.pending.len()]).to_string();
+            x = x.saturating_sub(columns(&word) + 2);
+            f.put(x, 0, &word, head_style(), w - x);
         }
         // only a link of Home Manager's makes it one (audit D6a 13): a file somebody else writes, or a .json, is read-only all the same
         let install = if self
@@ -333,9 +331,9 @@ impl Settings {
             .iter()
             .any(|(_, why)| why.contains("Home Manager"))
         {
-            "Home Manager install"
+            t::HOME_MANAGER_INSTALL.get()
         } else {
-            "files"
+            t::FILES.get()
         };
         let install = match self.section {
             // boards 38 and 40 say what the section holds in the header
@@ -345,7 +343,9 @@ impl Settings {
                     self.hosts().iter().filter(|h| self.filed(h)).count(),
                     self.being_added(),
                 );
-                format!("{n} host{}{}", if n == 1 { "" } else { "s" }, being(new))
+                let mut hosts = t::HOSTS.fill(n as u64, &[&n]).to_string();
+                hosts.push_str(&being(new));
+                hosts
             }
             _ => install.to_owned(),
         };
@@ -369,16 +369,16 @@ impl Settings {
 
     /// The file a value comes from, `· nix` where Home Manager links it.
     fn file_text(&self, f: &crate::settings::Field) -> String {
-        let mut t = f.source();
-        let linked = match t.as_str() {
+        let mut text = f.source();
+        let linked = match text.as_str() {
             "config.toml" | "config.json" => self.linked(Scope::Shared),
             "local.toml" | "local.json" => self.linked(Scope::Local),
             _ => false,
         };
         if linked {
-            t.push_str(" · nix");
+            text.push_str(t::NIX_TAG.get());
         }
-        t
+        text
     }
 
     /// The panel's actions that are not built, with the keys the configuration gives them (board 38).
@@ -467,13 +467,13 @@ impl Settings {
             format!("machine.{}", self.me)
         };
         let shared = if self.linked(Scope::Shared) {
-            format!("{} · nix", self.shared)
+            format!("{}{}", self.shared, t::NIX_TAG.get())
         } else {
             self.shared.to_owned()
         };
         let layers = [
-            "layers, last wins",
-            "default",
+            t::LAYERS_LAST_WINS.get(),
+            t::DEFAULT.get(),
             &shared,
             "config.d/*",
             &machine,
@@ -497,25 +497,20 @@ impl Settings {
         match &self.search {
             Some(q) => {
                 let cursor = if self.typing { "█" } else { "" };
-                let at = f.put(x, top, &format!("search: {q}{cursor}"), head_style(), mw);
+                let label = t::SEARCH_LABEL.fill(&[&format!("{q}{cursor}")]).to_string();
+                let at = f.put(x, top, &label, head_style(), mw);
                 let n = shown.len();
                 let found = if self.typing {
-                    format!(
-                        "{n} match{} · ⏎ or ↓ to act on them",
-                        if n == 1 { "" } else { "es" }
-                    )
+                    t::SEARCH_ACT.fill(n as u64, &[&n]).to_string()
                 } else {
-                    format!(
-                        "{n} match{} · esc ends the search here",
-                        if n == 1 { "" } else { "es" }
-                    )
+                    t::SEARCH_END.fill(n as u64, &[&n]).to_string()
                 };
                 f.put(at + 2, top, &theme::keys_text(&found), dim_style(), mw);
             }
             None if self.table() => {
                 let new = self.being_added();
                 let n = self.hosts().iter().filter(|h| self.filed(h)).count();
-                let at = f.put(x, top, "hosts", head_style(), mw);
+                let at = f.put(x, top, t::SEC_HOSTS_W.get(), head_style(), mw);
                 let all = n + new;
                 let shared = n > 0
                     && self
@@ -523,55 +518,55 @@ impl Settings {
                         .iter()
                         .filter(|h| self.filed(h))
                         .all(|h| self.host_scope(h) == Some(Scope::Shared));
-                let t = format!(
-                    "{all} host{} · order, alias, on, ssh, deliver, wake, colour{}",
-                    if all == 1 { "" } else { "s" },
-                    if shared { " · every one shared" } else { "" }
-                );
+                let hosts = t::HOSTS.fill(all as u64, &[&all]).to_string();
+                let tail = if shared {
+                    t::EVERY_ONE_SHARED.get()
+                } else {
+                    ""
+                };
+                let sub = t::HOSTS_SUBLINE.fill(&[&hosts, &tail]).to_string();
                 // the pending column starts where the table ends
                 let end = f.put(
                     at + 2,
                     top,
-                    &t,
+                    &sub,
                     dim_style(),
                     (x + mw).saturating_sub(at + 2),
                 );
                 if let Some(from) = self.hosts_from() {
-                    let t = format!("hosts from {from}");
-                    let w = columns(&t);
+                    let from_line = t::HOSTS_FROM.fill(&[&from]).to_string();
+                    let w = columns(&from_line);
                     if end + 2 + w <= x + mw {
-                        f.put(x + mw - w, top, &t, dim_style(), w);
+                        f.put(x + mw - w, top, &from_line, dim_style(), w);
                     } else {
-                        f.put(x, top + 1, &t, dim_style(), mw);
+                        f.put(x, top + 1, &from_line, dim_style(), mw);
                     }
                 }
             }
             None if self.theme_table() => {
-                let at = f.put(x, top, "theme", head_style(), mw);
-                let t = format!(
-                    "{} fields · {} tokens, no colour, glyphs, the contrast rule",
-                    shown.len() + theme::TOKENS.len(),
-                    theme::TOKENS.len()
-                );
+                let at = f.put(x, top, t::SEC_THEME_W.get(), head_style(), mw);
+                let sub = t::THEME_SUBLINE
+                    .fill(&[&(shown.len() + theme::TOKENS.len()), &theme::TOKENS.len()])
+                    .to_string();
                 f.put(
                     at + 2,
                     top,
-                    &t,
+                    &sub,
                     dim_style(),
                     (x + mw).saturating_sub(at + 2),
                 );
             }
             None => {
-                let at = f.put(x, top, self.section.word(), head_style(), mw);
+                let at = f.put(x, top, self.section.name(), head_style(), mw);
                 let at = f.put(
                     at + 2,
                     top,
-                    &format!("{} fields", shown.len()),
+                    &t::N_FIELDS.fill(&[&shown.len()]).to_string(),
                     dim_style(),
                     mw,
                 );
                 if self.section == Section::Keys {
-                    f.put(at, top, " · panel keys", dim_style(), mw);
+                    f.put(at, top, t::PANEL_KEYS_SUFFIX.get(), dim_style(), mw);
                 }
             }
         }
@@ -583,14 +578,14 @@ impl Settings {
         };
         if shown.is_empty() && hr == 0 && !self.theme_table() {
             let why = match (&self.search, self.section) {
-                (Some(_), _) => "no key matches: / again to change the search",
-                (_, Section::Plugins) => "no plugins yet",
-                _ => "no key of this section is known",
+                (Some(_), _) => t::NO_KEY_MATCHES.get(),
+                (_, Section::Plugins) => t::NO_PLUGINS_YET.get(),
+                _ => t::NO_KEY_OF_SECTION.get(),
             };
             let say = if self.search.is_some() {
-                "no match"
+                t::NO_MATCH.get()
             } else {
-                "nothing here yet"
+                t::NOTHING_HERE_YET.get()
             };
             f.put(x, top + 2, say, words_style(), mw);
             for (i, l) in lines_of(why, mw).take(2).enumerate() {
@@ -662,7 +657,7 @@ impl Settings {
             let after = self.hosts_table(f, x, mw, head, end);
             head = after + 1;
             if head < end {
-                f.put(kx, head, "every host", dim_style(), kw);
+                f.put(kx, head, t::EVERY_HOST.get(), dim_style(), kw);
             }
         } else {
             f.put(
@@ -671,7 +666,7 @@ impl Settings {
                 if strip > 0 {
                     &self.fields[shown[0]].key[..strip]
                 } else {
-                    "key"
+                    t::KEY_HEAD.get()
                 },
                 dim_style(),
                 kw,
@@ -680,22 +675,16 @@ impl Settings {
         // the add form and a cut hosts table may leave no line for it: never on the footer
         let headed = head < end;
         if headed {
-            f.put(vx, head, "value", dim_style(), vw);
+            f.put(vx, head, t::VALUE_HEAD.get(), dim_style(), vw);
         }
         if with_source && headed {
-            f.put(sx, head, "source", dim_style(), sw);
+            f.put(sx, head, t::SOURCE_HEAD.get(), dim_style(), sw);
         }
         if with_scope && headed {
-            f.put(cx, head, "scope", dim_style(), cw);
+            f.put(cx, head, t::SCOPE_HEAD.get(), dim_style(), cw);
         }
         if prefix {
-            f.put(
-                kx,
-                head + 1,
-                "prefix keys · set in the Nix module",
-                dim_style(),
-                mw - 2,
-            );
+            f.put(kx, head + 1, t::PREFIX_NOTE.get(), dim_style(), mw - 2);
         }
         let first = head + 1 + usize::from(prefix);
         let room = end.saturating_sub(first);
@@ -716,11 +705,9 @@ impl Settings {
                 edit::default_text,
             );
             notes.push((
-                format!(
-                    "{} · default {d} · apply: {}",
-                    k.doc.get(),
-                    apply_word(k.apply)
-                ),
+                t::ROW_NOTE
+                    .fill(&[&k.doc.get(), &d, &apply_word(k.apply)])
+                    .to_string(),
                 dim_style(),
             ));
         }
@@ -732,10 +719,9 @@ impl Settings {
             mine.extend(c.last.clone());
             let keys = mine.join(" ");
             match (&c.last, self.claim()) {
-                (None, _) => notes.push((
-                    format!("{name}  {keys}█  capturing · press the new key"),
-                    head_style(),
-                )),
+                (None, _) => {
+                    notes.push((t::CAPTURING.fill(&[&name, &keys]).to_string(), head_style()))
+                }
                 (Some(_), Some((claim, _))) => {
                     notes.push((format!("{name}  {keys}"), head_style()));
                     let k = c.last.as_deref().unwrap_or("");
@@ -744,23 +730,29 @@ impl Settings {
                             notes.push((format!("{} {why}", theme::glyph("✗")), trouble_style()))
                         }
                         Claim::Already => notes.push((
-                            format!("{} already its key", theme::glyph("✓")),
+                            t::ALREADY_ITS_KEY.fill(&[&theme::glyph("✓")]).to_string(),
                             words_style(),
                         )),
                         Claim::Takes(other) => notes.push((
-                            format!("{} takes it from {other}", theme::glyph("⚠")),
+                            t::TAKES_IT_FROM
+                                .fill(&[&theme::glyph("⚠"), &other])
+                                .to_string(),
                             head_style(),
                         )),
                         Claim::Free => notes.push((
-                            format!("{} no other panel action has {k}", theme::glyph("✓")),
+                            t::NO_OTHER_PANEL
+                                .fill(&[&theme::glyph("✓"), &k])
+                                .to_string(),
                             words_style(),
                         )),
                     }
                     let left = self.left_keyless();
                     if !left.is_empty() {
-                        let verb = if left.len() == 1 { "is" } else { "are" };
+                        let joined = left.join(", ");
                         notes.push((
-                            format!("  {} {verb} left with no key", left.join(", ")),
+                            t::CAPTURE_LEFT
+                                .fill(left.len() as u64, &[&joined])
+                                .to_string(),
                             dim_style(),
                         ));
                     }
@@ -769,7 +761,9 @@ impl Settings {
             }
         } else if let Some(m) = p.and_then(|p| p.wrong.as_ref()) {
             notes.push((
-                format!("{} {m} · Apply waits until it is", theme::glyph("✗")),
+                t::APPLY_WAITS_UNTIL
+                    .fill(&[&theme::glyph("✗"), &m])
+                    .to_string(),
                 trouble_style(),
             ));
         } else if sel.is_some_and(|s| self.locked(s.scope).is_some()) {
@@ -777,15 +771,10 @@ impl Settings {
             let nix = sel.is_some_and(|s| self.linked(s.scope));
             notes.push((
                 match (nix, self.locked(Scope::Local).is_none()) {
-                    (true, true) => {
-                        theme::keys_text("set in Nix · ⏎ or E writes local.toml · y copy as Nix")
-                            .into_owned()
-                    }
-                    (true, false) => "set in Nix · read-only here · y copy as Nix".to_owned(),
-                    (false, true) => {
-                        theme::keys_text("read-only here · ⏎ or E writes local.toml").into_owned()
-                    }
-                    (false, false) => "read-only here".to_owned(),
+                    (true, true) => theme::keys_text(t::SET_IN_NIX_WRITE.get()).into_owned(),
+                    (true, false) => t::SET_IN_NIX_READONLY.get().to_owned(),
+                    (false, true) => theme::keys_text(t::READONLY_WRITE.get()).into_owned(),
+                    (false, false) => t::READ_ONLY_HERE.get().to_owned(),
                 },
                 dim_style(),
             ));
@@ -826,16 +815,17 @@ impl Settings {
                 break;
             }
             if group == Some(n) {
-                // the whole line where it fits, else what matters most of it
+                // the whole line where it fits, else what matters most of it (panel.keys.* is the key path, kept as typed)
+                let word = t::PANEL_WORD.get();
                 let at = [
-                    "panel · panel.keys.*  apply: open · dim = not built yet · vim keys in grey",
-                    "panel · panel.keys.*  dim = not built yet",
-                    "panel · panel.keys.*",
+                    format!("{word} · panel.keys.*  {}", t::PANEL_KEYS_FULL.get()),
+                    format!("{word} · panel.keys.*  {}", t::PANEL_KEYS_DIM.get()),
+                    format!("{word} · panel.keys.*"),
                 ]
                 .into_iter()
-                .find(|t| columns(t) <= mw - 2)
-                .unwrap_or("panel");
-                f.put(kx, y, at, dim_style(), mw - 2);
+                .find(|l| columns(l) <= mw - 2)
+                .unwrap_or_else(|| word.to_owned());
+                f.put(kx, y, &at, dim_style(), mw - 2);
                 y += 1;
                 if y >= limit {
                     undrawn = Some(n);
@@ -906,7 +896,7 @@ impl Settings {
                                 .map(|(_, k)| k.join(" "))
                                 .filter(|k| !k.is_empty())
                                 // every preset key taken by others (re-review D6b 2)
-                                .unwrap_or_else(|| "none".to_owned());
+                                .unwrap_or_else(|| t::NONE.get().to_owned());
                             (own.as_str(), dim)
                         }
                         _ => {
@@ -929,8 +919,8 @@ impl Settings {
             }
             if with_scope {
                 let s = match self.locked(fld.scope) {
-                    Some(_) if self.linked(fld.scope) => "nix",
-                    Some(_) => "read-only",
+                    Some(_) if self.linked(fld.scope) => t::NIX_SCOPE.get(),
+                    Some(_) => t::READ_ONLY.get(),
                     None => scope_word(fld.scope),
                 };
                 f.put(cx, y, s, dim, cw);
@@ -965,7 +955,13 @@ impl Settings {
                     );
                     f.put(vx, y, keys, dim_style(), vw.saturating_sub(1));
                     if sw >= 14 {
-                        f.put(sx, y, "not built yet", dim_style(), sw.saturating_sub(1));
+                        f.put(
+                            sx,
+                            y,
+                            help::NOT_BUILT_YET.get(),
+                            dim_style(),
+                            sw.saturating_sub(1),
+                        );
                     }
                     y += 1;
                 } else {
@@ -976,7 +972,7 @@ impl Settings {
         // the count goes on a line the table and the offers do not use, and over nothing that was written there
         if cut && !left.is_empty() && end > first {
             fill(f, x, end - 1, mw, words_style());
-            let mut t = format!("↓ {} more", left.len());
+            let mut more = t::MORE.fill(&[&left.len()]).to_string();
             for (k, v) in left.iter().take(2) {
                 let v = if v.is_empty() {
                     let fld = self.fields.iter().find(|f| f.key == *k);
@@ -991,9 +987,9 @@ impl Settings {
                 } else {
                     (*v).to_owned()
                 };
-                t.push_str(&format!(" · {k} {v}"));
+                more.push_str(&format!(" · {k} {v}"));
             }
-            f.put(kx, end - 1, &theme::keys_text(&t), dim_style(), mw - 2);
+            f.put(kx, end - 1, &theme::keys_text(&more), dim_style(), mw - 2);
         }
         if self.theme_table() {
             self.token_table(f, x, mw, y + 1, end);
@@ -1035,16 +1031,20 @@ impl Settings {
         let ux = lx + w_val;
         let cx = (x + mw).saturating_sub(w_con).max(ux + 1);
         for (cx, h, w) in [
-            (tx, "token", w_tok),
-            (dx + 2, "dark", w_val - 2),
-            (lx + 2, "light", w_val - 2),
-            (ux, "used for", cx.saturating_sub(ux + 1)),
+            (tx, daneel_i18n::settings::TOKEN_HEAD.get(), w_tok),
+            (dx + 2, daneel_i18n::settings::DARK.get(), w_val - 2),
+            (lx + 2, daneel_i18n::settings::LIGHT.get(), w_val - 2),
+            (
+                ux,
+                daneel_i18n::settings::USED_FOR.get(),
+                cx.saturating_sub(ux + 1),
+            ),
             (
                 cx,
                 if mw >= 80 {
-                    "contrast dark · light"
+                    daneel_i18n::settings::CONTRAST_WIDE.get()
                 } else {
-                    "contrast"
+                    daneel_i18n::settings::CONTRAST.get()
                 },
                 (x + mw).saturating_sub(cx),
             ),
@@ -1149,13 +1149,15 @@ impl Settings {
                     _ => (theme::glyph("✓"), words_style()),
                 };
                 let text = match r {
-                    Some(r) => format!(
-                        "↳ {} {value}  — {} yours {:.1} {mark}",
-                        row.token,
-                        o.file,
-                        theme::shown(r)
-                    ),
-                    None => format!("↳ {} {value}  — {} yours {mark}", row.token, o.file),
+                    Some(r) => {
+                        let ratio = format!("{:.1}", theme::shown(r));
+                        daneel_i18n::settings::YOURS_WITH
+                            .fill(&[&row.token, &value, &o.file, &ratio, &mark])
+                            .to_string()
+                    }
+                    None => daneel_i18n::settings::YOURS_PLAIN
+                        .fill(&[&row.token, &value, &o.file, &mark])
+                        .to_string(),
                 };
                 f.put(tx, y, &text, st, (x + mw).saturating_sub(tx));
                 y += 1;
@@ -1171,12 +1173,12 @@ impl Settings {
         let text = |h: &str, k: &str| -> (String, Cellular) {
             let key = format!("hosts.{h}.{k}");
             if let Some(p) = self.pending_of(&key) {
-                let t = match (k, p.to.as_deref()) {
-                    ("enabled", Some("true") | None) => "on",
-                    ("enabled", Some("false")) => "off",
+                let word = match (k, p.to.as_deref()) {
+                    ("enabled", Some("true") | None) => t::ON.get(),
+                    ("enabled", Some("false")) => help::LEGEND_OFF.get(),
                     _ => to_of(p),
                 };
-                return (t.to_owned(), Cellular::Pending);
+                return (word.to_owned(), Cellular::Pending);
             }
             let set = self
                 .fields
@@ -1184,13 +1186,13 @@ impl Settings {
                 .find(|f| f.key == key)
                 .and_then(|f| f.value.as_deref());
             match (k, set) {
-                ("deliver", _) if h == self.me => ("built in".to_owned(), Cellular::Dim),
+                ("deliver", _) if h == self.me => (t::BUILT_IN.get().to_owned(), Cellular::Dim),
                 ("ssh", None) if h == self.me => {
-                    ("this machine · no ssh".to_owned(), Cellular::Dim)
+                    (t::THIS_MACHINE_NO_SSH.get().to_owned(), Cellular::Dim)
                 }
-                ("enabled", Some("false")) => ("off".to_owned(), Cellular::Plain),
-                ("enabled", Some(_)) => ("on".to_owned(), Cellular::Plain),
-                ("enabled", None) => ("on".to_owned(), Cellular::Dim),
+                ("enabled", Some("false")) => (help::LEGEND_OFF.get().to_owned(), Cellular::Plain),
+                ("enabled", Some(_)) => (t::ON.get().to_owned(), Cellular::Plain),
+                ("enabled", None) => (t::ON.get().to_owned(), Cellular::Dim),
                 (_, Some(v)) => (v.to_owned(), Cellular::Plain),
                 ("alias" | "ssh", None) => (h.to_owned(), Cellular::Dim),
                 (_, None) => (
@@ -1235,7 +1237,14 @@ impl Settings {
         // name, alias, on, ssh, deliver, wake, colour, now
         let widths = [nw, widest(0, 5, 24), 4, widest(2, 3, 30), 11, 14, 9, 4];
         let heads = [
-            "name", "alias", "on", "ssh", "deliver", "wake", "colour", "now",
+            t::NAME.get(),
+            t::ALIAS.get(),
+            t::ON.get(),
+            t::SSH.get(),
+            t::DELIVER.get(),
+            help::WAKE_HELP.get(),
+            t::COLOUR.get(),
+            t::NOW.get(),
         ];
         let mut at = [0usize; 8];
         let mut used = 2;
@@ -1359,15 +1368,15 @@ impl Settings {
             }
             if shown == 8 && !self.filed(h) {
                 let room = (x + mw).saturating_sub(at[7]);
-                let t = if room >= 15 {
-                    "adding · doctor"
+                let word = if room >= 15 {
+                    t::ADDING_DOCTOR.get()
                 } else {
-                    "adding"
+                    t::ADDING.get()
                 };
                 f.put(
                     at[7],
                     y,
-                    t,
+                    word,
                     if on { selected_style() } else { head_style() },
                     room,
                 );
@@ -1375,20 +1384,20 @@ impl Settings {
         }
         if cut && head + 1 + vis < rows_end {
             let (above, below) = (skip, hosts.len() - skip - vis);
-            let mut t = String::new();
+            let mut count = String::new();
             if above > 0 {
-                t.push_str(&format!("↑ {above} hosts above"));
+                count.push_str(&t::HOSTS_ABOVE.fill(&[&above]).to_string());
             }
             if below > 0 {
                 if above > 0 {
-                    t.push_str(" · ");
+                    count.push_str(" · ");
                 }
-                t.push_str(&format!("↓ {below} more hosts"));
+                count.push_str(&t::MORE_HOSTS.fill(&[&below]).to_string());
             }
             f.put(
                 x + 2,
                 head + 1 + vis,
-                &theme::keys_text(&t),
+                &theme::keys_text(&count),
                 dim_style(),
                 mw.saturating_sub(2),
             );
@@ -1398,7 +1407,12 @@ impl Settings {
             if y < end {
                 let ssh = if a.ssh.is_empty() { &a.name } else { &a.ssh };
                 let deliver = Settings::deliver_word(a.deliver);
-                let row = [a.name.as_str(), "off", ssh.as_str(), deliver];
+                let row = [
+                    a.name.as_str(),
+                    help::LEGEND_OFF.get(),
+                    ssh.as_str(),
+                    deliver,
+                ];
                 f.put(x, y, "●", head_style(), 1);
                 f.put(
                     at[0],
@@ -1425,7 +1439,7 @@ impl Settings {
                     f.put(
                         at[7],
                         y,
-                        "adding",
+                        t::ADDING.get(),
                         head_style(),
                         (x + mw).saturating_sub(at[7]),
                     );
@@ -1441,7 +1455,7 @@ impl Settings {
             f.put(
                 x + 2,
                 below,
-                &theme::keys_text("⏎ edit a cell · tab cell · + add host · D doctor · X remove"),
+                &theme::keys_text(t::HOSTS_HINT.get()),
                 dim_style(),
                 mw.saturating_sub(2),
             );
@@ -1454,16 +1468,18 @@ impl Settings {
             let field = self.fields.iter().find(|f| f.key == key);
             let scope = field.map(|f| f.scope).or(spec.map(|k| k.scope));
             let wrong = self.pending_of(&key).and_then(|p| p.wrong.as_ref());
-            let (t, st) = match (wrong, scope.and_then(|s| self.locked(s)), spec) {
+            let (text, st) = match (wrong, scope.and_then(|s| self.locked(s)), spec) {
                 (Some(m), ..) => (
-                    format!("{} {m} · Apply waits until it is", theme::glyph("✗")),
+                    t::APPLY_WAITS_UNTIL
+                        .fill(&[&theme::glyph("✗"), &m])
+                        .to_string(),
                     trouble_style(),
                 ),
                 (_, Some(_), _) => (
                     if scope.is_some_and(|s| self.linked(s)) {
-                        "set in Nix · read-only here"
+                        t::SET_IN_NIX_READONLY_HERE.get()
                     } else {
-                        "read-only here"
+                        t::READ_ONLY_HERE.get()
                     }
                     .to_owned(),
                     dim_style(),
@@ -1474,17 +1490,15 @@ impl Settings {
                         edit::default_text,
                     );
                     (
-                        format!(
-                            "{key} · {} · default {d} · apply: {}",
-                            k.doc.get(),
-                            apply_word(k.apply)
-                        ),
+                        t::CELL_NOTE
+                            .fill(&[&key, &k.doc.get(), &d, &apply_word(k.apply)])
+                            .to_string(),
                         dim_style(),
                     )
                 }
                 _ => (key, dim_style()),
             };
-            f.put(x + 2, below, &t, st, mw.saturating_sub(2));
+            f.put(x + 2, below, &text, st, mw.saturating_sub(2));
         }
         let mut y = below + 1;
         if let Some(a) = &self.adding {
@@ -1581,39 +1595,48 @@ impl Settings {
                 String::new()
             }
         };
-        let mut t = String::from("add host  1 name ");
+        let mut t = t::ADD_STEPS_START.get().to_owned();
         let mut dim_from = None;
         t.push_str(&tick(a.step > 1));
         t.push_str(&a.name);
         if a.step == 1 {
             t.push('█');
         } else {
-            t.push_str(" › 2 ssh ");
+            t.push_str(daneel_i18n::settings::STEP_2_SSH.get());
             t.push_str(&tick(a.step > 2));
             dim_from = Some(columns(&t));
             t.push_str(&a.ssh);
             if a.step == 2 {
                 t.push('█');
             } else {
-                t.push_str(" › 3 deliver ");
+                t.push_str(daneel_i18n::settings::STEP_3_DELIVER.get());
                 t.push_str(&tick(a.step > 3));
                 t.push_str(Settings::deliver_word(a.deliver));
-                t.push_str(" › 4 doctor");
+                t.push_str(daneel_i18n::settings::STEP_4_DOCTOR.get());
             }
         }
         if columns(&t) > w {
             // no room for the steps before: the one that is typed, its end in sight (audit B4)
             let (name, typed) = match a.step {
-                1 => ("1 name ", format!("{}█", a.name)),
-                2 => ("2 ssh ", format!("{}█", a.ssh)),
-                _ => ("3 deliver ", Settings::deliver_word(a.deliver).to_owned()),
+                1 => (
+                    daneel_i18n::settings::STEP_1_NAME.get(),
+                    format!("{}█", a.name),
+                ),
+                2 => (
+                    daneel_i18n::settings::STEP_2_SSH_CUT.get(),
+                    format!("{}█", a.ssh),
+                ),
+                _ => (
+                    daneel_i18n::settings::STEP_3_DELIVER_CUT.get(),
+                    Settings::deliver_word(a.deliver).to_owned(),
+                ),
             };
             dim_from = Some(columns(name));
             t = [name, &tail(&typed, w.saturating_sub(columns(name)))].concat();
         } else if a.step == 2 {
-            const FROM: &str = "   ssh from ~/.ssh/config";
-            if columns(&t) + columns(FROM) <= w {
-                t.push_str(FROM);
+            let from = daneel_i18n::settings::STEP_FROM_CONFIG.get();
+            if columns(&t) + columns(from) <= w {
+                t.push_str(from);
             }
         }
         if y < end {
@@ -1630,7 +1653,7 @@ impl Settings {
             f.put(
                 x,
                 y,
-                "4 doctor: A apply, then D · on stays off until you turn it on",
+                daneel_i18n::settings::STEP_4_LINE.get(),
                 head_style(),
                 w,
             );
@@ -1639,11 +1662,9 @@ impl Settings {
         if a.step == 2 && y < end {
             let offers = self.offers_now();
             let unread = if self.offers_unread > 0 {
-                format!(
-                    "{} included file{} not read",
-                    self.offers_unread,
-                    if self.offers_unread == 1 { "" } else { "s" }
-                )
+                daneel_i18n::settings::INCLUDED_NOT_READ
+                    .fill(self.offers_unread as u64, &[&self.offers_unread])
+                    .to_string()
             } else {
                 String::new()
             };
@@ -1651,12 +1672,12 @@ impl Settings {
                 f.put(
                     x,
                     y,
-                    "no other name in ~/.ssh/config: type one",
+                    daneel_i18n::settings::NO_OTHER_NAME.get(),
                     dim_style(),
                     w,
                 )
             } else {
-                f.put(x, y, "offers", dim_style(), w)
+                f.put(x, y, daneel_i18n::settings::OFFERS.get(), dim_style(), w)
             };
             for (i, o) in offers.iter().enumerate() {
                 let style = if i == a.offer {
@@ -1688,10 +1709,7 @@ impl Settings {
 
     /// K: the keys check of the keymap Apply would give, under a title.
     fn check_block(&self) -> Vec<(String, Style)> {
-        let mut out = vec![(
-            "keys check  live · daneel keys check".to_owned(),
-            head_style(),
-        )];
+        let mut out = vec![(t::KEYS_CHECK_LIVE.get().to_owned(), head_style())];
         for (ok, text) in self.keymap().check(&self.preset_name()) {
             out.push(if ok {
                 (format!("{} {text}", theme::glyph("✓")), words_style())
@@ -1722,12 +1740,12 @@ impl Settings {
         }
         line!(
             x,
-            &format!("pending · {}", self.pending.len()),
+            &t::PENDING_COL_HEAD.fill(&[&self.pending.len()]).to_string(),
             head_style()
         );
         y += 1;
         if self.pending.is_empty() {
-            line!(x, "nothing pending", dim_style());
+            line!(x, t::NOTHING_PENDING.get(), dim_style());
         }
         for scope in [Scope::Local, Scope::Shared, Scope::Machine] {
             let mut any = false;
@@ -1739,7 +1757,7 @@ impl Settings {
                     if scope == Scope::Local && self.linked(Scope::Shared) {
                         line!(
                             x,
-                            &format!("{} is Home Manager's", self.shared),
+                            &t::IS_HOME_MANAGERS.fill(&[&self.shared]).to_string(),
                             dim_style()
                         );
                     }
@@ -1762,14 +1780,13 @@ impl Settings {
                 y += 1;
             }
         }
-        line!(x, "A apply  U revert all", words_style());
+        line!(x, t::PENDING_FOOT.get(), words_style());
         if wrong > 0 {
             line!(
                 x,
-                &format!(
-                    "apply waits: {wrong} field{} wrong",
-                    if wrong == 1 { " is" } else { "s are" }
-                ),
+                &t::APPLY_WAITS_WRONG
+                    .fill(wrong as u64, &[&wrong])
+                    .to_string(),
                 trouble_style()
             );
         } else if self
@@ -1777,42 +1794,26 @@ impl Settings {
             .iter()
             .any(|p| keys::find(&p.key).is_some_and(|k| k.apply != Apply::Open))
         {
-            line!(x, "apply reloads · snoozes end", dim_style());
+            line!(x, t::APPLY_RELOADS.get(), dim_style());
         }
         if !self.reload.is_empty() && !self.closing && y < end {
-            f.put(x, y, "R reload the service now", words_style(), rw);
+            f.put(x, y, t::RELOAD_NOW.get(), words_style(), rw);
             y += 1;
         }
         y += 1;
         // where there is room: what a write is, and the section's notes (boards 37, 38, 40); a block is whole or not there
         let wide = |t: &str| lines_of(t, rw).count();
-        let mut blocks: Vec<(&str, &str)> = vec![(
-            "",
-            "writes are atomic, comments kept; a linked file is never written (exit 3)",
-        )];
+        let mut blocks: Vec<(&str, &str)> = vec![("", t::WRITES_ATOMIC.get())];
         match self.section {
-            Section::Keys if self.search.is_none() => blocks.push((
-                "files",
-                "e export… P import…\nexport: the keys section, as TOML, to a file you name\nimport: a file's keys become pending changes, as a diff; checked like keys you press",
-            )),
+            Section::Keys if self.search.is_none() => {
+                blocks.push((t::FILES.get(), t::EXPORT_IMPORT_BLOCK.get()))
+            }
             Section::Hosts if self.search.is_none() => {
-                blocks.push((
-                    "alias",
-                    "The alias is what a chip and a pill's host tag say (at most 12 columns).",
-                ));
-                blocks.push((
-                    "on, ssh, deliver",
-                    "Off: never asked, kept in the file; set in a machine's own table, it hides a host from that machine only. Streamed needs nothing installed but its panes cannot open in a tab, and its key may run anything.",
-                ));
-                blocks.push((
-                    "add host",
-                    "Name, then ssh (offered from ~/.ssh/config, as init --detect), then deliver, then the doctor live. Nothing that grants access is automated: a key line is printed for a person to add.",
-                ));
+                blocks.push((t::ALIAS.get(), t::ALIAS_BLOCK.get()));
+                blocks.push((t::ON_SSH_DELIVER_TITLE.get(), t::ON_SSH_DELIVER_BLOCK.get()));
+                blocks.push((t::ADD_HOST_TITLE.get(), t::ADD_HOST_BLOCK.get()));
                 if self.linked(Scope::Shared) {
-                    blocks.push((
-                        "home manager",
-                        "With hosts declared in Nix, an edit here writes the same key to local.toml (override locally) or is copied as Nix.",
-                    ));
+                    blocks.push((t::HOME_MANAGER_TITLE.get(), t::HOME_MANAGER_BLOCK.get()));
                 }
             }
             _ => {}
@@ -1888,13 +1889,17 @@ fn token_rows() -> &'static [TokenRow] {
                     }
                     // board 39: host_tag is the one ground that is none of the four (host is checked on it); it says what the text on it measures
                     _ if token == "host_tag" && theme::DARK.lowest_on(token).is_some() => {
-                        format!(
-                            "on it {:.1} · {:.1}",
-                            theme::shown(theme::DARK.lowest_on(token).unwrap_or(0.0)),
+                        let a = format!(
+                            "{:.1}",
+                            theme::shown(theme::DARK.lowest_on(token).unwrap_or(0.0))
+                        );
+                        let b = format!(
+                            "{:.1}",
                             theme::shown(theme::LIGHT.lowest_on(token).unwrap_or(0.0))
-                        )
+                        );
+                        t::ON_IT.fill(&[&a, &b]).to_string()
                     }
-                    _ if theme::DARK.lowest_on(token).is_some() => "ground".to_owned(),
+                    _ if theme::DARK.lowest_on(token).is_some() => t::GROUND.get().to_owned(),
                     _ => "—".to_owned(),
                 };
                 TokenRow {
@@ -1980,16 +1985,10 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
     }
     let mut f = Frame::new(w, h);
     paint_ground(&mut f);
-    f.put(
-        1,
-        0,
-        "daneel settings · the configuration does not load",
-        head_style(),
-        w - 2,
-    );
+    f.put(1, 0, t::BROKEN_TITLE.get(), head_style(), w - 2);
     // `esc` only where the title leaves a gap: else it would overwrite the title's cut
     if w >= 52 {
-        f.put(w - 4, 0, "esc", dim_style(), 3);
+        f.put(w - 4, 0, t::ESC.get(), dim_style(), 3);
     }
     let mut text = e.said().to_string();
     if let Some(human) = e.to_do_said() {
@@ -2006,7 +2005,7 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
         lines.extend(lines_of(para, w - 2));
     }
     let room = h - 4;
-    let note: Vec<&str> = lines_of("… (daneel config validate shows all of it)", w - 2).collect();
+    let note: Vec<&str> = lines_of(t::BROKEN_NOTE.get(), w - 2).collect();
     let cut = lines.len() > room;
     let shown = if cut {
         room - note.len().min(room - 1)
@@ -2021,12 +2020,6 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
             f.put(1, 2 + shown + i, line, dim_style(), w - 2);
         }
     }
-    f.put(
-        1,
-        h - 1,
-        "fix the file, then R reads it again · esc close",
-        dim_style(),
-        w - 2,
-    );
+    f.put(1, h - 1, t::BROKEN_FOOT.get(), dim_style(), w - 2);
     f
 }
