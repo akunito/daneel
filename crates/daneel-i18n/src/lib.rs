@@ -528,11 +528,15 @@ pub fn review(l: Lang) -> String {
                             shown[b].ids.push(id);
                         }
                     }
-                    shown[b].wheres.extend(
-                        r.wheres
-                            .into_iter()
-                            .map(|w| format!("{}: {w}", screen.name)),
-                    );
+                    // the same text's own note again is only the screen's name (audit: Peek's note stood twice)
+                    for w in r.wheres {
+                        let w = if shown[b].wheres.contains(&w) {
+                            screen.name.to_owned()
+                        } else {
+                            format!("{}: {w}", screen.name)
+                        };
+                        shown[b].wheres.push(w);
+                    }
                     false
                 }
                 None => true,

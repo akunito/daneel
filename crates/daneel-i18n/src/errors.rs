@@ -16,18 +16,18 @@ crate::texts! {
     NO_HOSTS = "the configuration has no enabled hosts", "la configuración no tiene equipos activos", "konfiguracja nie ma włączonych komputerów";
     SPAWN = "an external program could not be started", "no se pudo iniciar un programa externo", "nie udało się uruchomić zewnętrznego programu";
     HOST_KEY_UNKNOWN = "the host's SSH key is not in known_hosts", "la clave SSH del equipo no está en known_hosts", "klucza SSH komputera nie ma w known_hosts";
-    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
+    /// what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview
     HOST_KEY_CHANGED = "the host's SSH key is not the known one", "la clave SSH del equipo no es la conocida", "klucz SSH komputera nie jest znanym kluczem";
-    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
+    /// what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview
     HOST_AUTH = "the host refused the SSH login", "el equipo rechazó el inicio de sesión SSH", "komputer odrzucił logowanie SSH";
-    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
+    /// what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview
     HOST_UNREACHABLE = "the SSH connection failed", "falló la conexión SSH", "połączenie SSH nie powiodło się";
-    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
+    /// what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview
     HOST_TIMEOUT = "the host did not answer in time", "el equipo no respondió a tiempo", "komputer nie odpowiedział na czas";
     AGENT_MISSING = "daneel-agent is not installed on the host", "daneel-agent no está instalado en el equipo", "daneel-agent nie jest zainstalowany na komputerze";
     AGENT_PROTOCOL = "the agent's answer is not understood", "no se entiende la respuesta del agente", "odpowiedź agenta jest niezrozumiała";
     AGENT_ERROR = "the agent reported an error", "el agente informó de un error", "agent zgłosił błąd";
-    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
+    /// what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview
     TMUX_DOWN = "no tmux server is running on the host", "no hay ningún servidor tmux en marcha en el equipo", "na komputerze nie działa żaden serwer tmux";
     NO_RUNTIME_DIR = "XDG_RUNTIME_DIR is not set", "XDG_RUNTIME_DIR no está definido", "XDG_RUNTIME_DIR nie jest ustawiony";
     ALREADY_RUNNING = "the client service is already running", "el servicio cliente ya está en marcha", "usługa klienta już działa";

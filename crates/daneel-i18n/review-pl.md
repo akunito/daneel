@@ -94,7 +94,7 @@ A word ending in * stands for any ending of it.
 | PANE_TITLE | pane {0} | panel {0} | the pane menu's title, before " · program · folder"; {0}: the pane's index |
 | PANE_CLICKS_GO_TO_APP | Clicks go to the app | Kliki do aplikacji | pane menu item; a tick follows it when on |
 | APP_TAKES_NO_CLICKS | The app takes no clicks | Aplikacja bez klików | pane menu, dim: the program does not ask for the mouse |
-| PEEK | Peek | Zerknij | the item that shows the pane live in a popup, read-only (a noun) · the row menu (panel: . or a right click on a row): the item that shows the pane live in a popup, read-only (a noun) |
+| PEEK | Peek | Zerknij | the item that shows the pane live in a popup, read-only (a noun) · the row menu (panel: . or a right click on a row) |
 | WHY_ON_SCREEN | on the screen | na ekranie | pane menu, after "Peek · " (dim): why it cannot be done |
 | PANE_SWAP_WITH | Swap with… | Zamień z… | pane menu item: the next choice is the pane to swap with |
 | WHY_VIEW | a view | widok | pane menu, after a dim item and " · ": the tab shows another machine's pane |
@@ -256,11 +256,11 @@ A word ending in * stands for any ending of it.
 |---|---|---|---|
 | REFUSED_LOGIN | {0} refused your login: not asked again in this panel | {0} odrzucił twoje logowanie: ta tablica nie zapyta ponownie | panel, a peek; {0}: the host |
 | NOT_IN_CONFIG, MACHINE_NOT_IN_CONFIG | that machine is not in this configuration | tego komputera nie ma w tej konfiguracji | panel: a row's machine left the configuration · what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line |
-| HOST_AUTH | the host refused the SSH login | komputer odrzucił logowanie SSH | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
-| HOST_UNREACHABLE | the SSH connection failed | połączenie SSH nie powiodło się | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
-| HOST_TIMEOUT | the host did not answer in time | komputer nie odpowiedział na czas | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
-| HOST_KEY_CHANGED | the host's SSH key is not the known one | klucz SSH komputera nie jest znanym kluczem | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
-| TMUX_DOWN | no tmux server is running on the host | na komputerze nie działa żaden serwer tmux | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
+| HOST_AUTH | the host refused the SSH login | komputer odrzucił logowanie SSH | what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview |
+| HOST_UNREACHABLE | the SSH connection failed | połączenie SSH nie powiodło się | what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview |
+| HOST_TIMEOUT | the host did not answer in time | komputer nie odpowiedział na czas | what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview |
+| HOST_KEY_CHANGED | the host's SSH key is not the known one | klucz SSH komputera nie jest znanym kluczem | what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview |
+| TMUX_DOWN | no tmux server is running on the host | na komputerze nie działa żaden serwer tmux | what went wrong with a host: settings (FAIL host: …), the panel's footer line after an action on it, a peek's preview |
 
 ## C. The rest (an annex: the surface is where it is)
 
