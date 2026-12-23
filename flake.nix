@@ -498,6 +498,11 @@
             done
           '';
 
+          # scripts/test, the workers' test command, against a fake cargo: its verdict, red on a run of no test
+          test-wrapper = mkCheck "test-wrapper" [ ] ''
+            scripts/check-test-wrapper
+          '';
+
           # What product code may not hold (Cargo.toml, clippy.toml): each must be refused, by the lint that is meant. daneel-sys has a lint table of
           # its own, which must say the same (audits: only unwrap was proven, daneel-sys lacked them, a todo!() passed).
           no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''

@@ -1,0 +1,28 @@
+#!/bin/sh
+# cargo test with its verdict always said: the whole output goes to a file (its path is printed), then the counts summed over every test
+# binary, the failing tests and the first panics; it fails when cargo fails AND when no test ran at all (a filter that matches nothing, a
+# binary not built), which a `| tail` or `| grep` of the output hides. Both workers run their tests through it.
+#   scripts/test [cargo test arguments]    e.g. scripts/test -p daneel-i18n, scripts/test -p daneel-tui --test golden_es
+#   (--no-run and -- --list run no test, so they are refused: use cargo for them)
+set -eu
+dir=${TMPDIR:-/tmp}/daneel-test-$(id -u)
+mkdir -p "$dir"
+log=$(mktemp "$dir/test-XXXXXX")
+mv "$log" "$log.log"
+log="$log.log"
+echo "test: log $log"
+rc=0
+cargo test "$@" >"$log" 2>&1 || rc=$?
+# test result: ok. 3 passed; 0 failed; 1 ignored; ... (one line per binary)
+counts=$(grep -a '^test result:' "$log" | awk '{p += $4; f += $6; i += $8} END {printf "%d %d %d %d", NR, p, f, i}')
+read -r binaries passed failed ignored <<EOF
+$counts
+EOF
+echo "test: $binaries binaries, $passed passed, $failed failed, $ignored ignored; cargo exit code $rc"
+grep -a -E '^test .* \.\.\. FAILED$' "$log" | head -n 10 || true
+grep -a -E 'panicked at|^error(\[|:)' "$log" | head -n 10 || true
+if [ "$rc" -eq 0 ] && [ "$passed" -eq 0 ]; then
+	echo "test: no test ran: a filter that matches nothing, or nothing built; that is not green" >&2
+	exit 1
+fi
+exit "$rc"
