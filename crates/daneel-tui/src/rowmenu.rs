@@ -159,6 +159,7 @@ impl Panel {
             HostState::Reconnecting => return Some(t::NOT_ANSWERING_NOW.get()),
             HostState::Auth => return Some(t::MUST_BE_FIXED.get()),
             HostState::Off | HostState::Here => return Some(t::ASLEEP.get()),
+            HostState::Asleep => return Some(t::ASLEEP_OR_OFF.get()),
         }
         let open = |p: &PaneRow| {
             AGENT_COMMANDS.contains(&p.command.as_str())
@@ -220,6 +221,9 @@ impl Panel {
             HostState::Off => Some(Cow::Owned(
                 t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
             )),
+            HostState::Asleep => Some(Cow::Owned(
+                t::IS_ASLEEP.fill(&[&self.label(&h.name)]).to_string(),
+            )),
             HostState::Reconnecting => Some(Cow::Owned(
                 t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
             )),
@@ -267,6 +271,9 @@ impl Panel {
                 HostState::Online => no_server(),
                 HostState::Off => Some(Cow::Owned(
                     t::IS_OFF.fill(&[&self.label(&h.name)]).to_string(),
+                )),
+                HostState::Asleep => Some(Cow::Owned(
+                    t::IS_ASLEEP.fill(&[&self.label(&h.name)]).to_string(),
                 )),
                 HostState::Reconnecting => Some(Cow::Owned(
                     t::IS_RECONNECTING.fill(&[&self.label(&h.name)]).to_string(),
@@ -638,7 +645,7 @@ impl Panel {
                 }
                 if matches!(
                     s,
-                    HostState::Reconnecting | HostState::Auth | HostState::Off
+                    HostState::Reconnecting | HostState::Auth | HostState::Off | HostState::Asleep
                 ) {
                     v.push(it("C", Cow::Borrowed(t::RETRY_NOW.get()), Does::Connect));
                 }
@@ -674,7 +681,13 @@ impl Panel {
                 .fill(&[&self.label(&h.name), &p.window_name])
                 .to_string(),
             Sub::Host => {
-                let said = match state_of(h, self.own.name.as_deref()) {
+                let found = state_of(h, self.own.name.as_deref());
+                let asleep = match (found, h.asleep_since) {
+                    (HostState::Asleep, Some(t)) => daneel_client::menu::asleep_since(t),
+                    _ => String::new(),
+                };
+                let said = match found {
+                    HostState::Asleep => asleep.as_str(),
                     HostState::Here => t::HERE.get(),
                     HostState::Online => t::ONLINE.get(),
                     HostState::Reconnecting => t::RECONNECTING.get(),
@@ -1138,6 +1151,17 @@ mod tests {
         assert_eq!(
             said(&row("host-g", "claude", None, true)),
             is(&t::ASLEEP_OR_OFF)
+        );
+        // the Host submenu: its title says it, and Retry now is offered
+        let asleep = row("host-g", "claude", None, true);
+        let title = asleep.sub_title(Sub::Host);
+        assert!(title.contains("asleep or off since "), "{title}");
+        assert!(
+            asleep
+                .sub_items(Sub::Host)
+                .iter()
+                .flatten()
+                .any(|i| i.key == "C")
         );
         // a shell with an id on a host that does not answer: never offered
         assert_eq!(said(&row("host-c", "bash", Some(ID), true)), is(&t::ASLEEP));

@@ -222,6 +222,14 @@ pub enum HostState {
     /// A person must fix it (⚠).
     Auth,
     Off,
+    /// Its machine is off the network (tailscale.program).
+    Asleep,
+}
+
+/// `asleep or off since HH:MM`, by this machine's clock.
+pub fn asleep_since(unix: i64) -> String {
+    let at = crate::clock::hm(unix.max(0) as u64, crate::clock::utc_offset_cached());
+    daneel_i18n::client::ASLEEP_SINCE.fill(&[&at]).to_string()
 }
 
 pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
@@ -232,6 +240,7 @@ pub fn state_of(h: &HostPanes, own: Option<&str>) -> HostState {
         Health::Ok => HostState::Online,
         Health::Stuck(_) => HostState::Auth,
         Health::Unknown => HostState::Reconnecting,
+        Health::Failed(_) if h.asleep_since.is_some() => HostState::Asleep,
         // as its chip says it (status.rs): off once what it said is older than stale.after; one that never answered is ◐ "no answer", not
         // off (hand check D4, round 3: the title said off under a ◐ chip)
         Health::Failed(_) if h.age.is_none_or(|a| a < h.stale.after) => HostState::Reconnecting,
@@ -629,7 +638,12 @@ pub fn host(
     r: &Reach,
 ) -> Menu {
     let n = label;
+    let asleep = match (s, h.asleep_since) {
+        (HostState::Asleep, Some(t)) => asleep_since(t),
+        _ => String::new(),
+    };
     let said = match s {
+        HostState::Asleep => asleep.as_str(),
         HostState::Here => daneel_i18n::rowmenu::HERE.get(),
         HostState::Online => daneel_i18n::rowmenu::ONLINE.get(),
         HostState::Reconnecting => daneel_i18n::rowmenu::RECONNECTING.get(),
@@ -669,7 +683,7 @@ pub fn host(
     entries.push(Entry::Line);
     if matches!(
         s,
-        HostState::Reconnecting | HostState::Auth | HostState::Off
+        HostState::Reconnecting | HostState::Auth | HostState::Off | HostState::Asleep
     ) {
         entries.push(item(
             daneel_i18n::rowmenu::RETRY_NOW.get(),
@@ -986,6 +1000,21 @@ mod tests {
             line(Some(r"/srv/q\';touch $PWN;#")),
             r"/bin/daneel new --popup --on host-a '/srv/q'\\''\'';touch $PWN;#'",
             "no \\' inside the quotes: fish takes it for an escape"
+        );
+    }
+
+    #[test]
+    fn a_host_asleep_says_so_in_its_menu() {
+        let mut h = host("host-b", Health::Failed("no".into()), Some(1), Vec::new());
+        h.asleep_since = Some(3600);
+        let s = super::state_of(&h, Some("host-a"));
+        assert_eq!(s, HostState::Asleep);
+        let m = host_menu(&h, s);
+        assert!(m.title.contains("asleep or off since "), "{}", m.title);
+        let keys = keys(&m);
+        assert!(
+            keys.contains(&("n", true)) && keys.contains(&("C", false)),
+            "{keys:?}"
         );
     }
 

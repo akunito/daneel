@@ -68,7 +68,10 @@ pub fn offers(
             HostState::Off if want == Some(*n) => {
                 Some(daneel_i18n::rowmenu::IS_OFF.fill(&[n]).to_string())
             }
-            HostState::Off => continue,
+            HostState::Asleep if want == Some(*n) => {
+                Some(daneel_i18n::rowmenu::IS_ASLEEP.fill(&[n]).to_string())
+            }
+            HostState::Off | HostState::Asleep => continue,
         };
         let o = Offer {
             name: (*n).to_owned(),

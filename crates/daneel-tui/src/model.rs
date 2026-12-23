@@ -831,6 +831,11 @@ impl Panel {
                     .fill(&[&self.label(&h.name)])
                     .to_string(),
             )),
+            (HostState::Asleep, _) => Err(Cow::Owned(
+                daneel_i18n::rowmenu::IS_ASLEEP
+                    .fill(&[&self.label(&h.name)])
+                    .to_string(),
+            )),
             (HostState::Reconnecting, _) => Err(Cow::Owned(
                 daneel_i18n::rowmenu::IS_RECONNECTING
                     .fill(&[&self.label(&h.name)])

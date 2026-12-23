@@ -239,7 +239,15 @@ impl Panel {
                 (self.sub_title(sub), rows, at)
             }
             None => {
-                let state = match daneel_client::menu::state_of(h, self.own.name.as_deref()) {
+                let found = daneel_client::menu::state_of(h, self.own.name.as_deref());
+                let asleep = match (found, h.asleep_since) {
+                    (daneel_client::menu::HostState::Asleep, Some(t)) => {
+                        daneel_client::menu::asleep_since(t)
+                    }
+                    _ => String::new(),
+                };
+                let state = match found {
+                    daneel_client::menu::HostState::Asleep => asleep.as_str(),
                     daneel_client::menu::HostState::Off => daneel_i18n::rowmenu::OFF.get(),
                     daneel_client::menu::HostState::Reconnecting => {
                         daneel_i18n::rowmenu::RECONNECTING.get()
@@ -1340,6 +1348,31 @@ impl Panel {
             // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
             Health::Stuck(why) => {
                 x = f.put(x, y, "⚠", ink(theme::asks()), w) + 1;
+                x = f.put(x, y, why, faint_style(), w);
+            }
+            // tailscale.program says its machine is off the network: that, in place of the retrying
+            Health::Failed(why) if h.asleep_since.is_some() => {
+                let at = daneel_client::clock::hm(
+                    u64::try_from(h.asleep_since.unwrap_or(0)).unwrap_or(0),
+                    self.utc_offset,
+                );
+                let said = daneel_i18n::client::ASLEEP_SINCE.fill(&[&at]).to_string();
+                x = f.put(x, y, "·", faint_style(), w) + 1;
+                x = f.put(x, y, &said, warn_style(), w);
+                x = f.put(x, y, " · ", faint_style(), w);
+                x = f.put(x, y, why, faint_style(), w);
+            }
+            Health::Failed(why) if h.unanswered_since.is_some() => {
+                let at = daneel_client::clock::hm(
+                    u64::try_from(h.unanswered_since.unwrap_or(0)).unwrap_or(0),
+                    self.utc_offset,
+                );
+                let said = daneel_i18n::client::UNANSWERED_SINCE
+                    .fill(&[&at])
+                    .to_string();
+                x = f.put(x, y, theme::glyph("◐"), warn_style(), w) + 1;
+                x = f.put(x, y, &said, warn_style(), w);
+                x = f.put(x, y, " · ", faint_style(), w);
                 x = f.put(x, y, why, faint_style(), w);
             }
             Health::Failed(why) => {

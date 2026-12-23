@@ -51,6 +51,7 @@ pub(crate) fn line(hosts: &[HostStatus]) -> String {
                 match h.age {
                     // Waiting does not help here.
                     _ if e.needs_person() => marks.push('⚠'),
+                    _ if h.asleep.is_some() => marks.push('·'),
                     // Coarse: the bar is drawn again whenever the line changes.
                     Some(a) => {
                         let s = a.as_secs();
@@ -300,6 +301,7 @@ fn is_stale(h: &HostStatus) -> bool {
 /// host that never answered, nor one off since stale.after_s, nor one a person must fix: those say since when, and nothing redraws them.
 pub(crate) fn ticks(h: &HostStatus) -> bool {
     h.tick.is_some()
+        && h.asleep.is_none()
         && h.down.is_some()
         && is_stale(h)
         && h.error.is_some_and(|e| !e.needs_person())
@@ -408,6 +410,7 @@ fn short_chip(out: &mut String, h: &HostStatus) {
     out.push_str("#[nobold]");
     let _ = match (h.error, h.counts) {
         (Some(e), _) if e.needs_person() => write!(out, "{}⚠ ", of(theme::asks())),
+        (Some(_), _) if h.asleep.is_some() => write!(out, "{}· ", of(theme::dim())),
         (Some(_), _) if is_stale(h) => {
             write!(out, "{}{} ", of(theme::working()), theme::glyph("◐"))
         }
@@ -431,6 +434,20 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
             // What the person has to fix, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
             let what = human_word(e.code);
             let _ = write!(out, "{}⚠ {what} ", of(theme::asks()));
+        }
+        (Some(_), _) if h.asleep.is_some() => {
+            let at = h.asleep.unwrap_or_default().max(0) as u64;
+            let _ = write!(
+                out,
+                "{}· {} ",
+                of(theme::dim()),
+                daneel_i18n::client::ASLEEP_SINCE.fill(&[&crate::clock::hm(at, h.utc)])
+            );
+            // what it said lately, dim as any host that does not answer
+            match h.counts {
+                Some(c) if is_stale(h) => marks(out, c, paper, false, true),
+                _ => {}
+            }
         }
         (Some(e), _) => {
             let stale = is_stale(h);
