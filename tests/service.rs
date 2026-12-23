@@ -244,12 +244,37 @@ fn the_log_has_the_changes_and_no_contents() {
     l.set_state("host-a", canary);
     let _s = l.service();
     l.wait("both hosts", served);
-    // the agent that answers nonsense first: a poll between the two saw the server gone (agent_error), the next one the agent
-    // (agent_protocol), two changes logged (the gate, 1 of 1 in a run)
+    // A busy machine may time out a host's polls (the gate, under load: host_timeout for both before they came up): those are changes too,
+    // so no count of ups and downs is fixed; what holds under load is "only a change is logged" (below).
+    // the agent that answers nonsense, installed before the server stops: every poll after it is agent_protocol, never agent_error
     l.h.install_agent("host-b", "#!/bin/sh\necho CANARY-51d0\n");
     l.h.stop_tmux("host-b");
-    l.wait("the failure", |v| !ok(v, "host-b"));
-    std::thread::sleep(Duration::from_millis(1500)); // sleep: what the service logs over a few polls of a failing host is counted
+    // the code itself, not any failure: a host_timeout first (a busy machine) logs a down that is not this one. The line is written
+    // before the state ls reads, so it is in the log now.
+    l.wait("the agent's nonsense", |v| {
+        host(v, "host-b")
+            .and_then(|h| h.get("error"))
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str)
+            == Some("agent_protocol")
+    });
+    // two polls more of the failing host (one ssh call a poll; a third begun means the second logged what it had to): what a service
+    // that logs every poll would have written twice. A timeout's `-O exit` counts too: under load the wait may end a poll early, which can
+    // only miss that mutation, never fail the real service.
+    let polls = l.calls("host-b");
+    daneel_lab::until(
+        "two polls more of host-b",
+        Duration::from_secs(30),
+        Duration::from_millis(50),
+        || {
+            let n = l.calls("host-b");
+            if n >= polls + 3 {
+                Ok(())
+            } else {
+                Err(format!("{} of 3", n - polls))
+            }
+        },
+    );
     let log = std::fs::read_to_string(l.h.path("service.log")).expect("log");
     let count = |ev: &str| {
         log.lines()
@@ -257,11 +282,47 @@ fn the_log_has_the_changes_and_no_contents() {
             .filter(|v| v.get("ev").and_then(Value::as_str) == Some(ev))
             .count()
     };
-    assert_eq!(
-        (count("client.start"), count("host.up"), count("host.down")),
-        (1, 2, 1),
-        "{log}"
-    );
+    assert_eq!(count("client.start"), 1, "{log}");
+    // each host's state is logged only when it changes (a down whose code changes is a change): never the same twice in a row; each
+    // came up, and host-b's failure came after its last up
+    for host in ["host-a", "host-b"] {
+        let evs: Vec<(String, String)> = log
+            .lines()
+            .map(|l| parse(l).expect("every line is JSON"))
+            .filter(|v| {
+                v.get("k")
+                    .and_then(|k| k.get("host"))
+                    .and_then(Value::as_str)
+                    == Some(host)
+            })
+            .filter_map(|v| {
+                let ev = v.get("ev").and_then(Value::as_str)?;
+                let code = v
+                    .get("k")
+                    .and_then(|k| k.get("code"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                (ev == "host.up" || ev == "host.down").then(|| (ev.to_owned(), code.to_owned()))
+            })
+            .collect();
+        assert!(
+            evs.iter().any(|e| e.0 == "host.up"),
+            "{host} never up: {log}"
+        );
+        assert!(
+            evs.windows(2).all(|w| w[0] != w[1]),
+            "{host}: a state logged twice in a row: {log}"
+        );
+        if host == "host-b" {
+            let up = evs.iter().rposition(|e| e.0 == "host.up").expect("up");
+            assert!(
+                evs[up..]
+                    .iter()
+                    .any(|e| e.0 == "host.down" && e.1 == "agent_protocol"),
+                "{log}"
+            );
+        }
+    }
     assert!(
         !log.contains(canary) && log.contains(r#""code":"agent_protocol""#),
         "{log}"
