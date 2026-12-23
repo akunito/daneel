@@ -126,8 +126,25 @@ pub static TERMS: &[Term] = &[
         pl: &["diagnosty*"],
         own: false,
         // the command, kept as it is typed
-        except: &["LINES_SHOWN"],
+        except: &["LINES_SHOWN", "STILL", "NEEDS_PERSON"],
         note: "the check of every machine (the command stays `daneel doctor`)",
+    },
+    Term {
+        id: "HOST",
+        en: &["host", "hosts", "machine", "machines", "machine's"],
+        es: &["equipo*"],
+        pl: &["komputer*"],
+        own: false,
+        // "host" only inside what stays as typed (user@host, known_hosts, a hosts.<name> key), or the chip's short "host key" -> "clave"
+        except: &[
+            "HOSTS_NAME_SSH",
+            "CHIP_HOST_KEY",
+            "INSTALL_AGENT_OR_STREAM",
+            "KEY_CHANGED",
+            "KEY_UNKNOWN",
+            "SSH_NEEDS_NAME",
+        ],
+        note: "a computer Daneel reads, this one or another (a machine and a host are one word)",
     },
 ];
 

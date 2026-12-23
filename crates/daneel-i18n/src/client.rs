@@ -1,0 +1,33 @@
+//! The words the client service puts in the tmux bar and in its toasts: the host chips and their counts, the calm words, and the toasts on
+//! the hosts line, all drawn by tmux from the client service. Spanish: Spain, tú, the words of README.es.md; Polish: a draft, chosen only by
+//! ui.lang = "pl" until a speaker reviews it. `daneel doctor`, `prefix a` and the agent's block words stay as they are typed.
+
+crate::texts! {
+    CLIENT = "the bar's chips and the service's toasts (drawn by tmux from the client service)";
+
+    /// toast (Failure, ✗) on the hosts line: a snooze was asked for something that does not ask
+    NO_ASK_SNOOZE = "it does not ask now: only an ask can be snoozed", "ahora no pregunta nada: solo se puede posponer una pregunta", "teraz o nic nie pyta: odłożyć można tylko pytanie";
+    /// toast (Host, ●): a host that was down is back; {0}: the host
+    BACK_ONLINE = "{0} back online", "{0} vuelve a estar en línea", "{0} znów online";
+    /// toast (Failure, ⚠): a host still has the same trouble; {0}: the host, {1}: the trouble's word (a text)
+    STILL = "{0} · still {1} · daneel doctor", "{0} · sigue {1} · daneel doctor", "{0} · nadal {1} · daneel doctor";
+    /// toast (Failure, ⚠): a host needs a person; {0}: the host, {1}: the trouble's word (a text)
+    NEEDS_PERSON [same] = "{0} · {1} · daneel doctor", "{0} · {1} · daneel doctor", "{0} · {1} · daneel doctor";
+    /// toast (Host, ◐): a host dropped and is retried; {0}: the host
+    LOST_RETRYING = "{0} lost · retrying", "{0} perdido · reintentando", "{0} utracony · ponawianie";
+    /// toast (Host, !): an agent's news; {0}: the host label, {1}: window index, {2}: window name, {3}: its state's words (error or asks)
+    PREFIX_A_GOES = "{0} {1} {2} {3} · prefix a goes there", "{0} {1} {2} {3} · prefix a va allí", "{0} {1} {2} {3} · prefix a tam trafia";
+
+    /// bar chip, the counts' words: done but not yet seen
+    UNSEEN = "unseen", "sin ver", "niewidziane";
+    /// bar chip: since when a host is down; {0}: the time (HH:MM)
+    SINCE = "since {0}", "desde {0}", "od {0}";
+    /// bar chip: a host silent past stale.after (·)
+    STALE = "stale", "obsoleto", "nieaktualny";
+    /// bar chip: a stale host, and how long ago it was seen; {0}: minutes
+    STALE_SEEN = "stale, seen {0}m ago", "obsoleto, visto hace {0}m", "nieaktualny, widziany {0}m temu";
+    /// bar chip calm text: idle, panes exist
+    NOTHING_RUNNING = "nothing running", "nada en curso", "nic nie pracuje";
+    /// bar chip calm text: nothing at all
+    NOTHING_OPEN = "nothing open", "nada abierto", "nic otwartego";
+}

@@ -158,7 +158,11 @@ pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
 
 fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> Bar {
     let mut total = Counts::default();
-    let mut chips = format!("{}hosts", ink(theme::dim(), theme::status()));
+    let mut chips = format!(
+        "{}{}",
+        ink(theme::dim(), theme::status()),
+        daneel_i18n::palette::KIND_HOSTS.get()
+    );
     // columns the wide chips take (80 and more) and what a calm one adds from ROOMY: where the offer below has to fit beside them
     for (i, h) in hosts.iter().enumerate() {
         if let (Some(c), true) = (
@@ -301,13 +305,15 @@ pub(crate) fn ticks(h: &HostStatus) -> bool {
 
 /// `! 1 asks · ⧗2 working`, or without words. `stale`: all in DIM and no plate, as numbers that may no longer be true (board Legend).
 fn marks(out: &mut String, c: Counts, paper: u32, words: bool, stale: bool) {
+    use daneel_i18n::client::UNSEEN;
+    use daneel_i18n::help::{LEGEND_ASKS, LEGEND_ERROR, LEGEND_WORKING};
     let rest = rest_marks();
     let mut first = true;
     for (i, (n, word)) in [
-        (c.blocked, "asks"),
-        (c.error, "error"),
-        (c.done, "unseen"),
-        (c.working, "working"),
+        (c.blocked, LEGEND_ASKS.get()),
+        (c.error, LEGEND_ERROR.get()),
+        (c.done, UNSEEN.get()),
+        (c.working, LEGEND_WORKING.get()),
     ]
     .into_iter()
     .enumerate()
@@ -431,8 +437,19 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
             let off = !stale && h.age.is_some();
             let since = h.down.map(|d| crate::clock::hm(d.max(0) as u64, h.utc));
             let _ = match (off, &since) {
-                (true, Some(t)) => write!(out, "{}· off since {t} ", of(theme::dim())),
-                (true, None) => write!(out, "{}· off ", of(theme::dim())),
+                (true, Some(t)) => write!(
+                    out,
+                    "{}· {} {} ",
+                    of(theme::dim()),
+                    daneel_i18n::rowmenu::OFF.get(),
+                    daneel_i18n::client::SINCE.fill(&[t])
+                ),
+                (true, None) => write!(
+                    out,
+                    "{}· {} ",
+                    of(theme::dim()),
+                    daneel_i18n::rowmenu::OFF.get()
+                ),
                 (false, Some(t)) => match (h.tick, h.down) {
                     // how long it has been down, m:ss, in steps of 5 s
                     (Some(now), Some(d)) if ticks(h) => {
@@ -449,10 +466,11 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
                     }
                     _ => write!(
                         out,
-                        "{}{} {}since {t}",
+                        "{}{} {}{}",
                         of(theme::working()),
                         theme::glyph("◐"),
-                        of(theme::dim())
+                        of(theme::dim()),
+                        daneel_i18n::client::SINCE.fill(&[t])
                     ),
                 },
                 (false, None) => write!(out, "{}{}", of(theme::working()), theme::glyph("◐")),
@@ -469,8 +487,18 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
                 // board 44's "server ◐ 0:42 no route to host": a fixed word for the failure, never what ssh said (above). Only here, in
                 // place of "no answer": one word more for each host down would push the toast off this line when the network goes (audit)
                 None => write!(out, " {}{} ", of(theme::dim()), fail_word(e.code)),
-                Some(0..60) => write!(out, " {}· stale ", of(theme::dim())),
-                Some(s) => write!(out, " {}· stale, seen {}m ago ", of(theme::dim()), s / 60),
+                Some(0..60) => write!(
+                    out,
+                    " {}· {} ",
+                    of(theme::dim()),
+                    daneel_i18n::client::STALE.get()
+                ),
+                Some(s) => write!(
+                    out,
+                    " {}· {} ",
+                    of(theme::dim()),
+                    daneel_i18n::client::STALE_SEEN.fill(&[&(s / 60)])
+                ),
             };
         }
         (None, None) => {
@@ -478,7 +506,12 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
         }
         (None, Some(c)) => {
             if own {
-                let _ = write!(out, "{}here ", of(theme::dim()));
+                let _ = write!(
+                    out,
+                    "{}{} ",
+                    of(theme::dim()),
+                    daneel_i18n::rowmenu::HERE.get()
+                );
             } else {
                 let _ = write!(out, "{}● ", of(theme::done()));
             }
@@ -486,9 +519,9 @@ fn chip(out: &mut String, h: &HostStatus, own: bool, calm: &mut String) {
             // board 43: a calm host says so
             if c.blocked + c.error + c.done + c.working == 0 && h.rejected == 0 {
                 let said = if c.idle > 0 || h.panes > 0 {
-                    "nothing running"
+                    daneel_i18n::client::NOTHING_RUNNING.get()
                 } else {
-                    "nothing open"
+                    daneel_i18n::client::NOTHING_OPEN.get()
                 };
                 let _ = write!(calm, "{}· {said} ", of(theme::dim()));
             }
@@ -571,6 +604,59 @@ pub(crate) mod tests {
             Some(Duration::from_secs(1)),
         ));
         assert!(ok.contains("host-b●"), "{ok}");
+    }
+
+    /// The bar's words in Spanish: in a child process of this test binary, as the language is one per process and the tests here run beside
+    /// each other in English.
+    #[test]
+    fn the_bars_words_are_drawn_in_the_services_language() {
+        let o = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                "--exact",
+                "status::tests::spanish_bar",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env("DANEEL_SPANISH_BAR", "1")
+            .output()
+            .expect("run");
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            o.status.success() && out.contains("1 passed"),
+            "{out}{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run by the_bars_words_are_drawn_in_the_services_language, in its own process"]
+    fn spanish_bar() {
+        if std::env::var_os("DANEEL_SPANISH_BAR").is_none() {
+            return;
+        }
+        daneel_i18n::set(daneel_i18n::Lang::Es);
+        let h = HostStatus {
+            host: "host-b",
+            label: "host-b",
+            counts: Some(Counts::default()),
+            rejected: 0,
+            panes: 0,
+            error: None,
+            age: Some(Duration::from_secs(1)),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+        };
+        let line = plain(&bar(&[h], Some("host-a"), true).hosts);
+        assert!(line.contains("equipos"), "{line}");
+        // where it is wide, a calm host says so in words (nothing open)
+        assert!(line.contains("nada abierto"), "{line}");
+        assert!(
+            !line.contains("nothing open") && !line.contains("hosts"),
+            "{line}"
+        );
     }
 
     /// 20 busy hosts with long aliases: the pushed line stays far enough under tmux's 16 KB for a command (all of `bar::show`'s variables go

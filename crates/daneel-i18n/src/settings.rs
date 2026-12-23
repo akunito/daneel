@@ -51,13 +51,13 @@ crate::texts! {
     SEC_ADVANCED_W = "advanced", "avanzado", "zaawansowane";
 
     /// source cell and the layers rail: a key set in this machine's own table
-    MACHINE_TABLE = "machine table", "tabla de máquina", "tabela maszyny";
+    MACHINE_TABLE = "machine table", "tabla de equipo", "tabela komputera";
     /// scope column: a key set in local.toml
     SCOPE_LOCAL [same] = "local", "local", "lokalny";
     /// scope column: a key set in config.toml
     SCOPE_SHARED = "shared", "compartido", "współdzielony";
     /// scope column: a key set in this machine's table
-    SCOPE_MACHINE = "machine", "máquina", "maszyna";
+    SCOPE_MACHINE = "machine", "equipo", "komputer";
     /// apply word (apply: open): a popup reads the change, no reload
     APPLY_OPEN = "open", "al abrir", "przy otwarciu";
     /// apply word (apply: restart): the service restarts
@@ -69,7 +69,7 @@ crate::texts! {
     /// this machine's deliver cell: nothing to stream
     BUILT_IN = "built in", "integrado", "wbudowany";
     /// this machine's ssh cell
-    THIS_MACHINE_NO_SSH = "this machine · no ssh", "esta máquina · sin ssh", "ta maszyna · brak ssh";
+    THIS_MACHINE_NO_SSH = "this machine · no ssh", "este equipo · sin ssh", "ten komputer · brak ssh";
     /// source cell suffix: the file is Home Manager's (linked)
     NIX_TAG [same] = " · nix", " · nix", " · nix";
     /// scope column (locked): another program writes that file
@@ -170,9 +170,9 @@ crate::texts! {
     /// the panel group header's first word, and its narrow form
     PANEL_WORD = "panel", "tablero", "tablica";
     /// after "panel · panel.keys.*  ": the full panel group line
-    PANEL_KEYS_FULL = "apply: open · dim = not built yet · vim keys in grey", "aplicar: abrir · dim = aún no disponible · teclas vim en gris", "zastosuj: otwórz · dim = jeszcze niedostępne · klawisze vim na szaro";
+    PANEL_KEYS_FULL = "apply: open · dim = not built yet · vim keys in grey", "aplicar: abrir · atenuado = aún no disponible · teclas vim en gris", "zastosuj: otwórz · przygaszone = jeszcze niedostępne · klawisze vim na szaro";
     /// after "panel · panel.keys.*  ": the shorter panel group line
-    PANEL_KEYS_DIM = "dim = not built yet", "dim = aún no disponible", "dim = jeszcze niedostępne";
+    PANEL_KEYS_DIM = "dim = not built yet", "atenuado = aún no disponible", "przygaszone = jeszcze niedostępne";
 
     /// token table head
     TOKEN_HEAD [same] = "token", "token", "token";
@@ -249,7 +249,7 @@ crate::texts! {
     /// pending column block title (the hosts' on, ssh and deliver columns)
     ON_SSH_DELIVER_TITLE = "on, ssh, deliver", "activado, ssh, deliver", "włączony, ssh, deliver";
     /// pending column block: off and streamed (the enabled and deliver values, kept as typed)
-    ON_SSH_DELIVER_BLOCK = "Off: never asked, kept in the file; set in a machine's own table, it hides a host from that machine only. Streamed needs nothing installed but its panes cannot open in a tab, and its key may run anything.", "Off: nunca se pregunta, se conserva en el archivo; definido en la tabla de una máquina, oculta un equipo solo para esa máquina. Streamed no necesita nada instalado, pero sus paneles no pueden abrirse en una pestaña, y su tecla puede ejecutar cualquier cosa.", "Off: nigdy nie pytany, zachowany w pliku; ustawiony w tabeli maszyny, ukrywa komputer tylko dla tej maszyny. Streamed nie wymaga niczego zainstalowanego, ale jego panele nie mogą otwierać się w karcie, a jego klawisz może uruchomić cokolwiek.";
+    ON_SSH_DELIVER_BLOCK = "Off: never asked, kept in the file; set in a machine's own table, it hides a host from that machine only. Streamed needs nothing installed but its panes cannot open in a tab, and its key may run anything.", "Off: nunca se pregunta, se conserva en el archivo; definido en la tabla de un equipo, oculta un equipo solo para ese equipo. Streamed no necesita nada instalado, pero sus paneles no pueden abrirse en una pestaña, y su tecla puede ejecutar cualquier cosa.", "Off: nigdy nie pytany, zachowany w pliku; ustawiony w tabeli komputera, ukrywa komputer tylko dla tego komputera. Streamed nie wymaga niczego zainstalowanego, ale jego panele nie mogą otwierać się w karcie, a jego klawisz może uruchomić cokolwiek.";
     /// pending column block title (+ is the key)
     ADD_HOST_TITLE = "add host", "añadir equipo", "dodaj komputer";
     /// pending column block: the add flow, step by step
@@ -347,7 +347,7 @@ crate::texts! {
     /// said (add, a host in config.d); {0}: the host
     HOST_IN_CONFIG_D = "{0} is set in config.d: change it there with daneel config set", "{0} está definido en config.d: cámbialo allí con daneel config set", "{0} jest ustawiony w config.d: zmień to tam przez daneel config set";
     /// said: this machine's own row; {0}: its name
-    OWN_MACHINE = "{0} is this machine: on, ssh and deliver are built in; only the alias changes", "{0} es esta máquina: activado, ssh y deliver están integrados; solo cambia el alias", "{0} to ta maszyna: włączony, ssh i deliver są wbudowane; zmienia się tylko alias";
+    OWN_MACHINE = "{0} is this machine: on, ssh and deliver are built in; only the alias changes", "{0} es este equipo: activado, ssh y deliver están integrados; solo cambia el alias", "{0} to ten komputer: włączony, ssh i deliver są wbudowane; zmienia się tylko alias";
     /// said (remove); {0}: the host
     MARKED_REMOVAL = "{0} is marked for removal: u reverts it", "{0} está marcado para eliminar: u lo revierte", "{0} jest oznaczony do usunięcia: u to cofa";
     /// said: a row that is no key; {0}: the key
@@ -405,9 +405,9 @@ crate::texts! {
     /// said (remove, already marked); {0}: the host
     MARKED_REMOVAL_ALREADY = "{0} is marked for removal already: u reverts it", "{0} ya está marcado para eliminar: u lo revierte", "{0} jest już oznaczony do usunięcia: u to cofa";
     /// said (remove of this machine); {0}: the name, {1}: the file, {2}: the shared-file tail
-    REMOVE_SELF = "{0} is this machine: removes its table hosts.{0} from {1} (its alias and the rest it sets there); the machine stays{2}", "{0} es esta máquina: quita su tabla hosts.{0} de {1} (su alias y lo demás que define allí); la máquina se queda{2}", "{0} to ta maszyna: usuwa swoją tabelę hosts.{0} z {1} (jej alias i reszta, którą tam ustawia); maszyna zostaje{2}";
+    REMOVE_SELF = "{0} is this machine: removes its table hosts.{0} from {1} (its alias and the rest it sets there); the machine stays{2}", "{0} es este equipo: quita su tabla hosts.{0} de {1} (su alias y lo demás que define allí); el equipo se queda{2}", "{0} to ten komputer: usuwa swoją tabelę hosts.{0} z {1} (jego alias i reszta, którą tam ustawia); komputer zostaje{2}";
     /// said (remove of this machine, shared file): the tail after REMOVE_SELF
-    LOSE_HOST_SHARED = " here, and other machines that share that file lose this host", " aquí, y otras máquinas que comparten ese archivo pierden este equipo", " tutaj, a inne maszyny współdzielące ten plik tracą ten komputer";
+    LOSE_HOST_SHARED = " here, and other machines that share that file lose this host", " aquí, y otros equipos que comparten ese archivo pierden este equipo", " tutaj, a inne komputery współdzielące ten plik tracą ten komputer";
     /// said (export); {0}: the path, {1}: the pending tail
     KEYS_WRITTEN_TO = "keys written to {0}{1}", "teclas escritas en {0}{1}", "klawisze zapisane do {0}{1}";
     /// said (export, with pending changes); the leading space is kept

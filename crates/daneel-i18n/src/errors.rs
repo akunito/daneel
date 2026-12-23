@@ -56,15 +56,15 @@ crate::texts! {
     KEY_CHANGED = "find out why the key changed before trusting it, then replace it in known_hosts", "averigua por qué cambió la clave antes de confiar en ella, y después sustitúyela en known_hosts", "ustal, dlaczego klucz się zmienił, zanim mu zaufasz, a potem zastąp go w known_hosts";
     KEY_REVOKED = "do not use the host until you know why its key was revoked", "no uses el equipo hasta saber por qué se revocó su clave", "nie używaj komputera, dopóki nie wiesz, dlaczego jego klucz unieważniono";
     KEY_UNKNOWN = "check the key's fingerprint and add it to known_hosts", "comprueba la huella de la clave y añádela a known_hosts", "sprawdź odcisk klucza i dodaj go do known_hosts";
-    AUTHORISE_KEY = "authorise this machine's SSH key on the host", "autoriza la clave SSH de esta máquina en el equipo", "autoryzuj klucz SSH tej maszyny na komputerze";
+    AUTHORISE_KEY = "authorise this machine's SSH key on the host", "autoriza la clave SSH de este equipo en el otro equipo", "autoryzuj klucz SSH tego komputera na drugim komputerze";
     /// {0}: the host
     START_TMUX_ON = "start tmux on {0}", "inicia tmux en {0}", "uruchom tmux na {0}";
     /// {0}: the host
     INSTALL_TMUX_ON = "install tmux on {0}", "instala tmux en {0}", "zainstaluj tmux na {0}";
     /// settings: an Apply that sets machine keys and unsets self.name; "(E)" is the key that overrides
-    MACHINE_KEYS_FIRST = "apply the machine keys before taking the name out, or set them in local.toml (E)", "aplica los ajustes de la máquina antes de quitar el nombre, o ponlos en local.toml (E)", "zastosuj ustawienia maszyny przed usunięciem nazwy albo ustaw je w local.toml (E)";
+    MACHINE_KEYS_FIRST = "apply the machine keys before taking the name out, or set them in local.toml (E)", "aplica los ajustes del equipo antes de quitar el nombre, o ponlos en local.toml (E)", "zastosuj ustawienia komputera przed usunięciem nazwy albo ustaw je w local.toml (E)";
     /// settings: a machine key while self.name is not set ("General" is the settings section)
-    NAME_THIS_MACHINE = "give this machine a name (General, self.name), or override it here in local.toml (E)", "dale un nombre a esta máquina (General, self.name), o sobrescríbelo aquí en local.toml (E)", "nadaj tej maszynie nazwę (General, self.name) albo nadpisz to tutaj w local.toml (E)";
+    NAME_THIS_MACHINE = "give this machine a name (General, self.name), or override it here in local.toml (E)", "dale un nombre a este equipo (General, self.name), o sobrescríbelo aquí en local.toml (E)", "nadaj temu komputerowi nazwę (General, self.name) albo nadpisz to tutaj w local.toml (E)";
     /// the command line's (config set, config import), and the setup popup's import: the options stay as they are typed
     SET_NAME_OR_SCOPE = "set self.name in local.toml, or use --scope shared or local", "define self.name en local.toml, o usa --scope shared o local", "ustaw self.name w local.toml albo użyj --scope shared lub local";
     /// a local.json beside local.toml
@@ -123,7 +123,7 @@ crate::texts! {
     /// told after the settings popup closed; {0}: why
     SERVICE_NOT_RELOADED = "the service was not reloaded: {0}", "el servicio no se recargó: {0}", "usługi nie przeładowano: {0}";
     /// settings: why the machine fields are read-only; "General" is the section, E the key
-    NO_NAME_LOCKED = "this machine has no name: set self.name (General) first, or E overrides in local.toml", "esta máquina no tiene nombre: define antes self.name (General), o E lo sobrescribe en local.toml", "ta maszyna nie ma nazwy: najpierw ustaw self.name (General) albo E nadpisze to w local.toml";
+    NO_NAME_LOCKED = "this machine has no name: set self.name (General) first, or E overrides in local.toml", "este equipo no tiene nombre: define antes self.name (General), o E lo sobrescribe en local.toml", "ten komputer nie ma nazwy: najpierw ustaw self.name (General) albo E nadpisze to w local.toml";
     /// new session: {0}: what went wrong, {1}: what to do, {2}: the error code, {3}: its exit number
     TO_DO_CODE = "{0} · for you to do: {1} ({2}, {3})", "{0} · lo que te toca: {1} ({2}, {3})", "{0} · do zrobienia: {1} ({2}, {3})";
     /// new session: the folders of the host could not be listed; {0}: why
@@ -141,7 +141,7 @@ crate::texts! {
     /// panel, a peek; {0}: the host
     REFUSED_LOGIN = "{0} refused your login: not asked again in this panel", "{0} rechazó tu inicio de sesión: no se vuelve a preguntar en este tablero", "{0} odrzucił twoje logowanie: ta tablica nie zapyta ponownie";
     /// panel: a row's machine left the configuration
-    NOT_IN_CONFIG = "that machine is not in this configuration", "esa máquina no está en esta configuración", "tej maszyny nie ma w tej konfiguracji";
+    NOT_IN_CONFIG = "that machine is not in this configuration", "ese equipo no está en esta configuración", "tego komputera nie ma w tej konfiguracji";
     /// panel, u; {0}: why
     NOT_UNDONE = "not undone: {0}", "no deshecho: {0}", "nie cofnięto: {0}";
     /// panel; {0}: why

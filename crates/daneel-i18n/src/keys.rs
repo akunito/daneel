@@ -5,7 +5,7 @@ crate::texts! {
     KEYS = "configuration keys (settings: a key's description line; the CLI prints the English)";
 
     /// settings, self: this machine's name; its machine.<name> table goes before everything but local
-    SELF_NAME = "this machine's name; its machine.<name> table goes before everything but local", "el nombre de esta máquina; su tabla machine.<name> va antes que todo salvo lo local", "nazwa tej maszyny; jej tabela machine.<name> ma pierwszeństwo przed wszystkim oprócz local";
+    SELF_NAME = "this machine's name; its machine.<name> table goes before everything but local", "el nombre de este equipo; su tabla machine.<name> va antes que todo salvo lo local", "nazwa tego komputera; jego tabela machine.<name> ma pierwszeństwo przed wszystkim oprócz local";
     /// settings, hosts: what ssh connects to: an alias of the ssh configuration or user@host
     HOSTS_NAME_SSH = "what ssh connects to: an alias of the ssh configuration or user@host", "a qué se conecta ssh: un alias de la configuración de ssh o user@host", "z czym łączy się ssh: alias z konfiguracji ssh lub user@host";
     /// settings: what an unset hosts.<name>.ssh amounts to
@@ -141,7 +141,7 @@ crate::texts! {
     /// settings, bar: while prefix is held the first line of the bar says what comes next
     BAR_KEY_STRIP = "while prefix is held the first line of the bar says what comes next", "mientras se mantiene el prefijo, la primera línea de la barra dice qué viene después", "gdy prefiks jest przytrzymany, pierwsza linia paska pokazuje, co będzie dalej";
     /// settings, bar: the hosts line ends with this machine's name and the time
-    BAR_CLOCK = "the hosts line ends with this machine's name and the time", "la línea de equipos termina con el nombre de esta máquina y la hora", "linia komputerów kończy się nazwą tej maszyny i godziną";
+    BAR_CLOCK = "the hosts line ends with this machine's name and the time", "la línea de equipos termina con el nombre de este equipo y la hora", "linia komputerów kończy się nazwą tego komputera i godziną";
     /// settings, bar: the current tab shows how much context its agent has used
     BAR_CTX_SHOW = "the current tab shows how much context its agent has used", "la pestaña actual muestra cuánto contexto ha usado su agente", "bieżąca karta pokazuje, ile kontekstu użył jej agent";
     /// settings, bar: from this many percent the context is shown in yellow
@@ -263,11 +263,11 @@ crate::texts! {
     /// settings, notify: how long something waits before it is said, read again then: answered inside it, nothing is sent (checked at each poll)
     NOTIFY_DELAY_S = "how long something waits before it is said, read again then: answered inside it, nothing is sent (checked at each poll)", "cuánto espera algo antes de decirse, y se vuelve a leer entonces: si se responde dentro, no se envía nada (se comprueba en cada consulta)", "jak długo coś czeka, zanim zostanie powiedziane, i jest wtedy ponownie odczytane: odpowiedź w tym czasie, nic nie jest wysyłane (sprawdzane przy każdym odpycie)";
     /// settings, notify: a machine's desktop is told while one of its clients is attached and its terminal lost focus, or was used within this long
-    NOTIFY_AWAY_S = "a machine's desktop is told while one of its clients is attached and its terminal lost focus, or was used within this long", "se avisa al escritorio de una máquina mientras uno de sus clientes está conectado y su terminal perdió el foco, o se usó dentro de este tiempo", "pulpit maszyny jest powiadamiany, gdy jeden z jej klientów jest podłączony i jego terminal stracił fokus, albo był używany w ciągu tego czasu";
+    NOTIFY_AWAY_S = "a machine's desktop is told while one of its clients is attached and its terminal lost focus, or was used within this long", "se avisa al escritorio de un equipo mientras uno de sus clientes está conectado y su terminal perdió el foco, o se usó dentro de este tiempo", "pulpit komputera jest powiadamiany, gdy jeden z jego klientów jest podłączony i jego terminal stracił fokus, albo był używany w ciągu tego czasu";
     /// settings, notify: how long a notification takes in new items by replacing itself: after it, a new item is shown as a new notification (0: always new)
     NOTIFY_GROUP_S = "how long a notification takes in new items by replacing itself: after it, a new item is shown as a new notification (0: always new)", "cuánto tiempo una notificación admite nuevos elementos reemplazándose: después, un elemento nuevo se muestra como notificación nueva (0: siempre nueva)", "jak długo powiadomienie przyjmuje nowe elementy, zastępując siebie: po tym czasie nowy element jest pokazywany jako nowe powiadomienie (0: zawsze nowe)";
     /// settings, notify: HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end
-    NOTIFY_QUIET_HOURS = "HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end", "HH:MM-HH:MM de la hora de esta máquina en que el escritorio permanece en silencio (el aviso y el tablero no); lo que siga esperando se dice al terminar", "HH:MM-HH:MM czasu tej maszyny, gdy pulpit milczy (komunikat i tablica nie); to, co nadal czeka, zostaje powiedziane, gdy się kończą";
+    NOTIFY_QUIET_HOURS = "HH:MM-HH:MM of this machine's time when the desktop stays silent (the toast and the panel do not); what still waits is said when they end", "HH:MM-HH:MM de la hora de este equipo en que el escritorio permanece en silencio (el aviso y el tablero no); lo que siga esperando se dice al terminar", "HH:MM-HH:MM czasu tego komputera, gdy pulpit milczy (komunikat i tablica nie); to, co nadal czeka, zostaje powiedziane, gdy się kończą";
     /// settings, notify: what is said through quiet hours anyway
     NOTIFY_QUIET_ALLOW = "what is said through quiet hours anyway", "qué se dice durante las horas de silencio de todas formas", "co jest mówione mimo godzin ciszy";
     /// settings, notify: how long a toast is shown on the hosts line: your action failed, or a host needs a person (✗ ⚠)

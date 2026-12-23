@@ -266,6 +266,8 @@ pub fn serve(
 ) -> Result<std::convert::Infallible, Error> {
     // A reload restarts the process (`client reload`), so the theme is installed once, before anything is drawn.
     crate::install_theme(&config.theme);
+    // the language before the first bar and toast (audit: they were built before bar::show decided it); English until tmux answers
+    crate::lang::service(config);
     let hosts: Vec<&Host> = config.enabled_hosts().collect();
     if hosts.is_empty() {
         return Err(Error::new(
@@ -765,7 +767,7 @@ fn pressed_in(
                 if said == "ok\n" {
                     Ok("snooze")
                 } else {
-                    Err("it does not ask now: only an ask can be snoozed")
+                    Err(daneel_i18n::client::NO_ASK_SNOOZE.get())
                 }
             }
         }
@@ -774,7 +776,12 @@ fn pressed_in(
         Ok(what) => what.to_owned(),
         Err(why) => {
             told(crate::toast::Kind::Failure, why);
-            format!("failed: {why}")
+            // the log stays English: the one drawn text here gives its English back
+            let snooze = &daneel_i18n::client::NO_ASK_SNOOZE;
+            format!(
+                "failed: {}",
+                if why == snooze.get() { snooze.en } else { why }
+            )
         }
     }
 }
@@ -1021,7 +1028,9 @@ fn watch(
                         toasting,
                         '●',
                         &host.name,
-                        &format!("{} back online", host.name),
+                        &daneel_i18n::client::BACK_ONLINE
+                            .fill(&[&host.name])
+                            .to_string(),
                     );
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
@@ -1083,13 +1092,17 @@ fn watch(
                         kind: crate::toast::Kind::Failure,
                         glyph: '⚠',
                         subject: host.name.clone(),
-                        text: format!("{} · still {what} · daneel doctor", host.name),
+                        text: daneel_i18n::client::STILL
+                            .fill(&[&host.name, &what])
+                            .to_string(),
                     };
                     lock(&toasting.queue).0.push(toasting.ms(), None, &t);
                 }
                 if !blip && human && was != Some((e.code, true)) {
                     let what = status::human_word(e.code);
-                    let said = format!("{} · {what} · daneel doctor", host.name);
+                    let said = daneel_i18n::client::NEEDS_PERSON
+                        .fill(&[&host.name, &what])
+                        .to_string();
                     let t = crate::toast::Toast {
                         kind: crate::toast::Kind::Failure,
                         glyph: '⚠',
@@ -1115,7 +1128,9 @@ fn watch(
                             toasting,
                             '◐',
                             &host.name,
-                            &format!("{} lost · retrying", host.name),
+                            &daneel_i18n::client::LOST_RETRYING
+                                .fill(&[&host.name])
+                                .to_string(),
                         );
                     }
                 }
@@ -1613,12 +1628,13 @@ fn agent_news(
     for p in fresh {
         let state = AgentState::from_wire(&p.state);
         let (glyph, words, bit) = match state {
-            Some(AgentState::Error) => ('✗', "error".to_owned(), 2),
+            Some(AgentState::Error) => ('✗', daneel_i18n::help::LEGEND_ERROR.get().to_owned(), 2),
             _ => (
                 '!',
-                state
-                    .and_then(AgentState::block)
-                    .map_or_else(|| "asks".to_owned(), |b| format!("asks {b}")),
+                state.and_then(AgentState::block).map_or_else(
+                    || daneel_i18n::help::LEGEND_ASKS.get().to_owned(),
+                    |b| format!("{} {b}", daneel_i18n::help::LEGEND_ASKS.get()),
+                ),
                 1,
             ),
         };
@@ -1634,10 +1650,9 @@ fn agent_news(
                 kind: crate::toast::Kind::Host,
                 glyph,
                 subject: format!("{label} ·"),
-                text: format!(
-                    "{label} {} {} {words} · prefix a goes there",
-                    p.window_index, p.window_name
-                ),
+                text: daneel_i18n::client::PREFIX_A_GOES
+                    .fill(&[&label, &p.window_index, &p.window_name, &words])
+                    .to_string(),
             },
             local: host.local,
             window: p.window_id,
