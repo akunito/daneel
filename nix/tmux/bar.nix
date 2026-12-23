@@ -102,10 +102,13 @@ let
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
-  hasCtx = "#{&&:#{&&:#{!=:${pushed "CTX_SHOW" "bar.ctx.show"},0},#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}},${agent}}";
+  ctxShown = "#{!=:${pushed "CTX_SHOW" "bar.ctx.show"},0}";
+  hasCtx = "#{&&:#{&&:${ctxShown},#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}},${agent}}";
   ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
-  # its columns, for the layout: " " + " ctx " + the digits + "% "
-  ctxCols = "#{?#{&&:#{window_active},${hasCtx}},#{e|+|:8,#{n:@claude_ctx}},0}";
+  # Its room, for the layout: 11, the chip at most (" " + " ctx " + 3 digits + "% "), in every current agent tab where the chip is shown, and
+  # a constant whatever @claude_ctx holds: no hook fires on a set-option, so the room must be there before the chip is (first set, or a digit
+  # more). Over by at most 2 where a chip is drawn (all 11 while there is none yet), never under.
+  ctxCols = "#{?#{&&:#{window_active},#{&&:${ctxShown},${agent}}},11,0}";
   # A menu of `rows` rows (items and rules as drawn) is drawn whole from `rows` + 2 lines, its border; one row too tall it is drawn cut, without its
   # bottom border, and far too tall not at all (measured on 3.8a: 17 items in 19 lines, 18 cut). The room is the smaller of the window's height and the
   # client's minus its status lines (a window may be taller than the client: window-size largest, ignore-size). `need` is a format: rows + 2.
@@ -143,7 +146,7 @@ let
   arrowCols = 5;
 
   # Which tab goes on which line (@row, from 0), and how many lines there are: those of tabs and the one of the machines.
-  # As the tmux-status-rows of the configuration that imports it, that it stands in for, and with the same hooks. A tab takes its two ends, its mark
+  # As the tmux-status-rows of the configuration that imports it, that it stands in for; its hooks are the module's (relayout, scrollHook). A tab takes its two ends, its mark
   # and the blank before that, and the one after the tab, also while there is no mark: what an agent does must not change
   # the number of lines, which resizes the pane of every agent in the session.
   rows = pkgs.writeShellScript "tmux-status-rows" ''
@@ -516,6 +519,20 @@ let
   # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.
   seen = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ../seen-hooks.conf));
   unseen = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") seen;
+  # The layout again where a tab's width changes, or the client's. The module owns every layout hook, as a configuration may import it alone:
+  # window-linked and -unlinked (a tab opened, a view's too with its @daneel_host set in the same list; a tab gone), window-renamed
+  # (automatic-rename too), client-attached, -resized and -session-changed (the layout is the last used client's, for its width and its
+  # session), and pane-title-changed of a view's pane, which carries the view's name (a pane of here split into a view's tab runs none: the
+  # hook's format is the titled pane's, not the active one's, measured on 3.8a). A configuration that hooks the layout too, at another
+  # index, only runs it twice, in the background. Line 0's #() alone drew the layout of before over the new tab (the hint over the last one,
+  # a release check of 2026-12-22): tmux runs a #() at most once a second (measured on 3.8a: 30 renames in 3 s, 5 runs; a rename after
+  # the second's run waits for the next second's redraw or status-interval), and the service's frames leave it out (DANEEL_FRAME).
+  # Measured on 3.8a: all seven fire (select-pane -T and OSC 2 both fire pane-title-changed) and the hook's format sees the window's options.
+  # A run, wall time with its bash (3 rounds of 50, one client, 3.8a, at a load of 14): ≈ 36 ms with 5 tabs, 2 of them views, ≈ 43 ms with 30
+  # tabs (one round of those 95 ms).
+  relayout = map (h: "set-hook -g '${h}[14]' 'run-shell -b ${rows}'") [ "window-linked" "window-unlinked" "window-renamed" "client-attached" "client-resized" "client-session-changed" ]
+    ++ [ ''set-hook -g 'pane-title-changed[14]' 'if -F "${view}" "run-shell -b ${rows}"' '' ];
+  unrelayout = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") relayout;
 in
 {
   inherit rows line;
@@ -560,7 +577,7 @@ in
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}},#{E:@daneel_tab}}"''
     ''setw -g window-status-current-format "${tab current}"''
-  ] ++ seen ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
+  ] ++ seen ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -585,10 +602,11 @@ in
     "set-hook -g 'client-focus-in[11]' \"run-shell -b '${away} in #{s/[$]//:session_id}'\""
   ];
   unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" ];
-  # the hook runs the layout again only where something is scrolled
-  scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{@scroll_l},#{@scroll_r}}" "run-shell -b ${rows}"' '';
+  # the hook runs the layout again only where the newly current tab changes it: something is scrolled, or it is an agent's (its ctx chip) or
+  # a view (one hidden from a client is drawn while current)
+  scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{||:#{@scroll_l},#{@scroll_r}},#{||:${agent},#{@daneel_host}}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ traces ++ unseen ++ unrelayout ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

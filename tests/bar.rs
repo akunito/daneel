@@ -4179,7 +4179,28 @@ fn a_host_hidden_from_one_bar() {
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
     };
+    // a stand-in for the bar's layout script, which `hide` and `show` run; @daneel_rows_at at bar.rows_max, or the service would run it too
+    let ran = l.h.path("rows-ran");
+    let layout = format!("echo ran >>'{}'", ran.display());
+    t(&["set-option", "-g", "@daneel_rows_at", "4"]);
+    t(&["set-option", "-g", "@daneel_rows", &layout]);
+    let layouts = |n: usize| {
+        daneel_lab::until(
+            "the layout's runs",
+            Duration::from_secs(5),
+            Duration::from_millis(20),
+            || {
+                let got = std::fs::read_to_string(&ran).unwrap_or_default();
+                if got.lines().count() == n {
+                    Ok(())
+                } else {
+                    Err(format!("{got:?}, not {n} lines"))
+                }
+            },
+        )
+    };
     let (ok, said, err) = run(&["hide", "host-b"]);
+    layouts(1);
     assert!(
         ok && said.contains("host-b · hidden from this bar"),
         "{said}{err}"
@@ -4221,6 +4242,7 @@ fn a_host_hidden_from_one_bar() {
         ok && said.contains("host-b · shown in this bar"),
         "{said}{err}"
     );
+    layouts(2);
     l.wait_bar(0, "host-b back on client 0", |b| {
         b.is_some_and(|b| b.contains("host-b"))
     });

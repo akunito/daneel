@@ -327,6 +327,12 @@ for t in $TMUXES; do
   tm set-hook -g 'client-focus-in[13]' 'display-message x'
   [ "$(tm show-hooks -g | grep -c '\[13\]')" = 1 ] || { echo "$t: a hook of shown is seen left behind passed the check" >&2; exit 1; }
   tm set-hook -gu 'client-focus-in[13]'
+  # the layout's (relayout): window-renamed and pane-title-changed are a window's and a pane's (show-hooks -gw), the rest a session's (-g)
+  relayoutHooks() { { tm show-hooks -g; tm show-hooks -gw; } | grep -c '\[14\]' || true; }
+  [ "$(relayoutHooks)" = 0 ] || { echo "$t: the undo left a hook of the layout's" >&2; exit 1; }
+  tm set-hook -g 'pane-title-changed[14]' 'display-message x'
+  [ "$(relayoutHooks)" = 1 ] || { echo "$t: a hook of the layout's left behind passed the check" >&2; exit 1; }
+  tm set-hook -gu 'pane-title-changed[14]'
   [ -z "$(tm show-environment -gh 2>/dev/null | grep '^DPD_' || true)" ] || { echo "$t: the undo left a pane drag variable" >&2; exit 1; }
   # negatives: a hook and a variable left behind are seen
   tm set-hook -g 'client-detached[12]' 'display-message x'; tm set-environment -gh DPD_S x
@@ -1117,6 +1123,114 @@ for t in $TMUXES; do
   # undo 0 to 40 ms after a focus; audit). A race, so it is the text that is looked at.
   [ "$(grep -c "if -F '#{@daneel_rows}' " "$AWAY_SCRIPT")" = 2 ] || { echo "$t: the away script writes without asking in the same command" >&2; exit 1; }
   "$t" -S "$uo" kill-server; tu kill-server; rm -f "$ui" "$uo"
+  # The layout again where a tab's width changes (bar.nix relayout; a release check: a view opened just after line 0's #() had run was
+  # drawn with the hint of before over its end). DANEEL_FRAME set, as while the service draws a frame: line 0 runs no layout, the hooks
+  # alone do. At 120 columns, tabs ab, 15 a's, b and a view v of hostb: the hint fits (room 46, it needs 33); 14 columns more and it does not.
+  hi=$TMPDIR/hi ho=$TMPDIR/ho; th() { "$t" -S "$hi" "$@"; }
+  long=aaaaaaaaaaaaaaa
+  th -f /dev/null new-session -d -s main -n ab -x 120 -y 10 /bin/sh; th set -g default-shell /bin/sh; th source-file "$BAR_ON"
+  th set-environment -gh DANEEL_FRAME 1
+  th new-window -d -t main:1 -n "$long" /bin/sh; th new-window -d -t main:2 -n b /bin/sh
+  th new-window -d -t main:3 -n v "$TMPDIR/a dir/daneel" view hostb 1-1 7 \; set -w -t main:3 @daneel_host hostb \; set -w -t main:3 allow-rename off
+  printf 'set -g status off\nset -g default-shell /bin/sh\nset -g remain-on-exit on\n' >"$TMPDIR/ho.conf" # a client that detaches: attached again below
+  "$t" -S "$ho" -f "$TMPDIR/ho.conf" new-session -d -s lab -x 120 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $hi attach -t main"
+  await "a client" 5 not eq "" th list-clients -F x
+  hint() { th display -p -t main '#{@daneel_hint} #{@daneel_room}'; }
+  # the layout's own answer, from a run by hand: what the hooks must have come to
+  run() { TMUX=$hi,1,0 "$ROWS_SCRIPT"; }
+  fresh() { await "the layout after $1" 5 eq "$2" hint; run; eq "$2" hint || { echo "$t: after $1 a run by hand says $was" >&2; exit 1; }; }
+  stale() { sleep 1; eq "$2" hint || { echo "$t: $1 laid out all the same ($was): the check sees nothing" >&2; exit 1; }; } # sleep: a hook's run would have ended
+  all="client-attached client-resized client-session-changed pane-title-changed window-linked window-renamed window-unlinked"
+  hooked() { { th show-hooks -g; th show-hooks -gw; } | sed -n 's/\[14\] .*//p' | sort | tr '\n' ' '; }
+  eq "$all " hooked || { echo "$t: the layout's hooks are $was" >&2; exit 1; }
+  # arm HOOK...: those hooks of the layout's alone, their lines as BAR_ON has them
+  arm() {
+    local h
+    for h in $all; do th set-hook -gu "${h}[14]"; done
+    for h; do grep -F "set-hook -g '${h}[14]'" "$BAR_ON" >"$TMPDIR/arm.conf"; th source-file "$TMPDIR/arm.conf"; done
+  }
+  attach="exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $hi attach -t main"
+  width() { th list-clients -F '#{client_width}'; }
+  here() { th list-clients -F '#{client_session}'; }
+  # Each hook: its state made with no hook armed (prep_), its event (ev_) from the hint before to the one after, and back (back_)
+  prep_window_linked() { :; }; ev_window_linked() { th new-window -d -t main:4 -n "$long" /bin/sh; }; back_window_linked() { th kill-window -t main:4; }
+  prep_window_unlinked() { th new-window -d -t main:4 -n "$long" /bin/sh; }; ev_window_unlinked() { th kill-window -t main:4; }; back_window_unlinked() { :; }
+  prep_window_renamed() { :; }; ev_window_renamed() { th rename-window -t main:2 "$long"; }; back_window_renamed() { th rename-window -t main:2 b; }
+  prep_pane_title_changed() { :; }; ev_pane_title_changed() { th select-pane -t main:3 -T "busy|$long|1 x"; }; back_pane_title_changed() { th select-pane -t main:3 -T "busy|v|1 x"; }
+  prep_client_resized() { :; }
+  ev_client_resized() { "$t" -S "$ho" resize-window -t lab -x 100; await "a client of 100 columns" 5 eq 100 width; }
+  back_client_resized() { "$t" -S "$ho" resize-window -t lab -x 120; await "a client of 120 columns" 5 eq 120 width; }
+  # a tab added while the client is on another session, whose layout then is nobody's
+  prep_client_session_changed() {
+    th new-session -d -s other /bin/sh; th switch-client -c "$(th list-clients -F '#{client_name}')" -t other; await "the other session" 5 eq other here
+    th new-window -d -t main:4 -n "$long" /bin/sh
+  }
+  ev_client_session_changed() { th switch-client -c "$(th list-clients -F '#{client_name}')" -t main; await "main again" 5 eq main here; }
+  back_client_session_changed() { th kill-session -t other; th kill-window -t main:4; }
+  # and while no client is there
+  prep_client_attached() {
+    th detach-client -s main; await "no client" 5 eq "" here
+    th new-window -d -t main:4 -n "$long" /bin/sh
+  }
+  ev_client_attached() { "$t" -S "$ho" respawn-window -k -t lab "$attach"; await "a client again" 5 eq main here; }
+  back_client_attached() { th kill-window -t main:4; }
+  # HOOK BEFORE AFTER. With that hook alone armed, its event lays out: a dead one is seen where another would catch the event too. With
+  # all but it, the hint stays: an attach is a session change and a resize too, so there with none.
+  hooked_by() {
+    local h=$1 f=${1//-/_} before=$2 after=$3 others="" x
+    for x in $all; do [ "$x" = "$h" ] || others="$others $x"; done
+    [ "$h" != client-attached ] || others=""
+    for x in "$h" without; do
+      arm; run; "prep_$f"; run
+      eq "$before" hint || { echo "$t: before $h's event: $was, not $before" >&2; exit 1; }
+      if [ "$x" = without ]; then
+        # shellcheck disable=SC2086 # hook names, split on purpose
+        arm $others; "ev_$f"; stale "without $h, its event" "$before"
+      else
+        arm "$h"; "ev_$f"; fresh "$h alone" "$after"
+      fi
+      arm; "back_$f"; run
+      eq "1 46" hint || { echo "$t: after $h the scene is not back: $was" >&2; exit 1; }
+    done
+  }
+  run; eq "1 46" hint || { echo "$t: the scene's layout is not the one it was made for: $was" >&2; exit 1; }
+  hooked_by window-linked "1 46" "0 24"
+  hooked_by window-unlinked "0 24" "1 46"
+  hooked_by window-renamed "1 46" "0 32"
+  hooked_by pane-title-changed "1 46" "0 32"
+  hooked_by client-resized "1 46" "0 26"
+  hooked_by client-session-changed "1 46" "0 24"
+  hooked_by client-attached "1 46" "0 24"
+  # a pane of here split into the view's tab, its title: no run; the view's: one. The negative: gated by the window's @daneel_host, it runs.
+  arm; own=$(th split-window -d -P -F '#{pane_id}' -t main:3 /bin/sh); th new-window -d -t main:4 -n "$long" /bin/sh
+  arm pane-title-changed
+  th select-pane -t "$own" -T mine; stale "a title of a pane of here in a view's tab" "1 46"
+  th set-hook -g 'pane-title-changed[14]' "if -F '#{@daneel_host}' 'run-shell -b $ROWS_SCRIPT'"
+  th select-pane -t "$own" -T mine2; fresh "a title, gated by the window" "0 24"
+  arm; th kill-pane -t "$own"; th kill-window -t main:4; run; eq "1 46" hint || { echo "$t: after the split the scene is not back: $was" >&2; exit 1; }
+  # session-window-changed (scrollHook): an agent's tab made current takes its chip's room, a view hidden here is drawn
+  th rename-window -t main:2 bbbbbbb; th set -p -t main:2 @claude busy; th set -p -t main:2 @claude_ctx 50; run
+  eq "1 40" hint || { echo "$t: an agent's tab that is not current: $was" >&2; exit 1; }
+  th select-window -t main:2; fresh "a select of an agent's tab" "0 29"
+  # the chip's room is the same whatever @claude_ctx holds, none where the chip is off; the chip is no wider
+  chip() { th display -p -t main:2 '#{T:window-status-current-format}' | sed 's/#\[[^]]*\]//g' | LC_ALL=C.UTF-8 wc -m; }
+  th set -pu -t main:2 @claude_ctx; run; eq "0 29" hint || { echo "$t: no room for a chip that is yet to come: $was" >&2; exit 1; }
+  bare=$(chip)
+  th set -p -t main:2 @claude_ctx 100; run; eq "0 29" hint || { echo "$t: the room at ctx 100: $was" >&2; exit 1; }
+  [ $(( $(chip) - bare )) = 11 ] || { echo "$t: the chip at 100 is $(( $(chip) - bare )) columns, not the 11 kept for it" >&2; exit 1; }
+  th set-environment -gh DANEEL_CTX_SHOW 0; run; eq "1 40" hint || { echo "$t: room kept for a chip that is off: $was" >&2; exit 1; }
+  th set-environment -gu DANEEL_CTX_SHOW
+  th select-window -t main:0; run; eq "1 40" hint || { echo "$t: back from the agent's tab: $was" >&2; exit 1; }
+  th set-hook -gu 'session-window-changed[11]'; th select-window -t main:2; stale "a select without the hook" "1 40"
+  grep -F "set-hook -g 'session-window-changed[11]'" "$BAR_ON" >"$TMPDIR/arm.conf"; th source-file "$TMPDIR/arm.conf"
+  th select-window -t main:0; th set -pu -t main:2 @claude; th set -pu -t main:2 @claude_ctx; th rename-window -t main:2 "$long"
+  th set-environment -gh DANEEL_HIDDEN "␞$(th list-clients -F '#{client_pid}.#{client_created}') hostb␞"; run
+  hidden=$(hint); [ "${hidden%% *}" = 1 ] || { echo "$t: with the view hidden: $hidden" >&2; exit 1; }
+  th select-window -t main:3; fresh "a select of a hidden view" "0 32"
+  # all seven, and the undo leaves none
+  arm; th source-file "$BAR_ON"; eq "$all " hooked || { echo "$t: the layout's hooks, loaded again: $was" >&2; exit 1; }
+  th source-file "$BAR_OFF"; eq "" hooked || { echo "$t: the undo left the layout's $was" >&2; exit 1; }
+  "$t" -S "$ho" kill-server; th kill-server; rm -f "$hi" "$ho"
   # A right click on a tab that is not the current one: that tab's menu, over the current window (tmux 3.8 shows a menu on its
   # target's window only, and opened none: bar.nix ofTab), and what it does is about that tab, the current one staying. Servers of
   # its own, a window as high as the menu (3.7b opens no menu taller than the terminal, measured).

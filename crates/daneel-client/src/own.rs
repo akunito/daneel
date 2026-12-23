@@ -638,6 +638,13 @@ pub fn hide(config: &Config, host: &str, on: bool) -> Result<(), &'static str> {
             "-S",
             "-t",
             &c.name,
+            // a view shown again takes its room again: no hook fires on a set-environment. Only where Daneel's bar set @daneel_rows, its
+            // layout script (bar.nix); if-shell's command and run-shell expand it (measured on 3.8a)
+            ";",
+            "if-shell",
+            "-F",
+            "#{@daneel_rows}",
+            "run-shell -b \"#{@daneel_rows}\"",
         ],
         DEADLINE,
     )
