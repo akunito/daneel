@@ -774,7 +774,8 @@ fn pane_item_in_one_pane(conf: &str, label: &str, view_tab: bool) -> String {
 }
 
 /// Panel release check F2 (audit): one list of the programs that are an agent by name: the panel's (AGENT_COMMANDS), the bar's `agent`
-/// glob, and the title daneel-agent gives a view (VIEW_TITLE): a codex pane was a row in the panel and no agent on the bar.
+/// glob, the title daneel-agent gives a view (VIEW_TITLE) and the agent's paste: a codex pane was a row in the panel and no agent on
+/// the bar.
 #[test]
 fn one_list_of_agent_programs() {
     let list = daneel_client::panel::AGENT_COMMANDS;
@@ -788,6 +789,28 @@ fn one_list_of_agent_programs() {
         list.join("|")
     );
     assert!(agent.contains(&view), "VIEW_TITLE is not {view}");
+    // paste's check names the same programs, in the agent and in own::paste: the agents by name, and bwrap (which runs anything) only with
+    // a conversation id
+    let by_name: Vec<&str> = list.iter().copied().filter(|p| *p != "bwrap").collect();
+    assert_eq!(by_name.len() + 1, list.len(), "bwrap is on the list");
+    let own = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../crates/daneel-client/src/own.rs"
+    ))
+    .expect("read own.rs");
+    let bwrap = "#{&&:#{==:#{pane_current_command},bwrap},#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}}}";
+    for (name, text, dollar) in [("the agent", &agent, "\\$"), ("own::paste", &own, "$")] {
+        let paste = format!(
+            "#{{||:#{{m/r:^({}){dollar},#{{pane_current_command}}}},{bwrap}}}",
+            by_name.join("|")
+        );
+        assert!(text.contains(&paste), "{name}'s paste check is not {paste}");
+    }
+    let names = list.join(" | ");
+    assert!(
+        agent.contains(&format!("\t\t{names})\n")),
+        "paste's answer does not name {names}"
+    );
     let Some(path) = std::env::var_os(CONF_VAR) else {
         assert!(
             std::env::var_os("DANEEL_REQUIRE_TMUX_CONF").is_none(),

@@ -697,6 +697,9 @@ fn run(a: &Args) -> Result<Output, Error> {
                 format!("the panel cannot be started: {e}"),
             ))
         }
+        // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
+        #[cfg(feature = "client")]
+        ["paste", name, server, pane] => paste(a, name, server, pane),
         // What is in that tab.
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
@@ -1436,6 +1439,39 @@ fn export(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Erro
     Ok(Output::ok(
         format!("{} ({})\n", path.display(), e.summary()),
         Value::Object(d),
+    ))
+}
+
+/// The paste: `daneel paste NAME SERVER PANE` with the text on stdin: on this machine by its own tmux call, on another over the person's own
+/// login. Pasted, it is in the agent's prompt and not sent; refused, nothing was pasted (`not_pasted`, and why).
+#[cfg(feature = "client")]
+fn paste(a: &Args, name: &str, server: &str, pane: &str) -> Result<Output, Error> {
+    use std::io::Read;
+    let c = load(a)?;
+    let h = host(&c, name)?;
+    let pane: u32 = pane
+        .strip_prefix('%')
+        .unwrap_or(pane)
+        .parse()
+        .map_err(|_| usage("PANE is a pane's number"))?;
+    // bytes first: a text cut at the limit in the middle of a character is too long, not "not UTF-8"
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(daneel_proto::PASTE_MAX as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| usage(format!("stdin cannot be read: {e}")))?;
+    if bytes.len() > daneel_proto::PASTE_MAX {
+        return Err(usage("the text is longer than 16 KiB: it goes as a file"));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| usage("the text on stdin is not UTF-8"))?;
+    let got = daneel_client::own::paste_to(&c, h, server, pane, &text)?;
+    if got == daneel_proto::Pasted::Pasted {
+        let v = Value::Object(vec![("result".to_owned(), Value::Str(got.word().into()))]);
+        return Ok(Output::ok(got.says().to_owned(), v));
+    }
+    Err(Error::new(
+        Code::NotPasted,
+        format!("{} ({})", got.says(), got.word()),
     ))
 }
 

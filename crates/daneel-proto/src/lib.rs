@@ -36,7 +36,7 @@ pub const PROTO: u32 = 1;
 
 /// What the agent says it can do, in its hello. A client reads these and ignores the ones it does not know: one more never breaks an older
 /// client (wire.rs header). `new` (board 46) is over the user's own login only, never the forced key.
-pub const CAPABILITIES: &str = "hello,snapshot,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek";
+pub const CAPABILITIES: &str = "hello,snapshot,view,history,new,new-check,dirs,close,seen,rename,unseen,retitle,unrename,look,peek,paste";
 
 /// Field separator. tmux prints it raw only with `-u` or a UTF-8 locale: in the C locale it becomes `_` (measured on 3.7b), so the agent always passes `-u`.
 pub const US: char = '\u{1f}';
@@ -87,3 +87,151 @@ macro_rules! view_command {
 }
 use view_command;
 pub const VIEW_COMMAND: &str = view_command!();
+
+/// The most a paste carries, in bytes; the agent's `paste` refuses more, the same number. A longer text goes as a file.
+pub const PASTE_MAX: usize = 16 * 1024;
+
+/// What a paste may carry: 1 byte to [`PASTE_MAX`] of UTF-8, no control character but newline and tab, no C1 control, no line or paragraph
+/// separator, and no invisible character that makes a text read other than it shows: every format character (category Cf of Unicode 16: the
+/// bidirectional controls, the zero-width ones, the soft hyphen, the byte-order mark, the tags of U+E0000-E007F, which smuggle text to a
+/// model unseen) and the variation selectors but U+FE0F (an emoji's own). Refused, never cleaned: a text changed here is not the one meant.
+/// The zero-width joiner goes too, so an emoji sequence joined by it is refused: decided (audit), a text from outside matters more. The agent
+/// checks the bytes again, all but what needs UTF-8.
+pub fn paste_text_ok(text: &str) -> Result<(), &'static str> {
+    if text.is_empty() {
+        return Err("there is nothing to paste");
+    }
+    if text.len() > PASTE_MAX {
+        return Err("the text is longer than 16 KiB: it goes as a file");
+    }
+    let bad = text.chars().any(|c| {
+        matches!(c,
+            '\0'..='\u{8}' | '\u{b}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{ad}'
+            | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{180e}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
+            | '\u{fe00}'..='\u{fe0e}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}')
+    });
+    if bad {
+        return Err(
+            "the text has a control character or an invisible format one, which is never pasted",
+        );
+    }
+    Ok(())
+}
+
+/// What came of a paste. `Pasted`: in the agent's prompt, never sent (the person's own Enter sends it); the others: nothing was pasted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pasted {
+    Pasted,
+    /// The pane runs no agent (a shell has bracketed paste too: only the program's name tells them apart).
+    NotAgent,
+    /// Its program has not turned bracketed paste on: a newline in the text would send what is before it.
+    NoBracketedPaste,
+    /// The agent is not at its prompt: working, asking (a permission or a question, whose menu a text could answer), in error, or no state.
+    Busy,
+}
+
+impl Pasted {
+    /// The agent's answer, `OK pasted` or `OK refused WHY`.
+    pub fn from_answer(said: &str) -> Option<Self> {
+        Some(match said {
+            "OK pasted" => Self::Pasted,
+            "OK refused not_agent" => Self::NotAgent,
+            "OK refused no_bracketed_paste" => Self::NoBracketedPaste,
+            "OK refused busy" => Self::Busy,
+            _ => return None,
+        })
+    }
+
+    /// Its word, for `--json` and the agent's answer.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Pasted => "pasted",
+            Self::NotAgent => "not_agent",
+            Self::NoBracketedPaste => "no_bracketed_paste",
+            Self::Busy => "busy",
+        }
+    }
+
+    /// What it says to a person.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Pasted => "pasted into its prompt, not sent: Enter there sends it",
+            Self::NotAgent => "nothing pasted: the pane runs no agent",
+            Self::NoBracketedPaste => {
+                "nothing pasted: its program has no bracketed paste on, and a newline would send the text"
+            }
+            Self::Busy => {
+                "nothing pasted: the agent is not at its prompt (working, asking or in error)"
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_carries_only_a_text_of_its_shape() {
+        assert!(paste_text_ok("a").is_ok());
+        assert!(paste_text_ok("two\nlines\tand é ✓").is_ok());
+        // an emoji with its own variation selector passes
+        assert!(paste_text_ok("love \u{2764}\u{fe0f}").is_ok());
+        assert!(paste_text_ok(&"a".repeat(PASTE_MAX)).is_ok());
+        assert!(paste_text_ok(&"a".repeat(PASTE_MAX + 1)).is_err());
+        assert!(paste_text_ok("").is_err());
+        for bad in [
+            "\0",
+            "\r",
+            "\x1b[201~",
+            "\x7f",
+            "\u{85}",
+            "\u{9b}",
+            "\u{61c}",
+            "\u{200b}",
+            "\u{200f}",
+            "\u{202e}",
+            "\u{2066}",
+            "\u{2069}",
+            "\u{feff}",
+            "\u{ad}",
+            "\u{2028}",
+            "\u{2029}",
+            "\u{2060}",
+            "\u{2064}",
+            "\u{206f}",
+            "\u{180e}",
+            "\u{fe00}",
+            "\u{fff9}",
+            "\u{e0001}",
+            "\u{e0041}",
+            "\u{e007f}",
+            "\u{e0100}",
+            "\u{200d}",
+        ] {
+            assert!(paste_text_ok(&format!("a{bad}b")).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_agents_answers_are_read_back_to_their_words() {
+        for p in [
+            Pasted::Pasted,
+            Pasted::NotAgent,
+            Pasted::NoBracketedPaste,
+            Pasted::Busy,
+        ] {
+            let said = if p == Pasted::Pasted {
+                "OK pasted".to_owned()
+            } else {
+                format!("OK refused {}", p.word())
+            };
+            assert_eq!(Pasted::from_answer(&said), Some(p));
+        }
+        assert_eq!(Pasted::from_answer("OK refused other"), None);
+        assert_eq!(Pasted::from_answer("OK pasted "), None);
+    }
+}

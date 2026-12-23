@@ -2204,7 +2204,7 @@ fn retitle_answers_what_was_and_unrename_sets_it_back() {
     }
 }
 
-/// Neither is the forced key's: under it they are unknown verbs. A copy with them on the key's list reaches them (no server: 22), so the check
+/// Neither is the forced key's, nor the paste: under it they are unknown verbs. A copy with them on the key's list reaches them (no server: 22), so the check
 /// can fail.
 #[test]
 fn the_forced_key_never_marks_or_renames() {
@@ -2260,6 +2260,10 @@ fn the_forced_key_never_marks_or_renames() {
         "x look abc",
         "daneel-agent look abc",
         "x peek abc",
+        // the paste: the person's own login only, never the key's (20:30)
+        "x paste abc",
+        "daneel-agent paste abc",
+        "daneel-agent paste 1-1 0 abc",
         "daneel-agent peek abc",
     ];
     let mut real = Vec::new();
@@ -2276,4 +2280,283 @@ fn the_forced_key_never_marks_or_renames() {
     }
     assert_eq!(mutated, (Some(22), String::new()));
     assert_eq!(mutated_look, (Some(22), String::new()));
+}
+
+/// The agent run with `input` on its stdin, under `shell` (paste reads its text there).
+fn mark_in(shell: &str, sock: &str, args: &[&str], input: &[u8]) -> (Option<i32>, String) {
+    use std::io::Write;
+    let mut c = Command::new(shell)
+        .arg(AGENT)
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").expect("PATH"))
+        .env("LC_ALL", "C.UTF-8")
+        .env("DANEEL_TMUX_SOCKET", sock)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn agent");
+    // a refusal may come before the text is read: a closed pipe then is no failure of the test
+    let _ = c.stdin.take().expect("stdin").write_all(input);
+    let o = c.wait_with_output().expect("agent");
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+    )
+}
+
+/// The text a paste is given is checked before anything runs, in every shell: 1 byte to 16 KiB, no control byte but tab and newline
+/// (a NUL too, which a command substitution would drop silently).
+#[test]
+fn paste_takes_only_a_text_of_its_shape() {
+    let long = vec![b'a'; 16385];
+    for shell in shells() {
+        for (args, input, err) in [
+            (&["paste", "1-1"][..], &b"a"[..], "bad_pane"),
+            (&["paste", "1-1", "0", "x"], b"a", "bad_pane"),
+            (&["paste", "x", "0"], b"a", "bad_server"),
+            (&["paste", "1-1", "%0"], b"a", "bad_pane"),
+            (&["paste", "1-1", "0"], b"", "bad_text"),
+            (&["paste", "1-1", "0"], b"a\x1b[201~b", "bad_text"),
+            (&["paste", "1-1", "0"], b"a\rb", "bad_text"),
+            (&["paste", "1-1", "0"], b"a\x7f", "bad_text"),
+            (&["paste", "1-1", "0"], b"a\0b", "bad_text"),
+            (&["paste", "1-1", "0"], &long, "bad_text"),
+        ] {
+            assert_eq!(
+                mark_in(shell, "/nonexistent/none", args, input),
+                (Some(2), format!("ERR {err}\n")),
+                "{shell} {args:?} {:?}",
+                String::from_utf8_lossy(&input[..input.len().min(12)])
+            );
+        }
+        // the longest text, a tab, a newline and UTF-8 pass the check (no server here: 22)
+        // 16379 + tab + newline + é (2 bytes) + newline = 16384
+        let mut most = vec![b'a'; 16379];
+        most.extend_from_slice("\t\né".as_bytes());
+        most.push(b'\n');
+        assert_eq!(
+            mark_in(shell, "/nonexistent/none", &["paste", "1-1", "0"], &most).0,
+            Some(22),
+            "{shell}"
+        );
+    }
+}
+
+/// `paste` puts the text into the prompt of an agent as one bracketed paste and sends nothing, only on that server and only where the
+/// pane runs an agent with bracketed paste on and `@claude` idle or done; otherwise nothing is pasted, and no buffer is left either way.
+#[test]
+fn paste_goes_only_into_an_idle_agent_and_sends_nothing() {
+    if !tmux_present() {
+        return;
+    }
+    let s = start("agent-paste");
+    // an agent by its name: bash under the name claude (tmux shows argv[0]'s base name, measured on 3.8a), its tty raw, every byte it is given
+    // written down; `exit` keeps bash from running the last command in its own place (it would show cat)
+    let bin = s.root().join("paste-bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let bash = std::env::split_paths(&std::env::var_os("PATH").expect("PATH"))
+        .map(|d| d.join("bash"))
+        .find(|p| p.exists())
+        .expect("bash");
+    std::os::unix::fs::symlink(&bash, bin.join("claude")).expect("symlink");
+    std::os::unix::fs::symlink(&bash, bin.join("bwrap")).expect("symlink");
+    let script = s.root().join("agent.sh");
+    std::fs::write(
+        &script,
+        "stty raw -echo\n[ \"$1\" = on ] && printf '\\033[?2004h'\ncat -v >>\"$2\"\nexit\n",
+    )
+    .expect("script");
+    // NAME on its PATH: claude, or bash itself (a program that turns bracketed paste on and is no agent, as a shell at its prompt)
+    let agent = |name: &str, bp: &str, got: &str| {
+        let got = s.root().join(got);
+        let cmd = format!(
+            "exec {} --norc {} {bp} {}",
+            if name == "bash" {
+                bash.clone()
+            } else {
+                bin.join(name)
+            }
+            .display(),
+            script.display(),
+            got.display()
+        );
+        let p = s.ok(&[
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "lab:0",
+            &cmd,
+        ]);
+        let p = p.trim().to_owned();
+        let want = format!("{name} {}", if bp == "on" { 1 } else { 0 });
+        s.wait(
+            &[
+                "display-message",
+                "-p",
+                "-t",
+                &p,
+                "#{pane_current_command} #{bracket_paste_flag}",
+            ],
+            |o| o.trim() == want,
+        );
+        (p.trim_start_matches('%').to_owned(), got)
+    };
+    let (on, got) = agent("claude", "on", "got-on");
+    let (off, got_off) = agent("claude", "off", "got-off");
+    let (shell, got_shell) = agent("bash", "on", "got-shell");
+    let id = s.ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    let id = id.trim();
+    let set = |pane: &str, state: &str| {
+        s.ok(&[
+            "set-option",
+            "-p",
+            "-t",
+            &format!("%{pane}"),
+            "@claude",
+            state,
+        ]);
+    };
+    let no_buffer = || assert_eq!(s.ok(&["list-buffers", "-F", "#{buffer_name}"]), "");
+    let read = |f: &std::path::Path| std::fs::read_to_string(f).unwrap_or_default();
+    // another server's id, a pane that is not there
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", "1-1", &on], b"x"),
+        (Some(20), String::new())
+    );
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, "999"], b"x"),
+        (Some(21), String::new())
+    );
+    no_buffer();
+    // busy: working, asking, in error, or no state
+    for state in ["working", "asks", "error"] {
+        set(&on, state);
+        assert_eq!(
+            mark_in("sh", s.sock(), &["paste", id, &on], b"x"),
+            (Some(0), "OK refused busy\n".into()),
+            "{state}"
+        );
+    }
+    s.ok(&["set-option", "-p", "-u", "-t", &format!("%{on}"), "@claude"]);
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &on], b"x"),
+        (Some(0), "OK refused busy\n".into())
+    );
+    // idle, but no bracketed paste: a newline would run the line
+    set(&off, "idle");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &off], b"x"),
+        (Some(0), "OK refused no_bracketed_paste\n".into())
+    );
+    // not an agent: a program of another name with bracketed paste on (a shell has it too, measured on 3.8a), whatever its state says
+    set(&shell, "idle");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &shell], b"x"),
+        (Some(0), "OK refused not_agent\n".into())
+    );
+    no_buffer();
+    std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: what was refused must not come late either; nothing to wait for
+    assert_eq!(read(&got_shell), "");
+    assert_eq!(
+        read(&got),
+        "",
+        "nothing reached the agent while it was busy"
+    );
+    assert_eq!(read(&got_off), "");
+    // idle: the text in one bracketed paste, its newline as a terminal's paste gives it (CR), and nothing after it (no Enter)
+    set(&on, "idle");
+    assert_eq!(
+        mark_in(
+            "sh",
+            s.sock(),
+            &["paste", id, &on],
+            "hello\nwörld".as_bytes()
+        ),
+        (Some(0), "OK pasted\n".into())
+    );
+    no_buffer();
+    let first = "^[[200~hello^Mw\u{f6}rld^[[201~";
+    let cat_v = "^[[200~hello^MwM-CM-6rld^[[201~";
+    s.wait(&["display-message", "-p", "x"], |_| read(&got) == cat_v);
+    // done: pasted too, after the first
+    set(&on, "done");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &on], b"two"),
+        (Some(0), "OK pasted\n".into())
+    );
+    let both = format!("{cat_v}^[[200~two^[[201~");
+    s.wait(&["display-message", "-p", "x"], |_| read(&got) == both);
+    std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: an Enter after the paste would come within it; none: nothing to wait for
+    assert_eq!(read(&got), both, "nothing more came: no Enter ({first})");
+    no_buffer();
+    // input off (select-pane -d): nothing would reach it, so nothing is pasted
+    s.ok(&["select-pane", "-d", "-t", &format!("%{on}")]);
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &on], b"x"),
+        (Some(0), "OK refused busy\n".into())
+    );
+    s.ok(&["select-pane", "-e", "-t", &format!("%{on}")]);
+    // bwrap runs anything (a sandboxed shell too): an agent only with a conversation id on the pane (audit)
+    let (wrap, got_wrap) = agent("bwrap", "on", "got-wrap");
+    set(&wrap, "idle");
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &wrap], b"x"),
+        (Some(0), "OK refused not_agent\n".into())
+    );
+    s.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &format!("%{wrap}"),
+        "@claude_session",
+        "s1",
+    ]);
+    assert_eq!(
+        mark_in("sh", s.sock(), &["paste", id, &wrap], b"in"),
+        (Some(0), "OK pasted\n".into())
+    );
+    s.wait(&["display-message", "-p", "x"], |_| {
+        read(&got_wrap) == "^[[200~in^[[201~"
+    });
+    no_buffer();
+    // a dead pane (remain-on-exit) keeps its name and its bracket_paste_flag (measured on 3.8a): gone, and no buffer left with the text
+    s.ok(&["set-option", "-g", "remain-on-exit", "on"]);
+    // a window of its own: the first one has no room for another split at 80x24 ("no space for a new pane")
+    let dead = s.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        &format!(
+            "exec {} --norc -c \"printf '\\033[?2004h'; exit 0\"",
+            bin.join("claude").display()
+        ),
+    ]);
+    let dead = dead.trim().to_owned();
+    s.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &dead,
+            "#{pane_dead} #{bracket_paste_flag}",
+        ],
+        |o| o.trim() == "1 1",
+    );
+    s.ok(&["set-option", "-p", "-t", &dead, "@claude", "idle"]);
+    assert_eq!(
+        mark_in(
+            "sh",
+            s.sock(),
+            &["paste", id, dead.trim_start_matches('%')],
+            b"x"
+        ),
+        (Some(21), String::new())
+    );
+    no_buffer();
 }

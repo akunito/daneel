@@ -4,7 +4,7 @@ use crate::line::{Popup, ShellLine, TmuxLine, drawn};
 use crate::panel::{HostPanes, PaneRow, ServerId, order, queued};
 use daneel_core::config::{Config, Host};
 use daneel_core::{Code, Error};
-use daneel_proto::{MIRROR_OPTION, SessionId};
+use daneel_proto::{MIRROR_OPTION, Pasted, SessionId};
 use daneel_transport::{local_tmux, local_tmux_opened_child};
 use std::fmt::Write;
 use std::time::Duration;
@@ -1084,6 +1084,138 @@ pub fn unseen(config: &Config, server: i64, pane: i64, command: &str) -> Result<
     local_tmux(config, &args, DEADLINE)
         .map(drop)
         .ok_or("that pane is gone")
+}
+
+/// The paste on this machine: TEXT into the prompt of the pane, never sent (the person's own Enter sends it), only on the server SERVER
+/// (`pid-start_time`) and only where the pane is open (not dead, its input not off), runs an agent (claude or opencode by its name, or bwrap
+/// with a conversation id: bwrap runs anything; a shell has bracketed paste too), has bracketed paste on and its @claude is idle or done. One
+/// tmux call loads the text from stdin into a buffer of its own, checks, and pastes it or drops it, so nothing can change between the check
+/// and the paste (measured on 3.8a: load-buffer from stdin is done before the if-shell after it, 16 KiB 10 of 10; a gone pane takes the
+/// else branch when its id is in the condition; a dead pane keeps its bracket_paste_flag, and paste-buffer into it fails and leaves the
+/// buffer). The text goes by a file in memory, never in argv; whatever else comes of the call, the buffer is deleted. After a timeout the
+/// text may still be pasted (a frozen server does what it was asked once it goes on: measured on 3.7b), and the error says so.
+pub fn paste(config: &Config, server: &str, pane: u32, text: &str) -> Result<Pasted, Error> {
+    daneel_proto::paste_text_ok(text).map_err(|m| Error::new(Code::Usage, m))?;
+    if server.is_empty() || !server.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        return Err(Error::new(Code::Usage, "that is not a tmux server's id"));
+    }
+    let id = format!("%{pane}");
+    let k = daneel_proto::nonce();
+    let b = format!("daneel-paste-{}-{k}", std::process::id());
+    let and = |a: String, x: &str| format!("#{{&&:{a},{x}}}");
+    let is = [
+        format!("#{{==:#{{pid}}-#{{start_time}},{server}}}").as_str(),
+        "#{==:#{pane_dead},0}",
+        "#{==:#{pane_input_off},0}",
+        "#{==:#{bracket_paste_flag},1}",
+        "#{||:#{m/r:^(claude|opencode)$,#{pane_current_command}},#{&&:#{==:#{pane_current_command},bwrap},#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}}}}",
+        "#{||:#{==:#{@claude},idle},#{==:#{@claude},done}}",
+    ]
+    .iter()
+    .fold(format!("#{{==:#{{pane_id}},{id}}}"), |a, x| and(a, x));
+    let only = ["#{==:#{pane_id},", &id, "}"].concat();
+    let paste = format!("paste-buffer -d -p -b {b} -t {id} ; display-message -p PASTED-{k}");
+    let drop = format!("delete-buffer -b {b}");
+    // the state and the name cleaned (s/ of 3.8a: `a|b` came back `a_b`), so that no field can shift another
+    let fields = "p#{s/[^a-z]/_/:@claude}|#{bracket_paste_flag}|#{pane_dead}#{pane_input_off}|#{?#{||:#{!=:#{@claude_session},},#{!=:#{@opencode_session},}},s,-}|#{s/[^A-Za-z0-9._+-]/_/:pane_current_command}";
+    let args = [
+        "display-message",
+        "-p",
+        "#{pid}-#{start_time}",
+        ";",
+        "list-panes",
+        "-a",
+        "-f",
+        &only,
+        "-F",
+        fields,
+        ";",
+        "load-buffer",
+        "-b",
+        &b,
+        "-",
+        ";",
+        "if-shell",
+        "-F",
+        "-t",
+        &id,
+        &is,
+        &paste,
+        &drop,
+    ];
+    let f = daneel_sys::memory_file(text.as_bytes()).map_err(|e| {
+        Error::new(
+            Code::Spawn,
+            format!("no file to pass the text through: {e}"),
+        )
+    })?;
+    let out = daneel_transport::local_tmux_input(config, &args, f, DEADLINE);
+    let pasted = format!("PASTED-{k}");
+    if !out
+        .as_deref()
+        .is_some_and(|o| o.lines().any(|l| l == pasted))
+    {
+        let _ = local_tmux(config, &["delete-buffer", "-b", &b], DEADLINE);
+    }
+    let Some(out) = out else {
+        // no socket: no server here, and nothing was pasted; with one, a frozen or failing server may still paste it
+        if !daneel_transport::local_socket(config).is_some_and(|s| s.exists()) {
+            return Err(Error::new(
+                Code::TmuxDown,
+                "no tmux server is running here: nothing was pasted",
+            ));
+        }
+        return Err(Error::new(
+            Code::HostTimeout,
+            "tmux did not answer in time: the text may still be pasted, look at the pane",
+        ));
+    };
+    let mut lines = out.lines();
+    if lines.next() != Some(server) {
+        return Err(Error::new(
+            Code::AgentError,
+            "its tmux server has started again since: the pane is another one now",
+        ));
+    }
+    let Some(p) = lines.next().and_then(|l| l.strip_prefix('p')) else {
+        return Err(Error::new(Code::PaneGone, "that pane is gone"));
+    };
+    if lines.next() == Some(pasted.as_str()) {
+        return Ok(Pasted::Pasted);
+    }
+    let mut it = p.split('|').skip(1);
+    let (bracket, open, conversation, command) = (it.next(), it.next(), it.next(), it.next());
+    if open.is_some_and(|o| o.starts_with('1')) {
+        return Err(Error::new(Code::PaneGone, "that pane is gone"));
+    }
+    let command = command.unwrap_or_default();
+    Ok(
+        if !crate::panel::AGENT_COMMANDS.contains(&command)
+            || (command == "bwrap" && conversation != Some("s"))
+        {
+            Pasted::NotAgent
+        } else if bracket != Some("1") {
+            Pasted::NoBracketedPaste
+        } else {
+            Pasted::Busy
+        },
+    )
+}
+
+/// The paste for every caller (the CLI, dictation, groups, the inbox): this machine by its own tmux call ([`paste`]), another over the
+/// person's own login (`daneel-agent paste`). `Ok` says what came of it; `Err` is why it could not be tried, or that it is not known.
+pub fn paste_to(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    text: &str,
+) -> Result<Pasted, Error> {
+    if host.local {
+        paste(config, server, pane, text)
+    } else {
+        daneel_transport::remote_paste(config, host, server, pane, text, THERE)
+    }
 }
 
 /// One that is done has been seen: idle, its agent's still (Panel release check F2: unset, it was taken for a shell and left the panel, and a

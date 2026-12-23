@@ -401,6 +401,12 @@ mod tests {
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,
                 r#"let set = format!("set-option -p -t {id} @claude done");"#,
+                // the paste (own.rs): a buffer's name, a pane id and this call's nonce, never the text, which goes on stdin
+                // split in two: whole, it is a key press to tests/guards.rs (a_new_key_press_names_its_screen)
+                concat!(
+                    r#"let paste = format!("paste"#,
+                    r#"-buffer -d -p -b {b} -t {id} ; display-message -p PASTED-{k}");"#
+                ),
             ];
             found.retain(|l| !known.contains(&l.trim()));
             assert!(found.is_empty(), "{}: {found:?}", f.display());

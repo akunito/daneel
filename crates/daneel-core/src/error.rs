@@ -93,6 +93,7 @@ codes! {
     FolderMissing "folder_missing" Human FOLDER_MISSING detail "the folder does not exist there, and daneel never creates one"
     OutsideHome "outside_home" Human OUTSIDE_HOME detail "the folder is not in the home of that host's login, where daneel starts sessions"
     ProgramMissing "program_missing" Human PROGRAM_MISSING detail "the program is not on that host's PATH"
+    NotPasted "not_pasted" Human NOT_PASTED detail "nothing was pasted: the pane is not an agent at its prompt"
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

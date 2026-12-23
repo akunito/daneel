@@ -493,6 +493,8 @@ fn own_login(config: &Config, host: &Host, call: &str) -> Command {
         "ConnectTimeout=10",
         "ServerAliveInterval=5",
         "ServerAliveCountMax=2",
+        // what is on stdin goes there (paste's text); with none it is /dev/null, and the agent reads nothing
+        "StdinNull=no",
     ] {
         c.arg("-o").arg(o);
     }
@@ -775,6 +777,37 @@ pub fn unseen(
     }
 }
 
+/// The paste over the person's own login: `daneel-agent paste SERVER PANE` with TEXT on its stdin, into the pane's prompt and never sent, only
+/// where the pane runs an agent with bracketed paste on and is idle or done there (its check and paste are one tmux call). The text goes by
+/// a file in memory, never in argv: it is what the person dictated or wrote.
+pub fn paste(
+    config: &Config,
+    host: &Host,
+    server: &str,
+    pane: u32,
+    text: &str,
+    deadline: Duration,
+) -> Result<daneel_proto::Pasted, Error> {
+    daneel_proto::paste_text_ok(text).map_err(|m| Error::new(Code::Usage, m))?;
+    let input = memory_file(text.as_bytes())
+        .map_err(|e| Error::new(Code::Spawn, format!("cannot pass the text on: {e}")))?;
+    let p = pane.to_string();
+    // a timeout is no "not pasted": a frozen server there does what it was asked once it goes on (measured on 3.7b, local.rs)
+    let said =
+        change_with(config, host, &["paste", server, &p], input.into(), deadline).map_err(|e| {
+            if e.code == Code::HostTimeout {
+                Error::new(
+                    Code::HostTimeout,
+                    "no answer in time: the text may still be pasted there, look at the pane",
+                )
+            } else {
+                e
+            }
+        })?;
+    daneel_proto::Pasted::from_answer(&said)
+        .ok_or_else(|| Error::new(Code::AgentError, "its agent said something else"))
+}
+
 /// What `changed` says of a verb the agent there does not know; retitle falls back to rename on it, the same text (audit: a prefix match broke
 /// silently when reworded).
 const TOO_OLD: &str = "its daneel-agent is too old for this (install it again), or this login is the restricted key of the service";
@@ -786,6 +819,17 @@ fn change(
     args: &[&str],
     deadline: Duration,
 ) -> Result<String, Error> {
+    change_with(config, host, args, Stdio::null(), deadline)
+}
+
+/// [`change`] with something on the agent's stdin (paste's text).
+fn change_with(
+    config: &Config,
+    host: &Host,
+    args: &[&str],
+    input: Stdio,
+    deadline: Duration,
+) -> Result<String, Error> {
     if host.streamed {
         let m = "its agent is sent along with every call: to change a pane there it has to be installed there";
         return Err(Error::new(Code::AgentMissing, m).at(format!("hosts.{}", host.name)));
@@ -795,7 +839,8 @@ fn change(
             .into_iter()
             .chain(args.iter().copied()),
     );
-    let f = match run(&mut own_login(config, host, &call), deadline, 4096) {
+    let mut c = own_login(config, host, &call);
+    let f = match run_with(&mut c, input, deadline, 4096) {
         Ok(f) => f,
         Err(RunError::Timeout) => {
             return Err(Error::new(
@@ -1231,6 +1276,77 @@ mod offered_tests {
             Some(true)
         );
         assert!(ran.exists());
+    }
+
+    /// A paste's text goes on ssh's stdin and never in its argv (StdinNull=no, so ssh passes it on); a text that is refused never runs
+    /// ssh; each answer of the agent comes back as its word. A fake ssh writes its argv and its stdin down and answers what `said` holds.
+    #[test]
+    fn a_paste_sends_its_text_on_stdin_only() {
+        let lab = daneel_lab::LabRoot::new("paste-stdin");
+        std::fs::create_dir_all(lab.path()).expect("mkdir");
+        let (prog, conf, argv, input, said) = (
+            lab.path().join("ssh"),
+            lab.path().join("c.toml"),
+            lab.path().join("argv"),
+            lab.path().join("stdin"),
+            lab.path().join("said"),
+        );
+        daneel_lab::write_program(
+            &prog,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" >{}\ncat >{}\ncat {}\n",
+                argv.display(),
+                input.display(),
+                said.display()
+            ),
+        );
+        std::fs::write(&conf, format!("[ssh]\nprogram = \"{}\"\n", prog.display())).expect("write");
+        let config = daneel_core::config::load_file(&conf).expect("config");
+        let host = Host {
+            name: "host-b".into(),
+            ssh: "host-b".into(),
+            agent: "daneel-agent".into(),
+            streamed: false,
+            enabled: true,
+            local: false,
+            alias: None,
+            new_roots: Vec::new(),
+        };
+        let t = Duration::from_secs(5);
+        for bad in ["", "a\u{1b}b", "a\rb", "a\u{202e}b"] {
+            let e = paste(&config, &host, "1-1", 3, bad, t).expect_err(bad);
+            assert_eq!((e.code, argv.exists()), (Code::Usage, false), "{bad:?}");
+        }
+        let text = "dictated words\nsecret-ish 42";
+        for (answer, want) in [
+            ("OK pasted", daneel_proto::Pasted::Pasted),
+            ("OK refused busy", daneel_proto::Pasted::Busy),
+            ("OK refused not_agent", daneel_proto::Pasted::NotAgent),
+            (
+                "OK refused no_bracketed_paste",
+                daneel_proto::Pasted::NoBracketedPaste,
+            ),
+        ] {
+            std::fs::write(&said, format!("{answer}\n")).expect("said");
+            assert_eq!(
+                paste(&config, &host, "1-1", 3, text, t),
+                Ok(want),
+                "{answer}"
+            );
+            assert_eq!(std::fs::read_to_string(&input).expect("stdin"), text);
+            let a = std::fs::read_to_string(&argv).expect("argv");
+            assert!(
+                a.contains("StdinNull=no") && a.ends_with("host-b\ndaneel-agent paste 1-1 3\n"),
+                "{a}"
+            );
+            assert!(!a.contains("dictated"), "the text is in argv: {a}");
+        }
+        // another answer is none
+        std::fs::write(&said, "OK refused later\n").expect("said");
+        assert_eq!(
+            paste(&config, &host, "1-1", 3, text, t).map_err(|e| e.code),
+            Err(Code::AgentError)
+        );
     }
 
     /// Panel item 5: what seen and rename answered, as the panel says it (audit: nothing held the mapping).
