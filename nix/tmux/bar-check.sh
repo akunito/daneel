@@ -545,6 +545,8 @@ for t in $TMUXES; do
     awaitThat "$1, the drop's end" ended
     # a tail timer: its deadline falls after every timer the drop set (all set by now, the latest hold + 51 ms after the 48 ms settle), and
     # tmux fires expired timers in deadline order, so once it has run nothing of the drop can still set a state; no clock judges here
+    # measured on 3.8a: a timer set from a command client fires after that client is gone (drag.nix's "end with it" is an attached
+    # client's detach); it runs on its own queue, so a stray timer of the drop expiring in the same loop turn could be taken after it
     ti run-shell -C "run-shell -b -C -d 0.4 'set -g @dnd_tail 1'"
     awaitThat "$1, the tail" tailed
     got=$(dndOrder "$(ti show -gv @dnd_order)")
@@ -556,14 +558,25 @@ for t in $TMUXES; do
   if (dropOrder full "SE- SE=1 SE=2 SE=3 SE- E+ F- SE- F=2 F=1 F=3 E- F-") 2>"$TMPDIR/order-neg"; then echo "$t: a misplaced state passed the drop order" >&2; exit 1; fi
   grep -qF 'drop order, full: [SE- SE=1 SE=2 SE=3 SE- E+ F- SE- F=1 F=2 F=3 E- F-], not' "$TMPDIR/order-neg" || { echo "$t: the drop order's negative failed for another reason:" >&2; cat "$TMPDIR/order-neg" >&2; exit 1; }
   awaitThat "the negative's end" ended
-  ti set-hook -gu 'after-set-environment[99]'
-  # the board's timing, held as written, not by a clock: the settle's frames at 16, 32 and 48 ms, the flash's steps at the hold and 17,
-  # 34, 51 ms after it (laterMs; measured on 3.8a: after-run-shell is no hook, so the delays tmux is given cannot be recorded live)
-  for d in '#{e|/|f|3:16,1000}' '#{e|/|f|3:32,1000}' '#{e|/|f|3:48,1000}' '#{DANEEL_DROP_FLASH},200},17},1000}' '#{DANEEL_DROP_FLASH},200},34},1000}' '#{DANEEL_DROP_FLASH},200},51},1000}'; do
-    grep -qF -- "$d" "$BAR_ON" || { echo "$t: the drop's timer $d is not in the bar" >&2; exit 1; }
+  ti set-hook -gu 'after-set-environment[99]'; ti set -gu @dnd_order; ti set -gu @dnd_tail
+  # The board's timing, held as written, not by a clock: each delay with the command it schedules (the snap has its own 16 and 32 ms frames,
+  # so a delay alone proves nothing). after-run-shell is no hook on 3.8a (measured), so the delays tmux is given cannot be recorded live.
+  # Every condition is the same placeholder here, X: the delays and the commands are what is held.
+  sed -E "s/if -F '[^']*'/if -F 'X'/g" "$BAR_ON" >"$TMPDIR/timers"
+  q='\"if -F '"'X'"' { '
+  hold='#{?#{!=:#{DANEEL_DROP_FLASH},},#{DANEEL_DROP_FLASH},200}'
+  for d in "#{e|/|f|3:16,1000} ${q}set-environment -gh DND_SE 2 ; refresh-client" "#{e|/|f|3:32,1000} ${q}set-environment -gh DND_SE 3 ; refresh-client" \
+    "#{e|/|f|3:48,1000} ${q}run-shell -C " "#{e|/|f|3:$hold,1000} ${q}set-environment -gh DND_F 1 ; refresh-client" \
+    "#{e|/|f|3:#{e|+|:$hold,17},1000} ${q}set-environment -gh DND_F 2 ; refresh-client" "#{e|/|f|3:#{e|+|:$hold,34},1000} ${q}set-environment -gh DND_F 3 ; refresh-client" \
+    "#{e|/|f|3:#{e|+|:$hold,51},1000} ${q}set-environment -gu DND_E ; set-environment -gu DND_F ; refresh-client"; do
+    grep -qF -- "$d" "$TMPDIR/timers" || { echo "$t: the drop's timer is not in the bar: $d" >&2; exit 1; }
   done
-  # its negative: a settle frame at 15 ms is no timer of the bar
-  if grep -qF -- '#{e|/|f|3:15,1000}' "$BAR_ON"; then echo "$t: the timer check finds a delay the bar does not have" >&2; exit 1; fi
+  # its negatives: the settle's second frame at 32 ms is no timer of the bar, nor is the snap's command the settle's
+  for d in "#{e|/|f|3:32,1000} ${q}set-environment -gh DND_SE 2 ; refresh-client" "#{e|/|f|3:16,1000} ${q}set-environment -gh DND_SE 2 ; set-environment -gh DND_F"; do
+    if grep -qF -- "$d" "$TMPDIR/timers"; then echo "$t: the timer check finds a timer the bar does not have: $d" >&2; exit 1; fi
+  done
+  # and the snap's own frame is found, so the settle's are told from it by their command alone
+  grep -qF -- "#{e|/|f|3:16,1000} ${q}set-environment -gh DND_SE 2 ; set-environment -gh DND_X" "$TMPDIR/timers" || { echo "$t: the snap's frame is not where the timer check looks" >&2; exit 1; }
   if [ "${BAR_CHECK_TIMING:-}" = 1 ]; then
     # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
     # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it.
