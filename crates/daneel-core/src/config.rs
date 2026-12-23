@@ -30,6 +30,8 @@ pub struct Config {
     pub ssh_identity: Option<String>,
     /// What moves a session's files between machines (sync.command), a lease-based sync program; none: continuing is off
     pub sync_command: Option<String>,
+    /// Asked, after an ssh poll fails, whether that host's peer is offline (tailscale.program); none: never asked
+    pub tailscale_program: Option<String>,
     pub log_level: Level,
     /// The local tmux server's socket; where tmux would look when unset.
     pub tmux_socket: Option<String>,
@@ -482,6 +484,22 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ));
     }
 
+    let ts = t.table("tailscale")?;
+    ts.only(&keys::under("tailscale"))?;
+    // as sync.command
+    let tailscale_program = ts
+        .str("program")?
+        .filter(|c| *c != "none")
+        .map(str::to_owned);
+    if tailscale_program.as_deref().is_some_and(|c| {
+        bad_word(c) || c.ends_with(';') || (c.contains('/') && !c.starts_with('/'))
+    }) {
+        return Err(invalid(
+            "tailscale.program",
+            "must be a program name or an absolute path",
+        ));
+    }
+
     let l = t.table("log")?;
     l.only(&keys::under("log"))?;
     let log_level = match l.str("level")? {
@@ -812,6 +830,7 @@ fn build(tree: &Value) -> Result<Config, Error> {
         ssh_config,
         ssh_identity,
         sync_command,
+        tailscale_program,
         log_level,
         tmux_socket,
         tmux_push,

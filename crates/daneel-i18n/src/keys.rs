@@ -117,6 +117,10 @@ crate::texts! {
     WINDOW_TERMINAL = "the terminal that daneel window starts: kitty, a program name or an absolute path; none: start nothing, say how to open one by hand";
     /// settings, window: the session `daneel window` attaches to
     WINDOW_SESSION = "the tmux session that daneel window attaches to, started if it is not there";
+    /// settings: the tailscale program, asked whether a silent host is offline
+    TAILSCALE_PROGRAM = "the tailscale command, asked after a host fails to answer whether that machine is offline: it is then said to be asleep or off";
+    /// settings: what an unset tailscale.program amounts to
+    TAILSCALE_PROGRAM_UNSET = "none: a host that does not answer is only retried";
     /// settings, log: how much the service logs
     LOG_LEVEL = "how much the service logs", "cuánto registra el servicio", "jak dużo loguje usługa";
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)

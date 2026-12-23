@@ -113,7 +113,7 @@ impl Section {
             ("self" | "ui" | "log" | "next" | "snooze" | "stale" | "panel" | "window", _) => {
                 Section::General
             }
-            ("hosts" | "ssh" | "poll" | "reconnect", _) => Section::Hosts,
+            ("hosts" | "ssh" | "poll" | "reconnect" | "tailscale", _) => Section::Hosts,
             ("bar" | "counts" | "away", _) => Section::Bar,
             ("mouse", _) => Section::Mouse,
             ("theme", _) => Section::Theme,

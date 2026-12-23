@@ -567,6 +567,15 @@ pub const ALL: &[Key] = &[
         &daneel_i18n::keys::WINDOW_SESSION,
     ),
     key(
+        "tailscale.program",
+        Program,
+        None,
+        Some(&daneel_i18n::keys::TAILSCALE_PROGRAM_UNSET),
+        Machine,
+        Reload,
+        &daneel_i18n::keys::TAILSCALE_PROGRAM,
+    ),
+    key(
         "log.level",
         Enum(&["debug", "info", "warn", "error"]),
         Some("\"info\""),
@@ -1453,6 +1462,7 @@ mod tests {
                 "ssh",
                 "sync",
                 "window",
+                "tailscale",
                 "log",
                 "stale",
                 "counts",
