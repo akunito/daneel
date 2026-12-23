@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 pub mod actions;
 pub mod client;
 pub mod common;
-pub mod daily;
 pub mod errors;
-pub mod glossary;
 pub mod help;
 pub mod keys;
 pub mod menus;
@@ -31,7 +29,7 @@ pub mod settings;
 pub mod setup;
 pub mod tmux;
 
-/// Every surface, for the tests and the review list.
+/// Every surface, for the tests.
 pub static SURFACES: &[&Surface] = &[
     &rowmenu::ROWMENU,
     &help::HELP,
@@ -131,8 +129,7 @@ pub fn now() -> Lang {
 }
 
 /// The languages a speaker has reviewed: the only ones `auto` picks. A draft is drawn only when its `ui.lang` is set: a person with a
-/// Spanish locale must not get one menu in unreviewed Spanish and the rest in English. Spanish joins after a speaker's review (the plan's
-/// last landing), Polish after a speaker's.
+/// Spanish locale must not get one menu in unreviewed Spanish and the rest in English. None: Daneel is English only (2026-12-23).
 pub const REVIEWED: &[Lang] = &[];
 
 /// `auto`: the first of LC_ALL, LC_MESSAGES, LANG that is set and not empty, as the C library takes them for messages; `es…` is Spanish,
@@ -344,7 +341,7 @@ impl fmt::Write for Comma<'_, '_> {
     }
 }
 
-/// One text of a surface, for the tests and the review list. `same`: a translation that is rightly the English (a name, a word both
+/// One text of a surface, for the tests. `same`: a translation that is rightly the English (a name, a word both
 /// languages use); `cut_ok`: a translation the width test lets be cut where the English is not (the reason beside its mark).
 #[derive(Debug)]
 pub struct Entry {
@@ -356,7 +353,7 @@ pub struct Entry {
     /// its edge in English at 45 columns): never where its whole line is whole in English (audit: a plain cut_ok hid cuts at 64). The
     /// test knows places, not lines: one English cut excuses every text with this mark at that place, so give it to one line's texts only.
     pub cut_with_line: bool,
-    /// Its doc comment: where exactly it is seen, what a slot holds; the review list shows it.
+    /// Its doc comment: where exactly it is seen, what a slot holds.
     pub note: &'static str,
 }
 
@@ -470,235 +467,6 @@ macro_rules! marked {
     (cut_with_line; cut_with_line $($r:ident)*) => { true };
     (cut_with_line; same $($r:ident)*) => { $crate::marked!(cut_with_line; $($r)*) };
     (cut_with_line; cut_ok $($r:ident)*) => { $crate::marked!(cut_with_line; $($r)*) };
-}
-
-/// The list a person reviews a language by: English, the translation, where it is seen. Generated from the table (review-es.md,
-/// review-pl.md beside this crate, checked by a test), never typed.
-pub fn review(l: Lang) -> String {
-    let mut out = format!(
-        "# Daneel's interface in {}: the list to review\n\nGenerated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.\n\n",
-        match l {
-            Lang::En => "English",
-            Lang::Es => "Spanish",
-            Lang::Pl => "Polish",
-        },
-    );
-    // English has nothing to review: its list is the texts alone, one row a pair (no file holds it; nothing reads it but a caller)
-    if l == Lang::En {
-        out.push_str("| id | en | en | where |\n|---|---|---|---|\n");
-        for r in pairs(l, SURFACES.iter().flat_map(|s| rows_of(s, l, false))) {
-            out.push_str(&r.line());
-        }
-        return out;
-    }
-    let qs = glossary::questions(l);
-    out.push_str(&format!(
-        "Three parts: A, the questions ({}), each with its choices and what the tables use meanwhile; B, what you see every day, screen by screen in the order of the screen, each text where it is drawn: read these closely; C, everything else, an annex. A line is one English and one translation: the ids that share it stand together.\n\n## A. Questions\n\n",
-        qs.len()
-    ));
-    for (i, q) in qs.iter().enumerate() {
-        out.push_str(&format!(
-            "{}. {}\n   - choices: {}\n   - proposal: {} ({})\n",
-            i + 1,
-            q.ask,
-            q.choices.join(" · "),
-            q.proposal,
-            q.why
-        ));
-    }
-    out.push_str("\n### One word per thing (glossary.rs): decided for every text\n\nA word ending in * stands for any ending of it.\n\n| thing | en | ");
-    out.push_str(l.code());
-    out.push_str(" | what it is |\n|---|---|---|---|\n");
-    for t in glossary::TERMS {
-        out.push_str(&format!(
-            "| {} | {} | {} | {} |\n",
-            t.id,
-            t.en.join(", "),
-            t.of(l).join(", "),
-            t.note
-        ));
-    }
-    // B: each screen's rows, where = the text's note (the place on that screen); a pair already in an earlier row joins it
-    let head = format!("| id | en | {} | where |\n|---|---|---|---|\n", l.code());
-    out.push_str("\n## B. What you see every day\n");
-    let mut shown: Vec<Row> = Vec::new();
-    let mut in_b: Vec<(&'static str, &'static str)> = Vec::new();
-    let mut ends: Vec<usize> = Vec::new();
-    for screen in daily::DAILY {
-        let rows: Vec<Row> = screen
-            .rows
-            .iter()
-            .filter_map(|(s, id)| {
-                in_b.push((s.name, id));
-                row_of(s, id, l, true)
-            })
-            .collect();
-        // a pair an earlier screen shows joins its row there, this screen named: no line twice
-        let mut rows = pairs(l, rows.into_iter());
-        rows.retain_mut(|r| {
-            match shown
-                .iter()
-                .position(|b| b.en == r.en && b.there == r.there)
-            {
-                Some(b) => {
-                    let r = std::mem::replace(
-                        r,
-                        Row {
-                            ids: Vec::new(),
-                            en: String::new(),
-                            there: String::new(),
-                            wheres: Vec::new(),
-                        },
-                    );
-                    for id in r.ids {
-                        if !shown[b].ids.contains(&id) {
-                            shown[b].ids.push(id);
-                        }
-                    }
-                    // the same text's own note again is only the screen's name (audit: Peek's note stood twice)
-                    for w in r.wheres {
-                        let w = if shown[b].wheres.contains(&w) {
-                            screen.name.to_owned()
-                        } else {
-                            format!("{}: {w}", screen.name)
-                        };
-                        shown[b].wheres.push(w);
-                    }
-                    false
-                }
-                None => true,
-            }
-        });
-        shown.extend(rows);
-        ends.push(shown.len());
-    }
-    // a pair that B shows takes the id and its surface into that row (audit: dropped, 17 Spanish ids were nowhere)
-    let mut rest: Vec<Row> = Vec::new();
-    for s in SURFACES {
-        for r in rows_of(s, l, false) {
-            if in_b.contains(&(s.name, r.ids[0])) {
-                continue;
-            }
-            match shown
-                .iter_mut()
-                .find(|b| b.en == r.en && b.there == r.there)
-            {
-                Some(b) => {
-                    b.ids.extend(r.ids);
-                    b.wheres.extend(r.wheres);
-                }
-                None => rest.push(r),
-            }
-        }
-    }
-    let mut from = 0;
-    for (screen, end) in daily::DAILY.iter().zip(ends) {
-        out.push_str(&format!("\n### {}\n\n{head}", screen.name));
-        for r in &shown[from..end] {
-            out.push_str(&r.line());
-        }
-        from = end;
-    }
-    // C: the rest, its surface as where; a pair that B shows joined its row there
-    out.push_str(&format!(
-        "\n## C. The rest (an annex: the surface is where it is)\n\n{head}"
-    ));
-    for r in pairs(l, rest.into_iter()) {
-        out.push_str(&r.line());
-    }
-    out
-}
-
-/// One line of a review list: the ids that share one English and one translation, and where they are drawn.
-struct Row {
-    ids: Vec<&'static str>,
-    en: String,
-    there: String,
-    wheres: Vec<String>,
-}
-
-impl Row {
-    fn line(&self) -> String {
-        format!(
-            "| {} | {} | {} | {} |\n",
-            self.ids.join(", "),
-            self.en,
-            self.there,
-            self.wheres.join(" · ")
-        )
-    }
-}
-
-/// A text as a table cell: a | escaped, a newline as <br> (it ended the Markdown row)
-fn cell(t: &str) -> String {
-    t.replace('|', "\\|").replace('\n', "<br>")
-}
-
-/// A text of a surface as a line: `exact`, its note alone (part B: the screen is the heading); else the surface's name (part C).
-fn row_of(s: &Surface, id: &str, l: Lang, exact: bool) -> Option<Row> {
-    let where_ = |note: &str| {
-        if exact {
-            cell(note.trim())
-        } else {
-            s.name.to_owned()
-        }
-    };
-    if let Some(e) = s.entries.iter().find(|e| e.id == id) {
-        return Some(Row {
-            ids: vec![e.id],
-            en: cell(e.t.en),
-            there: cell(e.t.of(l)),
-            wheres: vec![where_(e.note)],
-        });
-    }
-    let p = s
-        .plurals
-        .iter()
-        // an id daily.rs names that is not there: tests.rs's daily_faults says which
-        .find(|p| p.id == id)?;
-    let forms = |f: &[&str]| cell(&f.join(" / "));
-    let there = match l {
-        Lang::En => forms(&p.p.en),
-        Lang::Es => forms(&p.p.es),
-        Lang::Pl => forms(&p.p.pl),
-    };
-    let by = match l {
-        Lang::Pl => "1 / 2-4 / 5+",
-        _ => "1 / other",
-    };
-    Some(Row {
-        ids: vec![p.id],
-        en: forms(&p.p.en),
-        there,
-        wheres: vec![format!("{} (by the count: {by})", where_(p.note))],
-    })
-}
-
-fn rows_of(s: &'static Surface, l: Lang, exact: bool) -> impl Iterator<Item = Row> {
-    s.entries
-        .iter()
-        .map(|e| e.id)
-        .chain(s.plurals.iter().map(|p| p.id))
-        .filter_map(move |id| row_of(s, id, l, exact))
-}
-
-/// Rows with one English and one translation joined into the first of them, in the order of their first id.
-fn pairs(_l: Lang, rows: impl Iterator<Item = Row>) -> Vec<Row> {
-    let mut out: Vec<Row> = Vec::new();
-    for r in rows {
-        match out.iter_mut().find(|o| o.en == r.en && o.there == r.there) {
-            Some(o) => {
-                o.ids.extend(r.ids);
-                for w in r.wheres {
-                    if !o.wheres.contains(&w) {
-                        o.wheres.push(w);
-                    }
-                }
-            }
-            None => out.push(r),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

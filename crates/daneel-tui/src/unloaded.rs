@@ -40,7 +40,7 @@ pub fn ask(what: &str, e: &Error, settings: bool) -> Result<Pick, Error> {
     }
 }
 
-/// The screen, drawn: also for the language checks (tests/lang).
+/// The screen, drawn.
 pub fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize)) -> Frame {
     if too_small(w, h) {
         return small(w, h);

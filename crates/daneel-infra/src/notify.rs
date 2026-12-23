@@ -526,6 +526,17 @@ fn what(i: &Item) -> String {
 mod tests {
     use super::*;
 
+    /// notify-send splits a button at its first `=` (id=label): no label of any language may hold one, nor a title or line that a button
+    /// reuses (the drafts still draw where ui.lang names them).
+    #[test]
+    fn no_notification_text_holds_an_equals_sign() {
+        for e in daneel_i18n::notify::NOTIFY.entries {
+            for l in daneel_i18n::Lang::ALL {
+                assert!(!e.t.of(l).contains('='), "{} {l:?}: {}", e.id, e.t.of(l));
+            }
+        }
+    }
+
     fn item(key: &str, host: &str, window: i64, kind: Kind) -> Item {
         Item {
             key: key.into(),

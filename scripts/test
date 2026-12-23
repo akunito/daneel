@@ -2,7 +2,7 @@
 # cargo test with its verdict always said: the whole output goes to a file (its path is printed), then the counts summed over every test
 # binary, the failing tests and the first panics; it fails when cargo fails AND when no test ran at all (a filter that matches nothing, a
 # binary not built), which a `| tail` or `| grep` of the output hides. Both workers run their tests through it.
-#   scripts/test [cargo test arguments]    e.g. scripts/test -p daneel-i18n, scripts/test -p daneel-tui --test golden_es
+#   scripts/test [cargo test arguments]    e.g. scripts/test -p daneel-i18n, scripts/test -p daneel-tui --test golden_light
 #   (--no-run and -- --list run no test, so they are refused: use cargo for them)
 set -eu
 dir=${TMPDIR:-/tmp}/daneel-test-$(id -u)

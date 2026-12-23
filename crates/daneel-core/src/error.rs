@@ -352,8 +352,7 @@ mod tests {
         }
     }
 
-    /// In English a drawn error is what the CLI prints: `said` is `Display`, `said_bare` the message, `to_do_said` the human. (The other
-    /// languages are tests/said_es.rs, a process of its own: the language is one per process.)
+    /// In English a drawn error is what the CLI prints: `said` is `Display`, `said_bare` the message, `to_do_said` the human.
     #[test]
     fn english_is_said_as_printed() {
         let errors = [
