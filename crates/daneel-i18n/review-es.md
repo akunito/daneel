@@ -872,7 +872,7 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | STEP_PRESET | keys preset | preajuste | first-run setup (daneel init, or the panel's first start) |
 | STEP_WRITE | write | guardar | first-run setup (daneel init, or the panel's first start) |
 | R_CHANGES_IT | r changes it | r lo cambia | first-run setup (daneel init, or the panel's first start): step 1's line, after the title, the name and where it comes from |
-| LINE_HOSTS | from ~/.ssh/config · each one on is polled every {0} s | de ~/.ssh/config · se consulta cada {0} s | first-run setup (daneel init, or the panel's first start): step 2's line, after its title; {0}: seconds |
+| LINE_HOSTS | from ~/.ssh/config · each one on is polled every {0} s | de ~/.ssh/config · se consultan cada {0} s | first-run setup (daneel init, or the panel's first start): step 2's line, after its title; {0}: seconds |
 | LINE_CHECK | daneel doctor on what you ticked | daneel doctor sobre lo marcado | first-run setup (daneel init, or the panel's first start): step 3's line, after its title (the command as typed) |
 | LINE_WRITE | config.toml (shared) + local.toml (this machine) | config.toml (común) + local.toml (este equipo) | first-run setup (daneel init, or the panel's first start): step 5's line, after its title |
 | AS_CONFIGURED | as configured | del archivo | first-run setup (daneel init, or the panel's first start): where the name comes from |

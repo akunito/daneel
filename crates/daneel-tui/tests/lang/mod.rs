@@ -559,6 +559,28 @@ pub fn the_check_finds_a_cut(l: Lang) {
     assert!(found.is_empty(), "{found:?}");
     // a text with a slot, filled with a value the frames hold: found cut, and not when whole (audit: the values a frame holds are the
     // only ones filled, and every negative above has no slot)
+    // a word drawn alone and inside a text two ids share (ADD_ITS and ADD_THEIR, one text in es and pl): that text counts once by place,
+    // so the word alone is not reported while whole, and is when cut (the count by place; the old one subtracted the shared text twice)
+    {
+        use daneel_i18n::setup as t;
+        let (word, both) = (t::STEP_HOSTS.of(l), t::ADD_ITS.of(l));
+        assert!(
+            both == t::ADD_THEIR.of(l) && both.contains(word),
+            "the case needs a shared text holding the word"
+        );
+        let two = |a: &str, b: &str| (format!(" {a} \n {b} \n"), String::new(), "made".to_owned());
+        let en = [two(t::STEP_HOSTS.en, t::ADD_ITS.en)];
+        let found = cuts(l, &t::SETUP, &en, &[two(word, both)]).1;
+        assert!(
+            !found.iter().any(|c| c.starts_with("STEP_HOSTS ")),
+            "{found:?}"
+        );
+        let found = cuts(l, &t::SETUP, &en, &[two(&cut(word), both)]).1;
+        assert!(
+            found.iter().any(|c| c.starts_with("STEP_HOSTS ")),
+            "{found:?}"
+        );
+    }
     let off = &daneel_i18n::rowmenu::IS_OFF;
     let en = [place(&off.en.replace("{0}", "host-b"))];
     let found = cuts(

@@ -873,7 +873,7 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | R_CHANGES_IT | r changes it | r zmienia | first-run setup (daneel init, or the panel's first start): step 1's line, after the title, the name and where it comes from |
 | LINE_HOSTS | from ~/.ssh/config · each one on is polled every {0} s | z ~/.ssh/config · włączone są odpytywane co {0} s | first-run setup (daneel init, or the panel's first start): step 2's line, after its title; {0}: seconds |
 | LINE_CHECK | daneel doctor on what you ticked | daneel doctor zaznaczonych | first-run setup (daneel init, or the panel's first start): step 3's line, after its title (the command as typed) |
-| LINE_WRITE | config.toml (shared) + local.toml (this machine) | config.toml (ogólny) + local.toml (komputer) | first-run setup (daneel init, or the panel's first start): step 5's line, after its title |
+| LINE_WRITE | config.toml (shared) + local.toml (this machine) | config.toml (wspólny) + local.toml (komputer) | first-run setup (daneel init, or the panel's first start): step 5's line, after its title |
 | AS_CONFIGURED | as configured | z pliku | first-run setup (daneel init, or the panel's first start): where the name comes from |
 | FROM_HOSTNAME | from the hostname | z nazwy hosta | first-run setup (daneel init, or the panel's first start) |
 | GIVES_ONE | r gives it one | r nadaje nazwę | first-run setup (daneel init, or the panel's first start) |

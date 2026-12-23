@@ -19,11 +19,11 @@ crate::texts! {
     /// step 1's line, after the title, the name and where it comes from
     R_CHANGES_IT = "r changes it", "r lo cambia", "r zmienia";
     /// step 2's line, after its title; {0}: seconds
-    LINE_HOSTS = "from ~/.ssh/config · each one on is polled every {0} s", "de ~/.ssh/config · se consulta cada {0} s", "z ~/.ssh/config · włączone są odpytywane co {0} s";
+    LINE_HOSTS = "from ~/.ssh/config · each one on is polled every {0} s", "de ~/.ssh/config · se consultan cada {0} s", "z ~/.ssh/config · włączone są odpytywane co {0} s";
     /// step 3's line, after its title (the command as typed)
     LINE_CHECK = "daneel doctor on what you ticked", "daneel doctor sobre lo marcado", "daneel doctor zaznaczonych";
     /// step 5's line, after its title
-    LINE_WRITE = "config.toml (shared) + local.toml (this machine)", "config.toml (común) + local.toml (este equipo)", "config.toml (ogólny) + local.toml (komputer)";
+    LINE_WRITE = "config.toml (shared) + local.toml (this machine)", "config.toml (común) + local.toml (este equipo)", "config.toml (wspólny) + local.toml (komputer)";
 
     /// where the name comes from
     AS_CONFIGURED = "as configured", "del archivo", "z pliku";
