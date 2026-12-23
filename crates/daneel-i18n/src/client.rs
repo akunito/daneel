@@ -23,11 +23,11 @@ crate::texts! {
     /// bar chip: since when a host is down; {0}: the time (HH:MM)
     SINCE = "since {0}", "desde {0}", "od {0}";
     /// bar chip: a host silent past stale.after (·)
-    STALE = "stale", "obsoleto", "nieaktualny";
+    STALE = "stale", "obsoleto", "stare";
     /// bar chip: a stale host, and how long ago it was seen; {0}: minutes
-    STALE_SEEN = "stale, seen {0}m ago", "obsoleto, visto hace {0}m", "nieaktualny, widziany {0}m temu";
+    STALE_SEEN = "stale, seen {0}m ago", "obsoleto, visto hace {0}m", "stare, sprzed {0}m";
     /// bar chip calm text: idle, panes exist
     NOTHING_RUNNING = "nothing running", "nada en curso", "nic nie pracuje";
     /// bar chip calm text: nothing at all
-    NOTHING_OPEN = "nothing open", "nada abierto", "nic otwartego";
+    NOTHING_OPEN = "nothing open", "nada abierto", "pusto";
 }

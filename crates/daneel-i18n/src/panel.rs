@@ -14,13 +14,13 @@ crate::texts! {
     UNDONE_BACK_IN_QUEUE = "undone: back in the queue", "deshecho: en la cola", "cofnięto: znów w kolejce";
     /// {0}: minutes
     SNOOZED_AGAIN = "snoozed again, {0} min", "pospuesto: {0} min", "znów odłożone, {0} min";
-    UNDONE_DONE_AGAIN = "undone: done again", "deshecho: hecho", "cofnięto: zrobione";
+    UNDONE_DONE_AGAIN = "undone: done again", "deshecho: ya hecho", "cofnięto: zrobione";
     /// a rename undone: the tab has no name of its own again, tmux's
     UNDONE_TMUX_NAMES = "undone: tmux names it again", "deshecho: nombre de tmux", "cofnięto: nazwa od tmux";
     /// {0}: the tab's name before the rename
     UNDONE_NAMED = "undone: {0} again", "deshecho: {0}", "cofnięto: {0}";
     /// {0}: the host as shown
-    MARKING_SEEN_ON = "marking seen on {0}…", "marcar visto en {0}…", "widziane w {0}…";
+    MARKING_SEEN_ON = "marking seen on {0}…", "marcando en {0}…", "oznaczanie w {0}…";
     /// {0}: the host as shown
     RENAMING_ON = "renaming on {0}…", "renombrando en {0}…", "zmiana nazwy w {0}…";
     /// {0}: the host as shown

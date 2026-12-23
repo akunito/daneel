@@ -111,7 +111,7 @@ crate::texts! {
     /// settings, stale: a host silent this long is off (·); until then what it said holds (◐)
     STALE_AFTER_S = "a host silent this long is off (·); until then what it said holds (◐)", "un equipo en silencio tanto tiempo está apagado (·); hasta entonces vale lo que dijo (◐)", "komputer milczący tak długo jest wyłączony (·); do tego czasu obowiązuje to, co powiedział (◐)";
     /// settings, counts: what a stale host last said is in the counts
-    COUNTS_STALE_HOSTS = "what a stale host last said is in the counts", "lo último que dijo un equipo obsoleto está en los recuentos", "to, co nieaktualny komputer powiedział ostatnio, jest w licznikach";
+    COUNTS_STALE_HOSTS = "what a stale host last said is in the counts", "lo último que dijo un equipo obsoleto está en los recuentos", "liczniki mają ostatnie dane komputera, nawet gdy są stare";
     /// settings, snooze: how long snooze takes an ask off the queue (the panel's z, the tab menu)
     SNOOZE_MINUTES = "how long snooze takes an ask off the queue (the panel's z, the tab menu)", "cuánto tiempo posponer quita una petición de la cola (la z del tablero, el menú de la pestaña)", "jak długo odłożenie zdejmuje prośbę z kolejki (z tablicy, menu karty)";
     /// settings, next: how long after the last next (prefix a) another one goes on with its chain, and back returns to where it began

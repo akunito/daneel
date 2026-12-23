@@ -7,6 +7,7 @@ use daneel_i18n::{Lang, Surface};
 use daneel_lab::{check_golden, frame_text};
 use daneel_term::{Frame, Key};
 use daneel_tui::{Own, Panel};
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 #[path = "../../../../tests/support/scenes.rs"]
@@ -452,26 +453,6 @@ fn forms(s: &Surface, l: Lang, values: &[&str]) -> Vec<Form> {
 /// The scenes' own words, which hold short texts of the table: the English "host" is in every "host-a".
 const DATA: [&str; 5] = ["host-a", "host-b", "host-c", "host-d", "host-e"];
 
-thread_local! {
-    /// Entries of other tables that the surface being checked draws on its screen (the panel's "nothing open" is the client's): their
-    /// texts hold its words as the surface's own longer texts do. Named by each pass, never every table: the palette's "esc" + "close" is
-    /// the settings' "esc close", and every table's texts hid the palette's own word there.
-    static BESIDE: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Runs `f` with `entries` drawn beside the surface (see BESIDE).
-fn beside<R>(entries: &[&'static daneel_i18n::T], f: impl FnOnce() -> R) -> R {
-    BESIDE.with(|b| {
-        *b.borrow_mut() = entries
-            .iter()
-            .flat_map(|t| [Lang::En, Lang::Es, Lang::Pl].map(|l| t.of(l)))
-            .collect()
-    });
-    let r = f();
-    BESIDE.with(|b| b.borrow_mut().clear());
-    r
-}
-
 /// How often a text is drawn as itself: its matches less those inside a longer text of the table or of the scene that holds it
 /// ("apagado" inside "host-b está apagado", "Export" inside "Export as ▸"; audit; "host" inside "host-a").
 fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
@@ -491,17 +472,6 @@ fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
     {
         spans.extend(frame.match_indices(g).map(|(i, m)| (i, i + m.len())));
     }
-    // and inside a text of another table drawn on the same screen: the panel's "nothing open" is the client's, and its "open" read as the
-    // open hint's, cut in Spanish ("nada abierto") where the English drew it whole
-    BESIDE.with(|b| {
-        for g in b
-            .borrow()
-            .iter()
-            .filter(|g| g.len() > form.len() && g.contains(form))
-        {
-            spans.extend(frame.match_indices(g).map(|(i, m)| (i, i + m.len())));
-        }
-    });
     at.iter()
         .filter(|&&i| !spans.iter().any(|&(a, b)| a <= i && i + form.len() <= b))
         .count()
@@ -557,7 +527,8 @@ fn cuts(
         let mut seen = HashSet::new();
         places
             .iter()
-            .flat_map(|(f, _, _)| f.lines())
+            // the bare frame too: its forms are counted against the place's
+            .flat_map(|(f, bare, _)| f.lines().chain(bare.lines()))
             .filter(|line| seen.insert(*line))
             .fold(String::new(), |all, line| all + line + "\n")
     };
@@ -682,35 +653,6 @@ pub fn the_check_finds_a_cut(l: Lang) {
             "{found:?}"
         );
     }
-    // a word inside another table's text on the same screen (the client's "nothing open" where the panel's "open" is not drawn): without
-    // naming that text beside, the English "open" inside it counts as the word and reads as cut (the real false fault, at "calm"); named,
-    // it is not; the word drawn alone and cut is found all the same
-    {
-        use daneel_i18n::{client::NOTHING_OPEN, panelview as pv};
-        let one = |a: &str| (format!(" {a} \n"), String::new(), "made".to_owned());
-        let two = |a: &str, b: &str| (format!(" {a} \n {b} \n"), String::new(), "made".to_owned());
-        let open = |found: &[String]| found.iter().any(|c| c.starts_with("OPEN_LABEL "));
-        assert!(
-            NOTHING_OPEN.en.contains(pv::OPEN_LABEL.en)
-                && !NOTHING_OPEN.of(l).contains(pv::OPEN_LABEL.of(l)),
-            "the case needs a text that holds the word in English only"
-        );
-        let (en, there) = ([one(NOTHING_OPEN.en)], [one(NOTHING_OPEN.of(l))]);
-        assert!(
-            open(&cuts(l, &pv::WORDS, &en, &there).1),
-            "without it named beside"
-        );
-        let en_cut = [two(NOTHING_OPEN.en, pv::OPEN_LABEL.en)];
-        let cut_one = [two(NOTHING_OPEN.of(l), &cut(pv::OPEN_LABEL.of(l)))];
-        let named = beside(&[&NOTHING_OPEN], || {
-            (
-                cuts(l, &pv::WORDS, &en, &there).1,
-                cuts(l, &pv::WORDS, &en_cut, &cut_one).1,
-            )
-        });
-        assert!(!open(&named.0), "{:?}", named.0);
-        assert!(open(&named.1), "{:?}", named.1);
-    }
     let off = &daneel_i18n::rowmenu::IS_OFF;
     let en = [place(&off.en.replace("{0}", "host-b"))];
     let found = cuts(
@@ -816,6 +758,9 @@ fn the_reading_drops_only_what_is_not_drawn(l: Lang) {
         let got = row(kept, &words);
         assert!(got.contains(kept), "{got:?}");
     }
+    // two cuts in one row: both starts go
+    let got = row("/ filter by ho… · aski…", &words);
+    assert!(!got.contains("filter") && !got.contains("aski"), "{got:?}");
     let got = row(&format!("X{}", pv::ORDER_ALL.of(l)), &[]);
     assert!(
         got.contains(pv::ORDER_SHORT.of(l).trim()) && !got.contains(pv::ORDER_ALL.of(l).trim()),
@@ -1253,7 +1198,9 @@ fn read(f: &Frame, words: &[&str]) -> String {
     let mut out = String::new();
     for row in plain(f).lines() {
         let mut row = row.trim().to_owned();
-        if let Some(end) = row.find('…') {
+        let mut from = 0;
+        while let Some(end) = row[from..].find('…').map(|i| from + i) {
+            from = end + '…'.len_utf8();
             let before = &row[..end];
             let cut = before.char_indices().map(|(i, _)| i).find(|&i| {
                 let start = &before[i..];
@@ -1269,6 +1216,7 @@ fn read(f: &Frame, words: &[&str]) -> String {
                     .any(|w| w.ends_with('…') && row[i..].starts_with(w))
             }) {
                 row.replace_range(i..end, "");
+                from = i + '…'.len_utf8();
             }
         }
         for t in [&pv::ORDER_ALL, &pv::ORDER_MID] {
@@ -1385,6 +1333,7 @@ fn words() -> &'static Surface {
     ] {
         with(&pv::FILTER_COUNT, "FILTER_COUNT", &[shown, of]);
     }
+    with(&pv::MISSED_COUNT, "MISSED_COUNT", &["0"]);
     with(&pv::MISSED_COUNT, "MISSED_COUNT", &["5"]);
     with(&pv::MISSED_FOOTER, "MISSED_FOOTER", &["5"]);
     // the state's words are not the table's yet: the same in each language
@@ -1453,6 +1402,13 @@ fn words() -> &'static Surface {
                 .replace("{1}", &online.to_string())
         }));
     }
+    // other tables' words that the panel draws: checked where it draws them, and each holds an "open" or a "go" of its own
+    for (id, t) in [
+        ("NOTHING_OPEN", &daneel_i18n::client::NOTHING_OPEN),
+        ("GO_TO_IT", &daneel_i18n::newsession::GO_TO_IT),
+    ] {
+        entries.push(filled(id, |l| t.of(l).to_owned()));
+    }
     // the rest as they are (one with a slot that nothing above writes out goes through `forms`, and `unseen` says it if no place has it)
     for e in all.entries {
         if !INSIDE.contains(&e.id) && !entries.iter().any(|w| w.id == e.id) {
@@ -1481,6 +1437,128 @@ fn words() -> &'static Surface {
         entries: entries.leak(),
         plurals: plurals.leak(),
     }))
+}
+
+/// Where a slotted template, cut at its slots into `parts`, ends in `text` from `at` (just after parts[0]): each slot a run of
+/// non-blanks, the longest that lets the rest match.
+fn slot_end(text: &str, at: usize, parts: &[&str]) -> Option<usize> {
+    let Some((next, rest)) = parts.split_first() else {
+        return Some(at);
+    };
+    let run = text[at..].find([' ', '…']).map_or(text.len(), |i| at + i);
+    if next.is_empty() {
+        // the template ends in the slot
+        return (run > at).then_some(run);
+    }
+    (at..=run)
+        .rev()
+        .filter(|&i| text.is_char_boundary(i) && text[i..].starts_with(next))
+        .find_map(|i| slot_end(text, i + next.len(), rest))
+}
+
+/// The guard of `words`' values written by hand: every instance of a slotted text of the panel's table that an English place draws is one
+/// of the forms of `s`, or lies inside one ("5m ago" in "stale, seen 5m ago"). Another value would be checked in no language.
+fn unfilled(s: &Surface, en: &[Place]) -> Vec<String> {
+    let mut all = forms(s, Lang::En, &VALUES);
+    // no slot, but a name after it, which reads as ON_HOST
+    let here = format!("{}host-a", daneel_i18n::panelview::YOU_ARE_ON.en);
+    all.push(("YOU_ARE_ON", 0, here));
+    let known: HashSet<&str> = all.iter().map(|f| f.2.as_str()).collect();
+    let mut out = Vec::new();
+    for e in daneel_i18n::panelview::WORDS.entries {
+        if daneel_i18n::slots(e.t.en) == 0 {
+            continue;
+        }
+        // the literals between the slots, adjacent slots as one ({0}{1}: the second may be empty); the first and last may be empty
+        let cut: Vec<&str> =
+            e.t.en
+                .split('{')
+                .enumerate()
+                .map(|(i, p)| if i == 0 { p } else { &p[2..] })
+                .collect();
+        let last = cut.len() - 1;
+        let parts: Vec<&str> = cut
+            .iter()
+            .enumerate()
+            .filter(|(i, p)| *i == 0 || *i == last || !p.is_empty())
+            .map(|(_, p)| *p)
+            .collect();
+        // a template that starts with a slot is found by its next literal, and starts at that word
+        let lead = parts[0].is_empty();
+        let anchor = if lead { parts[1] } else { parts[0] };
+        for (text, _, place) in en {
+            if !parts.iter().all(|p| text.contains(p)) {
+                continue;
+            }
+            for (i, _) in text.match_indices(anchor) {
+                let (start, end) = if lead {
+                    let start = text[..i].rfind(' ').map_or(0, |b| b + 1);
+                    if start == i {
+                        continue;
+                    }
+                    (start, slot_end(text, i + anchor.len(), &parts[2..]))
+                } else {
+                    if text[..i].ends_with(char::is_alphanumeric)
+                        && anchor.starts_with(char::is_alphanumeric)
+                    {
+                        continue;
+                    }
+                    (i, slot_end(text, i + anchor.len(), &parts[1..]))
+                };
+                let Some(end) = end else {
+                    continue;
+                };
+                let drawn = &text[start..end];
+                // a cut one is not an instance
+                if text[end..].starts_with('…')
+                    || known.contains(drawn)
+                    || all.iter().any(|(_, _, f)| {
+                        f.len() > drawn.len()
+                            && text
+                                .match_indices(f.as_str())
+                                .any(|(a, m)| a <= start && end <= a + m.len())
+                    })
+                {
+                    continue;
+                }
+                let said = format!("{}: {drawn:?}", e.id);
+                if !out.iter().any(|o: &String| o.starts_with(&said)) {
+                    out.push(format!("{said} at {place}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// HOSTS_LABEL is cut_ok, the footer's last hint dropped whole where it has no room; from this width it has room in every language, so a
+/// hint never drawn does not pass. Returns how many places were looked at, and where it is missing.
+fn hosts_hint_missing(l: Lang, en: &[Place], there: &[Place]) -> (usize, Vec<String>) {
+    const WIDE: usize = 100;
+    let hint = |l| {
+        format!(
+            "{} {}",
+            daneel_core::theme::glyph("←→"),
+            daneel_i18n::panelview::HOSTS_LABEL.of(l)
+        )
+    };
+    let (in_en, in_l) = (hint(Lang::En), hint(l));
+    let (mut looked, mut missing) = (0, Vec::new());
+    for ((e, _, place), (t, _, _)) in en.iter().zip(there) {
+        // "NAME WxH KEYS"; the screen under the smallest has no footer
+        let width = place
+            .rsplit(' ')
+            .nth(1)
+            .and_then(|size| size.split_once('x'))
+            .and_then(|(w, _)| w.parse::<usize>().ok());
+        if width.is_some_and(|w| w >= WIDE) && e.contains(&in_en) {
+            looked += 1;
+            if !t.contains(&in_l) {
+                missing.push(place.clone());
+            }
+        }
+    }
+    (looked, missing)
 }
 
 /// No place draws these: the preview's error is what a look at this machine's pane failed with, and `Panel::look` takes a type the crate
@@ -1596,14 +1674,61 @@ pub fn surfaces(l: Lang) {
     looked.extend(whole(l, bare, &|| message_places(msgs, false)));
     unseen(msgs, &looked, UNSEEN_MESSAGES);
     let words = words();
-    let looked = beside(
-        &[
-            &daneel_i18n::client::NOTHING_OPEN,
-            &daneel_i18n::newsession::GO_TO_IT,
-        ],
-        || whole(l, words, &|| word_places(words)),
-    );
+    // the places of both languages, kept for the two checks after `whole`
+    let (en, there) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
+    let looked = whole(l, words, &|| {
+        let places = word_places(words);
+        let keep = if daneel_i18n::now() == Lang::En {
+            &en
+        } else {
+            &there
+        };
+        keep.borrow_mut().clone_from(&places);
+        places
+    });
     unseen(words, &looked, UNSEEN_WORDS);
+    let (en, there) = (en.into_inner(), there.into_inner());
+    let found = unfilled(words, &en);
+    assert!(
+        found.is_empty(),
+        "drawn with a value `words` does not fill:\n{}",
+        found.join("\n")
+    );
+    // its negative: the list without one value reports it
+    let mut fewer: Vec<daneel_i18n::Entry> = Vec::new();
+    for e in words.entries.iter().filter(|e| e.t.en != "missed · 0") {
+        fewer.push(daneel_i18n::Entry {
+            id: e.id,
+            t: e.t,
+            same: e.same,
+            cut_ok: e.cut_ok,
+            cut_with_line: e.cut_with_line,
+            note: e.note,
+        });
+    }
+    let fewer = Surface {
+        name: words.name,
+        entries: fewer.leak(),
+        plurals: words.plurals,
+    };
+    let found = unfilled(&fewer, &en);
+    // (the footer's "missed {0}" reads the orphaned "missed ·" too)
+    assert!(
+        found
+            .iter()
+            .any(|f| f.starts_with("MISSED_COUNT: \"missed · 0\"")),
+        "{found:?}"
+    );
+    let (wide, missing) = hosts_hint_missing(l, &en, &there);
+    assert!(wide > 0 && missing.is_empty(), "{wide}: {missing:?}");
+    // its negative: a language that never draws the hint is found at every one of those places
+    let label = daneel_i18n::panelview::HOSTS_LABEL.of(l);
+    let dropped: Vec<Place> = there
+        .iter()
+        .map(|(f, bare, place)| (f.replace(label, ""), bare.clone(), place.clone()))
+        .collect();
+    let (again, missing) = hosts_hint_missing(l, &en, &dropped);
+    assert!(again == wide && missing.len() == wide, "{again} {wide}");
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(

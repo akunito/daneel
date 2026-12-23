@@ -48,6 +48,17 @@ pub static TERMS: &[Term] = &[
         note: "Daneel's panel (the command stays `daneel panel`)",
     },
     Term {
+        id: "STALE",
+        en: &["stale"],
+        es: &["obsolet*"],
+        // "nieaktualne" is cut at the panel row's right edge where "stale, seen {0} ago" is whole: "stare" (what is shown is old) everywhere;
+        // the word itself, not a stem: "star" is in the English "start" of the Spanish review list's head
+        pl: &["stare"],
+        own: false,
+        except: &[],
+        note: "a host silent for a while: what is shown of it is old",
+    },
+    Term {
         id: "SNOOZE",
         en: &["snooz*"],
         es: &["pospon*", "pospón", "pospuest*"],

@@ -11,7 +11,7 @@ crate::texts! {
     /// the title while the missed list is open; {0}: how many
     MISSED_COUNT = "missed · {0}", "perdidos · {0}", "nieodebrane · {0}";
     /// the title while the service has not said what waits
-    ASKING_TITLE = "asking…", "preguntando…", "pyta…";
+    ASKING_TITLE = "asking…", "preguntando…", "odpytywanie…";
     /// the title of a narrow panel while it is not known what waits
     NOT_KNOWN = "not known", "desconocido", "nieznane";
     /// the title while it is not known what waits
@@ -31,17 +31,17 @@ crate::texts! {
     /// the list when no host is configured
     NO_MACHINES = "no machines", "sin equipos", "brak komputerów";
     /// the heading of the queue's waiting rows
-    NEED_YOU_HEADING = "NEED YOU", "TE NECESITA", "CZEKA";
+    NEED_YOU_HEADING = "NEED YOU", "TE NECESITAN", "CZEKAJĄ";
     /// after the queue's heading, widest: the order, with the state names and where the snoozed ones go
     ORDER_ALL = " · asks, errors, done · oldest first in each · snoozed last", " · pregunta, errores, hecho · el más antiguo primero en cada · pospuesto al final", " · pyta, błędy, zrobione · najstarsze najpierw w każdej · odłożone na końcu";
     /// after the queue's heading, middle width
-    ORDER_MID = " · asks, errors, done · oldest first", " · pregunta, errores, hecho · el más antiguo primero", " · pyta, błędy, zrobione · najstarsze najpierw";
+    ORDER_MID = " · asks, errors, done · oldest first", " · pregunta, errores, hecho · antiguos primero", " · pyta, błędy, zrobione · najstarsze najpierw";
     /// after the queue's heading, shortest
     ORDER_SHORT = " · oldest first", " · por edad", " · najstarsze";
     /// the missed list when nothing was missed
     NOTHING_MISSED = "nothing missed", "nada perdido", "nic nieodebranego";
     /// a missed entry whose pane is gone; {0}: its kind (asks, error, done)
-    GONE_AFTER = "{0} · gone", "{0} · fuera", "{0} · brak";
+    GONE_AFTER = "{0} · gone", "{0} · fuera", "{0} · nie ma";
     /// a missed entry whose state changed since; {0}: its kind, {1}: its state now
     NOW_AFTER = "{0} · now {1}", "{0} · ya {1}", "{0} · już {1}";
     /// the banner when no host answers
@@ -55,9 +55,9 @@ crate::texts! {
     /// the filter matched nothing and no host has answered
     NO_HOST_ANSWERED_YET = "No host has answered yet.", "Ningún equipo ha respondido todavía.", "Żaden komputer jeszcze nie odpowiedział.";
     /// why only a host's last snapshot was searched: it is tried again
-    WHY_RECONNECTING = "is reconnecting", "reconectando", "ponowne łączenie";
+    WHY_RECONNECTING = "is reconnecting", "se reconecta", "łączy się";
     /// why only a host's last snapshot was searched: a login or key needs a person
-    WHY_NEEDS_A_PERSON = "needs a person", "necesita a una persona", "wymaga osoby";
+    WHY_NEEDS_A_PERSON = "needs a person", "necesita a una persona", "wymaga człowieka";
     /// why only a host's last snapshot was searched: it has not answered yet
     WHY_NOT_KNOWN_YET = "is not known yet", "aún no se conoce", "jeszcze nieznany";
     /// the filter matched nothing, per host; {0}: the host, {1}: why (WHY_*)
@@ -81,9 +81,9 @@ crate::texts! {
     /// a list narrowed to a host that matches nothing
     NOTHING_MATCHES_HERE = "nothing matches", "nada coincide", "nic nie pasuje";
     /// a row of a host that has not answered; {0}: how long ago (age units)
-    STALE_SEEN_AGO = "stale, seen {0} ago", "antiguo, hace {0}", "stare, sprzed {0}";
+    STALE_SEEN_AGO = "stale, seen {0} ago", "obsoleto, hace {0}", "stare, sprzed {0}";
     /// appended to a stale host's row where the right edge did not say it
-    STALE_APPEND = " · stale", " · antiguo", " · stare";
+    STALE_APPEND = " · stale", " · obsoleto", " · stare";
     /// a row's age when its last output is under a minute
     AGE_NOW = "now", "ahora", "teraz";
     /// the detail line, when the last output is under a minute
@@ -105,8 +105,7 @@ crate::texts! {
     /// a healthy host's heading; {0}: how long ago (age units)
     AGO_AFTER = "{0} ago", "hace {0}", "{0} temu";
     /// a healthy host's heading without a tmux server
-    NO_TMUX_SERVER = "no tmux server", "sin tmux", "brak tmux";
-    /// a calm host's heading with nothing open
+    NO_TMUX_SERVER = "no tmux server", "tmux apagado", "tmux wyłączony";
     /// the preview header when there is no pane to show
     PREVIEW = "preview", "vista previa", "podgląd";
     /// the preview header; {0}: the host
@@ -117,9 +116,8 @@ crate::texts! {
     LOOKING = "looking…", "consultando…", "sprawdzanie…";
     /// the row menu's footer, when its keys work on the list too
     KEYS_WORK_ON_LIST = "keys work on the list too", "teclas válidas en la lista", "te klawisze też na liście";
-    /// the missed list's footer, after the open key
     /// the missed list's footer, after the arrows
-    CHOOSE_HINT = "choose", "elegir", "wybór";
+    CHOOSE_HINT = "choose", "elegir", "wybierz";
     /// the missed list's footer, after the back key
     BACK_HINT = "back", "atrás", "wróć";
     /// a calm panel's footer, after the new-session key
@@ -150,7 +148,7 @@ crate::texts! {
     /// a pane whose command is a shell, its row's words
     SHELL [same] = "shell", "shell", "shell";
     /// a snoozed row under 80 columns; {0}: the hour, {1}: the minute (both padded)
-    SNOOZED_BACK = "snoozed · back {0}:{1}", "pospuesto · {0}:{1}", "odłożone · o {0}:{1}";
+    SNOOZED_BACK = "snoozed · back {0}:{1}", "pospuesto · {0}:{1}", "odłożone do {0}:{1}";
     /// a snoozed row; {0}: the state's word, {1}: its why, {2}: minutes left, {3}: the hour, {4}: the minute, {5}: the title
     SNOOZED_LEFT = "{0}{1} · snoozed {2} m, back at {3}:{4} · {5}", "{0}{1} · pospuesto {2} min, vuelve a las {3}:{4} · {5}", "{0}{1} · odłożone {2} min, z powrotem o {3}:{4} · {5}";
     /// under the minimum size; {0}: width, {1}: height, {2}: MIN width, {3}: MIN height
@@ -160,7 +158,7 @@ crate::texts! {
     @plural NEED_YOU_COUNT "the title; {0}: how many panes wait" = ["{0} needs you", "{0} need you"], ["{0} te necesita", "{0} te necesitan"], ["{0} czeka", "{0} czekają", "{0} czeka"];
     @plural HOSTS_ONLY "the title, when every host is online; {0}: how many hosts" = [" · {0} host", " · {0} hosts"], [" · {0} equipo", " · {0} equipos"], [" · {0} komputer", " · {0} komputery", " · {0} komputerów"];
     @plural HOSTS_AND_ONLINE "the title's counts; {0}: how many hosts, {1}: how many online" = [" · {0} host · {1} online", " · {0} hosts · {1} online"], [" · {0} equipo · {1} en línea", " · {0} equipos · {1} en línea"], [" · {0} komputer · {1} online", " · {0} komputery · {1} online", " · {1} z {0} online"];
-    @plural SEARCHED_ON "the filter matched nothing, what was searched; {0}: how many hosts" = ["Searched host, tab, folder, program, state and title on {0} host.", "Searched host, tab, folder, program, state and title on {0} hosts."], ["Buscado equipo, pestaña, carpeta, programa, estado y título en {0} equipo.", "Buscado equipo, pestaña, carpeta, programa, estado y título en {0} equipos."], ["Przeszukano {0} komputer: komputer, kartę, folder, program, stan i tytuł.", "Przeszukano {0} komputery: komputer, kartę, folder, program, stan i tytuł.", "Przeszukano {0} komputerów: komputer, kartę, folder, program, stan i tytuł."];
+    @plural SEARCHED_ON "the filter matched nothing, what was searched; {0}: how many hosts" = ["Searched host, tab, folder, program, state and title on {0} host.", "Searched host, tab, folder, program, state and title on {0} hosts."], ["Se buscó equipo, pestaña, carpeta, programa, estado y título en {0} equipo.", "Se buscó equipo, pestaña, carpeta, programa, estado y título en {0} equipos."], ["Przeszukano {0} komputer: komputer, kartę, folder, program, stan i tytuł.", "Przeszukano {0} komputery: komputer, kartę, folder, program, stan i tytuł.", "Przeszukano {0} komputerów: komputer, kartę, folder, program, stan i tytuł."];
     @plural TABS_NO_AGENT "a calm host's heading; {0}: how many tabs" = ["{0} tab · no agent in it", "{0} tabs · no agent in them"], ["{0} pestaña · sin agente", "{0} pestañas · sin agente"], ["{0} karta · bez agenta", "{0} karty · bez agenta", "{0} kart · bez agenta"];
     @plural LAST_LINES "the preview header; {0}: how many lines" = [" · last {0} lines", " · last {0} lines"], [" · última {0} línea", " · últimas {0} líneas"], [" · ostatnia {0} linia", " · ostatnie {0} linie", " · ostatnich {0} linii"];
     @plural LAST_LINES_CHOSEN "the preview header of another machine's pane; {0}: how many lines" = [" · last {0} lines, as it was when chosen", " · last {0} lines, as it was when chosen"], [" · última {0} línea, como estaba al elegirla", " · últimas {0} líneas, como estaban al elegirlas"], [" · ostatnia {0} linia, taka, jaka była przy wyborze", " · ostatnie {0} linie, takie, jakie były przy wyborze", " · ostatnich {0} linii, takich, jakie były przy wyborze"];

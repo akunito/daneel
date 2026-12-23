@@ -1701,19 +1701,23 @@ impl Panel {
             let x = f.put(x, y, k, head_style(), w);
             f.put(x + 1, y, label, faint_style(), w)
         };
-        for (k, label) in [
+        // told apart by place: two translations may be one word
+        const OPEN: usize = 0;
+        const FILTER: usize = 2;
+        const KEYS: usize = 3;
+        for (i, (k, label)) in [
             (&open, open_label),
             (&menu, menu_label),
             (&filter, filter_label),
             (&help, keys_label),
-        ] {
-            if k.is_empty() || (label == filter_label && !all) {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if k.is_empty() || (i == FILTER && !all) {
                 continue;
             }
-            if label != keys_label
-                && label != open_label
-                && x + pair(k, label) + 3 + pair(&help, keys_label) > w
-            {
+            if i != KEYS && i != OPEN && x + pair(k, label) + 3 + pair(&help, keys_label) > w {
                 continue;
             }
             x = one(f, x, k, label);
