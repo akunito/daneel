@@ -102,6 +102,8 @@
           ./nix/settings-defaults.json
           # The view tab's header for pane.nix (crates/daneel-client/src/bar.rs's VIEW_HEADER keeps it in step).
           ./nix/view-header.txt
+          # The tmux side's English words for nix/tmux/texts.nix (crates/daneel-client/src/texts.rs keeps it in step with daneel-i18n).
+          ./nix/tmux-texts.json
           # The hooks of shown = seen for bar.nix (crates/daneel-client/src/bar.rs's SEEN_HOOKS keeps it in step).
           ./nix/seen-hooks.conf
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
@@ -694,6 +696,27 @@
           tmux-bar-timing = (tmuxBarOn "tmux-bar-timing" [ tools.tmux ]).overrideAttrs (_: { BAR_CHECK_TIMING = "1"; });
           # the candidate's (candidateChecks: not in the gate)
           tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
+
+          # nix/tmux/texts.nix at evaluation: a label is its English where nothing is published, a typo in an id or a slot count, a
+          # composition the width test does not know, a quote in a slot format and a format of 8191 bytes each fail evaluation.
+          tmux-texts =
+            let
+              t = import ./nix/tmux/texts.nix { inherit lib; };
+              p = import ./nix/tmux/texts.nix { inherit lib; plain = true; };
+              fails = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
+              long = n: lib.concatStrings (builtins.genList (_: "x") n);
+            in
+            assert t.label "close_pane" [ ] == "#{?@dnl_t_close_pane,#{E:@dnl_t_close_pane},Close pane}";
+            assert t.label "pane_title" [ "#{pane_index}" ] == "#{?@dnl_t_pane_title,#{E:@dnl_t_pane_title},pane #{pane_index}}";
+            assert p.label "pane_title" [ "#{pane_index}" ] == "pane #{pane_index}" && p.item "pane" [ "swap_with" "why_view" ] == "Swap with… · a view";
+            assert t.item "pane" [ "close_pane" "why_view" ] == "${t.label "close_pane" [ ]} · ${t.label "why_view" [ ]}";
+            assert !(fails (t.label "close_pane" [ ])) && fails (t.label "nope" [ ]) && fails (t.label "pane_title" [ ]) && fails (t.label "close_pane" [ "x" ]);
+            assert fails (t.item "pane" [ "close_pane" "why_on_screen" ]) && fails (t.item "nowhere" [ "close_pane" ]);
+            assert t.slotLines { pane_title = [ "#{pane_index}" ]; } == [ "set -g @dnl_s_pane_title_0 '#{pane_index}'" "set -g @dnl_s_undo 'set -gu @dnl_s_pane_title_0 ; set -gu @dnl_s_undo'" ];
+            assert fails (t.slotLines { pane_title = [ "it's" ]; }) && fails (t.slotLines { close_pane = [ "x" ]; });
+            assert t.fits "a" (long 8190) == long 8190 && fails (t.fits "a" (long 8191));
+            assert builtins.elem "close_pane" t.ids && builtins.length t.undoLines == 2;
+            pkgs.runCommand "tmux-texts" { } "touch $out";
 
           # The bar's colours are theme.rs's, and the Rust surfaces have none of their own. It can fail: a token that differs, a colour that is no
           # token, a sequence's R;G;B that is none, a colour literal in the TUI.

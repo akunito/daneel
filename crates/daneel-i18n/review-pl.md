@@ -19,7 +19,7 @@ A word ending in * stands for any ending of it.
 | SNOOZE | snooz* | odłóż, odłoż* | to hide what waits for some minutes |
 | UNSNOOZE | unsnooz* | przywróć, przywróc* | to end a snooze before its time |
 | KILL | kill* | zabij* | to end a tab, or a pane, and what runs in it (tmux's kill-window, kill-pane; in a pill's menu it asks first when something would be lost, as the README says) |
-| CLOSE_PANE | close pane, close panes | zamknij panel* | the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says) |
+| CLOSE_PANE | close pane, close panes | zamknij panel*, zamknąć panel* | the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says) |
 | RESPAWN | respawn* | restartuj* | to start a dead pane's command again |
 | PEEK | peek* | zerknij* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | tylko podgląd | another machine's pane in a tab that types nothing until i |
@@ -938,3 +938,22 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | NO_SERVER_ID | its tmux said no server id | jego tmux nie podał id serwera | the new session dialog (from the bar, the palette or the panel) |
 | NOT_OPENED_HERE |  · not opened here: {0} |  · nie otwarto tutaj: {0} | the new session dialog (from the bar, the palette or the panel): after CREATED_ON; {0}: why |
 | ESC_CLOSES | esc closes | esc zamyka | the new session dialog (from the bar, the palette or the panel): after what was said and " · " |
+| PANE_TITLE | pane {0} | panel {0} | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the pane menu's title, before " · program · folder"; {0}: the pane's index |
+| PANE_CLICKS_GO_TO_APP | Clicks go to the app | Kliki do aplikacji | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item; a tick follows it when on |
+| APP_TAKES_NO_CLICKS | The app takes no clicks | Aplikacja bez klików | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, dim: the program does not ask for the mouse |
+| WHY_ON_SCREEN | on the screen | na ekranie | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after "Peek · " (dim): why it cannot be done |
+| PANE_SWAP_WITH | Swap with… | Zamień z… | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: the next choice is the pane to swap with |
+| WHY_VIEW | a view | widok | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after a dim item and " · ": the tab shows another machine's pane |
+| WHY_ONE_PANE | one pane | jeden panel | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after a dim item and " · ": the window has one pane |
+| PANE_SPLIT | Split ▸ | Podziel ▸ | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item that opens the submenu |
+| BREAK_OUT_TO_TAB | Break out to a tab | Wydziel do karty | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: this pane goes to a tab of its own |
+| BREAK_OUT | Break out | Wydziel | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, dim, before " · why" |
+| CLOSE_PANE | Close pane | Zamknij panel | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item (asks first when something would be lost) |
+| SPLIT_TITLE | split pane {0} | panel {0} na 2 | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the Split submenu's title; {0}: the pane's index |
+| SPLIT_RIGHT | Right | Po prawej | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: Split submenu: where the new pane goes |
+| SPLIT_BELOW | Below | Poniżej | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: Split submenu: where the new pane goes |
+| SPLIT_LEFT | Left | Po lewej | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: Split submenu: where the new pane goes |
+| SPLIT_ABOVE | Above | Powyżej | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: Split submenu: where the new pane goes |
+| CLOSE_PANE_Q | close pane {0}? | zamknąć panel {0}? | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the question's title before a pane is closed; {0}: the pane's index |
+| PANE_CLOSE | Close | Zamknij | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the question's item that closes |
+| KEEP_IT | Keep it | Zostaw | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the question's item that does nothing |

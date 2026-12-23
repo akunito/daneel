@@ -78,7 +78,8 @@ pub static TERMS: &[Term] = &[
         id: "CLOSE_PANE",
         en: &["close pane", "close panes"],
         es: &["cerrar panel*"],
-        pl: &["zamknij panel*"],
+        // "zamknąć": the infinitive a question takes
+        pl: &["zamknij panel*", "zamknąć panel*"],
         own: false,
         except: &[],
         note: "the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says)",

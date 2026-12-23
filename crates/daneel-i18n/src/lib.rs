@@ -23,6 +23,7 @@ pub mod palette;
 pub mod rowmenu;
 pub mod settings;
 pub mod setup;
+pub mod tmux;
 
 /// Every surface, for the tests and the review list.
 pub static SURFACES: &[&Surface] = &[
@@ -43,6 +44,7 @@ pub static SURFACES: &[&Surface] = &[
     &own::OWN,
     &setup::SETUP,
     &newsession::NEW_SESSION,
+    &tmux::TMUX,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

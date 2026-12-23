@@ -28,6 +28,7 @@ mod pulse;
 mod service;
 mod start;
 mod status;
+pub mod texts;
 pub mod toast;
 
 pub use bar::{

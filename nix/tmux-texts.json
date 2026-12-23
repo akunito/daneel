@@ -1,0 +1,30 @@
+{
+  "texts": {
+    "pane_title": {"en": "pane {0}", "slots": 1, "kind": "nix"},
+    "clicks_go_to_app": {"en": "Clicks go to the app", "slots": 0, "kind": "none"},
+    "app_takes_no_clicks": {"en": "The app takes no clicks", "slots": 0, "kind": "none"},
+    "peek": {"en": "Peek", "slots": 0, "kind": "none"},
+    "why_on_screen": {"en": "on the screen", "slots": 0, "kind": "none"},
+    "swap_with": {"en": "Swap with…", "slots": 0, "kind": "none"},
+    "why_view": {"en": "a view", "slots": 0, "kind": "none"},
+    "why_one_pane": {"en": "one pane", "slots": 0, "kind": "none"},
+    "split": {"en": "Split ▸", "slots": 0, "kind": "none"},
+    "break_out_to_tab": {"en": "Break out to a tab", "slots": 0, "kind": "none"},
+    "break_out": {"en": "Break out", "slots": 0, "kind": "none"},
+    "close_pane": {"en": "Close pane", "slots": 0, "kind": "none"},
+    "split_title": {"en": "split pane {0}", "slots": 1, "kind": "nix"},
+    "split_right": {"en": "Right", "slots": 0, "kind": "none"},
+    "split_below": {"en": "Below", "slots": 0, "kind": "none"},
+    "split_left": {"en": "Left", "slots": 0, "kind": "none"},
+    "split_above": {"en": "Above", "slots": 0, "kind": "none"},
+    "close_pane_q": {"en": "close pane {0}?", "slots": 1, "kind": "nix"},
+    "close": {"en": "Close", "slots": 0, "kind": "none"},
+    "keep_it": {"en": "Keep it", "slots": 0, "kind": "none"}
+  },
+  "places": {
+    "pane": [["clicks_go_to_app"], ["app_takes_no_clicks"], ["peek", "why_on_screen"], ["swap_with"], ["swap_with", "why_view"], ["swap_with", "why_one_pane"], ["split"], ["split", "why_view"], ["break_out_to_tab"], ["break_out", "why_view"], ["break_out", "why_one_pane"], ["close_pane"], ["close_pane", "why_view"]],
+    "split_title": [["split_title"]],
+    "split": [["split_right"], ["split_below"], ["split_left"], ["split_above"]],
+    "question": [["close_pane_q"], ["close"], ["keep_it"]]
+  }
+}
