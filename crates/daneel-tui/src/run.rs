@@ -378,11 +378,12 @@ pub fn run(
                                 on,
                             }));
                             panel.say(match done {
-                                Ok(()) if on => format!(
-                                    "snoozed for {minutes} minutes: off the queue, still shown"
-                                )
-                                .into(),
-                                Ok(()) => Cow::Borrowed("back in the queue"),
+                                Ok(()) if on => Cow::Owned(
+                                    daneel_i18n::panel::SNOOZED_FOR
+                                        .fill(&[&minutes])
+                                        .to_string(),
+                                ),
+                                Ok(()) => Cow::Borrowed(daneel_i18n::panel::BACK_IN_QUEUE.get()),
                                 Err(why) => why,
                             })
                         }
@@ -393,12 +394,12 @@ pub fn run(
                                     pane,
                                     command,
                                 }));
-                                panel.say("seen: it no longer waits");
+                                panel.say(daneel_i18n::panel::SEEN_NO_LONGER_WAITS.get());
                             }
                             // audit: nothing changed, nothing to undo
                             Ok(None) => {
                                 panel.did(None);
-                                panel.say("it is not done any more");
+                                panel.say(daneel_i18n::panel::NOT_DONE_ANY_MORE.get());
                             }
                             Err(why) => {
                                 panel.did(None);
@@ -409,7 +410,7 @@ pub fn run(
                             match own::rename(&mine, server, pane, &name) {
                                 Ok(was) => {
                                     panel.did(Some(Undo::Rename { server, pane, was }));
-                                    panel.say("renamed");
+                                    panel.say(daneel_i18n::panel::RENAMED.get());
                                 }
                                 Err(why) => {
                                     panel.did(None);
@@ -427,8 +428,13 @@ pub fn run(
                             let minutes = if on { 0 } else { mine.snooze_minutes };
                             panel.say(
                                 match snooze(&mine, &service, &host, server, pane, minutes) {
-                                    Ok(()) if on => Cow::Borrowed("undone: back in the queue"),
-                                    Ok(()) => format!("snoozed again, {minutes} min").into(),
+                                    Ok(()) if on => Cow::Borrowed(
+                                        daneel_i18n::panel::UNDONE_BACK_IN_QUEUE.get(),
+                                    ),
+                                    Ok(()) => daneel_i18n::panel::SNOOZED_AGAIN
+                                        .fill(&[&minutes])
+                                        .to_string()
+                                        .into(),
                                     Err(why) => {
                                         Cow::Owned(errors::NOT_UNDONE.fill(&[&why]).to_string())
                                     }
@@ -440,14 +446,22 @@ pub fn run(
                             pane,
                             command,
                         }) => panel.say(match own::unseen(&mine, server, pane, &command) {
-                            Ok(()) => Cow::Borrowed("undone: done again"),
+                            Ok(()) => Cow::Borrowed(daneel_i18n::panel::UNDONE_DONE_AGAIN.get()),
                             Err(why) => Cow::Owned(errors::NOT_UNDONE.fill(&[&why]).to_string()),
                         }),
                         Then::Undo(Undo::Rename { server, pane, was }) => {
                             panel.say(match own::rename_back(&mine, server, pane, &was) {
-                                Ok(true) => Cow::Borrowed("undone: tmux names it again"),
-                                Ok(false) => Cow::Owned(format!("undone: {} again", was.name)),
-                                Err(why) => Cow::Owned(format!("not undone: {why}")),
+                                Ok(true) => {
+                                    Cow::Borrowed(daneel_i18n::panel::UNDONE_TMUX_NAMES.get())
+                                }
+                                Ok(false) => Cow::Owned(
+                                    daneel_i18n::panel::UNDONE_NAMED
+                                        .fill(&[&was.name])
+                                        .to_string(),
+                                ),
+                                Err(why) => {
+                                    Cow::Owned(errors::NOT_UNDONE.fill(&[&why]).to_string())
+                                }
                             })
                         }
                         // panel item 5: another machine's pane, over the person's own ssh; it blocks, so it is said first (as Export)
@@ -462,7 +476,11 @@ pub fn run(
                                 panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
-                            panel.say(format!("marking seen on {}…", panel.label(&host)));
+                            panel.say(
+                                daneel_i18n::panel::MARKING_SEEN_ON
+                                    .fill(&[&panel.label(&host)])
+                                    .to_string(),
+                            );
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
@@ -504,7 +522,11 @@ pub fn run(
                                 panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
-                            panel.say(format!("renaming on {}…", panel.label(&host)));
+                            panel.say(
+                                daneel_i18n::panel::RENAMING_ON
+                                    .fill(&[&panel.label(&host)])
+                                    .to_string(),
+                            );
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
@@ -548,7 +570,11 @@ pub fn run(
                                 );
                                 continue;
                             };
-                            panel.say(format!("undoing on {}…", panel.label(&host)));
+                            panel.say(
+                                daneel_i18n::panel::UNDOING_ON
+                                    .fill(&[&panel.label(&host)])
+                                    .to_string(),
+                            );
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
@@ -558,10 +584,10 @@ pub fn run(
                             ) {
                                 Ok(true) => {
                                     let _ = daneel_client::connect_now(&mine, &service, &host);
-                                    Cow::Borrowed("undone: done again")
+                                    Cow::Borrowed(daneel_i18n::panel::UNDONE_DONE_AGAIN.get())
                                 }
                                 Ok(false) => {
-                                    Cow::Borrowed("not undone: it has changed since: left as it is")
+                                    Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_CHANGED.get())
                                 }
                                 Err(e) => Cow::Owned(
                                     errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
@@ -583,7 +609,11 @@ pub fn run(
                                 );
                                 continue;
                             };
-                            panel.say(format!("undoing on {}…", panel.label(&host)));
+                            panel.say(
+                                daneel_i18n::panel::UNDOING_ON
+                                    .fill(&[&panel.label(&host)])
+                                    .to_string(),
+                            );
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let id = format!("{}-{}", server.pid, server.start_time);
@@ -593,15 +623,19 @@ pub fn run(
                             ) {
                                 Ok(Some(true)) => {
                                     let _ = daneel_client::connect_now(&mine, &service, &host);
-                                    Cow::Borrowed("undone: tmux names it again")
+                                    Cow::Borrowed(daneel_i18n::panel::UNDONE_TMUX_NAMES.get())
                                 }
                                 Ok(Some(false)) => {
                                     let _ = daneel_client::connect_now(&mine, &service, &host);
-                                    Cow::Owned(format!("undone: {} again", was.old))
+                                    Cow::Owned(
+                                        daneel_i18n::panel::UNDONE_NAMED
+                                            .fill(&[&was.old])
+                                            .to_string(),
+                                    )
                                 }
-                                Ok(None) => Cow::Borrowed(
-                                    "not undone: its tab has changed since: left as it is",
-                                ),
+                                Ok(None) => {
+                                    Cow::Borrowed(daneel_i18n::panel::NOT_UNDONE_TAB_CHANGED.get())
+                                }
                                 Err(e) => Cow::Owned(
                                     errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
                                 ),
@@ -609,7 +643,9 @@ pub fn run(
                             panel.say(said);
                         }
                         Then::Copy(id) => match own::copy(&mine, &id) {
-                            Ok(()) => panel.say(format!("copied: {id}")),
+                            Ok(()) => {
+                                panel.say(daneel_i18n::panel::COPIED_ID.fill(&[&id]).to_string())
+                            }
                             Err(why) => panel.say(why),
                         },
                         Then::Export {
@@ -626,7 +662,7 @@ pub fn run(
                             let server = format!("{}-{}", server.pid, server.start_time);
                             let format = Format::parse(format).unwrap_or(Format::Txt);
                             // it blocks (ssh for another machine's): say so first (audit D4c)
-                            panel.say("exporting…");
+                            panel.say(daneel_i18n::panel::EXPORTING.get());
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let pane = u32::try_from(pane).unwrap_or(u32::MAX);
@@ -655,7 +691,7 @@ pub fn run(
                                 continue;
                             };
                             let server = format!("{}-{}", server.pid, server.start_time);
-                            panel.say("copying…");
+                            panel.say(daneel_i18n::panel::COPYING.get());
                             let (cols, rows) = terminal.size();
                             let _ = terminal.show(panel.render(cols, rows));
                             let pane = u32::try_from(pane).unwrap_or(u32::MAX);
@@ -671,11 +707,12 @@ pub fn run(
                             );
                             panel.say(match made {
                                 Ok(e) => match own::copy_long(&mine, &e.bytes) {
-                                    Ok(true) => format!("copied as Markdown ({})", e.summary()),
-                                    Ok(false) => format!(
-                                        "in a tmux buffer only, no client to copy it to ({})",
-                                        e.summary()
-                                    ),
+                                    Ok(true) => daneel_i18n::panel::COPIED_MARKDOWN
+                                        .fill(&[&e.summary()])
+                                        .to_string(),
+                                    Ok(false) => daneel_i18n::panel::BUFFER_ONLY
+                                        .fill(&[&e.summary()])
+                                        .to_string(),
                                     Err(why) => errors::NOT_COPIED.fill(&[&why]).to_string(),
                                 },
                                 Err(e) => errors::NOT_COPIED.fill(&[&e.said_bare()]).to_string(),
@@ -683,7 +720,7 @@ pub fn run(
                         }
                         Then::Connect(host) => {
                             panel.say(match daneel_client::connect_now(&mine, &service, &host) {
-                                Ok(()) => format!("trying {host} now"),
+                                Ok(()) => daneel_i18n::panel::TRYING_NOW.fill(&[&host]).to_string(),
                                 Err(e) => e.said_bare().to_string(),
                             })
                         }
@@ -743,9 +780,9 @@ pub fn run(
                                         panel.hidden.push(h.name.clone());
                                     }
                                     panel.say(if on {
-                                        "hidden from this bar"
+                                        daneel_i18n::panel::HIDDEN_FROM_BAR.get()
                                     } else {
-                                        "shown in this bar"
+                                        daneel_i18n::panel::SHOWN_IN_BAR.get()
                                     });
                                 }
                                 Err(why) => panel.say(why),

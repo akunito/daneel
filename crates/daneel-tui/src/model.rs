@@ -611,7 +611,7 @@ impl Panel {
                 return match self.undo.take() {
                     Some((at, u)) if at.elapsed() <= UNDO_FOR => Then::Undo(u),
                     _ => {
-                        self.say("nothing to undo: a snooze, seen or rename is, for 30 s");
+                        self.say(daneel_i18n::panel::NOTHING_TO_UNDO.get());
                         Then::Stay
                     }
                 };
@@ -789,27 +789,35 @@ impl Panel {
         }
         let (h, p) = self.selected()?;
         if self.own.name.as_deref() == Some(h.name.as_str()) {
-            return Some(Err(Cow::Borrowed("this machine does not answer")));
+            return Some(Err(Cow::Borrowed(
+                daneel_i18n::rowmenu::THIS_DOES_NOT_ANSWER.get(),
+            )));
         }
         if self.streamed.contains(&h.name) {
             return Some(Err(Cow::Borrowed(
-                "its agent is sent along with every call: to show a pane it has to be installed there",
+                daneel_i18n::rowmenu::AGENT_SENT_SHOW.get(),
             )));
         }
         use daneel_client::menu::{HostState, state_of};
         // the host's state first, then its server, as Open says them (audit)
         Some(match (state_of(h, self.own.name.as_deref()), h.server) {
-            (HostState::Off, _) => Err(Cow::Owned(format!("{} is off", self.label(&h.name)))),
-            (HostState::Reconnecting, _) => Err(Cow::Owned(format!(
-                "{} is reconnecting",
-                self.label(&h.name)
-            ))),
-            (HostState::Auth, _) => Err(Cow::Owned(format!(
-                "{}: a person must fix it",
-                self.label(&h.name)
-            ))),
+            (HostState::Off, _) => Err(Cow::Owned(
+                daneel_i18n::rowmenu::IS_OFF
+                    .fill(&[&self.label(&h.name)])
+                    .to_string(),
+            )),
+            (HostState::Reconnecting, _) => Err(Cow::Owned(
+                daneel_i18n::rowmenu::IS_RECONNECTING
+                    .fill(&[&self.label(&h.name)])
+                    .to_string(),
+            )),
+            (HostState::Auth, _) => Err(Cow::Owned(
+                daneel_i18n::rowmenu::MUST_FIX
+                    .fill(&[&self.label(&h.name)])
+                    .to_string(),
+            )),
             (HostState::Online | HostState::Here, None) => {
-                Err(Cow::Borrowed("no tmux server answers there"))
+                Err(Cow::Borrowed(daneel_i18n::rowmenu::NO_SERVER.get()))
             }
             (HostState::Online | HostState::Here, Some(s)) => {
                 Ok(Peek::There(h.name.clone(), s, p.pane_id))
@@ -1024,7 +1032,7 @@ impl Panel {
                 .iter()
                 .find(|l| l.0 == o)
                 .map_or(o, |l| l.1.as_str());
-            self.own_line = format!("{label} is here: its own agents still count.");
+            self.own_line = daneel_i18n::panel::OWN_HERE.fill(&[&label]).to_string();
         }
         for (h, host) in hosts.iter().enumerate() {
             let host_ok = self.only_host.as_ref().is_none_or(|n| *n == host.name);
@@ -1175,7 +1183,7 @@ impl Panel {
         }
         let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);
         if e.now == "gone" || host.server != Some(e.server) {
-            self.say("that pane is gone");
+            self.say(daneel_i18n::rowmenu::PANE_GONE.get());
             return Then::Stay;
         }
         let own = self.own.name.as_deref() == Some(&host.name) && host.health == Health::Ok;

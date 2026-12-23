@@ -40,7 +40,8 @@ pub fn ask(what: &str, e: &Error, settings: bool) -> Result<Pick, Error> {
     }
 }
 
-pub(crate) fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize)) -> Frame {
+/// The screen, drawn: also for the language checks (tests/lang).
+pub fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize)) -> Frame {
     if too_small(w, h) {
         return small(w, h);
     }
@@ -50,7 +51,12 @@ pub(crate) fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize
         bg: rgb(theme::panel()),
         attrs: 0,
     });
-    let title = format!("daneel {what} · the configuration does not load");
+    // the CLI's two popups have a whole title each (the word after daneel is translated with it); another keeps the English form
+    let title: std::borrow::Cow<str> = match what {
+        "panel" => daneel_i18n::panel::UNLOADED_PANEL.get().into(),
+        "palette" => daneel_i18n::panel::UNLOADED_PALETTE.get().into(),
+        _ => format!("daneel {what} · the configuration does not load").into(),
+    };
     put_hints(&mut f, (1, 0, w - 2), &hints_of(&title), 1, head_style());
     let mut text = e.said().to_string();
     if let Some(human) = e.to_do_said() {
@@ -73,9 +79,9 @@ pub(crate) fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize
         &mut f,
         (1, h - 1, w - 2),
         &hints_of(if settings {
-            "R read it again · S settings · esc close"
+            daneel_i18n::panel::UNLOADED_KEYS.get()
         } else {
-            "R read it again · esc close"
+            daneel_i18n::panel::UNLOADED_KEYS_BARE.get()
         }),
         1,
         dim_style(),

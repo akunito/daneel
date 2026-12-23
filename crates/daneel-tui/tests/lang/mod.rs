@@ -21,6 +21,17 @@ fn key(name: &str) -> Key {
 
 /// The panel of the row menu's scene after those keys, as golden.rs draws a scene.
 fn panel(w: usize, h: usize, keys: &[&str]) -> Frame {
+    let mut p = scene();
+    p.render(w, h);
+    for k in keys {
+        p.key(key(k));
+        p.render(w, h);
+    }
+    p.render(w, h)
+}
+
+/// The row menu's scene, as golden.rs loads it.
+fn scene() -> Panel {
     let mut p = Panel::new(
         Keymap::preset("default").expect("there is one"),
         Own {
@@ -38,12 +49,49 @@ fn panel(w: usize, h: usize, keys: &[&str]) -> Frame {
         0,
     );
     p.export_dir("~/exports".to_owned());
-    p.render(w, h);
-    for k in keys {
-        p.key(key(k));
-        p.render(w, h);
+    p
+}
+
+/// The panel's messages, each said in the footer of the row menu's scene at every width (a message can be cut at one width only), its
+/// slot filled with a host of the scene; and the screen of a configuration that does not load, for both popups, with S and without.
+/// OWN_HERE is the banner's, looked at with the panel's own words.
+fn message_places(s: &Surface, with_settings: bool) -> Vec<Place> {
+    let mut v = Vec::new();
+    for w in 24..=120 {
+        // a fresh panel each width: its bare frame says nothing (one panel kept the last width's last message in its bare frame, so that
+        // message was never looked at: NOTHING_TO_UNDO, found by unseen)
+        let mut p = scene();
+        let bare = plain(&p.render(w, 24));
+        for e in s
+            .entries
+            .iter()
+            .filter(|e| !e.id.starts_with("UNLOADED_") && e.id != "OWN_HERE")
+        {
+            p.say(e.t.get().replace("{0}", "host-b"));
+            v.push((
+                plain(&p.render(w, 24)),
+                bare.clone(),
+                format!("panel {w}x24 saying {}", e.id),
+            ));
+        }
     }
-    p.render(w, h)
+    let err = daneel_core::Error::new(
+        daneel_core::Code::Unknown,
+        "a/b/config.toml:3: bogus: unknown key",
+    );
+    for what in ["panel", "palette"] {
+        for settings in [false, with_settings] {
+            for w in 24..=120 {
+                let f = daneel_tui::unloaded::frame(what, &err, settings, (w, 12));
+                v.push((
+                    plain(&f),
+                    String::new(),
+                    format!("unloaded {what} {w}x12 settings {settings}"),
+                ));
+            }
+        }
+    }
+    v
 }
 
 /// The first-run setup at each of its steps, with every line a step can draw: the name's sources, the names left out and why, files
@@ -368,7 +416,7 @@ const VALUES: [&str; 19] = [
     "6",
 ];
 /// The counts a plural is drawn with.
-const COUNTS: [u64; 6] = [0, 1, 2, 3, 4, 6];
+const COUNTS: [u64; 7] = [0, 1, 2, 3, 4, 5, 6];
 
 type Form = (&'static str, usize, String);
 
@@ -404,6 +452,26 @@ fn forms(s: &Surface, l: Lang, values: &[&str]) -> Vec<Form> {
 /// The scenes' own words, which hold short texts of the table: the English "host" is in every "host-a".
 const DATA: [&str; 5] = ["host-a", "host-b", "host-c", "host-d", "host-e"];
 
+thread_local! {
+    /// Entries of other tables that the surface being checked draws on its screen (the panel's "nothing open" is the client's): their
+    /// texts hold its words as the surface's own longer texts do. Named by each pass, never every table: the palette's "esc" + "close" is
+    /// the settings' "esc close", and every table's texts hid the palette's own word there.
+    static BESIDE: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with `entries` drawn beside the surface (see BESIDE).
+fn beside<R>(entries: &[&'static daneel_i18n::T], f: impl FnOnce() -> R) -> R {
+    BESIDE.with(|b| {
+        *b.borrow_mut() = entries
+            .iter()
+            .flat_map(|t| [Lang::En, Lang::Es, Lang::Pl].map(|l| t.of(l)))
+            .collect()
+    });
+    let r = f();
+    BESIDE.with(|b| b.borrow_mut().clear());
+    r
+}
+
 /// How often a text is drawn as itself: its matches less those inside a longer text of the table or of the scene that holds it
 /// ("apagado" inside "host-b está apagado", "Export" inside "Export as ▸"; audit; "host" inside "host-a").
 fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
@@ -423,6 +491,17 @@ fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
     {
         spans.extend(frame.match_indices(g).map(|(i, m)| (i, i + m.len())));
     }
+    // and inside a text of another table drawn on the same screen: the panel's "nothing open" is the client's, and its "open" read as the
+    // open hint's, cut in Spanish ("nada abierto") where the English drew it whole
+    BESIDE.with(|b| {
+        for g in b
+            .borrow()
+            .iter()
+            .filter(|g| g.len() > form.len() && g.contains(form))
+        {
+            spans.extend(frame.match_indices(g).map(|(i, m)| (i, i + m.len())));
+        }
+    });
     at.iter()
         .filter(|&&i| !spans.iter().any(|&(a, b)| a <= i && i + form.len() <= b))
         .count()
@@ -472,6 +551,28 @@ fn cuts(
         .filter(|v| en.iter().chain(there).any(|(f, _, _)| f.contains(v)))
         .collect();
     let (en_forms, forms_there) = (forms(s, Lang::En, &values), forms(s, l, &values));
+    // a form that is in no frame of its language changes no count: dropped, and a place drawn as another is looked at once (both exact).
+    // Without them the panel's words, thousands of forms over thousands of places, took minutes.
+    let held = |places: &[Place]| -> String {
+        let mut seen = HashSet::new();
+        places
+            .iter()
+            .flat_map(|(f, _, _)| f.lines())
+            .filter(|line| seen.insert(*line))
+            .fold(String::new(), |all, line| all + line + "\n")
+    };
+    let (en_held, held_there) = (held(en), held(there));
+    let (en_forms, forms_there): (Vec<Form>, Vec<Form>) = en_forms
+        .into_iter()
+        .zip(forms_there)
+        .filter(|(a, b)| en_held.contains(&a.2) || held_there.contains(&b.2))
+        .unzip();
+    let mut seen = HashSet::new();
+    let (en, there): (Vec<&Place>, Vec<&Place>) = en
+        .iter()
+        .zip(there)
+        .filter(|(a, b)| seen.insert((&a.0, &a.1, &b.0, &b.1)))
+        .unzip();
     let mark = |id: &str| {
         s.entries
             .iter()
@@ -522,7 +623,7 @@ fn cuts(
             .collect();
         alike.sort_unstable();
         alike.dedup();
-        for (p, ((g, gbare, place), (f, bare, _))) in there.iter().zip(en).enumerate() {
+        for (p, ((g, gbare, place), (f, bare, _))) in there.iter().zip(&en).enumerate() {
             if !whole_at[p] {
                 continue;
             }
@@ -580,6 +681,35 @@ pub fn the_check_finds_a_cut(l: Lang) {
             found.iter().any(|c| c.starts_with("STEP_HOSTS ")),
             "{found:?}"
         );
+    }
+    // a word inside another table's text on the same screen (the client's "nothing open" where the panel's "open" is not drawn): without
+    // naming that text beside, the English "open" inside it counts as the word and reads as cut (the real false fault, at "calm"); named,
+    // it is not; the word drawn alone and cut is found all the same
+    {
+        use daneel_i18n::{client::NOTHING_OPEN, panelview as pv};
+        let one = |a: &str| (format!(" {a} \n"), String::new(), "made".to_owned());
+        let two = |a: &str, b: &str| (format!(" {a} \n {b} \n"), String::new(), "made".to_owned());
+        let open = |found: &[String]| found.iter().any(|c| c.starts_with("OPEN_LABEL "));
+        assert!(
+            NOTHING_OPEN.en.contains(pv::OPEN_LABEL.en)
+                && !NOTHING_OPEN.of(l).contains(pv::OPEN_LABEL.of(l)),
+            "the case needs a text that holds the word in English only"
+        );
+        let (en, there) = ([one(NOTHING_OPEN.en)], [one(NOTHING_OPEN.of(l))]);
+        assert!(
+            open(&cuts(l, &pv::WORDS, &en, &there).1),
+            "without it named beside"
+        );
+        let en_cut = [two(NOTHING_OPEN.en, pv::OPEN_LABEL.en)];
+        let cut_one = [two(NOTHING_OPEN.of(l), &cut(pv::OPEN_LABEL.of(l)))];
+        let named = beside(&[&NOTHING_OPEN], || {
+            (
+                cuts(l, &pv::WORDS, &en, &there).1,
+                cuts(l, &pv::WORDS, &en_cut, &cut_one).1,
+            )
+        });
+        assert!(!open(&named.0), "{:?}", named.0);
+        assert!(open(&named.1), "{:?}", named.1);
     }
     let off = &daneel_i18n::rowmenu::IS_OFF;
     let en = [place(&off.en.replace("{0}", "host-b"))];
@@ -666,6 +796,38 @@ pub fn the_check_finds_a_cut(l: Lang) {
         short.id,
         long.id
     );
+    the_reading_drops_only_what_is_not_drawn(l);
+}
+
+/// The negative of `read`: the start of a cut text goes, a text that ends in "…" itself and a whole one before a cut stay; a longer order
+/// reads as the shortest; the stale edge's words stand for the appended ones, the heading's do not.
+fn the_reading_drops_only_what_is_not_drawn(l: Lang) {
+    use daneel_i18n::panelview as pv;
+    daneel_i18n::set(l);
+    let row = |t: &str, words: &[&str]| {
+        let mut f = Frame::new(200, 1);
+        f.put(0, 0, t, daneel_term::Style::default(), 200);
+        read(&f, words)
+    };
+    let words = ["filter by host", "filter", "asking…"];
+    let got = row("/ filter by ho…", &words);
+    assert!(!got.contains("filter"), "{got:?}");
+    for kept in ["asking…", "filter by host…", "filter · x…"] {
+        let got = row(kept, &words);
+        assert!(got.contains(kept), "{got:?}");
+    }
+    let got = row(&format!("X{}", pv::ORDER_ALL.of(l)), &[]);
+    assert!(
+        got.contains(pv::ORDER_SHORT.of(l).trim()) && !got.contains(pv::ORDER_ALL.of(l).trim()),
+        "{got:?}"
+    );
+    let stale = pv::STALE_SEEN_AGO.fill_in(l, &[&"5m"]).to_string();
+    let appended = pv::STALE_APPEND.of(l);
+    let got = row(&format!("x  {stale}"), &[]);
+    assert!(got.contains(appended), "{got:?}");
+    let got = row(&format!("x ◐ {stale}"), &[]);
+    assert!(!got.contains(appended), "{got:?}");
+    daneel_i18n::set(Lang::En);
 }
 
 fn panel_places(places: &[(usize, usize, &[&str])], bare: bool) -> Vec<Place> {
@@ -776,6 +938,39 @@ const UNSEEN_SETUP: &[&str] = &["STILL_OFF", "WRITTEN"];
 /// The toast after creating: the bar's (CREATED_ON is also in the dialog's "may be there" line).
 const UNSEEN_NEW_SESSION: &[&str] = &["NOT_OPENED_HERE", "NO_SERVER_ID"];
 
+/// A surface's entries in two, as `pick` says: (those, the rest), each a surface of its own for `whole`.
+fn split(
+    s: &'static Surface,
+    pick: impl Fn(&daneel_i18n::Entry) -> bool,
+) -> (&'static Surface, &'static Surface) {
+    let part = |want: bool| -> &'static Surface {
+        let entries: &'static [daneel_i18n::Entry] = Box::leak(
+            s.entries
+                .iter()
+                .filter(|e| pick(e) == want)
+                .map(|e| daneel_i18n::Entry {
+                    id: e.id,
+                    t: e.t,
+                    same: e.same,
+                    cut_ok: e.cut_ok,
+                    cut_with_line: e.cut_with_line,
+                    note: e.note,
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        Box::leak(Box::new(Surface {
+            name: s.name,
+            entries,
+            plurals: if want { &[] } else { s.plurals },
+        }))
+    };
+    (part(true), part(false))
+}
+
+/// The banner's, drawn only when no host answers: with the panel's own words.
+const UNSEEN_MESSAGES: &[&str] = &["OWN_HERE"];
+
 fn unseen(s: &Surface, looked: &HashSet<&'static str>, want: &[&str]) {
     let mut not: Vec<&str> = s
         .entries
@@ -812,6 +1007,485 @@ pub fn the_palette_keeps_its_way_out(l: Lang) {
     }
     daneel_i18n::set(Lang::En);
 }
+
+/// An answer of the service, made: a host with its panes (`error`: why it failed; `extra`: more fields of the host).
+fn host(name: &str, extra: &str, panes: &[String]) -> String {
+    format!(
+        r#"{{"host":"{name}",{extra}"server":{{"pid":1,"start_time":2}},"panes":[{}]}}"#,
+        panes.join(",")
+    )
+}
+
+fn pane(id: u32, state: &str, extra: &str) -> String {
+    format!(
+        r#"{{"session":"s","window":{id},"pane_id":{id},"window_name":"w{id}","command":"zsh","state":{state},{extra}"path":"/","title":"","activity":5}}"#
+    )
+}
+
+const OK: &str = r#""current":true,"age_ms":1,"#;
+const AGO: &str = r#""current":true,"age_ms":15000,"#;
+const UNHEARD: &str = r#""current":false,"#;
+const STALE: &str =
+    r#""current":true,"age_ms":300000,"error":{"code":"host_timeout","message":"no answer"},"#;
+const OFF: &str =
+    r#""current":true,"age_ms":7200000,"error":{"code":"host_timeout","message":"no answer"},"#;
+const DOWN: &str = r#""current":true,"age_ms":1,"down_at":958,"error":{"code":"host_timeout","message":"no answer"},"#;
+const NEVER: &str =
+    r#""current":true,"down_at":3600,"error":{"code":"host_timeout","message":"no answer"},"#;
+const STUCK: &str =
+    r#""current":true,"age_ms":1,"error":{"code":"host_auth","message":"no login"},"#;
+
+fn answer(hosts: &[String]) -> String {
+    format!(r#"{{"hosts":[{}]}}"#, hosts.join(","))
+}
+
+/// A state of the panel: what the service said and when, what was set on the panel, the keys after that.
+struct State {
+    name: String,
+    /// None: nothing has been heard from the service yet.
+    answer: Option<String>,
+    now: i64,
+    set: fn(&mut Panel),
+    keys: &'static str,
+    h: usize,
+    /// Drawn at the widths under this only.
+    below: usize,
+}
+
+fn state(name: &str, answer: String, keys: &'static str) -> State {
+    State {
+        name: name.to_owned(),
+        answer: Some(answer),
+        now: 0,
+        set: |_| {},
+        keys,
+        h: 24,
+        below: usize::MAX,
+    }
+}
+
+fn states() -> Vec<State> {
+    let mut v = Vec::new();
+    // every answer of the scenes (the scenes differ by size and keys: every width and these keys are drawn here)
+    let mut seen = HashSet::new();
+    for s in scenes::SCENES {
+        if !seen.insert(s.answer) {
+            continue;
+        }
+        for keys in [
+            "", "N", "!", "!!", "!!!", "!!!!", "/zz", "/zz\n", "/host", ".",
+        ] {
+            v.push(state(s.name, s.answer.to_owned(), keys));
+        }
+        // the long list whole
+        v.push(State {
+            h: 40,
+            ..state(s.name, s.answer.to_owned(), "")
+        });
+    }
+    let working = |name, extra| host(name, extra, &[pane(1, r#""working""#, "")]);
+    let asks = |name, extra| host(name, extra, &[pane(1, r#""blocked""#, "")]);
+    let here = || working("host-a", OK);
+    v.push(State {
+        answer: None,
+        ..state("nothing heard", String::new(), "")
+    });
+    v.push(State {
+        answer: None,
+        ..state("nothing heard, missed", String::new(), "N")
+    });
+    v.push(state("old settings", scenes::OTHER.to_owned(), ""));
+    v.push(state("no hosts", answer(&[]), ""));
+    v.push(state(
+        "unheard",
+        answer(&[host("host-a", UNHEARD, &[]), host("host-b", UNHEARD, &[])]),
+        "",
+    ));
+    v.push(state(
+        "unheard, a filter",
+        answer(&[host("host-a", UNHEARD, &[]), host("host-b", UNHEARD, &[])]),
+        "/zz",
+    ));
+    v.push(State {
+        below: 56,
+        ..state(
+            "two not read",
+            answer(&[
+                here(),
+                host("host-b", UNHEARD, &[]),
+                host("host-c", UNHEARD, &[]),
+            ]),
+            "",
+        )
+    });
+    v.push(state(
+        "nothing waits",
+        answer(&[here(), working("host-b", AGO)]),
+        "",
+    ));
+    v.push(state(
+        "a host of each health",
+        answer(&[
+            here(),
+            asks("host-b", STALE),
+            asks("host-c", STUCK),
+            host("host-d", UNHEARD, &[pane(1, r#""done""#, "")]),
+            asks("host-e", OK),
+        ]),
+        "/zz",
+    ));
+    for (name, extra) in [
+        ("stale", STALE),
+        ("off", OFF),
+        ("reconnecting", DOWN),
+        ("never answered", NEVER),
+    ] {
+        v.push(State {
+            now: 1000,
+            ..state(name, answer(&[here(), asks("host-b", extra)]), "")
+        });
+    }
+    v.push(state(
+        "no host answers",
+        answer(&[here(), working("host-b", STALE)]),
+        "",
+    ));
+    v.push(state(
+        "calm",
+        answer(&[
+            host("host-a", OK, &[pane(1, "null", "")]),
+            host("host-b", OK, &[pane(1, "null", ""), pane(2, "null", "")]),
+            host("host-c", OK, &[]),
+        ]),
+        "",
+    ));
+    v.push(State {
+        set: |p| p.show_shells(true),
+        ..state(
+            "shells",
+            answer(&[host("host-a", OK, &[pane(1, "null", "")])]),
+            "",
+        )
+    });
+    v.push(state("alone", answer(&[here()]), ""));
+    v.push(State {
+        now: 1000,
+        ..state(
+            "snoozed",
+            answer(&[host(
+                "host-a",
+                OK,
+                &[pane(1, r#""done""#, r#""snoozed_until":1900,"#)],
+            )]),
+            "",
+        )
+    });
+    v.push(State {
+        now: 305,
+        ..state("an age", answer(&[here()]), "")
+    });
+    v.push(State {
+        set: |p| p.hidden = vec!["host-b".to_owned()],
+        ..state("hidden", answer(&[here(), working("host-b", OK)]), "")
+    });
+    v.push(State {
+        set: |p| p.only_host("host-b"),
+        ..state("another's pane", answer(&[here(), asks("host-b", OK)]), "")
+    });
+    for keys in ["!", "!!", "!!!", "!!!!"] {
+        v.push(State {
+            set: |p| p.only_host("host-d"),
+            ..state("one host, one state", scenes::HOSTS.to_owned(), keys)
+        });
+    }
+    for keys in ["!", "!!", "!!!", "!!!!"] {
+        // no pane in that state on any host
+        let shell = host("host-a", OK, &[pane(1, r#""idle""#, "")]);
+        v.push(state("no pane in that state", answer(&[shell]), keys));
+    }
+    v.push(State {
+        set: |p| p.only_host("host-z"),
+        ..state("a host that is not there", answer(&[here()]), "")
+    });
+    v
+}
+
+/// The panel in that state, at that size.
+fn drawn(s: &State, w: usize, h: usize) -> Frame {
+    let mut p = Panel::new(
+        Keymap::preset("default").expect("there is one"),
+        Own {
+            name: Some("host-a".to_owned()),
+            home: None,
+        },
+    );
+    if let Some(a) = &s.answer {
+        p.news(
+            from_wire(&daneel_json::parse(a).expect("JSON")).expect("an answer"),
+            s.now,
+        );
+    }
+    (s.set)(&mut p);
+    p.render(w, h);
+    for c in s.keys.chars() {
+        p.key(match c {
+            '\n' => Key::Enter,
+            c => Key::Char(c),
+        });
+        p.render(w, h);
+    }
+    p.render(w, h)
+}
+
+/// The height of the screen under the panel's smallest.
+const LOW: usize = 5;
+
+/// A frame's rows as the word pass reads them, so that only a text drawn as itself counts:
+/// - a text cut with `…` is no drawing of a shorter one it starts with ("filter by ho…" held the footer's "filter", "seen 5m a…" its
+///   "seen"): the cut start of any of `words` goes;
+/// - the queue's order is one of three, as long as fits: read as the shortest (ORDER_SHORT), so a language must say an order wherever
+///   English does, not the same one;
+/// - a stale row whose right edge did not take STALE_SEEN_AGO says STALE_APPEND after the state: the edge's counts as that too, as a
+///   language whose edge text still fits shows more, which is no cut.
+fn read(f: &Frame, words: &[&str]) -> String {
+    use daneel_i18n::panelview as pv;
+    let l = daneel_i18n::now();
+    let mut out = String::new();
+    for row in plain(f).lines() {
+        let mut row = row.trim().to_owned();
+        if let Some(end) = row.find('…') {
+            let before = &row[..end];
+            let cut = before.char_indices().map(|(i, _)| i).find(|&i| {
+                let start = &before[i..];
+                start.len() >= 4
+                    && words
+                        .iter()
+                        .any(|w| w.len() > start.len() && w.starts_with(start))
+            });
+            // not a text that ends in "…" itself
+            if let Some(i) = cut.filter(|&i| {
+                !words
+                    .iter()
+                    .any(|w| w.ends_with('…') && row[i..].starts_with(w))
+            }) {
+                row.replace_range(i..end, "");
+            }
+        }
+        for t in [&pv::ORDER_ALL, &pv::ORDER_MID] {
+            if row.contains(t.of(l)) {
+                row = row.replace(t.of(l), pv::ORDER_SHORT.of(l));
+            }
+        }
+        // the heading says it too, after its mark
+        if !row.contains('◐')
+            && ["0s", "5m"]
+                .iter()
+                .any(|a| row.contains(&pv::STALE_SEEN_AGO.fill_in(l, &[a]).to_string()))
+        {
+            row.push_str(pv::STALE_APPEND.of(l));
+        }
+        out.push_str(&row);
+        out.push(' ');
+    }
+    out
+}
+
+/// Every state of the panel at every width, and the screen under its smallest size; each frame's rows joined, as the banners and the
+/// no-match screen wrap. Under the row menu only the footer's note is the panel's: the box and the footer's hints are the row menu's
+/// surface's, and hold some of these words ("here", "back to the list", "choose").
+fn word_places(words: &Surface) -> Vec<Place> {
+    let states = states();
+    let l = daneel_i18n::now();
+    let texts: Vec<&str> = words.entries.iter().map(|e| e.t.of(l)).collect();
+    let note = daneel_i18n::panelview::KEYS_WORK_ON_LIST.of(l);
+    let mut v = Vec::new();
+    for w in 24..=120 {
+        for s in &states {
+            // from 56 columns its title is the common table's ("nothing yet: 2 hosts not read"): another surface's words
+            if w >= s.below {
+                continue;
+            }
+            let f = drawn(s, w, s.h);
+            let text = if s.keys != "." {
+                read(&f, &texts)
+            } else if plain(&f).contains(note) {
+                note.to_owned()
+            } else {
+                String::new()
+            };
+            v.push((
+                text,
+                String::new(),
+                format!("{} {w}x{} {:?}", s.name, s.h, s.keys),
+            ));
+        }
+        v.push((
+            joined(&drawn(&states[0], w, LOW)),
+            String::new(),
+            format!("too small {w}x{LOW}"),
+        ));
+    }
+    v
+}
+
+/// One text written out in each language: what `forms` cannot fill (more than three slots, a plural's second number, a slot that holds
+/// another text of the table).
+fn filled(id: &'static str, text: impl Fn(Lang) -> String) -> daneel_i18n::Entry {
+    let leak = |l| -> &'static str { text(l).leak() };
+    daneel_i18n::Entry {
+        id,
+        t: Box::leak(Box::new(daneel_i18n::T {
+            en: leak(Lang::En),
+            es: leak(Lang::Es),
+            pl: leak(Lang::Pl),
+        })),
+        same: false,
+        cut_ok: false,
+        cut_with_line: false,
+        note: "",
+    }
+}
+
+/// The panel's words as they are drawn. A text with a slot is written out with each value the states give it: `forms` cannot fill more
+/// than three slots, a plural's second number or a slot that holds another text of the table, and a short value inside a longer one ("5",
+/// "5m") made the Spanish "visto hace 5" count twice in one drawn row. The words drawn only inside another's slot (why a host was not
+/// searched, the states' empty words, where) are looked at there.
+fn words() -> &'static Surface {
+    use daneel_i18n::panelview as pv;
+    let all = &pv::WORDS;
+    // and the queue's longer orders, read as the shortest (`read`)
+    const INSIDE: [&str; 11] = [
+        "ORDER_ALL",
+        "ORDER_MID",
+        "WHY_RECONNECTING",
+        "WHY_NEEDS_A_PERSON",
+        "WHY_NOT_KNOWN_YET",
+        "NOTHING_ASKS",
+        "NO_ERROR",
+        "NOTHING_DONE",
+        "NOTHING_WORKING",
+        "ANYWHERE",
+        "ON_HOST",
+    ];
+    let mut entries: Vec<daneel_i18n::Entry> = Vec::new();
+    let mut with = |t: &'static daneel_i18n::T, id: &'static str, args: &[&str]| {
+        entries.push(filled(id, |l| {
+            let args: Vec<&dyn std::fmt::Display> =
+                args.iter().map(|a| a as &dyn std::fmt::Display).collect();
+            t.fill_in(l, &args).to_string()
+        }));
+    };
+    for (shown, of) in [
+        ("0", "1"),
+        ("0", "5"),
+        ("0", "9"),
+        ("1", "2"),
+        ("2", "9"),
+        ("9", "9"),
+    ] {
+        with(&pv::FILTER_COUNT, "FILTER_COUNT", &[shown, of]);
+    }
+    with(&pv::MISSED_COUNT, "MISSED_COUNT", &["5"]);
+    with(&pv::MISSED_FOOTER, "MISSED_FOOTER", &["5"]);
+    // the state's words are not the table's yet: the same in each language
+    with(&pv::GONE_AFTER, "GONE_AFTER", &["asks"]);
+    with(&pv::NOW_AFTER, "NOW_AFTER", &["asks", "working"]);
+    with(&pv::NO_SESSION_MATCHES, "NO_SESSION_MATCHES", &["zz"]);
+    with(&pv::ESC_CLEARS_FILTER, "ESC_CLEARS_FILTER", &["⌫"]);
+    with(&pv::ESC_CLEARS_FILTER, "ESC_CLEARS_FILTER", &["/"]);
+    with(&pv::STALE_SEEN_AGO, "STALE_SEEN_AGO", &["0s"]);
+    with(&pv::STALE_SEEN_AGO, "STALE_SEEN_AGO", &["5m"]);
+    with(&pv::OFF_SEEN_AGO, "OFF_SEEN_AGO", &["2h"]);
+    with(&pv::LAST_OUTPUT_AGO, "LAST_OUTPUT_AGO", &["5m"]);
+    with(&pv::LAST_OUTPUT_AGO, "LAST_OUTPUT_AGO", &["16m"]);
+    with(&pv::AGO_AFTER, "AGO_AFTER", &["15s"]);
+    with(&pv::RECONNECTING_MM_SS, "RECONNECTING_MM_SS", &["0", "40"]);
+    with(&pv::RECONNECTING_SINCE, "RECONNECTING_SINCE", &["01:00"]);
+    with(&pv::PREVIEW_HOST, "PREVIEW_HOST", &["host-a"]);
+    with(&pv::PREVIEW_HOST, "PREVIEW_HOST", &["host-b"]);
+    with(&pv::SNOOZED_BACK, "SNOOZED_BACK", &["00", "31"]);
+    with(
+        &pv::SNOOZED_LEFT,
+        "SNOOZED_LEFT",
+        &["done", "", "15", "00", "31", "zsh"],
+    );
+    for w in 24..=120 {
+        with(
+            &pv::TOO_SMALL,
+            "TOO_SMALL",
+            &[&w.to_string(), "5", "24", "6"],
+        );
+    }
+    for (host, why) in [
+        ("host-b", &pv::WHY_RECONNECTING),
+        ("host-c", &pv::WHY_NEEDS_A_PERSON),
+        ("host-d", &pv::WHY_NOT_KNOWN_YET),
+    ] {
+        entries.push(filled("HOST_WHY_SEARCHED", |l| {
+            pv::HOST_WHY_SEARCHED
+                .fill_in(l, &[&host, &why.of(l)])
+                .to_string()
+        }));
+    }
+    for none in [
+        &pv::NOTHING_ASKS,
+        &pv::NO_ERROR,
+        &pv::NOTHING_DONE,
+        &pv::NOTHING_WORKING,
+    ] {
+        entries.push(filled("ONLY_NONE_OF_ALL", |l| {
+            pv::ONLY_NONE_OF_ALL
+                .fill_in(l, &[&"1", &none.of(l), &pv::ANYWHERE.of(l)])
+                .to_string()
+        }));
+        entries.push(filled("ONLY_NONE_OF_ALL", |l| {
+            let place = pv::ON_HOST.fill_in(l, &[&"host-d"]).to_string();
+            pv::ONLY_NONE_OF_ALL
+                .fill_in(l, &[&"9", &none.of(l), &place])
+                .to_string()
+        }));
+    }
+    for (hosts, online) in [(2, 0), (2, 1), (5, 2), (5, 3)] {
+        entries.push(filled("HOSTS_AND_ONLINE", |l| {
+            pv::HOSTS_AND_ONLINE
+                .of(l, hosts)
+                .replace("{0}", &hosts.to_string())
+                .replace("{1}", &online.to_string())
+        }));
+    }
+    // the rest as they are (one with a slot that nothing above writes out goes through `forms`, and `unseen` says it if no place has it)
+    for e in all.entries {
+        if !INSIDE.contains(&e.id) && !entries.iter().any(|w| w.id == e.id) {
+            entries.push(daneel_i18n::Entry {
+                id: e.id,
+                t: e.t,
+                same: e.same,
+                cut_ok: e.cut_ok,
+                cut_with_line: e.cut_with_line,
+                note: e.note,
+            });
+        }
+    }
+    let plurals: Vec<_> = all
+        .plurals
+        .iter()
+        .filter(|p| p.id != "HOSTS_AND_ONLINE")
+        .map(|p| daneel_i18n::Plural {
+            id: p.id,
+            p: p.p,
+            note: p.note,
+        })
+        .collect();
+    Box::leak(Box::new(Surface {
+        name: all.name,
+        entries: entries.leak(),
+        plurals: plurals.leak(),
+    }))
+}
+
+/// No place draws these: the preview's error is what a look at this machine's pane failed with, and `Panel::look` takes a type the crate
+/// does not export.
+const UNSEEN_WORDS: &[&str] = &["NOT_SHOWN"];
 
 /// The row menu, the help and the palette in `l`: each whole where English is, the texts not looked at named, and each its golden frame
 /// (`NAME-<code>`).
@@ -913,6 +1587,23 @@ pub fn surfaces(l: Lang) {
         v
     });
     unseen(new, &looked, UNSEEN_NEW_SESSION);
+
+    // the bare keys line only where it is drawn, without S: where the line with S drops "S settings" at a narrow width, the English is the
+    // bare line's, and a language that still draws the whole line would count as a cut (measured: es at 35 columns)
+    let msgs = &daneel_i18n::panel::MESSAGES;
+    let (bare, rest) = split(msgs, |e| e.id == "UNLOADED_KEYS_BARE");
+    let mut looked = whole(l, rest, &|| message_places(msgs, true));
+    looked.extend(whole(l, bare, &|| message_places(msgs, false)));
+    unseen(msgs, &looked, UNSEEN_MESSAGES);
+    let words = words();
+    let looked = beside(
+        &[
+            &daneel_i18n::client::NOTHING_OPEN,
+            &daneel_i18n::newsession::GO_TO_IT,
+        ],
+        || whole(l, words, &|| word_places(words)),
+    );
+    unseen(words, &looked, UNSEEN_WORDS);
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(

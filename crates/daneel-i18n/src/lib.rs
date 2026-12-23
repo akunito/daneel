@@ -20,6 +20,8 @@ pub mod newsession;
 pub mod notify;
 pub mod own;
 pub mod palette;
+pub mod panel;
+pub mod panelview;
 pub mod rowmenu;
 pub mod settings;
 pub mod setup;
@@ -45,6 +47,8 @@ pub static SURFACES: &[&Surface] = &[
     &setup::SETUP,
     &newsession::NEW_SESSION,
     &tmux::TMUX,
+    &panel::MESSAGES,
+    &panelview::WORDS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -3,6 +3,7 @@
 use crate::model::{Line, Panel, Peek, STATES, queued, rank, says};
 use daneel_client::panel::{Health, HostPanes, PaneRow};
 use daneel_core::theme;
+use daneel_i18n::panelview as pv;
 use daneel_i18n::rowmenu::{NOT_BUILT, SAVED_TO};
 use daneel_term::{BOLD, Frame, ITALIC, Style, columns, rgb};
 use std::time::{Duration, Instant};
@@ -448,8 +449,8 @@ impl Panel {
         if self.missed_open {
             let n = self.missed_rows.len();
             let t = match self.trouble {
-                Some(_) if n == 0 => "missed".to_owned(),
-                _ => format!("missed · {n}"),
+                Some(_) if n == 0 => pv::MISSED.get().to_owned(),
+                _ => pv::MISSED_COUNT.fill(&[&n]).to_string(),
             };
             f.put(x, 0, &t, text_style(), f.width());
             let ex = f.width().saturating_sub(5);
@@ -463,21 +464,19 @@ impl Panel {
         let unread = daneel_client::panel::not_read(&self.hosts);
         let need = match need {
             // not read is not empty (hand check b5b1d7c N6)
-            _ if self.trouble == Some(crate::model::ASKING) => "asking…".to_owned(),
-            _ if self.trouble.is_some() && f.width() < 40 => "not known".to_owned(),
-            _ if self.trouble.is_some() => "what waits is not known".to_owned(),
-            0 if unread > 0 && unread == self.hosts.len() => "asking the hosts…".to_owned(),
+            _ if self.trouble == Some(crate::model::ASKING) => pv::ASKING_TITLE.get().to_owned(),
+            _ if self.trouble.is_some() && f.width() < 40 => pv::NOT_KNOWN.get().to_owned(),
+            _ if self.trouble.is_some() => pv::WHAT_WAITS_NOT_KNOWN.get().to_owned(),
+            0 if unread > 0 && unread == self.hosts.len() => pv::ASKING_THE_HOSTS.get().to_owned(),
             0 if unread > 0 && f.width() < 56 => {
-                format!(
-                    "{unread} host{} not read",
-                    if unread == 1 { "" } else { "s" }
-                )
+                let n = unread as u64;
+                pv::NOT_READ_HOSTS.fill(n, &[&n]).to_string()
             }
-            // English until the panel's header is translated, as the narrower line above it
-            0 => daneel_client::panel::unread_in(&self.hosts, daneel_i18n::Lang::En)
-                .map_or("nothing needs you".to_owned(), |w| w.into_owned()),
-            1 => "1 needs you".to_owned(),
-            n => format!("{n} need you"),
+            0 => daneel_client::panel::unread_in(&self.hosts, daneel_i18n::now()).map_or_else(
+                || pv::NOTHING_NEEDS_YOU_TITLE.get().to_owned(),
+                |w| w.into_owned(),
+            ),
+            n => pv::NEED_YOU_COUNT.fill(n as u64, &[&n]).to_string(),
         };
         x = f.put(x, 0, &need, text_style(), f.width());
         // A narrow panel: just the need, esc on the right; nothing about hosts or online.
@@ -486,15 +485,16 @@ impl Panel {
             return;
         }
         let hosts = self.hosts.len();
-        let s = if hosts == 1 { "" } else { "s" };
         // as much as fits, never cut: the online ones go first
         // board 43: every host online is no news
         let mut rest = if self.trouble.is_some() {
             String::new()
         } else if online == hosts {
-            format!(" · {hosts} host{s}")
+            pv::HOSTS_ONLY.fill(hosts as u64, &[&hosts]).to_string()
         } else {
-            format!(" · {hosts} host{s} · {online} online")
+            pv::HOSTS_AND_ONLINE
+                .fill(hosts as u64, &[&hosts, &online])
+                .to_string()
         };
         // esc is the last thing dropped: the counts leave it its three cells and a blank on each side
         let room = f.width().saturating_sub(6);
@@ -508,7 +508,7 @@ impl Panel {
         }
         let name = self.own.name.as_deref().unwrap_or_default();
         let here = [
-            ("you are on ", faint_style()),
+            (pv::YOU_ARE_ON.get(), faint_style()),
             (name, head_style()),
             (" ", own_style()),
             (theme::glyph("◆"), own_style()),
@@ -563,7 +563,9 @@ impl Panel {
             }
             return;
         }
-        let chips = if w >= 56 { 5 + 2 * STATES + 1 } else { 0 };
+        let all = pv::ALL_CHIP.get();
+        let all_w = columns(all);
+        let chips = if w >= 56 { all_w + 2 * STATES + 1 } else { 0 };
         f.put(1, y, "/", bold(own_style()), 1);
         let end = w - chips - 1;
         for x in 3..end {
@@ -588,13 +590,17 @@ impl Panel {
         let count = if self.narrowed() && self.trouble.is_none() && !self.unread() {
             use std::io::Write as _;
             let mut c = &mut count[..];
-            let _ = write!(c, "{} of {}", self.counted.0, self.counted.1);
+            let _ = write!(
+                c,
+                "{}",
+                pv::FILTER_COUNT.fill(&[&self.counted.0, &self.counted.1])
+            );
             let n = 48 - c.len();
             std::str::from_utf8(&count[..n]).unwrap_or_default()
         } else {
             ""
         };
-        let at = end.saturating_sub(count.len() + 1);
+        let at = end.saturating_sub(columns(count) + 1);
         let room = if count.is_empty() || at <= x + 2 {
             room
         } else {
@@ -612,13 +618,7 @@ impl Panel {
                 f.put(x, y, " ", on(text_style(), theme::text()), 1);
             }
         } else if self.only_host.is_none() {
-            f.put(
-                x,
-                y,
-                "filter by host, project or state",
-                faint_style(),
-                room,
-            );
+            f.put(x, y, pv::FILTER_PLACEHOLDER.get(), faint_style(), room);
         }
         if !count.is_empty() && at > x + 2 {
             f.put(
@@ -626,7 +626,7 @@ impl Panel {
                 y,
                 count,
                 on(faint_style(), theme::status()),
-                count.len(),
+                columns(count),
             );
         }
         if chips > 0 {
@@ -634,13 +634,13 @@ impl Panel {
             f.put(
                 x,
                 y,
-                " all ",
+                all,
                 if self.only.is_none() {
                     chip_style()
                 } else {
                     faint_style()
                 },
-                5,
+                all_w,
             );
             for (i, (m, style)) in marks().iter().enumerate() {
                 let style = if self.only == Some(i) {
@@ -648,7 +648,7 @@ impl Panel {
                 } else {
                     *style
                 };
-                f.put(x + 6 + 2 * i, y, m, style, 1);
+                f.put(x + all_w + 1 + 2 * i, y, m, style, 1);
             }
         }
     }
@@ -661,7 +661,7 @@ impl Panel {
                 }
                 None if self.narrowed() => self.no_match(f, above, body),
                 None => {
-                    f.put(1, above, "no machines", faint_style(), f.width());
+                    f.put(1, above, pv::NO_MACHINES.get(), faint_style(), f.width());
                 }
             }
             return;
@@ -741,12 +741,12 @@ impl Panel {
                 let y = above + (start + r) - self.top;
                 match self.lines[i] {
                     Line::Waiting(_) => {
-                        let x = f.put(1, y, "NEED YOU", own_style(), f.width());
+                        let x = f.put(1, y, pv::NEED_YOU_HEADING.get(), own_style(), f.width());
                         // The queue's order (board Panel, Legend "queue"), as much of it as fits: the order the panel, prefix a and the phone share.
                         let order = [
-                            " · asks, errors, done · oldest first in each · snoozed last",
-                            " · asks, errors, done · oldest first",
-                            " · oldest first",
+                            pv::ORDER_ALL.get(),
+                            pv::ORDER_MID.get(),
+                            pv::ORDER_SHORT.get(),
                         ]
                         .into_iter()
                         .find(|o| x + o.chars().count() < f.width())
@@ -790,7 +790,7 @@ impl Panel {
     fn missed_list(&mut self, f: &mut Frame, above: usize, body: usize) {
         let (w, n) = (f.width(), self.missed_rows.len());
         if n == 0 {
-            let t = self.trouble.unwrap_or("nothing missed");
+            let t = self.trouble.unwrap_or_else(|| pv::NOTHING_MISSED.get());
             f.put(1, above, t, faint_style(), w);
             return;
         }
@@ -852,9 +852,9 @@ impl Panel {
             };
             let place = &places[row - self.missed_top];
             let words = match e.now.as_str() {
-                "gone" => format!("{} · gone", e.kind),
+                "gone" => pv::GONE_AFTER.fill(&[&e.kind]).to_string(),
                 now if now == e.kind => e.kind.clone(),
-                now => format!("{} · now {now}", e.kind),
+                now => pv::NOW_AFTER.fill(&[&e.kind, &now]).to_string(),
             };
             if w < 56 {
                 f.put(11, y, place, name, w.saturating_sub(11));
@@ -873,22 +873,14 @@ impl Panel {
         if self.silent && !self.narrowed() {
             let own =
                 (!self.own_line.is_empty()).then_some((self.own_line.as_str(), faint_style()));
-            return [
-                Some((
-                    "No host answers right now. The rows below are last snapshots.",
-                    warn_style(),
-                )),
-                own,
-            ];
+            return [Some((pv::NO_HOST_ANSWERS_BANNER.get(), warn_style())), own];
         }
         [
             self.calm
-                .then_some(("Nothing needs you, and no agent is running.", text_style())),
+                .then_some((pv::NOTHING_NEEDS_NO_AGENT.get(), text_style())),
             // the boards have the offer on the bar, which is for states (release check of f893cde)
-            (self.alone && !self.narrowed()).then_some((
-                "No other host is watched yet: the bar's menu adds one.",
-                faint_style(),
-            )),
+            (self.alone && !self.narrowed())
+                .then_some((pv::NO_OTHER_HOST_WATCHED.get(), faint_style())),
         ]
     }
 
@@ -910,17 +902,17 @@ impl Panel {
             })
         };
         if !self.filter.is_empty() {
-            let said = format!("No session matches \"{}\".", tail(&self.filter, 40));
+            let said = pv::NO_SESSION_MATCHES
+                .fill(&[&tail(&self.filter, 40)])
+                .to_string();
             y += wrapped(f, 1, y, &said, text_style(), room);
             let n = searched().count();
             if n == 0 && self.unread() {
-                let said = "No host has answered yet.";
+                let said = pv::NO_HOST_ANSWERED_YET.get();
                 wrapped(f, 1, y, said, faint_style(), room.saturating_sub(y - above));
                 return;
             }
-            let s = if n == 1 { "" } else { "s" };
-            let said =
-                format!("Searched host, tab, folder, program, state and title on {n} host{s}.");
+            let said = pv::SEARCHED_ON.fill(n as u64, &[&n]).to_string();
             y += wrapped(
                 f,
                 1,
@@ -931,15 +923,14 @@ impl Panel {
             );
             for h in searched().filter(|h| !h.panes.is_empty()) {
                 let why = match h.health {
-                    Health::Failed(_) => "is reconnecting",
-                    Health::Stuck(_) => "needs a person",
-                    Health::Unknown => "is not known yet",
+                    Health::Failed(_) => pv::WHY_RECONNECTING.get(),
+                    Health::Stuck(_) => pv::WHY_NEEDS_A_PERSON.get(),
+                    Health::Unknown => pv::WHY_NOT_KNOWN_YET.get(),
                     Health::Ok => continue,
                 };
-                let said = format!(
-                    "{} {why}: its last snapshot was searched.",
-                    self.label(&h.name)
-                );
+                let said = pv::HOST_WHY_SEARCHED
+                    .fill(&[&self.label(&h.name), &why])
+                    .to_string();
                 y += wrapped(
                     f,
                     1,
@@ -956,7 +947,7 @@ impl Panel {
                 self.key_of("filter")
             };
             // esc and not panel.keys.close: q closes the panel, esc on a filter clears it
-            let said = format!("esc clears the filter · {edit} edits it");
+            let said = pv::ESC_CLEARS_FILTER.fill(&[&edit]).to_string();
             let said = said.as_str();
             wrapped(
                 f,
@@ -970,19 +961,28 @@ impl Panel {
             let (mark, style) = marks()[i];
             let x = f.put(1, y, mark, style, f.width());
             let none = [
-                "nothing asks",
-                "no error",
-                "nothing done",
-                "nothing working",
-            ][i];
+                &pv::NOTHING_ASKS,
+                &pv::NO_ERROR,
+                &pv::NOTHING_DONE,
+                &pv::NOTHING_WORKING,
+            ][i]
+                .get();
             let place = match &self.only_host {
-                Some(h) => format!("on {}", self.label(h)),
-                None => "anywhere".to_owned(),
+                Some(h) => pv::ON_HOST.fill(&[&self.label(h)]).to_string(),
+                None => pv::ANYWHERE.get().to_owned(),
             };
-            let said = format!("only · 0 of {all} · {none} {place} · all shows every state");
+            let said = pv::ONLY_NONE_OF_ALL
+                .fill(&[&all, &none, &place])
+                .to_string();
             wrapped(f, x + 1, y, &said, faint_style(), room);
         } else {
-            f.put(1, y, "nothing matches", faint_style(), f.width());
+            f.put(
+                1,
+                y,
+                pv::NOTHING_MATCHES_HERE.get(),
+                faint_style(),
+                f.width(),
+            );
         }
     }
 
@@ -1003,7 +1003,11 @@ impl Panel {
                     c.host = c.host.max(columns(self.label(&h.name)));
                     if w < 80 {
                         asked = asked.max(at);
-                        let more = if h.health == Health::Ok { 0 } else { 8 };
+                        let more = if h.health == Health::Ok {
+                            0
+                        } else {
+                            columns(pv::STALE_APPEND.get())
+                        };
                         words = words
                             .max(columns(&work(p, true, true, self.now, self.utc_offset).0) + more);
                     }
@@ -1095,7 +1099,7 @@ impl Panel {
                 && !fresh
                 && let Some(a) = h.age
             {
-                let t = format!("stale, seen {} ago", ago(a));
+                let t = pv::STALE_SEEN_AGO.fill(&[&ago(a)]).to_string();
                 let wide = columns(&t);
                 if x + 20 + wide < end {
                     f.put(end - wide, y, &t, faint_style(), wide);
@@ -1106,12 +1110,12 @@ impl Panel {
             let (mut what, style) = work(p, waiting, narrow, self.now, self.utc_offset);
             // board 48: the state of a stale host's row says so after the words, where the right edge has not said it
             if narrow && !fresh && !stale_said {
-                what.push_str(" · stale");
+                what.push_str(pv::STALE_APPEND.get());
             }
             f.put(x, y, &what, faint(style), end.saturating_sub(x));
         }
         if let Some(t) = age.filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
+            f.put(w - 1 - t.len(), y, &t, faint_style(), age_width());
         }
     }
 
@@ -1139,7 +1143,7 @@ impl Panel {
         let end = if w > 30 { w - 6 } else { w };
         f.put(x, y, &place(h, p, Say::Short), name, end.saturating_sub(x));
         if let Some(t) = self.age(p).filter(|_| w > 30) {
-            f.put(w - 1 - t.len(), y, &t, faint_style(), 4);
+            f.put(w - 1 - t.len(), y, &t, faint_style(), age_width());
         }
     }
 
@@ -1153,7 +1157,7 @@ impl Panel {
         let (mut what, _) = work(p, true, true, self.now, self.utc_offset);
         // board 48: as the one-line row says it
         if h.health != Health::Ok {
-            what.push_str(" · stale");
+            what.push_str(pv::STALE_APPEND.get());
         }
         f.put(4, y, &what, faint_style(), f.width().saturating_sub(4));
     }
@@ -1165,7 +1169,7 @@ impl Panel {
         }
         let s = u64::try_from(self.now - p.activity).unwrap_or(0);
         Some(if s < 60 {
-            "now".to_owned()
+            pv::AGE_NOW.get().to_owned()
         } else {
             ago(Duration::from_secs(s))
         })
@@ -1177,8 +1181,8 @@ impl Panel {
         let mut x = f.put(7, y, self.label(&h.name), faint_style(), w);
         let path = self.path(h, p);
         let age = match self.age(p) {
-            Some(a) if a == "now" => "last output now".to_owned(),
-            Some(a) => format!("last output {a} ago"),
+            Some(a) if a == pv::AGE_NOW.get() => pv::LAST_OUTPUT_NOW.get().to_owned(),
+            Some(a) => pv::LAST_OUTPUT_AGO.fill(&[&a]).to_string(),
             None => String::new(),
         };
         // Where there is room, the line above has it.
@@ -1226,12 +1230,12 @@ impl Panel {
         ) + 1;
         // board 27: still listed, dimmed and marked
         if hidden {
-            x = f.put(x, y, "hidden ·", faint_style(), w) + 1;
+            x = f.put(x, y, pv::HIDDEN.get(), faint_style(), w) + 1;
         }
         let own = self.own.name.as_deref() == Some(&h.name);
         match &h.health {
             Health::Unknown => {
-                x = f.put(x, y, "… not known yet", faint_style(), w);
+                x = f.put(x, y, pv::NOT_KNOWN_YET_HEADING.get(), faint_style(), w);
             }
             // A person must fix it (board Legend): ⚠, never `!`, which is an agent that asks.
             Health::Stuck(why) => {
@@ -1247,8 +1251,8 @@ impl Panel {
                     f.put(x, y, theme::glyph("◐"), warn_style(), w) + 1
                 };
                 let seen = match h.age {
-                    Some(a) if a < h.stale.after => format!("stale, seen {} ago", ago(a)),
-                    Some(a) => format!("off, seen {} ago", ago(a)),
+                    Some(a) if a < h.stale.after => pv::STALE_SEEN_AGO.fill(&[&ago(a)]).to_string(),
+                    Some(a) => pv::OFF_SEEN_AGO.fill(&[&ago(a)]).to_string(),
                     None => String::new(),
                 };
                 // board 44: "reconnecting 0:42" and then the message, as the bar's chip: m:ss since it went down in steps of 5 s, and for
@@ -1256,13 +1260,15 @@ impl Panel {
                 if let (false, Some(d)) = (off, h.down) {
                     let said = if h.age.is_some() {
                         let e = (self.now - d).max(0) / 5 * 5;
-                        format!("reconnecting {}:{:02}", e / 60, e % 60)
+                        pv::RECONNECTING_MM_SS
+                            .fill(&[&(e / 60), &format_args!("{:02}", e % 60)])
+                            .to_string()
                     } else {
                         let at = daneel_client::clock::hm(
                             u64::try_from(d).unwrap_or(0),
                             self.utc_offset,
                         );
-                        format!("reconnecting since {at}")
+                        pv::RECONNECTING_SINCE.fill(&[&at]).to_string()
                     };
                     x = f.put(x, y, &said, warn_style(), w);
                     x = f.put(x, y, " · ", faint_style(), w);
@@ -1275,14 +1281,15 @@ impl Panel {
             Health::Ok => {
                 x = f.put(x, y, "●", ink(theme::done()), w) + 1;
                 if own {
-                    x = f.put(x, y, "here", faint_style(), w) + 1;
+                    x = f.put(x, y, pv::HERE_HEADING.get(), faint_style(), w) + 1;
                 }
                 // Where the hosts are asked less often, it may be so no longer.
                 if let Some(a) = h.age.filter(|a| a.as_secs() >= 10) {
-                    x = f.put(x, y, &format!("{} ago", ago(a)), faint_style(), w) + 1;
+                    let said = pv::AGO_AFTER.fill(&[&ago(a)]).to_string();
+                    x = f.put(x, y, &said, faint_style(), w) + 1;
                 }
                 if h.server.is_none() {
-                    x = f.put(x, y, "no tmux server", faint_style(), w) + 1;
+                    x = f.put(x, y, pv::NO_TMUX_SERVER.get(), faint_style(), w) + 1;
                 }
                 if h.rejected > 0 {
                     x = f.put(x, y, &format!("?{}", h.rejected), faint_style(), w);
@@ -1293,9 +1300,8 @@ impl Panel {
         if self.calm {
             let at = self.hosts.iter().position(|o| o.name == h.name);
             let said: std::borrow::Cow<str> = match at.and_then(|i| self.tabs.get(i)).copied() {
-                Some(0) | None => "nothing open".into(),
-                Some(1) => "1 tab · no agent in it".into(),
-                Some(n) => format!("{n} tabs · no agent in them").into(),
+                Some(0) | None => daneel_i18n::client::NOTHING_OPEN.get().into(),
+                Some(n) => pv::TABS_NO_AGENT.fill(n as u64, &[&n]).to_string().into(),
             };
             // on the right, as the counts; not where it does not fit
             let n = columns(&said);
@@ -1345,13 +1351,13 @@ impl Panel {
         }
         let w = f.width();
         let Some((h, p)) = self.selected().filter(|_| !self.help) else {
-            f.put(1, y + 1, "preview", faint_style(), w);
+            f.put(1, y + 1, pv::PREVIEW.get(), faint_style(), w);
             return;
         };
         let x = f.put(
             1,
             y + 1,
-            &format!("preview · {} ", self.label(&h.name)),
+            &pv::PREVIEW_HOST.fill(&[&self.label(&h.name)]).to_string(),
             faint_style(),
             w,
         );
@@ -1371,12 +1377,10 @@ impl Panel {
             None => return,
         };
         // another machine's: one look over ssh for each selection, not kept up (panel item 6)
+        let n = self.preview_lines as u64;
         let said = match of {
-            Peek::Here(..) => format!(" · last {} lines", self.preview_lines),
-            Peek::There(..) => format!(
-                " · last {} lines, as it was when chosen",
-                self.preview_lines
-            ),
+            Peek::Here(..) => pv::LAST_LINES.fill(n, &[&n]).to_string(),
+            Peek::There(..) => pv::LAST_LINES_CHOSEN.fill(n, &[&n]).to_string(),
         };
         f.put(x, y + 1, &said, faint_style(), w);
         match &self.preview {
@@ -1389,13 +1393,19 @@ impl Panel {
                 f.put(
                     1,
                     y + 2,
-                    &format!("not shown: {why}"),
+                    &pv::NOT_SHOWN.fill(&[&why]).to_string(),
                     faint_style(),
                     w.saturating_sub(2),
                 );
             }
             _ if matches!(of, Peek::There(..)) => {
-                f.put(1, y + 2, "looking…", faint_style(), w.saturating_sub(2));
+                f.put(
+                    1,
+                    y + 2,
+                    pv::LOOKING.get(),
+                    faint_style(),
+                    w.saturating_sub(2),
+                );
             }
             _ => {}
         }
@@ -1496,8 +1506,9 @@ impl Panel {
                 }
             }
             // the submenu's keys are its own (board 30); the menu's work on the list too
-            if m.sub.is_none() && x + columns("keys work on the list too") < w {
-                f.put(x, y, "keys work on the list too", faint_style(), w);
+            let also = pv::KEYS_WORK_ON_LIST.get();
+            if m.sub.is_none() && x + columns(also) < w {
+                f.put(x, y, also, faint_style(), w);
             }
             return;
         }
@@ -1515,11 +1526,11 @@ impl Panel {
                 self.key_of("missed")
             };
             for (k, label) in [
-                (self.key_of("open"), "go to it"),
-                (arrows, "choose"),
-                (back, "back"),
+                (self.key_of("open"), daneel_i18n::newsession::GO_TO_IT.get()),
+                (arrows, pv::CHOOSE_HINT.get()),
+                (back, pv::BACK_HINT.get()),
             ] {
-                if !k.is_empty() && x + columns(&k) + 1 + label.len() < w {
+                if !k.is_empty() && x + columns(&k) + 1 + columns(label) < w {
                     x = hint(f, x, y, &k, label);
                 }
             }
@@ -1533,9 +1544,9 @@ impl Panel {
                 self.key_of("close")
             };
             let all = [
-                (self.key_of("new"), "new session on a host…"),
-                (self.key_of("help"), "keys"),
-                (close, "close"),
+                (self.key_of("new"), pv::NEW_SESSION_HINT.get()),
+                (self.key_of("help"), pv::KEYS_LABEL.get()),
+                (close, pv::CLOSE_LABEL.get()),
             ];
             let gap = 3;
             let need = |skip: usize| {
@@ -1566,13 +1577,13 @@ impl Panel {
             let open = self.key_of("open");
             if !open.is_empty() {
                 x = f.put(x, y, &open, head_style(), w);
-                x = f.put(x + 1, y, "open", faint_style(), w);
+                x = f.put(x + 1, y, pv::OPEN_LABEL.get(), faint_style(), w);
                 x = f.put(x, y, " · ", faint_style(), w);
             }
             let help = self.key_of("help");
             if !help.is_empty() {
                 x = f.put(x, y, &help, head_style(), w);
-                f.put(x + 1, y, "keys", faint_style(), w);
+                f.put(x + 1, y, pv::KEYS_LABEL.get(), faint_style(), w);
             }
             return;
         }
@@ -1583,19 +1594,19 @@ impl Panel {
         // Board Panel's footer, of what is built: ⏎ open · x seen · z snooze · / filter · ! state · ? keys · ←→ hosts. As many as there is
         // room for, in this order; never without the keys.
         let all = [
-            ("open", "open"),
-            ("seen", "seen"),
-            ("snooze", "snooze"),
-            ("filter", "filter"),
-            ("state", "state"),
+            ("open", pv::OPEN_LABEL.get()),
+            ("seen", pv::SEEN_LABEL.get()),
+            ("snooze", pv::SNOOZE_LABEL.get()),
+            ("filter", pv::FILTER_LABEL.get()),
+            ("state", pv::STATE_LABEL.get()),
         ];
         let width = |k: &str, label: &str| columns(k) + 1 + columns(label);
         let help = self.key_of("help");
-        let last = width(&help, "keys");
+        let last = width(&help, pv::KEYS_LABEL.get());
         // Under 80 columns the preview is not drawn; its note takes a hint of its own (dim, like a label) and reserves its room before
         // the optional hints, so the optional ones yield to it, never the keys hint.
         let preview = if w < 80 && self.preview_lines > 0 {
-            "preview hidden"
+            pv::PREVIEW_HIDDEN.get()
         } else {
             ""
         };
@@ -1613,13 +1624,13 @@ impl Panel {
             }
         }
         if !help.is_empty() {
-            x = hint(f, x, y, &help, "keys");
+            x = hint(f, x, y, &help, pv::KEYS_LABEL.get());
         }
         // board 47: what was missed; after the keys, which it never displaces
         let missed = self.key_of("missed");
         let n = self.missed_count();
         if n > 0 && !missed.is_empty() {
-            let label = format!("missed {n}");
+            let label = pv::MISSED_FOOTER.fill(&[&n]).to_string();
             if x + width(&missed, &label) + before < w {
                 x = hint(f, x, y, &missed, &label);
             }
@@ -1629,9 +1640,9 @@ impl Panel {
         if self.hosts.len() > 1
             && self.only_host.is_none()
             && !hosts.is_empty()
-            && x + width(&hosts, "hosts") + before < w
+            && x + width(&hosts, pv::HOSTS_LABEL.get()) + before < w
         {
-            x = hint(f, x, y, &hosts, "hosts");
+            x = hint(f, x, y, &hosts, pv::HOSTS_LABEL.get());
         }
         if !preview.is_empty() {
             f.put(x, y, preview, faint_style(), w);
@@ -1643,7 +1654,7 @@ impl Panel {
     fn status_narrow(&self, f: &mut Frame, y: usize, mut x: usize) {
         let w = f.width();
         let note = if self.preview_lines > 0 {
-            "preview hidden"
+            pv::PREVIEW_HIDDEN.get()
         } else {
             ""
         };
@@ -1654,7 +1665,17 @@ impl Panel {
             self.key_of("filter"),
             self.key_of("help"),
         );
-        let must = [(&open, "open"), (&menu, "menu"), (&help, "keys")];
+        let (open_label, menu_label, filter_label, keys_label) = (
+            pv::OPEN_LABEL.get(),
+            pv::MENU_LABEL.get(),
+            pv::FILTER_LABEL.get(),
+            pv::KEYS_LABEL.get(),
+        );
+        let must = [
+            (&open, open_label),
+            (&menu, menu_label),
+            (&help, keys_label),
+        ];
         let used: usize = must
             .iter()
             .filter(|m| !m.0.is_empty())
@@ -1663,7 +1684,7 @@ impl Panel {
         let more = if filter.is_empty() {
             0
         } else {
-            pair(&filter, "filter") + 3
+            pair(&filter, filter_label) + 3
         } + if note.is_empty() {
             0
         } else {
@@ -1681,17 +1702,17 @@ impl Panel {
             f.put(x + 1, y, label, faint_style(), w)
         };
         for (k, label) in [
-            (&open, "open"),
-            (&menu, "menu"),
-            (&filter, "filter"),
-            (&help, "keys"),
+            (&open, open_label),
+            (&menu, menu_label),
+            (&filter, filter_label),
+            (&help, keys_label),
         ] {
-            if k.is_empty() || (label == "filter" && !all) {
+            if k.is_empty() || (label == filter_label && !all) {
                 continue;
             }
-            if label != "keys"
-                && label != "open"
-                && x + pair(k, label) + 3 + pair(&help, "keys") > w
+            if label != keys_label
+                && label != open_label
+                && x + pair(k, label) + 3 + pair(&help, keys_label) > w
             {
                 continue;
             }
@@ -1742,10 +1763,7 @@ pub(crate) fn small(w: usize, h: usize) -> Frame {
     for y in 0..h {
         f.paint(y, on(text_style(), theme::panel()));
     }
-    let said = format!(
-        "too small: {w}×{h} · daneel needs {}×{} · esc closes",
-        MIN.0, MIN.1
-    );
+    let said = pv::TOO_SMALL.fill(&[&w, &h, &MIN.0, &MIN.1]).to_string();
     // from column 0 here: every cell counts
     let room = w.max(1);
     for (y, line) in lines_of(&said, room).take(h).enumerate() {
@@ -1958,7 +1976,7 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
     let Some(s) = p.state else {
         // Many programs leave the title of the shell before.
         return if SHELLS.contains(&p.command.as_str()) {
-            ("shell".to_owned(), faint_style())
+            (pv::SHELL.get().to_owned(), faint_style())
         } else {
             (p.command.clone(), text_style())
         };
@@ -1967,18 +1985,28 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
     let title = if title.is_empty() { &p.command } else { title };
     let t = if waiting && narrow && p.snoozed > 0 {
         let at = (p.snoozed + offset).rem_euclid(86_400) / 60;
-        format!("snoozed · back {:02}:{:02}", at / 60, at % 60)
+        pv::SNOOZED_BACK
+            .fill(&[
+                &format_args!("{:02}", at / 60),
+                &format_args!("{:02}", at % 60),
+            ])
+            .to_string()
     } else if waiting && narrow {
         format!("{what}{why}")
     } else if waiting && p.snoozed > 0 {
         // Board Panel: "asks a question · snoozed 15 m, back at 17:05".
         let left = ((p.snoozed - now).max(0) + 59) / 60;
         let at = (p.snoozed + offset).rem_euclid(86_400) / 60;
-        format!(
-            "{what}{why} · snoozed {left} m, back at {:02}:{:02} · {title}",
-            at / 60,
-            at % 60
-        )
+        pv::SNOOZED_LEFT
+            .fill(&[
+                &what,
+                &why,
+                &left,
+                &format_args!("{:02}", at / 60),
+                &format_args!("{:02}", at % 60),
+                &title,
+            ])
+            .to_string()
     } else if waiting {
         format!("{what}{why} · {title}")
     } else if p.command == "claude" || *title == p.command {
@@ -1987,6 +2015,11 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
         format!("{} · {title}", p.command)
     };
     (t, text_style())
+}
+
+/// The age column at a row's end: four cells, or what `now` takes in the language drawn ("ahora", "teraz").
+fn age_width() -> usize {
+    columns(pv::AGE_NOW.get()).max(4)
 }
 
 /// How long ago.

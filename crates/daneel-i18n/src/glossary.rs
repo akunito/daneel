@@ -136,8 +136,10 @@ pub static TERMS: &[Term] = &[
         es: &["equipo*"],
         pl: &["komputer*"],
         own: false,
-        // "host" only inside what stays as typed (user@host, known_hosts, a hosts.<name> key), or the chip's short "host key" -> "clave"
+        // "host" only inside what stays as typed (user@host, known_hosts, a hosts.<name> key), or the chip's short "host key" -> "clave";
+        // the panel title's Polish count for 5 hosts and more says "{1} z {0} online": "komputerów" is cut where English is whole
         except: &[
+            "HOSTS_AND_ONLINE",
             "HOSTS_NAME_SSH",
             "CHIP_HOST_KEY",
             "INSTALL_AGENT_OR_STREAM",
