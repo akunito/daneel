@@ -4,21 +4,25 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 
 ## Questions for the reviewer
 
-1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel". Proposal, used meanwhile: a pane stays "panel", as README.es.md already says ("el panel activo de esa ventana") and as Windows Terminal's Spanish does; Daneel's panel becomes "tablero" (Polish: pane "panel", panel "tablica"), so that no text names both with one word. README.es.md follows once this is decided.
-2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). unsnooze is "Reanudar" in the row menu and in the help. Change a word here and every text follows.
+1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel", and README.es.md uses "panel" for both: for a pane ("el panel activo de esa ventana", "los paneles de tmux") and for Daneel's panel ("Panel — prefijo g", "El panel (`daneel panel`)", about 25 lines). Proposal, used meanwhile: a pane stays "panel"; Daneel's panel becomes "tablero", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.
+2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is "reactivar" (README.es.md uses "reanudar" for resuming a session on another machine), respawn is "relanzar" ("reiniciar" is a reboot there).
+3. kill and close pane: tmux's prefix table says "kill pane" (matar panel) where the pane menu says "Close pane" (cerrar panel) for the same pane gone; Daneel's close asks first. Proposal: the prefix table's English becomes "close pane" too, so both read "cerrar panel"; kill stays for a tab ("matar pestaña").
+4. Peek: the menus say "Vistazo" (a noun), README.es.md and docs/concepts.es.md say "ojear". Proposal: Vistazo, and the docs follow.
 
 ## One word per thing (glossary.rs)
 
 | thing | en | es | what it is |
 |---|---|---|---|
-| PANE | pane, panes | panel | a tmux pane: README.es.md already calls it panel |
-| PANEL | panel | tablero | Daneel's panel: a word of its own, not the pane's |
-| SNOOZE | snooze, snoozed | pospon, pospuest | to hide what waits for some minutes |
-| UNSNOOZE | unsnooze | reanudar | to end a snooze before its time |
-| KILL | kill | matar | to end a tab or a pane and what runs in it |
-| RESPAWN | respawn | reiniciar | to start a dead pane's command again |
-| PEEK | peek | vistazo | a pane shown live in a popup, no tab |
+| PANE | pane, panes | panel* | a tmux pane |
+| PANEL | panel, panels | tablero* | Daneel's panel (the command stays `daneel panel`) |
+| SNOOZE | snooz* | pospon*, pospón, pospuest* | to hide what waits for some minutes |
+| UNSNOOZE | unsnooz* | reactiv* | to end a snooze before its time |
+| KILL | kill* | mat* | to end a tab or a pane and what runs in it, at once (tmux's kill-window, kill-pane) |
+| CLOSE_PANE | close pane | cerrar panel | Daneel's guarded close of a pane: it asks first when something runs there |
+| RESPAWN | respawn* | relanz* | to start a dead pane's command again |
+| PEEK | peek* | vistazo* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | solo ver | another machine's pane in a tab that types nothing until i |
+| VIEW | view, views | vista* | a tab showing another machine's pane (view only is a kind of it) |
 
 ## The texts
 
@@ -26,13 +30,13 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 |---|---|---|---|
 | OPEN_HERE | Open here | Abrir aquí | row menu (panel: . or right click on a row) |
 | VIEW_ONLY | View only | Solo ver | row menu (panel: . or right click on a row) |
-| PEEK | Peek | Vistazo | row menu (panel: . or right click on a row): the item that shows the pane live in a popup, read-only (a noun: "Vistazo") |
+| PEEK | Peek | Vistazo | row menu (panel: . or right click on a row): the item that shows the pane live in a popup, read-only (a noun) |
 | MOVE_TO | Move to ▸ | Mover a ▸ | row menu (panel: . or right click on a row) |
 | FORK_HERE | Fork here… | Bifurcar aquí… | row menu (panel: . or right click on a row) |
 | CONTINUE_HERE | Continue here | Continuar aquí | row menu (panel: . or right click on a row) |
 | RENAME | Rename… | Renombrar… | row menu (panel: . or right click on a row) |
 | MARK_SEEN | Mark seen | Marcar visto | row menu (panel: . or right click on a row) |
-| UNSNOOZE | Unsnooze | Reanudar | row menu (panel: . or right click on a row) |
+| UNSNOOZE | Unsnooze | Reactivar | row menu (panel: . or right click on a row) |
 | SNOOZE | Snooze {0} m | Posponer {0} min | row menu (panel: . or right click on a row): {0}: minutes |
 | EXPORT_AS | Export as ▸ | Exportar como ▸ | row menu (panel: . or right click on a row) |
 | EXPORT | Export | Exportar | row menu (panel: . or right click on a row): before ": why", when an export cannot start |
@@ -121,7 +125,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | TAKE_IT_OVER | take it over here | tomar el control aquí | help (panel: ?) |
 | RENAME_KEY | rename | renombrar | help (panel: ?) |
 | MARK_SEEN_KEY | mark seen | marcar visto | help (panel: ?) |
-| SNOOZE_M | snooze {0} m · unsnooze | posponer {0} min · reanudar | help (panel: ?): {0}: minutes |
+| SNOOZE_M | snooze {0} m · unsnooze | posponer {0} min · reactivar | help (panel: ?): {0}: minutes |
 | EXPORT_AS_HELP | export as ▸ | exportar como ▸ | help (panel: ?) |
 | COPY_KEY | copy | copiar | help (panel: ?) |
 | COPY_ITS_ID | copy its id | copiar su id | help (panel: ?) |
@@ -130,7 +134,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NEW_TAB_TAB_MENU | new tab (tab menu) | pestaña nueva, en su menú | help (panel: ?) |
 | SPLIT_BESIDE | split beside · below | dividir al lado · debajo | help (panel: ?) |
 | CLICKS_GO_TO_APP | clicks go to the app | clics a la aplicación | help (panel: ?) |
-| RESPAWN_TAB_MENU | respawn (tab menu) | reiniciar (menú de pestaña) | help (panel: ?) |
+| RESPAWN_TAB_MENU | respawn (tab menu) | relanzar (menú de pestaña) | help (panel: ?) |
 | CLOSE_VIEW_KILL | close view · kill · close pane | cerrar vista · matar · cerrar panel | help (panel: ?) |
 | HOST_HELP | host ▸ | equipo ▸ | help (panel: ?) |
 | NEW_SESSION_ON_HELP | new session on… | nueva sesión en… | help (panel: ?) |

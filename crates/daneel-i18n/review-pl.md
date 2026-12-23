@@ -4,21 +4,24 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 
 ## Questions for the reviewer
 
-1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel". Proposal, used meanwhile: a pane stays "panel", as README.es.md already says ("el panel activo de esa ventana") and as Windows Terminal's Spanish does; Daneel's panel becomes "tablero" (Polish: pane "panel", panel "tablica"), so that no text names both with one word. README.es.md follows once this is decided.
-2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). unsnooze is "Reanudar" in the row menu and in the help. Change a word here and every text follows.
+1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel". Used meanwhile: a pane is "panel", Daneel's panel is "tablica". The alternative to weigh: a pane is "okienko" (as other Polish software names a split of a window; not checked here) and Daneel's panel keeps "panel", the plain Polish word for a dashboard.
+2. One action, one word in every surface: the glossary below, held by a test. View only is "Tylko podgląd", while a view is "widok" and "podgląd" is also a preview ("podgląd ścieżki"): should view only be "Tylko widok"?
+3. kill and close pane: tmux's prefix table says "kill pane" (zabij panel) where the pane menu says "Close pane" (zamknij panel) for the same pane gone. Proposal: the prefix table's English becomes "close pane" too; kill stays for a tab ("zabij kartę").
 
 ## One word per thing (glossary.rs)
 
 | thing | en | pl | what it is |
 |---|---|---|---|
-| PANE | pane, panes | panel | a tmux pane: README.es.md already calls it panel |
-| PANEL | panel | tablic | Daneel's panel: a word of its own, not the pane's |
-| SNOOZE | snooze, snoozed | odłóż, odłoż | to hide what waits for some minutes |
-| UNSNOOZE | unsnooze | przywróć | to end a snooze before its time |
-| KILL | kill | zabij | to end a tab or a pane and what runs in it |
-| RESPAWN | respawn | restart | to start a dead pane's command again |
-| PEEK | peek | zerknij | a pane shown live in a popup, no tab |
+| PANE | pane, panes | panel* | a tmux pane |
+| PANEL | panel, panels | tablic* | Daneel's panel (the command stays `daneel panel`) |
+| SNOOZE | snooz* | odłóż, odłoż* | to hide what waits for some minutes |
+| UNSNOOZE | unsnooz* | przywróć, przywróc* | to end a snooze before its time |
+| KILL | kill* | zabij* | to end a tab or a pane and what runs in it, at once (tmux's kill-window, kill-pane) |
+| CLOSE_PANE | close pane | zamknij panel | Daneel's guarded close of a pane: it asks first when something runs there |
+| RESPAWN | respawn* | restartuj* | to start a dead pane's command again |
+| PEEK | peek* | zerknij* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | tylko podgląd | another machine's pane in a tab that types nothing until i |
+| VIEW | view, views | widok* | a tab showing another machine's pane (view only is a kind of it) |
 
 ## The texts
 
@@ -26,7 +29,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 |---|---|---|---|
 | OPEN_HERE | Open here | Otwórz tutaj | row menu (panel: . or right click on a row) |
 | VIEW_ONLY | View only | Tylko podgląd | row menu (panel: . or right click on a row) |
-| PEEK | Peek | Zerknij | row menu (panel: . or right click on a row): the item that shows the pane live in a popup, read-only (a noun: "Vistazo") |
+| PEEK | Peek | Zerknij | row menu (panel: . or right click on a row): the item that shows the pane live in a popup, read-only (a noun) |
 | MOVE_TO | Move to ▸ | Przenieś do ▸ | row menu (panel: . or right click on a row) |
 | FORK_HERE | Fork here… | Rozwidl tutaj… | row menu (panel: . or right click on a row) |
 | CONTINUE_HERE | Continue here | Kontynuuj tutaj | row menu (panel: . or right click on a row) |
@@ -130,7 +133,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NEW_TAB_TAB_MENU | new tab (tab menu) | nowa karta (menu karty) | help (panel: ?) |
 | SPLIT_BESIDE | split beside · below | podziel obok · poniżej | help (panel: ?) |
 | CLICKS_GO_TO_APP | clicks go to the app | kliknięcia do aplikacji | help (panel: ?) |
-| RESPAWN_TAB_MENU | respawn (tab menu) | restart (menu karty) | help (panel: ?) |
+| RESPAWN_TAB_MENU | respawn (tab menu) | restartuj (menu karty) | help (panel: ?) |
 | CLOSE_VIEW_KILL | close view · kill · close pane | zamknij widok · zabij · zamknij panel | help (panel: ?) |
 | HOST_HELP | host ▸ | komputer ▸ | help (panel: ?) |
 | NEW_SESSION_ON_HELP | new session on… | nowa sesja na… | help (panel: ?) |

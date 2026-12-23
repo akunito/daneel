@@ -302,34 +302,74 @@ fn the_review_lists_are_the_tables() {
     assert!(review(Lang::Es).contains("| MARK_SEEN | Mark seen | Marcar visto | row menu"));
 }
 
-/// Every text whose English names a glossary thing uses that thing's word in each language; and a thing's own word (a pane's, the
-/// panel's) is not in a text whose English does not name it.
-fn glossary_faults(
-    entries: &[(&'static str, &'static str, &'static str, &'static str)],
-) -> Vec<String> {
+/// A text of the table in its forms: an entry's one, a plural's two (en, es) and three (pl).
+struct Forms {
+    id: &'static str,
+    en: Vec<&'static str>,
+    es: Vec<&'static str>,
+    pl: Vec<&'static str>,
+}
+
+fn all_forms() -> Vec<Forms> {
+    let mut v: Vec<Forms> = every()
+        .map(|(_, e)| Forms {
+            id: e.id,
+            en: vec![e.t.en],
+            es: vec![e.t.es],
+            pl: vec![e.t.pl],
+        })
+        .collect();
+    for s in SURFACES {
+        for p in s.plurals {
+            v.push(Forms {
+                id: p.id,
+                en: p.p.en.to_vec(),
+                es: p.p.es.to_vec(),
+                pl: p.p.pl.to_vec(),
+            });
+        }
+    }
+    v
+}
+
+fn term(id: &str) -> &'static glossary::Term {
+    glossary::TERMS.iter().find(|t| t.id == id).expect("a term")
+}
+
+/// Every text whose English names a glossary thing (in any of its forms) uses that thing's word in each form of each language; and a
+/// thing's own word (a pane's, the panel's) is in no form of a text whose English does not name it.
+fn glossary_faults(texts: &[Forms]) -> Vec<String> {
     let mut out = Vec::new();
-    for (id, en, es, pl) in entries {
+    for x in texts {
         for t in glossary::TERMS {
-            for (l, text) in [(Lang::Es, es), (Lang::Pl, pl)] {
-                let named = glossary::names(en, t);
-                if named && !glossary::uses(text, t, l) {
-                    out.push(format!(
-                        "{id}: {:?} names {} but {} {:?} has not {:?}",
-                        en,
-                        t.id,
-                        l.code(),
-                        text,
-                        t.of(l)
-                    ));
-                }
-                if t.own && !named && glossary::uses(text, t, l) {
-                    out.push(format!(
-                        "{id}: {} {:?} uses {}'s word but {:?} does not name it",
-                        l.code(),
-                        text,
-                        t.id,
-                        en
-                    ));
+            if t.except.contains(&x.id) {
+                continue;
+            }
+            let named = x.en.iter().any(|e| glossary::names(e, t, Lang::En));
+            for (l, forms) in [(Lang::Es, &x.es), (Lang::Pl, &x.pl)] {
+                for text in forms {
+                    let uses = glossary::names(text, t, l);
+                    if named && !uses {
+                        out.push(format!(
+                            "{}: {:?} names {} but {} {:?} has not {:?}",
+                            x.id,
+                            x.en,
+                            t.id,
+                            l.code(),
+                            text,
+                            t.of(l)
+                        ));
+                    }
+                    if t.own && !named && uses {
+                        out.push(format!(
+                            "{}: {} {:?} uses {}'s word but {:?} does not name it",
+                            x.id,
+                            l.code(),
+                            text,
+                            t.id,
+                            x.en
+                        ));
+                    }
                 }
             }
         }
@@ -337,55 +377,113 @@ fn glossary_faults(
     out
 }
 
-fn all_texts() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
-    let mut v: Vec<_> = every()
-        .map(|(_, e)| (e.id, e.t.en, e.t.es, e.t.pl))
-        .collect();
-    for s in SURFACES {
-        for p in s.plurals {
-            v.push((p.id, p.p.en[1], p.p.es[1], p.p.pl[2]));
-        }
-    }
-    v
+/// The terms no text's English names.
+fn unnamed(texts: &[Forms]) -> Vec<&'static str> {
+    glossary::TERMS
+        .iter()
+        .filter(|t| {
+            !texts
+                .iter()
+                .any(|x| x.en.iter().any(|e| glossary::names(e, t, Lang::En)))
+        })
+        .map(|t| t.id)
+        .collect()
 }
 
 #[test]
 fn one_word_per_thing() {
-    let faults = glossary_faults(&all_texts());
+    let texts = all_forms();
+    let faults = glossary_faults(&texts);
     assert!(faults.is_empty(), "{}", faults.join("\n"));
-    // every thing is named somewhere, or it is no glossary of these texts
-    for t in glossary::TERMS {
-        assert!(
-            all_texts()
-                .iter()
-                .any(|(_, en, _, _)| glossary::names(en, t)),
-            "{} names nothing",
-            t.id
-        );
-    }
+    assert_eq!(unnamed(&texts), Vec::<&str>::new(), "a term no text names");
 }
 
-/// The negative of one_word_per_thing: a thing named with another word is found, as is a pane's word where English says panel, and a
-/// word inside another ("pane" in "panel") is no name.
+/// The negative of one_word_per_thing: a thing named with another word is found in Spanish and in Polish alone, in a plural's other
+/// form, a pane's word where English says panel, a term no text names; and a word inside another is no name.
 #[test]
 fn the_glossary_check_can_fail() {
-    let f = glossary_faults(&[("A", "Kill tab", "cerrar pestaña", "zabij kartę")]);
+    let one = |id, en, es, pl| Forms {
+        id,
+        en: vec![en],
+        es: vec![es],
+        pl: vec![pl],
+    };
+    let f = glossary_faults(&[one("A", "Kill tab", "cerrar pestaña", "zabij kartę")]);
     assert!(f.len() == 1 && f[0].contains("names KILL but es"), "{f:?}");
-    let f = glossary_faults(&[("B", "daneel panel", "panel de daneel", "tablica daneela")]);
+    let f = glossary_faults(&[one("A", "Kill tab", "matar pestaña", "zamknij kartę")]);
+    assert!(f.len() == 1 && f[0].contains("names KILL but pl"), "{f:?}");
+    let f = glossary_faults(&[one(
+        "B",
+        "daneel panel",
+        "panel de daneel",
+        "tablica daneela",
+    )]);
     assert!(
         f.iter().any(|x| x.contains("names PANEL but es"))
             && f.iter().any(|x| x.contains("uses PANE's word")),
         "{f:?}"
     );
-    let f = glossary_faults(&[("C", "close pane", "cerrar tablero", "zamknij panel")]);
+    let f = glossary_faults(&[one(
+        "C",
+        "split the pane",
+        "dividir el tablero",
+        "podziel panel",
+    )]);
     assert!(f.iter().any(|x| x.contains("uses PANEL's word")), "{f:?}");
+    let plural = Forms {
+        id: "D",
+        en: vec!["{0} pane", "{0} panes"],
+        es: vec!["{0} hoja", "{0} paneles"],
+        pl: vec!["{0} panel", "{0} panele", "{0} okien"],
+    };
+    let f = glossary_faults(&[plural]);
     assert!(
-        !glossary::names("daneel panel", &glossary::TERMS[0])
-            && glossary::names("Close Pane", &glossary::TERMS[0])
+        f.iter().any(|x| x.contains("\"{0} hoja\""))
+            && f.iter().any(|x| x.contains("\"{0} okien\"")),
+        "{f:?}"
+    );
+    assert_eq!(
+        unnamed(&[one("E", "Peek", "Vistazo", "Zerknij")]).len(),
+        glossary::TERMS.len() - 1
     );
     assert!(
-        glossary::names("view only · i types", &glossary::TERMS[7])
-            && !glossary::names("only view", &glossary::TERMS[7])
+        !glossary::names("daneel panel", term("PANE"), Lang::En)
+            && glossary::names("Close Pane", term("CLOSE_PANE"), Lang::En)
     );
-    assert!(glossary_faults(&[("D", "Peek", "Vistazo", "Zerknij")]).is_empty());
+    assert!(
+        glossary::names("killed", term("KILL"), Lang::En)
+            && !glossary::names("unsnooze", term("SNOOZE"), Lang::En)
+    );
+    // a word in a row of another term is that term's: "view only" is no VIEW
+    assert!(
+        !glossary::names("view only · i types", term("VIEW"), Lang::En)
+            && glossary::names("close view", term("VIEW"), Lang::En)
+    );
+    assert!(glossary_faults(&[one("F", "Peek", "Vistazo", "Zerknij")]).is_empty());
+}
+
+/// Each review list holds its own language's questions and words: none of another's (audit: the Polish list opened with the Spanish
+/// questions).
+#[test]
+fn a_review_list_is_of_its_language() {
+    let (es, pl) = (review(Lang::Es), review(Lang::Pl));
+    for q in glossary::questions(Lang::Es) {
+        assert!(!pl.contains(q), "{q}");
+    }
+    for q in glossary::questions(Lang::Pl) {
+        assert!(!es.contains(q), "{q}");
+    }
+    let head = |r: &str| r[..r.find("## The texts").expect("the texts")].to_owned();
+    for (list, not) in [
+        (
+            head(&pl),
+            ["README.es.md", "tablero", "reactivar", "Vistazo"],
+        ),
+        (head(&es), ["tablica", "zabij", "okienko", "widok"]),
+    ] {
+        for w in not {
+            assert!(!list.contains(w), "{w} in the head of the other list");
+        }
+    }
+    assert!(es.contains("tablero") && pl.contains("tablic"));
 }

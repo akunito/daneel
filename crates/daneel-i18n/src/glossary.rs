@@ -1,16 +1,20 @@
-//! One word for one thing, in every surface: the English words that name it and the words a translation names it by (lower case, a
-//! stem where the word bends: "pospon" is posponer and pospón). The tests hold every text to it; the review lists open with it.
+//! One word for one thing, in every surface: the English words that name it and the words a translation names it by (lower case).
+//! A word ending in `*` is a stem matched at a word's start (`kill*`: kill, kills, killed; `pospon*`: posponer, pospón is listed on its
+//! own, as ó is not o). The tests hold every text to it; the review lists open with it and with the questions of their language.
 
 use crate::Lang;
 
 pub struct Term {
     pub id: &'static str,
-    /// Whole English words (or words in a row) that name it.
+    /// Words, or words in a row, that name it in English.
     pub en: &'static [&'static str],
     pub es: &'static [&'static str],
     pub pl: &'static [&'static str],
     /// Its words are its own: a translation that uses one names this thing in English too (a tmux pane and Daneel's panel).
     pub own: bool,
+    /// Texts whose English word is something else there (VIEW_IN_TAB: "View it in a tab" is the verb).
+    pub except: &'static [&'static str],
+    /// What it is, in no language's terms: the review lists of every language show it.
     pub note: &'static str,
 }
 
@@ -28,58 +32,74 @@ pub static TERMS: &[Term] = &[
     Term {
         id: "PANE",
         en: &["pane", "panes"],
-        es: &["panel"],
-        pl: &["panel"],
+        es: &["panel*"],
+        pl: &["panel*"],
         own: true,
-        note: "a tmux pane: README.es.md already calls it panel",
+        except: &[],
+        note: "a tmux pane",
     },
     Term {
         id: "PANEL",
-        en: &["panel"],
-        es: &["tablero"],
-        pl: &["tablic"],
+        en: &["panel", "panels"],
+        es: &["tablero*"],
+        pl: &["tablic*"],
         own: true,
-        note: "Daneel's panel: a word of its own, not the pane's",
+        except: &[],
+        note: "Daneel's panel (the command stays `daneel panel`)",
     },
     Term {
         id: "SNOOZE",
-        en: &["snooze", "snoozed"],
-        es: &["pospon", "pospuest"],
-        pl: &["odłóż", "odłoż"],
+        en: &["snooz*"],
+        es: &["pospon*", "pospón", "pospuest*"],
+        pl: &["odłóż", "odłoż*"],
         own: false,
+        except: &[],
         note: "to hide what waits for some minutes",
     },
     Term {
         id: "UNSNOOZE",
-        en: &["unsnooze"],
-        es: &["reanudar"],
-        pl: &["przywróć"],
+        en: &["unsnooz*"],
+        es: &["reactiv*"],
+        pl: &["przywróć", "przywróc*"],
         own: false,
+        except: &[],
         note: "to end a snooze before its time",
     },
     Term {
         id: "KILL",
-        en: &["kill"],
-        es: &["matar"],
-        pl: &["zabij"],
+        en: &["kill*"],
+        es: &["mat*"],
+        pl: &["zabij*"],
         own: false,
-        note: "to end a tab or a pane and what runs in it",
+        except: &[],
+        note: "to end a tab or a pane and what runs in it, at once (tmux's kill-window, kill-pane)",
+    },
+    Term {
+        id: "CLOSE_PANE",
+        en: &["close pane"],
+        es: &["cerrar panel"],
+        pl: &["zamknij panel"],
+        own: false,
+        except: &[],
+        note: "Daneel's guarded close of a pane: it asks first when something runs there",
     },
     Term {
         id: "RESPAWN",
-        en: &["respawn"],
-        es: &["reiniciar"],
-        pl: &["restart"],
+        en: &["respawn*"],
+        es: &["relanz*"],
+        pl: &["restartuj*"],
         own: false,
+        except: &[],
         note: "to start a dead pane's command again",
     },
     Term {
         id: "PEEK",
-        en: &["peek"],
-        es: &["vistazo"],
-        pl: &["zerknij"],
+        en: &["peek*"],
+        es: &["vistazo*"],
+        pl: &["zerknij*"],
         own: false,
-        note: "a pane shown live in a popup, no tab",
+        except: &[],
+        note: "a pane shown live in a popup, no tab (a noun on the menus)",
     },
     Term {
         id: "VIEW_ONLY",
@@ -87,31 +107,76 @@ pub static TERMS: &[Term] = &[
         es: &["solo ver"],
         pl: &["tylko podgląd"],
         own: false,
+        except: &[],
         note: "another machine's pane in a tab that types nothing until i",
+    },
+    Term {
+        id: "VIEW",
+        en: &["view", "views"],
+        es: &["vista*"],
+        pl: &["widok*"],
+        own: false,
+        except: &["VIEW_IN_TAB"],
+        note: "a tab showing another machine's pane (view only is a kind of it)",
     },
 ];
 
 /// The questions for whoever reviews a language, at the head of its review list: the words that repeat everywhere, settled once.
-pub const QUESTIONS: &[&str] = &[
-    "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\". Proposal, used meanwhile: a pane stays \"panel\", as README.es.md already says (\"el panel activo de esa ventana\") and as Windows Terminal's Spanish does; Daneel's panel becomes \"tablero\" (Polish: pane \"panel\", panel \"tablica\"), so that no text names both with one word. README.es.md follows once this is decided.",
-    "One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). unsnooze is \"Reanudar\" in the row menu and in the help. Change a word here and every text follows.",
-];
-
-/// Where a text's English names a term: whole words, case left out.
-pub fn names(en: &str, term: &Term) -> bool {
-    let low = en.to_lowercase();
-    let words: Vec<&str> = low
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    term.en.iter().any(|t| {
-        let want: Vec<&str> = t.split(' ').collect();
-        words.windows(want.len()).any(|w| w == want.as_slice())
-    })
+pub fn questions(l: Lang) -> &'static [&'static str] {
+    match l {
+        Lang::En => &[],
+        Lang::Es => &[
+            "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\", and README.es.md uses \"panel\" for both: for a pane (\"el panel activo de esa ventana\", \"los paneles de tmux\") and for Daneel's panel (\"Panel — prefijo g\", \"El panel (`daneel panel`)\", about 25 lines). Proposal, used meanwhile: a pane stays \"panel\"; Daneel's panel becomes \"tablero\", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.",
+            "One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is \"reactivar\" (README.es.md uses \"reanudar\" for resuming a session on another machine), respawn is \"relanzar\" (\"reiniciar\" is a reboot there).",
+            "kill and close pane: tmux's prefix table says \"kill pane\" (matar panel) where the pane menu says \"Close pane\" (cerrar panel) for the same pane gone; Daneel's close asks first. Proposal: the prefix table's English becomes \"close pane\" too, so both read \"cerrar panel\"; kill stays for a tab (\"matar pestaña\").",
+            "Peek: the menus say \"Vistazo\" (a noun), README.es.md and docs/concepts.es.md say \"ojear\". Proposal: Vistazo, and the docs follow.",
+        ],
+        Lang::Pl => &[
+            "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\". Used meanwhile: a pane is \"panel\", Daneel's panel is \"tablica\". The alternative to weigh: a pane is \"okienko\" (as other Polish software names a split of a window; not checked here) and Daneel's panel keeps \"panel\", the plain Polish word for a dashboard.",
+            "One action, one word in every surface: the glossary below, held by a test. View only is \"Tylko podgląd\", while a view is \"widok\" and \"podgląd\" is also a preview (\"podgląd ścieżki\"): should view only be \"Tylko widok\"?",
+            "kill and close pane: tmux's prefix table says \"kill pane\" (zabij panel) where the pane menu says \"Close pane\" (zamknij panel) for the same pane gone. Proposal: the prefix table's English becomes \"close pane\" too; kill stays for a tab (\"zabij kartę\").",
+        ],
+    }
 }
 
-/// Where a translation uses one of a term's words (or stems), case left out.
-pub fn uses(text: &str, term: &Term, l: Lang) -> bool {
-    let low = text.to_lowercase();
-    term.of(l).iter().any(|w| low.contains(w))
+/// The words of a text, lower case, with the words in a row of the other terms that hold one of this term's words taken out first
+/// ("view only" is VIEW_ONLY, not VIEW).
+#[cfg(test)]
+fn words_for(text: &str, term: &Term, l: Lang) -> Vec<String> {
+    let mut low = text.to_lowercase();
+    for o in TERMS.iter().filter(|o| o.id != term.id) {
+        for f in o.of(l).iter().filter(|f| f.contains(' ')) {
+            let holds = f
+                .split(' ')
+                .any(|w| term.of(l).iter().any(|t| matches(w, t)));
+            if holds {
+                low = low.replace(f, " ");
+            }
+        }
+    }
+    low.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A word against a glossary word: whole, or a stem when it ends in `*`.
+#[cfg(test)]
+fn matches(word: &str, t: &str) -> bool {
+    match t.strip_suffix('*') {
+        Some(stem) => word.starts_with(stem),
+        None => word == t,
+    }
+}
+
+/// Where a text names a term in a language: its words (or words in a row) in the text's words.
+#[cfg(test)]
+pub(crate) fn names(text: &str, term: &Term, l: Lang) -> bool {
+    let words = words_for(text, term, l);
+    term.of(l).iter().any(|t| {
+        let want: Vec<&str> = t.split(' ').collect();
+        words
+            .windows(want.len())
+            .any(|w| w.iter().zip(&want).all(|(a, b)| matches(a, b)))
+    })
 }

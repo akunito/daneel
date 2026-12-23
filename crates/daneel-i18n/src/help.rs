@@ -45,7 +45,7 @@ crate::texts! {
     RENAME_KEY = "rename", "renombrar", "zmień nazwę";
     MARK_SEEN_KEY = "mark seen", "marcar visto", "oznacz widziane";
     /// {0}: minutes
-    SNOOZE_M = "snooze {0} m · unsnooze", "posponer {0} min · reanudar", "odłóż na {0} min · przywróć";
+    SNOOZE_M = "snooze {0} m · unsnooze", "posponer {0} min · reactivar", "odłóż na {0} min · przywróć";
     EXPORT_AS_HELP = "export as ▸", "exportar como ▸", "eksportuj jako ▸";
     COPY_KEY = "copy", "copiar", "kopiuj";
     COPY_ITS_ID = "copy its id", "copiar su id", "kopiuj jego id";
@@ -54,7 +54,7 @@ crate::texts! {
     NEW_TAB_TAB_MENU = "new tab (tab menu)", "pestaña nueva, en su menú", "nowa karta (menu karty)";
     SPLIT_BESIDE = "split beside · below", "dividir al lado · debajo", "podziel obok · poniżej";
     CLICKS_GO_TO_APP = "clicks go to the app", "clics a la aplicación", "kliknięcia do aplikacji";
-    RESPAWN_TAB_MENU = "respawn (tab menu)", "reiniciar (menú de pestaña)", "restart (menu karty)";
+    RESPAWN_TAB_MENU = "respawn (tab menu)", "relanzar (menú de pestaña)", "restartuj (menu karty)";
     CLOSE_VIEW_KILL = "close view · kill · close pane", "cerrar vista · matar · cerrar panel", "zamknij widok · zabij · zamknij panel";
 
     HOST_HELP = "host ▸", "equipo ▸", "komputer ▸";

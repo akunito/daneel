@@ -1,19 +1,19 @@
 //! The panel's row menu (board 30) and its submenus: items, the reasons an item is dim, its short messages. Spanish: Spain, tú, the words of
-//! README.es.md (equipo, en línea, Solo ver, Ojear); Polish: a draft, chosen only by ui.lang = "pl" until a speaker reviews it.
+//! README.es.md (equipo, en línea, Solo ver; Peek is Vistazo, where the README says ojear: a question of the review list); Polish: a draft, chosen only by ui.lang = "pl" until a speaker reviews it.
 
 crate::texts! {
     ROWMENU = "row menu (panel: . or right click on a row)";
 
     OPEN_HERE = "Open here", "Abrir aquí", "Otwórz tutaj";
     VIEW_ONLY = "View only", "Solo ver", "Tylko podgląd";
-    /// the item that shows the pane live in a popup, read-only (a noun: "Vistazo")
+    /// the item that shows the pane live in a popup, read-only (a noun)
     PEEK = "Peek", "Vistazo", "Zerknij";
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
     FORK_HERE = "Fork here…", "Bifurcar aquí…", "Rozwidl tutaj…";
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
     RENAME = "Rename…", "Renombrar…", "Zmień nazwę…";
     MARK_SEEN = "Mark seen", "Marcar visto", "Oznacz widziane";
-    UNSNOOZE = "Unsnooze", "Reanudar", "Przywróć";
+    UNSNOOZE = "Unsnooze", "Reactivar", "Przywróć";
     /// {0}: minutes
     SNOOZE = "Snooze {0} m", "Posponer {0} min", "Odłóż na {0} min";
     EXPORT_AS = "Export as ▸", "Exportar como ▸", "Eksportuj jako ▸";

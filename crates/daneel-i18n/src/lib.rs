@@ -387,7 +387,7 @@ pub fn review(l: Lang) -> String {
     );
     if l != Lang::En {
         out.push_str("## Questions for the reviewer\n\n");
-        for (i, q) in glossary::QUESTIONS.iter().enumerate() {
+        for (i, q) in glossary::questions(l).iter().enumerate() {
             out.push_str(&format!("{}. {q}\n", i + 1));
         }
         out.push_str("\n## One word per thing (glossary.rs)\n\n| thing | en | ");
