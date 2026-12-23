@@ -156,8 +156,12 @@ let
   # switch kept from the program reached it); a pane in copy mode gets them as before
   releases = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" ]) [ "1" "2" "3" ];
   passed = map (n: "SecondClick${n}Pane") [ "1" "2" "3" ]
-    ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "DoubleClick2Pane" "DoubleClick3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
+    ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
   pass = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
+  # the click timer's, after the release (DoubleClick1Pane, above): handed on, taking no press (audit: a right double click left it set,
+  # and a tab menu item's release reached the program)
+  echoed = [ "DoubleClick2Pane" "DoubleClick3Pane" ];
+  echo = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M }'';
   release = ''if -F -t = "#{&&:#{||:#{pane_in_mode},${app}},#{==:#{DANEEL_PRESSED},#{pane_id}}}" { send-keys -M } ; set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A'';
   # tmux's own bindings of those keys, as list-keys prints them on the supported tmux: nothing in tmux puts a key back. checks.tmux-bar
   # compares the file with a fresh server. Sourced, not written into the block: tmux parses a { } block when it reads the file, even where
@@ -185,7 +189,7 @@ in
     "bind -n MouseUp1Control3 { set-environment -gu DPD_A }"
     "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A }"
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
-    ++ map (k: "bind -n ${k} { ${release} }") releases;
+    ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
     "set-hook -gu 'window-layout-changed[12]'"
@@ -201,6 +205,6 @@ in
     "unbind -q -n MouseDragEnd1Control3"
     "set-environment -gu DANEEL_PRESSED"
     "set-environment -gu DANEEL_SWAP"
-  ] ++ stock ++ map (k: "unbind -q -n ${k}") (passed ++ releases);
+  ] ++ stock ++ map (k: "unbind -q -n ${k}") (passed ++ echoed ++ releases);
   inherit title pressed;
 }

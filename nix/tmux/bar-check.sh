@@ -741,6 +741,13 @@ for t in $TMUXES; do
   u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
   sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a double click ($(ups) releases, $u0 before)" >&2; exit 1; }
+  # the same with the right button (DoubleClick3Pane, the click timer's too)
+  sleep 0.4 # sleep: tmux's click timer
+  mm 2 $((xa + 6)) $((yt + 3)) M; mm 2 $((xa + 6)) $((yt + 3)) m; mm 2 $((xa + 6)) $((yt + 3)) M; mm 2 $((xa + 6)) $((yt + 3)) m
+  sleep 0.6 # sleep: tmux's click timer, and its DoubleClick after it
+  u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
+  sleep 0.3 # sleep: nothing is to come
+  [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a right double click ($(ups) releases, $u0 before)" >&2; exit 1; }
   mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; await "the pane menu on a right click of a title" 3 on_screen "Swap with"
   ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
   mcap=$("$t" -S "$o" capture-pane -p -t lab)

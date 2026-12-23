@@ -491,7 +491,8 @@ let
   # and of 400 ms; hand check D4: they closed at once). The tab menu is display-menu from the binding itself, which the release leaves.
   # what any of these run-shells prints goes over the active pane in view mode (hand check D4): the client hears it by a toast instead
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
-  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
+  # the menu's press is not a pane's: whatever a pane's press left set, the menu item's release must not reach that program (audit)
+  rightPress = "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},window}\" { ${menu} }";
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } "
