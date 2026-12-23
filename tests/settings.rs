@@ -247,7 +247,7 @@ fn it_asks_once_before_leaving_with_changes_pending() {
     p.send(&["Space"]);
     p.sees("●1 pending");
     p.send(&["Escape"]);
-    p.sees("1 pending, not applied: esc again leaves them");
+    p.sees("1 pending, not applied: esc again leaves it, A applies it");
     assert!(!p.screen().contains("rc "), "left at the first esc");
     p.send(&["Escape"]);
     p.sees("rc 0");
