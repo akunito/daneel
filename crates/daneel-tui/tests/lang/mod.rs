@@ -407,19 +407,25 @@ const DATA: [&str; 5] = ["host-a", "host-b", "host-c", "host-d", "host-e"];
 /// How often a text is drawn as itself: its matches less those inside a longer text of the table or of the scene that holds it
 /// ("apagado" inside "host-b está apagado", "Export" inside "Export as ▸"; audit; "host" inside "host-a").
 fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
-    let n = frame.matches(form).count();
-    if n == 0 {
+    let at: Vec<usize> = frame.match_indices(form).map(|(i, _)| i).collect();
+    if at.is_empty() {
         return 0;
     }
-    let longer = all
+    // An occurrence inside a longer text of the table or the scene, where that text is drawn, is that text's, once: counted by place,
+    // not by text (two ids with one Spanish text, ADD_ITS and ADD_THEIR's "equipos: a mano", subtracted it twice and "equipos" read as
+    // cut; a text nested in two longer ones would have been too).
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for g in all
         .iter()
         .map(|(_, _, g)| g.as_str())
         .chain(DATA)
-        .filter(|g| g.len() > form.len() && g.contains(form));
-    let inside: usize = longer
-        .map(|g| frame.matches(g).count() * g.matches(form).count())
-        .sum();
-    n.saturating_sub(inside)
+        .filter(|g| g.len() > form.len() && g.contains(form))
+    {
+        spans.extend(frame.match_indices(g).map(|(i, m)| (i, i + m.len())));
+    }
+    at.iter()
+        .filter(|&&i| !spans.iter().any(|&(a, b)| a <= i && i + form.len() <= b))
+        .count()
 }
 
 /// A place: its frame, its bare frame (what is drawn there without the surface: the panel alone under the row menu, nothing under the

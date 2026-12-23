@@ -6,13 +6,13 @@ crate::texts! {
     SETUP = "first-run setup (daneel init, or the panel's first start)";
 
     /// {0}: the step, of five
-    SETUP_TITLE = "first run · step {0} of 5", "primer uso · paso {0}/5", "pierwszy raz · krok {0}/5";
+    FIRST_RUN_TITLE = "first run · step {0} of 5", "primer uso · paso {0}/5", "pierwszy raz · krok {0}/5";
     /// {0}: this machine's name; {1}: the step, of five
-    SETUP_TITLE_ON = "first run on {0} · step {1} of 5", "primer uso en {0} · paso {1}/5", "pierwszy raz na {0} · krok {1}/5";
+    FIRST_RUN_TITLE_ON = "first run on {0} · step {1} of 5", "primer uso en {0} · paso {1}/5", "pierwszy raz na {0} · krok {1}/5";
 
     /// the step titles, as the rail lists them
     STEP_MACHINE = "this machine", "este equipo", "ten komputer";
-    STEP_HOSTS = "hosts to watch", "qué vigilar", "obserwowane";
+    STEP_HOSTS = "hosts to watch", "equipos", "komputery";
     STEP_CHECK = "check them", "comprobar", "sprawdzenie";
     STEP_PRESET = "keys preset", "preajuste", "preset";
     STEP_WRITE = "write", "guardar", "zapis";
@@ -23,7 +23,7 @@ crate::texts! {
     /// step 3's line, after its title (the command as typed)
     LINE_CHECK = "daneel doctor on what you ticked", "daneel doctor sobre lo marcado", "daneel doctor zaznaczonych";
     /// step 5's line, after its title
-    LINE_WRITE = "config.toml (shared) + local.toml (this machine)", "config.toml (común) + local.toml (este equipo)", "config.toml (wspólny) + local.toml (tylko tu)";
+    LINE_WRITE = "config.toml (shared) + local.toml (this machine)", "config.toml (común) + local.toml (este equipo)", "config.toml (ogólny) + local.toml (komputer)";
 
     /// where the name comes from
     AS_CONFIGURED = "as configured", "del archivo", "z pliku";
@@ -45,14 +45,14 @@ crate::texts! {
     /// {0}: the files, by name
     NOT_READ_FILES = "{0} included, not read", "sin leer: {0}", "nie wczytano: {0}";
     /// after what was not read: one file
-    ADD_ITS = "add its hosts by hand", "añádelos a mano", "dodaj komputery ręcznie";
+    ADD_ITS = "add its hosts by hand", "equipos: a mano", "dodaj komputery ręcznie";
     /// after what was not read: several files
-    ADD_THEIR = "add their hosts by hand", "añádelos a mano", "dodaj komputery ręcznie";
+    ADD_THEIR = "add their hosts by hand", "equipos: a mano", "dodaj komputery ręcznie";
 
     NOTHING_TICKED = "nothing ticked: only this machine is watched", "nada marcado: solo se vigila este equipo", "nic nie zaznaczono: tylko ten komputer";
     /// a host that answered; {0}: the host, {1}: the agent's version, {2}: tmux's
     CHECK_OK [same] = "{0} agent {1} · tmux {2}", "{0} agente {1}, tmux {2}", "{0} agent {1} · tmux {2}";
-    AFTER_A_FAILURE = "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar", "C comprobar otra vez · ⏎ seguir: si falla, sigue activo con ⚠ en la barra", "C sprawdź znów · ⏎ dalej: komputer z błędem zostaje włączony, z ⚠ na pasku";
+    AFTER_A_FAILURE = "C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar", "C comprobar · ⏎ seguir: un equipo que falla sigue activo, con ⚠ en la barra", "C sprawdź znów · ⏎ dalej: komputer z błędem zostaje włączony, z ⚠ na pasku";
 
     /// {0}: the file, as shown
     WOULD_BECOME = "{0} would become:", "{0} quedaría así:", "{0} po zmianie:";

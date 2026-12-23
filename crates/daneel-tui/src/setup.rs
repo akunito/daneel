@@ -294,9 +294,9 @@ impl Setup {
             1,
             1,
             &if self.name.is_empty() {
-                t::SETUP_TITLE.fill(&[&self.step]).to_string()
+                t::FIRST_RUN_TITLE.fill(&[&self.step]).to_string()
             } else {
-                t::SETUP_TITLE_ON
+                t::FIRST_RUN_TITLE_ON
                     .fill(&[&self.name, &self.step])
                     .to_string()
             },

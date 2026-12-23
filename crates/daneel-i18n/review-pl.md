@@ -863,3 +863,78 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | HOME_IS_NOT_SET | HOME is not set | HOME nie jest ustawiony | what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line: toast |
 | TMUX_DID_NOT_OPEN_MENU | tmux did not open the menu: {0} | tmux nie otworzył menu: {0} | what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line: toast; {0}: tmux's or the system's reason |
 | PLACE_GONE | that place is gone | tego miejsca już nie ma | what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line: a toast: where `back` would go is gone (its switch-client failed) |
+| FIRST_RUN_TITLE | first run · step {0} of 5 | pierwszy raz · krok {0}/5 | first-run setup (daneel init, or the panel's first start): {0}: the step, of five |
+| FIRST_RUN_TITLE_ON | first run on {0} · step {1} of 5 | pierwszy raz na {0} · krok {1}/5 | first-run setup (daneel init, or the panel's first start): {0}: this machine's name; {1}: the step, of five |
+| STEP_MACHINE | this machine | ten komputer | first-run setup (daneel init, or the panel's first start): the step titles, as the rail lists them |
+| STEP_HOSTS | hosts to watch | komputery | first-run setup (daneel init, or the panel's first start) |
+| STEP_CHECK | check them | sprawdzenie | first-run setup (daneel init, or the panel's first start) |
+| STEP_PRESET | keys preset | preset | first-run setup (daneel init, or the panel's first start) |
+| STEP_WRITE | write | zapis | first-run setup (daneel init, or the panel's first start) |
+| R_CHANGES_IT | r changes it | r zmienia | first-run setup (daneel init, or the panel's first start): step 1's line, after the title, the name and where it comes from |
+| LINE_HOSTS | from ~/.ssh/config · each one on is polled every {0} s | z ~/.ssh/config · włączone są odpytywane co {0} s | first-run setup (daneel init, or the panel's first start): step 2's line, after its title; {0}: seconds |
+| LINE_CHECK | daneel doctor on what you ticked | daneel doctor zaznaczonych | first-run setup (daneel init, or the panel's first start): step 3's line, after its title (the command as typed) |
+| LINE_WRITE | config.toml (shared) + local.toml (this machine) | config.toml (ogólny) + local.toml (komputer) | first-run setup (daneel init, or the panel's first start): step 5's line, after its title |
+| AS_CONFIGURED | as configured | z pliku | first-run setup (daneel init, or the panel's first start): where the name comes from |
+| FROM_HOSTNAME | from the hostname | z nazwy hosta | first-run setup (daneel init, or the panel's first start) |
+| GIVES_ONE | r gives it one | r nadaje nazwę | first-run setup (daneel init, or the panel's first start) |
+| TYPED | typed | nowa | first-run setup (daneel init, or the panel's first start): a name typed by the person (Polish: a new name, nazwa, feminine; five letters at most: "ręcznie" and "własna" are cut at 33 where "typed" is whole) |
+| NAME_PROMPT | name: {0}█ | nazwa: {0}█ | first-run setup (daneel init, or the panel's first start): {0}: the name typed so far, before the cursor |
+| NAME_CHARS | a name is 1 to 32 of a-z, 0-9 and -, starting with a letter or digit | nazwa: od 1 do 32 znaków a-z, 0-9 i -, na początku litera lub cyfra | first-run setup (daneel init, or the panel's first start) |
+| NO_SSH_HOST | no host in ~/.ssh/config: add one later with daneel config set hosts.NAME.ssh ALIAS | brak komputerów w ~/.ssh/config: dodaj przez daneel config set hosts.NAME.ssh ALIAS | first-run setup (daneel init, or the panel's first start) |
+| LEFT_OUT | left out | pomijany | first-run setup (daneel init, or the panel's first start): after a name left out and why |
+| WHY_THIS_MACHINE_BY_NAME | this machine, by name | ten komputer (nazwa) | first-run setup (daneel init, or the panel's first start): the reasons a name is left out (WHY_GIT also for a name that is no host name) (daneel init --detect prints them in English); "this machine" is STEP_MACHINE |
+| WHY_GIT | not a host name here | tu to nie komputer | first-run setup (daneel init, or the panel's first start) |
+| NOT_READ_FILES | {0} included, not read | nie wczytano: {0} | first-run setup (daneel init, or the panel's first start): {0}: the files, by name |
+| ADD_ITS | add its hosts by hand | dodaj komputery ręcznie | first-run setup (daneel init, or the panel's first start): after what was not read: one file |
+| ADD_THEIR | add their hosts by hand | dodaj komputery ręcznie | first-run setup (daneel init, or the panel's first start): after what was not read: several files |
+| NOTHING_TICKED | nothing ticked: only this machine is watched | nic nie zaznaczono: tylko ten komputer | first-run setup (daneel init, or the panel's first start) |
+| CHECK_OK | {0} agent {1} · tmux {2} | {0} agent {1} · tmux {2} | first-run setup (daneel init, or the panel's first start): a host that answered; {0}: the host, {1}: the agent's version, {2}: tmux's |
+| AFTER_A_FAILURE | C checks again · ⏎ goes on: a host that failed stays on and shows ⚠ in the bar | C sprawdź znów · ⏎ dalej: komputer z błędem zostaje włączony, z ⚠ na pasku | first-run setup (daneel init, or the panel's first start) |
+| WOULD_BECOME | {0} would become: | {0} po zmianie: | first-run setup (daneel init, or the panel's first start): {0}: the file, as shown |
+| ADD_THERE | {0}: what to add there instead | {0}: co dodać tam zamiast tego | first-run setup (daneel init, or the panel's first start): {0}: why the file cannot be written (Home Manager writes it), as the error says it |
+| NIX_ADD | add to programs.daneel.settings, then home-manager switch: | do programs.daneel.settings, potem home-manager switch: | first-run setup (daneel init, or the panel's first start) |
+| KEYS_1 | ⏎ next step  r changes the name  esc leave · nothing is written | ⏎ dalej  r zmień nazwę  esc wyjdź · bez zapisu | first-run setup (daneel init, or the panel's first start): the footer of each step: a key, then what it does; the last part stays when the line is narrow |
+| KEYS_2 | space tick  ↑↓ move  ⏎ next step  ← back  esc leave · nothing is written | space zaznacz  ↑↓ ruch  ⏎ dalej  ← wróć  esc wyjdź · bez zapisu | first-run setup (daneel init, or the panel's first start) |
+| KEYS_3 | C checks again  ⏎ next step  ← back  esc leave · nothing is written | C sprawdź znów  ⏎ dalej  ← wróć  esc wyjdź · bez zapisu | first-run setup (daneel init, or the panel's first start) |
+| KEYS_4 | ↑↓ pick  ⏎ next step  ← back  esc leave · nothing is written | ↑↓ wybór  ⏎ dalej  ← wróć  esc wyjdź · bez zapisu | first-run setup (daneel init, or the panel's first start) |
+| KEYS_5 | ⏎ write it  ← back  esc leave · nothing is written | ⏎ zapisz  ← wróć  esc wyjdź · bez zapisu | first-run setup (daneel init, or the panel's first start) |
+| CHECKING | checking… (esc leaves; nothing is written) | sprawdzam… (esc: wyjście, bez zapisu) | first-run setup (daneel init, or the panel's first start) |
+| HM_CLOSES | ⏎ closes: the hosts go where the lines above say | ⏎ zamknij: komputery idą według wierszy wyżej | first-run setup (daneel init, or the panel's first start): Home Manager writes the configuration: nothing else to write |
+| HM_WRITES_LOCAL | ⏎ writes local.toml and closes: the hosts go where the lines above say | ⏎ zapisz local.toml i zamknij: komputery idą według wierszy wyżej | first-run setup (daneel init, or the panel's first start) |
+| STILL_OFF |  · still off where another file says so: {0} |  · wyłączone przez inny plik: {0} | first-run setup (daneel init, or the panel's first start): after "configuration written · N hosts on", the hosts another file keeps off; {0}: their names |
+| NOT_READ | {0} included file not read / {0} included files not read | {0} plik nieodczytany / {0} pliki nieodczytane / {0} plików nieodczytanych | first-run setup (daneel init, or the panel's first start): step 2: included files of ~/.ssh/config not read, by count (by the count: 1 / 2-4 / 5+) |
+| WRITTEN | configuration written · {0} host on · {1} / configuration written · {0} hosts on · {1} | konfiguracja zapisana · {0} komputer włączony · {1} / konfiguracja zapisana · {0} komputery włączone · {1} / konfiguracja zapisana · {0} komputerów włączonych · {1} | first-run setup (daneel init, or the panel's first start): the toast after writing; {0}: hosts on, {1}: what to run next (by the count: 1 / 2-4 / 5+) |
+| NEW_TITLE | new session | nowa sesja | the new session dialog (from the bar, the palette or the panel) |
+| LABEL_HOST | host | komputer | the new session dialog (from the bar, the palette or the panel): the field labels, in a 9-column gutter |
+| LABEL_FOLDER | folder | katalog | the new session dialog (from the bar, the palette or the panel) |
+| LABEL_PROGRAM | program | program | the new session dialog (from the bar, the palette or the panel) |
+| LABEL_NAME | name | nazwa | the new session dialog (from the bar, the palette or the panel) |
+| LABEL_THEN | then | potem | the new session dialog (from the bar, the palette or the panel) |
+| NEW_HOST_AUTH | {0} needs you to fix its connection | {0}: trzeba naprawić połączenie | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| NO_HOST_NAMED | no host "{0}" in the configuration | "{0}": komputer nieskonfigurowany | the new session dialog (from the bar, the palette or the panel): {0}: the host asked for (a-z, 0-9 and -: the quotes are the text's) |
+| NOT_NOW | not now | później | the new session dialog (from the bar, the palette or the panel): beside a host that cannot take a session now |
+| TAB_COMPLETES | tab completes, on {0} | tab uzupełnia, na {0} | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| RECENT_FIRST | recent on {0} first | ostatnie na {0} | the new session dialog (from the bar, the palette or the panel): the folder note: {0}: the host |
+| THEN_DIR | , then {0}'s {1} | , potem {1} na {0} | the new session dialog (from the bar, the palette or the panel): after RECENT_FIRST; {0}: the host, {1}: the folder typed |
+| OVER_SSH | ; read over your ssh | ; przez twoje ssh | the new session dialog (from the bar, the palette or the panel): after RECENT_FIRST, for another host |
+| NOT_ON_PATH | not on {0}'s PATH | brak w PATH na {0} | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| FOLDERS_NAME | the folder's name;  | nazwa katalogu;  | the new session dialog (from the bar, the palette or the panel): before NAME_TAKEN when no name is typed |
+| NEW_NAME_TAKEN | "{0}" is taken on {1} | "{0}" zajęta na {1} | the new session dialog (from the bar, the palette or the panel): {0}: the name, {1}: the host |
+| GO_TO_IT | go to it | idź tam | the new session dialog (from the bar, the palette or the panel) |
+| OPEN_AS_VIEW | open it here as a view tab | otwórz tutaj jako widok | the new session dialog (from the bar, the palette or the panel) |
+| LEAVE_RUNNING | leave it running there | zostaw tam działającą | the new session dialog (from the bar, the palette or the panel) |
+| WORKTREE | [ ] in a new git worktree · later: it writes to the repository | [ ] w nowym git worktree · później: zapisuje do repozytorium | the new session dialog (from the bar, the palette or the panel) |
+| NO_HOST_CONFIGURED | no host is configured · daneel init --detect | brak komputerów · daneel init --detect | the new session dialog (from the bar, the palette or the panel) |
+| NEW_KEYS | ⏎ create  tab next field  ↑↓ pick  ←→ host, program  esc cancel | ⏎ utwórz  tab pole  ↑↓ wybór  ←→ komputer, program  esc wyjdź | the new session dialog (from the bar, the palette or the panel): the footer: a key, then what it does |
+| ASKING | asking {0}… | odczyt z {0}… | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| MORE_FOLDERS | more folders there than are listed | tam jest więcej katalogów | the new session dialog (from the bar, the palette or the panel) |
+| CREATING_ON | creating on {0} | tworzenie na {0} | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| CREATING_BUSY | creating on {0}… (it is not stopped by esc) | tworzenie na {0}… (esc tego nie zatrzyma) | the new session dialog (from the bar, the palette or the panel): {0}: the host |
+| WINDOW_MADE | tmux window {0} "{1}" in {2} | okno tmux {0} "{1}" w {2} | the new session dialog (from the bar, the palette or the panel): after ✓; {0}: the window's index, {1}: its name, {2}: the folder |
+| STARTED | {0} started | {0} działa | the new session dialog (from the bar, the palette or the panel): after ✓; {0}: the program |
+| CREATED_ON | {0} · created on {1} | {0} · gotowe na {1} | the new session dialog (from the bar, the palette or the panel): the toast; {0}: what was made, {1}: the host |
+| GOING_THERE | going there… | przechodzenie… | the new session dialog (from the bar, the palette or the panel) |
+| OPENING_VIEW | opening the view tab… | otwieranie widoku… | the new session dialog (from the bar, the palette or the panel) |
+| NO_SERVER_ID | its tmux said no server id | jego tmux nie podał id serwera | the new session dialog (from the bar, the palette or the panel) |
+| NOT_OPENED_HERE |  · not opened here: {0} |  · nie otwarto tutaj: {0} | the new session dialog (from the bar, the palette or the panel): after CREATED_ON; {0}: why |
+| ESC_CLOSES | esc closes | esc zamyka | the new session dialog (from the bar, the palette or the panel): after what was said and " · " |

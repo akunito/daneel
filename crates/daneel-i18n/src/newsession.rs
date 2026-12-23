@@ -15,7 +15,7 @@ crate::texts! {
     /// {0}: the host
     NEW_HOST_AUTH = "{0} needs you to fix its connection", "{0}: arregla su conexión", "{0}: trzeba naprawić połączenie";
     /// {0}: the host asked for (a-z, 0-9 and -: the quotes are the text's)
-    NO_HOST_NAMED = "no host \"{0}\" in the configuration", "\"{0}\" no está en la configuración", "\"{0}\": brak w konfiguracji";
+    NO_HOST_NAMED = "no host \"{0}\" in the configuration", "\"{0}\": equipo no configurado", "\"{0}\": komputer nieskonfigurowany";
     /// beside a host that cannot take a session now
     NOT_NOW = "not now", "aún no", "później";
     /// {0}: the host
