@@ -310,6 +310,10 @@ impl Layers {
                 continue;
             }
             let exact = parts.len() == inner.len();
+            // a dormant key is told only when it is asked for by its name (`config get ui.lang`), or set in a file (above)
+            if !exact && keys::dormant(k) {
+                continue;
+            }
             // Any number of hosts could be listed as not set.
             let one = exact
                 || !k.contains('<')

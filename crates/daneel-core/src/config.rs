@@ -980,7 +980,15 @@ impl<'a> Table<'a> {
         {
             Some((k, _)) => Err(invalid(
                 &self.at(k),
-                &format!("unknown key; known here: {}", known.join(", ")),
+                &format!(
+                    "unknown key; known here: {}",
+                    known
+                        .iter()
+                        .filter(|k| !keys::dormant(&self.at(k)))
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             )),
             None => Ok(()),
         }

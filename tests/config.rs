@@ -627,6 +627,40 @@ fn a_first_configuration() {
 }
 
 /// The table in the documentation has every key, and only those.
+/// English only (2026-12-23): ui.lang still parses, and es or pl still apply, so that no configuration breaks, but nothing offers it: not
+/// `config list --all` (the settings popup's list is the same explain), not an unknown key's "known here"; `config get` by its name still
+/// tells it. The negative is the registry: the key is there, so the list leaves it out on purpose.
+#[test]
+fn a_dormant_key_parses_and_is_offered_nowhere() {
+    assert!(KEYS.iter().any(|k| k.name == "ui.lang"));
+    assert!(
+        daneel_core::config::keys::dormant("ui.lang")
+            && !daneel_core::config::keys::dormant("ui.motion")
+    );
+    let h = Home::new("dormant");
+    h.put("config.toml", "[ui]\nlang = \"es\"\n");
+    let (code, v) = h.run(&["validate"]);
+    assert_eq!(code, 0, "{v}");
+    let (_, all, _) = cli(&h, &["config", "list", "--all"]);
+    assert!(all.contains("ui.motion"), "{all}");
+    // set in the file, it is the person's own line and is told; not set, it is not offered
+    h.put("config.toml", "[ui]\nmotion = \"off\"\n");
+    let (_, all, _) = cli(&h, &["config", "list", "--all"]);
+    assert!(
+        all.contains("ui.motion") && !all.contains("ui.lang"),
+        "{all}"
+    );
+    let g = h.ok(&["get", "ui.lang"]);
+    assert!(g.to_string().contains("auto"), "{g}");
+    h.put("config.toml", "[ui]\nnope = 1\n");
+    let (_, v) = h.run(&["validate"]);
+    let m = v.to_string();
+    assert!(
+        m.contains("known here: motion") && !m.contains("lang"),
+        "{m}"
+    );
+}
+
 #[test]
 fn the_documented_keys_are_these() {
     let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/configuration.md");
@@ -635,7 +669,12 @@ fn the_documented_keys_are_these() {
         .lines()
         .filter_map(|l| l.strip_prefix("| `")?.split_once("` | ").map(|(k, _)| k))
         .collect();
-    let mut keys: Vec<&str> = KEYS.iter().map(|k| k.name).collect();
+    // a dormant key (ui.lang) is in no doc: nothing offers it
+    let mut keys: Vec<&str> = KEYS
+        .iter()
+        .map(|k| k.name)
+        .filter(|k| !daneel_core::config::keys::dormant(k))
+        .collect();
     documented.sort_unstable();
     keys.sort_unstable();
     assert_eq!(documented, keys);
@@ -667,6 +706,7 @@ fn the_documented_keys_are_these() {
         known.sort_unstable();
         let mut want: Vec<&str> = KEYS
             .iter()
+            .filter(|k| !daneel_core::config::keys::dormant(k.name))
             .map(|k| k.name.split('.').collect::<Vec<_>>())
             .filter(|p| p.starts_with(t))
             .map(|p| p[t.len()])

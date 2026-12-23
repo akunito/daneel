@@ -1118,6 +1118,15 @@ pub const ALL: &[Key] = &[
     ),
 ];
 
+/// Keys a configuration may hold that nothing offers: no settings row, no `config list` line, no docs line, no "known here". ui.lang:
+/// Daneel is English only since 2026-12-23, and its es and pl still parse and draw their drafts, so that no configuration breaks.
+pub const DORMANT: &[&str] = &["ui.lang"];
+
+/// Whether a key (its dotted name) is one of [`DORMANT`].
+pub fn dormant(name: &str) -> bool {
+    DORMANT.contains(&name)
+}
+
 /// The key a dotted path is, with a host's name in place of `<name>`.
 pub fn find(path: &str) -> Option<&'static Key> {
     ALL.iter().find(|k| same(k.name, path))

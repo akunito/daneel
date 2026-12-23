@@ -1,9 +1,12 @@
-//! The words Daneel draws, in English, Spanish and Polish. One process draws in one language: `set` once at start, `T::get` after. What a
-//! program prints on stdout or stderr stays English (it is read by scripts and agents), and so do keys, ids, codes and logs.
+//! The words Daneel draws. Daneel is English only since 2026-12-23 (the owner's decision): a new text is its English alone,
+//! `ID = "English";`, and nothing reviews or tests a translation. The Spanish and Polish drafts made before stay in the tables, dormant:
+//! a configuration with ui.lang "es" or "pl" still parses and draws them (and English where a text has none), and nothing offers them.
+//! The day it is taken up again, key words stay English (dashboard, working, kill, close…). One process draws in one language: `set` once
+//! at start, `T::get` after. What a program prints on stdout or stderr stays English (it is read by scripts and agents), and so do keys,
+//! ids, codes and logs.
 //!
-//! A text is a static `T` with all three languages, so a missing one does not compile; `texts!` makes them and the surface's list that the
-//! tests walk (no empty text, no `es`/`pl` equal to its `en` unless marked `same`, the same slots in each). Slots are `{0}`, `{1}`: word
-//! order differs between languages, so a text is never cut in pieces and glued.
+//! A text is a static `T`; `texts!` makes them and the surface's list that the tests walk (no empty text, the same slots in each
+//! language). Slots are `{0}`, `{1}`: word order differs between languages, so a text is never cut in pieces and glued.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
@@ -409,10 +412,14 @@ pub struct Plural {
 /// ```
 #[macro_export]
 macro_rules! texts {
-    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*
-     $( @plural $pid:ident $([$($pflag:ident),*])? $pnote:literal = [$en1:literal, $en2:literal], [$es1:literal, $es2:literal], [$pl1:literal, $pl2:literal, $pl3:literal]; )*) => {
-        $( $(#[doc = $doc])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
-        $( #[doc = $pnote] pub static $pid: $crate::P = $crate::P { en: [$en1, $en2], es: [$es1, $es2], pl: [$pl1, $pl2, $pl3] }; )*
+    ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal $(, $es:literal, $pl:literal)?; )*
+     $( @plural $pid:ident $([$($pflag:ident),*])? $pnote:literal = [$en1:literal, $en2:literal] $(, [$es1:literal, $es2:literal], [$pl1:literal, $pl2:literal, $pl3:literal])?; )*) => {
+        $( $(#[doc = $doc])* pub static $id: $crate::T = $crate::T { en: $en, es: $crate::or_en!($($es)?; $en), pl: $crate::or_en!($($pl)?; $en) }; )*
+        $( #[doc = $pnote] pub static $pid: $crate::P = $crate::P {
+            en: [$en1, $en2],
+            es: [$crate::or_en!($($es1)?; $en1), $crate::or_en!($($es2)?; $en2)],
+            pl: [$crate::or_en!($($pl1)?; $en1), $crate::or_en!($($pl2)?; $en2), $crate::or_en!($($pl3)?; $en2)],
+        }; )*
         $(#[$sm])*
         pub static $surface: $crate::Surface = $crate::Surface {
             name: $name,
@@ -431,6 +438,19 @@ macro_rules! texts {
                 note: $pnote,
             }, )* ],
         };
+    };
+}
+
+/// A text's other language, or its English where it has none: Daneel is English only since 2026-12-23, so a new text is written
+/// `ID = "English";` (a plural `= ["one", "many"];`) and the drafts of es and pl draw it in English.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! or_en {
+    (; $en:literal) => {
+        $en
+    };
+    ($x:literal; $en:literal) => {
+        $x
     };
 }
 
@@ -683,3 +703,32 @@ fn pairs(_l: Lang, rows: impl Iterator<Item = Row>) -> Vec<Row> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod english_only {
+    use super::Lang;
+
+    crate::texts! {
+        ONLY = "a surface of this test";
+        /// a new text: its English alone
+        ALONE = "in English alone";
+        /// one made before, with its drafts
+        DRAFTED = "with drafts", "con borradores", "z wersjami";
+        @plural ALONE_N "a new plural" = ["{0} pane", "{0} panes"];
+    }
+
+    /// English only (2026-12-23): a text written in English alone draws it in every language, a plural's every form too (Polish's few and
+    /// many both its many), and the drafts made before stay. The negative is DRAFTED: the macro gives a language its own where it has one.
+    #[test]
+    fn a_text_in_english_alone_draws_it_in_every_language() {
+        for l in [Lang::En, Lang::Es, Lang::Pl] {
+            assert_eq!(ALONE.of(l), "in English alone");
+            assert_eq!(ALONE_N.of(l, 1), "{0} pane");
+            assert_eq!(ALONE_N.of(l, 3), "{0} panes");
+            assert_eq!(ALONE_N.of(l, 5), "{0} panes");
+        }
+        assert_eq!(DRAFTED.of(Lang::Es), "con borradores");
+        assert_eq!(DRAFTED.of(Lang::Pl), "z wersjami");
+        assert_eq!(ONLY.entries.len(), 2);
+    }
+}
