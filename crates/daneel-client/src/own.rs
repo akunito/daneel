@@ -1735,17 +1735,23 @@ pub fn tell(config: &Config, client: &str, kind: crate::toast::Kind, subject: &s
         Kind::Result => '◆',
         Kind::Hint => '?',
     };
+    // the caller keeps its English for stdout and stderr; the toast is drawn, in ui.lang: decided here only where this process has not
+    // (a CLI command); the service and a popup have, and keep theirs
+    if !daneel_i18n::decided() {
+        crate::lang::install(config);
+    }
+    let what = daneel_i18n::said_for(&daneel_i18n::own::OWN, what);
     let toast = crate::toast::Toast {
         kind,
         glyph,
         subject: subject.to_owned(),
-        text: what.to_owned(),
+        text: what.clone().into_owned(),
     };
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
     if runtime.is_some_and(|r| crate::send_toast(config, &r, Some(client), &toast).is_ok()) {
         return;
     }
-    say(config, client, &[], what);
+    say(config, client, &[], &what);
 }
 
 fn say(config: &Config, client: &str, how: &[&str], what: &str) {

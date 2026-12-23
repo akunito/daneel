@@ -6,7 +6,7 @@
 //! order differs between languages, so a text is never cut in pieces and glued.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
 pub mod actions;
 pub mod client;
@@ -17,6 +17,7 @@ pub mod help;
 pub mod keys;
 pub mod menus;
 pub mod notify;
+pub mod own;
 pub mod palette;
 pub mod rowmenu;
 pub mod settings;
@@ -37,6 +38,7 @@ pub static SURFACES: &[&Surface] = &[
     &client::CLIENT,
     &menus::MENUS,
     &notify::NOTIFY,
+    &own::OWN,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,9 +94,18 @@ impl Choice {
 
 static NOW: AtomicU8 = AtomicU8::new(0);
 
+static DECIDED: AtomicBool = AtomicBool::new(false);
+
 /// The language this process draws in, from now on.
 pub fn set(l: Lang) {
     NOW.store(l as u8, Relaxed);
+    DECIDED.store(true, Relaxed);
+}
+
+/// Whether this process has set its language: a caller that only needs one (own::tell) does not decide it again (audit: the service's
+/// tell re-decided it from the unit's environment, English).
+pub fn decided() -> bool {
+    DECIDED.load(Relaxed)
 }
 
 pub fn now() -> Lang {
@@ -333,6 +344,29 @@ pub struct Entry {
     pub cut_with_line: bool,
     /// Its doc comment: where exactly it is seen, what a slot holds; the review list shows it.
     pub note: &'static str,
+}
+
+/// The drawn text of an English one of `surface`: the same text, or one ending in `{0}` whose English starts it (the rest is its value);
+/// else the English. For messages that keep their English where they are printed and are looked up where they are drawn.
+pub fn said_for<'a>(surface: &Surface, en: &'a str) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    let l = now();
+    if l == Lang::En {
+        return Cow::Borrowed(en);
+    }
+    for e in surface.entries {
+        if e.t.en == en {
+            return Cow::Borrowed(e.t.of(l));
+        }
+        if let Some(v) =
+            e.t.en
+                .strip_suffix("{0}")
+                .and_then(|head| en.strip_prefix(head))
+        {
+            return Cow::Owned(e.t.of(l).replacen("{0}", v, 1));
+        }
+    }
+    Cow::Borrowed(en)
 }
 
 /// Where a person sees its texts (the review list's third column), and the texts.
