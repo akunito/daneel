@@ -688,6 +688,9 @@
           # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
           # line tmux refuses.
           tmux-bar = tmuxBarOn "tmux-bar" [ tools.tmux ];
+          # the drop flash's timing (board 22: three frames of 17 ms after the hold), sampled: a measurement, never in the gate, which holds
+          # the order only (measureChecks; nix build .#measure.tmux-bar-timing, by hand in a release check)
+          tmux-bar-timing = (tmuxBarOn "tmux-bar-timing" [ tools.tmux ]).overrideAttrs (_: { BAR_CHECK_TIMING = "1"; });
           # the candidate's (candidateChecks: not in the gate)
           tmux-bar-next = tmuxBarOn "tmux-bar-next" [ tools.tmux-next ];
 
@@ -742,6 +745,8 @@
         "test-tmux-next"
         "tmux-bar-next"
       ];
+      # Measurements: timing on a shared machine, never a gate's verdict (2026-12-23: sampling 17 ms frames turned four gates red with no fault)
+      measureChecks = [ "tmux-bar-timing" ];
 
     in
     {
@@ -786,13 +791,15 @@
         pkgs:
         # three tests of the gate need a server of another version (DANEEL_TMUX_ALT): said here, not by them
         assert lib.assertMsg ((toolsFor pkgs).tmux-next.version != tmuxSupported.version) "tmux-next is the supported tmux ${tmuxSupported.version} itself: until there is a new candidate, make it the version just left (docs/tmux-versions.md, Upgrading tmux)";
-        removeAttrs (allChecks pkgs) (candidateChecks ++ [ "slowRounds" ])
+        removeAttrs (allChecks pkgs) (candidateChecks ++ measureChecks ++ [ "slowRounds" ])
       );
 
       # The next candidate tmux's checks (tools.tmux-next), never in the gate: built on demand by scripts/tmux-upgrade, or
       # nix build .#candidate.test-tmux-next
       legacyPackages = forAll (pkgs: {
         candidate = lib.getAttrs candidateChecks (allChecks pkgs);
+        # nix build .#measure.tmux-bar-timing
+        measure = lib.getAttrs measureChecks (allChecks pkgs);
         # scripts/slow-rounds: some tests, many times, in the set-up of checks.test
         inherit (allChecks pkgs) slowRounds;
       });
