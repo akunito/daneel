@@ -11,7 +11,7 @@
      · 1 plik nieodczytany · dodaj komputery ręcznie            |
  · 3 sprawdzenie daneel doctor zaznaczonych                     |
  · 4 preset ▸ default vim                                       |
- · 5 zapis config.toml (ogólny) + local.toml (komputer)         |
+ · 5 zapis config.toml (wspólny) + local.toml (komputer)        |
                                                                 |
                                                                 |
                                                                 |
@@ -36,7 +36,7 @@
 .....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb............|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....................|
 .bbbbbbbbbbbbbbbbbbbbbbbb.......................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.........|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........|
 ................................................................|
 ................................................................|
 ................................................................|

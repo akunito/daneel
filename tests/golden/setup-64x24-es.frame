@@ -2,7 +2,7 @@
  primer uso en host-a · paso 2/5                            esc |
                                                                 |
  ✓ 1 este equipo host-a · del archivo · r lo cambia             |
- ▸ 2 equipos de ~/.ssh/config · se consulta cada 2 s            |
+ ▸ 2 equipos de ~/.ssh/config · se consultan cada 2 s           |
      [x] host-a  ssh host-a                                     |
      [ ] host-b  ssh host-b                                     |
      · host-e este equipo · excluido                            |
@@ -27,7 +27,7 @@
 .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa............................bbb.|
 ................................................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.............|
-.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa............|
+.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...........|
 .....aaaaaaaaaaaaaaaaaaaaaa.....................................|
 .....cccccccccccccccccccccc.....................................|
 .....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb............................|
