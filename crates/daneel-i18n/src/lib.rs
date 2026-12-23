@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 pub mod actions;
 pub mod client;
 pub mod common;
+pub mod daily;
 pub mod errors;
 pub mod glossary;
 pub mod help;
@@ -455,62 +456,164 @@ pub fn review(l: Lang) -> String {
             Lang::Pl => "Polish",
         },
     );
-    if l != Lang::En {
-        out.push_str("## Questions for the reviewer\n\n");
-        for (i, q) in glossary::questions(l).iter().enumerate() {
-            out.push_str(&format!("{}. {q}\n", i + 1));
+    // English has nothing to review: its list is the texts alone, as before
+    if l == Lang::En {
+        out.push_str("| id | en | en | where |\n|---|---|---|---|\n");
+        for r in pairs(l, SURFACES.iter().flat_map(|s| rows_of(s, l, false))) {
+            out.push_str(&r.line());
         }
-        out.push_str("\n## One word per thing (glossary.rs)\n\nA word ending in * stands for any ending of it.\n\n| thing | en | ");
-        out.push_str(l.code());
-        out.push_str(" | what it is |\n|---|---|---|---|\n");
-        for t in glossary::TERMS {
-            out.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                t.id,
-                t.en.join(", "),
-                t.of(l).join(", "),
-                t.note
-            ));
-        }
-        out.push_str("\n## The texts\n\n");
+        return out;
     }
-    out.push_str("| id | en | ");
+    let qs = glossary::questions(l);
+    out.push_str(&format!(
+        "Three parts: A, the questions ({}), each with its choices and what the tables use meanwhile; B, what you see every day, screen by screen in the order of the screen, each text where it is drawn: read these closely; C, everything else, an annex. A line is one English and one translation: the ids that share it stand together.\n\n## A. Questions\n\n",
+        qs.len()
+    ));
+    for (i, q) in qs.iter().enumerate() {
+        out.push_str(&format!(
+            "{}. {}\n   - choices: {}\n   - proposal: {} ({})\n",
+            i + 1,
+            q.ask,
+            q.choices.join(" · "),
+            q.proposal,
+            q.why
+        ));
+    }
+    out.push_str("\n### One word per thing (glossary.rs): decided for every text\n\nA word ending in * stands for any ending of it.\n\n| thing | en | ");
     out.push_str(l.code());
-    out.push_str(" | where |\n|---|---|---|---|\n");
-    for s in SURFACES {
-        for e in s.entries {
-            let cell = |t: &str| t.replace('|', "\\|");
-            out.push_str(&format!(
-                "| {} | {} | {} | {} |\n",
-                e.id,
-                cell(e.t.en),
-                cell(e.t.of(l)),
-                if e.note.is_empty() {
-                    std::borrow::Cow::Borrowed(s.name)
-                } else {
-                    std::borrow::Cow::Owned(format!("{}: {}", s.name, cell(e.note.trim())))
-                }
-            ));
+    out.push_str(" | what it is |\n|---|---|---|---|\n");
+    for t in glossary::TERMS {
+        out.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            t.id,
+            t.en.join(", "),
+            t.of(l).join(", "),
+            t.note
+        ));
+    }
+    // B: each screen's rows, where = the text's note (the place on that screen); a pair already in an earlier row joins it
+    let head = format!("| id | en | {} | where |\n|---|---|---|---|\n", l.code());
+    out.push_str("\n## B. What you see every day\n");
+    let mut shown: Vec<Row> = Vec::new();
+    let mut in_b: Vec<&'static str> = Vec::new();
+    for screen in daily::DAILY {
+        let rows: Vec<Row> = screen
+            .rows
+            .iter()
+            .filter_map(|(s, id)| {
+                in_b.push(id);
+                row_of(s, id, l, true)
+            })
+            .collect();
+        let rows = pairs(l, rows.into_iter());
+        out.push_str(&format!("\n### {}\n\n{head}", screen.name));
+        for r in &rows {
+            out.push_str(&r.line());
         }
-        for p in s.plurals {
-            let forms = |f: &[&str]| f.join(" / ").replace('|', "\\|");
-            let there = match l {
-                Lang::En => forms(&p.p.en),
-                Lang::Es => forms(&p.p.es),
-                Lang::Pl => forms(&p.p.pl),
-            };
-            out.push_str(&format!(
-                "| {} | {} | {} | {}: {} (by the count: {}) |\n",
-                p.id,
-                forms(&p.p.en),
-                there,
-                s.name,
-                p.note.trim().replace('|', "\\|"),
-                match l {
-                    Lang::Pl => "1 / 2-4 / 5+",
-                    _ => "1 / other",
+        shown.extend(rows);
+    }
+    // C: the rest, its surface as where; a pair that B shows is not shown again
+    out.push_str(&format!(
+        "\n## C. The rest (an annex: the surface is where it is)\n\n{head}"
+    ));
+    let rest = SURFACES
+        .iter()
+        .flat_map(|s| rows_of(s, l, false))
+        .filter(|r| {
+            !in_b.contains(&r.ids[0]) && !shown.iter().any(|b| b.en == r.en && b.there == r.there)
+        });
+    for r in pairs(l, rest) {
+        out.push_str(&r.line());
+    }
+    out
+}
+
+/// One line of a review list: the ids that share one English and one translation, and where they are drawn.
+struct Row {
+    ids: Vec<&'static str>,
+    en: String,
+    there: String,
+    wheres: Vec<String>,
+}
+
+impl Row {
+    fn line(&self) -> String {
+        format!(
+            "| {} | {} | {} | {} |\n",
+            self.ids.join(", "),
+            self.en,
+            self.there,
+            self.wheres.join(" · ")
+        )
+    }
+}
+
+fn cell(t: &str) -> String {
+    t.replace('|', "\\|")
+}
+
+/// A text of a surface as a line: `exact`, its note alone (part B: the screen is the heading); else the surface's name (part C).
+fn row_of(s: &Surface, id: &str, l: Lang, exact: bool) -> Option<Row> {
+    let where_ = |note: &str| {
+        if exact {
+            cell(note.trim())
+        } else {
+            s.name.to_owned()
+        }
+    };
+    if let Some(e) = s.entries.iter().find(|e| e.id == id) {
+        return Some(Row {
+            ids: vec![e.id],
+            en: cell(e.t.en),
+            there: cell(e.t.of(l)),
+            wheres: vec![where_(e.note)],
+        });
+    }
+    let p = s
+        .plurals
+        .iter()
+        // an id daily.rs names that is not there: tests.rs's daily_faults says which
+        .find(|p| p.id == id)?;
+    let forms = |f: &[&str]| cell(&f.join(" / "));
+    let there = match l {
+        Lang::En => forms(&p.p.en),
+        Lang::Es => forms(&p.p.es),
+        Lang::Pl => forms(&p.p.pl),
+    };
+    let by = match l {
+        Lang::Pl => "1 / 2-4 / 5+",
+        _ => "1 / other",
+    };
+    Some(Row {
+        ids: vec![p.id],
+        en: forms(&p.p.en),
+        there,
+        wheres: vec![format!("{} (by the count: {by})", where_(p.note))],
+    })
+}
+
+fn rows_of(s: &'static Surface, l: Lang, exact: bool) -> impl Iterator<Item = Row> {
+    s.entries
+        .iter()
+        .map(|e| e.id)
+        .chain(s.plurals.iter().map(|p| p.id))
+        .filter_map(move |id| row_of(s, id, l, exact))
+}
+
+/// Rows with one English and one translation joined into the first of them, in the order of their first id.
+fn pairs(_l: Lang, rows: impl Iterator<Item = Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    for r in rows {
+        match out.iter_mut().find(|o| o.en == r.en && o.there == r.there) {
+            Some(o) => {
+                o.ids.extend(r.ids);
+                for w in r.wheres {
+                    if !o.wheres.contains(&w) {
+                        o.wheres.push(w);
+                    }
                 }
-            ));
+            }
+            None => out.push(r),
         }
     }
     out

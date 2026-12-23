@@ -162,20 +162,73 @@ pub static TERMS: &[Term] = &[
     },
 ];
 
-/// The questions for whoever reviews a language, at the head of its review list: the words that repeat everywhere, settled once.
-pub fn questions(l: Lang) -> &'static [&'static str] {
+/// A question for whoever reviews a language: one that changes how the whole interface reads (what does not is decided by the glossary).
+pub struct Question {
+    pub ask: &'static str,
+    pub choices: &'static [&'static str],
+    /// One of `choices`: what the tables use meanwhile.
+    pub proposal: &'static str,
+    pub why: &'static str,
+}
+
+/// The questions at the head of a language's review list, twelve at most.
+pub fn questions(l: Lang) -> &'static [Question] {
     match l {
         Lang::En => &[],
         Lang::Es => &[
-            "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\", and README.es.md uses \"panel\" for both: for a pane (\"el panel activo de esa ventana\", \"los paneles de tmux\") and for Daneel's panel (\"Panel — prefijo g\", \"El panel (`daneel panel`)\", about 25 lines). Proposal, used meanwhile: a pane stays \"panel\"; Daneel's panel becomes \"tablero\", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.",
-            "One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is \"reactivar\" (README.es.md uses \"reanudar\" for resuming a session on another machine), respawn is \"relanzar\" (\"reiniciar\" is a reboot there).",
-            "kill and close pane: tmux's prefix table says \"kill pane\" (matar panel) where the pane menu says \"Close pane\" (cerrar panel) for the same pane gone (Kill in a pill's menu and Close pane both ask first when something would be lost: README.es.md). Proposal: the prefix table's English becomes \"close pane\" too, so both read \"cerrar panel\"; kill stays for a tab (\"matar pestaña\").",
-            "Peek: the menus say \"Vistazo\" (a noun), README.es.md and docs/concepts.es.md say \"ojear\". Proposal: Vistazo, and the docs follow.",
+            Question {
+                ask: "A tmux pane and Daneel's panel: README.es.md calls both \"panel\" (about 25 lines). Which word for Daneel's panel?",
+                choices: &["tablero", "panel (both)"],
+                proposal: "tablero",
+                why: "a pane stays \"panel\", as tmux's own Spanish words do; with one word for both, \"cerrar panel\" could close either",
+            },
+            Question {
+                ask: "Two verbs that README.es.md uses for something else: unsnooze and respawn.",
+                choices: &[
+                    "reactivar / relanzar",
+                    "reanudar / reiniciar (README.es.md)",
+                ],
+                proposal: "reactivar / relanzar",
+                why: "\"reanudar\" there resumes a session on another machine and \"reiniciar\" is a reboot: one word may not name two things",
+            },
+            Question {
+                ask: "tmux's prefix table says \"kill pane\" where the pane menu says \"Close pane\", for the same pane gone.",
+                choices: &[
+                    "cerrar panel in both (kill stays for a tab: matar pestaña)",
+                    "matar panel and cerrar panel, as the English has them",
+                ],
+                proposal: "cerrar panel in both (kill stays for a tab: matar pestaña)",
+                why: "both ask first when something would be lost (README.es.md): one action, one word",
+            },
+            Question {
+                ask: "Peek: the menus say \"Vistazo\" (a noun), README.es.md and docs/concepts.es.md say \"ojear\".",
+                choices: &["Vistazo (the docs follow)", "Ojear (the menus follow)"],
+                proposal: "Vistazo (the docs follow)",
+                why: "a menu item names the thing it shows; a noun reads as one where the other items are nouns too",
+            },
         ],
         Lang::Pl => &[
-            "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\". Used meanwhile: a pane is \"panel\", Daneel's panel is \"tablica\". The alternative to weigh: a pane is \"okienko\" (as other Polish software names a split of a window; not checked here) and Daneel's panel keeps \"panel\", the plain Polish word for a dashboard.",
-            "One action, one word in every surface: the glossary below, held by a test. View only is \"Tylko podgląd\", while a view is \"widok\" and \"podgląd\" is also a preview (\"podgląd ścieżki\"): should view only be \"Tylko widok\"?",
-            "kill and close pane: tmux's prefix table says \"kill pane\" (zabij panel) where the pane menu says \"Close pane\" (zamknij panel) for the same pane gone. Proposal: the prefix table's English becomes \"close pane\" too; kill stays for a tab (\"zabij kartę\").",
+            Question {
+                ask: "A tmux pane and Daneel's panel were both \"panel\". Which pair?",
+                choices: &["panel / tablica", "okienko / panel"],
+                proposal: "panel / tablica",
+                why: "used meanwhile; \"okienko\" is how other Polish software names a split of a window (not checked here), and \"panel\" is the plain word for a dashboard",
+            },
+            Question {
+                ask: "View only is \"Tylko podgląd\", while a view is \"widok\" and \"podgląd\" is also a preview (\"podgląd ścieżki\").",
+                choices: &["Tylko podgląd", "Tylko widok"],
+                proposal: "Tylko podgląd",
+                why: "used meanwhile; \"Tylko widok\" would keep one word for a view everywhere",
+            },
+            Question {
+                ask: "tmux's prefix table says \"kill pane\" (zabij panel) where the pane menu says \"Close pane\" (zamknij panel) for the same pane gone.",
+                choices: &[
+                    "zamknij panel in both (kill stays for a tab: zabij kartę)",
+                    "zabij panel and zamknij panel, as the English has them",
+                ],
+                proposal: "zamknij panel in both (kill stays for a tab: zabij kartę)",
+                why: "both ask first when something would be lost: one action, one word",
+            },
         ],
     }
 }

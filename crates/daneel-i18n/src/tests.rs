@@ -468,8 +468,8 @@ fn foreign_in_head(head: &str, l: Lang) -> Vec<String> {
     let other = if l == Lang::Es { Lang::Pl } else { Lang::Es };
     let mut out: Vec<String> = glossary::questions(other)
         .iter()
-        .filter(|q| head.contains(*q))
-        .map(|q| q.chars().take(20).collect::<String>())
+        .filter(|q| head.contains(q.ask))
+        .map(|q| q.ask.chars().take(20).collect::<String>())
         .collect();
     for t in glossary::TERMS {
         for w in t.of(other) {
@@ -487,7 +487,7 @@ fn foreign_in_head(head: &str, l: Lang) -> Vec<String> {
 }
 
 fn head_of(list: &str) -> &str {
-    &list[..list.find("## The texts").expect("the texts")]
+    &list[..list.find("## B. ").expect("part B")]
 }
 
 /// Each review list holds its own language's questions and words: none of another's (audit: the Polish list opened with the Spanish
@@ -505,7 +505,7 @@ fn a_review_list_is_of_its_language() {
 #[test]
 fn a_foreign_head_is_found() {
     let pl = review(Lang::Pl);
-    let with = format!("{}{}\n", head_of(&pl), glossary::questions(Lang::Es)[0]);
+    let with = format!("{}{}\n", head_of(&pl), glossary::questions(Lang::Es)[0].ask);
     assert!(!foreign_in_head(&with, Lang::Pl).is_empty());
     assert!(foreign_in_head(&format!("{} tablero", head_of(&pl)), Lang::Pl) == ["tablero"]);
     let es = review(Lang::Es);
@@ -600,4 +600,121 @@ fn the_design_guard_sees_each_spelling() {
     ] {
         assert!(!names_the_design(good), "{good}");
     }
+}
+
+/// The pairs of English and translation that stand in more than one row of a review list (each is to be read once).
+fn repeated_pairs(list: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut twice = Vec::new();
+    // the texts' table only: the glossary above it names words, not lines
+    let texts = list.split_once("## B. ").map_or(list, |(_, t)| t);
+    for row in texts
+        .lines()
+        .filter(|l| l.starts_with("| ") && !l.starts_with("| id ") && !l.starts_with("| thing "))
+    {
+        let cells: Vec<&str> = row.split(" | ").collect();
+        if cells.len() < 4 {
+            continue;
+        }
+        let pair = format!("{} | {}", cells[1], cells[2]);
+        if !seen.insert(pair.clone()) {
+            twice.push(pair);
+        }
+    }
+    twice
+}
+
+#[test]
+fn a_review_list_has_no_line_twice() {
+    for l in [Lang::Es, Lang::Pl] {
+        let list = crate::review(l);
+        assert_eq!(repeated_pairs(&list), Vec::<String>::new(), "{l:?}");
+        // and the check sees a row twice
+        let row = list
+            .lines()
+            .find(|r| r.starts_with("| ") && r.contains(" | Snooze {0} m | "))
+            .expect("the snooze row");
+        let doubled = format!("{list}{row}\n");
+        assert_eq!(repeated_pairs(&doubled).len(), 1, "{l:?}");
+    }
+}
+
+/// What is wrong with a language's questions: more than twelve, or one whose proposal is not among its choices, or with fewer than two.
+fn question_faults(qs: &[glossary::Question]) -> Vec<String> {
+    let mut out = Vec::new();
+    if qs.len() > 12 {
+        out.push(format!("{} questions: twelve at most", qs.len()));
+    }
+    for q in qs {
+        if q.choices.len() < 2 || !q.choices.contains(&q.proposal) || q.why.trim().is_empty() {
+            out.push(q.ask.chars().take(40).collect());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_review_lists_questions_are_few_and_each_has_its_proposal() {
+    for l in [Lang::Es, Lang::Pl] {
+        assert_eq!(
+            question_faults(glossary::questions(l)),
+            Vec::<String>::new(),
+            "{l:?}"
+        );
+    }
+    let bad = glossary::Question {
+        ask: "a",
+        choices: &["x", "y"],
+        proposal: "z",
+        why: "w",
+    };
+    assert_eq!(question_faults(std::slice::from_ref(&bad)).len(), 1);
+    let one = glossary::Question {
+        ask: "a",
+        choices: &["x", "y"],
+        proposal: "x",
+        why: "w",
+    };
+    let many: Vec<glossary::Question> = (0..13).map(|_| glossary::Question { ..one }).collect();
+    assert_eq!(question_faults(&many), ["13 questions: twelve at most"]);
+}
+
+/// The texts of part B that are not there, or say no place: each names exactly where it is drawn.
+fn daily_faults(screens: &[crate::daily::Screen]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in screens {
+        for (surface, id) in s.rows {
+            let note = surface
+                .entries
+                .iter()
+                .find(|e| e.id == *id)
+                .map(|e| e.note)
+                .or_else(|| surface.plurals.iter().find(|p| p.id == *id).map(|p| p.note));
+            match note {
+                None => out.push(format!("{id}: not in {}", surface.name)),
+                Some(n) if n.trim().is_empty() => out.push(format!("{id}: no place")),
+                Some(_) => {}
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn each_daily_text_is_there_and_says_where() {
+    use crate::daily::Screen;
+    assert_eq!(daily_faults(crate::daily::DAILY), Vec::<String>::new());
+    static GONE: [Screen; 1] = [Screen {
+        name: "x",
+        rows: &[(&crate::rowmenu::ROWMENU, "NO_SUCH_ID")],
+    }];
+    assert_eq!(
+        daily_faults(&GONE),
+        ["NO_SUCH_ID: not in row menu (panel: . or right click on a row)"]
+    );
+    static BARE: [Screen; 1] = [Screen {
+        name: "x",
+        rows: &[(&crate::rowmenu::ROWMENU, "OPEN_HERE")],
+    }];
+    assert_eq!(daily_faults(&BARE), ["OPEN_HERE: no place"]);
 }
