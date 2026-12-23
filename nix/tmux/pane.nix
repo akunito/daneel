@@ -144,8 +144,11 @@ let
     # copy mode's drag too, whose end must reach it
     # the drag's press set it already (MouseDown1Pane), and a motion is not one
     MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
-    # a double or triple click's press is one too (3.4 and later: the third press is TripleClick1Pane, not MouseDown1Pane; audit)
-    DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
+    # a triple click's press is one too (3.4 and later: the third press is TripleClick1Pane, not MouseDown1Pane; audit). A double click's is
+    # not: tmux 3.8a fires DoubleClick1Pane from its click timer, 300 ms after the second press (SecondClick1Pane, passed), when its
+    # release has taken it already (server-client.c, server_client_click_timer): taking it again let the next stray release through
+    # (checks.tmux-bar red under load, 2026-12-23)
+    DoubleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -H ; send-keys -X select-word ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
     TripleClick1Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { copy-mode -H ; send-keys -X select-line ; run-shell -d 0.3 ; send-keys -X copy-pipe-and-cancel }'';
     MouseDown3Pane = ''if -F -t = "#{||:${app},#{&&:#{pane_in_mode},#{?#{m/r:(copy|view)-mode,#{pane_mode}},0,1}}}" { select-pane -t = ; send-keys -M ; ${pressed} } { ${unpressed} ; ${menu} }'';
   };

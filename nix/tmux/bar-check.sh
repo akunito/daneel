@@ -732,6 +732,15 @@ for t in $TMUXES; do
   u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
   sleep 0.3 # sleep: nothing is to come
   [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a selection ($(ups) releases, $u0 before)" >&2; exit 1; }
+  # a double click: tmux 3.8a fires DoubleClick1Pane from its click timer, 300 ms after the second press and after its release
+  # (server-client.c, server_client_click_timer; KEYC_CLICK_TIMEOUT): that must leave a stray release no way through. The wait before
+  # ends any click sequence of the steps above, so that this press is a first one (2026-12-23: one was a SecondClick, and the check red)
+  sleep 0.4 # sleep: tmux's click timer
+  mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m; mm 0 $((xa + 6)) $((yt + 3)) M; mm 0 $((xa + 6)) $((yt + 3)) m
+  sleep 0.6 # sleep: tmux's click timer, and its DoubleClick after it
+  u0=$(ups); mm 0 $((xa + 4)) $((yt + 3)) m
+  sleep 0.3 # sleep: nothing is to come
+  [ "$(ups)" = "$u0" ] || { echo "$t: a release without its press reached the program after a double click ($(ups) releases, $u0 before)" >&2; exit 1; }
   mm 2 "$xa" "$yt" M; mm 2 "$xa" "$yt" m; await "the pane menu on a right click of a title" 3 on_screen "Swap with"
   ys=$(printf '%s\n' "$("$t" -S "$o" capture-pane -p -t lab)" | grep -n 'Swap with' | head -1 | cut -d: -f1)
   mcap=$("$t" -S "$o" capture-pane -p -t lab)
