@@ -1,0 +1,55 @@
+ nueva sesión                                               esc |
+                                                                |
+ equipo    host-a   host-b ◐ luego                              |
+                                                                |
+ carpeta  ~/src/█  tab completa, en host-a                      |
+                                                                |
+ programa ( ) claude (•) opencode ( ) codex ( ) shell           |
+          opencode · no en PATH de host-a                       |
+                                                                |
+ nombre   src  nombre de carpeta; "src" ya está en host-a       |
+                                                                |
+ después  (•) abrirla aquí como vista                           |
+          ( ) dejarla en marcha allí                            |
+                                                                |
+          [ ] en un git worktree nuevo · más tarde: escribe en …|
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ no en PATH de host-a                                           |
+
+.aaaaaaaaaaaa...............................................bbb.|
+................................................................|
+.bbbbbb...cccccccc..bbbbbbbbbbbbbb..............................|
+................................................................|
+.aaaaaaa..ddddddb..bbbbbbbbbbbbbbbbbbbbbbb......................|
+................................................................|
+.bbbbbbbb.dddddddddd.bbbbbbbbbbbb.bbbbbbbbb.ddddddddd...........|
+..........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.......................|
+................................................................|
+.bbbbbb...bbb..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
+................................................................|
+.bbbbbbb..ddddddddddddddddddddddddddd...........................|
+..........dddddddddddddddddddddddddd............................|
+................................................................|
+..........bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+.eeeeeeeeeeeeeeeeeeee...........................................|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#c9d1dc bg=#2a3242 bold
+d: fg=#c9d1dc
+e: fg=#f27a80

@@ -1,0 +1,53 @@
+ daneel                                                         |
+ primer uso en host-a · paso 2/5                            esc |
+                                                                |
+ ✓ 1 este equipo host-a · configurado · r lo cambia             |
+ ▸ 2 qué vigilar de ~/.ssh/config · los activos se consultan ca…|
+     [x] host-a  ssh host-a                                     |
+     [ ] host-b  ssh host-b                                     |
+     · host-b nombre no válido · fuera                          |
+     · host-e este equipo · fuera                               |
+     · host-d este equipo (nombre) · fuera                      |
+     · host-b nombre no válido · fuera                          |
+     · 1 incluido sin leer · sus equipos, a mano                |
+ · 3 comprobar daneel doctor de lo marcado                      |
+ · 4 preajuste ▸ default vim                                    |
+ · 5 guardar config.toml (común) + local.toml (este equipo)     |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+                                                                |
+ space marcar  ↑↓ mover  ⏎ seguir  esc salir · sin guardar nada |
+
+.aaaaaa.........................................................|
+.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa............................bbb.|
+................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.............|
+.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+.....aaaaaaaaaaaaaaaaaaaaaa.....................................|
+.....cccccccccccccccccccccc.....................................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbb...............................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..........................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbb....................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+................................................................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.|
+
+a: fg=#c9d1dc bold
+b: fg=#949dad
+c: fg=#c9d1dc
