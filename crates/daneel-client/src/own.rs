@@ -1299,8 +1299,8 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
             }
         }
     }
-    // English until this message is translated, as the rest of it
-    if let Some(why) = crate::panel::unread_in(hosts, daneel_i18n::Lang::En) {
+    // the process's language, as the rest of it (a TUI installs ui.lang; the CLI does not, and says it in English)
+    if let Some(why) = crate::panel::unread_in(hosts, daneel_i18n::now()) {
         return why.into_owned();
     }
     let mut said = daneel_i18n::palette::NOTHING_NEEDS_YOU.get().to_owned();

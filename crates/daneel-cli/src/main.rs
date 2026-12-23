@@ -1139,8 +1139,13 @@ fn run(a: &Args) -> Result<Output, Error> {
                 (load(a)?, false)
             };
             daneel_client::install_bar_theme(&c);
-            // the menus' words in ui.lang: started by tmux, so $TMUX names the server whose DANEEL_LANG it reads
-            daneel_client::lang::install(&c);
+            // the menus' words in ui.lang: started by tmux, so $TMUX names the server whose DANEEL_LANG it reads; with no configuration, the
+            // locale's, as the other unloaded frames
+            if unloaded {
+                daneel_client::lang::install_unloaded();
+            } else {
+                daneel_client::lang::install(&c);
+            }
             use daneel_client::menu::{At, What};
             let window = |w: &str| {
                 w.strip_prefix('@').is_some_and(|d| {
