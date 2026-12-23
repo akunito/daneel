@@ -4,9 +4,11 @@
 #   scan-private-terms --tree DIR   every file under DIR (flake check)
 #   scan-private-terms --message F  a commit message (commit-msg)
 #   scan-private-terms --commits R  each commit of `git rev-list R...`: its message, the files it adds or changes, whole, and that the
-#                                   addresses of who made it are none that git made up, user@host (pre-push)
+#                                   addresses of who made it are none that git made up, user@host, and, for a commit no remote's main
+#                                   has yet, GitHub's noreply ones (pre-push)
 #   scan-private-terms --name N     the name of a branch or a tag (pre-push)
-#   scan-private-terms --tag OBJ    an annotated tag's message, and those of the tags it points to (pre-push)
+#   scan-private-terms --tag OBJ    an annotated tag's message, and those of the tags it points to, and that its tagger's address is
+#                                   GitHub's noreply one (pre-push)
 # Anything that cannot be read (for example a name with a newline) fails the scan instead of passing it.
 set -eu
 cd "$(dirname "$0")/.."
@@ -110,6 +112,9 @@ scan_blobs() {
 }
 # made_up: is one of the addresses on stdin, one a line, of git's own making (user@host)?
 made_up() { grep -qaEi '@[^.]*$|\.(local|lan|home|internal|localdomain|arpa|\(none\))$|@\[?[0-9.:]+\]?$'; }
+# noreply: are both addresses on stdin GitHub's noreply ones? A public commit is made under one (2026-12-23); what main already has keeps
+# whatever it had: only a commit no remote's main has yet is held to it, so that a first push to a new remote is not refused for history.
+noreply() { ! grep -qavE '^([0-9]+[+])?[A-Za-z0-9-]+@users[.]noreply[.]github[.]com$'; }
 # scan_message LABEL FILE. The attribution trailer is the one address allowed (bracketed so that this line does not match itself).
 scan_message() {
 	LC_ALL=C grep -av '^Co-Authored-By: Claude .*<noreply[@]anthropic\.com>$' "$2" >"$tmp/msg" || true
@@ -127,6 +132,11 @@ case ${1:-} in
 	shift
 	[ $# -gt 0 ] || { echo "usage: scan-private-terms --commits REVISION..." >&2; exit 2; }
 	git rev-list "$@" >"$tmp/commits"
+	# what no remote's main has (none known: all of it). --not flips every revision after it: the mains go first, and the second --not
+	# gives "$@" its own sense back (the hook's "$sha --not --remotes=X"); after "$@" they would be counted in again (audit, measured).
+	git for-each-ref --format='%(objectname)' 'refs/remotes/*/main' >"$tmp/mains"
+	# shellcheck disable=SC2046 # one object name a line, no spaces
+	git rev-list --not $(cat "$tmp/mains") --not "$@" >"$tmp/new"
 	while IFS= read -r c; do
 		git log -1 --format=%B "$c" >"$tmp/said"
 		scan_message "message of $c" "$tmp/said"
@@ -134,6 +144,9 @@ case ${1:-} in
 		git log -1 --format='%ae%n%ce' "$c" >"$tmp/said"
 		if made_up <"$tmp/said"; then
 			echo "who made $c: an address with the name of a machine, made up by git (set user.email)" >&2
+			hits=1
+		elif grep -qx "$c" "$tmp/new" && ! noreply <"$tmp/said"; then
+			echo "who made $c: an address that is not GitHub's noreply one, on a commit main has not got yet (set user.email to it, then: git rebase --exec 'git commit --amend --no-edit --reset-author' origin/main)" >&2
 			hits=1
 		fi
 		# -m: a merge's own changes too, against each parent
@@ -153,8 +166,13 @@ case ${1:-} in
 		sed '1,/^$/d' "$tmp/tag" >"$tmp/said"
 		sed -n 's/^tag //p;/^$/q' "$tmp/tag" >>"$tmp/said"
 		scan_message "message of a tag" "$tmp/said"
-		if sed -n 's/^tagger .*<\([^<>]*\)> .*/\1/p;/^$/q' "$tmp/tag" | made_up; then
+		sed -n 's/^tagger .*<\([^<>]*\)> .*/\1/p;/^$/q' "$tmp/tag" >"$tmp/by"
+		if made_up <"$tmp/by"; then
 			echo "who made a tag: an address with the name of a machine, made up by git (set user.email)" >&2
+			hits=1
+		elif ! noreply <"$tmp/by"; then
+			# no tag is published yet: every one is held to it
+			echo "who made a tag: an address that is not GitHub's noreply one (set user.email to it, and tag again)" >&2
 			hits=1
 		fi
 		obj=$(sed -n 's/^object //p;/^$/q' "$tmp/tag")

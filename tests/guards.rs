@@ -310,6 +310,7 @@ fn staged_scan_sees_accents_nul_fields_and_odd_names() {
 #[test]
 fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     let s = Scratch::new("push");
+    let user_email_noreply = format!("user.email={}", noreply("x"));
     for (file, text) in [
         ("lab/check-live-tmux-dir", "#!/bin/sh\n"),
         (
@@ -325,7 +326,7 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
             "-c",
             "user.name=x",
             "-c",
-            "user.email=x",
+            user_email_noreply.as_str(),
             "-c",
             "commit.gpgsign=false",
         ];
@@ -467,12 +468,95 @@ fn pre_push_accepts_only_a_tree_whose_check_was_green() {
     assert_fails_with(&push(&git(&["rev-parse", "HEAD"])), "reached darwin");
 }
 
+/// GitHub's noreply address for a scratch commit, built here: a literal address in a file is what the scan refuses.
+fn noreply(local: &str) -> String {
+    [local, "users.noreply.github.com"].join("@")
+}
+
+/// A commit that no remote's main has yet is made under GitHub's noreply address, its author and its committer; what main has keeps its own.
+#[test]
+fn a_new_commit_is_made_under_the_noreply_address() {
+    let s = Scratch::new("noreply");
+    let as_ = |author: &str, committer: &str, message: &str| {
+        let mut c = s.cmd("git");
+        c.args(["commit", "-q", "--allow-empty", "-m", message])
+            .env("GIT_AUTHOR_NAME", "x")
+            .env("GIT_AUTHOR_EMAIL", author)
+            .env("GIT_COMMITTER_NAME", "x")
+            .env("GIT_COMMITTER_EMAIL", committer);
+        assert_ok(&c.output().expect("commit"));
+    };
+    let scan = || {
+        s.cmd("sh")
+            .args(["scripts/scan-private-terms", "--commits", "HEAD"])
+            .output()
+            .expect("spawn scan")
+    };
+    let noreply = noreply("1+x");
+    let noreply = noreply.as_str();
+    let other = ["x", "example.org"].join("@");
+    let other = other.as_str();
+    let refused = "not GitHub's noreply one";
+    assert_ok(&s.git(&["add", "-A"]));
+    as_(noreply, noreply, "one");
+    assert_ok(&scan());
+    as_(other, noreply, "an author");
+    assert_fails_with(&scan(), refused);
+    // the same commit, once a remote's main has it, is history: not refused
+    assert_ok(&s.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]));
+    assert_ok(&scan());
+    assert_ok(&s.git(&["update-ref", "-d", "refs/remotes/origin/main"]));
+    assert_ok(&s.git(&["reset", "-q", "--hard", "HEAD~1"]));
+    as_(noreply, other, "a committer");
+    let out = scan();
+    assert_fails_with(&out, refused);
+    // what the refusal says names no address
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!said.contains(other), "{said}");
+    // as the hook asks it, "$sha --not --remotes=X", pushing to a remote X that has nothing (a first push): the history another remote's
+    // main has is not refused, and what is newer than it is (the exemption's own --not once undid the hook's: audit, measured)
+    let hook = |remote: &str| {
+        let not = format!("--remotes={remote}");
+        s.cmd("sh")
+            .args([
+                "scripts/scan-private-terms",
+                "--commits",
+                "HEAD",
+                "--not",
+                &not,
+            ])
+            .output()
+            .expect("spawn scan")
+    };
+    assert_ok(&s.git(&["update-ref", "refs/remotes/pub/main", "HEAD"]));
+    assert_ok(&hook("new"));
+    as_(other, other, "newer than pub's main");
+    assert_fails_with(&hook("new"), refused);
+    assert_ok(&s.git(&["update-ref", "-d", "refs/remotes/pub/main"]));
+    // a tag's tagger too (no tag is published yet: every one is held to it)
+    assert_ok(&s.git(&["reset", "-q", "--hard", "HEAD~2"]));
+    let tag = |tagger: &str, name: &str| {
+        let mut c = s.cmd("git");
+        c.args(["tag", "-a", "-m", "t", name])
+            .env("GIT_COMMITTER_NAME", "x")
+            .env("GIT_COMMITTER_EMAIL", tagger);
+        assert_ok(&c.output().expect("tag"));
+        s.cmd("sh")
+            .args(["scripts/scan-private-terms", "--tag", name])
+            .output()
+            .expect("spawn scan")
+    };
+    assert_ok(&tag(noreply, "fine"));
+    assert_fails_with(&tag(other, "by-another"), refused);
+}
+
 /// The files of a commit are all scanned, also two whose names a locale takes for the same, and what cannot be read is no pass.
 #[test]
 fn no_file_of_a_commit_is_left_out() {
     use std::os::unix::ffi::OsStrExt;
     let s = Scratch::new("leftout");
-    let id = ["-c", "user.name=x", "-c", "user.email=x"];
+    let user_email_noreply = format!("user.email={}", noreply("x"));
+    let id = ["-c", "user.name=x", "-c", user_email_noreply.as_str()];
     let commit = |message: &str| {
         assert_ok(&s.git(&["add", "-A"]));
         assert_ok(&s.git(&[&id[..], &["commit", "-qm", message]].concat()));
@@ -529,13 +613,14 @@ fn no_file_of_a_commit_is_left_out() {
 #[test]
 fn a_worktree_is_held_to_the_owners_list() {
     let s = Scratch::new("wt");
+    let user_email_noreply = format!("user.email={}", noreply("x"));
     std::fs::write(s.0.join(".private-terms"), "acme-secret\n").expect("write");
     assert_ok(&s.git(&["add", "scripts", ".private-terms.example"]));
     let commit = [
         "-c",
         "user.name=x",
         "-c",
-        "user.email=x",
+        user_email_noreply.as_str(),
         "commit",
         "-qm",
         "one",
@@ -559,12 +644,13 @@ fn a_worktree_is_held_to_the_owners_list() {
 #[test]
 fn a_removed_test_says_why() {
     let s = Scratch::new("removed");
+    let user_email_noreply = format!("user.email={}", noreply("x"));
     let git = |args: &[&str]| {
         let id = [
             "-c",
             "user.name=x",
             "-c",
-            "user.email=x",
+            user_email_noreply.as_str(),
             "-c",
             "core.hooksPath=/dev/null",
         ];
@@ -642,12 +728,13 @@ fn a_removed_test_says_why() {
 #[test]
 fn golden_files_change_alone_and_with_a_reason() {
     let s = Scratch::new("golden");
+    let user_email_noreply = format!("user.email={}", noreply("x"));
     let git = |args: &[&str]| {
         let id = [
             "-c",
             "user.name=x",
             "-c",
-            "user.email=x",
+            user_email_noreply.as_str(),
             "-c",
             "core.hooksPath=/dev/null",
         ];
