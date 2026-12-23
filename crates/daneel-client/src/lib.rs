@@ -10,6 +10,7 @@
 )]
 
 pub mod again;
+mod asleep;
 mod bar;
 pub mod bar_layout;
 pub mod clock;
