@@ -19,7 +19,7 @@ A word ending in * stands for any ending of it.
 | SNOOZE | snooz* | odłóż, odłoż* | to hide what waits for some minutes |
 | UNSNOOZE | unsnooz* | przywróć, przywróc* | to end a snooze before its time |
 | KILL | kill* | zabij* | to end a tab, or a pane, and what runs in it (tmux's kill-window, kill-pane; in a pill's menu it asks first when something would be lost, as the README says) |
-| CLOSE_PANE | close pane, close panes | zamknij panel*, zamknąć panel* | the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says) |
+| CLOSE_PANE | close pane, close panes | zamkn* panel* | the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says) |
 | RESPAWN | respawn* | restartuj* | to start a dead pane's command again |
 | PEEK | peek* | zerknij* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | tylko podgląd | another machine's pane in a tab that types nothing until i |

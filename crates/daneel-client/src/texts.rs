@@ -79,23 +79,26 @@ pub static PUBLISHED: &[Pub] = &[
     plain("keep_it", &tmux::KEEP_IT),
 ];
 
-/// One label as Nix composes it: the ids joined by " · ", then `symbols` columns of what Nix appends.
+/// One label as Nix composes it: the ids joined by " · ", then the `tail` of symbols Nix appends.
 pub struct Row {
     pub ids: &'static [&'static str],
-    pub symbols: usize,
+    pub tail: &'static str,
 }
 
 pub struct Place {
     pub id: &'static str,
     /// Columns a row may take, in any language.
     pub budget: usize,
-    /// The constraint the budget comes from.
+    /// Bytes a row may take: tmux cuts a menu item by strlen, not by columns (3.8a, menu.c:98-122; measured: at 45 columns a 24-column,
+    /// 48-byte Polish label was cut). The limit is the client's width - 4 - the key's length + 3.
+    pub bytes: usize,
+    /// The constraint the budgets come from.
     pub from: &'static str,
     pub rows: &'static [Row],
 }
 
 const fn row(ids: &'static [&'static str]) -> Row {
-    Row { ids, symbols: 0 }
+    Row { ids, tail: "" }
 }
 
 /// pane_title is in none: Nix cuts it to half the window.
@@ -103,12 +106,14 @@ pub static PLACES: &[Place] = &[
     Place {
         id: "pane",
         budget: 23,
-        from: "nix/tmux/pane.nix, `why`: no label past the longest ticked one; the menu's place and its submenu's count on it",
+        // not 23: the English "Swap with… · one pane" is 21 columns and 24 bytes. Peek's key is Space: 45 - 4 - 8
+        bytes: 33,
+        from: "nix/tmux/pane.nix, `why`: no label past the longest ticked one; the menu's place and its submenu's count on it. In bytes, tmux's cut of the Space item at 45 columns",
         rows: &[
-            // "  ✓" when on
+            // ticked when on
             Row {
                 ids: &["clicks_go_to_app"],
-                symbols: 3,
+                tail: "  ✓",
             },
             row(&["app_takes_no_clicks"]),
             row(&["peek", "why_on_screen"]),
@@ -127,13 +132,17 @@ pub static PLACES: &[Place] = &[
     Place {
         id: "split_title",
         budget: 13,
-        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room",
+        bytes: 13,
+        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes too",
         rows: &[row(&["split_title"])],
     },
     Place {
         id: "split",
         budget: 9,
-        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room",
+        bytes: 9,
+        // tmux's width is the larger of the title's and label + 4 (menu.c:156 counts the title). Measured: "split pane 0" with
+        // "Izquierda (l)" draws 17 wide, the English with a one-digit index 16
+        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes too. pane.nix's placement reads popup_width, so one column more in a translation is accepted there",
         rows: &[
             row(&["split_right"]),
             row(&["split_below"]),
@@ -144,7 +153,8 @@ pub static PLACES: &[Place] = &[
     Place {
         id: "question",
         budget: 37,
-        from: "a keyed menu at 45 columns cuts a label past 37",
+        bytes: 37,
+        from: "a keyed menu at 45 columns cuts a label past 37 bytes",
         rows: &[row(&["close_pane_q"]), row(&["close"]), row(&["keep_it"])],
     },
 ];
@@ -188,7 +198,11 @@ pub fn guard(id: &str, value: &str, lang: Lang) -> Vec<String> {
 
 /// The faults of every published value of a language.
 pub fn faults(lang: Lang) -> Vec<String> {
-    PUBLISHED
+    faults_of(PUBLISHED, lang)
+}
+
+fn faults_of(table: &[Pub], lang: Lang) -> Vec<String> {
+    table
         .iter()
         .flat_map(|p| guard(p.id, p.t.of(lang), lang))
         .collect()
@@ -200,15 +214,13 @@ fn fnv1a(hash: u32, bytes: &[u8]) -> u32 {
         .fold(hash, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
 }
 
-fn stamp_of<'a>(lang: Lang, texts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
-    let hash = texts.fold(0x811c_9dc5, |h, (id, value)| {
-        // a NUL after each, so that no two tables hash the same bytes
-        fnv1a(
-            fnv1a(fnv1a(fnv1a(h, id.as_bytes()), &[0]), value.as_bytes()),
-            &[0],
-        )
-    });
-    format!("{}-{hash:08x}", lang.code())
+/// Of the file's body, not of the raw words: a change of the published form with the same words has to republish.
+fn stamp_of(lang: Lang, body: &str) -> String {
+    format!(
+        "{}-{:08x}",
+        lang.code(),
+        fnv1a(0x811c_9dc5, body.as_bytes())
+    )
 }
 
 /// What `@dnl_t` holds once a language is published: "" for English, as an unset option reads.
@@ -220,7 +232,7 @@ pub fn stamp(lang: Lang) -> &'static str {
         Lang::Es => &ES,
         Lang::Pl => &PL,
     };
-    once.get_or_init(|| stamp_of(lang, PUBLISHED.iter().map(|p| (p.id, p.t.of(lang)))))
+    once.get_or_init(|| stamp_of(lang, &body_of(PUBLISHED, lang)))
 }
 
 /// The value as published: `{n}` reads the configuration's `@dnl_s_ID_n`, except where a script fills it.
@@ -240,18 +252,14 @@ fn value_into(out: &mut String, p: &Pub, lang: Lang) {
     out.push_str(rest);
 }
 
-/// The state file that publishes a language, which tmux sources. None for English (nothing is published), and when a value fails the
-/// guard ([`faults`] says which): such a file is never written.
-pub fn state_file_text(lang: Lang) -> Option<String> {
-    if lang == Lang::En || !faults(lang).is_empty() {
-        return None;
-    }
+/// Every line of the state file before the stamp's.
+fn body_of(table: &[Pub], lang: Lang) -> String {
     let mut out = format!(
         "# written by daneel's service: the tmux labels in {}\n",
         lang.code()
     );
     let mut undo = String::new();
-    for p in PUBLISHED {
+    for p in table {
         let _ = write!(out, "set -g @dnl_t_{} '", p.id);
         value_into(&mut out, p, lang);
         out.push_str("'\n");
@@ -261,9 +269,29 @@ pub fn state_file_text(lang: Lang) -> Option<String> {
         out,
         "set -g @dnl_undo '{undo}set -gu @dnl_t ; set -gu @dnl_undo'"
     );
-    // last: a file cut short never claims to be whole
-    let _ = writeln!(out, "set -g @dnl_t '{}'", stamp(lang));
-    Some(out)
+    out
+}
+
+fn checked_body(table: &[Pub], lang: Lang) -> Result<Option<String>, Vec<String>> {
+    if lang == Lang::En {
+        return Ok(None);
+    }
+    let faults = faults_of(table, lang);
+    if faults.is_empty() {
+        Ok(Some(body_of(table, lang)))
+    } else {
+        Err(faults)
+    }
+}
+
+/// The state file that publishes a language, which tmux sources. None for English (nothing is published); the faults when a value fails
+/// the guard: such a file is never written.
+pub fn state_file_text(lang: Lang) -> Result<Option<String>, Vec<String>> {
+    Ok(checked_body(PUBLISHED, lang)?.map(|mut out| {
+        // last: a file cut short never claims to be whole
+        let _ = writeln!(out, "set -g @dnl_t '{}'", stamp(lang));
+        out
+    }))
 }
 
 #[cfg(test)]
@@ -370,6 +398,37 @@ mod tests {
         }
     }
 
+    /// Nix takes `slots` for a count and fills {0}..{n-1}: a gap would fill the wrong ones.
+    fn slot_gaps(table: &[Pub]) -> Vec<String> {
+        let mut out = Vec::new();
+        for p in table {
+            for l in Lang::ALL {
+                let mask = slots(p.t.of(l));
+                if mask & mask.wrapping_add(1) != 0 {
+                    out.push(format!("{} {}: its slots skip a number", p.id, l.code()));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_slots_run_from_zero() {
+        assert_eq!(slot_gaps(PUBLISHED), Vec::<String>::new());
+        static GAP: T = T {
+            en: "{0} {1}",
+            es: "{1}",
+            pl: "{0} {2}",
+        };
+        assert_eq!(
+            slot_gaps(&[nix("x", &GAP)]),
+            [
+                "x es: its slots skip a number",
+                "x pl: its slots skip a number"
+            ]
+        );
+    }
+
     #[test]
     fn no_tmux_text_holds_what_tmux_would_read() {
         for l in Lang::ALL {
@@ -379,25 +438,31 @@ mod tests {
 
     #[test]
     fn the_character_guard_can_fail() {
-        for bad in [
-            "a #{b}",
-            "100%",
-            "say \"x\"",
-            "it's",
-            "a\\b",
-            "$HOME",
-            "a }",
-            "{ a",
-            "{x}",
-            "{10}",
-            "a\nb",
-            "a\tb",
-            "~a",
-            "-a",
-            "a;",
+        // one class a case: a second rule tripping would hide the loss of the first
+        for (bad, what) in [
+            ("a #b", "a #"),
+            ("100%", "a %"),
+            ("say \"x\"", "a quote"),
+            ("it's", "a quote"),
+            ("a\\b", "a backslash"),
+            ("$HOME", "a $"),
+            ("a }", "a brace that is no slot"),
+            ("{ a", "a brace that is no slot"),
+            ("{x}", "a brace that is no slot"),
+            ("{10}", "a brace that is no slot"),
+            ("a\nb", "a control character"),
+            ("a\tb", "a control character"),
+            ("~a", "a leading ~"),
+            ("-a", "a leading -"),
+            ("a;", "a trailing ;"),
         ] {
             for l in Lang::ALL {
-                assert!(!guard("x", bad, l).is_empty(), "{bad:?} passed");
+                let found = guard("x", bad, l);
+                let want = format!("x {}: {what} in {bad:?}", l.code());
+                assert!(
+                    !found.is_empty() && found.iter().all(|f| *f == want),
+                    "{bad:?}: {found:?}"
+                );
             }
         }
         for good in [
@@ -458,7 +523,7 @@ mod tests {
         args: &'static [&'static str],
     }
 
-    fn width(parts: &[Part], symbols: usize, l: Lang) -> usize {
+    fn composed(parts: &[Part], tail: &str, l: Lang) -> String {
         let mut s = String::new();
         for (i, p) in parts.iter().enumerate() {
             if i > 0 {
@@ -471,16 +536,17 @@ mod tests {
             assert_eq!(slots(&v), 0, "{}: a slot without a sample", p.id);
             s.push_str(&v);
         }
-        columns(&s) + symbols
+        s.push_str(tail);
+        s
     }
 
     /// English over its budget: the budget is wrong. Another language over it: too long, unless a part may be cut.
     fn row_faults(
         place: &str,
-        budget: usize,
+        (budget, bytes): (usize, usize),
         from: &str,
         parts: &[Part],
-        symbols: usize,
+        tail: &str,
     ) -> Vec<String> {
         let cut_ok = parts.iter().any(|p| p.cut_ok);
         let ids: Vec<&str> = parts.iter().map(|p| p.id).collect();
@@ -488,10 +554,11 @@ mod tests {
             .into_iter()
             .filter(|&l| l == Lang::En || !cut_ok)
             .filter_map(|l| {
-                let w = width(parts, symbols, l);
-                (w > budget).then(|| {
+                let s = composed(parts, tail, l);
+                let (w, n) = (columns(&s), s.len());
+                (w > budget || n > bytes).then(|| {
                     format!(
-                        "{place} {} {}: {w} columns, {budget} at most ({from})",
+                        "{place} {} {}: {w} columns, {budget} at most; {n} bytes, {bytes} at most ({from})",
                         ids.join(" + "),
                         l.code()
                     )
@@ -531,10 +598,10 @@ mod tests {
                     .collect();
                 faults.extend(row_faults(
                     place.id,
-                    place.budget,
+                    (place.budget, place.bytes),
                     place.from,
                     &parts,
-                    r.symbols,
+                    r.tail,
                 ));
             }
         }
@@ -568,25 +635,61 @@ mod tests {
             }]
         };
         assert_eq!(columns(WIDE.es), 38);
-        let f = row_faults("p", 37, "why", &part(&WIDE, false), 0);
+        let check = |budget, t, cut_ok, tail| {
+            row_faults("p", (budget, budget), "why", &part(t, cut_ok), tail)
+        };
+        let f = check(37, &WIDE, false, "");
         assert!(
             f.len() == 1 && f[0].contains("x es: 38 columns, 37"),
             "{f:?}"
         );
-        assert!(row_faults("p", 37, "why", &part(&WIDE, true), 0).is_empty());
-        assert!(row_faults("p", 38, "why", &part(&WIDE, false), 0).is_empty());
-        // the symbols count
-        assert_eq!(row_faults("p", 38, "why", &part(&WIDE, false), 1).len(), 1);
+        assert!(check(37, &WIDE, true, "").is_empty());
+        assert!(check(38, &WIDE, false, "").is_empty());
+        // the tail counts
+        assert_eq!(check(38, &WIDE, false, "!").len(), 1);
         // an English over its budget, cut_ok or not
-        let f = row_faults("p", 9, "why", &part(&LONG, true), 0);
+        let f = check(9, &LONG, true, "");
         assert!(f.len() == 1 && f[0].contains(" en: 10 columns"), "{f:?}");
+        // the columns fit, the bytes do not
+        static HEAVY: T = T {
+            en: "short",
+            es: "short",
+            pl: "abcdefghijklmnopqrstuvłłłłłłłł",
+        };
+        assert_eq!((columns(HEAVY.pl), HEAVY.pl.len()), (30, 38));
+        let f = check(37, &HEAVY, false, "");
+        assert!(
+            f.len() == 1 && f[0].contains("x pl: 30 columns, 37 at most; 38 bytes, 37"),
+            "{f:?}"
+        );
+        assert!(check(38, &HEAVY, false, "").is_empty());
+    }
+
+    fn file(l: Lang) -> String {
+        state_file_text(l).expect("no fault").expect("not English")
+    }
+
+    #[test]
+    fn a_value_that_fails_the_guard_makes_no_file() {
+        static BAD: T = T {
+            en: "a",
+            es: "a #b",
+            pl: "a",
+        };
+        let table = [plain("x", &BAD)];
+        assert_eq!(checked_body(&table, Lang::En), Ok(None));
+        assert_eq!(
+            checked_body(&table, Lang::Es),
+            Err(vec!["x es: a # in \"a #b\"".to_owned()])
+        );
+        assert!(matches!(checked_body(&table, Lang::Pl), Ok(Some(_))));
     }
 
     #[test]
     fn the_state_file_publishes_a_language() {
-        assert_eq!(state_file_text(Lang::En), None);
+        assert_eq!(state_file_text(Lang::En), Ok(None));
         for l in [Lang::Es, Lang::Pl] {
-            let text = state_file_text(l).expect("a file");
+            let text = file(l);
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.len(), PUBLISHED.len() + 3);
             assert!(lines[0].starts_with("# ") && lines[0].ends_with(l.code()));
@@ -602,7 +705,7 @@ mod tests {
             );
             assert_eq!(undo_faults(&text), Vec::<String>::new());
         }
-        let es = state_file_text(Lang::Es).expect("a file");
+        let es = file(Lang::Es);
         assert!(es.contains("set -g @dnl_t_close_pane 'Cerrar panel'\n"));
         assert!(es.contains("set -g @dnl_t_split_title 'panel #{E:@dnl_s_split_title_0} en 2'\n"));
     }
@@ -664,7 +767,7 @@ mod tests {
 
     #[test]
     fn an_undo_missing_an_id_is_found() {
-        let text = state_file_text(Lang::Es).expect("a file");
+        let text = file(Lang::Es);
         let cut = text.replacen("set -gu @dnl_t_close_pane ; ", "", 1);
         assert_ne!(cut, text);
         assert_eq!(
@@ -679,11 +782,33 @@ mod tests {
         assert!(stamp(Lang::Es).starts_with("es-") && stamp(Lang::Es).len() == 11);
         assert!(stamp(Lang::Pl).starts_with("pl-"));
         assert_ne!(stamp(Lang::Es)[3..], stamp(Lang::Pl)[3..]);
-        let of = |v: &[(&str, &str)]| stamp_of(Lang::Es, v.iter().copied());
-        let base = of(&[("a", "b"), ("c", "d")]);
-        assert_eq!(base, of(&[("a", "b"), ("c", "d")]));
-        assert_ne!(base, of(&[("a", "b"), ("c", "e")]));
-        assert_ne!(base, of(&[("a", "bc"), ("", "d")]));
+        // of every line before the stamp's
+        let text = file(Lang::Es);
+        let last = text.trim_end().rfind('\n').expect("lines") + 1;
+        assert_eq!(stamp_of(Lang::Es, &text[..last]), stamp(Lang::Es));
+        static A: T = T {
+            en: "{0}",
+            es: "a {0}",
+            pl: "{0}",
+        };
+        static B: T = T {
+            en: "{0}",
+            es: "b {0}",
+            pl: "{0}",
+        };
+        let of = |t, slots| {
+            let table = [Pub {
+                id: "x",
+                t,
+                slots,
+                keys: &[],
+            }];
+            stamp_of(Lang::Es, &body_of(&table, Lang::Es))
+        };
+        assert_eq!(of(&A, Slots::Nix), of(&A, Slots::Nix));
+        assert_ne!(of(&A, Slots::Nix), of(&B, Slots::Nix));
+        // the same words, published in another form
+        assert_ne!(of(&A, Slots::Script), of(&A, Slots::Nix));
         // FNV-1a's published value for "a"
         assert_eq!(fnv1a(0x811c_9dc5, b"a"), 0xe40c_292c);
     }

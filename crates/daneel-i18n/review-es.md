@@ -943,12 +943,12 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | PANE_CLICKS_GO_TO_APP | Clicks go to the app | Clics a la app | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item; a tick follows it when on |
 | APP_TAKES_NO_CLICKS | The app takes no clicks | La app no admite clics | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, dim: the program does not ask for the mouse |
 | WHY_ON_SCREEN | on the screen | en pantalla | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after "Peek · " (dim): why it cannot be done |
-| PANE_SWAP_WITH | Swap with… | Cambiar con… | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: the next choice is the pane to swap with |
-| WHY_VIEW | a view | es vista | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after a dim item and " · ": the tab shows another machine's pane |
+| PANE_SWAP_WITH | Swap with… | Intercambiar | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: the next choice is the pane to swap with |
+| WHY_VIEW | a view | vista | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after a dim item and " · ": the tab shows another machine's pane |
 | WHY_ONE_PANE | one pane | un panel | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, after a dim item and " · ": the window has one pane |
 | PANE_SPLIT | Split ▸ | Dividir ▸ | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item that opens the submenu |
-| BREAK_OUT_TO_TAB | Break out to a tab | Sacar a una pestaña | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: this pane goes to a tab of its own |
-| BREAK_OUT | Break out | Sacar | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, dim, before " · why" |
+| BREAK_OUT_TO_TAB | Break out to a tab | Separar a una pestaña | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item: this pane goes to a tab of its own |
+| BREAK_OUT | Break out | Separar | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu, dim, before " · why" |
 | CLOSE_PANE | Close pane | Cerrar panel | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: pane menu item (asks first when something would be lost) |
 | SPLIT_TITLE | split pane {0} | panel {0} en 2 | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: the Split submenu's title; {0}: the pane's index |
 | SPLIT_RIGHT | Right | Derecha | the tmux menus, title rows, drags and view headers built in Nix (nix/tmux) and bar.rs: Split submenu: where the new pane goes |

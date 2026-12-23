@@ -703,6 +703,16 @@
             let
               t = import ./nix/tmux/texts.nix { inherit lib; };
               p = import ./nix/tmux/texts.nix { inherit lib; plain = true; };
+              small = {
+                texts = {
+                  two = { en = "a, b"; slots = 0; kind = "none"; };
+                  away = { en = "away {0} m"; slots = 1; kind = "script"; };
+                  inner = { en = "in {0}"; slots = 1; kind = "nix"; };
+                };
+                places = { };
+              };
+              s = import ./nix/tmux/texts.nix { inherit lib; json = small; };
+              sp = import ./nix/tmux/texts.nix { inherit lib; json = small; plain = true; };
               fails = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
               long = n: lib.concatStrings (builtins.genList (_: "x") n);
             in
@@ -712,9 +722,21 @@
             assert t.item "pane" [ "close_pane" "why_view" ] == "${t.label "close_pane" [ ]} · ${t.label "why_view" [ ]}";
             assert !(fails (t.label "close_pane" [ ])) && fails (t.label "nope" [ ]) && fails (t.label "pane_title" [ ]) && fails (t.label "close_pane" [ "x" ]);
             assert fails (t.item "pane" [ "close_pane" "why_on_screen" ]) && fails (t.item "nowhere" [ "close_pane" ]);
-            assert t.slotLines { pane_title = [ "#{pane_index}" ]; } == [ "set -g @dnl_s_pane_title_0 '#{pane_index}'" "set -g @dnl_s_undo 'set -gu @dnl_s_pane_title_0 ; set -gu @dnl_s_undo'" ];
-            assert fails (t.slotLines { pane_title = [ "it's" ]; }) && fails (t.slotLines { close_pane = [ "x" ]; });
-            assert t.fits "a" (long 8190) == long 8190 && fails (t.fits "a" (long 8191));
+            # a slot's format keeps its own commas: the English's are escaped before the slots are filled
+            assert t.label "pane_title" [ "#{?pane_active,a,b}" ] == "#{?@dnl_t_pane_title,#{E:@dnl_t_pane_title},pane #{?pane_active,a,b}}";
+            # what the table does not have yet: an English with a comma, a text a script fills
+            assert s.label "two" [ ] == "#{?@dnl_t_two,#{E:@dnl_t_two},a#, b}" && sp.label "two" [ ] == "a, b";
+            assert s.label "away" [ ] == "#{?@dnl_t_away,#{E:@dnl_t_away},away {0#} m}" && sp.label "away" [ ] == "away {0} m";
+            assert fails (s.label "away" [ "x" ]) && fails (s.slotLines { away = [ "x" ]; inner = [ "x" ]; });
+            assert t.slotLines { close_pane_q = [ "#{pane_index}" ]; pane_title = [ "#{pane_index}" ]; split_title = [ "##{pane_index}" ]; } == [
+              "set -g @dnl_s_close_pane_q_0 '#{pane_index}'" "set -g @dnl_s_pane_title_0 '#{pane_index}'" "set -g @dnl_s_split_title_0 '##{pane_index}'"
+              "set -g @dnl_s_undo 'set -gu @dnl_s_close_pane_q_0 ; set -gu @dnl_s_pane_title_0 ; set -gu @dnl_s_split_title_0 ; set -gu @dnl_s_undo'"
+            ];
+            # every text Nix fills named once: one left out, a quote, a newline, a text that takes none
+            assert s.slotLines { inner = [ "#{x}" ]; } == [ "set -g @dnl_s_inner_0 '#{x}'" "set -g @dnl_s_undo 'set -gu @dnl_s_inner_0 ; set -gu @dnl_s_undo'" ];
+            assert fails (t.slotLines { pane_title = [ "#{pane_index}" ]; }) && fails (s.slotLines { inner = [ "it's" ]; }) && fails (s.slotLines { inner = [ "a\nb" ]; });
+            assert fails (s.slotLines { inner = [ "#{x}" ]; two = [ "y" ]; });
+            assert t.fits "a" (long 8191) == long 8191 && fails (t.fits "a" (long 8192));
             assert builtins.elem "close_pane" t.ids && builtins.length t.undoLines == 2;
             pkgs.runCommand "tmux-texts" { } "touch $out";
 
