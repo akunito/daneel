@@ -331,6 +331,10 @@ pub fn run(
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
                         Then::Continue { id, path, .. } => {
+                            // the lease is a question to the hub, and the panel waits on it (at most its deadline): said first
+                            panel.say(daneel_i18n::panel::ASKING_THE_LEASE.get());
+                            let (cols, rows) = terminal.size();
+                            let _ = terminal.show(panel.render(cols, rows));
                             match own::continue_later(&mine, &id, &path) {
                                 Ok(()) => return Ok(()),
                                 Err(why) => panel.say(why),

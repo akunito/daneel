@@ -231,17 +231,15 @@ fn the_tab_opens_in_the_folder_itself_in_tmux() {
     let stub = l.root.join("stub");
     let calls = l.root.join("calls");
     let code = l.root.join("code");
-    std::fs::write(
+    // written by another process: one this process wrote was "Text file busy" to the exec (daneel_lab::write_program)
+    daneel_lab::write_program(
         &stub,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '|%s' \"$@\" >> '{c}'\necho >> '{c}'\nrc=$(cat '{k}')\n[ \"$rc\" = sleep ] && exec sleep 30\nexit \"$rc\"\n",
             c = calls.display(),
             k = code.display()
         ),
-    )
-    .expect("stub");
-    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
+    );
     // a short socket path of the lab's own, never the live server's directory; the guard ends the server and its directory even when an
     // assertion below fails
     let dir = PathBuf::from(format!("/tmp/dt-{}/fr-{}", uid(), std::process::id()));

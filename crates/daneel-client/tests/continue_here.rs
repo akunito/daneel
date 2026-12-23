@@ -28,17 +28,15 @@ impl Lab {
         std::fs::create_dir_all(&root).expect("mkdir");
         std::fs::write(root.join("answer"), answer).expect("answer");
         let sync = root.join("sync");
-        std::fs::write(
+        // written by another process: one this process wrote was "Text file busy" to the exec (daneel_lab::write_program)
+        daneel_lab::write_program(
             &sync,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '|%s' \"$@\" >> '{log}'\necho >> '{log}'\nset -- $(cat '{a}')\nrc=$1\nshift\n[ $# -gt 0 ] && printf '%s\\n' \"$*\"\nexit \"$rc\"\n",
                 log = root.join("calls").display(),
                 a = root.join("answer").display()
             ),
-        )
-        .expect("stub");
-        std::fs::set_permissions(&sync, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        );
         Self {
             sync: sync.to_str().expect("UTF-8").to_owned(),
             root,
@@ -46,16 +44,8 @@ impl Lab {
     }
 
     fn ask(&self) -> (Result<(), String>, Vec<String>) {
-        let c = daneel_core::config::from_value(
-            daneel_json::parse(&format!(
-                r#"{{"self":{{"name":"host-a"}},"hosts":{{"host-a":{{}},"host-b":{{}}}},"sync":{{"command":"{}"}}}}"#,
-                self.sync
-            ))
-            .expect("JSON"),
-        )
-        .expect("a configuration");
         let id = SessionId::parse(ID).expect("an id");
-        let got = ask(&c, &self.sync, &id);
+        let got = ask(&self.sync, &id);
         let calls = std::fs::read_to_string(self.root.join("calls")).unwrap_or_default();
         (got, calls.lines().map(str::to_owned).collect())
     }
@@ -81,7 +71,13 @@ fn each_other_answer_is_refused_in_words() {
         (
             "mine",
             "0 held host-a 3 1200 yes",
-            "it is open here already",
+            "this machine's sync still holds it: it is open here, or it was closed less than 20 min ago",
+        ),
+        // the sync program's own name for this machine is upper case: never compared with self.name
+        (
+            "mine-upper",
+            "0 held HOST-A 3 1200 yes",
+            "this machine's sync still holds it",
         ),
         // an older sync program answers lease with its help, rc 0
         (

@@ -540,7 +540,7 @@ pub fn continue_later(
     if real.to_str() != Some(path) {
         return Err("that folder is a link here, not the same path".into());
     }
-    crate::continue_here::ask(config, sync, id)?;
+    crate::continue_here::ask(sync, id)?;
     let c = client(config)?;
     let argv = crate::folder::tab_argv(
         &c.session,

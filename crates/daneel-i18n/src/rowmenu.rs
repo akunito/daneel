@@ -45,8 +45,12 @@ crate::texts! {
     OPENCODE_NEVER_COPIED = "OpenCode sessions are never copied";
     /// why Continue here is dim on this machine's pane
     HERE_ALREADY = "it is here already";
-    /// why Continue here is dim: the host does not answer now
+    /// why Continue here is dim: the host is off or asleep
     ASLEEP = "asleep: its session may still be open";
+    /// why Continue here is dim: the host missed an answer and is asked again
+    NOT_ANSWERING_NOW = "not answering just now: its session may still be open";
+    /// why Continue here is dim: the host answers, but a person must fix the connection first (its login, its key, its agent)
+    MUST_BE_FIXED = "a person must fix its connection: its session may still be open";
     /// why Continue here is dim: an agent runs in the pane
     OPEN_THERE = "open there";
     /// why Continue here is dim: the pane has no session id

@@ -73,7 +73,29 @@ impl List {
     /// A good answer `r` of `host`, and the one of that host before it. An id that is on a pane of any answer is live: it leaves the list
     /// (a tmux restored by tmux-resurrect has the same ids again). One that `before` had and `r` has on no pane ended there.
     pub fn seen(&mut self, host: &str, before: Option<&Reply>, r: &Reply, at: i64) {
-        let on = |id: &str| r.panes.iter().any(|p| p.claude_session == id);
+        // measured (release, 2026-12-23), half of the panes ending at once: the scan per pane with an insert at the front per ended pane
+        // took 200 µs an answer at 200 panes and 68 ms at 4096 (MAX_PANES), under the host's lock. Now: the scan below SCAN panes, a
+        // sorted list of the ids above (one allocation an answer, only then), and at most MAX new entries an answer.
+        const SCAN: usize = 64;
+        let sorted: Vec<&str> = if r.panes.len() > SCAN {
+            let mut v: Vec<&str> = r
+                .panes
+                .iter()
+                .map(|p| p.claude_session.as_str())
+                .filter(|s| !s.is_empty())
+                .collect();
+            v.sort_unstable();
+            v
+        } else {
+            Vec::new()
+        };
+        let on = |id: &str| {
+            if r.panes.len() > SCAN {
+                sorted.binary_search(&id).is_ok()
+            } else {
+                r.panes.iter().any(|p| p.claude_session == id)
+            }
+        };
         if !self.items.is_empty() {
             self.items.retain(|e| !on(e.id.as_str()));
         }
@@ -81,7 +103,12 @@ impl List {
         let Some(before) = before.filter(|_| r.rejected == 0) else {
             return;
         };
-        for p in &before.panes {
+        // newest first, as one insert at the front per pane in `before`'s order made it: from its last pane back, at most MAX, once each
+        let mut new: Vec<Entry> = Vec::new();
+        for p in before.panes.iter().rev() {
+            if new.len() == MAX {
+                break;
+            }
             // an OpenCode pane's sessions are never copied (its database holds account data)
             if p.claude_session.is_empty()
                 || !p.opencode_session.is_empty()
@@ -92,19 +119,24 @@ impl List {
             let Some(id) = SessionId::parse(&p.claude_session) else {
                 continue;
             };
-            // keyed by host and id: a host never files another host's entry under itself (audit)
-            self.items.retain(|e| !(e.id == id && e.host == host));
-            self.items.insert(
-                0,
-                Entry {
-                    host: host.to_owned(),
-                    id,
-                    window_name: p.window_name.clone(),
-                    path: p.path.clone(),
-                    at,
-                },
-            );
+            if new.iter().any(|n| n.id == id) {
+                continue;
+            }
+            new.push(Entry {
+                host: host.to_owned(),
+                id,
+                window_name: p.window_name.clone(),
+                path: p.path.clone(),
+                at,
+            });
         }
+        if new.is_empty() {
+            return;
+        }
+        // keyed by host and id: a host never files another host's entry under itself (audit)
+        self.items
+            .retain(|e| !(e.host == host && new.iter().any(|n| n.id == e.id)));
+        self.items.splice(0..0, new);
         // this host's oldest past MAX go; the others' are not its to push out
         let mut kept = 0;
         self.items.retain(|e| {
@@ -130,6 +162,49 @@ mod tests {
         p.claude_session = session.into();
         p.path = "/srv/example".into();
         p
+    }
+
+    #[test]
+    fn a_large_answer_keeps_the_newest_max_once_each() {
+        let id = |n: u32| format!("{n:08x}-9b3d-4e5f-a6b7-c8d9e0f1a2b3");
+        let mut panes: Vec<_> = (0..4096).map(|n| with(n, &id(n))).collect();
+        // the same session on two panes is one entry
+        panes.push(with(5000, &id(4095)));
+        let before = reply(1, panes);
+        // half stay live: they never enter the list
+        let after = reply(
+            1,
+            (0..4096)
+                .filter(|n| n % 2 == 0)
+                .map(|n| with(n, &id(n)))
+                .collect(),
+        );
+        let mut l = List::new(1);
+        let t = std::time::Instant::now();
+        l.seen("host-a", Some(&before), &after, 7);
+        let took = t.elapsed();
+        let got = ids(&l);
+        assert_eq!(got.len(), MAX);
+        // newest first: the last panes of `before`, the odd ones, and none twice
+        assert_eq!(got.first().map(|e| e.1.to_owned()), Some(id(4095)));
+        assert_eq!(got.get(1).map(|e| e.1.to_owned()), Some(id(4093)));
+        assert!(
+            got.iter()
+                .all(|e| u32::from_str_radix(&e.1[..8], 16).is_ok_and(|n| n % 2 == 1))
+        );
+        // 68 ms before (release); a debug build is slower, so a bound only an O(n^2) misses by far
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+        // a large answer that has a listed id on a pane again: it leaves the list (the sorted path)
+        let back = reply(
+            1,
+            (0..100)
+                .map(|n| with(n, &id(if n == 0 { 4095 } else { n * 2 })))
+                .collect(),
+        );
+        l.seen("host-a", None, &back, 8);
+        let after_back = ids(&l);
+        assert_eq!(after_back.len(), MAX - 1);
+        assert!(after_back.iter().all(|e| e.1 != id(4095)));
     }
 
     fn ids(l: &List) -> Vec<(&str, &str)> {

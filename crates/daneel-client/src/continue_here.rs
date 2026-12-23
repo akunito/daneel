@@ -2,7 +2,6 @@
 //! the panel before anything opens, its answer said there; then the tab, whose program is the strict wrap itself (folder.rs tab_argv), its
 //! refusals said in words on the dead pane (tab_end). Nothing is fetched by Daneel: the strict wrap pulls, takes the lease and fetches.
 
-use daneel_core::config::Config;
 use daneel_proto::SessionId;
 use std::fmt::Write as _;
 use std::process::Command;
@@ -10,10 +9,12 @@ use std::time::Duration;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lease {
-    /// FREE yes: what this machine's acquire would get. `holder`: who holds it now (STATE held), this machine included (audit: FREE is yes
-    /// for the holder itself).
-    Free {
-        holder: Option<String>,
+    /// FREE yes: what this machine's acquire would get.
+    Free,
+    /// STATE held and FREE yes: the holder is always this machine (or its other system on the same hardware), under the sync program's
+    /// own name for it, which is not Daneel's (it writes it in upper case); never compared with a name. `ttl`: the line's TTL in s.
+    HeldHere {
+        ttl: String,
     },
     Held {
         holder: String,
@@ -27,7 +28,6 @@ pub enum Lease {
 }
 
 /// `SYNC lease ID`'s answer: rc 0 and one line `STATE HOLDER AGE TTL FREE`.
-/// `SYNC lease ID`'s answer: rc 0 and one line `STATE HOLDER AGE TTL FREE`.
 pub fn lease(rc: Option<i32>, out: &str) -> Lease {
     match rc {
         Some(0) => {
@@ -37,9 +37,10 @@ pub fn lease(rc: Option<i32>, out: &str) -> Lease {
             };
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.as_slice() {
-                [state, holder, _, _, "yes"] => Lease::Free {
-                    holder: (*state == "held").then(|| (*holder).to_owned()),
+                ["held", _, _, ttl, "yes"] => Lease::HeldHere {
+                    ttl: (*ttl).to_owned(),
                 },
+                [_, _, _, _, "yes"] => Lease::Free,
                 [_, holder, age, _, "no"] => Lease::Held {
                     holder: (*holder).to_owned(),
                     age: (*age).to_owned(),
@@ -60,11 +61,20 @@ fn shown(word: &str) -> String {
         .collect()
 }
 
+/// The lease line's TTL (seconds) in whole minutes, rounded up; a word that is no number is shown as it came, in seconds.
+fn minutes(ttl: &str) -> String {
+    match ttl.parse::<u32>() {
+        Ok(0) => "a moment".to_owned(),
+        Ok(s) => format!("{} min", s.div_ceil(60)),
+        Err(_) => format!("{} s", shown(ttl)),
+    }
+}
+
 /// The panel waits on it: the lease is a question to the hub, and the sync program says rc 3 itself when the hub does not answer.
 const LEASE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Asks the lease before the tab opens; `Err`: what the panel says, and no tab.
-pub fn ask(config: &Config, sync: &str, id: &SessionId) -> Result<(), String> {
+pub fn ask(sync: &str, id: &SessionId) -> Result<(), String> {
     let asked = daneel_transport::run(
         Command::new(sync).args(["lease", id.as_str()]),
         LEASE_DEADLINE,
@@ -75,11 +85,11 @@ pub fn ask(config: &Config, sync: &str, id: &SessionId) -> Result<(), String> {
         _ => "the sync program could not be run".to_owned(),
     })?;
     match lease(asked.status.code(), &String::from_utf8_lossy(&asked.stdout)) {
-        Lease::Free { holder: None } => Ok(()),
-        Lease::Free { holder: Some(h) } if config.self_name.as_deref() == Some(h.as_str()) => {
-            Err("it is open here already (this machine holds its lease)".into())
-        }
-        Lease::Free { holder: Some(h) } => Err(format!("its lease is {}'s", shown(&h))),
+        Lease::Free => Ok(()),
+        Lease::HeldHere { ttl } => Err(format!(
+            "this machine's sync still holds it: it is open here, or it was closed less than {} ago",
+            minutes(&ttl)
+        )),
         Lease::Held { holder, age } => Err(format!(
             "it is open on {} (its lease renewed {} s ago)",
             shown(&holder),
@@ -129,16 +139,11 @@ mod tests {
 
     #[test]
     fn the_lease_line_is_read_as_the_contract_says() {
+        assert_eq!(lease(Some(0), "released - - 1200 yes\n"), Lease::Free);
+        // this machine holds it, under the sync program's own name for it: FREE yes, as the contract has it
         assert_eq!(
-            lease(Some(0), "released - - 1200 yes\n"),
-            Lease::Free { holder: None }
-        );
-        // this machine holds it: FREE yes, as the contract has it, and the holder said
-        assert_eq!(
-            lease(Some(0), "held host-a 3 1200 yes\n"),
-            Lease::Free {
-                holder: Some("host-a".into())
-            }
+            lease(Some(0), "held HOST-A 3 1200 yes\n"),
+            Lease::HeldHere { ttl: "1200".into() }
         );
         assert_eq!(
             lease(Some(0), "held host-b 40 1200 no\n"),
@@ -175,5 +180,29 @@ mod tests {
             );
             assert!(f.contains(&format!("{code}}},{words}")), "{code}");
         }
+    }
+
+    #[test]
+    fn the_ttl_is_said_in_minutes_rounded_up() {
+        assert_eq!(minutes("1200"), "20 min");
+        assert_eq!(minutes("61"), "2 min");
+        assert_eq!(minutes("0"), "a moment");
+        assert_eq!(minutes("x\u{1b}"), "x? s");
+    }
+
+    #[test]
+    fn a_state_other_than_held_reads_free_as_it_says() {
+        // the contract: read FREE; the strict wrap decides again in the tab
+        for line in [
+            "expired host-b 900 1200 yes\n",
+            "none - - 1200 yes\n",
+            "HELD host-b 1 1200 yes\n",
+        ] {
+            assert_eq!(lease(Some(0), line), Lease::Free, "{line:?}");
+        }
+        assert!(matches!(
+            lease(Some(0), "expired host-b 900 1200 no\n"),
+            Lease::Held { .. }
+        ));
     }
 }

@@ -153,9 +153,12 @@ impl Panel {
         if self.here(h) {
             return Some(t::HERE_ALREADY.get());
         }
-        // a suspended machine can still have that Claude open
-        if !matches!(state_of(h, self.own.name.as_deref()), HostState::Online) {
-            return Some(t::ASLEEP.get());
+        // a machine that does not answer now can still have that Claude open: what it is, said (second audit)
+        match state_of(h, self.own.name.as_deref()) {
+            HostState::Online => {}
+            HostState::Reconnecting => return Some(t::NOT_ANSWERING_NOW.get()),
+            HostState::Auth => return Some(t::MUST_BE_FIXED.get()),
+            HostState::Off | HostState::Here => return Some(t::ASLEEP.get()),
         }
         let open = |p: &PaneRow| {
             AGENT_COMMANDS.contains(&p.command.as_str())
@@ -1070,13 +1073,27 @@ mod tests {
                     r#"{{"session":"s","window":1,"pane_id":{n},"window_name":"w","command":"{command}","state":"done","path":"/srv/example","title":"","claude_session":{id}}}"#
                 )
             };
-            let health = if host == "host-c" {
-                r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#
-            } else {
-                r#""age_ms":1"#
+            let (current, health) = match host {
+                "host-c" => (
+                    true,
+                    r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#,
+                ),
+                // missed an answer: asked again
+                "host-d" => (false, r#""age_ms":1"#),
+                // failed, but recently: asked again, not off
+                "host-f" => (
+                    true,
+                    r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":1"#,
+                ),
+                // answers, but a person must fix its connection
+                "host-e" => (
+                    true,
+                    r#""ok":false,"error":{"code":"host_key_unknown","message":"no"},"age_ms":1"#,
+                ),
+                _ => (true, r#""age_ms":1"#),
             };
             let answer = format!(
-                r#"{{"hosts":[{{"host":"{host}","current":true,{health},"server":{{"pid":1,"start_time":2}},"panes":[{}]}}]}}"#,
+                r#"{{"hosts":[{{"host":"{host}","current":{current},{health},"server":{{"pid":1,"start_time":2}},"panes":[{}]}}]}}"#,
                 pane(3)
             );
             let mut p = panel();
@@ -1102,6 +1119,18 @@ mod tests {
             is(&t::HERE_ALREADY)
         );
         assert_eq!(said(&row("host-c", "claude", None, true)), is(&t::ASLEEP));
+        assert_eq!(
+            said(&row("host-d", "claude", None, true)),
+            is(&t::NOT_ANSWERING_NOW)
+        );
+        assert_eq!(
+            said(&row("host-f", "claude", None, true)),
+            is(&t::NOT_ANSWERING_NOW)
+        );
+        assert_eq!(
+            said(&row("host-e", "claude", None, true)),
+            is(&t::MUST_BE_FIXED)
+        );
         // a shell with an id on a host that does not answer: never offered
         assert_eq!(said(&row("host-c", "bash", Some(ID), true)), is(&t::ASLEEP));
         assert_eq!(
