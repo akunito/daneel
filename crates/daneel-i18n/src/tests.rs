@@ -469,7 +469,7 @@ fn foreign_in_head(head: &str, l: Lang) -> Vec<String> {
     let mut out: Vec<String> = glossary::questions(other)
         .iter()
         .filter(|q| head.contains(*q))
-        .map(|q| q[..20].to_owned())
+        .map(|q| q.chars().take(20).collect::<String>())
         .collect();
     for t in glossary::TERMS {
         for w in t.of(other) {

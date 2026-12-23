@@ -6,7 +6,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 
 1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel", and README.es.md uses "panel" for both: for a pane ("el panel activo de esa ventana", "los paneles de tmux") and for Daneel's panel ("Panel — prefijo g", "El panel (`daneel panel`)", about 25 lines). Proposal, used meanwhile: a pane stays "panel"; Daneel's panel becomes "tablero", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.
 2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is "reactivar" (README.es.md uses "reanudar" for resuming a session on another machine), respawn is "relanzar" ("reiniciar" is a reboot there).
-3. kill and close pane: tmux's prefix table says "kill pane" (matar panel) where the pane menu says "Close pane" (cerrar panel) for the same pane gone (both ask first when something would be lost, README.es.md says). Proposal: the prefix table's English becomes "close pane" too, so both read "cerrar panel"; kill stays for a tab ("matar pestaña").
+3. kill and close pane: tmux's prefix table says "kill pane" (matar panel) where the pane menu says "Close pane" (cerrar panel) for the same pane gone (Kill in a pill's menu and Close pane both ask first when something would be lost: README.es.md). Proposal: the prefix table's English becomes "close pane" too, so both read "cerrar panel"; kill stays for a tab ("matar pestaña").
 4. Peek: the menus say "Vistazo" (a noun), README.es.md and docs/concepts.es.md say "ojear". Proposal: Vistazo, and the docs follow.
 
 ## One word per thing (glossary.rs)
