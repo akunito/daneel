@@ -390,7 +390,7 @@ pub fn review(l: Lang) -> String {
         for (i, q) in glossary::questions(l).iter().enumerate() {
             out.push_str(&format!("{}. {q}\n", i + 1));
         }
-        out.push_str("\n## One word per thing (glossary.rs)\n\n| thing | en | ");
+        out.push_str("\n## One word per thing (glossary.rs)\n\nA word ending in * stands for any ending of it.\n\n| thing | en | ");
         out.push_str(l.code());
         out.push_str(" | what it is |\n|---|---|---|---|\n");
         for t in glossary::TERMS {

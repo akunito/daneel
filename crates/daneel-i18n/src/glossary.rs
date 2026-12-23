@@ -68,20 +68,20 @@ pub static TERMS: &[Term] = &[
     Term {
         id: "KILL",
         en: &["kill*"],
-        es: &["mat*"],
+        es: &["mata*"],
         pl: &["zabij*"],
         own: false,
         except: &[],
-        note: "to end a tab or a pane and what runs in it, at once (tmux's kill-window, kill-pane)",
+        note: "to end a tab, or a pane, and what runs in it (tmux's kill-window, kill-pane; in a pill's menu it asks first when something would be lost, as the README says)",
     },
     Term {
         id: "CLOSE_PANE",
-        en: &["close pane"],
-        es: &["cerrar panel"],
-        pl: &["zamknij panel"],
+        en: &["close pane", "close panes"],
+        es: &["cerrar panel*"],
+        pl: &["zamknij panel*"],
         own: false,
         except: &[],
-        note: "Daneel's guarded close of a pane: it asks first when something runs there",
+        note: "the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says)",
     },
     Term {
         id: "RESPAWN",
@@ -128,7 +128,7 @@ pub fn questions(l: Lang) -> &'static [&'static str] {
         Lang::Es => &[
             "\"pane\" (a tmux pane) and \"panel\" (Daneel's panel) were both \"panel\", and README.es.md uses \"panel\" for both: for a pane (\"el panel activo de esa ventana\", \"los paneles de tmux\") and for Daneel's panel (\"Panel — prefijo g\", \"El panel (`daneel panel`)\", about 25 lines). Proposal, used meanwhile: a pane stays \"panel\"; Daneel's panel becomes \"tablero\", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.",
             "One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is \"reactivar\" (README.es.md uses \"reanudar\" for resuming a session on another machine), respawn is \"relanzar\" (\"reiniciar\" is a reboot there).",
-            "kill and close pane: tmux's prefix table says \"kill pane\" (matar panel) where the pane menu says \"Close pane\" (cerrar panel) for the same pane gone; Daneel's close asks first. Proposal: the prefix table's English becomes \"close pane\" too, so both read \"cerrar panel\"; kill stays for a tab (\"matar pestaña\").",
+            "kill and close pane: tmux's prefix table says \"kill pane\" (matar panel) where the pane menu says \"Close pane\" (cerrar panel) for the same pane gone (both ask first when something would be lost, README.es.md says). Proposal: the prefix table's English becomes \"close pane\" too, so both read \"cerrar panel\"; kill stays for a tab (\"matar pestaña\").",
             "Peek: the menus say \"Vistazo\" (a noun), README.es.md and docs/concepts.es.md say \"ojear\". Proposal: Vistazo, and the docs follow.",
         ],
         Lang::Pl => &[
@@ -139,25 +139,41 @@ pub fn questions(l: Lang) -> &'static [&'static str] {
     }
 }
 
-/// The words of a text, lower case, with the words in a row of the other terms that hold one of this term's words taken out first
-/// ("view only" is VIEW_ONLY, not VIEW).
+/// The words of a text, lower case, less those of another term's words in a row that holds one of this term's words ("view only" is
+/// VIEW_ONLY, not VIEW): taken out by words, so that "close panes" is CLOSE_PANE's whole and leaves no "s" (audit).
 #[cfg(test)]
 fn words_for(text: &str, term: &Term, l: Lang) -> Vec<String> {
-    let mut low = text.to_lowercase();
+    let mut words: Vec<String> = text
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
     for o in TERMS.iter().filter(|o| o.id != term.id) {
         for f in o.of(l).iter().filter(|f| f.contains(' ')) {
-            let holds = f
-                .split(' ')
-                .any(|w| term.of(l).iter().any(|t| matches(w, t)));
-            if holds {
-                low = low.replace(f, " ");
+            let row: Vec<&str> = f.split(' ').collect();
+            if !row.iter().any(|w| {
+                term.of(l)
+                    .iter()
+                    .any(|t| matches(w.trim_end_matches('*'), t))
+            }) {
+                continue;
+            }
+            let mut i = 0;
+            while i + row.len() <= words.len() {
+                if words[i..i + row.len()]
+                    .iter()
+                    .zip(&row)
+                    .all(|(a, b)| matches(a, b))
+                {
+                    words.drain(i..i + row.len());
+                } else {
+                    i += 1;
+                }
             }
         }
     }
-    low.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
+    words
 }
 
 /// A word against a glossary word: whole, or a stem when it ends in `*`.

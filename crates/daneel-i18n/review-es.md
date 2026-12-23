@@ -6,10 +6,12 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 
 1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel", and README.es.md uses "panel" for both: for a pane ("el panel activo de esa ventana", "los paneles de tmux") and for Daneel's panel ("Panel — prefijo g", "El panel (`daneel panel`)", about 25 lines). Proposal, used meanwhile: a pane stays "panel"; Daneel's panel becomes "tablero", so that no text names both with one word. It costs those README lines; the command stays `daneel panel`.
 2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). Two words changed so that none names two things: unsnooze is "reactivar" (README.es.md uses "reanudar" for resuming a session on another machine), respawn is "relanzar" ("reiniciar" is a reboot there).
-3. kill and close pane: tmux's prefix table says "kill pane" (matar panel) where the pane menu says "Close pane" (cerrar panel) for the same pane gone; Daneel's close asks first. Proposal: the prefix table's English becomes "close pane" too, so both read "cerrar panel"; kill stays for a tab ("matar pestaña").
+3. kill and close pane: tmux's prefix table says "kill pane" (matar panel) where the pane menu says "Close pane" (cerrar panel) for the same pane gone (both ask first when something would be lost, README.es.md says). Proposal: the prefix table's English becomes "close pane" too, so both read "cerrar panel"; kill stays for a tab ("matar pestaña").
 4. Peek: the menus say "Vistazo" (a noun), README.es.md and docs/concepts.es.md say "ojear". Proposal: Vistazo, and the docs follow.
 
 ## One word per thing (glossary.rs)
+
+A word ending in * stands for any ending of it.
 
 | thing | en | es | what it is |
 |---|---|---|---|
@@ -17,8 +19,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | PANEL | panel, panels | tablero* | Daneel's panel (the command stays `daneel panel`) |
 | SNOOZE | snooz* | pospon*, pospón, pospuest* | to hide what waits for some minutes |
 | UNSNOOZE | unsnooz* | reactiv* | to end a snooze before its time |
-| KILL | kill* | mat* | to end a tab or a pane and what runs in it, at once (tmux's kill-window, kill-pane) |
-| CLOSE_PANE | close pane | cerrar panel | Daneel's guarded close of a pane: it asks first when something runs there |
+| KILL | kill* | mata* | to end a tab, or a pane, and what runs in it (tmux's kill-window, kill-pane; in a pill's menu it asks first when something would be lost, as the README says) |
+| CLOSE_PANE | close pane, close panes | cerrar panel* | the pane menu's Close pane (it asks first when something would be lost, as Kill does, the README says) |
 | RESPAWN | respawn* | relanz* | to start a dead pane's command again |
 | PEEK | peek* | vistazo* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | solo ver | another machine's pane in a tab that types nothing until i |

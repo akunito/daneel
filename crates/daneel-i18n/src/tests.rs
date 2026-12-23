@@ -462,28 +462,52 @@ fn the_glossary_check_can_fail() {
     assert!(glossary_faults(&[one("F", "Peek", "Vistazo", "Zerknij")]).is_empty());
 }
 
+/// What of another language a review list's head holds: that language's questions, its glossary words (whole, the stems' letters)
+/// that are not this one's, and README.es.md in the Polish one.
+fn foreign_in_head(head: &str, l: Lang) -> Vec<String> {
+    let other = if l == Lang::Es { Lang::Pl } else { Lang::Es };
+    let mut out: Vec<String> = glossary::questions(other)
+        .iter()
+        .filter(|q| head.contains(*q))
+        .map(|q| q[..20].to_owned())
+        .collect();
+    for t in glossary::TERMS {
+        for w in t.of(other) {
+            let w = w.trim_end_matches('*');
+            let mine = t.of(l).iter().any(|m| m.trim_end_matches('*') == w);
+            if !mine && w.chars().count() > 3 && head.contains(w) {
+                out.push(w.to_owned());
+            }
+        }
+    }
+    if l == Lang::Pl && head.contains("README.es.md") {
+        out.push("README.es.md".to_owned());
+    }
+    out
+}
+
+fn head_of(list: &str) -> &str {
+    &list[..list.find("## The texts").expect("the texts")]
+}
+
 /// Each review list holds its own language's questions and words: none of another's (audit: the Polish list opened with the Spanish
 /// questions).
 #[test]
 fn a_review_list_is_of_its_language() {
-    let (es, pl) = (review(Lang::Es), review(Lang::Pl));
-    for q in glossary::questions(Lang::Es) {
-        assert!(!pl.contains(q), "{q}");
+    for l in [Lang::Es, Lang::Pl] {
+        let list = review(l);
+        let f = foreign_in_head(head_of(&list), l);
+        assert!(f.is_empty(), "{}: {f:?}", l.code());
     }
-    for q in glossary::questions(Lang::Pl) {
-        assert!(!es.contains(q), "{q}");
-    }
-    let head = |r: &str| r[..r.find("## The texts").expect("the texts")].to_owned();
-    for (list, not) in [
-        (
-            head(&pl),
-            ["README.es.md", "tablero", "reactivar", "Vistazo"],
-        ),
-        (head(&es), ["tablica", "zabij", "okienko", "widok"]),
-    ] {
-        for w in not {
-            assert!(!list.contains(w), "{w} in the head of the other list");
-        }
-    }
-    assert!(es.contains("tablero") && pl.contains("tablic"));
+}
+
+/// Its negative: a Polish head with a Spanish question, or a Spanish word, is found; and the Spanish head with a Polish one.
+#[test]
+fn a_foreign_head_is_found() {
+    let pl = review(Lang::Pl);
+    let with = format!("{}{}\n", head_of(&pl), glossary::questions(Lang::Es)[0]);
+    assert!(!foreign_in_head(&with, Lang::Pl).is_empty());
+    assert!(foreign_in_head(&format!("{} tablero", head_of(&pl)), Lang::Pl) == ["tablero"]);
+    let es = review(Lang::Es);
+    assert!(foreign_in_head(&format!("{} zabij", head_of(&es)), Lang::Es) == ["zabij"]);
 }
