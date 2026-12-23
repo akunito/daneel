@@ -687,7 +687,8 @@
           # The bar of nix/tmux/, as a tmux configuration puts it together (all of it, and then its undo), loads into tmux,
           # binds what it says, and its undo takes it out again. It can fail: a configuration missing an attribute that one reads, and a
           # line tmux refuses.
-          tmux-bar = tmuxBarOn "tmux-bar" [ tools.tmux ];
+          # the measurement is evaluated by every gate, never built by one: it cannot rot unseen
+          tmux-bar = assert lib.assertMsg ((allChecks pkgs).tmux-bar-timing.drvPath != "") "the timing measurement does not evaluate"; tmuxBarOn "tmux-bar" [ tools.tmux ];
           # the drop flash's timing (board 22: three frames of 17 ms after the hold), sampled: a measurement, never in the gate, which holds
           # the order only (measureChecks; nix build .#measure.tmux-bar-timing, by hand in a release check)
           tmux-bar-timing = (tmuxBarOn "tmux-bar-timing" [ tools.tmux ]).overrideAttrs (_: { BAR_CHECK_TIMING = "1"; });

@@ -490,15 +490,20 @@ for t in $TMUXES; do
   # whatever the machine's load. A hook after each set-environment appends what it did to an option (measured on 3.8a: it runs for each
   # command of a run-shell -C and each timer of run-shell -d, in order). Sampling 17 ms frames turned four gates red with no fault
   # (2026-12-23): the timing is a measurement of its own (BAR_CHECK_TIMING=1, nix build .#measure.tmux-bar-timing), never in the gate.
-  ti set-hook -g after-set-environment 'set -gaF @dnd_order " #{hook_arguments}"'
+  # at index 99, as the bar's own hooks are indexed: a bar hook of this name is never overwritten. A record per command, after ^^
+  # (in no command of the bar): a ␞ in this -F is written as _ in the sandbox's locale, as the records above
+  ti set-hook -g 'after-set-environment[99]' 'set -gaF @dnd_order "^^#{hook_arguments}"'
   # SE, E and F only, a token each: X=v set, E+ (its value is a format, #{DND_S} or #{DND_FS}, as written: hook_arguments is the command
   # as written, measured on 3.8a), X- unset. DND_FS and DND_FC are other names, not F.
   dndOrder() {
-    printf '%s \n' "$1" | { grep -oE -- '-[A-Za-z]+ DND_(SE|E|F) (("[^"]*"|[^ -][^ ]*) )?' || true; } |
-      sed -E 's/^-[A-Za-z]*u[A-Za-z]* DND_([A-Z]+) $/\1-/; s/^-[A-Za-z]+ DND_E .*/E+/; s/^-[A-Za-z]+ DND_([A-Z]+) ([^ ]+) $/\1=\2/' | paste -sd ' '
+    printf '%s' "$1" | sed 's/\^\^/\n/g' | { grep -E '^-[A-Za-z]+ DND_(SE|E|F)( |$)' || true; } |
+      sed -E 's/^-[A-Za-z]*u[A-Za-z]* DND_([A-Z]+)$/\1-/; s/^-[A-Za-z]+ DND_E .*/E+/; s/^-[A-Za-z]+ DND_([A-Z]+) ([^ ]+)$/\1=\2/' | paste -sd ' '
   }
-  # what each mode sets, in order (measured on 3.8a, 2026-12-23): the press's clean-up SE-; full: the settle's three frames, SE- before the
-  # move, E with F cleared and SE again, then F 1 2 3, E and F gone; reduced: E, then gone; off: no E at all
+  # What each mode sets, in order (measured on 3.8a, 2026-12-23). The board's part: full's settle frames 1 2 3 before E, then F 1 2 3 and
+  # E and F gone; reduced's E, then gone, F never set; off's no E at all. The rest are today's command lists' no-op unsets (the press's SE-,
+  # the finish's SE-, the flash's F-, the SE- after it): a red from one of those alone may be harmless, a red from the board's part is not.
+  # Across timers the order stands on their deadlines, which grow along each list (settle 16 32 48, flash hold +17 +34 +51), and on tmux
+  # firing expired timers in deadline order (libevent's min-heap: read, not measured).
   dropWant() {
     case $1 in
       full) echo "SE- SE=1 SE=2 SE=3 SE- E+ F- SE- F=1 F=2 F=3 E- F-" ;;
@@ -506,35 +511,59 @@ for t in $TMUXES; do
       off) echo "SE- SE-" ;;
     esac
   }
-  # the filter's negatives: FS is no F, a value kept, a format E is E+, the order kept as it came
-  [ "$(dndOrder ' -gu DND_SE -Fgh DND_FS "#{window_id}" -gh DND_F 2 -Fgh DND_E "#{DND_S}" -gu DND_FC -gu DND_F')" = "SE- F=2 E+ F-" ] ||
-    { echo "$t: the drop order's filter: [$(dndOrder ' -gu DND_SE -Fgh DND_FS "#{window_id}" -gh DND_F 2 -Fgh DND_E "#{DND_S}" -gu DND_FC -gu DND_F')]" >&2; exit 1; }
+  # the filter's negatives: FS is no F, a value kept, a format E is E+, a record with no flags no token, the order kept as it came
+  probe='^^-gu DND_SE^^-Fgh DND_FS "#{window_id}"^^-gh DND_F 2^^-Fgh DND_E "#{DND_S}"^^-gu DND_FC^^DND_E x^^-gu DND_F'
+  [ "$(dndOrder "$probe")" = "SE- F=2 E+ F-" ] || { echo "$t: the drop order's filter: [$(dndOrder "$probe")]" >&2; exit 1; }
   # the recorder on this server: two sets in a row, in their order (else every want below would be compared with nothing)
   ti set -g @dnd_order ''; ti set-environment -gh DND_SE 1; ti run-shell -C 'set-environment -gu DND_SE'
   [ "$(dndOrder "$(ti show -gv @dnd_order)")" = "SE=1 SE-" ] || { echo "$t: the hook does not record set-environment: [$(ti show -gv @dnd_order)]" >&2; exit 1; }
-  dropOrder() { # one drop in $1; red when what it set is not its want, in that order
-    local want got n=0
-    want=$(dropWant "$1")
+  # await what the function $2 says is there, polling with a deadline of 20 s that ends a hang and judges nothing
+  pressed() { [ -n "$(ti show-environment -gh DND_S 2>/dev/null)" ]; }
+  ended() { [ -z "$(dndLeft)" ]; }
+  tailed() { [ "$(ti show -gv @dnd_tail 2>/dev/null)" = 1 ]; }
+  awaitThat() {
+    local n=0
+    until "$2"; do
+      n=$((n + 1)); [ "$n" -le 400 ] || { echo "$t: drop order, $1: not in 20 s" >&2; exit 1; }
+      sleep 0.05 # sleep: polling for a state, a deadline (20 s), never a measure
+    done
+  }
+  dndLeft() { ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | { grep -vxE 'DND_(N|SG|G)' || true; } | tr '\n' ' '; }
+  # one drop in $1: red when what it set is not $2 (its want unless given), compared once after the drop and every timer of it are over
+  dropOrder() {
+    local want got
+    want=${2:-$(dropWant "$1")}
     ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
     ti set-environment -gh DANEEL_MOTION "$1"; redraw
     cap=$("$t" -S "$o" capture-pane -p -t lab)
     y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
     xt=$(col " two"); xf=$(col "3 four")
-    ti set -g @dnd_order ''
-    grab; m 32 $((xf + 5)) M; hand; m 0 $((xf + 5)) m
-    # until the order is the want and the drop's variables are gone (clean's test); a deadline only, never a judge
-    while :; do
-      got=$(dndOrder "$(ti show -gv @dnd_order)")
-      left=$(ti show-environment -gh | { grep -o '^DND_[A-Z]*' || true; } | { grep -vxE 'DND_(N|SG|G)' || true; } | tr '\n' ' ')
-      [ "$got" != "$want" ] || [ -n "$left" ] || break
-      n=$((n + 1))
-      [ "$n" -le 400 ] || { echo "$t: drop order, $1: [$got], not [$want] (left: $left); y=$y two@$xt four@$xf" >&2; printf '%s\n' "$line" >&2; exit 1; }
-      sleep 0.05 # sleep: waiting for the drop's timers, a deadline (20 s) and never a measure
-    done
+    ti set -g @dnd_order ''; ti set -gu @dnd_tail
+    grab
+    awaitThat "$1, the press" pressed
+    m 32 $((xf + 5)) M; hand; m 0 $((xf + 5)) m
+    awaitThat "$1, the drop's end" ended
+    # a tail timer: its deadline falls after every timer the drop set (all set by now, the latest hold + 51 ms after the 48 ms settle), and
+    # tmux fires expired timers in deadline order, so once it has run nothing of the drop can still set a state; no clock judges here
+    ti run-shell -C "run-shell -b -C -d 0.4 'set -g @dnd_tail 1'"
+    awaitThat "$1, the tail" tailed
+    got=$(dndOrder "$(ti show -gv @dnd_order)")
+    [ "$got" = "$want" ] || { echo "$t: drop order, $1: [$got], not [$want]; y=$y two@$xt four@$xf" >&2; printf '%s\n' "$line" >&2; exit 1; }
     clean "a drop, $1"
   }
   for mode in full reduced off; do dropOrder "$mode"; done
-  ti set-hook -gu after-set-environment
+  # the negative of the comparison, in the gate: a want with F 2 before F 1 is red, and for that reason only
+  if (dropOrder full "SE- SE=1 SE=2 SE=3 SE- E+ F- SE- F=2 F=1 F=3 E- F-") 2>"$TMPDIR/order-neg"; then echo "$t: a misplaced state passed the drop order" >&2; exit 1; fi
+  grep -qF 'drop order, full: [SE- SE=1 SE=2 SE=3 SE- E+ F- SE- F=1 F=2 F=3 E- F-], not' "$TMPDIR/order-neg" || { echo "$t: the drop order's negative failed for another reason:" >&2; cat "$TMPDIR/order-neg" >&2; exit 1; }
+  awaitThat "the negative's end" ended
+  ti set-hook -gu 'after-set-environment[99]'
+  # the board's timing, held as written, not by a clock: the settle's frames at 16, 32 and 48 ms, the flash's steps at the hold and 17,
+  # 34, 51 ms after it (laterMs; measured on 3.8a: after-run-shell is no hook, so the delays tmux is given cannot be recorded live)
+  for d in '#{e|/|f|3:16,1000}' '#{e|/|f|3:32,1000}' '#{e|/|f|3:48,1000}' '#{DANEEL_DROP_FLASH},200},17},1000}' '#{DANEEL_DROP_FLASH},200},34},1000}' '#{DANEEL_DROP_FLASH},200},51},1000}'; do
+    grep -qF -- "$d" "$BAR_ON" || { echo "$t: the drop's timer $d is not in the bar" >&2; exit 1; }
+  done
+  # its negative: a settle frame at 15 ms is no timer of the bar
+  if grep -qF -- '#{e|/|f|3:15,1000}' "$BAR_ON"; then echo "$t: the timer check finds a delay the bar does not have" >&2; exit 1; fi
   if [ "${BAR_CHECK_TIMING:-}" = 1 ]; then
     # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
     # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it.
