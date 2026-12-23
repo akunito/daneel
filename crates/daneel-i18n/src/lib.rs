@@ -12,6 +12,7 @@ pub mod common;
 pub mod errors;
 pub mod glossary;
 pub mod help;
+pub mod keys;
 pub mod palette;
 pub mod rowmenu;
 
@@ -25,6 +26,7 @@ pub static SURFACES: &[&Surface] = &[
     &errors::SAYS,
     &errors::LINES,
     &errors::CHIPS,
+    &keys::KEYS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

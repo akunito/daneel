@@ -711,11 +711,16 @@ impl Settings {
             .map(|&i| &self.fields[i])
             .filter(|_| !on_host);
         if let Some(k) = sel.and_then(|s| s.spec) {
-            let d = k
-                .default
-                .map_or_else(|| k.unset.to_owned(), edit::default_text);
+            let d = k.default.map_or_else(
+                || k.unset.map_or("", |u| u.get()).to_owned(),
+                edit::default_text,
+            );
             notes.push((
-                format!("{} · default {d} · apply: {}", k.doc, apply_word(k.apply)),
+                format!(
+                    "{} · default {d} · apply: {}",
+                    k.doc.get(),
+                    apply_word(k.apply)
+                ),
                 dim_style(),
             ));
         }
@@ -1464,13 +1469,14 @@ impl Settings {
                     dim_style(),
                 ),
                 (_, _, Some(k)) => {
-                    let d = k
-                        .default
-                        .map_or_else(|| k.unset.to_owned(), edit::default_text);
+                    let d = k.default.map_or_else(
+                        || k.unset.map_or("", |u| u.get()).to_owned(),
+                        edit::default_text,
+                    );
                     (
                         format!(
                             "{key} · {} · default {d} · apply: {}",
-                            k.doc,
+                            k.doc.get(),
                             apply_word(k.apply)
                         ),
                         dim_style(),
@@ -1865,6 +1871,7 @@ struct TokenRow {
     contrast: String,
 }
 
+// built once: its docs are in the language of the first frame, which is the popup's (it installs ui.lang once, at its start)
 fn token_rows() -> &'static [TokenRow] {
     static ROWS: std::sync::OnceLock<Vec<TokenRow>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
@@ -1894,7 +1901,7 @@ fn token_rows() -> &'static [TokenRow] {
                     token,
                     dark: (d, format!("#{d:06x}")),
                     light: (l, format!("#{l:06x}")),
-                    doc: keys::find(&format!("{TOKEN_PREFIX}{token}")).map_or("", |k| k.doc),
+                    doc: keys::find(&format!("{TOKEN_PREFIX}{token}")).map_or("", |k| k.doc.get()),
                     contrast,
                 }
             })

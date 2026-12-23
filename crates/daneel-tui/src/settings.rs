@@ -182,9 +182,10 @@ impl Field {
     pub fn shown(&self) -> String {
         match (&self.value, self.spec) {
             (Some(v), _) => v.clone(),
-            (None, Some(k)) => k
-                .default
-                .map_or_else(|| k.unset.to_owned(), edit::default_text),
+            (None, Some(k)) => k.default.map_or_else(
+                || k.unset.map_or("", |u| u.get()).to_owned(),
+                edit::default_text,
+            ),
             (None, None) => String::new(),
         }
     }
@@ -924,7 +925,10 @@ impl Settings {
                     .filter(|&i| {
                         let f = &self.fields[i];
                         f.key.contains(&q)
-                            || f.spec.is_some_and(|k| k.doc.to_lowercase().contains(&q))
+                            || f.spec.is_some_and(|k| {
+                                k.doc.get().to_lowercase().contains(&q)
+                                    || k.doc.en.to_lowercase().contains(&q)
+                            })
                     })
                     .collect()
             }
@@ -1756,8 +1760,10 @@ impl Settings {
 
     fn pushed(&mut self, key: String, to: String) {
         let was = keys::find(&key).map_or_else(String::new, |k| {
-            k.default
-                .map_or_else(|| k.unset.to_owned(), edit::default_text)
+            k.default.map_or_else(
+                || k.unset.map_or("", |u| u.get()).to_owned(),
+                edit::default_text,
+            )
         });
         self.pending.push(Pending {
             key,

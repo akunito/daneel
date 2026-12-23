@@ -1722,7 +1722,7 @@ fn explain(a: &Args, key: Option<&str>) -> Result<Output, Error> {
         if let (Some(_), [_], Some(k)) = (key, all.as_slice(), meta(&e.key)) {
             text.push_str(&format!(
                 "  {} · {}scope {} · apply {}\n",
-                k.doc,
+                k.doc.en,
                 range(k.kind),
                 k.scope.name(),
                 k.apply.name()
@@ -1870,7 +1870,7 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
     }
     text.push_str(&format!(
         "\n  {} · scope {} · apply {}\n",
-        k.doc,
+        k.doc.en,
         k.scope.name(),
         k.apply.name()
     ));
