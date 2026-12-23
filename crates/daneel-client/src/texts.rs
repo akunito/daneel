@@ -106,9 +106,10 @@ pub static PLACES: &[Place] = &[
     Place {
         id: "pane",
         budget: 23,
-        // not 23: the English "Swap with… · one pane" is 21 columns and 24 bytes. Peek's key is Space: 45 - 4 - 8
+        // not 23: the English "Swap with… · one pane" is 21 columns and 24 bytes. tmux cuts by bytes at 45 columns past 37 for a lit row
+        // with a one-letter key and 41 for a greyed one (no key; its "-" counts, menu.c): 33 is a margin under both (audit, measured)
         bytes: 33,
-        from: "nix/tmux/pane.nix, `why`: no label past the longest ticked one; the menu's place and its submenu's count on it. In bytes, tmux's cut of the Space item at 45 columns",
+        from: "nix/tmux/pane.nix, `why`: no label past the longest ticked one; the menu's place and its submenu's count on it. In bytes, a margin under tmux's cut at 45 columns (37 for a lit row, 41 greyed)",
         rows: &[
             // ticked when on
             Row {
@@ -133,7 +134,7 @@ pub static PLACES: &[Place] = &[
         id: "split_title",
         budget: 13,
         bytes: 13,
-        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes too",
+        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes a chosen margin (tmux only measures a title)",
         rows: &[row(&["split_title"])],
     },
     Place {
@@ -142,7 +143,7 @@ pub static PLACES: &[Place] = &[
         bytes: 9,
         // tmux's width is the larger of the title's and label + 4 (menu.c:156 counts the title). Measured: "split pane 0" with
         // "Izquierda (l)" draws 17 wide, the English with a one-digit index 16
-        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes too. pane.nix's placement reads popup_width, so one column more in a translation is accepted there",
+        from: "nix/tmux/pane.nix, `splitX`: at 45 columns a wider submenu has no side with room; in bytes a chosen margin, under tmux's cut at 37. pane.nix's placement reads popup_width, so one column more in a translation is accepted there",
         rows: &[
             row(&["split_right"]),
             row(&["split_below"]),

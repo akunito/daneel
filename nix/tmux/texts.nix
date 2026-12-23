@@ -8,6 +8,10 @@ let
   textOf = id: json.texts.${id} or (throw "nix/tmux/texts.nix: no text ${id} in nix/tmux-texts.json");
   slotsOf = id: (textOf id).slots;
   marks = n: map (i: "{${toString i}}") (lib.range 0 (n - 1));
+  # A slot's format is a plain #{…}: lateness is the whole wrapper's (pane.nix's `late`). Measured on 3.8a: a whole-late wrapper with a
+  # ##{pane_index} slot drew "panel #{pane_index} en 2" in Spanish only; an early wrapper with a late slot in its English drew "close pane "
+  # (format_skip1 takes ## as an escape pair, so the slot's } closed the conditional).
+  noLate = id: formats: lib.assertMsg (!(lib.any (lib.hasInfix "##") formats)) "nix/tmux/texts.nix: ${id}'s slot formats hold ##: lateness is the whole label's";
   # A label with its slots filled by tmux formats (a script's text keeps its {n}: the script fills it). In a wrapper's fallback a script's
   # marker is {n#}: tmux closes a #{ at a bare } (measured on 3.8a: "#{?@x,#{E:@x},away {0} m}" drew "away {0 m}"; "{0#}" draws "{0}").
   label = id: formats:
@@ -19,6 +23,7 @@ let
       escaped = builtins.replaceStrings ([ "," ] ++ marks script) ([ "#," ] ++ map (m: lib.removeSuffix "}" m + "#}") (marks script)) t.en;
       en = builtins.replaceStrings (marks n) formats (if plain then t.en else escaped);
     in
+    assert noLate id formats;
     assert lib.assertMsg (builtins.length formats == n) "nix/tmux/texts.nix: ${id} takes ${toString n} slot formats, given ${toString (builtins.length formats)}";
     if plain then en else "#{?@dnl_t_${id},#{E:@dnl_t_${id}},${en}}";
   # A menu item: its texts joined by " · ", one of the compositions the width test knows (texts.rs PLACES).
@@ -32,6 +37,7 @@ let
     let
       lines = lib.concatLists (lib.mapAttrsToList (id: formats:
         assert lib.assertMsg (builtins.length formats == slotsOf id && (textOf id).kind == "nix") "nix/tmux/texts.nix: ${id}'s slot formats do not match its text";
+        assert noLate id formats;
         lib.imap0 (i: f:
           assert lib.assertMsg (!lib.hasInfix "'" f && !lib.hasInfix "\n" f) "nix/tmux/texts.nix: a slot format with a quote or a newline (${id})";
           { set = "set -g @dnl_s_${id}_${toString i} '${f}'"; unset = "set -gu @dnl_s_${id}_${toString i}"; }) formats) slots);
@@ -40,9 +46,11 @@ let
     # one list joined, the undo's own unset in it: an empty first part made "' ; set -gu …'", which tmux refuses (measured)
     map (l: l.set) lines ++ [ "set -g @dnl_s_undo '${lib.concatStringsSep " ; " (map (l: l.unset) lines ++ [ "set -gu @dnl_s_undo" ])}'" ];
   # tmux draws a time-expanded format blank when strftime's output passes 8191 bytes (format.c; measured on 3.8a: 8191 bytes whole, 8192
-  # blank). The text is at least as long as that output (%% is one byte there), so its own length is held.
+  # blank). That output is held: the text, each specifier but %% counted as 10 bytes, the widest one used (%s, seconds since 1970;
+  # measured: an 8191-byte format with one %s blank, an 8183-byte one whole).
+  grown = text: builtins.stringLength text + 8 * builtins.length (builtins.filter builtins.isList (builtins.split "%[A-Za-z]" (builtins.replaceStrings [ "%%" ] [ "" ] text)));
   fits = name: text:
-    assert lib.assertMsg (builtins.stringLength text <= 8191) "${name} is ${toString (builtins.stringLength text)} bytes: tmux draws a time-expanded format of more than 8191 blank";
+    assert lib.assertMsg (grown text <= 8191) "${name} draws up to ${toString (grown text)} bytes through strftime: tmux draws a time-expanded format of more than 8191 blank";
     text;
 in
 {

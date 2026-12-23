@@ -728,8 +728,8 @@
             assert s.label "two" [ ] == "#{?@dnl_t_two,#{E:@dnl_t_two},a#, b}" && sp.label "two" [ ] == "a, b";
             assert s.label "away" [ ] == "#{?@dnl_t_away,#{E:@dnl_t_away},away {0#} m}" && sp.label "away" [ ] == "away {0} m";
             assert fails (s.label "away" [ "x" ]) && fails (s.slotLines { away = [ "x" ]; inner = [ "x" ]; });
-            assert t.slotLines { close_pane_q = [ "#{pane_index}" ]; pane_title = [ "#{pane_index}" ]; split_title = [ "##{pane_index}" ]; } == [
-              "set -g @dnl_s_close_pane_q_0 '#{pane_index}'" "set -g @dnl_s_pane_title_0 '#{pane_index}'" "set -g @dnl_s_split_title_0 '##{pane_index}'"
+            assert t.slotLines { close_pane_q = [ "#{pane_index}" ]; pane_title = [ "#{pane_index}" ]; split_title = [ "#{pane_index}" ]; } == [
+              "set -g @dnl_s_close_pane_q_0 '#{pane_index}'" "set -g @dnl_s_pane_title_0 '#{pane_index}'" "set -g @dnl_s_split_title_0 '#{pane_index}'"
               "set -g @dnl_s_undo 'set -gu @dnl_s_close_pane_q_0 ; set -gu @dnl_s_pane_title_0 ; set -gu @dnl_s_split_title_0 ; set -gu @dnl_s_undo'"
             ];
             # every text Nix fills named once: one left out, a quote, a newline, a text that takes none
@@ -737,6 +737,10 @@
             assert fails (t.slotLines { pane_title = [ "#{pane_index}" ]; }) && fails (s.slotLines { inner = [ "it's" ]; }) && fails (s.slotLines { inner = [ "a\nb" ]; });
             assert fails (s.slotLines { inner = [ "#{x}" ]; two = [ "y" ]; });
             assert t.fits "a" (long 8191) == long 8191 && fails (t.fits "a" (long 8192));
+            # a strftime specifier is counted at its widest: %s writes 10 bytes; %% is one
+            assert !(fails (t.fits "a" (long 8181 + "%s"))) && fails (t.fits "a" (long 8182 + "%s")) && !(fails (t.fits "a" (long 8189 + "%%")));
+            # a slot's format is plain: ## (lateness) is the whole label's
+            assert fails (t.label "pane_title" [ "##{pane_index}" ]) && fails (s.slotLines { inner = [ "##{x}" ]; });
             assert builtins.elem "close_pane" t.ids && builtins.length t.undoLines == 2;
             pkgs.runCommand "tmux-texts" { } "touch $out";
 
