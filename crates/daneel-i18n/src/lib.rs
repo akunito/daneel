@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub mod common;
+pub mod glossary;
 pub mod help;
 pub mod palette;
 pub mod rowmenu;
@@ -377,14 +378,35 @@ macro_rules! marked {
 /// review-pl.md beside this crate, checked by a test), never typed.
 pub fn review(l: Lang) -> String {
     let mut out = format!(
-        "# Daneel's interface in {}: the list to review\n\nGenerated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.\n\n| id | en | {} | where |\n|---|---|---|---|\n",
+        "# Daneel's interface in {}: the list to review\n\nGenerated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.\n\n",
         match l {
             Lang::En => "English",
             Lang::Es => "Spanish",
             Lang::Pl => "Polish",
         },
-        l.code()
     );
+    if l != Lang::En {
+        out.push_str("## Questions for the reviewer\n\n");
+        for (i, q) in glossary::QUESTIONS.iter().enumerate() {
+            out.push_str(&format!("{}. {q}\n", i + 1));
+        }
+        out.push_str("\n## One word per thing (glossary.rs)\n\n| thing | en | ");
+        out.push_str(l.code());
+        out.push_str(" | what it is |\n|---|---|---|---|\n");
+        for t in glossary::TERMS {
+            out.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                t.id,
+                t.en.join(", "),
+                t.of(l).join(", "),
+                t.note
+            ));
+        }
+        out.push_str("\n## The texts\n\n");
+    }
+    out.push_str("| id | en | ");
+    out.push_str(l.code());
+    out.push_str(" | where |\n|---|---|---|---|\n");
     for s in SURFACES {
         for e in s.entries {
             let cell = |t: &str| t.replace('|', "\\|");

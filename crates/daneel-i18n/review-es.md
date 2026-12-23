@@ -2,6 +2,26 @@
 
 Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.
 
+## Questions for the reviewer
+
+1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel". Proposal, used meanwhile: a pane stays "panel", as README.es.md already says ("el panel activo de esa ventana") and as Windows Terminal's Spanish does; Daneel's panel becomes "tablero" (Polish: pane "panel", panel "tablica"), so that no text names both with one word. README.es.md follows once this is decided.
+2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). unsnooze is "Reanudar" in the row menu and in the help. Change a word here and every text follows.
+
+## One word per thing (glossary.rs)
+
+| thing | en | es | what it is |
+|---|---|---|---|
+| PANE | pane, panes | panel | a tmux pane: README.es.md already calls it panel |
+| PANEL | panel | tablero | Daneel's panel: a word of its own, not the pane's |
+| SNOOZE | snooze, snoozed | pospon, pospuest | to hide what waits for some minutes |
+| UNSNOOZE | unsnooze | reanudar | to end a snooze before its time |
+| KILL | kill | matar | to end a tab or a pane and what runs in it |
+| RESPAWN | respawn | reiniciar | to start a dead pane's command again |
+| PEEK | peek | vistazo | a pane shown live in a popup, no tab |
+| VIEW_ONLY | view only | solo ver | another machine's pane in a tab that types nothing until i |
+
+## The texts
+
 | id | en | es | where |
 |---|---|---|---|
 | OPEN_HERE | Open here | Abrir aquí | row menu (panel: . or right click on a row) |
@@ -46,7 +66,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | REBUILT_SCREEN | Rebuilt screen · its colours | Pantalla reconstruida · sus colores | row menu (panel: . or right click on a row) |
 | VIEW_IN_TAB | View it in a tab | Verlo en pestaña | row menu (panel: . or right click on a row): as wide as the English: at 45 columns the label column is no wider (the export submenu) |
 | COPY_MARKDOWN | Copy as Markdown | Copiar como Markdown | row menu (panel: . or right click on a row) |
-| PANEL_FOR | Panel for {0} | Panel de {0} | row menu (panel: . or right click on a row): {0}: the host |
+| PANEL_FOR | Panel for {0} | Tablero de {0} | row menu (panel: . or right click on a row): {0}: the host |
 | NEW_SESSION_ON | New session on {0}… | Nueva sesión en {0}… | row menu (panel: . or right click on a row): {0}: the host |
 | NOT_ONLINE | not online | no está en línea | row menu (panel: . or right click on a row): why New session is dim in the Host submenu |
 | WHAT_TO_DO | What to do… | Qué hacer… | row menu (panel: . or right click on a row) |
@@ -127,7 +147,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | OPEN_OUTSIDE | open outside · via tunnel | abrir fuera · por túnel | help (panel: ?) |
 | EDIT_IN_EDITOR | edit in $EDITOR | editar en $EDITOR | help (panel: ?) |
 | RAW_LINES_WRAP | raw · lines · wrap · follow | crudo · líneas · ajuste · seguir | help (panel: ?): a viewer not built yet, drawn dim: cut at its edge, its first words stay |
-| DANEEL_PANEL | daneel panel | panel de daneel | help (panel: ?) |
+| DANEEL_PANEL | daneel panel | tablero de daneel | help (panel: ?) |
 | NEXT_NEEDS | next that needs you | siguiente que te necesita | help (panel: ?) |
 | BACK | back | volver | help (panel: ?) |
 | MENU_OF_THIS_TAB | menu of this tab | menú de esta pestaña | help (panel: ?) |
@@ -161,7 +181,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NOT_BUILT_YET | not built yet | aún no disponible | help (panel: ?) |
 | KEY_TO_PRESS | a key to press, not a thing to do from here | una tecla que pulsar, no algo que hacer desde aquí | help (panel: ?) |
 | MOUSE | mouse  | ratón  | help (panel: ?): the label before the mouse hints, with its space |
-| MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | clic: recuentos → panel por estado · ficha → panel por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
+| MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | clic: recuentos → tablero por estado · ficha → tablero por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
 | LEGEND | legend  | leyenda  | help (panel: ?): the label before the legend, with its space |
 | LEGEND_ASKS | asks | pregunta | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
 | LEGEND_ERROR | error | error | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
@@ -185,13 +205,13 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | TAKEN | {0} taken / {0} taken | {0} en uso / {0} en uso | help (panel: ?): the help's title: how many of Daneel's prefix keys another binding took (by the count: 1 / other) |
 | NEXT_THAT_NEEDS_YOU | Next that needs you | Siguiente que te necesita | command palette |
 | BACK_TO_PREVIOUS | Back to the previous place | Volver al sitio anterior | command palette |
-| DANEEL_PANEL_ACTION | Daneel panel | Panel de daneel | command palette |
+| DANEEL_PANEL_ACTION | Daneel panel | Tablero de daneel | command palette |
 | NEW_SESSION | New session… | Nueva sesión… | command palette |
 | SETTINGS | Settings… | Ajustes… | command palette |
-| PANEL_ASKS | Panel: only what asks | Panel: solo lo que pregunta | command palette |
-| PANEL_FAILED | Panel: only what failed | Panel: solo lo que ha fallado | command palette |
-| PANEL_DONE | Panel: only what is done | Panel: solo lo hecho | command palette |
-| PANEL_WORKING | Panel: only what works | Panel: solo lo que está en curso | command palette |
+| PANEL_ASKS | Panel: only what asks | Tablero: solo lo que pregunta | command palette |
+| PANEL_FAILED | Panel: only what failed | Tablero: solo lo que ha fallado | command palette |
+| PANEL_DONE | Panel: only what is done | Tablero: solo lo hecho | command palette |
+| PANEL_WORKING | Panel: only what works | Tablero: solo lo que está en curso | command palette |
 | KIND_ACTION | action | acción | command palette: a kind's name, in the row's right tail and the closest line |
 | KIND_SESSION | session | sesión | command palette |
 | KIND_HOST | host | equipo | command palette |

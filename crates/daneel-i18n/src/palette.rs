@@ -6,13 +6,13 @@ crate::texts! {
 
     NEXT_THAT_NEEDS_YOU = "Next that needs you", "Siguiente que te necesita", "Następny, który cię potrzebuje";
     BACK_TO_PREVIOUS = "Back to the previous place", "Volver al sitio anterior", "Wróć do poprzedniego miejsca";
-    DANEEL_PANEL_ACTION = "Daneel panel", "Panel de daneel", "Panel daneela";
+    DANEEL_PANEL_ACTION = "Daneel panel", "Tablero de daneel", "Tablica daneela";
     NEW_SESSION = "New session…", "Nueva sesión…", "Nowa sesja…";
     SETTINGS = "Settings…", "Ajustes…", "Ustawienia…";
-    PANEL_ASKS = "Panel: only what asks", "Panel: solo lo que pregunta", "Panel: tylko to, co pyta";
-    PANEL_FAILED = "Panel: only what failed", "Panel: solo lo que ha fallado", "Panel: tylko to, co się nie udało";
-    PANEL_DONE = "Panel: only what is done", "Panel: solo lo hecho", "Panel: tylko to, co zrobione";
-    PANEL_WORKING = "Panel: only what works", "Panel: solo lo que está en curso", "Panel: tylko to, co pracuje";
+    PANEL_ASKS = "Panel: only what asks", "Tablero: solo lo que pregunta", "Tablica: tylko to, co pyta";
+    PANEL_FAILED = "Panel: only what failed", "Tablero: solo lo que ha fallado", "Tablica: tylko to, co się nie udało";
+    PANEL_DONE = "Panel: only what is done", "Tablero: solo lo hecho", "Tablica: tylko to, co zrobione";
+    PANEL_WORKING = "Panel: only what works", "Tablero: solo lo que está en curso", "Tablica: tylko to, co pracuje";
 
     /// a kind's name, in the row's right tail and the closest line
     KIND_ACTION = "action", "acción", "akcja";

@@ -68,7 +68,7 @@ crate::texts! {
     VIEW_IN_TAB = "View it in a tab", "Verlo en pestaña", "Pokaż w karcie";
     COPY_MARKDOWN = "Copy as Markdown", "Copiar como Markdown", "Kopiuj jako Markdown";
     /// {0}: the host
-    PANEL_FOR = "Panel for {0}", "Panel de {0}", "Panel dla {0}";
+    PANEL_FOR = "Panel for {0}", "Tablero de {0}", "Tablica dla {0}";
     /// {0}: the host
     NEW_SESSION_ON = "New session on {0}…", "Nueva sesión en {0}…", "Nowa sesja na {0}…";
     /// why New session is dim in the Host submenu

@@ -34,7 +34,7 @@ crate::texts! {
     NEXT_NEEDS_PREFIX = "next that needs you (prefix a)", "siguiente pendiente (prefijo a)", "następny do zrobienia (prefiks a)";
     BACK_WHERE_BEGAN = "back where it began (prefix b)", "volver atrás (prefijo b)", "wróć na start (prefiks b)";
     MISSED_NOTIFICATIONS = "missed notifications", "avisos perdidos", "nieodebrane powiadomienia";
-    UNDO_LAST = "undo the last snooze, seen, rename", "deshacer lo último: posponer, visto, renombrar", "cofnij ostatnie: drzemkę, widziane, zmianę nazwy";
+    UNDO_LAST = "undo the last snooze, seen, rename", "deshacer lo último: posponer, visto, renombrar", "cofnij ostatnie: odłożenie, widziane, zmianę nazwy";
 
     VIEW_ONLY_I_TYPES = "view only · i types into it", "solo ver · i escribe en él", "tylko podgląd · i pisze";
     PEEK_NO_TAB = "peek, no tab", "vistazo, sin pestaña", "zerknij, bez karty";
@@ -76,7 +76,7 @@ crate::texts! {
     /// a viewer not built yet, drawn dim: cut at its edge, its first words stay
     RAW_LINES_WRAP [cut_ok] = "raw · lines · wrap · follow", "crudo · líneas · ajuste · seguir", "surowy · linie · zawijanie · śledź";
 
-    DANEEL_PANEL = "daneel panel", "panel de daneel", "panel daneela";
+    DANEEL_PANEL = "daneel panel", "tablero de daneel", "tablica daneela";
     NEXT_NEEDS = "next that needs you", "siguiente que te necesita", "następny do zrobienia";
     BACK = "back", "volver", "wstecz";
     MENU_OF_THIS_TAB = "menu of this tab", "menú de esta pestaña", "menu tej karty";
@@ -94,8 +94,8 @@ crate::texts! {
     LAST_TAB = "last tab", "última pestaña", "ostatnia karta";
     A_TAB = "a tab", "una pestaña", "karta";
     RENAME_CMD = "rename", "renombrar", "zmień nazwę";
-    KILL_TAB = "kill tab", "matar pestaña", "zamknij kartę";
-    KILL_PANE = "kill pane", "matar panel", "zamknij panel";
+    KILL_TAB = "kill tab", "matar pestaña", "zabij kartę";
+    KILL_PANE = "kill pane", "matar panel", "zabij panel";
     PANES = "panes", "paneles", "panele";
     RESIZE = "resize", "redimensionar", "zmień rozmiar";
     SWAP = "swap", "intercambiar", "zamień";
@@ -120,7 +120,7 @@ crate::texts! {
     /// the label before the mouse hints, with its space
     MOUSE = "mouse ", "ratón ", "mysz ";
     /// the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill
-    MOUSE_HINT = "click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it", "clic: recuentos → panel por estado · ficha → panel por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo", "klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem";
+    MOUSE_HINT = "click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it", "clic: recuentos → tablero por estado · ficha → tablero por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo", "klik: liczniki → tablica według stanu · czip → tablica według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem";
     /// the label before the legend, with its space
     LEGEND = "legend ", "leyenda ", "legenda ";
     /// the legend: cut at its edge only where the English line is cut too (at 45 columns)

@@ -2,6 +2,26 @@
 
 Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18n`); do not edit. Write corrections beside it, by id.
 
+## Questions for the reviewer
+
+1. "pane" (a tmux pane) and "panel" (Daneel's panel) were both "panel". Proposal, used meanwhile: a pane stays "panel", as README.es.md already says ("el panel activo de esa ventana") and as Windows Terminal's Spanish does; Daneel's panel becomes "tablero" (Polish: pane "panel", panel "tablica"), so that no text names both with one word. README.es.md follows once this is decided.
+2. One action, one word in every surface: the glossary below, held by a test (a text whose English names the thing uses its word). unsnooze is "Reanudar" in the row menu and in the help. Change a word here and every text follows.
+
+## One word per thing (glossary.rs)
+
+| thing | en | pl | what it is |
+|---|---|---|---|
+| PANE | pane, panes | panel | a tmux pane: README.es.md already calls it panel |
+| PANEL | panel | tablic | Daneel's panel: a word of its own, not the pane's |
+| SNOOZE | snooze, snoozed | odłóż, odłoż | to hide what waits for some minutes |
+| UNSNOOZE | unsnooze | przywróć | to end a snooze before its time |
+| KILL | kill | zabij | to end a tab or a pane and what runs in it |
+| RESPAWN | respawn | restart | to start a dead pane's command again |
+| PEEK | peek | zerknij | a pane shown live in a popup, no tab |
+| VIEW_ONLY | view only | tylko podgląd | another machine's pane in a tab that types nothing until i |
+
+## The texts
+
 | id | en | pl | where |
 |---|---|---|---|
 | OPEN_HERE | Open here | Otwórz tutaj | row menu (panel: . or right click on a row) |
@@ -46,7 +66,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | REBUILT_SCREEN | Rebuilt screen · its colours | Odtworzony ekran · z kolorami | row menu (panel: . or right click on a row) |
 | VIEW_IN_TAB | View it in a tab | Pokaż w karcie | row menu (panel: . or right click on a row): as wide as the English: at 45 columns the label column is no wider (the export submenu) |
 | COPY_MARKDOWN | Copy as Markdown | Kopiuj jako Markdown | row menu (panel: . or right click on a row) |
-| PANEL_FOR | Panel for {0} | Panel dla {0} | row menu (panel: . or right click on a row): {0}: the host |
+| PANEL_FOR | Panel for {0} | Tablica dla {0} | row menu (panel: . or right click on a row): {0}: the host |
 | NEW_SESSION_ON | New session on {0}… | Nowa sesja na {0}… | row menu (panel: . or right click on a row): {0}: the host |
 | NOT_ONLINE | not online | nie jest online | row menu (panel: . or right click on a row): why New session is dim in the Host submenu |
 | WHAT_TO_DO | What to do… | Co zrobić… | row menu (panel: . or right click on a row) |
@@ -92,7 +112,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NEXT_NEEDS_PREFIX | next that needs you (prefix a) | następny do zrobienia (prefiks a) | help (panel: ?) |
 | BACK_WHERE_BEGAN | back where it began (prefix b) | wróć na start (prefiks b) | help (panel: ?) |
 | MISSED_NOTIFICATIONS | missed notifications | nieodebrane powiadomienia | help (panel: ?) |
-| UNDO_LAST | undo the last snooze, seen, rename | cofnij ostatnie: drzemkę, widziane, zmianę nazwy | help (panel: ?) |
+| UNDO_LAST | undo the last snooze, seen, rename | cofnij ostatnie: odłożenie, widziane, zmianę nazwy | help (panel: ?) |
 | VIEW_ONLY_I_TYPES | view only · i types into it | tylko podgląd · i pisze | help (panel: ?) |
 | PEEK_NO_TAB | peek, no tab | zerknij, bez karty | help (panel: ?) |
 | MOVE_TO_HELP | move to ▸ | przenieś do ▸ | help (panel: ?) |
@@ -127,7 +147,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | OPEN_OUTSIDE | open outside · via tunnel | otwórz osobno · tunelem | help (panel: ?) |
 | EDIT_IN_EDITOR | edit in $EDITOR | edytuj w $EDITOR | help (panel: ?) |
 | RAW_LINES_WRAP | raw · lines · wrap · follow | surowy · linie · zawijanie · śledź | help (panel: ?): a viewer not built yet, drawn dim: cut at its edge, its first words stay |
-| DANEEL_PANEL | daneel panel | panel daneela | help (panel: ?) |
+| DANEEL_PANEL | daneel panel | tablica daneela | help (panel: ?) |
 | NEXT_NEEDS | next that needs you | następny do zrobienia | help (panel: ?) |
 | BACK | back | wstecz | help (panel: ?) |
 | MENU_OF_THIS_TAB | menu of this tab | menu tej karty | help (panel: ?) |
@@ -140,8 +160,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | LAST_TAB | last tab | ostatnia karta | help (panel: ?) |
 | A_TAB | a tab | karta | help (panel: ?) |
 | RENAME_CMD | rename | zmień nazwę | help (panel: ?) |
-| KILL_TAB | kill tab | zamknij kartę | help (panel: ?) |
-| KILL_PANE | kill pane | zamknij panel | help (panel: ?) |
+| KILL_TAB | kill tab | zabij kartę | help (panel: ?) |
+| KILL_PANE | kill pane | zabij panel | help (panel: ?) |
 | PANES | panes | panele | help (panel: ?) |
 | RESIZE | resize | zmień rozmiar | help (panel: ?) |
 | SWAP | swap | zamień | help (panel: ?) |
@@ -161,7 +181,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NOT_BUILT_YET | not built yet | jeszcze niedostępne | help (panel: ?) |
 | KEY_TO_PRESS | a key to press, not a thing to do from here | klawisz do naciśnięcia, nie coś do zrobienia stąd | help (panel: ?) |
 | MOUSE | mouse  | mysz  | help (panel: ?): the label before the mouse hints, with its space |
-| MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
+| MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | klik: liczniki → tablica według stanu · czip → tablica według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
 | LEGEND | legend  | legenda  | help (panel: ?): the label before the legend, with its space |
 | LEGEND_ASKS | asks | pyta | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
 | LEGEND_ERROR | error | błąd | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
@@ -185,13 +205,13 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | TAKEN | {0} taken / {0} taken | {0} zajęty / {0} zajęte / {0} zajętych | help (panel: ?): the help's title: how many of Daneel's prefix keys another binding took (by the count: 1 / 2-4 / 5+) |
 | NEXT_THAT_NEEDS_YOU | Next that needs you | Następny, który cię potrzebuje | command palette |
 | BACK_TO_PREVIOUS | Back to the previous place | Wróć do poprzedniego miejsca | command palette |
-| DANEEL_PANEL_ACTION | Daneel panel | Panel daneela | command palette |
+| DANEEL_PANEL_ACTION | Daneel panel | Tablica daneela | command palette |
 | NEW_SESSION | New session… | Nowa sesja… | command palette |
 | SETTINGS | Settings… | Ustawienia… | command palette |
-| PANEL_ASKS | Panel: only what asks | Panel: tylko to, co pyta | command palette |
-| PANEL_FAILED | Panel: only what failed | Panel: tylko to, co się nie udało | command palette |
-| PANEL_DONE | Panel: only what is done | Panel: tylko to, co zrobione | command palette |
-| PANEL_WORKING | Panel: only what works | Panel: tylko to, co pracuje | command palette |
+| PANEL_ASKS | Panel: only what asks | Tablica: tylko to, co pyta | command palette |
+| PANEL_FAILED | Panel: only what failed | Tablica: tylko to, co się nie udało | command palette |
+| PANEL_DONE | Panel: only what is done | Tablica: tylko to, co zrobione | command palette |
+| PANEL_WORKING | Panel: only what works | Tablica: tylko to, co pracuje | command palette |
 | KIND_ACTION | action | akcja | command palette: a kind's name, in the row's right tail and the closest line |
 | KIND_SESSION | session | sesja | command palette |
 | KIND_HOST | host | komputer | command palette |
