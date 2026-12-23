@@ -2,15 +2,15 @@
 ────────────────────────────────────────────────────────────────|
  primer carácter:   > acciones   @ equipos   # sesiones         |
 ────────────────────────────────────────────────────────────────|
- > Panel de daneel                        g · acción · reciente |
+ > Tablero de daneel                      g · acción · reciente |
  > Siguiente que te necesita                         a · acción |
  > Volver al sitio anterior                              acción |
  > Nueva sesión…                                         acción |
  > Ajustes…                                              acción |
- > Panel: solo lo que pregunta                           acción |
- > Panel: solo lo que ha fallado                         acción |
- > Panel: solo lo hecho                                  acción |
- > Panel: solo lo que está en curso                      acción |
+ > Tablero: solo lo que pregunta                         acción |
+ > Tablero: solo lo que ha fallado                       acción |
+ > Tablero: solo lo hecho                                acción |
+ > Tablero: solo lo que está en curso                    acción |
  # host-a 0 review the change — asks permission          sesión |
  # host-b 0 agent — asks                                 sesión |
  # host-a 4 ��31mevil — error                            sesión |

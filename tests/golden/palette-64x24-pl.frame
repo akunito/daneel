@@ -2,15 +2,15 @@
 ────────────────────────────────────────────────────────────────|
  zawęź pierwszym znakiem:   > akcje   @ komputery   # sesje     |
 ────────────────────────────────────────────────────────────────|
- > Panel daneela                           g · akcja · ostatnio |
+ > Tablica daneela                         g · akcja · ostatnio |
  > Następny, który cię potrzebuje                     a · akcja |
  > Wróć do poprzedniego miejsca                           akcja |
  > Nowa sesja…                                            akcja |
  > Ustawienia…                                            akcja |
- > Panel: tylko to, co pyta                               akcja |
- > Panel: tylko to, co się nie udało                      akcja |
- > Panel: tylko to, co zrobione                           akcja |
- > Panel: tylko to, co pracuje                            akcja |
+ > Tablica: tylko to, co pyta                             akcja |
+ > Tablica: tylko to, co się nie udało                    akcja |
+ > Tablica: tylko to, co zrobione                         akcja |
+ > Tablica: tylko to, co pracuje                          akcja |
  # host-a 0 review the change — asks permission           sesja |
  # host-b 0 agent — asks                                  sesja |
  # host-a 4 ��31mevil — error                             sesja |

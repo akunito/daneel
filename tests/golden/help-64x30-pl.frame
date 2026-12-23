@@ -18,13 +18,13 @@
  a         następny do zrobienia (prefiks a)                    |
  b         wróć na start (prefiks b)                            |
  N         nieodebrane powiadomienia                            |
- u         cofnij ostatnie: drzemkę, widziane, zmianę nazwy     |
+ u         cofnij ostatnie: odłożenie, widziane, zmianę nazwy   |
                                                                 |
  sesja                                                          |
  v         tylko podgląd · i pisze                              |
  ␣         zerknij, bez karty                                   |
  m         przenieś do ▸                                        |
- mysz klik: liczniki → panel według stanu                       |
+ mysz klik: liczniki → tablica według stanu                     |
  legenda ! pyta  ✗ błąd  ✓ zrobione  ⧗ pracuje  ◷ odłożony      |
          ● online  ◐ łączenie  · wyłączony  ⚠ napraw ręcznie    |
  esc wróć   / szukaj   ⏎ wykonaj znalezione                     |
@@ -55,7 +55,7 @@ diiiiidddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddd|
-diiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+diiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddd|
 diiiiiiiiedddddddedddddddedddddddddddeddddddddddeddddddddddddddd|
 dddddddddedddddddddedddddddddddeddddddddddddeddddddddddddddddddd|
 fkkkfggggfffkfggggggfffkfggggggggggggggggggfffffffffffffffffffff|

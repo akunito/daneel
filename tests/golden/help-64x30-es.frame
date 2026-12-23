@@ -24,7 +24,7 @@
  v         solo ver · i escribe en él                           |
  ␣         vistazo, sin pestaña                                 |
  m         mover a ▸                                            |
- ratón clic: recuentos → panel por estado                       |
+ ratón clic: recuentos → tablero por estado                     |
  leyenda ! pregunta  ✗ error  ✓ hecho  ⧗ en curso  ◷ pospuesto  |
          ● en línea  ◐ reconectando  · apagado  ⚠ arréglalo tú  |
  esc atrás   / buscar   ⏎ ejecutar resultado                    |
@@ -55,7 +55,7 @@ diiiiiiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddd|
-diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddd|
 diiiiiiiiedddddddddddeddddddddeddddddddedddddddddddedddddddddddd|
 dddddddddedddddddddddedddddddddddddddeddddddddddeddddddddddddddd|
 fkkkfgggggfffkfggggggfffkfggggggggggggggggggffffffffffffffffffff|
