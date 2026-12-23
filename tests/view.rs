@@ -1819,3 +1819,172 @@ fn what_an_agent_killed_outright_left_goes_with_the_next_view() {
     t.no_view("rc 25");
     assert_eq!(tables(), 0, "no table of either view");
 }
+
+/// A tab's group (the bar's @daneel_group) comes back with resurrect's restore after the server starts again, a view tab's too, once; one set
+/// since by the person is theirs; a group of `#`, `%` or a control character (set in tmux by hand) is not recorded.
+#[test]
+fn a_tabs_group_comes_back_after_a_restart() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("grestore", AGENT);
+    let daneel = stand_in(&t.here);
+    t.here.ok(&["new-window", "-d", "-t", "lab:1", "/bin/sh"]);
+    t.here.ok(&["new-window", "-d", "-t", "lab:2", "/bin/sh"]);
+    t.here.ok(&["new-window", "-d", "-t", "lab:3", "/bin/sh"]);
+    t.here.ok(&[
+        "new-window",
+        "-d",
+        "-t",
+        "lab:4",
+        &daneel,
+        "view",
+        "host-b",
+        "1-2",
+        "3",
+    ]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:4", "@daneel_host", "host-b"]);
+    t.here.ok(&[
+        "set-option",
+        "-w",
+        "-t",
+        "lab:4",
+        "@daneel_target",
+        "host-b/1-2/3",
+    ]);
+    let set = |w: &str, g: &str| {
+        t.here
+            .ok(&["set-option", "-w", "-t", w, "@daneel_group", g])
+    };
+    set("lab:1", "api $(touch planted)");
+    set("lab:2", "web");
+    set("lab:3", "a#{pid}");
+    set("lab:4", "web");
+    let Some(_) = resurrect_save(&t.here, &t.agent, true) else {
+        return;
+    };
+    let was = server_id(&t.here);
+    let record = views_record(&t.here).with_file_name(
+        views_record(&t.here)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("a name")
+            .replacen("views.", "groups.", 1),
+    );
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the groups' record"),
+        format!("#\t{was}\nlab\t1\tapi $(touch planted)\nlab\t2\tweb\nlab\t4\tweb\n")
+    );
+    restart(&t.here);
+    // the person's own, set before the restore: kept
+    t.here.ok(&["new-window", "-d", "-t", "lab:2", "/bin/sh"]);
+    set("lab:2", "mine");
+    resurrect_restore(&t.here, &t.agent);
+    let group = |w: &str| {
+        t.here
+            .ok(&["show-options", "-wqv", "-t", w, "@daneel_group"])
+            .trim()
+            .to_owned()
+    };
+    t.here.wait(
+        &["list-windows", "-t", "=lab", "-F", "#{window_index}"],
+        |l| l.lines().any(|w| w == "4"),
+    );
+    assert_eq!(group("lab:1"), "api $(touch planted)");
+    assert_eq!(group("lab:2"), "mine");
+    assert_eq!(group("lab:3"), "");
+    assert_eq!(group("lab:4"), "web");
+    assert!(!t.here.root().join("planted").exists() && !std::path::Path::new("planted").exists());
+    // once: a second restore in the same server sets nothing again
+    set("lab:1", "");
+    t.here
+        .ok(&["set-option", "-wu", "-t", "lab:1", "@daneel_group"]);
+    resurrect_restore(&t.here, &t.agent);
+    assert_eq!(group("lab:1"), "");
+}
+
+/// The groups' record as the restore reads it, written by hand so that its own checks are reached (the save's format stops them first): a line
+/// is taken only whole, a group of `#` or `%` is left out, a missing index sets nothing (tmux's target would fall back to a window's name, audit),
+/// a final `;` comes back whole, and a record of this same server, or a second restore, sets nothing.
+#[test]
+fn a_hand_written_groups_record_is_taken_only_whole() {
+    if !tmux_present() {
+        return;
+    }
+    let t = Two::new("ghand", AGENT);
+    for (w, name) in [
+        ("lab:1", "one"),
+        ("lab:2", "two"),
+        ("lab:3", "three"),
+        ("lab:7", "4x"),
+    ] {
+        t.here
+            .ok(&["new-window", "-d", "-t", w, "-n", name, "/bin/sh"]);
+    }
+    let path = {
+        let v = views_record(&t.here);
+        let n = v
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("a name")
+            .replacen("views.", "groups.", 1);
+        v.with_file_name(n)
+    };
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+    let group = |w: &str| {
+        t.here
+            .ok(&["show-options", "-wqv", "-t", w, "@daneel_group"])
+            .trim()
+            .to_owned()
+    };
+    let restored = || {
+        t.here.ok(&["set-option", "-gu", "@daneel_groups_restored"]);
+        t.here.ok(&[
+            "run-shell",
+            &format!("sh {} save-filter restored", t.agent.display()),
+        ]);
+    };
+    std::fs::write(
+        &path,
+        "#\t0-0\nlab\t1\tweb;\nlab\t4\tghost\nlab\t2\ta#b\nlab\t3\ta%b\nlab\t3\textra\tfield\nlab\tx\tbad\nnone\t1\tlost\n",
+    )
+    .expect("record");
+    restored();
+    assert_eq!(group("lab:1"), "web;");
+    // no index 4: nothing, not the window named 4x
+    assert_eq!(group("lab:7"), "");
+    assert_eq!(group("lab:2"), "");
+    assert_eq!(group("lab:3"), "");
+    // a second restore in the same server, after the first: nothing (the mark is set only by a restore that ran)
+    std::fs::write(&path, "#\t0-0\nlab\t3\tagain\n").expect("record");
+    t.here.ok(&[
+        "run-shell",
+        &format!("sh {} save-filter restored", t.agent.display()),
+    ]);
+    assert_eq!(group("lab:3"), "");
+    // a record of this very server: nothing
+    let now = t
+        .here
+        .ok(&["display-message", "-p", "#{pid}-#{start_time}"]);
+    std::fs::write(&path, format!("#\t{}\nlab\t2\tnow\n", now.trim())).expect("record");
+    restored();
+    assert_eq!(group("lab:2"), "");
+    // the person's own windows (a pane from before the restore's start mark) get nothing; resurrect's do; a group named 0 is one
+    let mark = t
+        .here
+        .ok(&["display-message", "-p", "-t", "lab:2", "#{pane_id}"]);
+    t.here.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_restore_from",
+        mark.trim().trim_start_matches('%'),
+    ]);
+    t.here
+        .ok(&["set-option", "-w", "-t", "lab:7", "@daneel_group", "0"]);
+    std::fs::write(&path, "#\t0-0\nlab\t2\tmine\nlab\t3\tours\nlab\t7\tother\n").expect("record");
+    restored();
+    assert_eq!(group("lab:2"), "");
+    assert_eq!(group("lab:3"), "ours");
+    assert_eq!(group("lab:7"), "0");
+}

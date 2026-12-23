@@ -810,7 +810,11 @@ save_filter_verb() {
 	case $1 in
 	install) save_filter_install ;;
 	all) save_filter_contents "${2-}" ;;
-	restored) save_filter_restored ;;
+	# the views first, in a shell of their own (they end with exit): a view tab made again gets its group too
+	restored)
+		(save_filter_restored)
+		save_filter_groups_restored
+		;;
 	restoring) save_filter_restoring ;;
 	'') fail bad_file 2 ;;
 	esac
@@ -818,6 +822,9 @@ save_filter_verb() {
 	[ -f "$file" ] || fail no_file 2
 	tab=$(printf '\t')
 	save_filter_views
+	# a tab's group is the bar's, not the session's: written first, so that no failure below leaves an older save's groups; when it cannot be
+	# written, the save stands and the record goes (none comes back)
+	save_filter_groups || :
 	tmp=$(mktemp "$file.XXXXXX") || fail filter_failed
 	# shellcheck disable=SC2016 # awk's own fields
 	if ! VIEWS=$views OWN=$own awk -F "$tab" -v OFS="$tab" '
@@ -902,6 +909,84 @@ save_filter_record_path() {
 	sock=$(tmux display-message -p '#{socket_path}' 2>/dev/null) || return 1
 	sum=$(printf '%s' "$sock" | cksum) || return 1
 	record=$state/views.${sum%% *}
+}
+
+# The groups of this save (the bar's @daneel_group, daneel group), for `restored`: a first line `#`, TAB and the saving server's `PID-START`;
+# then one line a window: session, window index, its group. A group of a control character, `#` or `%` (set in tmux by hand, past daneel
+# group's rule) is left out by the format itself (measured on 3.8a: `m/r:[[:cntrl:]##%]` matches each). One record a tmux server, beside
+# the views', removed when it cannot be written true.
+save_filter_groups() {
+	tab=$(printf '\t')
+	save_filter_record_path || return 1
+	groups=$state/groups.${sum%% *}
+	(umask 077 && mkdir -p "$state") || return 1
+	if ! now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) ||
+		! rows=$(tmux list-windows -a -F "#{session_name}$tab#{window_index}$tab#{?#{m/r:[[:cntrl:]##%],#{@daneel_group}},,#{@daneel_group}}" 2>/dev/null) ||
+		! tmp=$(mktemp "$groups.XXXXXX"); then
+		rm -f "$groups"
+		return 1
+	fi
+	{
+		printf '#\t%s\n' "$now"
+		printf '%s\n' "$rows" | while IFS=$tab read -r s w gname; do
+			[ -n "$s" ] && [ -n "$gname" ] || continue
+			! view_session "$s" || continue
+			printf '%s\t%s\t%s\n' "$s" "$w" "$gname"
+		done
+	} >"$tmp" && mv "$tmp" "$groups" && return 0
+	rm -f "$tmp" "$groups"
+	return 1
+}
+
+# post-restore-all, after the views: each recorded group back on the window at its place, once after this server started again (as the views'
+# record), only on a window that has none (one set since is the person's) and only on one resurrect made: every pane of it after the
+# restore's start (@daneel_restore_from, as restore_placeholder takes it); with no such mark, every window. The place is matched as strings
+# against one list of this server's panes and the group set by window id: a target `=SESSION:INDEX` falls back to a window's NAME when the
+# index is gone (measured on 3.8a: no index 4 and a window `4x` at 7, `-t =lab:4` set lab:7; audit). "Has one" is `!=:` and not `?`: a group
+# named `0` is false to `?` (re-audit). A line is taken only whole; the group
+# goes to tmux as a word of set-option, never into a format or a shell, a final `;` escaped (tmux ends a command at it: measured, `web;`
+# came back `web`).
+save_filter_groups_restored() {
+	tab=$(printf '\t')
+	save_filter_record_path || exit 0
+	groups=$state/groups.${sum%% *}
+	[ -f "$groups" ] || exit 0
+	now=$(tmux display-message -p '#{pid}-#{start_time}' 2>/dev/null) || exit 0
+	[ -z "$(tmux show-options -gqv @daneel_groups_restored 2>/dev/null)" ] || exit 0
+	IFS=$tab read -r mark was _ <"$groups" || exit 0
+	[ "$mark" = '#' ] && [ "$was" != "$now" ] || exit 0
+	tmux set-option -g @daneel_groups_restored "$now" 2>/dev/null || exit 0
+	from=$(tmux show-options -gqv @daneel_restore_from 2>/dev/null)
+	case $from in *[!0-9]*) from='' ;; esac
+	have=$(tmux list-panes -a -F "#{session_name}$tab#{window_index}$tab#{window_id}$tab#{?#{!=:#{@daneel_group},},1,0}$tab#{pane_id}" 2>/dev/null) || exit 0
+	# shellcheck disable=SC2016 # awk's own fields
+	HAVE=$have FROM=$from awk -F "$tab" -v OFS="$tab" '
+		BEGIN {
+			n = split(ENVIRON["HAVE"], h, "\n")
+			from = ENVIRON["FROM"]
+			for (i = 1; i <= n; i++) {
+				if (split(h[i], f, "\t") != 5) continue
+				k = f[1] "\t" f[2]
+				id[k] = f[3]
+				if (f[4] == "1") taken[k] = 1
+				if (from != "" && substr(f[5], 2) + 0 <= from + 0) mine[k] = 1
+			}
+		}
+		NR > 1 && NF == 3 && $2 ~ /^[0-9]+$/ {
+			k = $1 "\t" $2
+			if ((k in id) && !(k in taken) && !(k in mine)) print id[k], $3
+		}
+	' "$groups" | while IFS=$tab read -r gid gname gextra; do
+		[ -z "$gextra" ] || continue
+		case ${gid#@} in '' | *[!0-9]*) continue ;; esac
+		case $gid in @*) ;; *) continue ;; esac
+		case $gname in '' | *'#'* | *%* | *[[:cntrl:]]*) continue ;; esac
+		# 24 characters by daneel group's rule; ${#} counts characters in a UTF-8 locale and bytes in C: at most 4 each either way
+		[ ${#gname} -le 96 ] || continue
+		case $gname in *\;) gname="${gname%;}\;" ;; esac
+		tmux set-option -w -t "$gid" @daneel_group "$gname" 2>/dev/null
+	done
+	exit 0
 }
 
 # post-restore-all: each recorded view that is not there, back where it was. Only after this server started again and once (the record names
