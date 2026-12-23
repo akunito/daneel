@@ -3722,7 +3722,7 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     let _s = l.service();
     l.both_show("");
     // The same changes from the same state (idle, the line drawn ""), first with nothing frozen, then with this machine's server frozen
-    // while the bar is idle: the first frozen change wakes it for a whole push. Held up, a change waits out a push (1 s, the bar's
+    // while the line is drawn "" (a toast of the first run may still end in it, which only keeps the bar inside a call longer). Held up, a change waits out a push (1 s, the bar's
     // deadline): ~1 s more for each change after the first if a push were in the poll's path, up to 1 s while the bar is inside a call if
     // the poll waited on the bar's thread. A busy machine slows both runs alike. The times are printed: a measurement, out of the gate
     // (coordinator, 12:55: a bound that measures the machine). The line after the server goes on says what the frozen run left (✓1).
