@@ -7,7 +7,7 @@
     clippy::mem_forget,
     reason = "test code: a panic is the test failing, and the test runner has the deadline"
 )]
-//! The row menu, the help and the command palette in Polish: each text whole where English is (at their narrowest and widest), and their
+//! The row menu, the help, the command palette, the action summaries, the first-run setup and the new session dialog in Polish: each text whole where English is (at their narrowest and widest), and their
 //! golden frames. Its own test binary with one test: the language is process-wide. The frames' names are listed in golden.rs
 //! (`LANG_FRAMES`).
 mod lang;

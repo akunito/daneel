@@ -94,14 +94,16 @@ fn setup_states() -> Vec<(String, daneel_tui::Setup)> {
     s.error = Some(t::NAME_CHARS.get().to_owned());
     v.push(("step 1 name rule".into(), s));
     let mut s = at(2, true, "as configured");
-    s.unfit = vec!["host-b".into()];
     s.left_out = vec![
         ("host-e".into(), "this machine"),
         ("host-d".into(), "this machine, by name"),
-        ("host-b".into(), "git"),
+        ("host-c".into(), "git"),
     ];
     s.not_read = 1;
     v.push(("step 2 left out, one file".into(), s));
+    let mut s = at(2, true, "as configured");
+    s.unfit = vec!["host-c".into()];
+    v.push(("step 2 no host name".into(), s));
     for (n, files) in [
         (2, vec![]),
         (1, vec!["extra.conf"]),
@@ -548,6 +550,20 @@ pub fn the_check_finds_a_cut(l: Lang) {
     let found = cuts(l, rows, &en, &[place(&cut(peek.of(l)))]).1;
     assert!(found.iter().any(|c| c.starts_with("PEEK ")), "{found:?}");
     let found = cuts(l, rows, &en, &[place(peek.of(l))]).1;
+    assert!(found.is_empty(), "{found:?}");
+    // a text with a slot, filled with a value the frames hold: found cut, and not when whole (audit: the values a frame holds are the
+    // only ones filled, and every negative above has no slot)
+    let off = &daneel_i18n::rowmenu::IS_OFF;
+    let en = [place(&off.en.replace("{0}", "host-b"))];
+    let found = cuts(
+        l,
+        rows,
+        &en,
+        &[place(&cut(&off.of(l).replace("{0}", "host-b")))],
+    )
+    .1;
+    assert!(found.iter().any(|c| c.starts_with("IS_OFF ")), "{found:?}");
+    let found = cuts(l, rows, &en, &[place(&off.of(l).replace("{0}", "host-b"))]).1;
     assert!(found.is_empty(), "{found:?}");
     // the legend: A cut where its line is whole in English is found; where English cuts B, it is not
     let (a, b) = (

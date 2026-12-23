@@ -375,7 +375,7 @@ impl Setup {
                         );
                     }
                     if self.not_read > 0 {
-                        let n = self.not_read as u64;
+                        let n = u64::try_from(self.not_read).unwrap_or(u64::MAX);
                         let (what, one) = if self.not_read_files.is_empty() {
                             (t::NOT_READ.fill(n, &[&n]).to_string(), false)
                         } else {
@@ -872,7 +872,7 @@ pub fn popup(
                             // only the hosts may go elsewhere (audit: a managed local file is an error of its own)
                             Err(e) if e.code == Code::ManagedFile && scope == Scope::Shared => {
                                 plans.push(Plan {
-                                    file: t::ADD_THERE.fill(&[&e.message]).to_string(),
+                                    file: t::ADD_THERE.fill(&[&e.said_bare()]).to_string(),
                                     diff: nix_lines(&tree),
                                 });
                                 // import's own words name an option of the command line
@@ -930,7 +930,7 @@ pub fn popup(
                         }
                         _ => daneel_client::start(),
                     };
-                    let n = on.len() as u64;
+                    let n = u64::try_from(on.len()).unwrap_or(u64::MAX);
                     let mut said = t::WRITTEN.fill(n, &[&n, &next]).to_string();
                     if !elsewhere.is_empty() {
                         said.push_str(&t::STILL_OFF.fill(&[&elsewhere.join(", ")]).to_string());
@@ -944,7 +944,20 @@ pub fn popup(
                             "setup",
                             &said,
                         ),
-                        None => println!("{said}"),
+                        // stdout stays English (daneel-i18n's rule): the toast is drawn in the language set
+                        None => {
+                            let mut said = t::WRITTEN
+                                .fill_in(daneel_i18n::Lang::En, n, &[&n, &next])
+                                .to_string();
+                            if !elsewhere.is_empty() {
+                                said.push_str(
+                                    &t::STILL_OFF
+                                        .fill_in(daneel_i18n::Lang::En, &[&elsewhere.join(", ")])
+                                        .to_string(),
+                                );
+                            }
+                            println!("{said}");
+                        }
                     }
                     return Ok(());
                 }

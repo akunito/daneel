@@ -17,7 +17,7 @@ crate::texts! {
     /// {0}: the host asked for (a-z, 0-9 and -: the quotes are the text's)
     NO_HOST_NAMED = "no host \"{0}\" in the configuration", "\"{0}\" no está en la configuración", "\"{0}\": brak w konfiguracji";
     /// beside a host that cannot take a session now
-    NOT_NOW = "not now", "luego", "później";
+    NOT_NOW = "not now", "aún no", "później";
     /// {0}: the host
     TAB_COMPLETES = "tab completes, on {0}", "tab completa, en {0}", "tab uzupełnia, na {0}";
     /// the folder note: {0}: the host
@@ -27,7 +27,7 @@ crate::texts! {
     /// after RECENT_FIRST, for another host
     OVER_SSH = "; read over your ssh", "; se lee por tu ssh", "; przez twoje ssh";
     /// {0}: the host
-    NOT_ON_PATH = "not on {0}'s PATH", "no en PATH de {0}", "brak w PATH na {0}";
+    NOT_ON_PATH = "not on {0}'s PATH", "no en el PATH de {0}", "brak w PATH na {0}";
     /// before NAME_TAKEN when no name is typed
     FOLDERS_NAME = "the folder's name; ", "nombre de carpeta; ", "nazwa katalogu; ";
     /// {0}: the name, {1}: the host
