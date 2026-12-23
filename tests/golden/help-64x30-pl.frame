@@ -26,7 +26,7 @@
  m         przenieś do ▸                                        |
  mysz klik: liczniki → panel według stanu                       |
  legenda ! pyta  ✗ błąd  ✓ zrobione  ⧗ pracuje  ◷ odłożony      |
-         ● online  ◐ ponowne łączenie  · wyłączony  ⚠ wymaga rę…|
+         ● online  ◐ łączenie  · wyłączony  ⚠ napraw ręcznie    |
  esc wróć   / szukaj   ⏎ wykonaj znalezione                     |
 
 abbbbbbaaccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaa|
@@ -57,7 +57,7 @@ dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddddddd|
 diiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
 diiiiiiiiedddddddedddddddedddddddddddeddddddddddeddddddddddddddd|
-dddddddddedddddddddedddddddddddddddddddeddddddddddddeddddddddddd|
+dddddddddedddddddddedddddddddddeddddddddddddeddddddddddddddddddd|
 fkkkfggggfffkfggggggfffkfggggggggggggggggggfffffffffffffffffffff|
 
 a: fg=#c9d1dc bg=#211b30

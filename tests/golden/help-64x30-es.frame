@@ -1,22 +1,22 @@
- daneel  teclas · perfil default · 0 conflictos            esc  |
+ daneel  teclas · preajuste default · 0 conflictos         esc  |
  /  busca una tecla o lo que hace                               |
 ────────────────────────────────────────────────────────────────|
  todas las listas y menús                                       |
  ↑↓        mover                                                |
  Home End  primero · último                                     |
  ←→        otro equipo                                          |
- ⏎         hacerlo · abrir aquí                                 |
+ ⏎         ejecutar · abrir aquí                                |
  esc       cerrar, atrás · q, C-c                               |
  /         filtrar                                              |
  .         menú de esta fila                                    |
  :         paleta de órdenes                                    |
- 1-9       elige equipo, panel…                                 |
+ 1-9       elegir equipo, panel…                                |
  ?         esta pantalla                                        |
                                                                 |
  buscar                                                         |
- !         pregunta → errores → terminado → trabajando → todo   |
+ !         pregunta → errores → hecho → en curso → todo         |
  a         siguiente pendiente (prefijo a)                      |
- b         volver al inicio (prefijo b)                         |
+ b         volver atrás (prefijo b)                             |
  N         avisos perdidos                                      |
  u         deshacer lo último: posponer, visto, renombrar       |
                                                                 |
@@ -25,11 +25,11 @@
  ␣         vistazo, sin pestaña                                 |
  m         mover a ▸                                            |
  ratón clic: recuentos → panel por estado                       |
- leyenda ! pregunta  ✗ error  ✓ terminado  ⧗ trabajando  ◷ posp…|
-         ● en línea  ◐ reconectando  · apagado  ⚠ necesita que …|
- esc atrás   / buscar   ⏎ ejecuta lo hallado                    |
+ leyenda ! pregunta  ✗ error  ✓ hecho  ⧗ en curso  ◷ pospuesto  |
+         ● en línea  ◐ reconectando  · apagado  ⚠ arréglalo tú  |
+ esc atrás   / buscar   ⏎ ejecutar resultado                    |
 
-abbbbbbaaccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaaaaa|
+abbbbbbaacccccccccccccccccccccccccccccccccccccccccaaaaaaaaaaaaaa|
 dedfgggggggggggggggggggggggggggggffffffffffffffffffffffffffffffd|
 hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
 diiiiiiiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddddddddddddddddd|
@@ -41,13 +41,13 @@ deeedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddddddd|
-djjjdddddddjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddddddd|
+djjjdddddddjjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 diiiiiiddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddddddddddddddddd|
-djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
@@ -56,7 +56,7 @@ dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|
 djdddddddddjjjjjjjjjdddddddddddddddddddddddddddddddddddddddddddd|
 diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjddddddddddddddddddddddd|
-diiiiiiiiedddddddddddeddddddddeddddddddddddedddddddddddddedddddd|
+diiiiiiiiedddddddddddeddddddddeddddddddedddddddddddedddddddddddd|
 dddddddddedddddddddddedddddddddddddddeddddddddddeddddddddddddddd|
 fkkkfgggggfffkfggggggfffkfggggggggggggggggggffffffffffffffffffff|
 

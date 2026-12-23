@@ -2,7 +2,7 @@
 ────────────────────────────────────────────────────────────────|
  zawęź pierwszym znakiem:   > akcje   @ komputery   # sesje     |
 ────────────────────────────────────────────────────────────────|
- > Panel daneela                           g · akcja · niedawny |
+ > Panel daneela                           g · akcja · ostatnie |
  > Następny, który cię potrzebuje                     a · akcja |
  > Wróć do poprzedniego miejsca                           akcja |
  > Nowa sesja…                                            akcja |
@@ -21,7 +21,7 @@
  panel.show · show every machine's panes and pick one           |
                                                                 |
 ────────────────────────────────────────────────────────────────|
- ⏎ uruchom   ↑↓ wybierz   tab dokończ   esc zamknij             |
+ ⏎ uruchom   ↑↓ wybierz   tab uzupełnij   esc zamknij           |
 
 abbbbbbacdccccccccccccccccccccccccccccccccccccccccccccaaeeeeeeea|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
@@ -46,7 +46,7 @@ ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 aggggggggggeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeaaaaaaaaaaa|
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-agaeeeeeeeaaaggaeeeeeeeaaagggaeeeeeeeaaagggaeeeeeeeaaaaaaaaaaaaa|
+agaeeeeeeeaaaggaeeeeeeeaaagggaeeeeeeeeeaaagggaeeeeeeeaaaaaaaaaaa|
 
 a: fg=#c9d1dc bg=#171b23
 b: fg=#c49bff bg=#171b23 bold

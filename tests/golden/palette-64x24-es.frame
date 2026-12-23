@@ -1,6 +1,6 @@
  paleta                                                26 de 29 |
 ────────────────────────────────────────────────────────────────|
- empieza por:   > acciones   @ equipos   # sesiones             |
+ primer carácter:   > acciones   @ equipos   # sesiones         |
 ────────────────────────────────────────────────────────────────|
  > Panel de daneel                        g · acción · reciente |
  > Siguiente que te necesita                         a · acción |
@@ -8,9 +8,9 @@
  > Nueva sesión…                                         acción |
  > Ajustes…                                              acción |
  > Panel: solo lo que pregunta                           acción |
- > Panel: solo lo que falló                              acción |
- > Panel: solo lo terminado                              acción |
- > Panel: solo lo que trabaja                            acción |
+ > Panel: solo lo que ha fallado                         acción |
+ > Panel: solo lo hecho                                  acción |
+ > Panel: solo lo que está en curso                      acción |
  # host-a 0 review the change — asks permission          sesión |
  # host-b 0 agent — asks                                 sesión |
  # host-a 4 ��31mevil — error                            sesión |
@@ -25,7 +25,7 @@
 
 abbbbbbacdcccccccccccccccccccccccccccccccccccccccccccaaeeeeeeeea|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
-aeeeeeeeeeeeeaaaggaaaaaaaaaaaggaaaaaaaaaaggaaaaaaaaaaaaaaaaaaaaa|
+aeeeeeeeeeeeeeeeeaaaggaaaaaaaaaaaggaaaaaaaaaaggaaaaaaaaaaaaaaaaa|
 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|
 hihhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhiiiiiiiiiiiiiiiiiiiiih|
 aeaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaeeeeeeeeeea|
