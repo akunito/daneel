@@ -488,61 +488,94 @@ for t in $TMUXES; do
   done
   # board 22 "Drop flash": a quick drop; full holds, then F 1 2 3 and gone; reduced holds only; off never sets E. Before it, in
   # full only, "Drop settle" (D3d): three frames (SE 1 2 3) and then the move, whose flash comes with it.
-  # What a run of samples says: ok (what the mode wants), bad (anything else), or blind: it is what the mode wants but for the
-  # sampled frames (the settle's S, the flash's E:F), and its sampler once stood still for a frame's length (16 ms) or more, so it
-  # cannot tell a missing frame from a missed one. A gate at load missed all three of the flash's 17 ms frames once (f224a0b's,
-  # 2026-12-23): judged blind, the drop is made again; five blind drops in a row fail, never pass.
-  flashVerdict() { # mode got largest-gap-in-µs
-    local want core wcore
-    case $1 in full) want=" :/S E:/ E:F/ :/" ;; reduced) want=" E:/ :/" ;; off) want=" :/" ;; esac
-    [ "$2" = "$want" ] && { echo ok; return; }
-    core=$(printf '%s' "$2" | sed -E 's# :/S##; s# E:F/##'); wcore=$(printf '%s' "$want" | sed -E 's# :/S##; s# E:F/##')
-    if [ "$1" = full ] && [ "$core" = "$wcore" ] && [ "$3" -ge 16000 ]; then echo blind; else echo bad; fi
+  # The frames are polled, and a run of them can fall unseen between two reads: a gate at load missed all three of the flash's
+  # (f224a0b's, 2026-12-23). One seen frame of a run is enough (the collapses below), so a run is missed only when no read fell
+  # inside it: the settle's from the release to the fourth frame, 48 ms; the flash's from the hold to E's end, 51 ms (drag.nix:
+  # each step its own timer from one moment, 16 ms apart for the settle, 17 for the flash). Each read is clocked before and after,
+  # so the time two reads leave unseen is bounded: from before the earlier to after the later. A run that is missing is "blind"
+  # only where that bound covers its whole length; then the drop is made again, and five blind drops in a row fail.
+  flashWant() { case $1 in full) echo " :/S E:/ E:F/ :/" ;; reduced) echo " E:/ :/" ;; *) echo " :/" ;; esac; }
+  # mode got settle-span flash-span (µs; empty when not measured): ok, bad or blind; the blind ones listed, every other run bad
+  flashVerdict() {
+    [ "$2" = "$(flashWant "$1")" ] && { echo ok; return; }
+    local s=${3:-0} f=${4:-0}
+    case "$1|$2" in
+      "full| E:/ E:F/ :/") [ "$s" -ge 48000 ] && echo blind || echo bad ;;
+      "full| :/S E:/ :/") [ "$f" -ge 51000 ] && echo blind || echo bad ;;
+      "full| E:/ :/") { [ "$s" -ge 48000 ] && [ "$f" -ge 51000 ]; } && echo blind || echo bad ;;
+      *) echo bad ;;
+    esac
   }
-  # its negatives: each verdict can be given, and a missing frame with a sampler that kept up is bad
-  for vc in "full| :/S E:/ E:F/ :/|40000|ok" "full| :/S E:/ :/|40000|blind" "full| E:/ E:F/ :/|20000|blind" "full| :/S E:/ :/|9000|bad" \
-      "full| :/S E:/ E:F/|40000|bad" "reduced| E:/ :/|40000|ok" "reduced| E:/ E:F/ :/|40000|bad" "off| :/|9000|ok" "off| E:/ :/|40000|bad"; do
-    IFS='|' read -r vm vg vgap vwant <<<"$vc"
-    [ "$(flashVerdict "$vm" "$vg" "$vgap")" = "$vwant" ] || { echo "$t: flashVerdict $vm [$vg] $vgap is not $vwant" >&2; exit 1; }
+  # its negatives: each verdict, each threshold from both sides, the reordered runs, the other modes with long spans
+  for vc in "full| :/S E:/ E:F/ :/|||ok" "full| E:/ E:F/ :/|48000||blind" "full| E:/ E:F/ :/|47999||bad" \
+      "full| :/S E:/ :/||51000|blind" "full| :/S E:/ :/||50999|bad" "full| :/S E:/ :/|90000||bad" \
+      "full| E:/ :/|48000|51000|blind" "full| E:/ :/|48000|50999|bad" "full| E:/ :/|47999|51000|bad" \
+      "full| :/S E:F/ E:/ :/|90000|90000|bad" "full| E:/ :/S :/|90000|90000|bad" "full| :/S E:/ E:F/|90000|90000|bad" \
+      "reduced| E:/ :/|||ok" "reduced| :/|90000|90000|bad" "reduced| E:/ E:F/ :/|90000|90000|bad" \
+      "off| :/|||ok" "off| E:/ :/|90000|90000|bad" "nope| :/S E:/ E:F/ :/|90000|90000|bad"; do
+    IFS='|' read -r vm vg vs vf vwant <<<"$vc"
+    [ "$(flashVerdict "$vm" "$vg" "$vs" "$vf")" = "$vwant" ] || { echo "$t: flashVerdict $vm [$vg] $vs $vf is not $vwant" >&2; exit 1; }
   done
-  for mode in full reduced off; do
-    blind=
-    for try in 1 2 3 4 5; do
-      # the order of before: the last drop put two after four
-      ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
-      ti set-environment -gh DANEEL_MOTION "$mode"; redraw
-      cap=$("$t" -S "$o" capture-pane -p -t lab)
-      y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
-      xt=$(col " two"); xf=$(col "3 four")
-      grab; m 32 $((xf + 5)) M; hand; m 0 $((xf + 5)) m
-      seen=; last=; gap=0; prev=${EPOCHREALTIME/./}
-      for _ in $(seq 140); do
-        # both in one command: two reads could fall either side of a step
-        v=$(ti display -p '#{DND_E}:#{DND_F}/#{DND_SE}')
-        now=${EPOCHREALTIME/./}; [ $((now - prev)) -le "$gap" ] || gap=$((now - prev)); prev=$now
-        [ "$v" = "$last" ] || { seen="$seen ${v#*@}"; last=$v; }
-        sleep 0.004 # sleep: the sampling step, frames are 16 ms
-      done
-      # what was seen, the window ids left out: E set, then each step, then nothing
-      got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
-      # the settle's frames (SE 1 2 3), each seen or missed: at least one must be (without the settle there is none: its negative)
-      got=$(printf '%s' "$got" | sed -E 's#( :/[123])+# :/S#')
-      # the flash's frames: those seen come in order, at least one (none without the flash: reduced's want)
-      f=$(printf '%s' "$got" | grep -oE 'E:[123]/' | tr -dc 123 || true)
-      [ "$f" = "$(printf '%s' "$f" | fold -w1 | sort -u | tr -d '\n')" ] || { echo "$t: drop flash, $mode: its frames out of order: $got" >&2; exit 1; }
-      got=$(printf '%s' "$got" | sed -E 's#( E:[123]/)+# E:F/#')
-      # the finish clears SE before its moves, whose run-shell -C lets another client's command in before the flash sets E (drag.nix,
-      # "Not at once"): a sample can land between (seen once, 2026-12-14)
-      got=$(printf '%s' "$got" | sed 's#^ :/S :/ E:# :/S E:#')
-      verdict=$(flashVerdict "$mode" "$got" "$gap")
-      [ "$verdict" != bad ] || { echo "$t: drop flash, $mode: $got (largest sampling gap $((gap / 1000)) ms); y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
-      clean "a drop, $mode"
-      [ "$verdict" = blind ] || { blind=; break; }
-      blind="$blind [$got, $((gap / 1000)) ms]"
-      echo "$t: drop flash, $mode: try $try blind:$blind, again" >&2
+  # one drop in $1, its read paused 300 ms after E is first seen when $2 is 1 (past the hold, 200 ms, and the whole flash: it must be
+  # judged blind); sets got, sspan, fspan
+  flashDrop() {
+    local b a pb=0 pv=
+    # the order of before: the last drop put two after four
+    ti move-window -b -s main:two -t main:three 2>/dev/null || true; ti move-window -r -t main:
+    ti set-environment -gh DANEEL_MOTION "$1"; redraw
+    cap=$("$t" -S "$o" capture-pane -p -t lab)
+    y=$(printf '%s\n' "$cap" | grep -n ' two' | head -1 | cut -d: -f1); line=$(printf '%s\n' "$cap" | sed -n "${y}p")
+    xt=$(col " two"); xf=$(col "3 four")
+    grab; m 32 $((xf + 5)) M; hand
+    # the clock as digits only, read in place (a $( ) would fork): under pl_PL and es_ES bash writes 1797988050,461075 (measured, bash 5.3.15)
+    local rel=${EPOCHREALTIME//[!0-9]/}; m 0 $((xf + 5)) m
+    seen=; last=; sspan=; fspan=; paused=
+    for _ in $(seq 140); do
+      # both in one command: two reads could fall either side of a step
+      b=${EPOCHREALTIME//[!0-9]/}; v=$(ti display -p '#{DND_E}:#{DND_F}/#{DND_SE}'); a=${EPOCHREALTIME//[!0-9]/}
+      # E first seen: the settle's span, from before the release
+      case $v in :*) ;; *) [ -n "$sspan" ] || sspan=$((a - rel)) ;; esac
+      # E with no F, then no E: the flash's span, from before that read to after this one
+      case $pv in :*|'') ;; *) case ${pv#*:} in /*) case $v in :*) fspan=$((a - pb)) ;; esac ;; esac ;; esac
+      [ "$v" = "$last" ] || { seen="$seen ${v#*@}"; last=$v; }
+      pb=$b; pv=$v
+      case $v in :*) ;; *) [ "$2" != 1 ] || [ -n "$paused" ] || { paused=1; sleep 0.3; } ;; esac # sleep: the forced blind read
+      sleep 0.004 # sleep: the sampling step, frames are 16 ms
     done
-    [ -z "$blind" ] || { echo "$t: drop flash, $mode: blind five times:$blind" >&2; exit 1; }
-  done
+    # what was seen, the window ids left out: E set, then each step, then nothing
+    got=$(printf '%s' "$seen" | sed -E 's/ [0-9]+:/ E:/g')
+    # the settle's frames (SE 1 2 3), each seen or missed: at least one must be (without the settle there is none: its negative)
+    got=$(printf '%s' "$got" | sed -E 's#( :/[123])+# :/S#')
+    # the flash's frames: those seen come in order, at least one (none without the flash: reduced's want)
+    f=$(printf '%s' "$got" | grep -oE 'E:[123]/' | tr -dc 123 || true)
+    [ "$f" = "$(printf '%s' "$f" | fold -w1 | sort -u | tr -d '\n')" ] || { echo "$t: drop flash, $1: its frames out of order: $got" >&2; exit 1; }
+    got=$(printf '%s' "$got" | sed -E 's#( E:[123]/)+# E:F/#')
+    # the finish clears SE before its moves, whose run-shell -C lets another client's command in before the flash sets E (drag.nix,
+    # "Not at once"): a sample can land between (seen once, 2026-12-14)
+    got=$(printf '%s' "$got" | sed 's#^ :/S :/ E:# :/S E:#')
+    clean "a drop, $1"
+  }
+  # $1 the mode, $2 how many of its tries are paused: ok within five tries, else exit 1
+  flashMode() {
+    local try verdict blind=
+    for try in 1 2 3 4 5; do
+      flashDrop "$1" "$([ "$try" -le "$2" ] && echo 1 || echo 0)"
+      verdict=$(flashVerdict "$1" "$got" "$sspan" "$fspan")
+      [ "$verdict" != bad ] || { echo "$t: drop flash, $1: $got, not $(flashWant "$1") (settle ${sspan:-?} µs, flash ${fspan:-?} µs unseen at most); y=$y two@$xt four@$xf order: $(ti list-windows -t main -F '#W' | tr '\n' ' ') drag: $(ti display -p 'S=#{DND_S} L=#{DND_L} P=#{DND_P} I=#{DND_I}')" >&2; printf '%s\n' "$line" >&2; exit 1; }
+      [ "$verdict" != ok ] || [ "$try" -gt "$2" ] || { echo "$t: drop flash, $1: try $try was paused past the flash and still saw it: $got" >&2; exit 1; }
+      [ "$verdict" = blind ] || { echo "$t: drop flash, $1: ok on try $try (settle ${sspan:-?} µs, flash ${fspan:-?} µs unseen at most)"; return 0; }
+      blind="$blind [$got, ${sspan:-?}/${fspan:-?} µs]"
+      [ "$try" = 5 ] || echo "$t: drop flash, $1: try $try blind:$blind, again" >&2
+    done
+    echo "$t: drop flash, $1: blind five times:$blind" >&2; exit 1
+  }
+  # full: its first try paused, so that the blind path, its clean and the drop made again run every time (it must be blind, then ok)
+  flashMode full 1
+  flashMode reduced 0
+  flashMode off 0
+  # the negative of "five blind fail": every try paused
+  if (flashMode full 5) 2>"$TMPDIR/blind5"; then echo "$t: five blind drops passed" >&2; exit 1; fi
+  grep -qF 'blind five times' "$TMPDIR/blind5" || { echo "$t: five blind drops failed for another reason:" >&2; cat "$TMPDIR/blind5" >&2; exit 1; }
   # board 22 "Drop settle" drawn (D3d): the frames held by hand (no timer), two lifted and bound for before one. The old slot
   # closes and a new one opens at the caret: each frame is another line, none has the caret, and with SK gone it is the drag
   ti set-environment -gh DANEEL_MOTION full
