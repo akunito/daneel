@@ -3721,16 +3721,17 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     };
     let _s = l.service();
     l.both_show("");
-    // The same changes first with nothing frozen, then with this machine's server frozen: held up, each would wait out the bar's push
-    // (its 1 s deadline) besides the poll; a busy machine slows both runs alike. The time itself is a measurement (DANEEL_TIMING=1), out of
-    // the gate (coordinator, 12:55: a bound that measures the machine).
-    // done last: the line after the server goes on says ✓1
-    let changes = [
-        ("wait", "idle"),
-        ("ask", "blocked"),
-        ("busy", "working"),
-        ("done", "done"),
-    ];
+    // The same changes from the same state (idle, the line drawn ""), first with nothing frozen, then with this machine's server frozen
+    // while the bar is idle: the first frozen change wakes it for a whole push. Held up, a change waits out a push (1 s, the bar's
+    // deadline): ~1 s more for each change after the first if a push were in the poll's path, up to 1 s while the bar is inside a call if
+    // the poll waited on the bar's thread. A busy machine slows both runs alike. The times are printed: a measurement, out of the gate
+    // (coordinator, 12:55: a bound that measures the machine). The line after the server goes on says what the frozen run left (✓1).
+    let changes = [("ask", "blocked"), ("busy", "working"), ("done", "done")];
+    let reset = || {
+        l.set_state("host-a", "wait");
+        l.wait("idle", |v| state(v, "host-a") == Some("idle"));
+        l.both_show("");
+    };
     let run = || -> Vec<Duration> {
         changes
             .iter()
@@ -3740,17 +3741,13 @@ fn a_frozen_tmux_server_holds_up_nothing() {
             })
             .collect()
     };
+    reset();
     let free = run();
+    reset();
     let frozen = l.h.freeze_tmux("host-c");
     let held = run();
     eprintln!("a frozen server: unfrozen {free:?}, frozen {held:?}");
     assert!(!held_up(&free, &held), "unfrozen {free:?}, frozen {held:?}");
-    if std::env::var_os("DANEEL_TIMING").is_some() {
-        assert!(
-            held.iter().all(|t| *t < Duration::from_millis(1000)),
-            "{held:?}"
-        );
-    }
     let logged = |ev: &str| {
         daneel_lab::until(
             ev,
@@ -3778,9 +3775,10 @@ fn a_frozen_tmux_server_holds_up_nothing() {
     logged("bar.up");
 }
 
-/// Whether the changes seen with a server frozen took longer than the same ones unfrozen allow: twice the slowest unfrozen one. Held up by
-/// the frozen server, each change waits out the bar's push (1 s) on top of its poll (500 ms here): 1.5 s against 1 s on a calm machine,
-/// 1.9 s against 1.8 s where a busy one makes a poll 900 ms (measured unfrozen and frozen alike: 430-510 ms).
+/// Whether the changes seen with a server frozen took longer than the same ones unfrozen allow: twice the slowest unfrozen one (measured
+/// unfrozen and frozen alike: 430-510 ms). Held up, a change takes a push (1 s) more: 1.5 s against 1 s on a calm machine. Its limits: blind
+/// once a poll reaches about the push's 1 s (busy enough, a hold-up passes: it fails silent, never red); a stall in the frozen run alone,
+/// after a calm unfrozen one, fails as the old 1000 ms bound did.
 fn held_up(free: &[Duration], frozen: &[Duration]) -> bool {
     let most = free.iter().max().copied().unwrap_or_default() * 2;
     frozen.iter().any(|t| *t > most)
@@ -3799,6 +3797,11 @@ fn held_up_tells_a_wait_from_a_busy_machine() {
     assert!(held_up(&ms(&[800, 900, 900]), &ms(&[1800, 1900, 1900])));
     assert!(!held_up(&ms(&[430, 490, 500]), &ms(&[490, 500, 500])));
     assert!(!held_up(&ms(&[900, 1100, 1200]), &ms(&[1000, 1500, 1700])));
+    // the slowest unfrozen one sets the bar (not the quickest, not the mean); one late change among quick ones counts; twice is not
+    // held up
+    assert!(!held_up(&ms(&[430, 900]), &ms(&[1500])));
+    assert!(held_up(&ms(&[450, 480, 500]), &ms(&[480, 1300, 490])));
+    assert!(!held_up(&ms(&[500]), &ms(&[1000])));
 }
 
 /// With no socket in the configuration, the server is found where the environment says, and only there.
