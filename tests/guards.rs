@@ -625,6 +625,17 @@ fn a_removed_test_says_why() {
     // a deleted file takes its tests with it
     assert_ok(&s.git(&["rm", "-q", "t.rs"]));
     commit("Gone\n\nTest-Removed:\n", Some(why));
+    // a test in a text that is not Rust is none (a document's example)
+    s.stage("notes.md", "#[test]\nfn shown() {}\n");
+    commit("Notes", None);
+    s.stage("notes.md", "");
+    commit("Notes gone", None);
+    // a user's color.diff=always does not hide one
+    s.stage("v.rs", "#[test]\nfn v() {}\n");
+    commit("V", None);
+    s.stage("v.rs", "");
+    assert_ok(&s.git(&["config", "color.diff", "always"]));
+    commit("V gone", Some(why));
 }
 
 /// A change of a golden file is a commit of its own, with its reason.
