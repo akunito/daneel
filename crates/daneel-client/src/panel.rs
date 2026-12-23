@@ -5,6 +5,7 @@ use crate::list::{Row, host_json};
 use daneel_core::Code;
 use daneel_core::state::{AgentState, Block};
 use daneel_json::Value;
+use daneel_proto::SessionId;
 use std::time::Duration;
 
 /// Why there is nothing to show, or what there is.
@@ -146,6 +147,8 @@ pub struct PaneRow {
     /// Its tab's number for tmux (`@N`), which stays when the tab moves or gets another name; -1 from a service that does not send it (0 is
     /// the first tab of every server).
     pub tab: i64,
+    /// Its Claude session's id, when the other machine sent one that is a UUID (`SessionId`: a word of another form is dropped here).
+    pub claude_session: Option<SessionId>,
 }
 
 /// The programs that are an agent by their name (`pane_current_command`): a pane of one is an agent's with no state too (Panel release check
@@ -416,6 +419,10 @@ fn pane(v: &Value) -> Option<PaneRow> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         tab: int("window_id").unwrap_or(-1),
+        claude_session: v
+            .get("claude_session")
+            .and_then(Value::as_str)
+            .and_then(SessionId::parse),
     })
 }
 
@@ -621,6 +628,7 @@ mod tests {
     #[test]
     fn a_snoozed_ask_waits_last() {
         let p = |state: &str, snoozed: i64| PaneRow {
+            claude_session: None,
             session: "s".into(),
             window: 0,
             pane_id: 1,
@@ -652,5 +660,69 @@ mod tests {
             [true, true, true, false, false, false]
         );
         assert!(waits(&all[3]), "still shown under NEED YOU");
+    }
+
+    /// The id from another machine is kept only as a UUID: a word wire.rs keeps (any of `[-_A-Za-z0-9]`) is dropped here, before anything
+    /// can build a command of it.
+    #[test]
+    fn a_pane_keeps_its_session_id_only_as_a_uuid() {
+        let of = |id: &str| {
+            let v = daneel_json::parse(&format!(
+                r#"{{"session":"s","window":0,"pane_id":1,"window_name":"w","command":"claude","path":"/srv/example","title":"","claude_session":{id}}}"#
+            ))
+            .expect("JSON");
+            super::pane(&v).expect("a pane").claude_session
+        };
+        let id = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        assert_eq!(
+            of(&format!("{id:?}"))
+                .map(|i| i.as_str().to_owned())
+                .as_deref(),
+            Some(id)
+        );
+        for bad in [
+            r#""0a1b-2c""#,
+            r#""0F8E2C1A-9B3D-4E5F-A6B7-C8D9E0F1A2B3""#,
+            "null",
+            "7",
+        ] {
+            assert_eq!(of(bad), None, "{bad}");
+        }
+        let v = daneel_json::parse(
+            r#"{"session":"s","window":0,"pane_id":1,"window_name":"w","command":"claude","path":"/srv/example","title":""}"#,
+        )
+        .expect("JSON");
+        assert_eq!(super::pane(&v).expect("a pane").claude_session, None);
+    }
+
+    /// The key the service writes (list.rs) is the key the panel reads: a pane of the wire with a UUID comes through, one with a word does not.
+    #[test]
+    fn the_session_id_goes_from_the_wire_to_the_row() {
+        let of = |id: &str| {
+            let p = daneel_proto::Pane {
+                session: "s".into(),
+                window_index: 0,
+                window_id: 0,
+                pane_id: 1,
+                window_name: "w".into(),
+                command: "claude".into(),
+                state: String::new(),
+                claude_session: id.into(),
+                opencode_session: String::new(),
+                window_active: true,
+                pane_active: true,
+                attached: 1,
+                activity: 0,
+                path: "/srv/example".into(),
+                title: String::new(),
+            };
+            super::pane(&crate::list::pane_json(&p, &[]))
+                .expect("a pane")
+                .claude_session
+        };
+        let id = "0f8e2c1a-9b3d-4e5f-a6b7-c8d9e0f1a2b3";
+        assert_eq!(of(id).map(|i| i.as_str().to_owned()).as_deref(), Some(id));
+        assert_eq!(of("0a1b-2c"), None);
+        assert_eq!(of(""), None);
     }
 }

@@ -156,7 +156,7 @@ fn server_json(s: &Server) -> Value {
 }
 
 /// `snoozed`: when its snooze ends (Unix time), 0 when none holds it (the panel's rows say it so too; hand check, 2026-12-14).
-fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
+pub(crate) fn pane_json(p: &Pane, snoozed: &[(u32, i64)]) -> Value {
     let until = snoozed.iter().find(|z| z.0 == p.pane_id).map_or(0, |z| z.1);
     let state = AgentState::from_wire(&p.state);
     let text = |s: &str| {

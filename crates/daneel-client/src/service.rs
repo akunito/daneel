@@ -2260,6 +2260,7 @@ mod tests {
     fn an_item_that_has_left_is_not_waiting() {
         use crate::panel::{Health, HostPanes, PaneRow, ServerId};
         let pane = |state: Option<AgentState>, snoozed| PaneRow {
+            claude_session: None,
             session: "s".into(),
             window: 1,
             pane_id: 4,

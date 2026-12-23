@@ -25,9 +25,11 @@ pub const VERSION: &str = match option_env!("DANEEL_VERSION") {
 };
 
 mod agent;
+mod session_id;
 mod wire;
 
 pub use agent::{agent_constants, history_row, width_row};
+pub use session_id::SessionId;
 pub use wire::{Agent, MAX_PANES, Pane, Reply, Server, WireError, clean, is_token, nonce, parse};
 
 pub const PROTO: u32 = 1;

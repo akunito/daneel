@@ -36,6 +36,7 @@ const PALETTE: &str = concat!(
 
 fn pane(n: i64, state: Option<AgentState>, snoozed: i64) -> PaneRow {
     PaneRow {
+        claude_session: None,
         session: "s".into(),
         window: n,
         pane_id: n,
