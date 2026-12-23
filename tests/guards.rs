@@ -26,6 +26,7 @@ impl Scratch {
         for f in [
             "scripts/scan-private-terms",
             "scripts/check-golden",
+            "scripts/check-test-removed",
             "scripts/check-lab-hermetic",
             "scripts/check-flake-green",
             ".private-terms.example",
@@ -552,6 +553,78 @@ fn a_worktree_is_held_to_the_owners_list() {
     };
     assert_ok(&staged("host-a"));
     assert_fails_with(&staged("the Acme-Secret plan"), "private terms found");
+}
+
+/// A commit that takes tests away says why: in the commit hook and before a push; a renamed or moved test is none taken away.
+#[test]
+fn a_removed_test_says_why() {
+    let s = Scratch::new("removed");
+    let git = |args: &[&str]| {
+        let id = [
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ];
+        let o = s.git(&[&id, args].concat());
+        assert_ok(&o);
+        String::from_utf8(o.stdout)
+            .expect("utf-8")
+            .trim()
+            .to_owned()
+    };
+    let check = |args: &[&str]| {
+        s.cmd("sh")
+            .arg("scripts/check-test-removed")
+            .args(args)
+            .output()
+            .expect("spawn")
+    };
+    let commit = |message: &str, wrong: Option<&str>| {
+        std::fs::write(s.0.join("msg"), message).expect("write");
+        let before = git(&["rev-parse", "HEAD"]);
+        let index = check(&["--index", "msg"]);
+        git(&["commit", "-q", "-F", "msg"]);
+        let pushed = check(&["--commits", &format!("{before}..HEAD")]);
+        for o in [index, pushed] {
+            match wrong {
+                Some(w) => assert_fails_with(&o, w),
+                None => assert_ok(&o),
+            }
+        }
+    };
+    let two = "#[test]\nfn a() {}\n\n    #[test]\nfn b() {}\n";
+    s.stage("t.rs", two);
+    std::fs::write(s.0.join("msg"), "first").expect("write");
+    assert_ok(&check(&["--index", "msg"]));
+    git(&["commit", "-q", "-m", "first"]);
+    assert_ok(&check(&["--commits", "HEAD"]));
+    // renamed, then moved to another file: none taken away
+    s.stage("t.rs", "#[test]\nfn a2() {}\n\n    #[test]\nfn b() {}\n");
+    commit("Renamed", None);
+    s.stage("t.rs", "#[test]\nfn a2() {}\n");
+    s.stage("u.rs", "    #[test]\nfn b() {}\n");
+    commit("Moved", None);
+    // one taken away: with its reason, then without, in prose, empty
+    s.stage("u.rs", "fn b() {}\n");
+    commit("Gone\n\nTest-Removed: b is held by c now\n", None);
+    let why = "does not say why";
+    s.stage("t.rs", "fn a2() {}\n");
+    commit("Gone", Some(why));
+    s.stage("t.rs", "#[test]\nfn a3() {}\n");
+    commit("Back", None);
+    s.stage("t.rs", "");
+    commit(
+        "Gone\n\nThis is a Test-Removed: in prose, which\nis not one.\n",
+        Some(why),
+    );
+    s.stage("t.rs", "#[test]\nfn a4() {}\n");
+    commit("Back", None);
+    // a deleted file takes its tests with it
+    assert_ok(&s.git(&["rm", "-q", "t.rs"]));
+    commit("Gone\n\nTest-Removed:\n", Some(why));
 }
 
 /// A change of a golden file is a commit of its own, with its reason.

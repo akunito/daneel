@@ -1,0 +1,48 @@
+#!/bin/sh
+# A test taken away is a decision of its own, as a golden file's change is (check-golden): a commit whose Rust tests go down in number says why in
+# a `Test-Removed:` trailer. Counted as the `#[test]` lines it removes minus those it adds, over all its files, so a rename or a move is none
+# (2026-12-23: a guard was once removed to turn a gate green, with its reason only in prose).
+#   check-test-removed --index MESSAGE_FILE    what is about to be committed (commit-msg; an amended commit only shows its new part here)
+#   check-test-removed --commits REVISION...   commits, as for `git rev-list` (pre-push); merges are judged by their parents' commits
+set -eu
+
+# the diff on stdin: how many #[test] lines it takes away, net
+lost() {
+	grep -a -E '^[-+][[:space:]]*#\[test\]' | awk '/^-/ { n++ } /^\+/ { n-- } END { print n + 0 }'
+}
+
+# judge WHAT N, the message in $message
+judge() {
+	[ "$2" -gt 0 ] || return 0
+	if ! printf '%s\n' "$message" | git interpret-trailers --parse --no-divider | grep -qi '^Test-Removed:[[:space:]]*[^[:space:]]'; then
+		echo "check-test-removed: $1 takes away $2 test(s) and does not say why: it needs a \`Test-Removed: ...\` trailer, in the last paragraph" >&2
+		return 1
+	fi
+}
+
+case ${1-} in
+--index)
+	message=$(cat "${2:?usage: check-test-removed --index MESSAGE_FILE}")
+	if git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then exit 0; fi
+	base=HEAD
+	git rev-parse --verify --quiet HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)
+	n=$(git -c color.ui=never diff --cached --no-ext-diff --no-textconv -U0 "$base" | lost)
+	judge "this commit" "$n"
+	;;
+--commits)
+	shift
+	bad=0
+	# Not in the `for`, where a failure would be no failure.
+	revisions=$(git rev-list --no-merges "$@")
+	for c in $revisions; do
+		message=$(git log -1 --format=%B "$c")
+		n=$(git -c color.ui=never show --format= --no-ext-diff --no-textconv -U0 "$c" | lost)
+		judge "commit $(git rev-parse --short "$c")" "$n" || bad=1
+	done
+	exit "$bad"
+	;;
+*)
+	echo "usage: check-test-removed --index MESSAGE_FILE | --commits REVISION..." >&2
+	exit 2
+	;;
+esac

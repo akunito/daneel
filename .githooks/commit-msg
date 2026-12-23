@@ -3,4 +3,5 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 scripts/scan-private-terms --message "$1"
-exec scripts/check-golden --index "$1"
+scripts/check-golden --index "$1"
+exec scripts/check-test-removed --index "$1"
