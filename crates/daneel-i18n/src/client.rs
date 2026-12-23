@@ -18,6 +18,10 @@ crate::texts! {
     /// toast (Host, !): an agent's news; {0}: the host label, {1}: window index, {2}: window name, {3}: its state's words (error or asks)
     PREFIX_A_GOES = "{0} {1} {2} {3} · prefix a goes there", "{0} {1} {2} {3} · prefix a va allí", "{0} {1} {2} {3} · prefix a tam trafia";
 
+    /// bar chip, panel, ls, menu titles: the host's machine is off the network; {0}: since when (HH:MM)
+    ASLEEP_SINCE = "asleep or off since {0}";
+    /// panel and ls: a host that has not answered this service yet; {0}: when the service started (HH:MM)
+    UNANSWERED_SINCE = "not answered since the service started at {0}";
     /// bar chip, the counts' words: done but not yet seen
     UNSEEN = "unseen", "sin ver", "niewidziane";
     /// bar chip: since when a host is down; {0}: the time (HH:MM)
@@ -30,4 +34,5 @@ crate::texts! {
     NOTHING_RUNNING = "nothing running", "nada en curso", "nic nie pracuje";
     /// bar chip calm text: nothing at all
     NOTHING_OPEN = "nothing open", "nada abierto", "pusto";
+    @plural WENT_SILENT "a host that went silent; {0}: the host, {1}: how many sessions" = ["{0} went silent with {1} session working: asleep or off", "{0} went silent with {1} sessions working: asleep or off"];
 }

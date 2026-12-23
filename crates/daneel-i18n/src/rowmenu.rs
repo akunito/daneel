@@ -47,6 +47,8 @@ crate::texts! {
     HERE_ALREADY = "it is here already";
     /// why Continue here is dim: the host is off or asleep
     ASLEEP = "asleep: its session may still be open";
+    /// why Continue here is dim: the host's machine is off the network
+    ASLEEP_OR_OFF = "asleep or off: its session may still be open";
     /// why Continue here is dim: the host missed an answer and is asked again
     NOT_ANSWERING_NOW = "not answering just now: its session may still be open";
     /// why Continue here is dim: the host answers, but a person must fix the connection first (its login, its key, its agent)
@@ -59,6 +61,8 @@ crate::texts! {
     SAVED_TO = "saved to ", "se guarda en ", "zapisywane w ";
     /// why an item is dim: the host answers but has no tmux server
     NO_SERVER = "no tmux server answers there", "allí no responde ningún servidor tmux", "żaden serwer tmux tam nie odpowiada";
+    /// {0}: the host
+    IS_ASLEEP = "{0} is asleep or off";
     /// {0}: the host
     IS_OFF = "{0} is off", "{0} está apagado", "{0} jest wyłączony";
     /// {0}: the host

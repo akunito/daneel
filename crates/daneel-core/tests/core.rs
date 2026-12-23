@@ -127,8 +127,14 @@ fn config_errors_name_the_key() {
         (r#"{"ssh":{"program":"-x"}}"#, "ssh.program"),
         (r#"{"tailscale":{"program":""}}"#, "tailscale.program"),
         (r#"{"tailscale":{"program":"-x"}}"#, "tailscale.program"),
-        (r#"{"tailscale":{"program":"bin/tailscale"}}"#, "tailscale.program"),
-        (r#"{"tailscale":{"program":"/opt/tailscale;"}}"#, "tailscale.program"),
+        (
+            r#"{"tailscale":{"program":"bin/tailscale"}}"#,
+            "tailscale.program",
+        ),
+        (
+            r#"{"tailscale":{"program":"/opt/tailscale;"}}"#,
+            "tailscale.program",
+        ),
         (r#"{"sync":{"command":""}}"#, "sync.command"),
         (r#"{"sync":{"command":"-x"}}"#, "sync.command"),
         (r#"{"sync":{"command":"bin/sync"}}"#, "sync.command"),

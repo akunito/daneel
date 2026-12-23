@@ -80,6 +80,19 @@ pub struct Settings {
     pub group_s: i64,
 }
 
+impl Settings {
+    /// Whether that minute of the day is in notify.quiet_hours.
+    pub fn quiet_at(&self, minute: u16) -> bool {
+        self.quiet.is_some_and(|(a, b)| {
+            if a <= b {
+                (a..b).contains(&minute)
+            } else {
+                minute >= a || minute < b
+            }
+        })
+    }
+}
+
 /// What the service tells the engine each poll.
 #[derive(Clone, Debug)]
 pub struct Input<'a> {
@@ -178,13 +191,7 @@ impl Engine {
 
     pub fn step(&mut self, input: &Input, s: &Settings) -> Option<Action> {
         self.pending = None;
-        let quiet = s.quiet.is_some_and(|(a, b)| {
-            if a <= b {
-                (a..b).contains(&input.minute)
-            } else {
-                input.minute >= a || input.minute < b
-            }
-        });
+        let quiet = s.quiet_at(input.minute);
         let eligible = |i: &Item| {
             s.on.contains(&i.kind) && !i.snoozed && !i.watched && !input.stale.contains(&i.host)
         };

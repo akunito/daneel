@@ -1074,6 +1074,10 @@ mod tests {
                 )
             };
             let (current, health) = match host {
+                "host-g" => (
+                    true,
+                    r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":1,"asleep_since":3600"#,
+                ),
                 "host-c" => (
                     true,
                     r#""ok":false,"error":{"code":"host_timeout","message":"no"},"age_ms":90000000"#,
@@ -1130,6 +1134,10 @@ mod tests {
         assert_eq!(
             said(&row("host-e", "claude", None, true)),
             is(&t::MUST_BE_FIXED)
+        );
+        assert_eq!(
+            said(&row("host-g", "claude", None, true)),
+            is(&t::ASLEEP_OR_OFF)
         );
         // a shell with an id on a host that does not answer: never offered
         assert_eq!(said(&row("host-c", "bash", Some(ID), true)), is(&t::ASLEEP));

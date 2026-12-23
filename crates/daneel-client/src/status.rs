@@ -36,6 +36,8 @@ pub(crate) struct HostStatus<'a> {
     pub tick: Option<i64>,
     /// Back from being down within the last 300 ms, in ui.motion full: the chip tinted green (board 24).
     pub back: bool,
+    /// Unix seconds: its machine is off the network since then; its chip says that in place of the retrying.
+    pub asleep: Option<i64>,
 }
 
 /// `!2 ✗1 ✓1 ⧗2 host-b ◐5m`: what waits for the user over all hosts, the most urgent first, then each host that does not answer. Blank: all is well.
@@ -552,6 +554,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let b = bar(&[ok("host-a"), ok("host-b")], None, true);
         let hosts = shown(&b.hosts);
@@ -592,6 +595,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let narrow = |h| plain(&at_width(&bar(&[h], Some("host-a"), true).hosts, 70));
         let gone = narrow(h(None, Some(&off), Some(Duration::from_secs(100_000))));
@@ -648,6 +652,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let line = plain(&bar(&[h], Some("host-a"), true).hosts);
         assert!(line.contains("equipos"), "{line}");
@@ -688,6 +693,7 @@ pub(crate) mod tests {
                 utc: 0,
                 tick: None,
                 back: false,
+                asleep: None,
             })
             .collect();
         let b = bar(&rows, Some("host-0"), true);
@@ -712,6 +718,7 @@ pub(crate) mod tests {
                 utc: 0,
                 tick: None,
                 back: false,
+                asleep: None,
             })
             .collect();
         let b = bar(&rows, Some("host-0"), true);
@@ -735,6 +742,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let gone = Error::new(Code::HostAuth, "x").human("y");
         let mut lost = ok("host-c", Counts::default());
@@ -807,6 +815,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: Some(1067),
             back: false,
+            asleep: None,
         };
         let drawn = |h: HostStatus| bar(&[h], None, true);
         let recent = drawn(h(&gone, Some(5)));
@@ -829,6 +838,36 @@ pub(crate) mod tests {
         }
     }
 
+    /// A host whose machine is off the network says since when, in place of the retrying, and nothing redraws it.
+    #[test]
+    fn a_host_asleep_says_since_when() {
+        let gone = Error::new(Code::HostTimeout, "x");
+        let h = |age| HostStatus {
+            host: "host-b",
+            label: "host-b",
+            counts: Some(Counts::default()),
+            rejected: 0,
+            panes: 1,
+            error: Some(&gone),
+            age: Some(Duration::from_secs(age)),
+            stale: Stale::DEFAULT,
+            down: Some(3700),
+            utc: 0,
+            tick: Some(3800),
+            back: false,
+            asleep: Some(3600),
+        };
+        for age in [5, 90_000] {
+            let drawn = bar(&[h(age)], None, true).hosts;
+            assert!(
+                drawn.contains("asleep or off since 01:00") && !drawn.contains('◐'),
+                "{drawn}"
+            );
+            assert!(!ticks(&h(age)));
+            assert!(line(&[h(age)]).contains("host-b ·"), "{}", line(&[h(age)]));
+        }
+    }
+
     /// Board 44: a setup gap is ⚠ with its word (no agent, version); the same code for a fault a retry may mend is ◐.
     #[test]
     fn a_setup_gap_is_for_a_person() {
@@ -848,6 +887,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: Some(1067),
             back: false,
+            asleep: None,
         };
         let drawn = |e| bar(&[h(e)], None, true);
         assert!(
@@ -889,6 +929,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let soon = Stale {
             after: Duration::from_secs(60),
@@ -928,6 +969,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let hostile = Error::new(Code::HostUnreachable, "#[fg=red]#(id) %H");
         let human = Error::new(Code::HostAuth, "x");
@@ -944,6 +986,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         for (hosts, want) in [
             (vec![], ""),
@@ -987,6 +1030,7 @@ pub(crate) mod tests {
                     utc: 0,
                     tick: None,
                     back: false,
+                    asleep: None,
                 }],
                 "host-c …",
             ),
@@ -1103,6 +1147,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let b = bar(
             &[h("host-a", "here"), h("host-b", "a,b}c")],
@@ -1140,6 +1185,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: None,
             back: false,
+            asleep: None,
         };
         let b = bar(&[h], Some("host-a"), true);
         assert!(
@@ -1304,6 +1350,7 @@ pub(crate) mod tests {
             utc: 3600,
             tick: None,
             back: false,
+            asleep: None,
         };
         let b = bar(
             &[
@@ -1418,6 +1465,7 @@ pub(crate) mod tests {
             utc: 0,
             tick: Some(1067),
             back: true,
+            asleep: None,
         };
         let b = bar(&[host(None, Some(c)), host(Some(&off), None)], None, true);
         let popup = crate::menu::settings_popup("daneel", "bar")

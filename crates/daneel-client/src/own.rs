@@ -2291,6 +2291,8 @@ mod tests {
             panes,
             rejected: 0,
             stale: Stale::DEFAULT,
+            asleep_since: None,
+            unanswered_since: None,
             down: None,
             missed: Vec::new(),
             ended: Vec::new(),

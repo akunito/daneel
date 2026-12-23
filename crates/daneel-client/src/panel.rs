@@ -86,6 +86,9 @@ pub struct HostPanes {
     pub stale: Stale,
     /// Since when it is down (unix seconds), as the bar's ◐ m:ss counts it: board 44's panel row "reconnecting 0:42".
     pub down: Option<i64>,
+    /// Unix seconds: its machine is off the network since then (tailscale.program), or it has not answered since the service started then.
+    pub asleep_since: Option<i64>,
+    pub unanswered_since: Option<i64>,
     /// Board 47: what the service showed as a toast or sent to the desktop for this host's panes and the person may have missed, newest
     /// first (the service's order).
     pub missed: Vec<Missed>,
@@ -438,6 +441,8 @@ fn host(v: &Value, stale: Stale) -> Option<HostPanes> {
         rejected: int(v, "rejected").map_or(0, |n| n as usize),
         stale,
         down: int(v, "down_at"),
+        asleep_since: int(v, "asleep_since"),
+        unanswered_since: int(v, "unanswered_since"),
         missed: Vec::new(),
         ended: Vec::new(),
         ended_since: 0,
@@ -501,6 +506,29 @@ mod tests {
     }
 
     #[test]
+    fn asleep_and_unanswered_cross_the_wire() {
+        let e = Error::new(Code::HostTimeout, "no answer").at("x");
+        let row = Row {
+            host: "host-a",
+            error: Some(&e),
+            reply: None,
+            age: None,
+            snoozed: Vec::new(),
+            asleep_since: Some(5),
+            unanswered_since: Some(7),
+        };
+        let wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT).to_string();
+        let v = daneel_json::parse(&wire).expect("JSON");
+        let Some(Answer::Hosts(h)) = from_wire(&v) else {
+            panic!("{wire}");
+        };
+        assert_eq!(
+            (h[0].asleep_since, h[0].unanswered_since),
+            (Some(5), Some(7))
+        );
+    }
+
+    #[test]
     fn what_goes_in_comes_out() {
         let line = |id: u32, session: &str, state: &str| {
             let f = [
@@ -537,6 +565,8 @@ mod tests {
             reply,
             age: reply.map(|_| Duration::from_millis(1500)),
             snoozed: Vec::new(),
+            asleep_since: None,
+            unanswered_since: None,
         };
         // The first host's pane 5 is snoozed until then; in its session group it is the same pane twice.
         let rows = [
@@ -802,6 +832,8 @@ mod tests {
             reply: None,
             age: None,
             snoozed: Vec::new(),
+            asleep_since: None,
+            unanswered_since: None,
         };
         let mut wire = to_wire([(row, true, vec![], None)].into_iter(), Stale::DEFAULT);
         let Some(Answer::Hosts(h)) = from_wire(&wire) else {

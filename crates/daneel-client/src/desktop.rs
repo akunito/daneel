@@ -354,6 +354,20 @@ impl Desktop {
     }
 }
 
+/// A notification that only says something: no button, nothing to close or replace, so nothing waits for it.
+pub fn plain(title: &str) -> Result<(), String> {
+    let mut c = Command::new("notify-send");
+    c.args(notify_send(title, "", false, None, &[]));
+    match daneel_transport::run(&mut c, DEADLINE, 4096) {
+        Ok(f) if f.status.success() => Ok(()),
+        Ok(f) => Err(format!(
+            "notify-send: {}",
+            String::from_utf8_lossy(&f.stderr).trim()
+        )),
+        Err(e) => Err(format!("notify-send: {e:?}")),
+    }
+}
+
 /// The service is on its way out: nothing more is shown, and what is being shown is waited for (audit B3: a stop while notify-send had not
 /// said its id yet closed nothing, and a Show could follow the close).
 #[derive(Default)]

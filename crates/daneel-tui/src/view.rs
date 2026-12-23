@@ -2823,6 +2823,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_host_asleep_or_never_answered_says_so_in_its_line() {
+        for (field, said) in [
+            (
+                "asleep_since",
+                "host-b · asleep or off since 01:00 · no answer",
+            ),
+            (
+                "unanswered_since",
+                "host-b ◐ not answered since the service started at 01:00 · no answer",
+            ),
+        ] {
+            let answer = format!(
+                r#"{{"hosts":[{}]}}"#,
+                host("host-b", false, &[pane(1, 1, r#""done""#)]).replace(
+                    r#""current":true"#,
+                    &format!(r#""current":true,"{field}":3600"#)
+                )
+            );
+            let t = text(&mut with(&answer), 100, 24);
+            assert!(t.contains(said), "{t}");
+        }
+    }
+
     /// Audit (board 48): a page is the list's rows; under 56 columns a queue pane is two of them, so PageDown moves half as many panes.
     #[test]
     fn a_page_is_rows() {

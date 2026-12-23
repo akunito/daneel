@@ -18,6 +18,9 @@ pub(crate) struct Row<'a> {
     /// Asks that a snooze of the service holds off, each pane once, and when it ends (Unix time): still listed, not counted (as on the bar), and
     /// said apart. None without the service.
     pub snoozed: Vec<(u32, i64)>,
+    /// Unix seconds: asleep or off since then, or not answered since the service started then. None without the service.
+    pub asleep_since: Option<i64>,
+    pub unanswered_since: Option<i64>,
 }
 
 /// Every pane of every enabled host. A host without a tmux server is not a failure here: it has no panes.
@@ -31,6 +34,8 @@ pub fn list(config: &Config, runtime: Option<&Path>) -> Result<Report, Error> {
             reply: a.as_ref().ok(),
             age: a.as_ref().ok().map(|_| Duration::ZERO),
             snoozed: Vec::new(),
+            asleep_since: None,
+            unanswered_since: None,
         })
         .collect();
     Ok(render(&rows, Source::Hosts))
@@ -44,6 +49,15 @@ pub(crate) fn render(rows: &[Row], source: Source) -> Report {
     for row in rows {
         if let Some(e) = row.error {
             let _ = writeln!(text, "{}  -  {e}", row.host);
+        }
+        for (since, words) in [
+            (row.asleep_since, &daneel_i18n::client::ASLEEP_SINCE),
+            (row.unanswered_since, &daneel_i18n::client::UNANSWERED_SINCE),
+        ] {
+            if let Some(t) = since {
+                let at = crate::clock::hm(t.max(0) as u64, crate::clock::utc_offset_cached());
+                let _ = writeln!(text, "{}  -  {}", row.host, words.fill(&[&at]));
+            }
         }
         // An older answer is shown, but what its agents wait for is no longer known to be true.
         if let Some(r) = row.reply {
@@ -76,6 +90,14 @@ pub(crate) fn host_json(row: &Row, counts: bool) -> Vec<(String, Value)> {
     ];
     if let Some(e) = row.error {
         o.push(("error".to_owned(), e.to_json()));
+    }
+    for (key, since) in [
+        ("asleep_since", row.asleep_since),
+        ("unanswered_since", row.unanswered_since),
+    ] {
+        if let Some(t) = since {
+            o.push((key.to_owned(), Value::Int(t)));
+        }
     }
     if let Some(r) = row.reply {
         let age = row
@@ -283,6 +305,8 @@ mod tests {
             reply: Some(&reply),
             age: Some(Duration::ZERO),
             snoozed: (5..5 + n).map(|p| (p, 1000 + i64::from(p))).collect(),
+            asleep_since: None,
+            unanswered_since: None,
         };
         let counts = |rows: &[Row]| {
             let v = render(rows, Source::Service).json;

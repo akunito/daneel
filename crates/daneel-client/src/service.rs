@@ -1,6 +1,7 @@
 //! `daneel client run`: polls every host, serves the last answers on a private socket and, if told to, keeps the status line of the local tmux
 //! server up to date. It never changes anything on a host.
 
+use crate::asleep;
 use crate::bar;
 use crate::list::{Row, render};
 use crate::panel;
@@ -54,6 +55,10 @@ struct Toasting {
     missed: Mutex<crate::missed::List>,
     /// Continue here's: the sessions seen to end (ended.rs). A leaf lock, as `missed`.
     ended: Mutex<crate::ended::List>,
+    /// Unix seconds: what a host that has not answered yet says it since.
+    started: i64,
+    /// Hosts that went silent while sessions worked, for the notification thread: the host's place, and what to say. Quiet hours keep them.
+    silent: Mutex<Vec<(usize, String)>>,
 }
 
 impl Toasting {
@@ -138,6 +143,10 @@ struct State {
     /// Board 44: a person must fix it, so it is not polled; tried again every reconnect.parked_recheck_s, and after a poke, a resume or a
     /// change of the ssh files (ANSWER d5a-park (b)). What it said last holds meanwhile.
     parked: bool,
+    /// tailscale.program said the host's machine is off the network at a failed poll: the unix time of that one. Until an answer.
+    asleep: Option<i64>,
+    /// It has not answered since this service started, and tailscale.program is set and runs: that start. No "lost" of it.
+    unanswered: Option<i64>,
     /// Asks taken off the queue for a while (board Legend: "◷ 15 m snoozed · off the queue, still shown"). Here, in this machine's service: the
     /// agents of other machines are read-only (DECISION snooze-scope (a)). Each one ends at its time, or as soon as its pane no longer asks.
     snoozed: Vec<Snooze>,
@@ -205,6 +214,29 @@ fn held(r: &Reply, snoozed: &[Snooze], now: i64) -> Vec<(u32, i64)> {
     out
 }
 
+/// A host whose machine is off the network is tried no more often than this.
+const ASLEEP_RETRY: Duration = Duration::from_secs(120);
+
+fn retry_wait(wait: Duration, asleep: bool) -> Duration {
+    if asleep { wait.max(ASLEEP_RETRY) } else { wait }
+}
+
+/// The sessions of an answer that work or ask, each pane once (a session group lists it in each session).
+fn busy(r: &Reply) -> usize {
+    let is = |p: &daneel_proto::Pane| {
+        matches!(
+            AgentState::from_wire(&p.state),
+            Some(AgentState::Working | AgentState::Blocked(_))
+        )
+    };
+    let first = |i: usize, id| !r.panes[..i].iter().any(|q| q.pane_id == id);
+    r.panes
+        .iter()
+        .enumerate()
+        .filter(|&(i, p)| is(p) && first(i, p.pane_id))
+        .count()
+}
+
 /// How old an answer may be and still hold: one poll and its timeout; for a host that fails, plus the longest wait before it is tried again.
 #[derive(Clone, Copy)]
 struct Limit {
@@ -220,6 +252,9 @@ impl State {
             // its last try is minutes ago on purpose
             (Some((_, at)), _) if self.parked => {
                 now.saturating_sub(*at) <= limit.answer + limit.parked
+            }
+            (Some((_, at)), _) if self.asleep.is_some() => {
+                now.saturating_sub(*at) <= limit.answer + limit.retry.max(ASLEEP_RETRY)
             }
             // Retried at ever longer intervals.
             (Some((_, at)), _) => now.saturating_sub(*at) <= limit.answer + limit.retry,
@@ -304,6 +339,8 @@ pub fn serve(
         news: Mutex::new(Vec::new()),
         missed: Mutex::new(crate::missed::List::default()),
         ended: Mutex::new(crate::ended::List::new(unix_now())),
+        started: unix_now(),
+        silent: Mutex::new(Vec::new()),
     };
     // the notification's, and the bar's
     let (leaving, bar_leaving) = (
@@ -368,10 +405,10 @@ pub fn serve(
                 )
             });
         }
-        for (host, state) in hosts.iter().zip(&states) {
+        for (at, (host, state)) in hosts.iter().zip(&states).enumerate() {
             let (agents, log, changed, toasting) = (&agents, &log, &changed, &toasting);
             start(s, log, &host.name, move || {
-                watch(config, agents, host, state, changed, log, toasting)
+                watch(config, agents, (at, host), state, changed, log, toasting)
             });
         }
         loop {
@@ -545,6 +582,7 @@ fn keep_bar(
                 // as status::ticks: a host that answered lately and that a retry may bring back (not each host down, audit D3d)
                 let ticks = ticking
                     && s.misses >= 2
+                    && s.asleep.is_none()
                     && s.error.as_ref().is_some_and(|(e, _)| !e.needs_person())
                     && s.last
                         .as_ref()
@@ -635,6 +673,8 @@ fn keep_notify(
             );
         }
         let unix = unix_now();
+        let minute = ((unix + crate::clock::utc_offset_cached()).rem_euclid(86_400) / 60) as u16;
+        tell_silent(&settings, minute, states, toasting, leaving, log);
         // nothing waits and nothing is shown: tmux is not asked (audit: a list-clients each second for nothing)
         if !engine.open() && !anything_waits(states) {
             std::thread::sleep(Duration::from_secs(1));
@@ -649,7 +689,6 @@ fn keep_notify(
             .iter()
             .any(|&(focused, at)| focused && unix - at < i64::from(n.delay_s));
         let (items, stale) = waiting(config, hosts, states, unix, typing);
-        let minute = ((unix + crate::clock::utc_offset_cached()).rem_euclid(86_400) / 60) as u16;
         let input = Input {
             items: &items,
             stale: &stale,
@@ -712,6 +751,38 @@ fn keep_notify(
             lock(log).event(level, ev, &[("id", v)]);
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// A host that went silent while sessions worked: a notification of its own, without buttons, at once; in quiet hours when they end, if
+/// it is still silent.
+fn tell_silent(
+    settings: &daneel_infra::notify::Settings,
+    minute: u16,
+    states: &[Mutex<State>],
+    toasting: &Toasting,
+    leaving: &crate::desktop::Leaving,
+    log: &Log,
+) {
+    let due: Vec<(usize, String)> = {
+        let mut silent = lock(&toasting.silent);
+        if silent.is_empty() {
+            return;
+        }
+        silent.retain(|(at, _)| lock(&states[*at]).asleep.is_some());
+        if settings.quiet_at(minute) {
+            return;
+        }
+        std::mem::take(&mut *silent)
+    };
+    for (_, said) in due {
+        if let Err(why) = leaving.unless(Ok(()), || crate::desktop::plain(&said)) {
+            lock(log).event(
+                Level::Warn,
+                "notify.failed",
+                &[("id", Value::from(why.as_str()))],
+            );
+        }
     }
 }
 
@@ -977,7 +1048,7 @@ impl Changed {
 fn watch(
     config: &Config,
     agents: &Agents,
-    host: &Host,
+    (at, host): (usize, &Host),
     state: &Mutex<State>,
     changed: &Changed,
     log: &Log,
@@ -1068,6 +1139,8 @@ fn watch(
                     // a host that answers needs no poke
                     poke: false,
                     parked: false,
+                    asleep: None,
+                    unanswered: None,
                 };
                 person = None;
                 drop(held);
@@ -1081,8 +1154,20 @@ fn watch(
                 interval.saturating_sub(now - start)
             }
             Err(e) => {
-                let mut held = lock(state);
                 let human = e.needs_person();
+                // before the state is locked: two programs run. Only an ssh poll's failure that waiting may mend, and until the hint holds
+                let hint = match &config.tailscale_program {
+                    Some(p)
+                        if !host.local && !human && {
+                            let s = lock(state);
+                            s.asleep.is_none() && !s.parked
+                        } =>
+                    {
+                        Some(asleep::ask(p, config, &host.ssh))
+                    }
+                    _ => None,
+                };
+                let mut held = lock(state);
                 let was = held.error.as_ref().map(|(e, _)| (e.code, e.needs_person()));
                 person = person_since(person, &e, now);
                 let parked_before = held.parked;
@@ -1128,10 +1213,36 @@ fn watch(
                 } else {
                     held.error = Some((e, since_boot()));
                 }
+                // a host that says what a person must fix is on
+                if human {
+                    held.asleep = None;
+                    held.unanswered = None;
+                }
+                match hint {
+                    Some(asleep::Hint::Offline) => {
+                        held.asleep = Some(unix_now());
+                        held.unanswered = None;
+                        let sessions = held.last.as_ref().map_or(0, |(r, _)| busy(r));
+                        if sessions > 0 {
+                            let said = daneel_i18n::client::WENT_SILENT
+                                .fill(sessions as u64, &[&host.name, &sessions])
+                                .to_string();
+                            host_toast(toasting, '◐', &host.name, &said);
+                            if config.notify.desktop {
+                                lock(&toasting.silent).push((at, said));
+                            }
+                        }
+                    }
+                    Some(asleep::Hint::No) if held.last.is_none() => {
+                        held.unanswered = Some(toasting.started);
+                    }
+                    Some(asleep::Hint::Missing) => held.unanswered = None,
+                    _ => {}
+                }
                 held.misses = held.misses.saturating_add(1);
                 if held.misses == 2 && !blip {
                     held.down = Some(unix_now());
-                    if !human {
+                    if !human && held.asleep.is_none() && held.unanswered.is_none() {
                         held.lost = true;
                         host_toast(
                             toasting,
@@ -1143,13 +1254,16 @@ fn watch(
                         );
                     }
                 }
-                let parked = held.parked;
+                let (parked, asleep) = (held.parked, held.asleep.is_some());
                 drop(held);
                 if parked {
                     reconnect.parked
                 } else {
                     // Never more often than a host that works.
-                    backoff.bad().max(interval.saturating_sub(now - start))
+                    retry_wait(
+                        backoff.bad().max(interval.saturating_sub(now - start)),
+                        asleep,
+                    )
                 }
             }
         };
@@ -1347,7 +1461,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
     // `date +%z` only while a host is down, which is when a time is shown
-    let utc = if held.iter().any(|s| s.down.is_some()) {
+    let utc = if held.iter().any(|s| s.down.is_some() || s.asleep.is_some()) {
         crate::clock::utc_offset_cached()
     } else {
         0
@@ -1367,7 +1481,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 error: s
                     .error
                     .as_ref()
-                    .filter(|(e, _)| s.misses >= 2 || e.needs_person())
+                    .filter(|(e, _)| s.misses >= 2 || s.asleep.is_some() || e.needs_person())
                     .map(|(e, _)| e),
                 age: s.last.as_ref().map(|(_, at)| now.saturating_sub(*at)),
                 stale: crate::Stale::of(config),
@@ -1376,6 +1490,7 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
                 tick: (config.bar.motion != daneel_core::config::Motion::Off).then(unix_now),
                 back: config.bar.motion == daneel_core::config::Motion::Full
                     && s.back.is_some_and(|b| b.elapsed() < BACK_TINT),
+                asleep: s.asleep,
             }
         })
         .collect();
@@ -1996,6 +2111,8 @@ fn row<'a>(host: &'a Host, state: &'a State, now: Duration) -> Row<'a> {
             .last
             .as_ref()
             .map_or_else(Vec::new, |(r, _)| held(r, &state.snoozed, unix_now())),
+        asleep_since: state.asleep,
+        unanswered_since: state.unanswered,
     }
 }
 
@@ -2273,6 +2390,67 @@ pub fn status_line(config: &Config, runtime: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_asleep_host_is_tried_no_more_than_every_two_minutes() {
+        let s = Duration::from_secs;
+        assert_eq!(retry_wait(s(1), true), s(120));
+        assert_eq!(retry_wait(s(300), true), s(300));
+        assert_eq!(retry_wait(s(1), false), s(1));
+    }
+
+    /// Current while the hint holds, past what a failing host's waits would give.
+    #[test]
+    fn an_asleep_host_stays_current() {
+        let limit = Limit {
+            answer: Duration::from_secs(8),
+            retry: Duration::from_secs(10),
+            parked: Duration::from_secs(600),
+        };
+        let mut state = State {
+            error: Some((Error::new(Code::HostTimeout, "x"), Duration::from_secs(100))),
+            ..State::default()
+        };
+        assert!(!state.is_current(Duration::from_secs(200), limit));
+        state.asleep = Some(1);
+        assert!(state.is_current(Duration::from_secs(228), limit));
+        assert!(!state.is_current(Duration::from_secs(229), limit));
+    }
+
+    /// Working and asking panes, each once: a session group lists a pane in each of its sessions.
+    #[test]
+    fn what_counts_as_busy() {
+        let line = |id: u32, session: &str, state: &str| {
+            let f = [
+                session,
+                "1",
+                "@7",
+                &format!("%{id}"),
+                "w",
+                "claude",
+                state,
+                "",
+                "",
+                "1",
+                "1",
+                "0",
+                "17",
+                "/tmp/x",
+                "t",
+            ];
+            f.iter().fold("Pn".to_owned(), |l, f| format!("{l}\x1f{f}"))
+        };
+        let text = format!(
+            "DANEEL 1 0 hello UP 42 99 3.7b\n{}\n{}\n{}\n{}\n{}\nEND n\n",
+            line(1, "s", "busy"),
+            line(1, "twin", "busy"),
+            line(2, "s", "ask"),
+            line(3, "s", "done"),
+            line(4, "s", "")
+        );
+        let reply = daneel_proto::parse(text.as_bytes(), "n").expect("parses");
+        assert_eq!(busy(&reply), 2);
+    }
+
     /// A press on a button of a notification whose item has left (answered, snoozed, another server, another host) finds it so.
     #[test]
     fn an_item_that_has_left_is_not_waiting() {
@@ -2303,6 +2481,8 @@ mod tests {
             panes: vec![pane(state, snoozed)],
             rejected: 0,
             stale: crate::Stale::DEFAULT,
+            asleep_since: None,
+            unanswered_since: None,
             down: None,
             missed: Vec::new(),
             ended: Vec::new(),
@@ -2709,6 +2889,8 @@ mod tests {
             news: Mutex::new(Vec::new()),
             missed: Mutex::new(crate::missed::List::default()),
             ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
         };
         let item = |pane: u32| daneel_infra::notify::Item {
             key: crate::missed::item_key("host-a", (42, 99), pane),
@@ -2781,6 +2963,8 @@ mod tests {
             news: Mutex::new(Vec::new()),
             missed: Mutex::new(crate::missed::List::default()),
             ended: Mutex::new(crate::ended::List::new(0)),
+            started: 0,
+            silent: Mutex::new(Vec::new()),
         };
         let states = [Mutex::new(State {
             last: Some((reply(42, 99, "blocked:permission"), since_boot())),
