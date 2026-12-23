@@ -1663,7 +1663,11 @@ impl Panel {
             0
         } else {
             pair(&filter, "filter") + 3
-        } + if note.is_empty() { 0 } else { note.len() + 3 };
+        } + if note.is_empty() {
+            0
+        } else {
+            columns(note) + 3
+        };
         let all = x + used + more <= w;
         let mut first = x == 1;
         let mut one = |f: &mut Frame, x: usize, k: &str, label: &str| {

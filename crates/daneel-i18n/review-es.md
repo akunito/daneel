@@ -12,7 +12,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | CONTINUE_HERE | Continue here | Continuar aquí | row menu (panel: . or right click on a row) |
 | RENAME | Rename… | Renombrar… | row menu (panel: . or right click on a row) |
 | MARK_SEEN | Mark seen | Marcar visto | row menu (panel: . or right click on a row) |
-| UNSNOOZE | Unsnooze | Dejar de posponer | row menu (panel: . or right click on a row) |
+| UNSNOOZE | Unsnooze | Reanudar | row menu (panel: . or right click on a row) |
 | SNOOZE | Snooze {0} m | Posponer {0} min | row menu (panel: . or right click on a row): {0}: minutes |
 | EXPORT_AS | Export as ▸ | Exportar como ▸ | row menu (panel: . or right click on a row) |
 | EXPORT | Export | Exportar | row menu (panel: . or right click on a row): before ": why", when an export cannot start |
@@ -64,7 +64,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | OFF | off | apagado | row menu (panel: . or right click on a row): the Host submenu's and the row menu's title: its state (the host does not answer) |
 | SNOOZED | snoozed | pospuesto | row menu (panel: . or right click on a row): the row menu's title, after the pane: it is snoozed |
 | ITEM_WHY | {0}: {1} | {0}: {1} | row menu (panel: . or right click on a row): "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way |
-| DO_IT | do it | hacerlo | row menu (panel: . or right click on a row): the footer while the menu is open: ⏎ … |
+| DO_IT | do it | ejecutar | row menu (panel: . or right click on a row): the footer while the menu is open: ⏎ … |
 | CHOOSE | choose | elegir | row menu (panel: . or right click on a row): the footer while the menu is open: ↑↓ … |
 | BACK_TO_LIST | back to the list | a la lista | row menu (panel: . or right click on a row): the footer while the menu is open: esc … |
 | BACK_TO_MENU | back to the menu | al menú | row menu (panel: . or right click on a row): the footer while a submenu is open: esc … |
@@ -80,17 +80,17 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | MOVE | move | mover | help (panel: ?) |
 | FIRST_LAST | first · last | primero · último | help (panel: ?) |
 | OTHER_HOST | other host | otro equipo | help (panel: ?) |
-| DO_IT_OPEN_HERE | do it · open here | hacerlo · abrir aquí | help (panel: ?) |
+| DO_IT_OPEN_HERE | do it · open here | ejecutar · abrir aquí | help (panel: ?) |
 | CLOSE_BACK | close, back · C-c | cerrar, atrás · C-c | help (panel: ?) |
 | CLOSE_BACK_ESC | close, back · {0}, C-c | cerrar, atrás · {0}, C-c | help (panel: ?): {0}: the other close keys, joined with ", " (esc is written first) |
 | FILTER | filter | filtrar | help (panel: ?) |
 | MENU_OF_THIS_ROW | menu of this row | menú de esta fila | help (panel: ?) |
 | COMMAND_PALETTE | command palette | paleta de órdenes | help (panel: ?) |
-| PICK_A_HOST | pick a host, pane, link… | elige equipo, panel… | help (panel: ?): the help's words column is 27 cells at its narrowest (three columns of 38, a key column of 10): written for it |
+| PICK_A_HOST | pick a host, pane, link… | elegir equipo, panel… | help (panel: ?): the help's words column is 27 cells at its narrowest (three columns of 38, a key column of 10): written for it |
 | THIS_SCREEN | this screen | esta pantalla | help (panel: ?) |
-| STATES_ORDER | asks → errors → done → working → all | pregunta → errores → terminado → trabajando → todo | help (panel: ?) |
+| STATES_ORDER | asks → errors → done → working → all | pregunta → errores → hecho → en curso → todo | help (panel: ?) |
 | NEXT_NEEDS_PREFIX | next that needs you (prefix a) | siguiente pendiente (prefijo a) | help (panel: ?) |
-| BACK_WHERE_BEGAN | back where it began (prefix b) | volver al inicio (prefijo b) | help (panel: ?) |
+| BACK_WHERE_BEGAN | back where it began (prefix b) | volver atrás (prefijo b) | help (panel: ?) |
 | MISSED_NOTIFICATIONS | missed notifications | avisos perdidos | help (panel: ?) |
 | UNDO_LAST | undo the last snooze, seen, rename | deshacer lo último: posponer, visto, renombrar | help (panel: ?) |
 | VIEW_ONLY_I_TYPES | view only · i types into it | solo ver · i escribe en él | help (panel: ?) |
@@ -98,10 +98,9 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | MOVE_TO_HELP | move to ▸ | mover a ▸ | help (panel: ?) |
 | FORK_HERE_HELP | fork here | bifurcar aquí | help (panel: ?) |
 | CONTINUE_HERE_HELP | continue here | continuar aquí | help (panel: ?) |
-| TAKE_IT_OVER | take it over here | quedártela aquí | help (panel: ?) |
+| TAKE_IT_OVER | take it over here | tomar el control aquí | help (panel: ?) |
 | RENAME_KEY | rename | renombrar | help (panel: ?) |
 | MARK_SEEN_KEY | mark seen | marcar visto | help (panel: ?) |
-| SNOOZE_UNSNOOZE | snooze · unsnooze | posponer · dejar de posponer | help (panel: ?) |
 | SNOOZE_M | snooze {0} m · unsnooze | posponer {0} min · reanudar | help (panel: ?): {0}: minutes |
 | EXPORT_AS_HELP | export as ▸ | exportar como ▸ | help (panel: ?) |
 | COPY_KEY | copy | copiar | help (panel: ?) |
@@ -130,10 +129,10 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | RAW_LINES_WRAP | raw · lines · wrap · follow | crudo · líneas · ajuste · seguir | help (panel: ?): a viewer not built yet, drawn dim: cut at its edge, its first words stay |
 | DANEEL_PANEL | daneel panel | panel de daneel | help (panel: ?) |
 | NEXT_NEEDS | next that needs you | siguiente que te necesita | help (panel: ?) |
-| BACK | back | atrás | help (panel: ?) |
+| BACK | back | volver | help (panel: ?) |
 | MENU_OF_THIS_TAB | menu of this tab | menú de esta pestaña | help (panel: ?) |
 | PREFIX_NOT_BOUND | {0} · not bound | {0} · sin asignar | help (panel: ?): {0}: the word of the prefix key |
-| PREFIX_TAKEN | {0} · taken | {0} · ocupada | help (panel: ?): {0}: the word of the prefix key |
+| PREFIX_TAKEN | {0} · taken | {0} · en uso | help (panel: ?): {0}: the word of the prefix key |
 | SPLIT | split | dividir | help (panel: ?): what split-window / splitw is called here, in the prefix table |
 | NEW_TAB | new tab | pestaña nueva | help (panel: ?) |
 | NEXT | next | siguiente | help (panel: ?) |
@@ -141,8 +140,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | LAST_TAB | last tab | última pestaña | help (panel: ?) |
 | A_TAB | a tab | una pestaña | help (panel: ?) |
 | RENAME_CMD | rename | renombrar | help (panel: ?) |
-| KILL_TAB | kill tab | cerrar pestaña | help (panel: ?) |
-| KILL_PANE | kill pane | cerrar panel | help (panel: ?) |
+| KILL_TAB | kill tab | matar pestaña | help (panel: ?) |
+| KILL_PANE | kill pane | matar panel | help (panel: ?) |
 | PANES | panes | paneles | help (panel: ?) |
 | RESIZE | resize | redimensionar | help (panel: ?) |
 | SWAP | swap | intercambiar | help (panel: ?) |
@@ -153,7 +152,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | RELOAD | reload | recargar | help (panel: ?) |
 | SESSIONS | sessions | sesiones | help (panel: ?) |
 | DETACH | detach | desconectar | help (panel: ?) |
-| PROMPT | prompt | aviso de comandos | help (panel: ?) |
+| PROMPT | prompt | línea de órdenes | help (panel: ?) |
 | BREAK_PANE | break pane | separar panel | help (panel: ?) |
 | JOIN_PANE | join pane | unir panel | help (panel: ?) |
 | PANE_BACK_IN_SIGHT | the selected pane is back in sight: do it there | el panel seleccionado vuelve a estar a la vista: hazlo allí | help (panel: ?) |
@@ -164,35 +163,35 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | MOUSE | mouse  | ratón  | help (panel: ?): the label before the mouse hints, with its space |
 | MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | clic: recuentos → panel por estado · ficha → panel por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
 | LEGEND | legend  | leyenda  | help (panel: ?): the label before the legend, with its space |
-| LEGEND_ASKS | asks | pregunta | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_ERROR | error | error | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_DONE | done | terminado | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_WORKING | working | trabajando | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_SNOOZED | snoozed | pospuesto | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_ONLINE | online | en línea | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_RECONNECTING | reconnecting | reconectando | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_OFF | off | apagado | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_PERSON_MUST_FIX | a person must fix it | necesita que intervengas | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_ASKS | asks | pregunta | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_ERROR | error | error | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_DONE | done | hecho | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_WORKING | working | en curso | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_SNOOZED | snoozed | pospuesto | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_ONLINE | online | en línea | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_RECONNECTING | reconnecting | reconectando | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_OFF | off | apagado | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_PERSON_MUST_FIX | a person must fix it | arréglalo tú | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
 | FIND_PROMPT | find a key or what it does | busca una tecla o lo que hace | help (panel: ?): the find field's placeholder, under the help's title |
 | FOOT_BACK | back | atrás | help (panel: ?): the help's footer, after esc |
 | FOOT_FIND | find | buscar | help (panel: ?): the help's footer, after / |
-| FOOT_DO_IT | on a found row: do it | ejecuta lo hallado | help (panel: ?): the help's footer, after ⏎: Enter on a row the find found does what that key does |
-| FOOT_FOUND | the found ones | las halladas | help (panel: ?): the help's footer while finding, after ↑↓ |
+| FOOT_DO_IT | on a found row: do it | ejecutar resultado | help (panel: ?): the help's footer, after ⏎: Enter on a row the find found does what that key does |
+| FOOT_FOUND | the found ones | resultados | help (panel: ?): the help's footer while finding, after ↑↓ |
 | FOOT_CLEAR | clear | borrar | help (panel: ?): the help's footer while finding, after esc: empties the find |
 | FOOT_ONE_MEANING | one meaning per key on every surface | cada tecla hace lo mismo en todas partes | help (panel: ?): the help's footer, at its right when there is room for all of it |
-| HELP_TITLE | keys · preset {0} · keys check: {1} | teclas · perfil {0} · {1} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS (its count and word) |
-| HELP_TITLE_TAKEN | keys · preset {0} · keys check: {1}, {2} | teclas · perfil {0} · {1}, {2} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS, {2} TAKEN (each its count and word) |
+| HELP_TITLE | keys · preset {0} · keys check: {1} | teclas · preajuste {0} · {1} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS (its count and word) |
+| HELP_TITLE_TAKEN | keys · preset {0} · keys check: {1}, {2} | teclas · preajuste {0} · {1}, {2} | help (panel: ?): the help's title: {0} the keys preset, {1} CONFLICTS, {2} TAKEN (each its count and word) |
 | CONFLICTS | {0} conflict / {0} conflicts | {0} conflicto / {0} conflictos | help (panel: ?): the help's title: how many keys collide (by the count: 1 / other) |
-| TAKEN | {0} taken / {0} taken | {0} ocupada / {0} ocupadas | help (panel: ?): the help's title: how many of Daneel's prefix keys another binding took (by the count: 1 / other) |
+| TAKEN | {0} taken / {0} taken | {0} en uso / {0} en uso | help (panel: ?): the help's title: how many of Daneel's prefix keys another binding took (by the count: 1 / other) |
 | NEXT_THAT_NEEDS_YOU | Next that needs you | Siguiente que te necesita | command palette |
 | BACK_TO_PREVIOUS | Back to the previous place | Volver al sitio anterior | command palette |
 | DANEEL_PANEL_ACTION | Daneel panel | Panel de daneel | command palette |
 | NEW_SESSION | New session… | Nueva sesión… | command palette |
 | SETTINGS | Settings… | Ajustes… | command palette |
 | PANEL_ASKS | Panel: only what asks | Panel: solo lo que pregunta | command palette |
-| PANEL_FAILED | Panel: only what failed | Panel: solo lo que falló | command palette |
-| PANEL_DONE | Panel: only what is done | Panel: solo lo terminado | command palette |
-| PANEL_WORKING | Panel: only what works | Panel: solo lo que trabaja | command palette |
+| PANEL_FAILED | Panel: only what failed | Panel: solo lo que ha fallado | command palette |
+| PANEL_DONE | Panel: only what is done | Panel: solo lo hecho | command palette |
+| PANEL_WORKING | Panel: only what works | Panel: solo lo que está en curso | command palette |
 | KIND_ACTION | action | acción | command palette: a kind's name, in the row's right tail and the closest line |
 | KIND_SESSION | session | sesión | command palette |
 | KIND_HOST | host | equipo | command palette |
@@ -206,17 +205,18 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NOTHING_TO_RUN | nothing to run | nada que ejecutar | command palette |
 | COUNT | {0} of {1} | {0} de {1} | command palette: {0}: how many are shown, {1}: how many there are |
 | PALETTE_TITLE | palette | paleta | command palette: the popup's title |
-| NARROW | narrow with a first character: | empieza por: | command palette: before "> actions @ hosts # sessions": what the first character typed narrows to |
+| NARROW | narrow with a first character: | primer carácter: | command palette: before "> actions @ hosts # sessions": what the first character typed narrows to |
 | RUN | run | ejecutar | command palette |
 | SELECT | select | elegir | command palette |
 | COMPLETE | complete | completar | command palette |
 | CLOSE | close | cerrar | command palette: the footer's last hint: dropped whole where a translation leaves no room for it (esc closes, as everywhere) |
 | RANKED | ranked by match, then by how often and how lately you used it | por coincidencia, luego por uso frecuente y reciente | command palette |
 | NOTHING_MATCHES | nothing matches | no hay coincidencias | command palette |
-| NOTHING_MATCHES_OPEN | Nothing matches  | Sin coincidencias  | command palette: before the typed text in quotes, with its space |
-| CLOSEST | closest  | el más cercano  | command palette: the label before the closest match, with its space |
+| NOTHING_MATCHES_OPEN | Nothing matches " | Nada coincide con " | command palette: before the typed text, with its opening quote |
+| NOTHING_MATCHES_CLOSE | ". | ". | command palette: after the typed text: its closing quote and the full stop |
+| CLOSEST | closest  | lo más parecido  | command palette: the label before the closest match, with its space |
 | KIND_WHY | {0} · {1} | {0} · {1} | command palette: "kind · why", when the closest cannot be run (both are texts of this table) |
-| SELECTS_CLOSEST | selects the closest ·  | elige el más cercano ·  | command palette: the line under the closest match, with its separator |
+| SELECTS_CLOSEST | selects the closest ·  | elige lo más parecido ·  | command palette: the line under the closest match, with its separator |
 | CLOSES | closes | cierra | command palette |
 | NO_OTHER_HOST | no other host is configured · daneel init --detect | no hay otro equipo configurado · daneel init --detect | command palette: the command is a name: daneel init --detect |
 | TABS_FROM_SERVICE | tabs come from the service · {0} | las pestañas vienen del servicio · {0} | command palette: {0}: why the service has no tabs |
@@ -226,3 +226,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NEW_SESSION_ON_HOST | New session on {0} | Nueva sesión en {0} | command palette: {0}: the host |
 | HOSTS_NOT_READ | {0} host not read yet / {0} hosts not read yet | {0} equipo aún sin leer / {0} equipos aún sin leer | command palette: under 'nothing matches': {0} hosts the service has not read yet, where a session may be (by the count: 1 / other) |
 | HEALTH_OK | answers · {0} pane / answers · {0} panes | responde · {0} panel / responde · {0} paneles | command palette: a host's row, at its right: it answers, with {0} panes (by the count: 1 / other) |
+| SLID | what was selected left the list: press again for this one | lo elegido ha salido de la lista: vuelve a pulsar para este | shared (panel, menus, palette, settings): a brief message: the selected row moved between the key and what it does, so nothing was done |
+| NO_HOST_ANSWERED | no host has answered yet | aún no ha respondido ningún equipo | shared (panel, menus, palette, settings): where nothing waits only because no host has answered since the service started (palette, panel, menus) |
+| NO_HOST_ANSWERS | no host answers | ningún equipo responde | shared (panel, menus, palette, settings): where nothing waits and every host has answered with an error (palette, panel, menus) |
+| NOTHING_YET | nothing yet · {0} host not read / nothing yet · {0} hosts not read | nada aún · {0} equipo sin leer / nada aún · {0} equipos sin leer | shared (panel, menus, palette, settings): where nothing waits yet because {0} hosts have not answered since the service started (palette, panel, menus) (by the count: 1 / other) |

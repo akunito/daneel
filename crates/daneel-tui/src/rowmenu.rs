@@ -1,7 +1,7 @@
 //! Board 29, the panel's row menu: drawn by the panel (display-menu does nothing over a popup), its items always there in the same place.
 //! One that cannot be done is dim, with why; its key on the list says why for 1.5 s. Every item's key works on the list too.
 
-use crate::model::{Named, Panel, SLID, Then, with_name};
+use crate::model::{Named, Panel, Then, with_name};
 use crate::rename::{Done, Rename};
 use daneel_client::menu::{HostState, state_of};
 use daneel_client::panel::{HostPanes, PaneRow, ServerId};
@@ -737,7 +737,7 @@ impl Panel {
                     if let (Some(m), Some(to)) = (&mut self.menu, there) {
                         m.sub = Some((sub, to));
                     }
-                    self.brief(SLID.to_owned());
+                    self.brief(daneel_i18n::common::SLID.get().to_owned());
                     return Then::Stay;
                 }
                 self.sub_do(sub, at)

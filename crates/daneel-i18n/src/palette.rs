@@ -10,9 +10,9 @@ crate::texts! {
     NEW_SESSION = "New session…", "Nueva sesión…", "Nowa sesja…";
     SETTINGS = "Settings…", "Ajustes…", "Ustawienia…";
     PANEL_ASKS = "Panel: only what asks", "Panel: solo lo que pregunta", "Panel: tylko to, co pyta";
-    PANEL_FAILED = "Panel: only what failed", "Panel: solo lo que falló", "Panel: tylko to, co się nie udało";
-    PANEL_DONE = "Panel: only what is done", "Panel: solo lo terminado", "Panel: tylko to, co zrobione";
-    PANEL_WORKING = "Panel: only what works", "Panel: solo lo que trabaja", "Panel: tylko to, co pracuje";
+    PANEL_FAILED = "Panel: only what failed", "Panel: solo lo que ha fallado", "Panel: tylko to, co się nie udało";
+    PANEL_DONE = "Panel: only what is done", "Panel: solo lo hecho", "Panel: tylko to, co zrobione";
+    PANEL_WORKING = "Panel: only what works", "Panel: solo lo que está en curso", "Panel: tylko to, co pracuje";
 
     /// a kind's name, in the row's right tail and the closest line
     KIND_ACTION = "action", "acción", "akcja";
@@ -36,32 +36,35 @@ crate::texts! {
     /// the popup's title
     PALETTE_TITLE = "palette", "paleta", "paleta";
     /// before "> actions @ hosts # sessions": what the first character typed narrows to
-    NARROW = "narrow with a first character:", "empieza por:", "zawęź pierwszym znakiem:";
+    NARROW = "narrow with a first character:", "primer carácter:", "zawęź pierwszym znakiem:";
     RUN = "run", "ejecutar", "uruchom";
     SELECT = "select", "elegir", "wybierz";
-    COMPLETE = "complete", "completar", "dokończ";
+    COMPLETE = "complete", "completar", "uzupełnij";
     /// the footer's last hint: dropped whole where a translation leaves no room for it (esc closes, as everywhere)
     CLOSE [cut_ok] = "close", "cerrar", "zamknij";
     RANKED = "ranked by match, then by how often and how lately you used it", "por coincidencia, luego por uso frecuente y reciente", "według dopasowania, potem częstotliwości i świeżości";
 
     NOTHING_MATCHES = "nothing matches", "no hay coincidencias", "nic nie pasuje";
-    /// before the typed text in quotes, with its space
-    NOTHING_MATCHES_OPEN = "Nothing matches ", "Sin coincidencias ", "Nic nie pasuje ";
+    /// before the typed text, with its opening quote
+    NOTHING_MATCHES_OPEN = "Nothing matches \"", "Nada coincide con \"", "Nic nie pasuje do „";
 
+
+    /// after the typed text: its closing quote and the full stop
+    NOTHING_MATCHES_CLOSE [same] = "\".", "\".", "”.";
 
     /// the label before the closest match, with its space
-    CLOSEST = "closest ", "el más cercano ", "najbliższy ";
+    CLOSEST = "closest ", "lo más parecido ", "najbliższy ";
     /// "kind · why", when the closest cannot be run (both are texts of this table)
     KIND_WHY [same] = "{0} · {1}", "{0} · {1}", "{0} · {1}";
     /// the line under the closest match, with its separator
-    SELECTS_CLOSEST = "selects the closest · ", "elige el más cercano · ", "wybiera najbliższy · ";
+    SELECTS_CLOSEST = "selects the closest · ", "elige lo más parecido · ", "wybiera najbliższy · ";
     CLOSES = "closes", "cierra", "zamyka";
 
     /// the command is a name: daneel init --detect
     NO_OTHER_HOST = "no other host is configured · daneel init --detect", "no hay otro equipo configurado · daneel init --detect", "nie skonfigurowano innego komputera · daneel init --detect";
     /// {0}: why the service has no tabs
     TABS_FROM_SERVICE = "tabs come from the service · {0}", "las pestañas vienen del servicio · {0}", "karty pochodzą z usługi · {0}";
-    RECENT = "recent", "reciente", "niedawny";
+    RECENT = "recent", "reciente", "ostatnie";
 
     NOT_HEARD = "not heard from yet", "aún no se sabe nada de él", "jeszcze nic od niego nie słychać";
 

@@ -652,7 +652,7 @@ impl Palette {
         match k {
             Key::Esc | Key::Ctrl('c') => return Then::Close,
             Key::Tab | Key::Enter if self.selected().is_some() && self.cur.takes_slid() => {
-                self.said = Some(crate::model::SLID.to_owned());
+                self.said = Some(daneel_i18n::common::SLID.get().to_owned());
             }
             Key::Char(c) if !c.is_control() && self.needle.len() < MAX_NEEDLE => {
                 self.needle.push(c);
@@ -849,22 +849,25 @@ impl Palette {
             return f;
         }
         let mut x = 1;
-        for (k, word) in [
+        let hints = [
             (theme::glyph("⏎"), t::RUN.get()),
             (theme::glyph("↑↓"), t::SELECT.get()),
             ("tab", t::COMPLETE.get()),
             ("esc", t::CLOSE.get()),
-        ] {
-            // the key while it fits, its word only whole: a translation may leave no room for the last word, and the key alone still says
-            // the way out (as the English at 40 columns has esc)
-            if x + columns(k) >= w {
-                break;
+        ];
+        // esc, the way out, is always drawn: the others keep room for its key; a word only whole, never cut (audit: the old loop cut "tab c…"
+        // and lost esc under 39 columns, and a translation lost it under 46)
+        let out = 3 + columns(hints[3].0);
+        for (i, (k, word)) in hints.into_iter().enumerate() {
+            let keep = if i == 3 { 0 } else { out };
+            if x + columns(k) + keep > w {
+                continue;
             }
             x = f.put(x, h - 1, k, bold(text_style()), w);
-            if x + 1 + columns(word) >= w {
-                break;
+            if x + 1 + columns(word) + keep <= w {
+                x = f.put(x + 1, h - 1, word, dim_style(), w);
             }
-            x = (f.put(x + 1, h - 1, word, dim_style(), w) + 3).min(w);
+            x = (x + 3).min(w);
         }
         let why = t::RANKED.get();
         if big && x + columns(why) < w {
@@ -890,9 +893,8 @@ impl Palette {
             f.put(1, y, t::NOTHING_MATCHES.get(), dim_style(), w)
         } else {
             let x = f.put(1, y, t::NOTHING_MATCHES_OPEN.get(), text_style(), w);
-            let x = f.put(x, y, "\"", text_style(), w);
             let x = f.put(x, y, typed, bold(text_style()), w);
-            f.put(x, y, "\".", text_style(), w)
+            f.put(x, y, t::NOTHING_MATCHES_CLOSE.get(), text_style(), w)
         };
         // not read is not empty: a session may be on one of those (the hosts' names are all known)
         if !self.needle.starts_with(['>', '@']) {
@@ -1105,6 +1107,12 @@ fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// settings.rs and the tests compare with model::SLID; what is shown is the table's: one English.
+    #[test]
+    fn the_slid_message_is_the_tables() {
+        assert_eq!(crate::model::SLID, daneel_i18n::common::SLID.en);
+    }
     use daneel_client::panel::{Answer, from_wire};
 
     const NOW: i64 = 1_800_000_000;

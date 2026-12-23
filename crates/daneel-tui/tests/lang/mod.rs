@@ -7,6 +7,7 @@ use daneel_i18n::{Lang, Surface};
 use daneel_lab::{check_golden, frame_text};
 use daneel_term::{Frame, Key};
 use daneel_tui::{Own, Panel};
+use std::collections::HashSet;
 
 #[path = "../../../../tests/support/scenes.rs"]
 mod scenes;
@@ -100,8 +101,12 @@ const PALETTE: [(usize, usize, &str); 5] = [
     (120, 30, "zzqq"),
 ];
 
-/// The values the scenes give the slots: their hosts, a tab, the snooze minutes, the keys preset, counts.
-const VALUES: [&str; 12] = [
+/// The values the scenes give the slots: their hosts, a tab, the snooze minutes, the keys preset, the other close key, counts. KIND_WHY and
+/// TABS_FROM_SERVICE take texts of the table and a reason no scene draws: not looked at (UNSEEN).
+const VALUES: [&str; 15] = [
+    "q",
+    "26",
+    "29",
     "host-a",
     "host-b",
     "15",
@@ -153,6 +158,10 @@ const DATA: [&str; 5] = ["host-a", "host-b", "host-c", "host-d", "host-e"];
 /// How often a text is drawn as itself: its matches less those inside a longer text of the table or of the scene that holds it
 /// ("apagado" inside "host-b está apagado", "Export" inside "Export as ▸"; audit; "host" inside "host-a").
 fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
+    let n = frame.matches(form).count();
+    if n == 0 {
+        return 0;
+    }
     let longer = all
         .iter()
         .map(|(_, _, g)| g.as_str())
@@ -161,16 +170,17 @@ fn drawn_as_itself(form: &str, frame: &str, all: &[Form]) -> usize {
     let inside: usize = longer
         .map(|g| frame.matches(g).count() * g.matches(form).count())
         .sum();
-    frame.matches(form).count().saturating_sub(inside)
+    n.saturating_sub(inside)
 }
 
-/// A place: its frame, its bare frame (the panel alone, whose own words are not all translated yet), what it is.
+/// A place: its frame, its bare frame (what is drawn there without the surface: the panel alone under the row menu, nothing under the
+/// help and the palette, which take the whole screen), what it is.
 type Place = (String, String, String);
 
-/// Every text of `s` that English draws whole somewhere is drawn whole in `l` there too, unless marked cut_ok: counted where the place
-/// draws it more often than its bare frame. `frames` draws every place in the language set. Returns how many distinct texts were looked
-/// at, for the caller's floor.
-fn whole(l: Lang, s: &Surface, frames: &dyn Fn() -> Vec<Place>) -> usize {
+/// Every text of `s` that English draws whole somewhere is drawn whole in `l` there too: counted where the place draws it more often than
+/// its bare frame. A cut_ok text may be cut anywhere, a cut_with_line one only where English cuts another of its line. `frames` draws
+/// every place in the language set. Returns the ids looked at.
+fn whole(l: Lang, s: &Surface, frames: &dyn Fn() -> Vec<Place>) -> HashSet<&'static str> {
     daneel_i18n::set(Lang::En);
     let en = frames();
     daneel_i18n::set(l);
@@ -192,74 +202,303 @@ fn whole(l: Lang, s: &Surface, frames: &dyn Fn() -> Vec<Place>) -> usize {
     looked
 }
 
-/// Of `whole`: the distinct texts looked at, and each cut found.
-fn cuts(l: Lang, s: &Surface, en: &[Place], there: &[Place]) -> (usize, Vec<String>) {
+/// Of `whole`: the ids looked at, and each cut found.
+fn cuts(
+    l: Lang,
+    s: &Surface,
+    en: &[Place],
+    there: &[Place],
+) -> (HashSet<&'static str>, Vec<String>) {
     let (en_forms, forms_there) = (forms(s, Lang::En), forms(s, l));
-    let cut_ok = |id: &str| s.entries.iter().any(|e| e.id == id && e.cut_ok);
-    let mut looked = std::collections::HashSet::new();
+    let mark = |id: &str| {
+        s.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map_or((false, false), |e| (e.cut_ok, e.cut_with_line))
+    };
+    // English whole, by form and place
+    let en_whole: Vec<Vec<bool>> = en_forms
+        .iter()
+        .map(|(_, _, form)| {
+            en.iter()
+                .map(|(f, bare, _)| {
+                    drawn_as_itself(form, f, &en_forms) > drawn_as_itself(form, bare, &en_forms)
+                })
+                .collect()
+        })
+        .collect();
+    // where English cuts a cut_with_line text it draws whole at another place
+    let line_cut: Vec<bool> = (0..en.len())
+        .map(|p| {
+            en_forms
+                .iter()
+                .zip(&en_whole)
+                .any(|((id, _, _), w)| mark(id).1 && !w[p] && w.iter().any(|&b| b))
+        })
+        .collect();
+    let mut looked = HashSet::new();
     let mut cut = Vec::new();
-    for ((id, at, form_en), (_, _, form)) in en_forms.iter().zip(&forms_there) {
-        for ((f, bare, place), (g, gbare, _)) in en.iter().zip(there) {
-            if drawn_as_itself(form_en, f, &en_forms) <= drawn_as_itself(form_en, bare, &en_forms) {
+    for (((id, at, form_en), (_, _, form)), whole_at) in
+        en_forms.iter().zip(&forms_there).zip(&en_whole)
+    {
+        let (ok, with_line) = mark(id);
+        // texts with one English are one on the screen (the help's "back" of the prefix table and of its footer): any of their
+        // translations whole there is this one whole
+        let alike: Vec<&str> = en_forms
+            .iter()
+            .zip(&forms_there)
+            .filter(|((_, _, e), _)| e == form_en)
+            .map(|(_, (_, _, t))| t.as_str())
+            .collect();
+        for (p, ((g, gbare, place), _)) in there.iter().zip(en).enumerate() {
+            if !whole_at[p] {
                 continue;
             }
             looked.insert(*id);
-            if drawn_as_itself(form, g, &forms_there) <= drawn_as_itself(form, gbare, &forms_there)
-                && !cut_ok(id)
-            {
+            let drawn = alike.iter().any(|t| {
+                drawn_as_itself(t, g, &forms_there) > drawn_as_itself(t, gbare, &forms_there)
+            });
+            if !drawn && !ok && !(with_line && line_cut[p]) {
                 cut.push(format!("{id} #{at} at {place}: {form:?} not whole"));
             }
         }
     }
-    (looked.len(), cut)
+    (looked, cut)
 }
 
-/// The negative of `whole`: a text English draws whole and `l` draws cut is found, the whole one is not, and neither is a cut one
-/// marked cut_ok (the help's legend).
+/// The negative of `whole`: a text English draws whole and `l` draws cut is found, the whole one is not; a cut_with_line one is found
+/// where its English line is whole and not where English cuts another of it; and a cut text is found though a longer text that holds it
+/// is drawn whole (the subtraction).
 pub fn the_check_finds_a_cut(l: Lang) {
     let place = |t: &str| (format!(" {t} \n"), String::new(), "made".to_owned());
-    let (help, peek, ok) = (
-        &daneel_i18n::help::HELP,
-        &daneel_i18n::rowmenu::PEEK,
+    let cut = |t: &str| format!("{}…", t.chars().take(3).collect::<String>());
+    let (rows, help) = (&daneel_i18n::rowmenu::ROWMENU, &daneel_i18n::help::HELP);
+    let peek = &daneel_i18n::rowmenu::PEEK;
+    let en = [place(peek.en)];
+    let found = cuts(l, rows, &en, &[place(&cut(peek.of(l)))]).1;
+    assert!(found.iter().any(|c| c.starts_with("PEEK ")), "{found:?}");
+    let found = cuts(l, rows, &en, &[place(peek.of(l))]).1;
+    assert!(found.is_empty(), "{found:?}");
+    // the legend: A cut where its line is whole in English is found; where English cuts B, it is not
+    let (a, b) = (
+        &daneel_i18n::help::LEGEND_DONE,
         &daneel_i18n::help::LEGEND_PERSON_MUST_FIX,
     );
-    let en = [place(peek.en)];
-    let cut = |t: &str| format!("{}…", t.chars().take(3).collect::<String>());
+    let line = |x: &str, y: &str| place(&format!("{x}  {y}"));
+    let en = [line(a.en, b.en), line(a.en, &cut(b.en))];
     let found = cuts(
         l,
-        &daneel_i18n::rowmenu::ROWMENU,
+        help,
         &en,
-        &[place(&cut(peek.of(l)))],
+        &[
+            line(&cut(a.of(l)), b.of(l)),
+            line(&cut(a.of(l)), &cut(b.of(l))),
+        ],
     )
     .1;
-    assert!(found.iter().any(|c| c.starts_with("PEEK ")), "{found:?}");
-    let found = cuts(l, &daneel_i18n::rowmenu::ROWMENU, &en, &[place(peek.of(l))]).1;
+    assert!(
+        found.len() == 1 && found[0].starts_with("LEGEND_DONE #0 at made"),
+        "{found:?}"
+    );
+    assert!(en[0].0 != en[1].0);
+    let found = cuts(
+        l,
+        help,
+        &en,
+        &[line(a.of(l), b.of(l)), line(&cut(a.of(l)), &cut(b.of(l)))],
+    )
+    .1;
     assert!(found.is_empty(), "{found:?}");
-    let found = cuts(l, help, &[place(ok.en)], &[place(&cut(ok.of(l)))]).1;
-    assert!(found.is_empty(), "{found:?}");
+    // the subtraction: a short text cut, a longer one that holds it whole
+    let pair = daneel_i18n::SURFACES
+        .iter()
+        .flat_map(|s| s.entries.iter().map(move |e| (*s, e)))
+        .find_map(|(s, short)| {
+            s.entries
+                .iter()
+                .find(|long| {
+                    long.id != short.id
+                        && daneel_i18n::slots(short.t.en) == 0
+                        && daneel_i18n::slots(long.t.en) == 0
+                        && long.t.en.contains(short.t.en)
+                        && long.t.of(l).contains(short.t.of(l))
+                        && !short.cut_ok
+                        && !short.cut_with_line
+                })
+                .map(|long| (s, short, long))
+        });
+    let (s, short, long) = pair.expect("a text inside a longer one");
+    let both = |x: &str, y: &str| (format!(" {x} \n {y} \n"), String::new(), "made".to_owned());
+    let found = cuts(
+        l,
+        s,
+        &[both(short.t.en, long.t.en)],
+        &[both(&cut(short.t.of(l)), long.t.of(l))],
+    )
+    .1;
+    assert!(
+        found
+            .iter()
+            .any(|c| c.starts_with(&format!("{} ", short.id))),
+        "{} in {}: {found:?}",
+        short.id,
+        long.id
+    );
 }
 
-fn panel_places(places: &[(usize, usize, &[&str])]) -> Vec<Place> {
+fn panel_places(places: &[(usize, usize, &[&str])], bare: bool) -> Vec<Place> {
     places
         .iter()
         .map(|(w, h, k)| {
             (
                 plain(&panel(*w, *h, k)),
-                plain(&panel(*w, *h, &[])),
+                if bare {
+                    plain(&panel(*w, *h, &[]))
+                } else {
+                    String::new()
+                },
                 format!("{w}x{h} {k:?}"),
             )
         })
         .collect()
 }
 
-/// The row menu, the help and the palette in `l`: each whole where English is, and each its golden frame (`NAME-<code>`). Returns the
-/// distinct texts looked at per surface, for the caller's floors.
-pub fn surfaces(l: Lang) -> [usize; 3] {
-    let row_menu = whole(l, &daneel_i18n::rowmenu::ROWMENU, &|| {
-        panel_places(&ROW_MENU)
-    });
-    let help = whole(l, &daneel_i18n::help::HELP, &|| panel_places(&HELP));
-    let in_palette = whole(l, &daneel_i18n::palette::PALETTE, &|| {
+/// The texts of each surface its places do not draw whole in English, so not looked at: each by name, so that a scene that stops drawing
+/// one fails here and says which.
+const UNSEEN_ROW_MENU: &[&str] = &[
+    "AGENT_SENT_CHANGE",
+    "AGENT_SENT_SHOW",
+    "DOES_NOT_ASK",
+    "EXPORT",
+    "HIDE_FROM_BAR",
+    "IS_OFF",
+    "IS_ONLINE",
+    "ITEM_WHY",
+    "MUST_FIX",
+    "NOTHING_SELECTED",
+    "NOT_ONLINE",
+    "NOT_OPEN_HERE",
+    "NO_SERVER",
+    "OFF",
+    "ONLINE",
+    "ONLY_HERE_SO_FAR",
+    "PANE_GONE",
+    "PERSON_MUST_FIX",
+    "RETRY_NOW",
+    "SHOW_IN_BAR",
+    "SNOOZED",
+    "THIS_DOES_NOT_ANSWER",
+    "TYPING_VIEW_OPEN",
+    "UNSNOOZE",
+    "WHAT_TO_DO",
+];
+const UNSEEN_HELP: &[&str] = &[
+    "A_TAB",
+    "BACK_TO_QUEUE",
+    "BREAK_PANE",
+    "CLOSE_BACK",
+    "CLOSE_VIEW_KILL",
+    "DETACH",
+    "FOOT_CLEAR",
+    "FOOT_FOUND",
+    "HELP_TITLE_TAKEN",
+    "JOIN_PANE",
+    "KEY_TO_PRESS",
+    "KILL_PANE",
+    "KILL_TAB",
+    "LAST_TAB",
+    "MOUSE_HINT",
+    "NEW_TAB",
+    "NEXT",
+    "NOTHING_FOUND",
+    "NOT_BUILT_YET",
+    "PANES",
+    "PANE_BACK_IN_SIGHT",
+    "PASTE",
+    "PREFIX_KEY",
+    "PREFIX_NOT_BOUND",
+    "PREFIX_TAKEN",
+    "PREVIOUS",
+    "PROMPT",
+    "RELOAD",
+    "RESIZE",
+    "SESSIONS",
+    "SPLIT",
+    "SWAP_LEFT_RIGHT",
+    "TAKEN",
+    "TMUX_LIST_KEYS",
+    "YOURS",
+    "YOUR_MENU",
+];
+const UNSEEN_PALETTE: &[&str] = &[
+    "ALSO_FOLDER",
+    "ALSO_SESSION",
+    "CLOSES",
+    "CLOSEST",
+    "HEALTH_OK",
+    "KIND_WHY",
+    "NEW_AT",
+    "NEW_SESSION_ON_HOST",
+    "NOTHING_MATCHES",
+    "NOTHING_NEEDS_YOU",
+    "NOTHING_TO_RUN",
+    "NOT_HEARD",
+    "NO_OTHER_HOST",
+    "SELECTS_CLOSEST",
+    "SERVICE_NOT_ANSWERED",
+    "TABS_FROM_SERVICE",
+];
+
+fn unseen(s: &Surface, looked: &HashSet<&'static str>, want: &[&str]) {
+    let mut not: Vec<&str> = s
+        .entries
+        .iter()
+        .map(|e| e.id)
+        .chain(s.plurals.iter().map(|p| p.id))
+        .filter(|id| !looked.contains(id))
+        .collect();
+    not.sort_unstable();
+    let mut want = want.to_vec();
+    want.sort_unstable();
+    assert_eq!(not, want, "{}: the texts not looked at", s.name);
+}
+
+/// The palette's footer at every width from 24 (the smallest it draws, view::MIN) to 80, in English and `l`: esc, the way out, always
+/// there, and no word cut.
+pub fn the_palette_keeps_its_way_out(l: Lang) {
+    for lang in [Lang::En, l] {
+        daneel_i18n::set(lang);
+        for w in 24..=80 {
+            let f = palette(w, 20, "");
+            let foot: String = f
+                .row(f.height() - 1)
+                .iter()
+                .filter(|c| c.ch != '\0')
+                .map(|c| c.ch)
+                .collect();
+            assert!(
+                foot.contains("esc") && !foot.contains('…'),
+                "{} at {w}: {foot:?}",
+                lang.code()
+            );
+        }
+    }
+    daneel_i18n::set(Lang::En);
+}
+
+/// The row menu, the help and the palette in `l`: each whole where English is, the texts not looked at named, and each its golden frame
+/// (`NAME-<code>`).
+pub fn surfaces(l: Lang) {
+    let (rows, help, pal) = (
+        &daneel_i18n::rowmenu::ROWMENU,
+        &daneel_i18n::help::HELP,
+        &daneel_i18n::palette::PALETTE,
+    );
+    let looked = whole(l, rows, &|| panel_places(&ROW_MENU, true));
+    unseen(rows, &looked, UNSEEN_ROW_MENU);
+    let looked = whole(l, help, &|| panel_places(&HELP, false));
+    unseen(help, &looked, UNSEEN_HELP);
+    let looked = whole(l, pal, &|| {
         PALETTE
             .iter()
             .map(|(w, h, typed)| {
@@ -271,6 +510,7 @@ pub fn surfaces(l: Lang) -> [usize; 3] {
             })
             .collect()
     });
+    unseen(pal, &looked, UNSEEN_PALETTE);
     daneel_i18n::set(l);
     let golden = |name: &str, f: Frame| {
         check_golden(
@@ -282,5 +522,4 @@ pub fn surfaces(l: Lang) -> [usize; 3] {
     golden("help-64x30", panel(64, 30, &["?"]));
     golden("palette-64x24", palette(64, 24, ""));
     daneel_i18n::set(Lang::En);
-    [row_menu, help, in_palette]
 }

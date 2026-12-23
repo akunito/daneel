@@ -8,12 +8,18 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
+pub mod common;
 pub mod help;
 pub mod palette;
 pub mod rowmenu;
 
 /// Every surface, for the tests and the review list.
-pub static SURFACES: &[&Surface] = &[&rowmenu::ROWMENU, &help::HELP, &palette::PALETTE];
+pub static SURFACES: &[&Surface] = &[
+    &rowmenu::ROWMENU,
+    &help::HELP,
+    &palette::PALETTE,
+    &common::COMMON,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
@@ -286,6 +292,9 @@ pub struct Entry {
     pub t: &'static T,
     pub same: bool,
     pub cut_ok: bool,
+    /// `cut_with_line`: may be cut only where the English cuts a text of its line, the others with this mark (the help's legend, cut at
+    /// its edge in English at 45 columns): never where its whole line is whole in English (audit: a plain cut_ok hid cuts at 64).
+    pub cut_with_line: bool,
     /// Its doc comment: where exactly it is seen, what a slot holds; the review list shows it.
     pub note: &'static str,
 }
@@ -329,6 +338,7 @@ macro_rules! texts {
                 t: &$id,
                 same: $crate::marked!(same; $($($flag)*)?),
                 cut_ok: $crate::marked!(cut_ok; $($($flag)*)?),
+                cut_with_line: $crate::marked!(cut_with_line; $($($flag)*)?),
                 note: concat!("" $(, $doc)*),
             }, )* ],
             plurals: &[ $( $crate::Plural { id: stringify!($pid), p: &$pid, note: $pnote }, )* ],
@@ -343,9 +353,15 @@ macro_rules! marked {
     (same; ) => { false };
     (same; same $($r:ident)*) => { true };
     (same; cut_ok $($r:ident)*) => { $crate::marked!(same; $($r)*) };
+    (same; cut_with_line $($r:ident)*) => { $crate::marked!(same; $($r)*) };
     (cut_ok; ) => { false };
     (cut_ok; cut_ok $($r:ident)*) => { true };
     (cut_ok; same $($r:ident)*) => { $crate::marked!(cut_ok; $($r)*) };
+    (cut_ok; cut_with_line $($r:ident)*) => { $crate::marked!(cut_ok; $($r)*) };
+    (cut_with_line; ) => { false };
+    (cut_with_line; cut_with_line $($r:ident)*) => { true };
+    (cut_with_line; same $($r:ident)*) => { $crate::marked!(cut_with_line; $($r)*) };
+    (cut_with_line; cut_ok $($r:ident)*) => { $crate::marked!(cut_with_line; $($r)*) };
 }
 
 /// The list a person reviews a language by: English, the translation, where it is seen. Generated from the table (review-es.md,
@@ -388,7 +404,7 @@ pub fn review(l: Lang) -> String {
                 forms(&p.p.en),
                 there,
                 s.name,
-                p.note,
+                p.note.trim().replace('|', "\\|"),
                 match l {
                     Lang::Pl => "1 / 2-4 / 5+",
                     _ => "1 / other",

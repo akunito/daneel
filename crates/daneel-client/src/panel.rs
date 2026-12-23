@@ -38,13 +38,13 @@ impl Answer {
 /// lists its hosts before one has answered, and this machine's own answers long before the ssh ones.
 pub fn unread(hosts: &[HostPanes]) -> Option<std::borrow::Cow<'static, str>> {
     let n = not_read(hosts);
+    use daneel_i18n::common as t;
     if n > 0 && n == hosts.len() {
-        Some("no host has answered yet".into())
+        Some(t::NO_HOST_ANSWERED.get().into())
     } else if n > 0 {
-        let s = if n == 1 { "" } else { "s" };
-        Some(format!("nothing yet · {n} host{s} not read").into())
+        Some(t::NOTHING_YET.fill(n as u64, &[&n]).to_string().into())
     } else if !hosts.is_empty() && !hosts.iter().any(HostPanes::counts) {
-        Some("no host answers".into())
+        Some(t::NO_HOST_ANSWERS.get().into())
     } else {
         None
     }

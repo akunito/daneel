@@ -15,11 +15,6 @@ mod lang;
 #[test]
 fn the_panel_in_polish() {
     lang::the_check_finds_a_cut(daneel_i18n::Lang::Pl);
-    let [row_menu, help, palette] = lang::surfaces(daneel_i18n::Lang::Pl);
-    // distinct texts the English draws whole in the places looked at (measured: 39, 69 of 110, 26 of 43; the rest need tmux's prefix
-    // table or are cut in English too): floors, so that a scene that stopped drawing a surface cannot pass
-    assert!(
-        row_menu >= 39 && help >= 69 && palette >= 26,
-        "{row_menu} {help} {palette}"
-    );
+    lang::the_palette_keeps_its_way_out(daneel_i18n::Lang::Pl);
+    lang::surfaces(daneel_i18n::Lang::Pl);
 }

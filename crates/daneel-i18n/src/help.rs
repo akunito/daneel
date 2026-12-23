@@ -19,7 +19,7 @@ crate::texts! {
     MOVE = "move", "mover", "przesuń";
     FIRST_LAST = "first · last", "primero · último", "pierwszy · ostatni";
     OTHER_HOST = "other host", "otro equipo", "inny komputer";
-    DO_IT_OPEN_HERE = "do it · open here", "hacerlo · abrir aquí", "wykonaj · otwórz tutaj";
+    DO_IT_OPEN_HERE = "do it · open here", "ejecutar · abrir aquí", "wykonaj · otwórz tutaj";
     CLOSE_BACK = "close, back · C-c", "cerrar, atrás · C-c", "zamknij, wstecz · C-c";
     /// {0}: the other close keys, joined with ", " (esc is written first)
     CLOSE_BACK_ESC = "close, back · {0}, C-c", "cerrar, atrás · {0}, C-c", "zamknij, wstecz · {0}, C-c";
@@ -27,12 +27,12 @@ crate::texts! {
     MENU_OF_THIS_ROW = "menu of this row", "menú de esta fila", "menu tego wiersza";
     COMMAND_PALETTE = "command palette", "paleta de órdenes", "paleta poleceń";
     /// the help's words column is 27 cells at its narrowest (three columns of 38, a key column of 10): written for it
-    PICK_A_HOST = "pick a host, pane, link…", "elige equipo, panel…", "wskaż komputer, panel…";
+    PICK_A_HOST = "pick a host, pane, link…", "elegir equipo, panel…", "wskaż komputer, panel…";
     THIS_SCREEN = "this screen", "esta pantalla", "ten ekran";
 
-    STATES_ORDER = "asks → errors → done → working → all", "pregunta → errores → terminado → trabajando → todo", "pyta → błędy → zrobione → pracuje → wszystkie";
+    STATES_ORDER = "asks → errors → done → working → all", "pregunta → errores → hecho → en curso → todo", "pyta → błędy → zrobione → pracuje → wszystkie";
     NEXT_NEEDS_PREFIX = "next that needs you (prefix a)", "siguiente pendiente (prefijo a)", "następny do zrobienia (prefiks a)";
-    BACK_WHERE_BEGAN = "back where it began (prefix b)", "volver al inicio (prefijo b)", "wróć na start (prefiks b)";
+    BACK_WHERE_BEGAN = "back where it began (prefix b)", "volver atrás (prefijo b)", "wróć na start (prefiks b)";
     MISSED_NOTIFICATIONS = "missed notifications", "avisos perdidos", "nieodebrane powiadomienia";
     UNDO_LAST = "undo the last snooze, seen, rename", "deshacer lo último: posponer, visto, renombrar", "cofnij ostatnie: drzemkę, widziane, zmianę nazwy";
 
@@ -41,12 +41,11 @@ crate::texts! {
     MOVE_TO_HELP = "move to ▸", "mover a ▸", "przenieś do ▸";
     FORK_HERE_HELP = "fork here", "bifurcar aquí", "rozwidl tutaj";
     CONTINUE_HERE_HELP = "continue here", "continuar aquí", "kontynuuj tutaj";
-    TAKE_IT_OVER = "take it over here", "quedártela aquí", "przejmij tutaj";
+    TAKE_IT_OVER = "take it over here", "tomar el control aquí", "przejmij tutaj";
     RENAME_KEY = "rename", "renombrar", "zmień nazwę";
     MARK_SEEN_KEY = "mark seen", "marcar visto", "oznacz widziane";
-    SNOOZE_UNSNOOZE = "snooze · unsnooze", "posponer · dejar de posponer", "drzemka · anuluj drzemkę";
     /// {0}: minutes
-    SNOOZE_M = "snooze {0} m · unsnooze", "posponer {0} min · reanudar", "drzemka {0} min · anuluj";
+    SNOOZE_M = "snooze {0} m · unsnooze", "posponer {0} min · reanudar", "odłóż na {0} min · przywróć";
     EXPORT_AS_HELP = "export as ▸", "exportar como ▸", "eksportuj jako ▸";
     COPY_KEY = "copy", "copiar", "kopiuj";
     COPY_ITS_ID = "copy its id", "copiar su id", "kopiuj jego id";
@@ -72,20 +71,20 @@ crate::texts! {
     PREVIEW_THE_PATH = "preview the path", "previsualizar la ruta", "podgląd ścieżki";
     TOP_TMUX_G = "top · tmux's g", "arriba · la g de tmux", "początek · g tmux";
 
-    OPEN_OUTSIDE = "open outside · via tunnel", "abrir fuera · por túnel", "otwórz obok · tunelem";
+    OPEN_OUTSIDE = "open outside · via tunnel", "abrir fuera · por túnel", "otwórz osobno · tunelem";
     EDIT_IN_EDITOR = "edit in $EDITOR", "editar en $EDITOR", "edytuj w $EDITOR";
     /// a viewer not built yet, drawn dim: cut at its edge, its first words stay
     RAW_LINES_WRAP [cut_ok] = "raw · lines · wrap · follow", "crudo · líneas · ajuste · seguir", "surowy · linie · zawijanie · śledź";
 
     DANEEL_PANEL = "daneel panel", "panel de daneel", "panel daneela";
     NEXT_NEEDS = "next that needs you", "siguiente que te necesita", "następny do zrobienia";
-    BACK = "back", "atrás", "wstecz";
+    BACK = "back", "volver", "wstecz";
     MENU_OF_THIS_TAB = "menu of this tab", "menú de esta pestaña", "menu tej karty";
 
     /// {0}: the word of the prefix key
     PREFIX_NOT_BOUND = "{0} · not bound", "{0} · sin asignar", "{0} · nieprzypisany";
     /// {0}: the word of the prefix key
-    PREFIX_TAKEN = "{0} · taken", "{0} · ocupada", "{0} · zajęty";
+    PREFIX_TAKEN = "{0} · taken", "{0} · en uso", "{0} · zajęty";
 
     /// what split-window / splitw is called here, in the prefix table
     SPLIT = "split", "dividir", "podziel";
@@ -95,8 +94,8 @@ crate::texts! {
     LAST_TAB = "last tab", "última pestaña", "ostatnia karta";
     A_TAB = "a tab", "una pestaña", "karta";
     RENAME_CMD = "rename", "renombrar", "zmień nazwę";
-    KILL_TAB = "kill tab", "cerrar pestaña", "zamknij kartę";
-    KILL_PANE = "kill pane", "cerrar panel", "zamknij panel";
+    KILL_TAB = "kill tab", "matar pestaña", "zamknij kartę";
+    KILL_PANE = "kill pane", "matar panel", "zamknij panel";
     PANES = "panes", "paneles", "panele";
     RESIZE = "resize", "redimensionar", "zmień rozmiar";
     SWAP = "swap", "intercambiar", "zamień";
@@ -108,7 +107,7 @@ crate::texts! {
     RELOAD = "reload", "recargar", "przeładuj";
     SESSIONS = "sessions", "sesiones", "sesje";
     DETACH = "detach", "desconectar", "odłącz";
-    PROMPT = "prompt", "aviso de comandos", "wiersz poleceń";
+    PROMPT = "prompt", "línea de órdenes", "wiersz poleceń";
     BREAK_PANE = "break pane", "separar panel", "wydziel panel";
     JOIN_PANE = "join pane", "unir panel", "dołącz panel";
 
@@ -124,24 +123,24 @@ crate::texts! {
     MOUSE_HINT = "click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it", "clic: recuentos → panel por estado · ficha → panel por equipo · píldora → ir · arrastra una píldora → mover · clic derecho → el menú de lo que hay debajo", "klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem";
     /// the label before the legend, with its space
     LEGEND = "legend ", "leyenda ", "legenda ";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_ASKS [cut_ok] = "asks", "pregunta", "pyta";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_ERROR [same, cut_ok] = "error", "error", "błąd";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_DONE [cut_ok] = "done", "terminado", "zrobione";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_WORKING [cut_ok] = "working", "trabajando", "pracuje";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_SNOOZED [cut_ok] = "snoozed", "pospuesto", "odłożony";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_ONLINE [same, cut_ok] = "online", "en línea", "online";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_RECONNECTING [cut_ok] = "reconnecting", "reconectando", "ponowne łączenie";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_OFF [cut_ok] = "off", "apagado", "wyłączony";
-    /// the legend: its line is cut at its edge, as the English is at 45 columns
-    LEGEND_PERSON_MUST_FIX [cut_ok] = "a person must fix it", "necesita que intervengas", "wymaga ręcznej interwencji";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_ASKS [cut_with_line] = "asks", "pregunta", "pyta";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_ERROR [same, cut_with_line] = "error", "error", "błąd";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_DONE [cut_with_line] = "done", "hecho", "zrobione";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_WORKING [cut_with_line] = "working", "en curso", "pracuje";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_SNOOZED [cut_with_line] = "snoozed", "pospuesto", "odłożony";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_ONLINE [same, cut_with_line] = "online", "en línea", "online";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_RECONNECTING [cut_with_line] = "reconnecting", "reconectando", "łączenie";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_OFF [cut_with_line] = "off", "apagado", "wyłączony";
+    /// the legend: cut at its edge only where the English line is cut too (at 45 columns)
+    LEGEND_PERSON_MUST_FIX [cut_with_line] = "a person must fix it", "arréglalo tú", "napraw ręcznie";
 
     /// the find field's placeholder, under the help's title
     FIND_PROMPT = "find a key or what it does", "busca una tecla o lo que hace", "znajdź klawisz lub to, co robi";
@@ -150,19 +149,19 @@ crate::texts! {
     /// the help's footer, after /
     FOOT_FIND = "find", "buscar", "szukaj";
     /// the help's footer, after ⏎: Enter on a row the find found does what that key does
-    FOOT_DO_IT = "on a found row: do it", "ejecuta lo hallado", "wykonaj znalezione";
+    FOOT_DO_IT = "on a found row: do it", "ejecutar resultado", "wykonaj znalezione";
     /// the help's footer while finding, after ↑↓
-    FOOT_FOUND = "the found ones", "las halladas", "znalezione";
+    FOOT_FOUND = "the found ones", "resultados", "znalezione";
     /// the help's footer while finding, after esc: empties the find
     FOOT_CLEAR = "clear", "borrar", "wyczyść";
     /// the help's footer, at its right when there is room for all of it
     FOOT_ONE_MEANING = "one meaning per key on every surface", "cada tecla hace lo mismo en todas partes", "każdy klawisz znaczy to samo wszędzie";
 
     /// the help's title: {0} the keys preset, {1} CONFLICTS (its count and word)
-    HELP_TITLE = "keys · preset {0} · keys check: {1}", "teclas · perfil {0} · {1}", "klawisze · preset {0} · {1}";
+    HELP_TITLE = "keys · preset {0} · keys check: {1}", "teclas · preajuste {0} · {1}", "klawisze · preset {0} · {1}";
     /// the help's title: {0} the keys preset, {1} CONFLICTS, {2} TAKEN (each its count and word)
-    HELP_TITLE_TAKEN = "keys · preset {0} · keys check: {1}, {2}", "teclas · perfil {0} · {1}, {2}", "klawisze · preset {0} · {1}, {2}";
+    HELP_TITLE_TAKEN = "keys · preset {0} · keys check: {1}, {2}", "teclas · preajuste {0} · {1}, {2}", "klawisze · preset {0} · {1}, {2}";
 
     @plural CONFLICTS "the help's title: how many keys collide" = ["{0} conflict", "{0} conflicts"], ["{0} conflicto", "{0} conflictos"], ["{0} konflikt", "{0} konflikty", "{0} konfliktów"];
-    @plural TAKEN "the help's title: how many of Daneel's prefix keys another binding took" = ["{0} taken", "{0} taken"], ["{0} ocupada", "{0} ocupadas"], ["{0} zajęty", "{0} zajęte", "{0} zajętych"];
+    @plural TAKEN "the help's title: how many of Daneel's prefix keys another binding took" = ["{0} taken", "{0} taken"], ["{0} en uso", "{0} en uso"], ["{0} zajęty", "{0} zajęte", "{0} zajętych"];
 }

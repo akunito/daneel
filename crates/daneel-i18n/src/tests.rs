@@ -21,6 +21,11 @@ fn no_text_is_empty_and_ids_are_unique() {
         }
         assert!(seen.insert(e.id), "{} twice", e.id);
     }
+    for s in SURFACES {
+        for p in s.plurals {
+            assert!(seen.insert(p.id), "{} twice", p.id);
+        }
+    }
     assert!(seen.len() > 50, "{}", seen.len());
 }
 
@@ -63,34 +68,74 @@ fn every_language_has_the_same_slots() {
     }
 }
 
-/// A plural: no empty form, every form of every language with the English's slots, and Polish not the English.
+/// What is wrong with a plural: an empty form, a form without the English's slots, Spanish or Polish left as the English, Polish with
+/// one form for "few" and "many", no note of where it is seen.
+fn plural_faults(p: &Plural) -> Vec<String> {
+    let mut out = Vec::new();
+    let want = slots(p.p.en[1]);
+    for f in p.p.en.iter().chain(&p.p.es).chain(&p.p.pl) {
+        if f.trim().is_empty() {
+            out.push(format!("{}: an empty form", p.id));
+        } else if slots(f) != want {
+            out.push(format!("{}: {f:?} has not the English's slots", p.id));
+        }
+    }
+    if p.p.es.iter().any(|f| p.p.en.contains(f)) {
+        out.push(format!("{}: Spanish is the English", p.id));
+    }
+    if p.p.pl.iter().any(|f| p.p.en.contains(f)) {
+        out.push(format!("{}: Polish is the English", p.id));
+    }
+    if p.p.pl[1] == p.p.pl[2] {
+        out.push(format!("{}: Polish few and many are one form", p.id));
+    }
+    if p.note.trim().is_empty() {
+        out.push(format!("{}: where is it seen?", p.id));
+    }
+    out
+}
+
 #[test]
 fn every_plural_has_its_forms() {
     let mut n = 0;
     for s in SURFACES {
         for p in s.plurals {
             n += 1;
-            let want = slots(p.p.en[1]);
-            let all: Vec<&str> =
-                p.p.en
-                    .iter()
-                    .chain(&p.p.es)
-                    .chain(&p.p.pl)
-                    .copied()
-                    .collect();
-            for f in &all {
-                assert!(!f.trim().is_empty(), "{}: an empty form", p.id);
-                assert_eq!(slots(f), want, "{}: {f:?}", p.id);
-            }
-            assert!(
-                p.p.pl.iter().all(|f| !p.p.en.contains(f)),
-                "{}: Polish is the English",
-                p.id
-            );
-            assert!(!p.note.is_empty(), "{}: where is it seen?", p.id);
+            let faults = plural_faults(p);
+            assert!(faults.is_empty(), "{faults:?}");
         }
     }
-    assert!(n >= 1, "{n}");
+    assert!(n >= 5, "{n}");
+}
+
+/// The negative of every_plural_has_its_forms: each fault is found, and a right plural has none.
+#[test]
+#[expect(
+    clippy::empty_docs,
+    reason = "NOWHERE is the probe of a plural with no note"
+)]
+fn the_plural_check_can_fail() {
+    texts! {
+        PROBE = "probe";
+        @plural RIGHT "seen here" = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", "{0} panele", "{0} paneli"];
+        @plural SLOT "seen here" = ["{0} pane", "{0} panes"], ["un panel", "{0} paneles"], ["{0} panel", "{0} panele", "{0} paneli"];
+        @plural EMPTY "seen here" = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", " ", "{0} paneli"];
+        @plural COPIED "seen here" = ["{0} pane", "{0} panes"], ["{0} pane", "{0} panes"], ["{0} pane", "{0} panes", "{0} panes"];
+        @plural FEW "seen here" = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", "{0} paneli", "{0} paneli"];
+        @plural NOWHERE " " = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", "{0} panele", "{0} paneli"];
+    }
+    let p = PROBE.plurals;
+    let faults = |i: usize| plural_faults(&p[i]).join("; ");
+    assert_eq!(faults(0), "");
+    assert!(faults(1).contains("\"un panel\" has not"), "{}", faults(1));
+    assert!(faults(2).contains("an empty form"), "{}", faults(2));
+    assert!(
+        faults(3).contains("Spanish is the English") && faults(3).contains("Polish is the English"),
+        "{}",
+        faults(3)
+    );
+    assert!(faults(4).contains("few and many"), "{}", faults(4));
+    assert!(faults(5).contains("where is it seen"), "{}", faults(5));
 }
 
 /// The negative of the three above: each finds what it is for.
@@ -106,6 +151,7 @@ fn the_table_checks_can_fail() {
         COPIED = "Doctor", "Doctor", "Diagnostyka";
         MARKED [same] = "Panel", "Panel", "Panel";
         STALE [same, cut_ok] = "a", "b", "c";
+        LINE [cut_with_line] = "a", "b", "c";
     }
     let e = PROBE.entries;
     assert!(e[0].t.of(Lang::Es).is_empty());
@@ -113,6 +159,7 @@ fn the_table_checks_can_fail() {
     assert!(e[2].same && !e[2].cut_ok);
     assert!(e[3].same && e[3].cut_ok && e[3].t.es != e[3].t.en && e[3].t.pl != e[3].t.en);
     assert_eq!(e[1].id, "COPIED");
+    assert!(e[4].cut_with_line && !e[4].cut_ok && !e[4].same && !e[3].cut_with_line);
 }
 
 #[test]

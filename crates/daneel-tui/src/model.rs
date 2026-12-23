@@ -12,6 +12,8 @@ const ACTED: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const ASKING: &str = "asking the service…";
 
 /// Said instead of acting on what news put under the cursor (F0).
+/// The English of daneel_i18n::common::SLID, for settings.rs until it reads the table and for the tests (which draw English); what is
+/// shown is the table's (a test holds the two equal).
 pub(crate) const SLID: &str = "what was selected left the list: press again for this one";
 
 /// The pane whose tab is being renamed: this machine's (its server's pid), or another's.
@@ -576,7 +578,7 @@ impl Panel {
             | Do::CloseView) => {
                 if self.selected().is_some() && self.cur.takes_slid() {
                     self.beyond = false;
-                    self.brief(SLID.to_owned());
+                    self.brief(daneel_i18n::common::SLID.get().to_owned());
                     return Then::Stay;
                 }
                 if d == Do::Menu {
@@ -1168,7 +1170,7 @@ impl Panel {
             return Then::Stay;
         };
         if self.missed_cur.takes_slid() {
-            self.say(SLID);
+            self.say(daneel_i18n::common::SLID.get());
             return Then::Stay;
         }
         let (host, e) = (&self.hosts[h], &self.hosts[h].missed[m]);

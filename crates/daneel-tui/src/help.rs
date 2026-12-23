@@ -68,7 +68,8 @@ pub(crate) const SECTIONS: &[(&daneel_i18n::T, &[Entry])] = &[
             e(T("T"), &t::TAKE_IT_OVER, false),
             e(D(Do::Rename), &t::RENAME_KEY, true),
             e(D(Do::Seen), &t::MARK_SEEN_KEY, true),
-            e(D(Do::Snooze), &t::SNOOZE_UNSNOOZE, true),
+            // its words are SNOOZE_M, filled with the minutes where the rows are built
+            e(D(Do::Snooze), &t::SNOOZE_M, true),
             e(D(Do::Export), &t::EXPORT_AS_HELP, true),
             e(T("y"), &t::COPY_KEY, false),
             e(D(Do::CopyId), &t::COPY_ITS_ID, true),
@@ -572,7 +573,7 @@ impl Panel {
                 Then::Stay
             }
             (Key::Enter, _) if finding && self.help_state.cur.takes_slid() => {
-                self.brief(crate::model::SLID.to_owned());
+                self.brief(daneel_i18n::common::SLID.get().to_owned());
                 Then::Stay
             }
             (Key::Enter, _) if finding => {

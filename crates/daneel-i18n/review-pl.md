@@ -12,8 +12,8 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | CONTINUE_HERE | Continue here | Kontynuuj tutaj | row menu (panel: . or right click on a row) |
 | RENAME | Rename… | Zmień nazwę… | row menu (panel: . or right click on a row) |
 | MARK_SEEN | Mark seen | Oznacz widziane | row menu (panel: . or right click on a row) |
-| UNSNOOZE | Unsnooze | Anuluj drzemkę | row menu (panel: . or right click on a row) |
-| SNOOZE | Snooze {0} m | Drzemka {0} min | row menu (panel: . or right click on a row): {0}: minutes |
+| UNSNOOZE | Unsnooze | Przywróć | row menu (panel: . or right click on a row) |
+| SNOOZE | Snooze {0} m | Odłóż na {0} min | row menu (panel: . or right click on a row): {0}: minutes |
 | EXPORT_AS | Export as ▸ | Eksportuj jako ▸ | row menu (panel: . or right click on a row) |
 | EXPORT | Export | Eksport | row menu (panel: . or right click on a row): before ": why", when an export cannot start |
 | COPY_TARGET_ID | Copy target id | Kopiuj id celu | row menu (panel: . or right click on a row) |
@@ -101,8 +101,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | TAKE_IT_OVER | take it over here | przejmij tutaj | help (panel: ?) |
 | RENAME_KEY | rename | zmień nazwę | help (panel: ?) |
 | MARK_SEEN_KEY | mark seen | oznacz widziane | help (panel: ?) |
-| SNOOZE_UNSNOOZE | snooze · unsnooze | drzemka · anuluj drzemkę | help (panel: ?) |
-| SNOOZE_M | snooze {0} m · unsnooze | drzemka {0} min · anuluj | help (panel: ?): {0}: minutes |
+| SNOOZE_M | snooze {0} m · unsnooze | odłóż na {0} min · przywróć | help (panel: ?): {0}: minutes |
 | EXPORT_AS_HELP | export as ▸ | eksportuj jako ▸ | help (panel: ?) |
 | COPY_KEY | copy | kopiuj | help (panel: ?) |
 | COPY_ITS_ID | copy its id | kopiuj jego id | help (panel: ?) |
@@ -125,7 +124,7 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | SEND_TO_SESSION | send to a session… | wyślij do sesji… | help (panel: ?) |
 | PREVIEW_THE_PATH | preview the path | podgląd ścieżki | help (panel: ?) |
 | TOP_TMUX_G | top · tmux's g | początek · g tmux | help (panel: ?) |
-| OPEN_OUTSIDE | open outside · via tunnel | otwórz obok · tunelem | help (panel: ?) |
+| OPEN_OUTSIDE | open outside · via tunnel | otwórz osobno · tunelem | help (panel: ?) |
 | EDIT_IN_EDITOR | edit in $EDITOR | edytuj w $EDITOR | help (panel: ?) |
 | RAW_LINES_WRAP | raw · lines · wrap · follow | surowy · linie · zawijanie · śledź | help (panel: ?): a viewer not built yet, drawn dim: cut at its edge, its first words stay |
 | DANEEL_PANEL | daneel panel | panel daneela | help (panel: ?) |
@@ -164,15 +163,15 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | MOUSE | mouse  | mysz  | help (panel: ?): the label before the mouse hints, with its space |
 | MOUSE_HINT | click: counts → panel by state · chip → panel by host · pill → go · drag a pill → move · right-click → the menu of what is under it | klik: liczniki → panel według stanu · czip → panel według komputera · pigułka → idź · przeciągnij pigułkę → przenieś · prawy klik → menu tego, co jest pod spodem | help (panel: ?): the hints, in one sentence: · pieces, dropped whole from the right; "chip" and "pill" are the host chip and the pane pill |
 | LEGEND | legend  | legenda  | help (panel: ?): the label before the legend, with its space |
-| LEGEND_ASKS | asks | pyta | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_ERROR | error | błąd | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_DONE | done | zrobione | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_WORKING | working | pracuje | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_SNOOZED | snoozed | odłożony | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_ONLINE | online | online | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_RECONNECTING | reconnecting | ponowne łączenie | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_OFF | off | wyłączony | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
-| LEGEND_PERSON_MUST_FIX | a person must fix it | wymaga ręcznej interwencji | help (panel: ?): the legend: its line is cut at its edge, as the English is at 45 columns |
+| LEGEND_ASKS | asks | pyta | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_ERROR | error | błąd | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_DONE | done | zrobione | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_WORKING | working | pracuje | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_SNOOZED | snoozed | odłożony | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_ONLINE | online | online | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_RECONNECTING | reconnecting | łączenie | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_OFF | off | wyłączony | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
+| LEGEND_PERSON_MUST_FIX | a person must fix it | napraw ręcznie | help (panel: ?): the legend: cut at its edge only where the English line is cut too (at 45 columns) |
 | FIND_PROMPT | find a key or what it does | znajdź klawisz lub to, co robi | help (panel: ?): the find field's placeholder, under the help's title |
 | FOOT_BACK | back | wróć | help (panel: ?): the help's footer, after esc |
 | FOOT_FIND | find | szukaj | help (panel: ?): the help's footer, after / |
@@ -209,20 +208,25 @@ Generated from crates/daneel-i18n (`DANEEL_I18N_WRITE=1 cargo test -p daneel-i18
 | NARROW | narrow with a first character: | zawęź pierwszym znakiem: | command palette: before "> actions @ hosts # sessions": what the first character typed narrows to |
 | RUN | run | uruchom | command palette |
 | SELECT | select | wybierz | command palette |
-| COMPLETE | complete | dokończ | command palette |
+| COMPLETE | complete | uzupełnij | command palette |
 | CLOSE | close | zamknij | command palette: the footer's last hint: dropped whole where a translation leaves no room for it (esc closes, as everywhere) |
 | RANKED | ranked by match, then by how often and how lately you used it | według dopasowania, potem częstotliwości i świeżości | command palette |
 | NOTHING_MATCHES | nothing matches | nic nie pasuje | command palette |
-| NOTHING_MATCHES_OPEN | Nothing matches  | Nic nie pasuje  | command palette: before the typed text in quotes, with its space |
+| NOTHING_MATCHES_OPEN | Nothing matches " | Nic nie pasuje do „ | command palette: before the typed text, with its opening quote |
+| NOTHING_MATCHES_CLOSE | ". | ”. | command palette: after the typed text: its closing quote and the full stop |
 | CLOSEST | closest  | najbliższy  | command palette: the label before the closest match, with its space |
 | KIND_WHY | {0} · {1} | {0} · {1} | command palette: "kind · why", when the closest cannot be run (both are texts of this table) |
 | SELECTS_CLOSEST | selects the closest ·  | wybiera najbliższy ·  | command palette: the line under the closest match, with its separator |
 | CLOSES | closes | zamyka | command palette |
 | NO_OTHER_HOST | no other host is configured · daneel init --detect | nie skonfigurowano innego komputera · daneel init --detect | command palette: the command is a name: daneel init --detect |
 | TABS_FROM_SERVICE | tabs come from the service · {0} | karty pochodzą z usługi · {0} | command palette: {0}: why the service has no tabs |
-| RECENT | recent | niedawny | command palette |
+| RECENT | recent | ostatnie | command palette |
 | NOT_HEARD | not heard from yet | jeszcze nic od niego nie słychać | command palette |
 | NEW_AT | {0} › new | {0} › nowa | command palette: {0}: the host |
 | NEW_SESSION_ON_HOST | New session on {0} | Nowa sesja na {0} | command palette: {0}: the host |
 | HOSTS_NOT_READ | {0} host not read yet / {0} hosts not read yet | {0} komputer jeszcze nieodczytany / {0} komputery jeszcze nieodczytane / {0} komputerów jeszcze nieodczytanych | command palette: under 'nothing matches': {0} hosts the service has not read yet, where a session may be (by the count: 1 / 2-4 / 5+) |
 | HEALTH_OK | answers · {0} pane / answers · {0} panes | odpowiada · {0} panel / odpowiada · {0} panele / odpowiada · {0} paneli | command palette: a host's row, at its right: it answers, with {0} panes (by the count: 1 / 2-4 / 5+) |
+| SLID | what was selected left the list: press again for this one | zaznaczone zniknęło z listy: naciśnij ponownie, by wybrać to | shared (panel, menus, palette, settings): a brief message: the selected row moved between the key and what it does, so nothing was done |
+| NO_HOST_ANSWERED | no host has answered yet | żaden komputer jeszcze nie odpowiedział | shared (panel, menus, palette, settings): where nothing waits only because no host has answered since the service started (palette, panel, menus) |
+| NO_HOST_ANSWERS | no host answers | żaden komputer nie odpowiada | shared (panel, menus, palette, settings): where nothing waits and every host has answered with an error (palette, panel, menus) |
+| NOTHING_YET | nothing yet · {0} host not read / nothing yet · {0} hosts not read | jeszcze nic · {0} komputer nieodczytany / jeszcze nic · {0} komputery nieodczytane / jeszcze nic · {0} komputerów nieodczytanych | shared (panel, menus, palette, settings): where nothing waits yet because {0} hosts have not answered since the service started (palette, panel, menus) (by the count: 1 / 2-4 / 5+) |

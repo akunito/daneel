@@ -13,9 +13,9 @@ crate::texts! {
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
     RENAME = "Rename…", "Renombrar…", "Zmień nazwę…";
     MARK_SEEN = "Mark seen", "Marcar visto", "Oznacz widziane";
-    UNSNOOZE = "Unsnooze", "Dejar de posponer", "Anuluj drzemkę";
+    UNSNOOZE = "Unsnooze", "Reanudar", "Przywróć";
     /// {0}: minutes
-    SNOOZE = "Snooze {0} m", "Posponer {0} min", "Drzemka {0} min";
+    SNOOZE = "Snooze {0} m", "Posponer {0} min", "Odłóż na {0} min";
     EXPORT_AS = "Export as ▸", "Exportar como ▸", "Eksportuj jako ▸";
     /// before ": why", when an export cannot start
     EXPORT = "Export", "Exportar", "Eksport";
@@ -102,7 +102,7 @@ crate::texts! {
     /// "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way
     ITEM_WHY [same] = "{0}: {1}", "{0}: {1}", "{0}: {1}";
     /// the footer while the menu is open: ⏎ …
-    DO_IT = "do it", "hacerlo", "wykonaj";
+    DO_IT = "do it", "ejecutar", "wykonaj";
     /// the footer while the menu is open: ↑↓ …
     CHOOSE = "choose", "elegir", "wybierz";
     /// the footer while the menu is open: esc …
