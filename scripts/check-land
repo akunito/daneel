@@ -26,6 +26,7 @@ fi
 if [ -n "${FAKE_HELD:-}" ]; then
 	# whether the machine's lock is held at this call: the timed build alone must hold it
 	if flock -n "$FAKE_LOCK" true; then echo "free $1" >>"$FAKE_HELD"; else echo "held $1" >>"$FAKE_HELD"; fi
+	if flock -n "$FAKE_LOCK.turn" true; then echo "turn-free $1" >>"$FAKE_HELD"; else echo "turn-held $1" >>"$FAKE_HELD"; fi
 fi
 if [ -n "${FAKE_DAEMON:-}" ]; then
 	# a daemon the check starts (a test's tmux server outlives its test): its stdio is not the land's, its other fds are what it inherits
@@ -279,11 +280,18 @@ rc=0; DANEEL_LAND_LOCK="$t/other" scripts/land --dry-run >"$t/set.out" 2>&1 || r
 [ "$rc" = 2 ] || { cat "$t/set.out"; fail "a land lock of its own was taken (exit $rc)"; }
 has 'DANEEL_LAND_LOCK is no setting' "$t/set.out"
 echo "check-land: a land lock of its own is refused ok"
+for s in land flake-check; do
+	rc=0; DANEEL_HEAVY_LOCK=rel/lock scripts/$s >"$t/rel.out" 2>&1 || rc=$?
+	[ "$rc" = 2 ] || { cat "$t/rel.out"; fail "$s took a relative lock (exit $rc)"; }
+	has 'must be an absolute path' "$t/rel.out"
+done
+echo "check-land: a relative machine lock is refused ok"
 
 # the machine's lock round the timed build only: held while tmux-bar is built from the commit, free during the flake check after it
 : >"$t/held"
 (cd "$t/w2" && DANEEL_HEAVY_LOCK="$t/heavy" FAKE_LOCK="$t/heavy" FAKE_HELD="$t/held" scripts/land --dry-run >"$t/h.out" 2>&1) || { cat "$t/h.out"; fail "land with the heavy lock"; }
-[ "$(tr '\n' ' ' <"$t/held")" = "held build free flake " ] || fail "the heavy lock is not round the timed build alone: $(tr '\n' ' ' <"$t/held")"
+# and its turn with it: a shared holder that comes later waits behind the timed build, never in front of it for good
+[ "$(tr '\n' ' ' <"$t/held")" = "held build turn-held build free flake turn-free flake " ] || fail "the heavy lock and its turn are not round the timed build alone: $(tr '\n' ' ' <"$t/held")"
 grep -q "fake nix: build git+file://.*#checks\.$(uname -m)-linux\.tmux-bar" "$t/h.out" "$(sed -n 's/^flake-check: log //p' "$t/h.out" | head -n 1)" || fail "the timed build is not of the commit's tmux-bar"
 echo "check-land: the heavy lock holds the timed build alone ok"
 

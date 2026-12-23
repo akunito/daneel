@@ -19,6 +19,12 @@ if [ -n "${DANEEL_LAND_LOCK:-}" ]; then
 	echo "land: DANEEL_LAND_LOCK is no setting: the order is kept on \$DANEEL_HEAVY_LOCK.land (a land on another lock would not exclude those on that one)" >&2
 	exit 2
 fi
+# relative, it would name another file in each worktree: two land locks and two machine locks (review)
+case ${DANEEL_HEAVY_LOCK:-/} in /*) ;; *)
+	echo "land: DANEEL_HEAVY_LOCK must be an absolute path: $DANEEL_HEAVY_LOCK" >&2
+	exit 2
+	;;
+esac
 if [ -n "${DANEEL_HEAVY_LOCK:-}" ] && [ -z "${DANEEL_LAND_LOCKED:-}" ]; then
 	self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 	DANEEL_LAND_LOCKED=1 exec flock -o "$DANEEL_HEAVY_LOCK.land" "$self" "$@"
