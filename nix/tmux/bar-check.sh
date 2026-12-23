@@ -568,11 +568,12 @@ for t in $TMUXES; do
   for d in "#{e|/|f|3:16,1000} ${q}set-environment -gh DND_SE 2 ; refresh-client" "#{e|/|f|3:32,1000} ${q}set-environment -gh DND_SE 3 ; refresh-client" \
     "#{e|/|f|3:48,1000} ${q}run-shell -C " "#{e|/|f|3:$hold,1000} ${q}set-environment -gh DND_F 1 ; refresh-client" \
     "#{e|/|f|3:#{e|+|:$hold,17},1000} ${q}set-environment -gh DND_F 2 ; refresh-client" "#{e|/|f|3:#{e|+|:$hold,34},1000} ${q}set-environment -gh DND_F 3 ; refresh-client" \
-    "#{e|/|f|3:#{e|+|:$hold,51},1000} ${q}set-environment -gu DND_E ; set-environment -gu DND_F ; refresh-client"; do
+    "#{e|/|f|3:#{e|+|:$hold,51},1000} ${q}set-environment -gu DND_E ; set-environment -gu DND_F ; refresh-client" \
+    "#{e|/|f|3:$hold,1000} ${q}set-environment -gu DND_E ; refresh-client"; do
     grep -qF -- "$d" "$TMPDIR/timers" || { echo "$t: the drop's timer is not in the bar: $d" >&2; exit 1; }
   done
-  # its negatives: the settle's second frame at 32 ms is no timer of the bar, nor is the snap's command the settle's
-  for d in "#{e|/|f|3:32,1000} ${q}set-environment -gh DND_SE 2 ; refresh-client" "#{e|/|f|3:16,1000} ${q}set-environment -gh DND_SE 2 ; set-environment -gh DND_F"; do
+  # its negatives, a delay and a command the bar has, never together: the settle's frame 2 at 32 ms, the flash's F 3 at the hold + 17
+  for d in "#{e|/|f|3:32,1000} ${q}set-environment -gh DND_SE 2 ; refresh-client" "#{e|/|f|3:#{e|+|:$hold,17},1000} ${q}set-environment -gh DND_F 3 ; refresh-client"; do
     if grep -qF -- "$d" "$TMPDIR/timers"; then echo "$t: the timer check finds a timer the bar does not have: $d" >&2; exit 1; fi
   done
   # and the snap's own frame is found, so the settle's are told from it by their command alone
