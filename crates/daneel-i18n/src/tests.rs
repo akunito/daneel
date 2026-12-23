@@ -299,7 +299,13 @@ fn the_review_lists_are_the_tables() {
             path.display()
         );
     }
-    assert!(review(Lang::Es).contains("| MARK_SEEN | Mark seen | Marcar visto | row menu"));
+    // B with its place, C with its surface
+    assert!(
+        review(Lang::Es).contains(
+            "| MARK_SEEN | Mark seen | Marcar visto | item: a done pane leaves the queue |"
+        )
+    );
+    assert!(review(Lang::Es).contains("| CONFIG_MISSING | "));
 }
 
 /// A text of the table in its forms: an entry's one, a plural's two (en, es) and three (pl).
@@ -712,9 +718,26 @@ fn each_daily_text_is_there_and_says_where() {
         daily_faults(&GONE),
         ["NO_SUCH_ID: not in row menu (panel: . or right click on a row)"]
     );
+    static T_BARE: crate::T = crate::T {
+        en: "x",
+        es: "y",
+        pl: "z",
+    };
+    static BARE_SURFACE: crate::Surface = crate::Surface {
+        name: "s",
+        entries: &[crate::Entry {
+            id: "BARE",
+            t: &T_BARE,
+            same: false,
+            cut_ok: false,
+            cut_with_line: false,
+            note: "",
+        }],
+        plurals: &[],
+    };
     static BARE: [Screen; 1] = [Screen {
         name: "x",
-        rows: &[(&crate::rowmenu::ROWMENU, "OPEN_HERE")],
+        rows: &[(&BARE_SURFACE, "BARE")],
     }];
-    assert_eq!(daily_faults(&BARE), ["OPEN_HERE: no place"]);
+    assert_eq!(daily_faults(&BARE), ["BARE: no place"]);
 }

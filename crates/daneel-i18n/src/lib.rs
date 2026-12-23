@@ -496,6 +496,7 @@ pub fn review(l: Lang) -> String {
     out.push_str("\n## B. What you see every day\n");
     let mut shown: Vec<Row> = Vec::new();
     let mut in_b: Vec<&'static str> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
     for screen in daily::DAILY {
         let rows: Vec<Row> = screen
             .rows
@@ -505,12 +506,44 @@ pub fn review(l: Lang) -> String {
                 row_of(s, id, l, true)
             })
             .collect();
-        let rows = pairs(l, rows.into_iter());
+        // a pair an earlier screen shows joins its row there, this screen named: no line twice
+        let mut rows = pairs(l, rows.into_iter());
+        rows.retain_mut(|r| {
+            match shown
+                .iter()
+                .position(|b| b.en == r.en && b.there == r.there)
+            {
+                Some(b) => {
+                    let r = std::mem::replace(
+                        r,
+                        Row {
+                            ids: Vec::new(),
+                            en: String::new(),
+                            there: String::new(),
+                            wheres: Vec::new(),
+                        },
+                    );
+                    shown[b].ids.extend(r.ids);
+                    shown[b].wheres.extend(
+                        r.wheres
+                            .into_iter()
+                            .map(|w| format!("{}: {w}", screen.name)),
+                    );
+                    false
+                }
+                None => true,
+            }
+        });
+        shown.extend(rows);
+        ends.push(shown.len());
+    }
+    let mut from = 0;
+    for (screen, end) in daily::DAILY.iter().zip(ends) {
         out.push_str(&format!("\n### {}\n\n{head}", screen.name));
-        for r in &rows {
+        for r in &shown[from..end] {
             out.push_str(&r.line());
         }
-        shown.extend(rows);
+        from = end;
     }
     // C: the rest, its surface as where; a pair that B shows is not shown again
     out.push_str(&format!(

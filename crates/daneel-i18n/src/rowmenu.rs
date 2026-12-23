@@ -4,26 +4,37 @@
 crate::texts! {
     ROWMENU = "row menu (panel: . or right click on a row)";
 
+    /// item: goes to the pane, in this terminal
     OPEN_HERE = "Open here", "Abrir aquí", "Otwórz tutaj";
+    /// item: shows another machine's pane in a tab, read-only
     VIEW_ONLY = "View only", "Solo ver", "Tylko podgląd";
     /// the item that shows the pane live in a popup, read-only (a noun)
     PEEK = "Peek", "Vistazo", "Zerknij";
+    /// item: opens the submenu of machines to move the session to
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
+    /// item: starts a copy of the agent's conversation on this machine
     FORK_HERE = "Fork here…", "Bifurcar aquí…", "Rozwidl tutaj…";
+    /// item: the agent's conversation goes on on this machine
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
+    /// item: renames the pane's tab
     RENAME = "Rename…", "Renombrar…", "Zmień nazwę…";
+    /// item: a done pane leaves the queue
     MARK_SEEN = "Mark seen", "Marcar visto", "Oznacz widziane";
+    /// item: a snoozed pane is back in the queue
     UNSNOOZE = "Unsnooze", "Reactivar", "Przywróć";
     /// {0}: minutes
     SNOOZE = "Snooze {0} m", "Posponer {0} min", "Odłóż na {0} min";
+    /// item: opens the submenu of export formats
     EXPORT_AS = "Export as ▸", "Exportar como ▸", "Eksportuj jako ▸";
     /// before ": why", when an export cannot start
     EXPORT = "Export", "Exportar", "Eksport";
+    /// item: copies the pane's id (HOST/PID-START/PANE)
     COPY_TARGET_ID = "Copy target id", "Copiar id de destino", "Kopiuj id celu";
     /// {0}: the host as shown
     HOST = "Host {0} ▸", "Equipo {0} ▸", "Komputer {0} ▸";
     /// {0}: the host as shown
     WAKE = "Wake {0}", "Despertar {0}", "Obudź {0}";
+    /// item: ends the view of that pane open on this machine
     CLOSE_VIEW = "Close view", "Cerrar vista", "Zamknij widok";
 
     /// beside an item that does nothing yet, dim

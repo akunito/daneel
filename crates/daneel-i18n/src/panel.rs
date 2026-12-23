@@ -6,14 +6,19 @@ crate::texts! {
 
     /// {0}: minutes; English says "minutes" for one as well
     SNOOZED_FOR = "snoozed for {0} minutes: off the queue, still shown", "pospuesto {0} min: fuera de la cola, a la vista", "odłożone na {0} min: poza kolejką, nadal widoczne";
+    /// the footer line after Unsnooze: the pane waits again
     BACK_IN_QUEUE = "back in the queue", "de vuelta en la cola", "z powrotem w kolejce";
+    /// the footer line after Mark seen
     SEEN_NO_LONGER_WAITS = "seen: it no longer waits", "visto: ya no espera", "widziane: już nie czeka";
     /// marking seen changed nothing: the pane had left done meanwhile
     NOT_DONE_ANY_MORE = "it is not done any more", "ya no está hecho", "już nie jest zrobione";
+    /// the footer line after a tab's rename
     RENAMED = "renamed", "renombrado", "zmieniono nazwę";
+    /// the footer line after u undid a snooze
     UNDONE_BACK_IN_QUEUE = "undone: back in the queue", "deshecho: en la cola", "cofnięto: znów w kolejce";
     /// {0}: minutes
     SNOOZED_AGAIN = "snoozed again, {0} min", "pospuesto: {0} min", "znów odłożone, {0} min";
+    /// the footer line after u undid a Mark seen
     UNDONE_DONE_AGAIN = "undone: done again", "deshecho: ya hecho", "cofnięto: zrobione";
     /// a rename undone: the tab has no name of its own again, tmux's
     UNDONE_TMUX_NAMES = "undone: tmux names it again", "deshecho: nombre de tmux", "cofnięto: nazwa od tmux";

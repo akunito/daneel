@@ -16,13 +16,18 @@ crate::texts! {
     NO_HOSTS = "the configuration has no enabled hosts", "la configuración no tiene equipos activos", "konfiguracja nie ma włączonych komputerów";
     SPAWN = "an external program could not be started", "no se pudo iniciar un programa externo", "nie udało się uruchomić zewnętrznego programu";
     HOST_KEY_UNKNOWN = "the host's SSH key is not in known_hosts", "la clave SSH del equipo no está en known_hosts", "klucza SSH komputera nie ma w known_hosts";
+    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
     HOST_KEY_CHANGED = "the host's SSH key is not the known one", "la clave SSH del equipo no es la conocida", "klucz SSH komputera nie jest znanym kluczem";
+    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
     HOST_AUTH = "the host refused the SSH login", "el equipo rechazó el inicio de sesión SSH", "komputer odrzucił logowanie SSH";
+    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
     HOST_UNREACHABLE = "the SSH connection failed", "falló la conexión SSH", "połączenie SSH nie powiodło się";
+    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
     HOST_TIMEOUT = "the host did not answer in time", "el equipo no respondió a tiempo", "komputer nie odpowiedział na czas";
     AGENT_MISSING = "daneel-agent is not installed on the host", "daneel-agent no está instalado en el equipo", "daneel-agent nie jest zainstalowany na komputerze";
     AGENT_PROTOCOL = "the agent's answer is not understood", "no se entiende la respuesta del agente", "odpowiedź agenta jest niezrozumiała";
     AGENT_ERROR = "the agent reported an error", "el agente informó de un error", "agent zgłosił błąd";
+    /// what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts
     TMUX_DOWN = "no tmux server is running on the host", "no hay ningún servidor tmux en marcha en el equipo", "na komputerze nie działa żaden serwer tmux";
     NO_RUNTIME_DIR = "XDG_RUNTIME_DIR is not set", "XDG_RUNTIME_DIR no está definido", "XDG_RUNTIME_DIR nie jest ustawiony";
     ALREADY_RUNNING = "the client service is already running", "el servicio cliente ya está en marcha", "usługa klienta już działa";
@@ -169,12 +174,20 @@ crate::texts! {
 crate::texts! {
     CHIPS = "bar: a host chip's word for its error (board Legend), short: twenty hosts share one line";
 
+    /// bar chip, after the host's name: its SSH login was refused
     CHIP_AUTH = "auth", "acceso", "logowanie";
+    /// bar chip, after the host's name: its SSH host key is unknown or changed
     CHIP_HOST_KEY = "host key", "clave", "klucz";
+    /// bar chip, after the host's name: no tmux server runs there
     CHIP_NO_TMUX = "no tmux", "sin tmux", "brak tmux";
+    /// bar chip, after the host's name: Daneel's agent is not installed there
     CHIP_NO_AGENT = "no agent", "sin agente", "brak agenta";
+    /// bar chip, after the host's name: its agent speaks another version
     CHIP_VERSION = "version", "versión", "wersja";
+    /// bar chip, after the host's name: the SSH connection failed
     CHIP_UNREACHABLE = "unreachable", "inaccesible", "nieosiągalny";
+    /// bar chip, after the host's name: it did not answer in time
     CHIP_TIMED_OUT = "timed out", "sin respuesta", "za długo";
+    /// bar chip, after the host's name: its agent gave no answer
     CHIP_NO_ANSWER = "no answer", "sin respuesta", "brak odpowiedzi";
 }
