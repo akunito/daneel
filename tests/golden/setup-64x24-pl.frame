@@ -1,18 +1,18 @@
  daneel                                                         |
  pierwszy raz na host-a · krok 2/5                          esc |
                                                                 |
- ✓ 1 ten komputer host-a · ustawiona · r zmienia                |
+ ✓ 1 ten komputer host-a · z pliku · r zmienia                  |
  ▸ 2 obserwowane z ~/.ssh/config · włączone są odpytywane co 2 s|
      [x] host-a  ssh host-a                                     |
      [ ] host-b  ssh host-b                                     |
-     · host-b zła nazwa · pomijany                              |
      · host-e ten komputer · pomijany                           |
      · host-d ten komputer (nazwa) · pomijany                   |
-     · host-b zła nazwa · pomijany                              |
-     · 1 plik pominięty · dodaj je ręcznie                      |
- · 3 sprawdź daneel doctor zaznaczonych                         |
+     · host-c tu to nie komputer · pomijany                     |
+     · 1 plik nieodczytany · dodaj komputery ręcznie            |
+ · 3 sprawdzenie daneel doctor zaznaczonych                     |
  · 4 preset ▸ default vim                                       |
  · 5 zapis config.toml (wspólny) + local.toml (tylko tu)        |
+                                                                |
                                                                 |
                                                                 |
                                                                 |
@@ -26,18 +26,18 @@
 .aaaaaa.........................................................|
 .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..........................bbb.|
 ................................................................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb................|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb..................|
 .aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
 .....aaaaaaaaaaaaaaaaaaaaaa.....................................|
 .....cccccccccccccccccccccc.....................................|
-.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................|
 .....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...........................|
 .....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...................|
-.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbb..............................|
-.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb......................|
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.........................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....................|
+.....bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb............|
+.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.....................|
 .bbbbbbbbbbbbbbbbbbbbbbbb.......................................|
 .bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb........|
+................................................................|
 ................................................................|
 ................................................................|
 ................................................................|

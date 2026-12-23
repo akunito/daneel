@@ -1,11 +1,11 @@
  nueva sesión                                               esc |
                                                                 |
- equipo    host-a   host-b ◐ luego                              |
+ equipo    host-a   host-b ◐ aún no                             |
                                                                 |
  carpeta  ~/src/█  tab completa, en host-a                      |
                                                                 |
  programa ( ) claude (•) opencode ( ) codex ( ) shell           |
-          opencode · no en PATH de host-a                       |
+          opencode · no en el PATH de host-a                    |
                                                                 |
  nombre   src  nombre de carpeta; "src" ya está en host-a       |
                                                                 |
@@ -21,16 +21,16 @@
                                                                 |
                                                                 |
                                                                 |
- no en PATH de host-a                                           |
+ no en el PATH de host-a                                        |
 
 .aaaaaaaaaaaa...............................................bbb.|
 ................................................................|
-.bbbbbb...cccccccc..bbbbbbbbbbbbbb..............................|
+.bbbbbb...cccccccc..bbbbbbbbbbbbbbb.............................|
 ................................................................|
 .aaaaaaa..ddddddb..bbbbbbbbbbbbbbbbbbbbbbb......................|
 ................................................................|
 .bbbbbbbb.dddddddddd.bbbbbbbbbbbb.bbbbbbbbb.ddddddddd...........|
-..........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.......................|
+..........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee....................|
 ................................................................|
 .bbbbbb...bbb..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.......|
 ................................................................|
@@ -46,7 +46,7 @@
 ................................................................|
 ................................................................|
 ................................................................|
-.eeeeeeeeeeeeeeeeeeee...........................................|
+.eeeeeeeeeeeeeeeeeeeeeee........................................|
 
 a: fg=#c9d1dc bold
 b: fg=#949dad
