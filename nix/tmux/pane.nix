@@ -34,8 +34,10 @@ let
   # The pane is in a hidden variable of the server, set where a press is handed on and taken by any release.
   pressed = ''set-environment -ghF DANEEL_PRESSED "#{pane_id}"'';
   # A press not handed on takes it (audit: copy mode's own MouseDragEnd1Pane binding runs instead of the root one, so a selection left it set
-  # for the next stray release): every press takes it first, whichever branch then runs, and one handed on sets it again (bar-check holds
-  # every root press so). A double click is no press: tmux fires it after the second release (below).
+  # for the next stray release): every press of Daneel's takes it first, whichever branch then runs, and one handed on sets it again
+  # (bar-check holds every one so). A double click is no press: tmux fires it after the second release (below). Not covered: tmux's own
+  # presses (M-MouseDown3Pane, MouseDown3StatusLeft…) and copy mode's own table. Two buttons at once (hold one in a program, press another
+  # where it is not handed on): the first one's release no longer reaches it; the program sees its next press (audit, accepted).
   unpressed = "set-environment -gu DANEEL_PRESSED";
   isPress = k: lib.hasPrefix "MouseDown" k || lib.hasPrefix "SecondClick" k || lib.hasPrefix "TripleClick" k;
   # board 21, clicks to app: a pane whose program wants the mouse gets plain clicks and drags unless its menu turned that off
@@ -144,8 +146,9 @@ let
     MouseDown1Pane = ''set-environment -gu DPD_A ; select-pane -t = ; if -F -t = "#{!:#{@daneel_noclicks}}" { send-keys -M ; ${pressed} }'';
     MouseDown2Pane = ''select-pane -t = ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} } { paste-buffer -p }'';
     # copy mode's drag too, whose end must reach it
-    # the drag's press set it already (MouseDown1Pane), and a motion is not one
-    MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { copy-mode -M }'';
+    # the drag's press set it already (MouseDown1Pane), and a motion is not one; copy mode's drag end, not the root release, ends a drag
+    # into it, so the mark goes as the drag starts it (audit)
+    MouseDrag1Pane = ''if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M } { ${unpressed} ; copy-mode -M }'';
     # a triple click's press is one too (3.4 and later: the third press is TripleClick1Pane, not MouseDown1Pane; audit). A double click's is
     # not: tmux 3.8a fires DoubleClick1Pane from its click timer, 300 ms after the second press (SecondClick1Pane, passed), when its
     # release has taken it already (server-client.c, server_client_click_timer): taking it again let the next stray release through
@@ -159,6 +162,7 @@ let
   releases = lib.concatMap (n: [ "MouseUp${n}Pane" "MouseDragEnd${n}Pane" ]) [ "1" "2" "3" ];
   passed = map (n: "SecondClick${n}Pane") [ "1" "2" "3" ]
     ++ [ "MouseDrag2Pane" "MouseDrag3Pane" "TripleClick2Pane" "TripleClick3Pane" ];
+  # the passed motions (MouseDrag2Pane, MouseDrag3Pane) share it on purpose: a motion back into the program's pane sets it again
   pass = ''${unpressed} ; if -F -t = "#{||:#{pane_in_mode},${app}}" { send-keys -M ; ${pressed} }'';
   # the click timer's, after the release (DoubleClick1Pane, above): handed on, taking no press (audit: a right double click left it set,
   # and a tab menu item's release reached the program)
@@ -188,8 +192,8 @@ in
     ''bind -n MouseDown1Control3 { ${unpressed} ; select-pane -t = ; set-environment -ghF DPD_A "#{client_name}" }''
     "bind -n MouseDown3Control3 { ${unpressed} ; set-environment -gu DPD_A ; ${menu} }"
     # a title's click, or a drag of it that did not lift (mouse.drag.enabled off), ends there
-    "bind -n MouseUp1Control3 { set-environment -gu DPD_A }"
-    "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A }"
+    "bind -n MouseUp1Control3 { set-environment -gu DPD_A ; ${unpressed} }"
+    "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A ; ${unpressed} }"
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${lib.optionalString (isPress k) "${unpressed} ; "}${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
     ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
