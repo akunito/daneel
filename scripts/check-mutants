@@ -2,7 +2,7 @@
 # check-mutants: cargo-mutants over the code where a bug that no test sees costs most (the secret redactor, shell quoting), compared
 # with nix/mutants-baseline.txt: a mutant that survives (missed) and is not in the baseline fails. One that times out made the tests hang,
 # which fails any gate: caught (and a timeout's count moves with the machine's load, which would make the check flaky). It takes minutes: run
-# it in a lab machine's night window, not in a hook. A survivor is keyed by file and mutation without line:column, so an edit above it
+# it in a lab machine's night window, not in a hook (tests/runners.txt says who does). A survivor is keyed by file and mutation without line:column, so an edit above it
 # does not make it new; the same mutation twice in one function counts twice.
 #   scripts/check-mutants             run, then compare
 #   scripts/check-mutants --update    run, then write the baseline (a commit of its own, saying why each new survivor is acceptable)

@@ -1,0 +1,3 @@
+# The outputs of .#measure: checks that measure and so are not in the gate (flake.nix reads this list; tests/guards.rs asks a runner for each
+# in tests/runners.txt). One name a line.
+tmux-bar-timing

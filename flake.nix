@@ -106,6 +106,8 @@
           ./nix/seen-hooks.conf
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
+          # The .#measure outputs, by name, for tests/guards.rs (each has a runner in tests/runners.txt).
+          ./nix/measure-checks.txt
           ./agent
           ./lab
           ./scripts
@@ -711,7 +713,7 @@
             done
           '';
 
-          # scripts/check-mutants runs in a night window (half an hour: not here); its comparison with nix/mutants-baseline.txt is. It can fail:
+          # scripts/check-mutants is meant for a night window (half an hour: not here; tests/runners.txt says who runs it); its comparison with nix/mutants-baseline.txt is. It can fail:
           # a new survivor fails, the same ones moved by an edit above them pass.
           mutants-compare = mkCheck "mutants-compare" [ ] ''
             mkdir -p nix same moved new && cp ${./nix/mutants-baseline.txt} nix/mutants-baseline.txt
@@ -745,7 +747,8 @@
         "tmux-bar-next"
       ];
       # Measurements: timing on a shared machine, never a gate's verdict (2026-12-23: sampling 17 ms frames turned four gates red with no fault)
-      measureChecks = [ "tmux-bar-timing" ];
+      # nix/measure-checks.txt: one name a line, read by tests/guards.rs too (each needs a runner in tests/runners.txt)
+      measureChecks = lib.filter (l: l != "" && !lib.hasPrefix "#" l) (map lib.trim (lib.splitString "\n" (builtins.readFile ./nix/measure-checks.txt)));
 
     in
     {

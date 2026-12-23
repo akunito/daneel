@@ -1049,3 +1049,153 @@ fn the_english_only_guard_sees_each_spelling() {
     assert!(english_only(file, &one.repeat(n + 1)).is_some_and(|w| w.contains("allowed")));
     assert!(english_only(file, &one.repeat(n - 1)).is_some_and(|w| w.contains("only")));
 }
+
+/// The function names of a Rust source's `#[ignore]` tests: the first `fn` after each such attribute.
+fn ignored_in(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut armed = false;
+    for line in src.lines() {
+        let l = line.trim_start();
+        if l.starts_with("#[ignore") {
+            armed = true;
+        } else if armed && let Some(i) = l.find("fn ") {
+            let name: String = l[i + 3..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            out.push(name);
+            armed = false;
+        }
+    }
+    out
+}
+
+/// nix/measure-checks.txt, the outputs of `.#measure`: one name a line, `#` comments.
+fn measures(list: &str) -> Vec<String> {
+    list.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What has no runner in `list` (tests/runners.txt), and the lines of `list` for what is gone or that name no known runner (`exists` for
+/// a script's path, `is_test` for the NAME of `test NAME`).
+fn unrun(
+    found: &[String],
+    list: &str,
+    exists: impl Fn(&str) -> bool,
+    is_test: impl Fn(&str) -> bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut named = Vec::new();
+    let mut stale = Vec::new();
+    for l in list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        let what = words[0];
+        let known = match words[1..] {
+            [] => continue,
+            ["night" | "night-weekly" | "by-hand"] => true,
+            ["test", name] => is_test(name),
+            _ => false,
+        };
+        let here = match what.strip_prefix("script:") {
+            Some(path) => exists(path),
+            None => found.iter().any(|f| f == what),
+        };
+        if known && here {
+            named.push(what);
+        } else {
+            stale.push(l.to_owned());
+        }
+    }
+    let missing = found
+        .iter()
+        .filter(|f| !named.contains(&f.as_str()))
+        .cloned()
+        .collect();
+    (missing, stale)
+}
+
+/// The Rust sources under `dir` (symlinks not followed: a loop would never end).
+fn sources_under(dir: &std::path::Path, out: &mut Vec<String>) {
+    for e in std::fs::read_dir(dir).expect("read_dir") {
+        let e = e.expect("entry");
+        let kind = e.file_type().expect("file type");
+        let p = e.path();
+        if kind.is_dir() {
+            sources_under(&p, out);
+        } else if kind.is_file() && p.extension().is_some_and(|x| x == "rs") {
+            out.push(std::fs::read_to_string(&p).expect("read"));
+        }
+    }
+}
+
+/// A measurement the gate does not run is run by someone, named in tests/runners.txt: an #[ignore] test, a .#measure output, a long
+/// check (the mining of 2026-12-23 found three that nothing ran).
+#[test]
+fn every_measurement_has_a_runner() {
+    let repo = PathBuf::from(REPO);
+    let mut sources = Vec::new();
+    for dir in ["crates", "tests"] {
+        sources_under(&repo.join(dir), &mut sources);
+    }
+    let mut found: Vec<String> = sources
+        .iter()
+        .flat_map(|s| ignored_in(s))
+        .map(|n| format!("test:{n}"))
+        .collect();
+    let list = std::fs::read_to_string(repo.join("nix/measure-checks.txt"))
+        .expect("nix/measure-checks.txt");
+    found.extend(measures(&list).into_iter().map(|m| format!("measure:{m}")));
+    let runners =
+        std::fs::read_to_string(repo.join("tests/runners.txt")).expect("tests/runners.txt");
+    let is_test = |name: &str| {
+        let f = format!("fn {name}(");
+        sources.iter().any(|s| s.contains(&f))
+    };
+    let (missing, stale) = unrun(&found, &runners, |p| repo.join(p).is_file(), is_test);
+    assert!(
+        missing.is_empty(),
+        "no runner in tests/runners.txt for: {missing:?}"
+    );
+    assert!(
+        stale.is_empty(),
+        "tests/runners.txt: gone, or no known runner: {stale:?}"
+    );
+}
+
+#[test]
+fn the_runner_list_sees_a_new_measurement_and_a_gone_one() {
+    let src = "    #[test]\n    #[ignore = \"a measurement\"]\n    fn new_one() {}\n#[test]\nfn plain() {}\n";
+    assert_eq!(ignored_in(src), ["new_one"]);
+    assert_eq!(measures("# names\na-b\n\n  c\n"), ["a-b", "c"]);
+    let found = ["test:new_one".to_owned(), "measure:c".to_owned()];
+    let (missing, stale) = unrun(
+        &found,
+        "  # an indented comment\nmeasure:c night\ntest:gone night\nscript:no/such night\n",
+        |_| false,
+        |_| true,
+    );
+    assert_eq!(missing, ["test:new_one"]);
+    assert_eq!(stale, ["test:gone night", "script:no/such night"]);
+    // a line that names no runner is none; one that names an unknown runner, or a test that is not there, is refused
+    let (missing, _) = unrun(
+        &found,
+        "test:new_one\nmeasure:c night\n",
+        |_| true,
+        |_| true,
+    );
+    assert_eq!(missing, ["test:new_one"]);
+    let (missing, stale) = unrun(
+        &found,
+        "test:new_one nightly\nmeasure:c test no_such\n",
+        |_| true,
+        |n| n != "no_such",
+    );
+    assert_eq!(missing, ["test:new_one", "measure:c"]);
+    assert_eq!(stale, ["test:new_one nightly", "measure:c test no_such"]);
+}

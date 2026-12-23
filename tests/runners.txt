@@ -1,0 +1,14 @@
+# Who runs each measurement the gate does not: every #[ignore] test (by its function's name), every .#measure output (nix/measure-checks.txt)
+# and the long checks named here by path. tests/guards.rs fails when one has no line here, or a line names one that is gone.
+# One line each: WHAT RUNNER, where RUNNER is one of
+#   night          the lab machine's nightly gates unit, which runs it in its window (configured outside this repository)
+#   night-weekly   the same, once a week
+#   by-hand        nothing runs it yet: by hand, in a release check (the honest word until a runner takes it)
+#   test NAME      a test of the gate that runs it in a process of its own (NAME must be a test function)
+test:gate_d2_latency night
+test:gate_bar_latency night
+test:gate_cost_of_a_poll by-hand
+test:cost_of_an_accessor by-hand
+test:spanish_bar test the_bars_words_are_drawn_in_the_services_language
+measure:tmux-bar-timing by-hand
+script:scripts/check-mutants by-hand
