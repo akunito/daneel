@@ -516,6 +516,15 @@ for t in $TMUXES; do
     IFS='|' read -r vm vg vs vf vwant <<<"$vc"
     [ "$(flashVerdict "$vm" "$vg" "$vs" "$vf")" = "$vwant" ] || { echo "$t: flashVerdict $vm [$vg] $vs $vf is not $vwant" >&2; exit 1; }
   done
+  # The first read can come before the release is taken (send-keys returns first): the state before the drop, nothing set, then the
+  # drop's own runs. Dropped when more follows; off's want is that state alone. Seen in a gate on aa4acbe, all five tries paused:
+  # " :/ E:/ :/", the settle unseen for 127 ms, judged bad instead of blind.
+  firstRead() { sed -E 's#^ :/( :/S| E:)#\1#'; }
+  # its negatives: dropped before the settle or E, kept alone, kept before another empty read
+  for vc in " :/ E:/ :/| E:/ :/" " :/ :/S E:/ E:F/ :/| :/S E:/ E:F/ :/" " :/| :/" " :/ :/| :/ :/"; do
+    IFS='|' read -r vin vout <<<"$vc"
+    [ "$(printf '%s' "$vin" | firstRead)" = "$vout" ] || { echo "$t: the read before the release is not dropped right: [$vin]" >&2; exit 1; }
+  done
   # one drop in $1, its read paused 300 ms after E is first seen when $2 is 1 (past the hold, 200 ms, and the whole flash: it must be
   # judged blind); sets got, sspan, fspan
   flashDrop() {
@@ -552,6 +561,7 @@ for t in $TMUXES; do
     got=$(printf '%s' "$got" | sed -E 's#( E:[123]/)+# E:F/#')
     # the finish clears SE before its moves, whose run-shell -C lets another client's command in before the flash sets E (drag.nix,
     # "Not at once"): a sample can land between (seen once, 2026-12-14)
+    got=$(printf '%s' "$got" | firstRead)
     got=$(printf '%s' "$got" | sed 's#^ :/S :/ E:# :/S E:#')
     clean "a drop, $1"
   }
