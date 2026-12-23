@@ -70,6 +70,32 @@ fn palette() -> daneel_tui::Palette {
     p
 }
 
+/// The palette's way out: esc in its footer, and no word of it cut.
+fn way_out(foot: &str) -> bool {
+    foot.contains("esc") && !foot.contains('…')
+}
+
+/// The palette's footer at every width from 24 (the smallest it draws, view::MIN) to 80: esc, the way out, always there, and no word
+/// cut (it was held in each language by the width passes; English keeps it). The negative: a footer without esc, and one cut, are told.
+#[test]
+fn the_palette_keeps_its_way_out() {
+    assert!(
+        way_out("enter run · esc back")
+            && !way_out("enter run · q quit")
+            && !way_out("enter run · esc ba…")
+    );
+    for w in 24..=80 {
+        let f = palette().render(w, 20);
+        let foot: String = f
+            .row(f.height() - 1)
+            .iter()
+            .filter(|c| c.ch != '\0')
+            .map(|c| c.ch)
+            .collect();
+        assert!(way_out(&foot), "at {w}: {foot:?}");
+    }
+}
+
 fn palette_frames() {
     for (name, w, h, typed) in PALETTES {
         let mut p = palette();

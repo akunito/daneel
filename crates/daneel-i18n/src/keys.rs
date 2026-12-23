@@ -166,8 +166,8 @@ crate::texts! {
     MOUSE_DRAG_DWELL_MS = "how long a dragged tab rests on another before a drop is for that one", "cuánto descansa una pestaña arrastrada sobre otra antes de que soltar sea para esa", "jak długo przeciągana karta spoczywa na innej, zanim upuszczenie będzie dla tej";
     /// settings, ui: every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame
     UI_MOTION = "every effect; reduced: nothing moves; off: no timed decoration. Each ends in the same static frame", "todos los efectos; reduced: nada se mueve; off: sin decoración temporizada. Cada uno termina en el mismo fotograma estático", "wszystkie efekty; reduced: nic się nie porusza; off: bez dekoracji czasowej. Każdy kończy się tą samą statyczną klatką";
-    /// settings, ui: the language of the panel, menus and messages; auto: from the locale (LANG); Polish only by this setting while it is a draft
-    UI_LANG = "the language of the panel, menus and messages; auto: from the locale (LANG); Polish only by this setting while it is a draft", "el idioma del tablero, los menús y los mensajes; auto: de la configuración regional (LANG); polaco solo con este ajuste mientras sea un borrador", "język tablicy, menu i komunikatów; auto: z ustawień regionalnych (LANG); polski tylko przez to ustawienie, dopóki jest szkicem";
+    /// settings, ui (offered nowhere since 2026-12-23: config get ui.lang tells it): the language drawn; es and pl are unreviewed drafts
+    UI_LANG = "the language drawn: en; es and pl are unreviewed drafts, and auto is English";
     /// settings, theme: the colour set; each token below replaces one of its colours
     THEME_NAME = "the colour set; each token below replaces one of its colours", "el conjunto de colores; cada token de abajo reemplaza uno de sus colores", "zestaw kolorów; każdy token poniżej zastępuje jeden z jego kolorów";
     /// settings, theme: on: no colour, only weight and marks, in daneel's own drawing; the bar and menus are tmux's: the Nix module's. auto: when NO_COLOR is set in the environment of the process that draws

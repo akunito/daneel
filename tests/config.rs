@@ -626,7 +626,6 @@ fn a_first_configuration() {
     }
 }
 
-/// The table in the documentation has every key, and only those.
 /// English only (2026-12-23): ui.lang still parses, and es or pl still apply, so that no configuration breaks, but nothing offers it: not
 /// `config list --all` (the settings popup's list is the same explain), not an unknown key's "known here"; `config get` by its name still
 /// tells it. The negative is the registry: the key is there, so the list leaves it out on purpose.
@@ -642,7 +641,10 @@ fn a_dormant_key_parses_and_is_offered_nowhere() {
     let (code, v) = h.run(&["validate"]);
     assert_eq!(code, 0, "{v}");
     let (_, all, _) = cli(&h, &["config", "list", "--all"]);
-    assert!(all.contains("ui.motion"), "{all}");
+    assert!(
+        all.contains("ui.motion") && all.contains("ui.lang"),
+        "{all}"
+    );
     // set in the file, it is the person's own line and is told; not set, it is not offered
     h.put("config.toml", "[ui]\nmotion = \"off\"\n");
     let (_, all, _) = cli(&h, &["config", "list", "--all"]);
@@ -661,6 +663,7 @@ fn a_dormant_key_parses_and_is_offered_nowhere() {
     );
 }
 
+/// The table in the documentation has every key, and only those.
 #[test]
 fn the_documented_keys_are_these() {
     let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/configuration.md");

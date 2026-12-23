@@ -45,8 +45,7 @@ fn every_language_has_the_same_slots() {
     }
 }
 
-/// What is wrong with a plural: an empty form, a form without the English's slots, Spanish or Polish left as the English, Polish with
-/// one form for "few" and "many", no note of where it is seen.
+/// What is wrong with a plural: an empty form, a form without the English's slots, no note of where it is seen.
 fn plural_faults(p: &Plural) -> Vec<String> {
     let mut out = Vec::new();
     let want = slots(p.p.en[1]);

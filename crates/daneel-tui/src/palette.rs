@@ -1111,7 +1111,7 @@ fn wrap(f: &mut Frame, x: usize, y: usize, text: &str, style: Style) {
 mod tests {
     use super::*;
 
-    /// The summaries the table notes as drawn are those of the palette's own rows (ACTIONS): the language width check looks at those.
+    /// The summaries the table notes as drawn are those of the palette's own rows (ACTIONS).
     #[test]
     fn the_drawn_summaries_are_the_palettes() {
         let mut drawn: Vec<&str> = daneel_i18n::actions::BY_ACTION

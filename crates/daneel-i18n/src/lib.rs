@@ -5,6 +5,9 @@
 //! at start, `T::get` after. What a program prints on stdout or stderr stays English (it is read by scripts and agents), and so do keys,
 //! ids, codes and logs.
 //!
+//! The surfaces' own docs name the glossary and the review lists their drafts were written by: both are in git before 2026-12-23. The
+//! marks `same`, `cut_ok` and `cut_with_line` are kept for that day; `cut_ok` is still read by daneel-client's texts.rs.
+//!
 //! A text is a static `T`; `texts!` makes them and the surface's list that the tests walk (no empty text, the same slots in each
 //! language). Slots are `{0}`, `{1}`: word order differs between languages, so a text is never cut in pieces and glued.
 
@@ -341,17 +344,16 @@ impl fmt::Write for Comma<'_, '_> {
     }
 }
 
-/// One text of a surface, for the tests. `same`: a translation that is rightly the English (a name, a word both
-/// languages use); `cut_ok`: a translation the width test lets be cut where the English is not (the reason beside its mark).
+/// One text of a surface, for the tests. `same`: a translation that is rightly the English (a name, a word both languages use);
+/// `cut_ok`: a translation that may be cut where the English is not (the reason beside its mark; daneel-client's texts.rs reads it).
 #[derive(Debug)]
 pub struct Entry {
     pub id: &'static str,
     pub t: &'static T,
     pub same: bool,
     pub cut_ok: bool,
-    /// `cut_with_line`: may be cut only where the English cuts a text of its line, the others with this mark (the help's legend, cut at
-    /// its edge in English at 45 columns): never where its whole line is whole in English (audit: a plain cut_ok hid cuts at 64). The
-    /// test knows places, not lines: one English cut excuses every text with this mark at that place, so give it to one line's texts only.
+    /// `cut_with_line`: may be cut only where the English cuts a text of its line (the help's legend at 45 columns); kept for the day the
+    /// drafts are taken up again, when the width passes (in git before 2026-12-23) read it.
     pub cut_with_line: bool,
     /// Its doc comment: where exactly it is seen, what a slot holds.
     pub note: &'static str,
@@ -380,7 +382,7 @@ pub fn said_for<'a>(surface: &Surface, en: &'a str) -> std::borrow::Cow<'a, str>
     Cow::Borrowed(en)
 }
 
-/// Where a person sees its texts (the review list's third column), and the texts.
+/// Where a person sees its texts, and the texts.
 #[derive(Debug)]
 pub struct Surface {
     pub name: &'static str,
@@ -388,7 +390,8 @@ pub struct Surface {
     pub plurals: &'static [Plural],
 }
 
-/// A text that changes with a count, of a surface: `@plural ID [same] "where" = [one, other], [one, other], [one, few, many];` in `texts!`.
+/// A text that changes with a count, of a surface: `@plural ID "where" = [one, other];` in `texts!` (English only), or with its drafts
+/// `= [one, other], [one, other], [one, few, many];`, `[same]` after the id.
 #[derive(Debug)]
 pub struct Plural {
     pub id: &'static str,
@@ -398,14 +401,21 @@ pub struct Plural {
     pub note: &'static str,
 }
 
-/// The statics of one surface and its list: `ID [same, cut_ok] = "en", "es", "pl";` (the marks optional). A mark it does not know does not
-/// compile:
+/// The statics of one surface and its list: a new text is `ID = "English";`, one made before `ID [same, cut_ok] = "en", "es", "pl";` (the
+/// marks optional). A mark it does not know does not compile, nor a text with one draft and not the other, nor a plural so:
 /// ```
-/// daneel_i18n::texts! { S = "s"; A [cut_ok, same] = "a", "a", "c"; }
+/// daneel_i18n::texts! { S = "s"; A [cut_ok, same] = "a", "a", "c"; B = "b"; @plural N "n" = ["{0} x", "{0} xs"]; }
 /// assert!(S.entries[0].cut_ok && S.entries[0].same);
+/// assert_eq!(B.of(daneel_i18n::Lang::Es), "b");
 /// ```
 /// ```compile_fail
 /// daneel_i18n::texts! { S = "s"; A [cut_okk] = "a", "b", "c"; }
+/// ```
+/// ```compile_fail
+/// daneel_i18n::texts! { S = "s"; A = "a", "b"; }
+/// ```
+/// ```compile_fail
+/// daneel_i18n::texts! { S = "s"; @plural N "n" = ["{0} x", "{0} xs"], ["{0} y", "{0} ys"]; }
 /// ```
 #[macro_export]
 macro_rules! texts {
