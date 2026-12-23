@@ -24,6 +24,7 @@ A word ending in * stands for any ending of it.
 | PEEK | peek* | zerknij* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | tylko podgląd | another machine's pane in a tab that types nothing until i |
 | VIEW | view, views | widok* | a tab showing another machine's pane (view only is a kind of it) |
+| DOCTOR | doctor | diagnosty* | the check of every machine (the command stays `daneel doctor`) |
 
 ## The texts
 
@@ -324,8 +325,8 @@ A word ending in * stands for any ending of it.
 | NOT_WRITTEN_AT | {0}: not written: {1} | {0}: nie zapisano: {1} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, export of the keys; {0}: the file, {1}: the system's reason |
 | THERE_ALREADY | {0} is there already: nothing written | {0} już istnieje: nic nie zapisano | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, export of the keys; {0}: the file |
 | NOT_COPIED_WHY | not copied ({0}): {1} | nie skopiowano ({0}): {1} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, y: {0}: why, {1}: the line |
-| NO_DOCTOR | no doctor: {0} | brak doctor: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the doctor of a host could not start; {0}: the system's reason |
-| NO_DOCTOR_THREAD | no doctor, no thread for it: {0} | brak doctor, brak dla niego wątku: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings; {0}: the system's reason |
+| NO_DOCTOR | no doctor: {0} | brak diagnostyki: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the doctor of a host could not start; {0}: the system's reason |
+| NO_DOCTOR_THREAD | no doctor, no thread for it: {0} | brak diagnostyki, brak dla niej wątku: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings; {0}: the system's reason |
 | NOT_RELOADED | not reloaded: {0} | nie przeładowano: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the service did not read the configuration again; {0}: why |
 | SERVICE_NOT_RELOADED | the service was not reloaded: {0} | usługi nie przeładowano: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): told after the settings popup closed; {0}: why |
 | NO_NAME_LOCKED | this machine has no name: set self.name (General) first, or E overrides in local.toml | ta maszyna nie ma nazwy: najpierw ustaw self.name (General) albo E nadpisze to w local.toml | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: why the machine fields are read-only; "General" is the section, E the key |

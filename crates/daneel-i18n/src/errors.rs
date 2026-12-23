@@ -115,9 +115,9 @@ crate::texts! {
     /// settings, y: {0}: why, {1}: the line
     NOT_COPIED_WHY = "not copied ({0}): {1}", "no copiado ({0}): {1}", "nie skopiowano ({0}): {1}";
     /// settings: the doctor of a host could not start; {0}: the system's reason
-    NO_DOCTOR = "no doctor: {0}", "no hay doctor: {0}", "brak doctor: {0}";
+    NO_DOCTOR = "no doctor: {0}", "no hay diagnóstico: {0}", "brak diagnostyki: {0}";
     /// settings; {0}: the system's reason
-    NO_DOCTOR_THREAD = "no doctor, no thread for it: {0}", "no hay doctor, ni hilo para él: {0}", "brak doctor, brak dla niego wątku: {0}";
+    NO_DOCTOR_THREAD = "no doctor, no thread for it: {0}", "no hay diagnóstico, ni hilo para él: {0}", "brak diagnostyki, brak dla niej wątku: {0}";
     /// settings: the service did not read the configuration again; {0}: why
     NOT_RELOADED = "not reloaded: {0}", "no recargado: {0}", "nie przeładowano: {0}";
     /// told after the settings popup closed; {0}: why
@@ -175,6 +175,6 @@ crate::texts! {
     CHIP_NO_AGENT = "no agent", "sin agente", "brak agenta";
     CHIP_VERSION = "version", "versión", "wersja";
     CHIP_UNREACHABLE = "unreachable", "inaccesible", "nieosiągalny";
-    CHIP_TIMED_OUT = "timed out", "agotado", "za długo";
+    CHIP_TIMED_OUT = "timed out", "sin respuesta", "za długo";
     CHIP_NO_ANSWER = "no answer", "sin respuesta", "brak odpowiedzi";
 }

@@ -25,6 +25,7 @@ A word ending in * stands for any ending of it.
 | PEEK | peek* | vistazo* | a pane shown live in a popup, no tab (a noun on the menus) |
 | VIEW_ONLY | view only | solo ver | another machine's pane in a tab that types nothing until i |
 | VIEW | view, views | vista* | a tab showing another machine's pane (view only is a kind of it) |
+| DOCTOR | doctor | diagnóstic* | the check of every machine (the command stays `daneel doctor`) |
 
 ## The texts
 
@@ -325,8 +326,8 @@ A word ending in * stands for any ending of it.
 | NOT_WRITTEN_AT | {0}: not written: {1} | {0}: no se escribió: {1} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, export of the keys; {0}: the file, {1}: the system's reason |
 | THERE_ALREADY | {0} is there already: nothing written | {0} ya existe: no se escribió nada | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, export of the keys; {0}: the file |
 | NOT_COPIED_WHY | not copied ({0}): {1} | no copiado ({0}): {1} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings, y: {0}: why, {1}: the line |
-| NO_DOCTOR | no doctor: {0} | no hay doctor: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the doctor of a host could not start; {0}: the system's reason |
-| NO_DOCTOR_THREAD | no doctor, no thread for it: {0} | no hay doctor, ni hilo para él: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings; {0}: the system's reason |
+| NO_DOCTOR | no doctor: {0} | no hay diagnóstico: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the doctor of a host could not start; {0}: the system's reason |
+| NO_DOCTOR_THREAD | no doctor, no thread for it: {0} | no hay diagnóstico, ni hilo para él: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings; {0}: the system's reason |
 | NOT_RELOADED | not reloaded: {0} | no recargado: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: the service did not read the configuration again; {0}: why |
 | SERVICE_NOT_RELOADED | the service was not reloaded: {0} | el servicio no se recargó: {0} | error lines: each surface's own words around an error (panel, settings, setup, new session): told after the settings popup closed; {0}: why |
 | NO_NAME_LOCKED | this machine has no name: set self.name (General) first, or E overrides in local.toml | esta máquina no tiene nombre: define antes self.name (General), o E lo sobrescribe en local.toml | error lines: each surface's own words around an error (panel, settings, setup, new session): settings: why the machine fields are read-only; "General" is the section, E the key |
@@ -356,5 +357,5 @@ A word ending in * stands for any ending of it.
 | CHIP_NO_AGENT | no agent | sin agente | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |
 | CHIP_VERSION | version | versión | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |
 | CHIP_UNREACHABLE | unreachable | inaccesible | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |
-| CHIP_TIMED_OUT | timed out | agotado | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |
+| CHIP_TIMED_OUT | timed out | sin respuesta | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |
 | CHIP_NO_ANSWER | no answer | sin respuesta | bar: a host chip's word for its error (board Legend), short: twenty hosts share one line |

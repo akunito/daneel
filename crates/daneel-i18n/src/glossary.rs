@@ -119,6 +119,16 @@ pub static TERMS: &[Term] = &[
         except: &["VIEW_IN_TAB"],
         note: "a tab showing another machine's pane (view only is a kind of it)",
     },
+    Term {
+        id: "DOCTOR",
+        en: &["doctor"],
+        es: &["diagnóstic*"],
+        pl: &["diagnosty*"],
+        own: false,
+        // the command, kept as it is typed
+        except: &["LINES_SHOWN"],
+        note: "the check of every machine (the command stays `daneel doctor`)",
+    },
 ];
 
 /// The questions for whoever reviews a language, at the head of its review list: the words that repeat everywhere, settled once.
