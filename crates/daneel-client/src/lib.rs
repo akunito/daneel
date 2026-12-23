@@ -21,6 +21,7 @@ pub mod fix;
 pub mod folder;
 #[cfg(test)]
 mod folder_rules;
+pub mod group;
 pub mod lang;
 mod line;
 mod list;

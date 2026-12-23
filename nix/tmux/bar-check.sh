@@ -217,6 +217,7 @@ for t in $TMUXES; do
   # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
   tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
   [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
+  [ "$(tm show -gqv @daneel_save)" = /bin/daneel-save-probe ] || { echo "$t: no @daneel_save for daneel group set" >&2; exit 1; }
   tm set -g @daneel_rows_at 2
   # board 21: a title row only in a window of two panes or more, not while one is zoomed (the owner's answer, 2026-12-13); the
   # window-layout-changed hook keeps it so, and the load sets the windows there already. Each check is a function, so that its

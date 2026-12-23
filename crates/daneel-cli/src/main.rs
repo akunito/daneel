@@ -25,6 +25,12 @@ const HELP: &str = "\
 usage: daneel [--json] [--config FILE] COMMAND
 
   ls [--format fzf]       list the tmux panes of every host
+  group set NAME [WINDOW] a tab of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
+                          NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
+  group clear [WINDOW]    take the tab out of its group
+  group ls                the groups of this tmux and their tabs (--json too)
+  group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 by the group's place
+  group fold NAME         fold the group on this desktop; group unfold NAME
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
   back                    the client goes back to where it was before next
@@ -697,6 +703,8 @@ fn run(a: &Args) -> Result<Output, Error> {
                 format!("the panel cannot be started: {e}"),
             ))
         }
+        #[cfg(feature = "client")]
+        ["group", rest @ ..] => group(a, rest),
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
         #[cfg(feature = "client")]
         ["paste", name, server, pane] => paste(a, name, server, pane),
@@ -1258,6 +1266,31 @@ fn run(a: &Args) -> Result<Output, Error> {
             Code::UnknownCommand,
             format!("unknown command {w:?}; try `daneel help`"),
         )),
+    }
+}
+
+/// `daneel group …`: the tabs' groups on this machine's tmux, and each group's colour and fold on this desktop.
+#[cfg(feature = "client")]
+fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
+    use daneel_client::group;
+    let done = || Output::ok(String::new(), Value::Null);
+    match *words {
+        ["set", name] => group::set(&load(a)?, name, None).map(|()| done()),
+        ["set", name, window] => group::set(&load(a)?, name, Some(window)).map(|()| done()),
+        ["clear"] => group::clear(&load(a)?, None).map(|()| done()),
+        ["clear", window] => group::clear(&load(a)?, Some(window)).map(|()| done()),
+        ["colour", name, slot] => group::colour(name, slot).map(|()| done()),
+        ["fold", name] => group::fold(name, true).map(|()| done()),
+        ["unfold", name] => group::fold(name, false).map(|()| done()),
+        ["ls"] => {
+            let l = group::list(&load(a)?)?;
+            if let Some(n) = l.notice {
+                // Nothing is left to report a failure to.
+                let _ = writeln!(std::io::stderr(), "daneel: {n}");
+            }
+            Ok(Output::ok(l.text, l.data))
+        }
+        _ => Err(usage("wrong arguments; try `daneel help`")),
     }
 }
 

@@ -396,6 +396,8 @@ mod tests {
             // constants of the bar's (bar.rs: two, and SEEN_HOOKS, which is what nix/tmux loads), and `seen` and `unseen` with an id (own.rs)
             let known = [
                 r##""run-shell -b \"#{@daneel_rows}\"","##,
+                // group.rs, after its move: the bar's saver, no data in it
+                r##""run-shell -b \"#{@daneel_save}\"","##,
                 r#""set-environment -gu DANEEL_FRAME","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,

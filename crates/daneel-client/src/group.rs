@@ -1,0 +1,867 @@
+//! A tab's group (the window option `@daneel_group`), and each group's colour slot and fold, which are this desktop's.
+
+use daneel_core::config::Config;
+use daneel_core::{Code, Error};
+use daneel_json::Value;
+use daneel_transport::{last_arg, local_tmux, local_tmux_bytes};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs::{File, TryLockError};
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The window option that says a tab's group.
+pub const OPTION: &str = "@daneel_group";
+const HEADER: &str = "daneel-groups 1";
+const SLOTS: u8 = 8;
+/// Read at most of the state file.
+const MOST: u64 = 64 * 1024;
+const DEADLINE: Duration = Duration::from_secs(3);
+/// One window a line, the name last: tmux 3.8a refuses a window name with a control character ("invalid window name"), so it holds no tab or newline.
+const WINDOWS: &str =
+    "#{session_id}\t#{window_id}\t#{window_index}\t#{window_active}\t#{window_name}";
+/// Not a view's session (`_dnl_N`, agent/daneel-agent): it links a viewed tab in, and by name it sorts before the tab's own.
+const NOT_A_VIEW: &str = "#{!:#{@dnl_agent}}";
+/// Windows asked for in one command list: tmux refuses a list past its 16 KiB message ("command too long"), about 200 of these.
+const AT_ONCE: usize = 100;
+
+/// The one rule for a group's name. No `#` (a format) and no `%` (strftime, where the bar reads it with `#{E:}`); nothing that could make it pass
+/// for another group's: no unseen character, no blank at an end. A name is only ever data: a word of an argv for `set-option`, never in a format,
+/// a range or a command.
+pub fn name_ok(name: &str) -> bool {
+    let mut n = 0;
+    let mut before: Option<char> = None;
+    for c in name.chars() {
+        if c.is_control() || c == '#' || c == '%' || unseen(c) {
+            return false;
+        }
+        // a variation selector only where it changes a drawing (an emoji or another non-ASCII letter): after ASCII, or first, it draws
+        // nothing and "api" + U+FE0E looks as "api"; a combining mark first draws on nothing (re-audit)
+        if (('\u{FE00}'..='\u{FE0F}').contains(&c) && !before.is_some_and(|b| !b.is_ascii()))
+            || (combining(c) && before.is_none())
+        {
+            return false;
+        }
+        before = Some(c);
+        n += 1;
+    }
+    (1..=24).contains(&n)
+        && !name.starts_with(char::is_whitespace)
+        && !name.ends_with(char::is_whitespace)
+}
+
+/// What draws nothing or turns the text around: every format character (Unicode's Cf), the line and paragraph separators, the blank letters
+/// and the combining grapheme joiner; and U+FFFD, which is what a byte that is not UTF-8 reads as. Variation selectors stay: emoji have them.
+fn unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{890}'..='\u{891}'
+            | '\u{8E2}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{FFFD}'
+            | '\u{110BD}'
+            | '\u{110CD}'
+            | '\u{13430}'..='\u{1343F}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E007F}'
+            // the supplementary variation selectors (no emoji has them) and the Braille blank, which draws nothing
+            | '\u{E0100}'..='\u{E01EF}'
+            | '\u{2800}'
+    )
+}
+
+/// The combining marks' main blocks: one first in a name has nothing to sit on.
+fn combining(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}')
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Look {
+    /// 0: by the group's place.
+    pub slot: u8,
+    pub folded: bool,
+}
+
+/// Why the state file was not (all) read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Problem {
+    Missing,
+    Unreadable,
+    BadLines,
+    OtherVersion,
+    /// Not one of ours: its first line is another thing's.
+    Foreign,
+    TooLarge,
+}
+
+/// What this desktop keeps of each group; only what is not the default.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct Looks(BTreeMap<String, Look>);
+
+impl Looks {
+    /// `daneel-groups 1`, then `SLOT FOLDED NAME` a line: the name is the rest of it (it holds no control character, so no newline).
+    pub fn parse(text: &str) -> (Self, Option<Problem>) {
+        let mut lines = text.lines();
+        let mut looks = Looks::default();
+        match lines.next() {
+            None | Some(HEADER) => {}
+            Some(h) if h.starts_with("daneel-groups ") => {
+                return (looks, Some(Problem::OtherVersion));
+            }
+            Some(_) => return (looks, Some(Problem::Foreign)),
+        }
+        let mut problem = None;
+        for l in lines {
+            let mut f = l.splitn(3, ' ');
+            let slot = f
+                .next()
+                .and_then(|s| s.parse::<u8>().ok())
+                .filter(|&s| s <= SLOTS);
+            let folded = match f.next() {
+                Some("0") => Some(false),
+                Some("1") => Some(true),
+                _ => None,
+            };
+            match (slot, folded, f.next()) {
+                (Some(slot), Some(folded), Some(name)) if name_ok(name) => {
+                    looks.put(name, Look { slot, folded });
+                }
+                _ => problem = Some(Problem::BadLines),
+            }
+        }
+        (looks, problem)
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = format!("{HEADER}\n");
+        for (name, l) in &self.0 {
+            let _ = writeln!(out, "{} {} {name}", l.slot, u8::from(l.folded));
+        }
+        out
+    }
+
+    pub fn of(&self, name: &str) -> Look {
+        self.0.get(name).copied().unwrap_or_default()
+    }
+
+    pub fn put(&mut self, name: &str, look: Look) {
+        if look == Look::default() {
+            self.0.remove(name);
+        } else {
+            self.0.insert(name.to_owned(), look);
+        }
+    }
+}
+
+/// `$XDG_STATE_HOME/daneel/groups` or `~/.local/state/daneel/groups`, as the palette's file is found: a relative one is ignored.
+pub fn path_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let abs = |k| get(k).map(PathBuf::from).filter(|p| p.is_absolute());
+    abs("XDG_STATE_HOME")
+        .or_else(|| abs("HOME").map(|h| h.join(".local/state")))
+        .map(|d| d.join("daneel/groups"))
+}
+
+fn path() -> Option<PathBuf> {
+    path_from(|k| std::env::var_os(k))
+}
+
+pub fn load(file: &Path) -> (Looks, Option<Problem>) {
+    let failed = |p| (Looks::default(), Some(p));
+    // only a plain file is opened: a pipe there would hold the open until somebody wrote
+    match std::fs::metadata(file) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return failed(Problem::Unreadable),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return failed(Problem::Missing),
+        Err(_) => return failed(Problem::Unreadable),
+    }
+    let mut text = String::new();
+    // one byte more than is taken, to tell a file that is too large from one that just fits
+    let read = File::open(file).and_then(|f| f.take(MOST + 1).read_to_string(&mut text));
+    match read {
+        Ok(n) if n as u64 <= MOST => Looks::parse(&text),
+        Ok(_) => failed(Problem::TooLarge),
+        // cut inside a character, when too large
+        Err(_) if std::fs::metadata(file).is_ok_and(|m| m.len() > MOST) => {
+            failed(Problem::TooLarge)
+        }
+        Err(_) => failed(Problem::Unreadable),
+    }
+}
+
+/// Whole or not at all: written beside it and renamed over it. Under `lock` only, so the temp name is one writer's.
+fn save(looks: &Looks, file: &Path) -> std::io::Result<()> {
+    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let temp = dir.join(format!(".groups.{}", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .and_then(|mut f| {
+            f.write_all(looks.text().as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temp, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Held until dropped, over the read and the write: without it writers at once lose changes (measured: 20 of them kept 1). An advisory lock on a file of its own, as the
+/// state file is replaced by each write.
+fn lock(file: &Path) -> std::io::Result<File> {
+    let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(file.with_file_name("groups.lock"))?;
+    let end = Instant::now() + DEADLINE;
+    loop {
+        match held.try_lock() {
+            Ok(()) => return Ok(held),
+            Err(TryLockError::WouldBlock) if Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(TryLockError::WouldBlock) => return Err(std::io::ErrorKind::TimedOut.into()),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
+}
+
+/// A file that could not be read, is not Daneel's, is another version's or too large is not written over.
+fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Code, &'static str)> {
+    let written = (Code::FileWrite, "cannot be written");
+    let _held = lock(file).map_err(|_| written)?;
+    let (mut looks, problem) = load(file);
+    match problem {
+        Some(Problem::Unreadable) => return Err((Code::FileWrite, "cannot be read")),
+        Some(Problem::OtherVersion) => {
+            return Err((Code::FileExists, "is of another version of Daneel"));
+        }
+        Some(Problem::Foreign) => return Err((Code::FileExists, "is not Daneel's")),
+        Some(Problem::TooLarge) => return Err((Code::TooLarge, "is larger than 64 KiB")),
+        Some(Problem::Missing | Problem::BadLines) | None => {}
+    }
+    let mut look = looks.of(name);
+    f(&mut look);
+    looks.put(name, look);
+    if looks.text().len() as u64 > MOST {
+        return Err((Code::TooLarge, "would be larger than 64 KiB"));
+    }
+    save(&looks, file).map_err(|_| written)
+}
+
+fn slot_at(look: Look, place: usize) -> u8 {
+    match look.slot {
+        0 => (place % usize::from(SLOTS)) as u8 + 1,
+        s => s,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Window<'a> {
+    session: &'a str,
+    id: &'a str,
+    group: &'a str,
+}
+
+/// The window that `target` goes right after, in `session`, as it takes the group `new` (none: it is cleared): the last tab of `new`, or, when
+/// there is none to join and it leaves its group from the middle, the last tab of the one it leaves, which so stays together. `None`: it stays.
+fn move_after<'a>(
+    windows: &[Window<'a>],
+    session: &str,
+    target: &str,
+    new: Option<&str>,
+) -> Option<&'a str> {
+    let here = || windows.iter().filter(|w| w.session == session).enumerate();
+    let (at, old) = here().find_map(|(i, w)| (w.id == target).then_some((i, w.group)))?;
+    if let Some(name) = new {
+        let (mut first, mut last, mut members) = (at, None, 0);
+        for (i, w) in here().filter(|(_, w)| w.id != target && w.group == name) {
+            first = first.min(i);
+            last = Some((i, w.id));
+            members += 1;
+        }
+        if let Some((end, id)) = last {
+            // a member that stands with the others stays where it is
+            let together = old == name && end.max(at) - first == members;
+            return (at != end + 1 && !together).then_some(id);
+        }
+    }
+    if old.is_empty() || new == Some(old) || !here().any(|(i, w)| i < at && w.group == old) {
+        return None;
+    }
+    here()
+        .filter(|(i, w)| *i > at && w.group == old)
+        .last()
+        .map(|(_, w)| w.id)
+}
+
+fn usage(m: &str) -> Error {
+    Error::new(Code::Usage, m)
+}
+
+fn checked(name: &str) -> Result<(), Error> {
+    if name_ok(name) {
+        Ok(())
+    } else {
+        Err(usage(
+            "a group's name is 1 to 24 characters, with no blank at an end and no control or invisible character, # or %",
+        ))
+    }
+}
+
+/// A command list that tmux must do: TmuxDown only when no server answers; otherwise it refused (a window that went while it ran), and what came
+/// before the refused command is done.
+fn tmux(config: &Config, args: &[&str]) -> Result<String, Error> {
+    match local_tmux_bytes(config, args, DEADLINE, 4 << 20) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out).into_owned()),
+        Err(e) if e.code == Code::PaneGone => {
+            if local_tmux(config, &["display-message", "-p", "#{pid}"], DEADLINE).is_none() {
+                Err(Error::new(Code::TmuxDown, "no tmux server is running here"))
+            } else {
+                Err(Error::new(
+                    Code::PaneGone,
+                    format!("tmux refused part of it: {}", e.message),
+                ))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `@7` or `%7` as tmux writes it: no leading zero, or it would not compare equal to the listed one.
+fn number_after(sign: char, s: &str) -> bool {
+    s.strip_prefix(sign).is_some_and(|d| {
+        !d.is_empty()
+            && d.len() <= 20
+            && d.bytes().all(|b| b.is_ascii_digit())
+            && (d == "0" || !d.starts_with('0'))
+    })
+}
+
+/// The window, and the session it is meant in: `@N` as given (no session), or those of whoever runs this inside this tmux: of its pane, else of
+/// the client a key names (`DANEEL_CLIENT`).
+fn window_of(config: &Config, window: Option<&str>) -> Result<(String, Option<String>), Error> {
+    if let Some(w) = window {
+        return if number_after('@', w) {
+            Ok((w.to_owned(), None))
+        } else {
+            Err(usage("WINDOW is @ and its number"))
+        };
+    }
+    let var = |k| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let needed = || usage("outside this tmux, say which WINDOW");
+    // TMUX is SOCKET,PID,SESSION: a pane's number on another server is another pane
+    let inside = var("TMUX").ok_or_else(needed)?;
+    let pid = tmux(config, &["display-message", "-p", "#{pid}"])?;
+    if inside.rsplit(',').nth(1) != Some(pid.trim()) {
+        return Err(needed());
+    }
+    let found = if let Some(pane) = var("TMUX_PANE").filter(|p| number_after('%', p)) {
+        let format = "#{session_id} #{window_id}";
+        tmux(config, &["display-message", "-p", "-t", &pane, format])?
+    } else {
+        let client = var("DANEEL_CLIENT").ok_or_else(needed)?;
+        let format = "#{session_id} #{window_id} #{client_name}";
+        let all = tmux(config, &["list-clients", "-F", format])?;
+        let mine = all.lines().find_map(|l| {
+            let mut f = l.splitn(3, ' ');
+            let found = (f.next()?, f.next()?);
+            (f.next()? == client).then(|| format!("{} {}", found.0, found.1))
+        });
+        mine.ok_or_else(needed)?
+    };
+    match found.trim().split_once(' ') {
+        Some((session, id)) if number_after('@', id) => {
+            Ok((id.to_owned(), Some(session.to_owned())))
+        }
+        _ => Err(needed()),
+    }
+}
+
+/// Each window's own value, where it is a name. `#{@daneel_group}` would fall back to the session's and the global options, so each window is
+/// asked with `show-options -w`, which prints the value raw; all in one command list (100 a time), each after a line of a nonce and its id.
+fn own_groups(config: &Config, ids: &[&str]) -> Result<BTreeMap<String, String>, Error> {
+    let nonce = daneel_proto::nonce();
+    let mut groups = BTreeMap::new();
+    for some in ids.chunks(AT_ONCE) {
+        let marks: Vec<String> = some.iter().map(|id| format!("{nonce}{id}")).collect();
+        let mut args = Vec::with_capacity(some.len() * 10);
+        for (id, mark) in some.iter().zip(&marks) {
+            args.extend(["display-message", "-p", mark, ";"]);
+            args.extend(["show-options", "-wqv", "-t", id, OPTION, ";"]);
+        }
+        args.pop();
+        let out = tmux(config, &args)?;
+        // a value of two lines is no name: it is joined again, and the newline refuses it
+        for block in out.split(&nonce).skip(1) {
+            let (id, value) = block.split_once('\n').unwrap_or((block, ""));
+            let value = value.strip_suffix('\n').unwrap_or(value);
+            if name_ok(value) {
+                groups.insert(id.to_owned(), value.to_owned());
+            }
+        }
+    }
+    Ok(groups)
+}
+
+/// The windows outside view sessions, and their groups.
+fn read(config: &Config) -> Result<(String, BTreeMap<String, String>), Error> {
+    let mut tries = 0;
+    loop {
+        let args = ["list-windows", "-a", "-f", NOT_A_VIEW, "-F", WINDOWS];
+        let listed = tmux(config, &args)?;
+        let ids: BTreeSet<&str> = listed
+            .lines()
+            .filter_map(|l| l.split('\t').nth(1))
+            .collect();
+        match own_groups(config, &ids.into_iter().collect::<Vec<_>>()) {
+            Ok(groups) => return Ok((listed, groups)),
+            // a window closed between the two: again
+            Err(e) if e.code == Code::PaneGone && tries < 3 => tries += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+struct Row<'a> {
+    window: Window<'a>,
+    index: i64,
+    active: bool,
+    name: &'a str,
+}
+
+fn rows<'a>(
+    listed: &'a str,
+    groups: &'a BTreeMap<String, String>,
+) -> impl Iterator<Item = Row<'a>> {
+    listed.lines().filter_map(move |l| {
+        let mut f = l.splitn(5, '\t');
+        let (session, id, index, active, name) = (
+            f.next()?,
+            f.next()?,
+            f.next()?.parse().ok()?,
+            f.next()? == "1",
+            f.next()?,
+        );
+        let group = groups.get(id).map_or("", String::as_str);
+        let window = Window { session, id, group };
+        Some(Row {
+            window,
+            index,
+            active,
+            name,
+        })
+    })
+}
+
+fn gone() -> Error {
+    Error::new(Code::PaneGone, "that window is gone")
+}
+
+/// The window's group to `new`, the move that keeps groups together, and after a move what the tab drag runs: all one command list.
+fn regroup(config: &Config, new: Option<&str>, window: Option<&str>) -> Result<(), Error> {
+    let (target, caller) = window_of(config, window)?;
+    let (listed, groups) = read(config)?;
+    let all: Vec<Row> = rows(&listed, &groups).collect();
+    let mine = |r: &&Row| r.window.id == target;
+    // the caller's session, where the window is linked into several
+    let here = all
+        .iter()
+        .find(|r| mine(r) && caller.as_deref() == Some(r.window.session))
+        .or_else(|| all.iter().find(mine))
+        .ok_or_else(gone)?;
+    let session = here.window.session;
+    let windows: Vec<Window> = all.iter().map(|r| r.window).collect();
+    let value = new.map(last_arg);
+    let mut args = match &value {
+        Some(v) => vec!["set-option", "-w", "-t", &target, OPTION, v],
+        None => vec!["set-option", "-w", "-u", "-t", &target, OPTION],
+    };
+    let (from, to, whole);
+    if let Some(after) = move_after(&windows, session, &target, new) {
+        from = format!("{session}:{target}");
+        to = format!("{session}:{after}");
+        whole = format!("{session}:");
+        args.extend([";", "move-window", "-a", "-s", &from, "-t", &to]);
+        // without -d the moved tab becomes the current one
+        if !here.active {
+            args.push("-d");
+        }
+        args.extend([";", "move-window", "-r", "-t", &whole]);
+        // the options are the bar's (nix/tmux/bar.nix): without them, nothing
+        args.extend([
+            ";",
+            "if-shell",
+            "-F",
+            "#{@daneel_rows}",
+            "run-shell -b \"#{@daneel_rows}\"",
+            ";",
+            "if-shell",
+            "-F",
+            "#{@daneel_save}",
+            "run-shell -b \"#{@daneel_save}\"",
+        ]);
+    }
+    tmux(config, &args).map(drop)
+}
+
+pub fn set(config: &Config, name: &str, window: Option<&str>) -> Result<(), Error> {
+    checked(name)?;
+    regroup(config, Some(name), window)
+}
+
+pub fn clear(config: &Config, window: Option<&str>) -> Result<(), Error> {
+    regroup(config, None, window)
+}
+
+fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
+    checked(name)?;
+    let file = path().ok_or_else(|| Error::new(Code::FileWrite, "no HOME to keep it under"))?;
+    change(&file, name, f)
+        .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))
+}
+
+/// SLOT: 1 to 8, or 0 for the colour by the group's place.
+pub fn colour(name: &str, slot: &str) -> Result<(), Error> {
+    let slot = slot.parse::<u8>().ok().filter(|&s| s <= SLOTS);
+    let slot = slot.ok_or_else(|| usage("SLOT is 1 to 8, or 0 for by order"))?;
+    keep(name, |l| l.slot = slot)
+}
+
+pub fn fold(name: &str, folded: bool) -> Result<(), Error> {
+    keep(name, |l| l.folded = folded)
+}
+
+/// `daneel group ls`.
+pub struct Listing {
+    pub text: String,
+    pub data: Value,
+    /// Why the looks shown are defaults, for stderr.
+    pub notice: Option<String>,
+}
+
+/// The groups of this server in the order of their first tabs (sessions by name, tabs by index); a linked window once.
+pub fn list(config: &Config) -> Result<Listing, Error> {
+    let (listed, values) = read(config)?;
+    let mut groups: Vec<(&str, Vec<Row>)> = Vec::new();
+    for r in rows(&listed, &values) {
+        let name = r.window.group;
+        if name.is_empty() {
+            continue;
+        }
+        let at = groups.iter().position(|g| g.0 == name).unwrap_or_else(|| {
+            groups.push((name, Vec::new()));
+            groups.len() - 1
+        });
+        if !groups[at].1.iter().any(|w| w.window.id == r.window.id) {
+            groups[at].1.push(r);
+        }
+    }
+    let (looks, notice) = match path() {
+        Some(file) => {
+            let (looks, problem) = load(&file);
+            let why = problem.map(|p| match p {
+                Problem::Missing => "is not there yet",
+                Problem::Unreadable => "cannot be read",
+                Problem::BadLines => "has lines that are not its own, left out",
+                Problem::OtherVersion => "is of another version of Daneel",
+                Problem::Foreign => "is not Daneel's, and is left as it is",
+                Problem::TooLarge => "is larger than 64 KiB, and is not read",
+            });
+            let notice = why.map(|w| {
+                format!(
+                    "{} {w}: defaults where it says nothing (colour by order, not folded)",
+                    file.display()
+                )
+            });
+            (looks, notice)
+        }
+        None => (
+            Looks::default(),
+            Some("no HOME: colour by order, not folded".to_owned()),
+        ),
+    };
+    let mut text = String::new();
+    let mut data = Vec::with_capacity(groups.len());
+    for (place, (name, windows)) in groups.iter().enumerate() {
+        let look = looks.of(name);
+        let slot = slot_at(look, place);
+        let folded = if look.folded { "  folded" } else { "" };
+        let _ = writeln!(text, "{name}  colour {slot}{folded}");
+        let windows = windows
+            .iter()
+            .map(|w| {
+                let _ = writeln!(text, "  {}  {}  {}", w.window.id, w.index, w.name);
+                Value::object([
+                    ("id", Value::from(w.window.id)),
+                    ("index", Value::from(w.index)),
+                    ("name", Value::from(w.name)),
+                ])
+            })
+            .collect::<Vec<_>>();
+        data.push(Value::object([
+            ("name", Value::from(*name)),
+            ("slot", Value::from(i64::from(slot))),
+            ("folded", Value::from(look.folded)),
+            ("windows", Value::from(windows)),
+        ]));
+    }
+    Ok(Listing {
+        text,
+        data: Value::object([("groups", Value::from(data))]),
+        notice,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_rule() {
+        let wide = "漢".repeat(24);
+        for good in [
+            // an emoji's variation selector, and a combining mark after its letter
+            "\u{2764}\u{FE0F} web",
+            "cafe\u{301}",
+            "a",
+            "api",
+            "two words",
+            "it's \"quoted\"",
+            "a;b",
+            ";",
+            "a\\;",
+            "$(touch planted)",
+            "`id`",
+            "}",
+            "{",
+            "-g",
+            "a,b:c",
+            "\u{2764}\u{FE0F} web",
+            "a  b",
+            wide.as_str(),
+            "abcdefghijklmnopqrstuvwx",
+        ] {
+            assert!(name_ok(good), "{good:?}");
+        }
+        let long = "漢".repeat(25);
+        for bad in [
+            // re-audit: look-alikes of "api"
+            "api\u{FE0E}",
+            "\u{FE0F}api",
+            "api\u{E0100}",
+            "\u{2800}",
+            "\u{301}api",
+            "",
+            "#",
+            "a#(id)",
+            "api\u{202E}tset",
+            "a\u{200B}pi",
+            "\u{2066}x\u{2069}",
+            "\u{FEFF}api",
+            "a\u{061C}pi",
+            "a\u{00AD}pi",
+            "a\u{180E}pi",
+            "a\u{2028}pi",
+            "a\u{2029}pi",
+            "a\u{206A}pi",
+            "a\u{FFF9}pi",
+            "a\u{FFFD}pi",
+            "a\u{E0041}pi",
+            "a\u{E007F}pi",
+            "a\u{034F}pi",
+            "a\u{3164}pi",
+            "a\u{115F}pi",
+            "api ",
+            " api",
+            "   ",
+            "api\u{00A0}",
+            "\u{3000}api",
+            "#{pid}",
+            "50%",
+            "%H",
+            "a\nb",
+            "a\tb",
+            "a\u{1b}[31m",
+            "a\u{7f}",
+            "a\u{9b}",
+            long.as_str(),
+            "abcdefghijklmnopqrstuvwxy",
+        ] {
+            assert!(!name_ok(bad), "{bad:?}");
+        }
+    }
+
+    fn look(slot: u8, folded: bool) -> Look {
+        Look { slot, folded }
+    }
+
+    #[test]
+    fn the_looks_round_trip() {
+        let mut l = Looks::default();
+        l.put("two words", look(3, false));
+        l.put("api", look(0, true));
+        l.put("1 1 x", look(8, true));
+        l.put("plain", look(0, false));
+        assert_eq!(Looks::parse(&l.text()), (l, None));
+        let mut l = Looks::default();
+        l.put("api", look(2, false));
+        l.put("api", look(0, false));
+        assert_eq!(l.text(), "daneel-groups 1\n", "a default is not kept");
+    }
+
+    #[test]
+    fn a_bad_line_is_left_out_and_said() {
+        let text = "daneel-groups 1\n3 0 api\n9 0 nine\n1 2 fold\n1 0\n1 0 a#b\nx\n0 1 web\n";
+        let (l, problem) = Looks::parse(text);
+        assert_eq!(problem, Some(Problem::BadLines));
+        assert_eq!((l.of("api"), l.of("web")), (look(3, false), look(0, true)));
+        assert_eq!(l.text(), "daneel-groups 1\n3 0 api\n0 1 web\n");
+    }
+
+    #[test]
+    fn another_version_is_not_read() {
+        let (l, problem) = Looks::parse("daneel-groups 2\n3 0 api\n");
+        assert_eq!(
+            (l, problem),
+            (Looks::default(), Some(Problem::OtherVersion))
+        );
+        let (l, problem) = Looks::parse("something else\n3 0 api\n");
+        assert_eq!((l, problem), (Looks::default(), Some(Problem::Foreign)));
+        assert_eq!(Looks::parse(""), (Looks::default(), None), "an empty file");
+    }
+
+    #[test]
+    fn the_slot_by_order_unless_set() {
+        let by_order: Vec<u8> = (0..10).map(|i| slot_at(Look::default(), i)).collect();
+        assert_eq!(by_order, [1, 2, 3, 4, 5, 6, 7, 8, 1, 2]);
+        assert_eq!(slot_at(look(5, false), 0), 5);
+    }
+
+    #[test]
+    fn the_file_is_this_users_state() {
+        let env = |state: Option<&'static str>| {
+            move |k: &str| match k {
+                "XDG_STATE_HOME" => state.map(Into::into),
+                "HOME" => Some("/srv/example".into()),
+                _ => None,
+            }
+        };
+        let at = |s| path_from(env(s)).expect("a path");
+        assert_eq!(
+            at(Some("/srv/state")),
+            Path::new("/srv/state/daneel/groups")
+        );
+        let home = Path::new("/srv/example/.local/state/daneel/groups");
+        assert_eq!(at(None), home);
+        assert_eq!(at(Some("relative")), home);
+    }
+
+    #[test]
+    fn the_file_is_written_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = daneel_lab::LabRoot::new("groups");
+        let file = root.path().join("state/daneel/groups");
+        assert_eq!(load(&file), (Looks::default(), Some(Problem::Missing)));
+        change(&file, "api", |l| l.slot = 4).expect("written");
+        change(&file, "api", |l| l.folded = true).expect("written again");
+        let (l, problem) = load(&file);
+        assert_eq!((l.of("api"), problem), (look(4, true), None));
+        let mode = |p: &Path| std::fs::metadata(p).expect("there").permissions().mode() & 0o777;
+        assert_eq!(mode(&file), 0o600);
+        let dir = file.parent().expect("dir");
+        let mut left: Vec<_> = std::fs::read_dir(dir)
+            .expect("dir")
+            .map(|e| e.expect("an entry").file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["groups", "groups.lock"]);
+        // a newer Daneel's file is not written over
+        std::fs::write(&file, "daneel-groups 2\nnew things\n").expect("write");
+        assert!(change(&file, "api", |l| l.slot = 1).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("read"),
+            "daneel-groups 2\nnew things\n"
+        );
+    }
+
+    #[test]
+    fn where_a_tab_goes() {
+        fn w<'a>(session: &'a str, id: &'a str, group: &'a str) -> Window<'a> {
+            Window { session, id, group }
+        }
+        let list = [
+            w("$0", "@0", "api"),
+            w("$0", "@1", ""),
+            w("$0", "@2", "api"),
+            w("$0", "@3", ""),
+            w("$0", "@4", ""),
+            w("$1", "@5", "web"),
+            w("$1", "@6", ""),
+        ];
+        let join = |target, name| move_after(&list, "$0", target, Some(name));
+        assert_eq!(join("@4", "api"), Some("@2"));
+        // already there
+        assert_eq!(join("@3", "api"), None);
+        // the first of a new group, and one whose group is in another session only
+        assert_eq!(join("@4", "new"), None);
+        assert_eq!(join("@4", "web"), None);
+        assert_eq!(move_after(&list, "$1", "@6", Some("web")), None);
+        // a member that stands apart goes back
+        assert_eq!(join("@0", "api"), Some("@2"));
+        assert_eq!(join("@9", "api"), None);
+        // the session asked about, not the first that has the window
+        let linked = [
+            w("$0", "@4", ""),
+            w("$1", "@1", "api"),
+            w("$1", "@2", ""),
+            w("$1", "@4", ""),
+        ];
+        assert_eq!(move_after(&linked, "$1", "@4", Some("api")), Some("@1"));
+        // leaving a group from its middle: after its last tab, so that it stays together
+        let web = [
+            w("$0", "@0", "web"),
+            w("$0", "@1", "web"),
+            w("$0", "@2", "web"),
+            w("$0", "@3", "db"),
+        ];
+        let leave = |target, new| move_after(&web, "$0", target, new);
+        assert_eq!(leave("@1", None), Some("@2"));
+        assert_eq!(leave("@1", Some("solo")), Some("@2"));
+        // joining another group goes to that one
+        assert_eq!(leave("@1", Some("db")), Some("@3"));
+        // at an edge of its group, it stays
+        assert_eq!(leave("@0", None), None);
+        assert_eq!(leave("@2", Some("solo")), None);
+        // the group it has already
+        assert_eq!(leave("@1", Some("web")), None);
+    }
+}

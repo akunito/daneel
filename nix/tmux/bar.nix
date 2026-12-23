@@ -561,6 +561,8 @@ in
     "set -g @daneel_theme ${theme}"
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
     "set -g @daneel_rows '${rows}'"
+    # for `daneel group set`, which saves after it moves a tab as the drag does (daneel-client's group.rs)
+    (if save != null then "set -g @daneel_save '${save}'" else "set -gu @daneel_save")
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_tab_state "${stateText}"''
     ''set -g @daneel_tab_hidden "${hiddenTab}"''
@@ -606,7 +608,7 @@ in
   # a view (one hidden from a client is drawn while current)
   scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{||:#{@scroll_l},#{@scroll_r}},#{||:${agent},#{@daneel_host}}}" "run-shell -b ${rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ unrelayout ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ traces ++ unseen ++ unrelayout ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;
