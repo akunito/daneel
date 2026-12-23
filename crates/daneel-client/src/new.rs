@@ -72,7 +72,7 @@ pub fn create(
                 Code::TmuxDown,
                 format!("no tmux server is running on {}", host.name),
             )
-            .human(format!("start tmux on {}", host.name))
+            .says(&daneel_i18n::errors::START_TMUX_ON, &[&host.name])
         })?;
     let deadline = Duration::from_secs(15);
     first_free(&base, name.is_some(), |n| {

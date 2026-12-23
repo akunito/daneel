@@ -3,6 +3,7 @@ use daneel_client::panel::Answer;
 use daneel_client::{own, panel_now};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
+use daneel_i18n::errors;
 use daneel_term::{Event, Terminal};
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -210,9 +211,7 @@ pub fn run(
                     continue;
                 }
                 let text = if refused.contains(host) {
-                    Err(format!(
-                        "{host} refused your login: not asked again in this panel"
-                    ))
+                    Err(errors::REFUSED_LOGIN.fill(&[host]).to_string())
                 } else {
                     let here = lock(&for_remote).clone();
                     let id = format!("{}-{}", server.pid, server.start_time);
@@ -224,12 +223,12 @@ pub fn run(
                                 Code::HostAuth | Code::HostKeyChanged | Code::HostKeyUnknown
                             ) {
                                 refused.push(host.clone());
-                                format!("{} · not asked again in this panel", e.message)
+                                errors::NOT_ASKED_AGAIN.fill(&[&e.said_bare()]).to_string()
                             } else {
-                                e.message
+                                e.said_bare().to_string()
                             }
                         }),
-                        None => Err("that machine is not in this configuration".to_owned()),
+                        None => Err(errors::NOT_IN_CONFIG.get().to_owned()),
                     }
                 };
                 looked.clone_from(&now);
@@ -341,7 +340,7 @@ pub fn run(
                             match found.map(|h| own::peek_later(&mine, h, &server, pane, &title)) {
                                 Some(Ok(())) => return Ok(()),
                                 Some(Err(why)) => panel.say(why),
-                                None => panel.say("that machine is not in this configuration"),
+                                None => panel.say(errors::NOT_IN_CONFIG.get()),
                             }
                         }
                         Then::Look { host, server, pane } => {
@@ -350,7 +349,7 @@ pub fn run(
                             match found.map(|h| own::look(&mine, h, &server, pane)) {
                                 Some(Ok(())) => return Ok(()),
                                 Some(Err(why)) => panel.say(why),
-                                None => panel.say("that machine is not in this configuration"),
+                                None => panel.say(errors::NOT_IN_CONFIG.get()),
                             }
                         }
                         Then::Join { host, server, pane } => {
@@ -361,7 +360,7 @@ pub fn run(
                                     return Ok(());
                                 }
                                 Some(Err(why)) => panel.say(why),
-                                None => panel.say("that machine is not in this configuration"),
+                                None => panel.say(errors::NOT_IN_CONFIG.get()),
                             }
                         }
                         Then::Snooze {
@@ -430,7 +429,9 @@ pub fn run(
                                 match snooze(&mine, &service, &host, server, pane, minutes) {
                                     Ok(()) if on => Cow::Borrowed("undone: back in the queue"),
                                     Ok(()) => format!("snoozed again, {minutes} min").into(),
-                                    Err(why) => Cow::Owned(format!("not undone: {why}")),
+                                    Err(why) => {
+                                        Cow::Owned(errors::NOT_UNDONE.fill(&[&why]).to_string())
+                                    }
                                 },
                             )
                         }
@@ -440,7 +441,7 @@ pub fn run(
                             command,
                         }) => panel.say(match own::unseen(&mine, server, pane, &command) {
                             Ok(()) => Cow::Borrowed("undone: done again"),
-                            Err(why) => Cow::Owned(format!("not undone: {why}")),
+                            Err(why) => Cow::Owned(errors::NOT_UNDONE.fill(&[&why]).to_string()),
                         }),
                         Then::Undo(Undo::Rename { server, pane, was }) => {
                             panel.say(match own::rename_back(&mine, server, pane, &was) {
@@ -458,7 +459,7 @@ pub fn run(
                         } => {
                             panel.did(None);
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             panel.say(format!("marking seen on {}…", panel.label(&host)));
@@ -486,7 +487,9 @@ pub fn run(
                                         "it is not done any more"
                                     })
                                 }
-                                Err(e) => Cow::Owned(format!("not marked seen: {}", e.message)),
+                                Err(e) => Cow::Owned(
+                                    errors::NOT_MARKED_SEEN.fill(&[&e.said_bare()]).to_string(),
+                                ),
                             };
                             panel.say(said);
                         }
@@ -498,7 +501,7 @@ pub fn run(
                         } => {
                             panel.did(None);
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             panel.say(format!("renaming on {}…", panel.label(&host)));
@@ -525,7 +528,9 @@ pub fn run(
                                     }));
                                     Cow::Borrowed("renamed")
                                 }
-                                Err(e) => Cow::Owned(format!("not renamed: {}", e.message)),
+                                Err(e) => Cow::Owned(
+                                    errors::NOT_RENAMED.fill(&[&e.said_bare()]).to_string(),
+                                ),
                             };
                             panel.say(said);
                         }
@@ -536,7 +541,11 @@ pub fn run(
                             command,
                         }) => {
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("not undone: that machine is not in this configuration");
+                                panel.say(
+                                    errors::NOT_UNDONE
+                                        .fill(&[&errors::NOT_IN_CONFIG.get()])
+                                        .to_string(),
+                                );
                                 continue;
                             };
                             panel.say(format!("undoing on {}…", panel.label(&host)));
@@ -554,7 +563,9 @@ pub fn run(
                                 Ok(false) => {
                                     Cow::Borrowed("not undone: it has changed since: left as it is")
                                 }
-                                Err(e) => Cow::Owned(format!("not undone: {}", e.message)),
+                                Err(e) => Cow::Owned(
+                                    errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
+                                ),
                             };
                             panel.say(said);
                         }
@@ -565,7 +576,11 @@ pub fn run(
                             was,
                         }) => {
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("not undone: that machine is not in this configuration");
+                                panel.say(
+                                    errors::NOT_UNDONE
+                                        .fill(&[&errors::NOT_IN_CONFIG.get()])
+                                        .to_string(),
+                                );
                                 continue;
                             };
                             panel.say(format!("undoing on {}…", panel.label(&host)));
@@ -587,7 +602,9 @@ pub fn run(
                                 Ok(None) => Cow::Borrowed(
                                     "not undone: its tab has changed since: left as it is",
                                 ),
-                                Err(e) => Cow::Owned(format!("not undone: {}", e.message)),
+                                Err(e) => Cow::Owned(
+                                    errors::NOT_UNDONE.fill(&[&e.said_bare()]).to_string(),
+                                ),
                             };
                             panel.say(said);
                         }
@@ -603,7 +620,7 @@ pub fn run(
                         } => {
                             use daneel_client::export::{Format, save};
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             let server = format!("{}-{}", server.pid, server.start_time);
@@ -625,14 +642,16 @@ pub fn run(
                                             e.summary()
                                         )
                                     }
-                                    Err(e) => format!("export failed: {}", e.message),
+                                    Err(e) => {
+                                        errors::EXPORT_FAILED.fill(&[&e.said_bare()]).to_string()
+                                    }
                                 },
                             )
                         }
                         Then::CopyMarkdown { host, server, pane } => {
                             use daneel_client::export::{COPY_MAX, Format, pane_of};
                             let Some(h) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             let server = format!("{}-{}", server.pid, server.start_time);
@@ -657,15 +676,15 @@ pub fn run(
                                         "in a tmux buffer only, no client to copy it to ({})",
                                         e.summary()
                                     ),
-                                    Err(why) => format!("not copied: {why}"),
+                                    Err(why) => errors::NOT_COPIED.fill(&[&why]).to_string(),
                                 },
-                                Err(e) => format!("not copied: {}", e.message),
+                                Err(e) => errors::NOT_COPIED.fill(&[&e.said_bare()]).to_string(),
                             })
                         }
                         Then::Connect(host) => {
                             panel.say(match daneel_client::connect_now(&mine, &service, &host) {
                                 Ok(()) => format!("trying {host} now"),
-                                Err(e) => e.message,
+                                Err(e) => e.said_bare().to_string(),
                             })
                         }
                         // board 46: the dialog in the panel's popup, in its place
@@ -693,7 +712,7 @@ pub fn run(
                         // its place on the bar, as `daneel fix @N` counts
                         Then::Fix(host) => {
                             let Some(at) = mine.enabled_hosts().position(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             match own::fix_later(&mine, at + 1) {
@@ -704,7 +723,7 @@ pub fn run(
                         // a name of this configuration only: it goes into a tmux command
                         Then::Alias(host) => {
                             let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             match own::alias_later(&mine, &h.name, h.label()) {
@@ -714,7 +733,7 @@ pub fn run(
                         }
                         Then::Hide(host, on) => {
                             let Some(h) = mine.hosts.iter().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             match own::hide(&mine, &h.name, on) {
@@ -736,7 +755,7 @@ pub fn run(
                         Then::CloseView { host, server, pane } => {
                             let server = format!("{}-{}", server.pid, server.start_time);
                             let Some(host) = mine.enabled_hosts().find(|h| h.name == host) else {
-                                panel.say("that machine is not in this configuration");
+                                panel.say(errors::NOT_IN_CONFIG.get());
                                 continue;
                             };
                             panel.say(match own::close_view(&mine, &host.name, &server, pane) {
@@ -902,13 +921,14 @@ fn snooze(
 ) -> Result<(), Cow<'static, str>> {
     let id = format!("{}-{}", server.pid, server.start_time);
     let pane = u32::try_from(pane).unwrap_or(u32::MAX);
-    daneel_client::snooze(config, service, host, &id, pane, minutes).map_err(|e| {
-        Cow::Borrowed(match e {
-            e if e.message.contains("not snoozed") => "it is not snoozed any more",
-            e if e.message.contains("does not ask") => "it no longer asks",
-            e if e.message.starts_with("restart") => "restart the service: it does not know snooze",
-            e if e.code == Code::NoService => daneel_client::no_service(),
-            _ => "the service did not take it",
+    daneel_client::snooze_why(config, service, host, &id, pane, minutes).map_err(|(why, _)| {
+        use daneel_client::Unsnoozed;
+        Cow::Borrowed(match why {
+            Unsnoozed::NotSnoozed => errors::NOT_SNOOZED_NOW.get(),
+            Unsnoozed::NotAsking => errors::NO_LONGER_ASKS.get(),
+            Unsnoozed::Older => errors::RESTART_FOR_SNOOZE.get(),
+            Unsnoozed::NoService => daneel_client::no_service(),
+            Unsnoozed::Refused => errors::SNOOZE_NOT_TAKEN.get(),
         })
     })
 }

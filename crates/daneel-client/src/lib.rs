@@ -38,10 +38,10 @@ pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
 pub use list::{list, picker};
 pub use service::{
-    Running, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now, running,
-    serve, snooze, status_line, toast as send_toast,
+    Running, Unsnoozed, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now,
+    running, serve, snooze, snooze_why, status_line, toast as send_toast,
 };
-pub use start::{no_service, start};
+pub use start::{no_service, no_service_in, start};
 pub use status::{COUNTS_WIDTH as BAR_COUNTS_WIDTH, UNKNOWN};
 
 use daneel_core::config::{Config, Host};
@@ -82,6 +82,8 @@ pub struct Report {
     /// The `--json` envelope; `data` accompanies an error when part of the work succeeded.
     pub json: Value,
     pub exit: Exit,
+    /// Each host that failed, with its error, for a drawn surface to say in its language (doctor's); in this process only, never on the wire.
+    pub failed: Vec<(String, Error)>,
 }
 
 impl Report {
@@ -92,13 +94,19 @@ impl Report {
                 text,
                 json: envelope_ok(data),
                 exit: Exit::Ok,
+                failed: Vec::new(),
             };
         };
         let mut json = envelope_err(e);
         if let Value::Object(o) = &mut json {
             o.push(("data".to_owned(), data));
         }
-        Report { text, json, exit }
+        Report {
+            text,
+            json,
+            exit,
+            failed: Vec::new(),
+        }
     }
 
     /// From the service to `ls`.
@@ -126,7 +134,12 @@ impl Report {
         .find(|e| *e as i64 == exit)?;
         let text = v.get("text")?.as_str()?.to_owned();
         let json = v.get("json")?.clone();
-        Some(Report { text, json, exit })
+        Some(Report {
+            text,
+            json,
+            exit,
+            failed: Vec::new(),
+        })
     }
 }
 

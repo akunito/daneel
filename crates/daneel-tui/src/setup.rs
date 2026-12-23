@@ -24,11 +24,8 @@ pub enum Checked {
         agent: String,
         tmux: String,
     },
-    /// Its message, and what a person must do, if anything.
-    Failed {
-        why: String,
-        todo: Option<String>,
-    },
+    /// What went wrong and what a person must do, drawn in the person's language.
+    Failed(daneel_core::Error),
 }
 
 /// The fifth step: the change, before it is made.
@@ -406,14 +403,22 @@ impl Setup {
                                     words_style()
                                 );
                             }
-                            Checked::Failed { why, todo } => {
+                            Checked::Failed(e) => {
                                 line!(
                                     5,
-                                    &format!("{} {host} {why}", daneel_core::theme::glyph("⚠")),
+                                    &format!(
+                                        "{} {host} {}",
+                                        daneel_core::theme::glyph("⚠"),
+                                        e.said_bare()
+                                    ),
                                     trouble_style()
                                 );
-                                if let Some(t) = todo {
-                                    line!(7, &format!("for you to do: {t}"), words_style());
+                                if let Some(t) = e.to_do_said() {
+                                    line!(
+                                        7,
+                                        &daneel_i18n::errors::FOR_YOU_TO_DO.fill(&[&t]).to_string(),
+                                        words_style()
+                                    );
                                 }
                             }
                         }
@@ -422,7 +427,7 @@ impl Setup {
                         && self
                             .checks
                             .iter()
-                            .any(|c| matches!(c.1, Checked::Failed { .. }))
+                            .any(|c| matches!(c.1, Checked::Failed(_)))
                     {
                         line!(
                             5,
@@ -528,9 +533,11 @@ fn proposal(
     c
 }
 
-/// What doctor said of each host, from its JSON (data.hosts).
-fn checked(report: &daneel_json::Value) -> Vec<(String, Checked)> {
-    let hosts = report
+/// What doctor said of each host: the versions from its JSON (data.hosts), a failure as the error it collected (said in the person's
+/// language; its JSON has only the English).
+fn checked(r: &daneel_client::Report) -> Vec<(String, Checked)> {
+    let hosts = r
+        .json
         .get("data")
         .and_then(|d| d.get("hosts"))
         .and_then(daneel_json::Value::as_array);
@@ -550,12 +557,9 @@ fn checked(report: &daneel_json::Value) -> Vec<(String, Checked)> {
                 tmux: text(h, "tmux").unwrap_or_default(),
             }
         } else {
-            let e = h.get("error");
-            Checked::Failed {
-                why: e
-                    .and_then(|e| text(e, "message"))
-                    .unwrap_or_else(|| "it did not answer".to_owned()),
-                todo: e.and_then(|e| text(e, "human")),
+            match r.failed.iter().find(|(n, _)| *n == name) {
+                Some((_, e)) => Checked::Failed(e.clone()),
+                None => continue,
             }
         };
         out.push((name, c));
@@ -680,10 +684,10 @@ fn write_planned(
 ) -> Result<Vec<String>, String> {
     use daneel_core::config::edit;
     for (scope, tree, text) in planned {
-        let again = edit::import(dir, *scope, tree, true).map_err(|e| e.message)?;
+        let again = edit::import(dir, *scope, tree, true).map_err(|e| e.said_bare().to_string())?;
         if again.0.text != *text {
             return Err(daneel_core::theme::keys_text(
-                "a file changed meanwhile: nothing was written · ⏎ shows the change again",
+                daneel_i18n::errors::CHANGED_MEANWHILE.get(),
             )
             .into_owned());
         }
@@ -702,14 +706,14 @@ fn write_planned(
         match done {
             Ok(f) => written.push(f),
             Err(e) if written.is_empty() => {
-                return Err(format!("nothing was written: {}", e.message));
+                return Err(daneel_i18n::errors::NOTHING_WAS_WRITTEN
+                    .fill(&[&e.said_bare()])
+                    .to_string());
             }
             Err(e) => {
-                return Err(format!(
-                    "{} written, then: {} · look at it before going on",
-                    written.join(", "),
-                    e.message
-                ));
+                return Err(daneel_i18n::errors::WRITTEN_THEN_LOOK
+                    .fill(&[&written.join(", "), &e.said_bare()])
+                    .to_string());
             }
         }
     }
@@ -831,14 +835,18 @@ pub fn popup(
                     let (tx, mut wake) = (tx.clone(), wake.try_clone().map_err(io)?);
                     let started = std::thread::Builder::new().spawn(move || {
                         let got = daneel_client::doctor(&c, None)
-                            .map(|r| checked(&r.json))
-                            .map_err(|e| e.message);
+                            .map(|r| checked(&r))
+                            .map_err(|e| e.said_bare().to_string());
                         let _ = tx.send(got);
                         let _ = wake.write_all(&[1]);
                     });
                     if let Err(e) = started {
                         s.busy = None;
-                        s.error = Some(format!("not checked, no thread for it: {e}"));
+                        s.error = Some(
+                            daneel_i18n::errors::NOT_CHECKED_THREAD
+                                .fill(&[&e])
+                                .to_string(),
+                        );
                     }
                 }
                 Some(Ask::Plan) => {
@@ -862,17 +870,13 @@ pub fn popup(
                                     diff: nix_lines(&tree),
                                 });
                                 // import's own words name an option of the command line
-                                managed = Some(Error {
-                                    human: Some("the lines to add were shown: put them there, then daneel doctor".to_owned()),
-                                    ..e
-                                });
+                                managed = Some(e.says(&daneel_i18n::errors::LINES_SHOWN, &[]));
                             }
                             Err(e) => {
-                                let todo = e
-                                    .human
-                                    .as_deref()
-                                    .map_or(String::new(), |h| format!(" · {h}"));
-                                s.error = Some(format!("{}{todo}", e.message));
+                                s.error = Some(match e.to_do_said() {
+                                    Some(h) => format!("{} · {h}", e.said_bare()),
+                                    None => e.said_bare().to_string(),
+                                });
                                 failed = true;
                             }
                         }
@@ -1119,10 +1123,13 @@ mod tests {
         assert_eq!(s.key(Key::Enter), Some(Ask::Check(ticked.clone())));
         s.checks = vec![(
             "laptop".into(),
-            Checked::Failed {
-                why: "the host's SSH key is not in known_hosts".into(),
-                todo: Some("check the key's fingerprint".into()),
-            },
+            Checked::Failed(
+                daneel_core::Error::new(
+                    daneel_core::Code::HostKeyUnknown,
+                    "the host's SSH key is not in known_hosts",
+                )
+                .says(&daneel_i18n::errors::KEY_UNKNOWN, &[]),
+            ),
         )];
         let t = text(&s.render(100, 24));
         assert!(

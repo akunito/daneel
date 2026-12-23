@@ -68,7 +68,8 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                         String::new()
                     };
                     let m = format!("no tmux server is running{place}");
-                    Err(Error::new(Code::TmuxDown, m).human(format!("start tmux on {}", host.name)))
+                    Err(Error::new(Code::TmuxDown, m)
+                        .says(&daneel_i18n::errors::START_TMUX_ON, &[&host.name]))
                 }
             });
         let name = ("host", Value::from(host.name.as_str()));
@@ -100,7 +101,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             }
             Err(e) => {
                 let _ = writeln!(text, "FAIL  {}: {e}", host.name);
-                if let Some(h) = &e.human {
+                if let Some(h) = e.to_do() {
                     let _ = writeln!(text, "      for you to do: {h}");
                 }
                 checks.push(Value::object([
@@ -108,7 +109,7 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                     ("ok", Value::Bool(false)),
                     ("error", e.to_json()),
                 ]));
-                errors.push(e);
+                errors.push((host.name.clone(), e));
             }
         }
     }
@@ -174,11 +175,13 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             Value::Array(keyless.iter().map(|n| Value::from(*n)).collect()),
         ),
     ]);
-    Ok(Report::new(
+    let mut r = Report::new(
         text,
         data,
-        verdict(errors.iter(), answers.len()),
-    ))
+        verdict(errors.iter().map(|(_, e)| e), answers.len()),
+    );
+    r.failed = errors;
+    Ok(r)
 }
 
 /// `Agents::other_keys` of each host, all at once: a `Match exec` of the ssh configuration may take its time.

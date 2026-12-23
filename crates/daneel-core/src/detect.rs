@@ -850,7 +850,7 @@ mod tests {
             .expect("symlink");
         let e = write(&nixed, &f).expect_err("managed");
         assert_eq!(e.code, crate::Code::ManagedFile);
-        let fix = e.human.unwrap_or_default();
+        let fix = e.to_do().unwrap_or_default();
         assert!(
             fix.contains("hosts.laptop.enabled = false;")
                 && fix.contains("hosts.server-lan.ssh = \"server.lan\";"),

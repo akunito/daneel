@@ -1524,10 +1524,19 @@ impl Settings {
                 };
                 let body = body.trim_start();
                 if fix {
-                    for (i, t) in lines_of(body, mw.saturating_sub(14)).enumerate() {
+                    // the doctor's marks are read in English (its text is the CLI's), its lead is drawn in the person's language
+                    let lead = daneel_i18n::errors::FIX_LEAD.get();
+                    let pad = columns(lead) + 1;
+                    for (i, t) in lines_of(body, mw.saturating_sub(9 + pad)).enumerate() {
                         if y < end {
-                            let lead = if i == 0 { "fix: " } else { "     " };
-                            f.put(x + 9, y, &format!("{lead}{t}"), st, mw.saturating_sub(9));
+                            let lead = if i == 0 { lead } else { "" };
+                            f.put(
+                                x + 9,
+                                y,
+                                &format!("{lead:pad$}{t}"),
+                                st,
+                                mw.saturating_sub(9),
+                            );
                         }
                         y += 1;
                     }
@@ -1975,10 +1984,12 @@ pub fn broken_frame(e: &daneel_core::Error, w: usize, h: usize) -> Frame {
     if w >= 52 {
         f.put(w - 4, 0, "esc", dim_style(), 3);
     }
-    let mut text = e.to_string();
-    if let Some(human) = &e.human {
-        text.push_str("\nfor you to do: ");
-        text.push_str(human);
+    let mut text = e.said().to_string();
+    if let Some(human) = e.to_do_said() {
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!("\n{}", daneel_i18n::errors::FOR_YOU_TO_DO.fill(&[&human])),
+        );
     }
     let mut lines: Vec<&str> = Vec::new();
     for para in text.split('\n') {

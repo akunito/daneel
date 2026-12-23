@@ -854,7 +854,10 @@ pub fn folder(own: Option<&str>) -> Result<PathBuf, Error> {
                 dir.display()
             ),
         )
-        .human(format!("make it one: chmod 700 {}", dir.display())));
+        .says(
+            &daneel_i18n::errors::MAKE_PRIVATE,
+            &[&dir.display().to_string()],
+        ));
     }
     Ok(dir)
 }
@@ -900,7 +903,7 @@ pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Error>
         Code::FileExists,
         format!("{name} and 98 others like it are in {}", dir.display()),
     )
-    .human("move some of them away"))
+    .says(&daneel_i18n::errors::MOVE_SOME_AWAY, &[]))
 }
 
 /// A new file, 0600; one that is there (or a link) is left as it is. A write that fails leaves nothing behind.
@@ -915,7 +918,7 @@ pub fn write_at(path: &Path, bytes: &[u8]) -> Result<(), Error> {
                 Code::FileExists,
                 format!("{} is already there", path.display()),
             )
-            .human("choose another name, or move that file away"),
+            .says(&daneel_i18n::errors::ANOTHER_NAME, &[]),
             _ => Error::new(
                 Code::FileWrite,
                 format!("cannot create {}: {e}", path.display()),

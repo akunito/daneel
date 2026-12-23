@@ -320,7 +320,7 @@ pub fn view(
         return Ended::Gone(
             Error::new(Code::AgentMissing, m)
                 .at(format!("hosts.{}", host.name))
-                .human("install the agent on that host and set deliver = \"installed\""),
+                .says(&daneel_i18n::errors::INSTALL_AGENT_SET_DELIVER, &[]),
         );
     }
     let mut c = Command::new(&config.ssh_program);
@@ -910,19 +910,22 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
             Code::AgentMissing,
             format!("daneel-agent is not installed on the host at hosts.{host}"),
         )
-        .human(format!("install daneel-agent there (same version as here); or set hosts.{host}.deliver = \"streamed\" where you log in with your own key, not ssh.identity's (streamed, a key must be allowed to run anything)"))),
+        .says(&daneel_i18n::errors::INSTALL_AGENT_OR_STREAM, &[host])),
         // Board 44's setup gap, ⚠: only this one of the wire's faults says what to do; an answer cut short may mend itself.
         // board 44: doctor names the side to update, and to what
         Err(e @ WireError::Protocol(p)) => {
-            let fix = if p < daneel_proto::PROTO {
-                format!(
-                    "update daneel-agent on {host} to {}, the version of daneel here",
-                    daneel_proto::VERSION
+            let e = Error::new(Code::AgentProtocol, e.to_string());
+            Err(if p < daneel_proto::PROTO {
+                e.says(
+                    &daneel_i18n::errors::UPDATE_AGENT_ON,
+                    &[host, daneel_proto::VERSION],
                 )
             } else {
-                format!("update daneel here to the version of {host}'s daneel-agent: it speaks protocol {p}")
-            };
-            Err(Error::new(Code::AgentProtocol, e.to_string()).human(fix))
+                e.says(
+                    &daneel_i18n::errors::UPDATE_DANEEL_HERE,
+                    &[host, &p.to_string()],
+                )
+            })
         }
         Err(e) => Err(Error::new(Code::AgentProtocol, e.to_string())),
         Ok(_) => Err(Error::new(
@@ -935,7 +938,7 @@ pub(crate) fn answer(f: &Finished, nonce: &str, host: &str) -> Result<Reply, Err
 /// A fault with something to do says where in the configuration, for `--json` (`error.path`); the text says it once (`Error`'s Display
 /// leaves out a path that the message names itself, as the agent_missing one does).
 pub(crate) fn placed(e: Error, host: &str) -> Error {
-    if e.human.is_some() {
+    if e.to_do().is_some() {
         e.at(format!("hosts.{host}"))
     } else {
         e
@@ -949,26 +952,26 @@ pub(crate) fn failure(stderr: &str) -> Error {
             Code::HostKeyChanged,
             "the host's SSH key is not the one in known_hosts",
         )
-        .human("find out why the key changed before trusting it, then replace it in known_hosts");
+        .says(&daneel_i18n::errors::KEY_CHANGED, &[]);
     }
     if has("REVOKED HOST KEY") || has("marked as revoked") || has("revoked by file") {
         return Error::new(
             Code::HostKeyChanged,
             "the host's SSH key is revoked in known_hosts",
         )
-        .human("do not use the host until you know why its key was revoked");
+        .says(&daneel_i18n::errors::KEY_REVOKED, &[]);
     }
     if has("Host key verification failed") {
         return Error::new(
             Code::HostKeyUnknown,
             "the host's SSH key is not in known_hosts",
         )
-        .human("check the key's fingerprint and add it to known_hosts");
+        .says(&daneel_i18n::errors::KEY_UNKNOWN, &[]);
     }
     // With the parenthesis it lists the ways to log in; without, it is about a file.
     if has("Permission denied (") || has("Too many authentication failures") {
         return Error::new(Code::HostAuth, "the host refused the SSH login")
-            .human("authorise this machine's SSH key on the host");
+            .says(&daneel_i18n::errors::AUTHORISE_KEY, &[]);
     }
     let last = stderr
         .lines()
@@ -1555,7 +1558,7 @@ mod tests {
             "daneel-agent is not installed on the host at hosts.host-b"
         );
         assert_eq!(
-            e.human.as_deref(),
+            e.to_do(),
             Some(
                 "install daneel-agent there (same version as here); or set hosts.host-b.deliver = \"streamed\" where you log in with your own key, not ssh.identity's (streamed, a key must be allowed to run anything)"
             )

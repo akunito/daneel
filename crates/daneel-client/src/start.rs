@@ -12,12 +12,18 @@ pub fn start() -> &'static str {
     }
 }
 
-/// What is said where there is none. Short: a panel of 45 columns has it on its footer, whole.
+/// What is said where there is none, in the language drawn. Short: a panel of 45 columns has it on its footer, whole.
 pub fn no_service() -> &'static str {
+    no_service_in(daneel_i18n::now())
+}
+
+/// The same in one language: English for an error's message, which the CLI prints.
+pub fn no_service_in(l: daneel_i18n::Lang) -> &'static str {
+    use daneel_i18n::errors::{NO_SERVICE_RUN, NO_SERVICE_UNIT};
     if unit() {
-        "no service: systemctl --user start daneel"
+        NO_SERVICE_UNIT.of(l)
     } else {
-        "no service is running: daneel client run"
+        NO_SERVICE_RUN.of(l)
     }
 }
 

@@ -348,21 +348,25 @@ fn escaped(s: &str) -> String {
 
 /// What a person has to fix on a host, in a word or two (board Legend: auth, host key, no agent, version); `daneel doctor` says more.
 pub(crate) fn human_word(code: Code) -> &'static str {
+    use daneel_i18n::errors::{
+        CHIP_AUTH, CHIP_HOST_KEY, CHIP_NO_AGENT, CHIP_NO_TMUX, CHIP_VERSION,
+    };
     match code {
-        Code::HostAuth => "auth",
-        Code::HostKeyUnknown | Code::HostKeyChanged => "host key",
-        Code::TmuxDown => "no tmux",
-        Code::AgentMissing => "no agent",
-        Code::AgentProtocol => "version",
+        Code::HostAuth => CHIP_AUTH.get(),
+        Code::HostKeyUnknown | Code::HostKeyChanged => CHIP_HOST_KEY.get(),
+        Code::TmuxDown => CHIP_NO_TMUX.get(),
+        Code::AgentMissing => CHIP_NO_AGENT.get(),
+        Code::AgentProtocol => CHIP_VERSION.get(),
         c => c.name(),
     }
 }
 
 fn fail_word(code: Code) -> &'static str {
+    use daneel_i18n::errors::{CHIP_NO_ANSWER, CHIP_TIMED_OUT, CHIP_UNREACHABLE};
     match code {
-        Code::HostUnreachable => "unreachable",
-        Code::HostTimeout => "timed out",
-        _ => "no answer",
+        Code::HostUnreachable => CHIP_UNREACHABLE.get(),
+        Code::HostTimeout => CHIP_TIMED_OUT.get(),
+        _ => CHIP_NO_ANSWER.get(),
     }
 }
 

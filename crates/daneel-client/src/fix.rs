@@ -215,13 +215,13 @@ pub fn explain(
         },
         _ => {}
     }
-    if let Some(h) = &e.human
+    if let Some(h) = e.to_do()
         && !matches!(
             e.code,
             Code::HostKeyUnknown | Code::HostKeyChanged | Code::HostAuth
         )
     {
-        lines.push((Tone::Do, h.clone()));
+        lines.push((Tone::Do, h.to_owned()));
     }
     Fix {
         host: name.to_owned(),
@@ -396,7 +396,7 @@ mod tests {
         };
         assert_eq!(e.code, Code::AgentMissing);
         assert_eq!(
-            e.human.as_deref(),
+            e.to_do(),
             Some("install the agent on that host and set deliver = \"installed\"")
         );
     }

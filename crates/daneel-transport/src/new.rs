@@ -333,10 +333,10 @@ pub(crate) fn made(
         (Some(2), Some(c)) => e(Code::AgentError, format!("{host}'s agent refused it: {c}")),
         (Some(20), _) => e(Code::AgentError, format!("{host}'s tmux started anew: look again")),
         (Some(22), _) => {
-            Err(Error::new(Code::TmuxDown, format!("no tmux server is running on {host}")).human(format!("start tmux on {host}")))
+            Err(Error::new(Code::TmuxDown, format!("no tmux server is running on {host}")).says(&daneel_i18n::errors::START_TMUX_ON, &[host]))
         }
         (Some(1), Some("no_tmux")) => {
-            Err(Error::new(Code::TmuxDown, format!("tmux is not installed on {host}")).human(format!("install tmux on {host}")))
+            Err(Error::new(Code::TmuxDown, format!("tmux is not installed on {host}")).says(&daneel_i18n::errors::INSTALL_TMUX_ON, &[host]))
         }
         (_, Some("tmux_timeout")) => e(Code::HostTimeout, format!("{host}'s tmux did not answer in time{MAYBE}")),
         (Some(1), _) => e(Code::AgentError, format!("{host}'s tmux failed{MAYBE}")),

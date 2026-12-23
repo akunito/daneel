@@ -8,6 +8,7 @@ use daneel_core::Error;
 use daneel_core::config::keys::{self, Kind, Scope};
 use daneel_core::config::{Explained, edit};
 use daneel_core::keymap::{Claim, Keymap, key_list};
+use daneel_i18n::errors;
 use daneel_json::Value as Json;
 use daneel_term::Key;
 use std::path::{Path, PathBuf};
@@ -2089,9 +2090,9 @@ impl Settings {
             p.wrong = None;
         }
         let Some(e) = error else { return };
-        let says = match &e.human {
-            Some(h) => format!("{} · {h}", e.message),
-            None => e.message.clone(),
+        let says = match e.to_do_said() {
+            Some(h) => format!("{} · {h}", e.said_bare()),
+            None => e.said_bare().to_string(),
         };
         // a machine-scoped key is written to [machine.<self>], and the error says that path
         let path = e.path.as_deref().map(|x| {
@@ -2197,11 +2198,11 @@ impl Settings {
                 format!("applied {n}: shown the next time a popup opens")
             }
             None => format!("applied {n} · R reloads the service now (about 2 s)"),
-            Some(e) if written && !self.reload.is_empty() => {
-                format!("written, then: {} · R reloads the service", e.message)
-            }
-            Some(e) if written => format!("written, then: {}", e.message),
-            Some(e) => format!("nothing written: {}", e.message),
+            Some(e) if written && !self.reload.is_empty() => errors::WRITTEN_THEN_RELOAD
+                .fill(&[&e.said_bare()])
+                .to_string(),
+            Some(e) if written => errors::WRITTEN_THEN.fill(&[&e.said_bare()]).to_string(),
+            Some(e) => errors::NOTHING_WRITTEN.fill(&[&e.said_bare()]).to_string(),
         });
         // what is still pending is what the error is about
         if let Some(e) = failed {
@@ -2299,7 +2300,7 @@ pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
     });
     let text = match made {
         Ok(t) => t,
-        Err(e) => return e.message,
+        Err(e) => return e.said_bare().to_string(),
     };
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -2322,9 +2323,11 @@ pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
             }
         ),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            format!("{} is there already: nothing written", path.display())
+            errors::THERE_ALREADY.fill(&[&path.display()]).to_string()
         }
-        Err(e) => format!("{}: not written: {e}", path.display()),
+        Err(e) => errors::NOT_WRITTEN_AT
+            .fill(&[&path.display(), &e])
+            .to_string(),
     }
 }
 
@@ -2332,7 +2335,7 @@ pub fn export_keys(dir: &Path, path: &Path, pending: bool) -> String {
 pub fn import_keys(s: &mut Settings, path: &Path) {
     match daneel_core::config::read_tree(path) {
         Ok(tree) => s.import(&tree),
-        Err(e) => s.said = Some(e.message),
+        Err(e) => s.said = Some(e.said_bare().to_string()),
     }
 }
 
@@ -2392,9 +2395,13 @@ pub fn locked(dir: &Path) -> Vec<(Scope, String)> {
     [Scope::Shared, Scope::Machine, Scope::Local]
         .into_iter()
         .filter_map(|s| match edit::writable(dir, s) {
-            Err(e) => Some((s, e.human.unwrap_or(e.message))),
+            Err(e) => Some((
+                s,
+                e.to_do_said()
+                    .map_or_else(|| e.said_bare().to_string(), |t| t.to_string()),
+            )),
             Ok(()) if s == Scope::Machine && !named => {
-                Some((s, "this machine has no name: set self.name (General) first, or E overrides in local.toml".to_owned()))
+                Some((s, errors::NO_NAME_LOCKED.get().to_owned()))
             }
             Ok(()) => None,
         })
@@ -2514,11 +2521,11 @@ pub fn popup(
                 Some(Ask::Copy(line)) => {
                     let told = Layers::load(dir)
                         .and_then(|l| l.config())
-                        .map_err(|e| e.message)
+                        .map_err(|e| e.said_bare().to_string())
                         .and_then(|c| daneel_client::own::copy(&c, &line).map_err(str::to_owned));
                     s.said = Some(match told {
                         Ok(()) => format!("copied: {line}"),
-                        Err(why) => format!("not copied ({why}): {line}"),
+                        Err(why) => errors::NOT_COPIED_WHY.fill(&[&why, &line]).to_string(),
                     });
                 }
                 Some(Ask::Doctor(host)) => {
@@ -2528,7 +2535,7 @@ pub fn popup(
                     let mut wake = match wake.try_clone() {
                         Ok(w) => w,
                         Err(e) => {
-                            s.doctored(run, format!("no doctor: {e}"));
+                            s.doctored(run, errors::NO_DOCTOR.fill(&[&e]).to_string());
                             continue;
                         }
                     };
@@ -2543,7 +2550,9 @@ pub fn popup(
                     doctors.retain(|(_, h)| !h.is_finished());
                     match started {
                         Ok(handle) => doctors.push((name, handle)),
-                        Err(e) => s.doctored(run, format!("no doctor, no thread for it: {e}")),
+                        Err(e) => {
+                            s.doctored(run, errors::NO_DOCTOR_THREAD.fill(&[&e]).to_string());
+                        }
                     }
                 }
                 Some(Ask::Reload) => reloads.ask(&mut s, None),
@@ -2645,14 +2654,45 @@ fn host_order(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// What `daneel doctor --host NAME` says.
+/// What `daneel doctor --host NAME` says, its failures in the person's language: the marks (`FAIL`, `for you to do:`) stay the CLI's,
+/// for settings_draw to read, and it draws them in the person's words.
 fn doctor_text(dir: &Path, host: &str, runtime: Option<&Path>) -> String {
     let loaded = daneel_core::config::Layers::load(dir).and_then(|l| l.config());
-    let fail = |e: Error| format!("FAIL  {host}: {}\n", e.message);
     match loaded.and_then(|c| daneel_client::doctor_host(&c, host, runtime)) {
-        Ok(r) => r.text,
-        Err(e) => fail(e),
+        Ok(r) => said_doctor(&r),
+        Err(e) => format!("FAIL  {host}: {}\n", e.said_bare()),
     }
+}
+
+/// The doctor's text with each failed host's lines said again from its error: `FAIL  NAME: …` and the `for you to do:` line under it.
+fn said_doctor(r: &daneel_client::Report) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(r.text.len());
+    let mut lines = r.text.lines().peekable();
+    while let Some(l) = lines.next() {
+        let failed = l.strip_prefix("FAIL  ").and_then(|rest| {
+            r.failed.iter().find(|(n, _)| {
+                rest.strip_prefix(n.as_str())
+                    .is_some_and(|t| t.starts_with(": "))
+            })
+        });
+        let Some((name, e)) = failed else {
+            out.push_str(l);
+            out.push('\n');
+            continue;
+        };
+        let _ = writeln!(out, "FAIL  {name}: {}", e.said());
+        if lines
+            .peek()
+            .is_some_and(|n| n.trim_start().starts_with("for you to do:"))
+        {
+            lines.next();
+            if let Some(t) = e.to_do_said() {
+                let _ = writeln!(out, "      for you to do: {t}");
+            }
+        }
+    }
+    out
 }
 
 /// This machine's name (self.name), or empty.
@@ -2733,7 +2773,7 @@ impl Reloads<'_> {
         match started {
             Ok(h) => self.runs = Some(h),
             Err(e) => {
-                s.said = Some(format!("not reloaded: {e}"));
+                s.said = Some(errors::NOT_RELOADED.fill(&[&e]).to_string());
                 s.reload = kept;
             }
         }
@@ -2758,7 +2798,7 @@ impl Reloads<'_> {
                         s.reload.push(k);
                     }
                 }
-                format!("not reloaded: {e}")
+                errors::NOT_RELOADED.fill(&[&e]).to_string()
             }
         };
         if let Some(next) = self.next.take()
@@ -2820,7 +2860,7 @@ impl Reloads<'_> {
             }
         }
         s.closing = false;
-        wrong.map(|e| format!("the service was not reloaded: {e}"))
+        wrong.map(|e| errors::SERVICE_NOT_RELOADED.fill(&[&e]).to_string())
     }
 }
 
@@ -6902,5 +6942,35 @@ pub(crate) mod tests {
             s.applied(&[Scope::Shared, Scope::Machine], None, Some(two(&rest)));
             assert_eq!(s.cur.slid(), slides, "{host}");
         }
+    }
+}
+
+#[cfg(test)]
+mod said_doctor_tests {
+    use daneel_core::{Code, Error, Exit};
+
+    /// The doctor's text said again from its errors is the CLI's text in English: only failed hosts' lines are made again, each from its
+    /// own error, and a host whose name begins another's is not taken for it.
+    #[test]
+    fn english_is_the_doctors_own_text() {
+        let e = Error::new(Code::TmuxDown, "no tmux server is running")
+            .says(&daneel_i18n::errors::START_TMUX_ON, &["host-b"]);
+        let plain = Error::new(Code::HostTimeout, "host-bb did not answer in time");
+        let text = format!(
+            "ok    host-a: agent 1, tmux 3.8a\nFAIL  host-b: {e}\n      for you to do: {}\nFAIL  host-bb: {plain}\nwarn  keys: x\n",
+            e.to_do().unwrap_or_default()
+        );
+        let r = daneel_client::Report {
+            text: text.clone(),
+            json: daneel_json::Value::Null,
+            exit: Exit::Error,
+            failed: vec![("host-bb".to_owned(), plain), ("host-b".to_owned(), e)],
+        };
+        assert_eq!(super::said_doctor(&r), text);
+        let none = daneel_client::Report {
+            failed: Vec::new(),
+            ..r
+        };
+        assert_eq!(super::said_doctor(&none), text);
     }
 }

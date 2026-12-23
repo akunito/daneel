@@ -2146,6 +2146,17 @@ pub fn alias_now(config: &Config, runtime: &Path, host: &str, text: &str) -> Res
     }
 }
 
+/// Why the service did not take a snooze, for a surface that says it in its own words (by the service's ERR token, never the message).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsnoozed {
+    NotAsking,
+    NotSnoozed,
+    /// A service of before, or of other settings: restart it.
+    Older,
+    NoService,
+    Refused,
+}
+
 /// Takes an ask off the queue for `minutes` (0: back on it), in the running service. `server` is PID-START.
 pub fn snooze(
     config: &Config,
@@ -2155,45 +2166,64 @@ pub fn snooze(
     pane: u32,
     minutes: i64,
 ) -> Result<(), Error> {
+    snooze_why(config, runtime, host, server, pane, minutes).map_err(|(_, e)| e)
+}
+
+/// [`snooze`], with why not.
+pub fn snooze_why(
+    config: &Config,
+    runtime: &Path,
+    host: &str,
+    server: &str,
+    pane: u32,
+    minutes: i64,
+) -> Result<(), (Unsnoozed, Error)> {
     let line = format!(
         "{} {host} {server} {pane} {minutes}\n",
         request("snooze", config).trim_end()
     );
     use std::io::ErrorKind::{ConnectionRefused, ConnectionReset, NotFound};
     let older = || {
-        Error::new(
-            Code::NoService,
-            "restart the service: it does not know snooze, or its settings are old",
+        (
+            Unsnoozed::Older,
+            Error::new(
+                Code::NoService,
+                "restart the service: it does not know snooze, or its settings are old",
+            ),
         )
     };
+    let none = |m: String| (Unsnoozed::NoService, Error::new(Code::NoService, m));
+    let refused = |why: Unsnoozed, m: String| (why, Error::new(Code::Usage, m));
     let said = match ask_line(&line, runtime, 4 * PEER_TIMEOUT) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {
-            return Err(Error::new(Code::NoService, crate::no_service()));
+            return Err(none(
+                crate::start::no_service_in(daneel_i18n::Lang::En).to_owned(),
+            ));
         }
         // An older one reads 64 bytes and closes on the rest (the audit measured ECONNRESET on Linux).
         Err(e) if e.kind() == ConnectionReset => return Err(older()),
         Err(e) => {
-            return Err(Error::new(
-                Code::NoService,
-                format!("the service does not answer: {e}"),
-            ));
+            return Err(none(format!("the service does not answer: {e}")));
         }
     };
     match said.trim_end() {
         "ok" => Ok(()),
-        "ERR not_asking" => Err(Error::new(
-            Code::Usage,
-            "that pane does not ask for anything now",
+        "ERR not_asking" => Err(refused(
+            Unsnoozed::NotAsking,
+            "that pane does not ask for anything now".to_owned(),
         )),
-        "ERR not_snoozed" => Err(Error::new(Code::Usage, "that pane is not snoozed")),
-        "ERR no_host" => Err(Error::new(
-            Code::Usage,
+        "ERR not_snoozed" => Err(refused(
+            Unsnoozed::NotSnoozed,
+            "that pane is not snoozed".to_owned(),
+        )),
+        "ERR no_host" => Err(refused(
+            Unsnoozed::Refused,
             format!("the service has no host {host:?}"),
         )),
-        "ERR usage" => Err(Error::new(
-            Code::Usage,
-            "the service does not take that server or pane",
+        "ERR usage" => Err(refused(
+            Unsnoozed::Refused,
+            "the service does not take that server or pane".to_owned(),
         )),
         // An older service, or one of another configuration, says nothing to it.
         _ => Err(older()),

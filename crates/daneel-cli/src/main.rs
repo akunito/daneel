@@ -192,12 +192,12 @@ fn failure_text(e: &Error, writes: bool) -> String {
     } else {
         format!("daneel: {e}\n")
     };
-    if let Some(h) = &e.human {
+    if let Some(h) = e.to_do() {
         if e.code == Code::ManagedFile {
             // the board lines the alternative up under the fix
             let (fix, here) = h
                 .split_once("; or here: ")
-                .map_or((h.as_str(), None), |(f, r)| (f, Some(r)));
+                .map_or((h, None), |(f, r)| (f, Some(r)));
             err.push_str(&format!(
                 "fix (a person): {fix}{}\n",
                 if here.is_some() { ";" } else { "" }
@@ -604,6 +604,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 })?,
             };
             let (offers, unread) = ssh_offers(&dir()?);
+            daneel_client::lang::install_in(&dir()?);
             daneel_tui::settings::popup(&dir()?, section, offers, unread, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
@@ -653,6 +654,8 @@ fn run(a: &Args) -> Result<Output, Error> {
                     None => return Ok(Output::ok(String::new(), Value::Null)),
                 },
             };
+            // the palette, and the New and Settings it opens in its place
+            daneel_client::lang::install(&c);
             let runtime = runtime()
                 .ok_or_else(|| Error::new(Code::NoRuntimeDir, "XDG_RUNTIME_DIR is not set"))?;
             let (state, host) = match daneel_tui::palette(&c, &runtime)? {
@@ -698,6 +701,7 @@ fn run(a: &Args) -> Result<Output, Error> {
         #[cfg(feature = "client")]
         ["view", name, server, pane] if !a.json => {
             let c = load(a)?;
+            daneel_client::lang::install(&c);
             daneel_tui::view(&c, host(&c, name)?, server, pane, runtime().as_deref())?;
             Ok(Output::ok(String::new(), Value::Null))
         }
@@ -1058,6 +1062,7 @@ fn run(a: &Args) -> Result<Output, Error> {
                 ));
             }
             let c = load(a)?;
+            daneel_client::lang::install(&c);
             let host = match &a.on {
                 Some(h) => Some(host_named(&c, h)?),
                 None => None,
@@ -1668,6 +1673,8 @@ fn loaded(a: &Args) -> Result<Config, Error> {
 #[cfg(feature = "client")]
 fn unloaded(a: &Args, what: &str, mut e: Error) -> Result<Option<Config>, Error> {
     use daneel_tui::unloaded::{Pick, ask};
+    // drawn before any configuration loads: the locale's language (the panel installs ui.lang after)
+    daneel_client::lang::install_unloaded();
     loop {
         match ask(what, &e, a.config.is_none())? {
             Pick::Close => return Ok(None),
@@ -1894,7 +1901,7 @@ fn get(a: &Args, key: &str) -> Result<Output, Error> {
 fn client_reload(a: &Args) -> Result<Output, Error> {
     let by_hand = "stop `daneel client run` and start it again";
     let c = load(a).map_err(|e| {
-        let why = e.human.clone().unwrap_or_else(|| "fix it".to_owned());
+        let why = e.to_do().unwrap_or("fix it").to_owned();
         e.human(format!("{why}; nothing was restarted"))
     })?;
     let hosts = c.enabled_hosts().count();
@@ -2677,6 +2684,7 @@ fn setup(step: usize) -> Result<Output, Error> {
     if let Ok(c) = config::Layers::load(&dir).and_then(|l| l.config()) {
         daneel_client::install_theme(&c.theme);
     }
+    daneel_client::lang::install_in(&dir);
     daneel_tui::setup_popup(&dir, found, runtime().as_deref(), step)?;
     Ok(Output::ok(String::new(), Value::Null))
 }

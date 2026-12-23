@@ -1239,7 +1239,7 @@ fn a_plan_without_a_name_has_no_machine_table() {
     ];
     let e = set_plan(&d.0, &plan, true).expect_err("no name");
     assert_eq!(e.code, Code::Usage, "{e:?}");
-    assert!(e.human.is_some());
+    assert!(e.to_do().is_some());
 }
 
 /// Release check of f893cde: the settings popup said "use --scope local". What its checks and its Apply can say names no option of the command
@@ -1271,7 +1271,7 @@ fn the_popups_errors_name_no_option() {
         set_plan(&d.0, &one(Scope::Shared, "self.name", "a"), true).expect_err("this machine's"),
     );
     for e in &said {
-        let words = format!("{} {}", e.message, e.human.as_deref().unwrap_or_default());
+        let words = format!("{} {}", e.message, e.to_do().unwrap_or_default());
         assert!(
             !words.contains("--") && !words.contains("daneel config"),
             "{words}"
@@ -1279,10 +1279,7 @@ fn the_popups_errors_name_no_option() {
     }
     assert_eq!(
         said.iter()
-            .filter(|e| e
-                .human
-                .as_deref()
-                .is_some_and(|h| h.contains("local.toml (E)")))
+            .filter(|e| e.to_do().is_some_and(|h| h.contains("local.toml (E)")))
             .count(),
         6
     );

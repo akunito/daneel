@@ -156,6 +156,7 @@ name = "daneel-transport"
 version = "0.0.0"
 dependencies = [
  "daneel-core",
+ "daneel-i18n",
  "daneel-lab",
  "daneel-proto",
  "daneel-sys",

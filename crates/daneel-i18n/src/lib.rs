@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub mod common;
+pub mod errors;
 pub mod glossary;
 pub mod help;
 pub mod palette;
@@ -20,6 +21,10 @@ pub static SURFACES: &[&Surface] = &[
     &help::HELP,
     &palette::PALETTE,
     &common::COMMON,
+    &errors::ERRORS,
+    &errors::SAYS,
+    &errors::LINES,
+    &errors::CHIPS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -130,6 +135,15 @@ pub struct T {
     pub es: &'static str,
     pub pl: &'static str,
 }
+
+/// A text is its static: two are the same when they are one (a say compares by which text, not by its words).
+impl PartialEq for T {
+    fn eq(&self, other: &T) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for T {}
 
 impl T {
     #[inline]

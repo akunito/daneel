@@ -55,11 +55,12 @@ pub(crate) fn ask(config: &Config, verb: &str) -> Result<Reply, Error> {
         .env_remove("TMUX");
     match run(&mut c, config.poll_timeout, MAX_ANSWER) {
         // this machine has no deliver to set: the agent belongs beside daneel
-        Ok(f) => answer(&f, &nonce, "this machine").map_err(|mut e| {
-            if e.code == Code::AgentMissing && e.human.is_some() {
-                e.human = Some("install daneel-agent beside daneel, of the same version".into());
+        Ok(f) => answer(&f, &nonce, "this machine").map_err(|e| {
+            if e.code == Code::AgentMissing && e.to_do().is_some() {
+                e.says(&daneel_i18n::errors::INSTALL_AGENT_BESIDE, &[])
+            } else {
+                e
             }
-            e
         }),
         Err(RunError::Timeout) => Err(Error::new(
             Code::HostTimeout,
@@ -163,9 +164,14 @@ pub fn tmux_input(
 /// Runs commands on the local tmux server, never starting one; returns what they print. `None`: no server, or not done in time. A frozen server still
 /// does what it was asked once it goes on, even if the client that asked was killed (measured on 3.7b).
 pub fn tmux(config: &Config, args: &[&str], deadline: Duration) -> Option<String> {
+    tmux_at(&socket(config)?, args, deadline)
+}
+
+/// [`tmux`] for a server named by its socket.
+pub fn tmux_at(socket: &std::path::Path, args: &[&str], deadline: Duration) -> Option<String> {
     let mut c = Command::new("tmux");
     c.args(["-N", "-u", "-S"])
-        .arg(socket(config)?)
+        .arg(socket)
         .args(args)
         .env_remove("TMUX");
     // A screenful of colours is 200 KB (measured).

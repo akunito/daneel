@@ -2,16 +2,37 @@
 //! or decides as the service would when no service runs. Why one: the user unit sets no LANG (nix/home-manager.nix), while a popup has the
 //! tmux server's environment, so two deciding apart could draw two languages.
 
-use daneel_core::config::Config;
+use daneel_core::config::{Config, Layers};
 use daneel_i18n::{Choice, Lang};
-use daneel_transport::local_tmux;
+use daneel_transport::{local_tmux, local_tmux_at};
+use std::path::Path;
 use std::sync::OnceLock;
 
 /// One call for both: what the service published, and the person's locale as the tmux server holds it. Measured on 3.8a: a format reads
 /// the server's environment, a hidden variable too, and a session's own value before the global one.
 const ASK: &str = "#{DANEEL_LANG}\t#{LC_ALL}\t#{LC_MESSAGES}\t#{LANG}";
 
+/// A popup asks the server it is drawn in ($TMUX names it), else the configured one; with neither nothing is asked. Not `local_socket`'s
+/// guess: its last resort is /tmp's default server, which a popup started with a bare environment reached in the lab (check-lab-hermetic).
 fn asked(config: &Config) -> Option<String> {
+    let inside = std::env::var_os("TMUX").and_then(|t| socket_of(t.to_str()?));
+    let socket = inside.or_else(|| config.tmux_socket.as_ref().map(std::path::PathBuf::from))?;
+    local_tmux_at(
+        &socket,
+        &["display-message", "-p", ASK],
+        crate::bar::DEADLINE,
+    )
+}
+
+/// The socket of a `$TMUX` value, `socket,pid,session`: the path may hold a comma itself, the two numbers never do; a relative one is not
+/// taken.
+fn socket_of(tmux: &str) -> Option<std::path::PathBuf> {
+    let s = tmux.rsplitn(3, ',').last()?;
+    s.starts_with('/').then(|| std::path::PathBuf::from(s))
+}
+
+/// The service asks the server it polls (a systemd unit has no $TMUX, and a configuration seldom names one: audit).
+fn asked_by_service(config: &Config) -> Option<String> {
     local_tmux(
         config,
         &["display-message", "-p", ASK],
@@ -47,7 +68,7 @@ pub(crate) fn service(config: &Config) -> Lang {
     }
     let l = match config.bar.lang {
         Choice::Is(l) => l,
-        Choice::Auto => match asked(config) {
+        Choice::Auto => match asked_by_service(config) {
             Some(said) => locale(&said),
             None => return Lang::En,
         },
@@ -74,6 +95,33 @@ pub fn install(config: &Config) -> Lang {
     };
     daneel_i18n::set(l);
     l
+}
+
+/// A popup whose configuration may not load (settings, setup): as [`install`] when it loads, else as [`install_unloaded`].
+pub fn install_in(dir: &Path) -> Lang {
+    match Layers::load(dir).and_then(|l| l.config()) {
+        Ok(c) => install(&c),
+        Err(_) => install_unloaded(),
+    }
+}
+
+/// A frame drawn with no configuration (the one that says it does not load): the person's locale, as with no service.
+pub fn install_unloaded() -> Lang {
+    let l = daneel_i18n::from_locale(|k| std::env::var(k).ok());
+    daneel_i18n::set(l);
+    l
+}
+
+#[cfg(test)]
+#[test]
+fn the_socket_of_tmux_keeps_a_comma_of_its_path() {
+    assert_eq!(socket_of("/tmp/a,b/s,123,0"), Some("/tmp/a,b/s".into()));
+    assert_eq!(
+        socket_of("/tmp/tmux-1000/default,4242,3"),
+        Some("/tmp/tmux-1000/default".into())
+    );
+    assert_eq!(socket_of("rel/s,1,2"), None);
+    assert_eq!(socket_of(""), None);
 }
 
 #[cfg(test)]

@@ -52,10 +52,12 @@ pub(crate) fn frame(what: &str, e: &Error, settings: bool, (w, h): (usize, usize
     });
     let title = format!("daneel {what} · the configuration does not load");
     put_hints(&mut f, (1, 0, w - 2), &hints_of(&title), 1, head_style());
-    let mut text = e.to_string();
-    if let Some(human) = &e.human {
-        text.push_str("\nfor you to do: ");
-        text.push_str(human);
+    let mut text = e.said().to_string();
+    if let Some(human) = e.to_do_said() {
+        let _ = std::fmt::Write::write_fmt(
+            &mut text,
+            format_args!("\n{}", daneel_i18n::errors::FOR_YOU_TO_DO.fill(&[&human])),
+        );
     }
     let mut lines: Vec<&str> = Vec::new();
     for para in text.split('\n') {

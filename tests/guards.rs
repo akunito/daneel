@@ -836,3 +836,132 @@ fn the_count_of_key_presses_sees_them() {
     );
     assert_eq!(calls_of("key(", "key(a); d.key(b); (key(c))"), 3);
 }
+
+/// Interface translation, landing 2: a person's surface says what to do from the table (`Error::says`), in the person's language. The
+/// English-only spellings (`human`, its field) stay in the CLI, which prints English, and in core's error.rs, which defines them; and where
+/// only the CLI reaches, each listed with its count and why.
+const HUMAN_SPELLINGS: [&str; 4] = [".human(", ".human =", "human: Some(", "Error::human("];
+
+const HUMAN_ALLOWED: [(&str, usize, &str); 1] = [(
+    "crates/daneel-core/src/detect.rs",
+    2,
+    "detect::write is `daneel init --detect --write` only: its words name the command line",
+)];
+
+/// How many English-only spellings a file has outside its tests (a crate's tests/, and a src file after its `#[cfg(test)]`); what is wrong
+/// with that, if anything.
+fn english_only(file: &str, text: &str) -> Option<String> {
+    if file.starts_with("crates/daneel-cli/")
+        || file == "crates/daneel-core/src/error.rs"
+        || file.contains("/tests/")
+    {
+        return None;
+    }
+    // a test module ends the product code, whatever its visibility; a single #[cfg(test)] item does not (audit: fix.rs had one at line 31)
+    let product = text
+        .match_indices("\n#[cfg(test)]\n")
+        .find(|(i, m)| {
+            let next = text[i + m.len()..].lines().next().unwrap_or("");
+            next.starts_with("mod ")
+                || next.starts_with("pub mod ")
+                || next.starts_with("pub(crate) mod ")
+        })
+        .map_or(text, |(i, _)| &text[..i]);
+    let n: usize = product
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| {
+            HUMAN_SPELLINGS
+                .iter()
+                .map(|s| l.matches(s).count())
+                .sum::<usize>()
+        })
+        .sum();
+    let allowed = HUMAN_ALLOWED
+        .iter()
+        .find(|a| a.0 == file)
+        .map_or(0, |a| a.1);
+    match n.cmp(&allowed) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(format!(
+            "{file}: {n} English-only `human`s, {allowed} allowed: a drawn surface's words are Error::says, with a text of daneel_i18n::errors"
+        )),
+        std::cmp::Ordering::Less => Some(format!(
+            "{file}: only {n} left: write that into HUMAN_ALLOWED"
+        )),
+    }
+}
+
+#[test]
+fn what_to_do_is_said_from_the_table() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files);
+    let mut wrong = Vec::new();
+    let mut found = 0;
+    for f in &files {
+        let name = f
+            .strip_prefix(&root)
+            .expect("under the root")
+            .to_str()
+            .expect("a name");
+        found += usize::from(HUMAN_ALLOWED.iter().any(|a| a.0 == name));
+        wrong.extend(english_only(
+            name,
+            &std::fs::read_to_string(f).expect("read"),
+        ));
+    }
+    assert_eq!(
+        found,
+        HUMAN_ALLOWED.len(),
+        "a file of HUMAN_ALLOWED is gone"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// It can fail: each spelling in a product file, one too many and one too few where some are allowed; not in tests, the CLI, error.rs or a
+/// comment.
+#[test]
+fn the_english_only_guard_sees_each_spelling() {
+    let lines = [
+        "    .human(\"start tmux\")",
+        "    e.human = Some(x);",
+        "    Error { human: Some(x), ..e }",
+        "    Error::human(e, \"x\")",
+    ];
+    for (l, s) in lines.iter().zip(HUMAN_SPELLINGS) {
+        assert!(l.contains(s), "{l}");
+        assert!(
+            english_only("crates/daneel-tui/src/x.rs", l)
+                .is_some_and(|w| w.contains("Error::says")),
+            "{l}"
+        );
+        let tested = format!("fn a() {{}}\n#[cfg(test)]\nmod tests {{\n{l}\n}}");
+        assert_eq!(
+            english_only("crates/daneel-tui/src/x.rs", &tested),
+            None,
+            "{l}"
+        );
+        assert_eq!(english_only("crates/daneel-tui/tests/x.rs", l), None);
+        assert_eq!(english_only("crates/daneel-cli/src/main.rs", l), None);
+        assert_eq!(english_only("crates/daneel-core/src/error.rs", l), None);
+    }
+    assert_eq!(english_only("crates/x/src/a.rs", "// .human(\"y\")"), None);
+    let visible = format!(
+        "fn a() {{}}\n#[cfg(test)]\npub(crate) mod tests {{\n{}\n}}",
+        lines[0]
+    );
+    assert_eq!(english_only("crates/daneel-tui/src/x.rs", &visible), None);
+    // a single test item before product code hides nothing after it
+    let item = format!(
+        "#[cfg(test)]\nfn helper() {{}}\n\nfn b() {{\n{}\n}}",
+        lines[0]
+    );
+    assert!(english_only("crates/daneel-tui/src/x.rs", &format!("\n{item}")).is_some());
+    assert_eq!(english_only("crates/x/src/a.rs", "e.says(&T, &[])"), None);
+    let (file, n, _) = HUMAN_ALLOWED[0];
+    let one = format!("{}\n", lines[0]);
+    assert_eq!(english_only(file, &one.repeat(n)), None);
+    assert!(english_only(file, &one.repeat(n + 1)).is_some_and(|w| w.contains("allowed")));
+    assert!(english_only(file, &one.repeat(n - 1)).is_some_and(|w| w.contains("only")));
+}

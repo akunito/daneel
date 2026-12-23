@@ -82,14 +82,11 @@ pub fn offers(
 
 /// What a failure of the host says when a person is to act: the code and its exit number follow it, as `daneel` prints them.
 fn said(e: &daneel_core::Error) -> String {
-    match &e.human {
-        Some(h) => format!(
-            "{} · for you to do: {h} ({}, {})",
-            e.message,
-            e.code.name(),
-            e.code.exit() as u8
-        ),
-        None => e.message.clone(),
+    match e.to_do_said() {
+        Some(h) => daneel_i18n::errors::TO_DO_CODE
+            .fill(&[&e.said_bare(), &h, &e.code.name(), &(e.code.exit() as u8)])
+            .to_string(),
+        None => e.said_bare().to_string(),
     }
 }
 
@@ -329,7 +326,7 @@ impl Dialog {
         }
         daneel_client::new::check(&self.folder_sent(), PROGRAMS[self.program], &self.name())
             .err()
-            .map(|e| e.message)
+            .map(|e| e.said_bare().to_string())
     }
 
     fn look(&mut self) -> Ask {
@@ -361,7 +358,11 @@ impl Dialog {
         if at.trim_end_matches('/') == self.folder_sent() {
             self.error = Some((Field::Folder, message));
         } else {
-            self.note = Some(format!("no folders listed: {message}"));
+            self.note = Some(
+                daneel_i18n::errors::NO_FOLDERS_LISTED
+                    .fill(&[&message])
+                    .to_string(),
+            );
         }
     }
 
@@ -844,10 +845,16 @@ pub fn popup(
             }
             // what new would refuse too: on the folder, where it is to be changed
             Err(e) if matches!(e.code, Code::FolderMissing | Code::OutsideHome) => {
-                d.refused(at, e.message)
+                d.refused(at, e.said_bare().to_string())
             }
             // the list only feeds suggestions: what kept it says so, and nothing waits for it
-            Err(e) => d.note = Some(format!("no folders listed: {}", e.message)),
+            Err(e) => {
+                d.note = Some(
+                    daneel_i18n::errors::NO_FOLDERS_LISTED
+                        .fill(&[&e.said_bare()])
+                        .to_string(),
+                );
+            }
         }
     };
     if !show(&mut terminal, &d, &progress, None) {
@@ -949,8 +956,9 @@ pub fn popup(
                         Err(e) => {
                             progress.clear();
                             let said = said(&e);
-                            // it may be there: not asked for again from here (the panel shows it, if it is)
-                            if said.contains("may be there") {
+                            // it may be there: not asked for again from here (the panel shows it, if it is); the transport's English
+                            // message says so, whatever language is drawn
+                            if e.message.contains("may be there") {
                                 d.maybe = Some(format!("{said} · esc closes"));
                                 continue;
                             }

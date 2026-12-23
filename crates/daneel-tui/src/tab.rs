@@ -299,10 +299,8 @@ fn find_again(
 ) -> Result<(), Error> {
     use daneel_client::again::{Found, Keys, find};
     let not_found = || {
-        Error::new(Code::AgentError, format!("view of {host}: not found")).human(format!(
-            "{} · no one pane there is that one by its agent's session or its window's name · r looks again",
-            why.message
-        ))
+        Error::new(Code::AgentError, format!("view of {host}: not found"))
+            .says(&daneel_i18n::errors::NOT_FOUND_AGAIN, &[&why.message])
     };
     let (Some(here), Some(runtime)) = (here, runtime) else {
         return Err(not_found());
@@ -370,12 +368,11 @@ fn find_again(
         .split_once('\t')
         .unwrap_or_default();
     if !start.ends_with(&format!(" view {host} {} {}", lost.server, lost.pane)) {
-        return Err(
-            Error::new(Code::AgentError, format!("view of {host}: found again, not shown in this pane")).human(
-                "this pane was not started as that view (a `daneel view` typed in a shell, say), so it is not started again as another \
-                 one · open that pane from the panel",
-            ),
-        );
+        return Err(Error::new(
+            Code::AgentError,
+            format!("view of {host}: found again, not shown in this pane"),
+        )
+        .says(&daneel_i18n::errors::NOT_STARTED_AS_VIEW, &[]));
     }
     let mut again = Vec::with_capacity(16);
     if tab == was {
@@ -429,7 +426,7 @@ fn view_only(config: &Config, here: Option<&str>) -> Result<bool, Error> {
             Code::TmuxDown,
             "this tab cannot tell whether it is View only: nothing is shown",
         )
-        .human("r tries again · Enter closes this")
+        .says(&daneel_i18n::errors::TRY_AGAIN_OR_CLOSE, &[])
     };
     let wait = Duration::from_secs(2);
     if env {
@@ -480,11 +477,15 @@ fn keys_for(host: &str, error: &Error, again: bool, marked: bool) -> String {
 fn frame(host: &str, error: &Error, keys: &str, w: usize, h: usize) -> Frame {
     let mut f = Frame::new(w, h);
     let head = format!("{host} is not shown here any more");
+    let (said, to_do) = (
+        error.said_bare().to_string(),
+        error.to_do_said().map(|t| t.to_string()),
+    );
     let lines = [
         Some((head.as_str(), head_style())),
         None,
-        Some((error.message.as_str(), trouble_style())),
-        error.human.as_deref().map(|h| (h, words_style())),
+        Some((said.as_str(), trouble_style())),
+        to_do.as_deref().map(|h| (h, words_style())),
         None,
         Some((keys, dim_style())),
     ];
