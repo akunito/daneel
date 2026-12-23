@@ -816,3 +816,11 @@ importar: las teclas de un archivo se convierten en cambios pendientes, como un 
 | ALIAS_PROMPT | alias of {0} (empty: the name): | alias de {0} (vacío: el nombre): | the bar's tmux menus (daneel menu) and the words own.rs draws in them: tmux's prompt for Rename (alias)…: {0} the host's name |
 | HOST_TITLE | {0} — {1} | {0} — {1} | the bar's tmux menus (daneel menu) and the words own.rs draws in them: a host chip menu's title: {0} the host as shown, {1} its state (both are texts of this table); one text, so that a language can order them its way |
 | BAR_TITLE | daneel{0} · {1} host, {2} online / daneel{0} · {1} hosts, {2} online | daneel{0} · {1} equipo, {2} en línea / daneel{0} · {1} equipos, {2} en línea | the bar's tmux menus (daneel menu) and the words own.rs draws in them: the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online (by the count: 1 / other) |
+| IS_BACK | {0} is back | {0} ha vuelto | desktop notifications: a host that comes back after it was stale: its one line; {0}: the host |
+| ITEM_WHERE | {0} · tab {1}{2}{3} {4} | {0} · pestaña {1}{2}{3} {4} | desktop notifications: one item's line: where it is; {0}: the host, {1}: the tab, {2}: the tab's name, {3}: the pane, {4}: what it says (asks, error, done) |
+| GO_TO_NEXT | Go to the next | Ir al siguiente | desktop notifications: a button: the body of a group, the next item that needs you |
+| OPEN_PANEL | Open the panel | Abrir el tablero | desktop notifications: a button of a group |
+| OPEN | Open | Abrir | desktop notifications: a button of one item, and its body |
+| SNOOZE_BUTTON | Snooze {0} m | Posponer {0} min | desktop notifications: a button of one item that asks; {0}: minutes |
+| HOSTS_BACK | {0} host is back / {0} hosts are back | {0} equipo ha vuelto / {0} equipos han vuelto | desktop notifications: a group's title when only hosts came back (two or more); {0}: how many (by the count: 1 / other) |
+| NEED_YOU | {0} need you / {0} need you | {0} te necesita / {0} te necesitan | desktop notifications: a group's title; {0}: how many items need you (by the count: 1 / other) |

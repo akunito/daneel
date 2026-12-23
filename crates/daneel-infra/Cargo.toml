@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 daneel-core = { path = "../daneel-core" }
+daneel-i18n = { path = "../daneel-i18n" }
 
 [lints]
 workspace = true

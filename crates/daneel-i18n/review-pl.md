@@ -815,3 +815,11 @@ import: klawisze pliku stają się oczekującymi zmianami, jako diff; sprawdzane
 | ALIAS_PROMPT | alias of {0} (empty: the name): | alias {0} (pusty: nazwa): | the bar's tmux menus (daneel menu) and the words own.rs draws in them: tmux's prompt for Rename (alias)…: {0} the host's name |
 | HOST_TITLE | {0} — {1} | {0} — {1} | the bar's tmux menus (daneel menu) and the words own.rs draws in them: a host chip menu's title: {0} the host as shown, {1} its state (both are texts of this table); one text, so that a language can order them its way |
 | BAR_TITLE | daneel{0} · {1} host, {2} online / daneel{0} · {1} hosts, {2} online | daneel{0} · {1} komputer, {2} online / daneel{0} · {1} komputery, {2} online / daneel{0} · {1} komputerów, {2} online | the bar's tmux menus (daneel menu) and the words own.rs draws in them: the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online (by the count: 1 / 2-4 / 5+) |
+| IS_BACK | {0} is back | {0} wrócił | desktop notifications: a host that comes back after it was stale: its one line; {0}: the host |
+| ITEM_WHERE | {0} · tab {1}{2}{3} {4} | {0} · karta {1}{2}{3} {4} | desktop notifications: one item's line: where it is; {0}: the host, {1}: the tab, {2}: the tab's name, {3}: the pane, {4}: what it says (asks, error, done) |
+| GO_TO_NEXT | Go to the next | Przejdź do następnego | desktop notifications: a button: the body of a group, the next item that needs you |
+| OPEN_PANEL | Open the panel | Otwórz tablicę | desktop notifications: a button of a group |
+| OPEN | Open | Otwórz | desktop notifications: a button of one item, and its body |
+| SNOOZE_BUTTON | Snooze {0} m | Odłóż na {0} min | desktop notifications: a button of one item that asks; {0}: minutes |
+| HOSTS_BACK | {0} host is back / {0} hosts are back | {0} komputer wrócił / {0} komputery wróciły / {0} komputerów wróciło | desktop notifications: a group's title when only hosts came back (two or more); {0}: how many (by the count: 1 / 2-4 / 5+) |
+| NEED_YOU | {0} need you / {0} need you | {0} potrzebuje cię / {0} potrzebują cię / {0} potrzebuje cię | desktop notifications: a group's title; {0}: how many items need you (by the count: 1 / 2-4 / 5+) |

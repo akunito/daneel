@@ -17,11 +17,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn word(self) -> &'static str {
+    /// Its word as the notification draws it, in the language of the process: the help's legend's words.
+    fn said(self) -> &'static str {
         match self {
-            Kind::Asks => "asks",
-            Kind::Error => "error",
-            Kind::Done => "done",
+            Kind::Asks => daneel_i18n::help::LEGEND_ASKS.get(),
+            Kind::Error => daneel_i18n::help::LEGEND_ERROR.get(),
+            Kind::Done => daneel_i18n::help::LEGEND_DONE.get(),
         }
     }
 
@@ -284,9 +285,14 @@ impl Engine {
             _ => {
                 let n = listed.len();
                 let title = if n == 0 {
-                    format!("{} hosts are back", backs.len())
+                    let b = backs.len();
+                    daneel_i18n::notify::HOSTS_BACK
+                        .fill(b as u64, &[&b])
+                        .to_string()
                 } else {
-                    format!("{n} need you")
+                    daneel_i18n::notify::NEED_YOU
+                        .fill(n as u64, &[&n])
+                        .to_string()
                 };
                 let mut lines: Vec<String> = listed.iter().map(|i| line(i)).collect();
                 lines.extend(backs.iter().cloned());
@@ -342,23 +348,25 @@ pub enum Pressed {
 /// button is also named explicitly: `open`, `snooze`, `next`, `panel` (DECISION d5e-buttons). `group`: more than one item in the
 /// notification; `ask`: the one item asks (Snooze is for an ask only).
 pub fn buttons(group: bool, snooze_minutes: i64, ask: bool) -> Vec<String> {
+    // the action ids stay as they are (they come back as the button pressed); the labels are drawn
+    use daneel_i18n::notify::{GO_TO_NEXT, OPEN, OPEN_PANEL, SNOOZE_BUTTON};
+    let open = OPEN.get();
     let list: Vec<String> = if group {
-        [
-            "default=Go to the next",
-            "next=Go to the next",
-            "panel=Open the panel",
+        let next = GO_TO_NEXT.get();
+        vec![
+            format!("default={next}"),
+            format!("next={next}"),
+            format!("panel={}", OPEN_PANEL.get()),
         ]
-        .map(str::to_owned)
-        .to_vec()
     } else if ask {
         vec![
-            "default=Open".to_owned(),
-            "open=Open".to_owned(),
-            format!("snooze=Snooze {snooze_minutes} m"),
+            format!("default={open}"),
+            format!("open={open}"),
+            format!("snooze={}", SNOOZE_BUTTON.fill(&[&snooze_minutes])),
         ]
     } else {
         // an error or a done item cannot be snoozed (board 47)
-        ["default=Open", "open=Open"].map(str::to_owned).to_vec()
+        vec![format!("default={open}"), format!("open={open}")]
     };
     list.into_iter()
         .flat_map(|b| ["-A".to_owned(), b])
@@ -432,7 +440,7 @@ pub fn close(id: u32) -> Vec<String> {
 
 /// Board 47: `server is back · 1 error`, by kind in the queue's order.
 fn back_line(host: &str, keys: &[String], items: &[Item]) -> String {
-    let mut line = format!("{host} is back");
+    let mut line = daneel_i18n::notify::IS_BACK.fill(&[&host]).to_string();
     let mut sep = " · ";
     for kind in [Kind::Asks, Kind::Error, Kind::Done] {
         let n = items
@@ -441,7 +449,7 @@ fn back_line(host: &str, keys: &[String], items: &[Item]) -> String {
             .count();
         if n > 0 {
             line.push_str(sep);
-            line.push_str(&format!("{n} {}", kind.word()));
+            line.push_str(&format!("{n} {}", kind.said()));
             sep = ", ";
         }
     }
@@ -499,7 +507,9 @@ fn what(i: &Item) -> String {
     } else {
         String::new()
     };
-    format!("{} · tab {tab}{name}{pane} {}", i.host, i.kind.word())
+    daneel_i18n::notify::ITEM_WHERE
+        .fill(&[&i.host, &tab, &name, &pane, &i.kind.said()])
+        .to_string()
 }
 
 #[cfg(test)]
