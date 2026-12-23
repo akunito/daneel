@@ -26,6 +26,15 @@ impl Kind {
         }
     }
 
+    /// How many of it, on the line of a host that is back.
+    fn counted(self) -> &'static daneel_i18n::P {
+        match self {
+            Kind::Asks => &daneel_i18n::notify::BACK_ASKS,
+            Kind::Error => &daneel_i18n::notify::BACK_ERRORS,
+            Kind::Done => &daneel_i18n::notify::BACK_DONE,
+        }
+    }
+
     fn glyph(self) -> char {
         match self {
             Kind::Asks => '!',
@@ -440,6 +449,7 @@ pub fn close(id: u32) -> Vec<String> {
 
 /// Board 47: `server is back · 1 error`, by kind in the queue's order.
 fn back_line(host: &str, keys: &[String], items: &[Item]) -> String {
+    use std::fmt::Write as _;
     let mut line = daneel_i18n::notify::IS_BACK.fill(&[&host]).to_string();
     let mut sep = " · ";
     for kind in [Kind::Asks, Kind::Error, Kind::Done] {
@@ -449,7 +459,7 @@ fn back_line(host: &str, keys: &[String], items: &[Item]) -> String {
             .count();
         if n > 0 {
             line.push_str(sep);
-            line.push_str(&format!("{n} {}", kind.said()));
+            let _ = write!(line, "{}", kind.counted().fill(n as u64, &[&n]));
             sep = ", ";
         }
     }

@@ -80,11 +80,19 @@ fn plural_faults(p: &Plural) -> Vec<String> {
             out.push(format!("{}: {f:?} has not the English's slots", p.id));
         }
     }
-    if p.p.es.iter().any(|f| p.p.en.contains(f)) {
-        out.push(format!("{}: Spanish is the English", p.id));
-    }
-    if p.p.pl.iter().any(|f| p.p.en.contains(f)) {
-        out.push(format!("{}: Polish is the English", p.id));
+    let es = p.p.es.iter().any(|f| p.p.en.contains(f));
+    let pl = p.p.pl.iter().any(|f| p.p.en.contains(f));
+    if p.same {
+        if !es && !pl {
+            out.push(format!("{}: marked same, and neither is", p.id));
+        }
+    } else {
+        if es {
+            out.push(format!("{}: Spanish is the English", p.id));
+        }
+        if pl {
+            out.push(format!("{}: Polish is the English", p.id));
+        }
     }
     if p.p.pl[1] == p.p.pl[2] {
         out.push(format!("{}: Polish few and many are one form", p.id));
@@ -124,6 +132,17 @@ fn the_plural_check_can_fail() {
         @plural FEW "seen here" = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", "{0} paneli", "{0} paneli"];
         @plural NOWHERE " " = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} panel", "{0} panele", "{0} paneli"];
     }
+    texts! {
+        MARKS = "marks";
+        @plural SAME [same] "seen here" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
+        @plural STALE [same] "seen here" = ["{0} pane", "{0} panes"], ["{0} panel", "{0} paneles"], ["{0} okno", "{0} okna", "{0} okien"];
+    }
+    assert_eq!(plural_faults(&MARKS.plurals[0]), Vec::<String>::new());
+    assert!(
+        plural_faults(&MARKS.plurals[1])
+            .join("")
+            .contains("neither is")
+    );
     let p = PROBE.plurals;
     let faults = |i: usize| plural_faults(&p[i]).join("; ");
     assert_eq!(faults(0), "");
@@ -195,6 +214,100 @@ fn polish_plurals() {
     assert_eq!(p.of(Lang::Es, 2), "{0} equipos");
     assert_eq!(p.of(Lang::Pl, 22), "{0} komputery");
     assert_eq!(p.of(Lang::Pl, 112), "{0} komputerów");
+}
+
+/// The counts drawn with a number, at 0, 1, 2 and 5 in every language, through P::of.
+#[test]
+fn the_counts_take_their_form() {
+    use menus::{COUNTS_ASKS, COUNTS_DONE, COUNTS_ERRORS, SNOOZED_PIECE};
+    use notify::{BACK_ASKS, BACK_DONE, BACK_ERRORS};
+    use settings::{
+        DOCTOR_CHECKS, DOCTOR_NEED, HEADER_PENDING, HOSTS_ABOVE, MORE_HOSTS, N_FIELDS,
+        PENDING_NOT_APPLIED, WRONG,
+    };
+    // per language, which of its forms 0, 1, 2 and 5 take
+    let forms = |p: &P| {
+        for (i, n) in [0, 1, 2, 5].into_iter().enumerate() {
+            assert_eq!(p.of(Lang::En, n), p.en[[1, 0, 1, 1][i]], "{n}");
+            assert_eq!(p.of(Lang::Es, n), p.es[[1, 0, 1, 1][i]], "{n}");
+            assert_eq!(p.of(Lang::Pl, n), p.pl[[2, 0, 1, 2][i]], "{n}");
+        }
+    };
+    for p in [
+        &WRONG,
+        &HEADER_PENDING,
+        &HOSTS_ABOVE,
+        &MORE_HOSTS,
+        &N_FIELDS,
+        &PENDING_NOT_APPLIED,
+        &DOCTOR_CHECKS,
+        &DOCTOR_NEED,
+        &SNOOZED_PIECE,
+        &COUNTS_ASKS,
+        &COUNTS_ERRORS,
+        &COUNTS_DONE,
+        &BACK_ASKS,
+        &BACK_ERRORS,
+        &BACK_DONE,
+    ] {
+        forms(p);
+    }
+    let said = |p: &P, l, n| p.fill_in(l, n, &[&n]).to_string();
+    assert_eq!(said(&N_FIELDS, Lang::En, 1), "1 field");
+    assert_eq!(said(&N_FIELDS, Lang::En, 0), "0 fields");
+    assert_eq!(said(&HOSTS_ABOVE, Lang::En, 1), "↑ 1 host above");
+    assert_eq!(said(&MORE_HOSTS, Lang::En, 1), "↓ 1 more host");
+    assert_eq!(said(&DOCTOR_CHECKS, Lang::En, 1), "1 check");
+    assert_eq!(said(&DOCTOR_NEED, Lang::En, 1), "1 needs a person");
+    assert_eq!(
+        said(&PENDING_NOT_APPLIED, Lang::En, 1),
+        "1 pending, not applied: esc again leaves it, A applies it"
+    );
+    assert_eq!(said(&N_FIELDS, Lang::Es, 1), "1 campo");
+    assert_eq!(said(&N_FIELDS, Lang::Pl, 5), "5 pól");
+}
+
+/// The texts that were one and are parts now, and the counts whose English does not change: byte for byte what was drawn before.
+#[test]
+fn the_english_of_the_counts_is_as_it_was() {
+    use menus::{COUNTS_ASKS, COUNTS_DONE, COUNTS_ERRORS, COUNTS_HEAD, SNOOZED_PIECE};
+    use notify::{BACK_ASKS, BACK_DONE, BACK_ERRORS};
+    use settings::{DOCTOR_CHECKS, DOCTOR_NEED, DOCTOR_OK, DOCTOR_OPTIONAL, HEADER_PENDING, WRONG};
+    let en = Lang::En;
+    let said = |p: &P, n: u64| p.fill_in(en, n, &[&n]).to_string();
+    for n in [0u64, 2, 5] {
+        assert_eq!(
+            [
+                said(&DOCTOR_CHECKS, n),
+                DOCTOR_OK.fill_in(en, &[&n]).to_string(),
+                said(&DOCTOR_NEED, n),
+                said(&DOCTOR_OPTIONAL, n),
+            ]
+            .join(" · "),
+            format!("{n} checks · {n} ok · {n} need a person · {n} optional")
+        );
+    }
+    for n in [0u64, 1, 2, 5] {
+        assert_eq!(
+            [
+                COUNTS_HEAD.of(en).to_owned(),
+                said(&COUNTS_ASKS, n),
+                said(&COUNTS_ERRORS, n),
+                said(&COUNTS_DONE, n),
+            ]
+            .join(" · "),
+            format!("needs you · {n} asks · {n} error · {n} done")
+        );
+        assert_eq!(said(&SNOOZED_PIECE, n), format!(" · {n} snoozed"));
+        assert_eq!(said(&BACK_ASKS, n), format!("{n} asks"));
+        assert_eq!(said(&BACK_ERRORS, n), format!("{n} error"));
+        assert_eq!(said(&BACK_DONE, n), format!("{n} done"));
+        assert_eq!(
+            WRONG.fill_in(en, n, &[&"x", &n]).to_string(),
+            format!("x{n} wrong")
+        );
+        assert_eq!(said(&HEADER_PENDING, n), format!("●{n} pending"));
+    }
 }
 
 #[test]

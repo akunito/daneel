@@ -423,7 +423,7 @@ fn the_doctor_says_who_has_to_act() {
     let text = "ok    host-a: agent 0.1, tmux 3.7b\nFAIL  host-b: no route\n      for you to do: start it\nwarn  keys: x\nok    host-c: agent 0.1, tmux 3.7b\n";
     assert_eq!(
         doctor_summary(text),
-        "4 checks · 2 ok · 1 need a person · 1 optional"
+        "4 checks · 2 ok · 1 needs a person · 1 optional"
     );
     assert_eq!(
         doctor_summary(""),
@@ -439,7 +439,7 @@ fn the_doctor_says_who_has_to_act() {
     s.doctored(run, text.to_owned());
     let t = screen(&s, 140, 40);
     assert!(
-        t.contains("4 checks · 2 ok · 1 need a person · 1 optional"),
+        t.contains("4 checks · 2 ok · 1 needs a person · 1 optional"),
         "{t}"
     );
     assert!(t.contains("✓ host-a: agent 0.1, tmux 3.7b"), "{t}");

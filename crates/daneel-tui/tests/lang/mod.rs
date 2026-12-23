@@ -1429,6 +1429,7 @@ fn words() -> &'static Surface {
         .map(|p| daneel_i18n::Plural {
             id: p.id,
             p: p.p,
+            same: p.same,
             note: p.note,
         })
         .collect();

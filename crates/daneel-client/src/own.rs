@@ -1316,7 +1316,7 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
         let _ = write!(
             said,
             "{}",
-            daneel_i18n::menus::SNOOZED_PIECE.fill(&[&snoozed])
+            daneel_i18n::menus::SNOOZED_PIECE.fill(snoozed as u64, &[&snoozed])
         );
     }
     said

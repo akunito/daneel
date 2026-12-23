@@ -89,10 +89,6 @@ crate::texts! {
     ESC [same] = "esc", "esc", "esc";
     /// header "N under 4.5"; {0}: the ✗ mark, {1}: how many, {2}: the floor
     UNDER = "{0}{1} under {2}", "{0}{1} bajo {2}", "{0}{1} poniżej {2}";
-    /// header "N wrong"; {0}: the ✗ mark, {1}: how many
-    WRONG = "{0}{1} wrong", "{0}{1} incorrectos", "{0}{1} błędnych";
-    /// header "●N pending"; {0}: how many
-    HEADER_PENDING = "●{0} pending", "●{0} pendientes", "●{0} oczekujących";
     /// header install text: Home Manager writes the configuration
     HOME_MANAGER_INSTALL = "Home Manager install", "instalación de Home Manager", "instalacja Home Manager";
     /// header install text: a configuration of plain files
@@ -106,17 +102,11 @@ crate::texts! {
     EVERY_ONE_SHARED = " · every one shared", " · todos compartidos", " · wszystkie współdzielone";
     /// hosts source line; {0}: the file they all come from
     HOSTS_FROM = "hosts from {0}", "equipos de {0}", "komputery z {0}";
-    /// "↑ N hosts above" count line; {0}: how many
-    HOSTS_ABOVE = "↑ {0} hosts above", "↑ {0} equipos arriba", "↑ {0} komputerów wyżej";
     /// a cut pending column's count line, the first keys left after it; {0}: how many
     MORE = "↓ {0} more", "↓ {0} más", "↓ {0} więcej";
-    /// "↓ N more hosts" count line; {0}: how many
-    MORE_HOSTS = "↓ {0} more hosts", "↓ {0} equipos más", "↓ {0} komputerów więcej";
 
     /// theme sub-line; {0}: fields count, {1}: tokens count
     THEME_SUBLINE = "{0} fields · {1} tokens, no colour, glyphs, the contrast rule", "{0} campos · {1} tokens, sin color, glifos, la regla de contraste", "{0} pól · {1} tokens, bez kolorów, glify, zasada kontrastu";
-    /// under the section head: how many fields
-    N_FIELDS = "{0} fields", "{0} campos", "{0} pól";
     /// "N fields · panel keys" suffix
     PANEL_KEYS_SUFFIX = " · panel keys", " · teclas del tablero", " · klawisze tablicy";
 
@@ -380,8 +370,6 @@ crate::texts! {
     OVER = " over ", " sobre ", " nad ";
     /// said (A with nothing pending)
     NOTHING_TO_APPLY = "nothing to apply", "nada que aplicar", "nic do zastosowania";
-    /// said (esc with changes pending); {0}: how many
-    PENDING_NOT_APPLIED = "{0} pending, not applied: esc again leaves them, A applies", "{0} pendientes, sin aplicar: esc otra vez los deja, A aplica", "{0} oczekujących, niezastosowanych: esc ponownie je zostawia, A stosuje";
     /// said (add step 1)
     HOST_NEEDS_NAME = "a host needs a name", "un equipo necesita un nombre", "komputer potrzebuje nazwy";
     /// said (add step 1)
@@ -439,8 +427,8 @@ crate::texts! {
     /// reload error reason; {0}: the seconds waited
     NO_ANSWER_IN = "no answer in {0} s", "sin respuesta en {0} s", "brak odpowiedzi po {0} s";
 
-    /// doctor summary line; {0}: the checks, {1}: ok, {2}: need a person, {3}: optional
-    DOCTOR_SUMMARY = "{0} checks · {1} ok · {2} need a person · {3} optional", "{0} comprobaciones · {1} ok · {2} necesitan a una persona · {3} opcional", "{0} sprawdzeń · {1} ok · {2} wymaga człowieka · {3} opcjonalne";
+    /// the doctor's summary, second part; {0}: how many are ok
+    DOCTOR_OK [same] = "{0} ok", "{0} ok", "{0} ok";
 
     @plural HOSTS "settings: the hosts count, in the hosts table sub-lines" = ["{0} host", "{0} hosts"], ["{0} equipo", "{0} equipos"], ["{0} komputer", "{0} komputery", "{0} komputerów"];
     @plural SEARCH_ACT "settings: the search line while typing, by the match count" = ["{0} match · ⏎ or ↓ to act on them", "{0} matches · ⏎ or ↓ to act on them"], ["{0} coincidencia · ⏎ o ↓ para actuar sobre ellas", "{0} coincidencias · ⏎ o ↓ para actuar sobre ellas"], ["{0} trafienie · ⏎ lub ↓, by na nich działać", "{0} trafienia · ⏎ lub ↓, by na nich działać", "{0} trafień · ⏎ lub ↓, by na nich działać"];
@@ -452,4 +440,13 @@ crate::texts! {
     @plural IMPORTED "settings, import: keys imported, by the count" = ["imported {0} key", "imported {0} keys"], ["importada {0} tecla", "importadas {0} teclas"], ["zaimportowano {0} klawisz", "zaimportowano {0} klawisze", "zaimportowano {0} klawiszy"];
     @plural OTHER_ACTION_LOSE "settings, import: other actions that lose a key, by the count" = [" · {0} other action loses a key", " · {0} other actions lose a key"], [" · {0} otra acción pierde una tecla", " · {0} otras acciones pierden una tecla"], [" · {0} inna akcja traci klawisz", " · {0} inne akcje tracą klawisz", " · {0} innych akcji traci klawisz"];
     @plural OTHER_SETTING_LEFT "settings, import: other settings left out, by the count" = [" · {0} other setting left out (config import takes those)", " · {0} other settings left out (config import takes those)"], [" · {0} otro ajuste omitido (config import los toma)", " · {0} otros ajustes omitidos (config import los toma)"], [" · {0} inne ustawienie pominięte (config import je bierze)", " · {0} inne ustawienia pominięte (config import je bierze)", " · {0} innych ustawień pominiętych (config import je bierze)"];
+    @plural WRONG "settings, the header: fields that are wrong; {0}: a glyph, {1}: how many" = ["{0}{1} wrong", "{0}{1} wrong"], ["{0}{1} incorrecto", "{0}{1} incorrectos"], ["{0}{1} błędny", "{0}{1} błędne", "{0}{1} błędnych"];
+    @plural HEADER_PENDING "settings, the header: pending changes; {0}: how many" = ["●{0} pending", "●{0} pending"], ["●{0} pendiente", "●{0} pendientes"], ["●{0} oczekujący", "●{0} oczekujące", "●{0} oczekujących"];
+    @plural HOSTS_ABOVE "settings, the hosts table cut: hosts above what is shown, by the count" = ["↑ {0} host above", "↑ {0} hosts above"], ["↑ {0} equipo arriba", "↑ {0} equipos arriba"], ["↑ {0} komputer wyżej", "↑ {0} komputery wyżej", "↑ {0} komputerów wyżej"];
+    @plural MORE_HOSTS "settings, the hosts table cut: hosts below what is shown, by the count" = ["↓ {0} more host", "↓ {0} more hosts"], ["↓ {0} equipo más", "↓ {0} equipos más"], ["↓ {0} komputer więcej", "↓ {0} komputery więcej", "↓ {0} komputerów więcej"];
+    @plural N_FIELDS "settings, after a section's name: its fields, by the count" = ["{0} field", "{0} fields"], ["{0} campo", "{0} campos"], ["{0} pole", "{0} pola", "{0} pól"];
+    @plural PENDING_NOT_APPLIED "settings, esc with pending changes, by the count" = ["{0} pending, not applied: esc again leaves it, A applies it", "{0} pending, not applied: esc again leaves them, A applies"], ["{0} pendiente, sin aplicar: esc otra vez lo deja, A lo aplica", "{0} pendientes, sin aplicar: esc otra vez los deja, A aplica"], ["{0} oczekujący, niezastosowany: esc ponownie go zostawia, A go stosuje", "{0} oczekujące, niezastosowane: esc ponownie je zostawia, A stosuje", "{0} oczekujących, niezastosowanych: esc ponownie je zostawia, A stosuje"];
+    @plural DOCTOR_OPTIONAL "settings, the doctor's summary, last part: optional checks (a check: sprawdzenie, neuter)" = ["{0} optional", "{0} optional"], ["{0} opcional", "{0} opcionales"], ["{0} opcjonalne", "{0} opcjonalne", "{0} opcjonalnych"];
+    @plural DOCTOR_CHECKS "settings, the doctor's summary, first part: checks run" = ["{0} check", "{0} checks"], ["{0} comprobación", "{0} comprobaciones"], ["{0} sprawdzenie", "{0} sprawdzenia", "{0} sprawdzeń"];
+    @plural DOCTOR_NEED "settings, the doctor's summary, third part: checks that need a person" = ["{0} needs a person", "{0} need a person"], ["{0} necesita a una persona", "{0} necesitan a una persona"], ["{0} wymaga człowieka", "{0} wymagają człowieka", "{0} wymaga człowieka"];
 }

@@ -354,7 +354,7 @@ pub struct Doctored {
 /// `N checks · K ok · P need a person · O optional` (board 40), counted from a doctor report: an `ok` line is ok, a `FAIL` one needs a person,
 /// a `warn` one is optional.
 pub fn doctor_summary(text: &str) -> String {
-    let (mut ok, mut need, mut optional) = (0, 0, 0);
+    let (mut ok, mut need, mut optional) = (0u64, 0u64, 0u64);
     for l in text.lines() {
         if l.starts_with("ok ") {
             ok += 1;
@@ -364,9 +364,14 @@ pub fn doctor_summary(text: &str) -> String {
             optional += 1;
         }
     }
-    t::DOCTOR_SUMMARY
-        .fill(&[&(ok + need + optional), &ok, &need, &optional])
-        .to_string()
+    let all = ok + need + optional;
+    format!(
+        "{} · {} · {} · {}",
+        t::DOCTOR_CHECKS.fill(all, &[&all]),
+        t::DOCTOR_OK.fill(&[&ok]),
+        t::DOCTOR_NEED.fill(need, &[&need]),
+        t::DOCTOR_OPTIONAL.fill(optional, &[&optional])
+    )
 }
 
 /// Board 38: a key being captured for one `panel.keys.*` field.
@@ -1638,7 +1643,7 @@ impl Settings {
             Key::Esc => {
                 let n = self.pending.len();
                 self.leaving = true;
-                self.said = Some(t::PENDING_NOT_APPLIED.fill(&[&n]).to_string());
+                self.said = Some(t::PENDING_NOT_APPLIED.fill(n as u64, &[&n]).to_string());
             }
             Key::Ctrl('c') => return Some(Ask::Leave),
             _ => {}
@@ -4588,7 +4593,9 @@ pub(crate) mod tests {
                             && hosts.iter().skip(1).any(|h| !t.contains(h.as_str()))
                         {
                             assert!(
-                                t.contains(" more hosts") || t.contains(" hosts above"),
+                                [" more host", " host above", " hosts above"]
+                                    .iter()
+                                    .any(|c| t.contains(c)),
                                 "{at}, hosts cut with no count:\n{t}"
                             );
                         }
@@ -5163,7 +5170,7 @@ pub(crate) mod tests {
         let text = "ok    host-a: agent 0.1, tmux 3.7b\nFAIL  host-b: no route\n      for you to do: start it\nwarn  keys: x\nok    host-c: agent 0.1, tmux 3.7b\n";
         assert_eq!(
             doctor_summary(text),
-            "4 checks · 2 ok · 1 need a person · 1 optional"
+            "4 checks · 2 ok · 1 needs a person · 1 optional"
         );
         assert_eq!(
             doctor_summary(""),
@@ -5511,7 +5518,7 @@ pub(crate) mod tests {
         let text = screen(&s);
         assert!(
             text.contains("daneel doctor --host host-a")
-                && text.contains("1 checks · 1 ok · 0 need a person · 0 optional"),
+                && text.contains("1 check · 1 ok · 0 need a person · 0 optional"),
             "{text}"
         );
         s.key(Key::Esc);

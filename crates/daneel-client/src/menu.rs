@@ -318,7 +318,7 @@ fn grey_unbuilt(label: &str, key: &'static str) -> Entry {
 
 /// Board 28, the counts menu: what the chip counts, done in bulk.
 pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
-    let (mut asks, mut snoozed, mut error, mut done) = (0, 0, 0, 0);
+    let (mut asks, mut snoozed, mut error, mut done) = (0u64, 0u64, 0u64, 0u64);
     // what the chip counts: a host's panes while what is known of them holds
     for h in hosts.iter().filter(|h| h.counts()) {
         for p in &h.panes {
@@ -333,9 +333,14 @@ pub fn counts(hosts: &[HostPanes], r: &Reach) -> Menu {
     }
     let unread = crate::panel::unread_in(hosts, daneel_i18n::now());
     let title = if asks + error + done > 0 {
-        daneel_i18n::menus::COUNTS_TITLE
-            .fill(&[&asks, &error, &done])
-            .to_string()
+        use daneel_i18n::menus as m;
+        format!(
+            "{} · {} · {} · {}",
+            m::COUNTS_HEAD.get(),
+            m::COUNTS_ASKS.fill(asks, &[&asks]),
+            m::COUNTS_ERRORS.fill(error, &[&error]),
+            m::COUNTS_DONE.fill(done, &[&done])
+        )
     } else {
         unread
             .as_deref()

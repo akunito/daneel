@@ -388,11 +388,13 @@ pub struct Surface {
     pub plurals: &'static [Plural],
 }
 
-/// A text that changes with a count, of a surface: `@plural ID "where" = [one, other], [one, other], [one, few, many];` in `texts!`.
+/// A text that changes with a count, of a surface: `@plural ID [same] "where" = [one, other], [one, other], [one, few, many];` in `texts!`.
 #[derive(Debug)]
 pub struct Plural {
     pub id: &'static str,
     pub p: &'static P,
+    /// As `Entry::same`: a form that is rightly an English one.
+    pub same: bool,
     pub note: &'static str,
 }
 
@@ -408,7 +410,7 @@ pub struct Plural {
 #[macro_export]
 macro_rules! texts {
     ($(#[$sm:meta])* $surface:ident = $name:literal; $( $(#[doc = $doc:literal])* $id:ident $([$($flag:ident),*])? = $en:literal, $es:literal, $pl:literal; )*
-     $( @plural $pid:ident $pnote:literal = [$en1:literal, $en2:literal], [$es1:literal, $es2:literal], [$pl1:literal, $pl2:literal, $pl3:literal]; )*) => {
+     $( @plural $pid:ident $([$($pflag:ident),*])? $pnote:literal = [$en1:literal, $en2:literal], [$es1:literal, $es2:literal], [$pl1:literal, $pl2:literal, $pl3:literal]; )*) => {
         $( $(#[doc = $doc])* pub static $id: $crate::T = $crate::T { en: $en, es: $es, pl: $pl }; )*
         $( #[doc = $pnote] pub static $pid: $crate::P = $crate::P { en: [$en1, $en2], es: [$es1, $es2], pl: [$pl1, $pl2, $pl3] }; )*
         $(#[$sm])*
@@ -422,7 +424,12 @@ macro_rules! texts {
                 cut_with_line: $crate::marked!(cut_with_line; $($($flag)*)?),
                 note: concat!("" $(, $doc)*),
             }, )* ],
-            plurals: &[ $( $crate::Plural { id: stringify!($pid), p: &$pid, note: $pnote }, )* ],
+            plurals: &[ $( $crate::Plural {
+                id: stringify!($pid),
+                p: &$pid,
+                same: $crate::marked!(same; $($($pflag)*)?),
+                note: $pnote,
+            }, )* ],
         };
     };
 }

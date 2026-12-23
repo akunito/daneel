@@ -329,12 +329,16 @@ impl Settings {
             f.put(x, 0, &word, trouble_style(), w - x);
         }
         if wrong > 0 {
-            let word = t::WRONG.fill(&[&theme::glyph("✗"), &wrong]).to_string();
+            let word = t::WRONG
+                .fill(wrong as u64, &[&theme::glyph("✗"), &wrong])
+                .to_string();
             x = x.saturating_sub(columns(&word) + 2);
             f.put(x, 0, &word, trouble_style(), w - x);
         }
         if !self.pending.is_empty() {
-            let word = t::HEADER_PENDING.fill(&[&self.pending.len()]).to_string();
+            let word = t::HEADER_PENDING
+                .fill(self.pending.len() as u64, &[&self.pending.len()])
+                .to_string();
             x = x.saturating_sub(columns(&word) + 2);
             f.put(x, 0, &word, head_style(), w - x);
         }
@@ -574,7 +578,9 @@ impl Settings {
                 let at = f.put(
                     at + 2,
                     top,
-                    &t::N_FIELDS.fill(&[&shown.len()]).to_string(),
+                    &t::N_FIELDS
+                        .fill(shown.len() as u64, &[&shown.len()])
+                        .to_string(),
                     dim_style(),
                     mw,
                 );
@@ -1420,13 +1426,13 @@ impl Settings {
             let (above, below) = (skip, hosts.len() - skip - vis);
             let mut count = String::new();
             if above > 0 {
-                count.push_str(&t::HOSTS_ABOVE.fill(&[&above]).to_string());
+                count.push_str(&t::HOSTS_ABOVE.fill(above as u64, &[&above]).to_string());
             }
             if below > 0 {
                 if above > 0 {
                     count.push_str(" · ");
                 }
-                count.push_str(&t::MORE_HOSTS.fill(&[&below]).to_string());
+                count.push_str(&t::MORE_HOSTS.fill(below as u64, &[&below]).to_string());
             }
             f.put(
                 x + 2,
