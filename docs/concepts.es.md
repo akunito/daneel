@@ -1,5 +1,7 @@
 # Conceptos y tecnologías
 
+> This Spanish page is behind the English one and still describes things that are not built (an asleep state, waking a machine, the VPN's online check). The English page is the reference.
+
 <p><a href="../README.es.md">← README</a> · <a href="design.es.md">Diseño</a> · <a href="concepts.es.md">Conceptos</a> · <a href="roadmap.es.md">Hoja de ruta</a> · <a href="comparison.es.md">Comparado con</a> · <a href="concepts.md">English</a></p>
 
 

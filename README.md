@@ -46,9 +46,9 @@ This is the whole design; [what works today](#status-and-roadmap) is a small par
 
 Inspired by Herdr:
 
-- **Machine catalogue with live states** — each machine shows as online, reconnecting, asleep, off or with failed authentication, and each session with its agent state. When a machine goes away, its last known tree stays visible, dimmed, with the age of the last snapshot; stale data is never shown as live.
+- **Machine catalogue with live states** — each machine shows as online, reconnecting, off or waiting for a person to fix it (a login, a host key, a missing agent; telling asleep from off is not built yet), and each session with its agent state. When a machine goes away, its last known tree stays visible, dimmed, with the age of the last snapshot; stale data is never shown as live.
 - **Narrow layout** — at 64 columns or less the bar turns into two status rows with a switcher, so the same tool works in a phone's SSH client.
-- **Reconnect backoff** — from 0.5 s up to 120 s between attempts, reset after 60 s of stable connection, and a retry 2 s after the machine wakes.
+- **Reconnect backoff** — from 0.5 s up to 120 s between attempts, reset after 60 s of stable connection, and a retry 2 s after the machine you sit at wakes from its own suspend.
 - **"Seen" state** — a finished agent stays marked as new until you see it: when a client is shown its window (you switch to it or to its session, attach, or the terminal gets the focus back), the window's active pane is marked seen; so do <kbd>x</kbd> in the panel, Mark seen in the tab menu, and `daneel seen @WINDOW`. Opening another machine's agent as a view marks it seen there. In Daneel "seen" is kept per tmux server, not per client: marked once, it is seen on every client of that server. An agent that finishes in the window you are looking at stays marked until that window is shown again or you mark it; a control-mode client does not count as looking, nor, with tmux's `focus-events` on, a terminal that has lost the focus, until it gets it back or its client changes session.
 - **Notification delay with recheck** — before a notification goes out the state is checked again, so an agent that asks and is answered within seconds does not ping you.
 - **Protocol compatibility by announced capabilities**, not by exact version numbers, and a fresh snapshot whenever events were lost.
@@ -56,14 +56,14 @@ Inspired by Herdr:
 New in this project:
 
 - **Your existing tmux sessions** — no new multiplexer and no new session format: the sessions you already have, restored by resurrect and continuum, are the ones you see and open.
-- **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, asleep or off. A pill shows the state of its tab's active pane: asks, error, done (unseen), working or idle.
+- **Agent counts and host chips in your bar** — one segment counts the agents that ask, failed, finished unseen and work on all machines; a chip per machine shows whether it is online, reconnecting, off or waiting for a person to fix it. A pill shows the state of its tab's active pane: asks, error, done (unseen), working or idle.
 - **Remote tabs in your own bar** — a session of another machine opens as a tab of your tmux, with a host chip on its pill and the remote agent's state on it. The tab is a client that does not resize your windows while your desktop's own terminal is attached.
 - **Agent state per pane** — asks (permission, question or authentication), error, done, working, idle, in the vocabulary of the OSC 7501 program status protocol. On tmux 3.8a the hooks of Claude Code and OpenCode provide it; in tmux's development version (expected in 3.9), which exposes OSC 7501 as a format, any agent that emits it (Codex, for example) shows up too.
 - **An attention queue across machines** — <kbd>prefix</kbd> <kbd>a</kbd> jumps to the next agent that needs you, on any machine; answering one offers the next.
 - **New session on a chosen machine** — pick the machine and the project folder; the session opens there and shows up in every bar.
 - **Move a session between machines** — the Claude Code session closes on one machine and resumes on the other with the same session id, with a handoff card: last prompt, last reply, branch, and what stays behind.
 - **Never two writers** — if a session is already open on another machine you can view it from there, take it over (it closes there first), or open a copy under a name you choose. The same transcript is never written from two machines.
-- **Continue after a shutdown** — sessions a machine released when it shut down can be continued on another one with the same id; a sleeping machine can be woken from the panel where Wake-on-LAN works.
+- **Continue after a shutdown** — sessions a machine released when it shut down can be continued on another one with the same id. Waking a sleeping machine is not part of the design for now.
 - **Export** — a session's history as plain text, coloured text, HTML, a Markdown transcript, an asciicast replay or a JSON bundle, with secret redaction on by default.
 - **Link preview (plugin)** — <kbd>Alt</kbd>+click a URL in any pane for a quick preview without JavaScript, or right-click it for *Open in my main browser*, *Copy URL* and *Send to phone*. A `localhost` address of another machine opens through a tunnel over the existing SSH connection, closed with the preview.
 - **Formatted viewer (plugin)** — files open formatted for their type (Markdown, code, JSON, TOML, YAML, CSV, diffs, HTML, SVG, PDF, agent transcripts) and <kbd>r</kbd> flips to the raw file, remembered per type. External tools render (bat, glow, delta, jq, chafa), with plain text when none is installed; <kbd>e</kbd> edits in your `$EDITOR` on the machine that has the file, <kbd>p</kbd> adds a live Markdown preview.
@@ -117,7 +117,7 @@ New in this project:
   <tr>
     <td width="33%"><img src="docs/img/phone-inbox.png" width="260" alt="Phone inbox with the items that need you first and an extra-keys bar"><br><sub><b>Inbox</b> — the most urgent first, any machine</sub></td>
     <td width="33%"><img src="docs/img/phone-session.png" width="260" alt="Phone attached to a session asking for permission, with quick-reply buttons"><br><sub><b>Session</b> — quick replies, sent only if the screen still matches</sub></td>
-    <td width="33%"><img src="docs/img/phone-hosts.png" width="260" alt="Phone host list with desk waking, laptop online, server reconnecting and tablet off"><br><sub><b>Hosts</b> — wake a sleeping machine from the phone</sub></td>
+    <td width="33%"><img src="docs/img/phone-hosts.png" width="260" alt="Phone host list with desk waking, laptop online, server reconnecting and tablet off"><br><sub><b>Hosts</b> — every machine's state on the phone</sub></td>
   </tr>
 </table>
 
@@ -163,20 +163,20 @@ A click on a pill selects it. Dragging a pill shows where it will land; dropped 
 | In the panel: <kbd>Enter</kbd> | open: a pane of this machine, or one of another machine in a tab (tested in the lab only so far) |
 | In the panel: <kbd>n</kbd> / <kbd>r</kbd> / <kbd>e</kbd> / <kbd>Y</kbd> | new session on… / rename / export… / copy its id |
 | In the panel: <kbd>x</kbd> / <kbd>z</kbd> / <kbd>N</kbd> | mark seen / snooze / missed notifications |
-| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only, <kbd>E</kbd> the sessions that ended (what is not built yet is dim: <kbd>m</kbd> move, <kbd>f</kbd> fork, <kbd>w</kbd> wake) |
+| In the panel: <kbd>/</kbd> / <kbd>!</kbd> / <kbd>.</kbd> / <kbd>?</kbd> | filter / by state / menu of the row / every key; <kbd>v</kbd> view only: another machine's pane in a tab whose keys reach nothing there, <kbd>i</kbd> in it types into it; <kbd>Space</kbd> peek: the pane in a popup, live and read-only, <kbd>Esc</kbd> closes it, <kbd>Enter</kbd> opens it, <kbd>v</kbd> view only, <kbd>E</kbd> the sessions that ended (what is not built yet is dim: <kbd>m</kbd> move, <kbd>f</kbd> fork) |
 | On the phone: <kbd>F1</kbd> / <kbd>F2</kbd> / <kbd>F3</kbd> | next that needs you / panel / back |
 
 Stock tmux cannot bind mouse movement, so there is no hover: previews open on <kbd>Alt</kbd>+click or with <kbd>o</kbd> in copy mode. The interface is in English.
 
 ## Workflows
 
-Of these workflows only the polling of the first works today; the rest is **planned**. The diagrams are animated SVGs that loop every 8 to 10.5 seconds; with reduced motion turned on in your system they show one still frame. Machines, projects, session ids and numbers in them are made up.
+Of these workflows, what works today is the polling of the first, joining a session of another machine in a tab and continuing sessions that ended on another machine (both tested in the lab only), and what a machine that sleeps looks like; the rest is **planned**. The diagrams are animated SVGs that loop every 8 to 10.5 seconds; with reduced motion turned on in your system they show one still frame. Machines, projects, session ids and numbers in them are made up.
 
 ### How it fits together
 
 <p align="center"><img src="docs/diagrams/architecture.svg" width="880" alt="laptop runs tmux, daneel-agent and the Daneel client; desk and server run tmux and daneel-agent; one SSH connection per machine; every 2 s state changes reach the pills in laptop's bar"></p>
 
-Every machine that hosts sessions runs tmux and `daneel-agent`, a small command that reports its panes and opens views. The machine you sit at also runs the Daneel client service, which keeps one warm SSH connection per online machine and, in the first release, **polls** each of them every 2 seconds, in parallel and with its own timeout per machine, so a frozen machine never delays the others. *Measured* on the design machines: 16–75 ms per call over a warm connection. A push channel comes later, only if measurements show polling is not good enough. No relay, no cloud, no new listening port, and Daneel's connections run with `ForwardAgent=no`.
+Every machine that hosts sessions runs tmux and `daneel-agent`, a small command that reports its panes and opens views. The machine you sit at also runs the Daneel client service, which keeps one warm SSH connection per machine that answers and, in the first release, **polls** every configured machine every 2 seconds, in parallel and with its own timeout per machine, so a frozen machine never delays the others. *Measured* on the design machines: 16–75 ms per call over a warm connection. A push channel comes later, only if measurements show polling is not good enough. No relay, no cloud, no new listening port, and Daneel's connections run with `ForwardAgent=no`.
 
 ### Join a session on another machine
 
@@ -196,11 +196,11 @@ A remote tab is a full interactive tab: you type on the laptop, the agent, the b
 
 For Claude Code sessions. Before anything moves, Daneel checks that the agent is idle, that the input box is empty, that the project has no uncommitted or unpushed work, and that the target has the project at the same path and commit. Then the session exits on the source, a lease-based sync of the session files uploads it and releases its lease, and the target resumes it with the same session id (`claude -r <id>`) in a new tab, after printing a handoff card. Uncommitted work, local branches, per-machine MCP servers and a turn in progress do not travel. If the lease cannot be released in time, the target opens a copy under a visible name instead of writing twice: nothing is lost.
 
-### Shut a machine down and continue on another
+### End sessions on one machine and continue them on another
 
-<p align="center"><img src="docs/diagrams/shutdown-continue.svg" width="880" alt="desk shuts down and uploads its three sessions; they reopen as tabs on laptop while laptop's own sessions keep running"></p>
+<p align="center"><img src="docs/diagrams/shutdown-continue.svg" width="880" alt="desk ends its three sessions and uploads them; they reopen as tabs on laptop while laptop's own sessions keep running"></p>
 
-When you end a Claude Code session on one machine, or close its tab, the sync uploads it and releases its lease, and your other machines list it among the sessions seen to end, with *continue here*; the ones you pick reopen as new tabs with the same session ids. The list is what each machine's service saw end since it started (it says since when), so a session that ended while nobody was watching, or before a restart, is not on it. A machine that is asleep or off is never continued from: a suspended machine may still have its sessions open, and its rows say so. A session whose lease is still held is not taken: you wake the machine or open a named copy.
+When you end a Claude Code session on one machine, or close its tab, the sync uploads it and releases its lease, and your other machines list it among the sessions seen to end, with *continue here*; the ones you pick reopen as new tabs with the same session ids. The list is what each machine's service saw end since it started (it says since when), so a session that ended while nobody was watching, or before a restart, is not on it. The machine they ended on must still answer when you continue them: one that is asleep or off is never continued from, since a suspended machine may still have its sessions open, and its rows say so. So end the sessions and continue them before you shut that machine down. A session whose lease is still held is not taken: the panel says who holds it, and nothing opens.
 
 ### The same session on two machines
 
@@ -218,7 +218,7 @@ When an agent asks for something, a push notification arrives through a notifica
 
 <p align="center"><img src="docs/diagrams/offline-wake.svg" width="880" alt="desk sleeps: its tabs on laptop are dimmed; the client retries with backoff until desk is online again"></p>
 
-A machine that sleeps or drops off the network does not vanish: its last known tabs stay in your bar and in the panel, dimmed, with the age of the last snapshot. Once your VPN reports it online again, the client reconnects with backoff: 0.5 s at first, growing to at most 120 s, reset after 60 s of stable connection, and retried 2 s after the machine wakes. A sleeping machine can be woken from the panel with <kbd>w</kbd> where Wake-on-LAN works for it.
+A machine that sleeps or drops off the network does not vanish: its last known tabs stay in your bar and in the panel, dimmed, with the age of the last snapshot. One missed answer shows nothing; after that its chip says how long it has been silent (or since when, with motion off), and once its last answer is older than `stale.after_s` it is off. A toast says when a machine is lost and when it is back. The client keeps trying with backoff: 0.5 s at first, growing to at most 120 s, reset after 60 s of stable connection, and it tries again 2 s after the machine you sit at wakes from its own suspend. Daneel does not yet tell a machine that sleeps from one that failed, and it does not wake machines.
 
 ## Plugins
 
@@ -281,13 +281,13 @@ Details, the test layers and the crate layout: [docs/design.md](docs/design.md).
 - **`daneel new --on HOST FOLDER PROGRAM`** starts Claude Code, OpenCode, Codex or a shell in a folder of that machine. A pane that newly asks or fails is a toast on the hosts line and a desktop notification (`notify.*`). **`daneel fix HOST`** says what to do about a host that refuses Daneel: its host key, its login, its agent.
 - **Configuration** in TOML or JSON, changed by hand, with `daneel config` or by the Home Manager module. How to set it up: [docs/configuration.md](docs/configuration.md).
 
-**What does not work yet**: it has only just reached its first real desktop, and nobody has used it for a day. Nothing moves or continues a session between machines; there are no file previews, plugins or phone support. Opening a pane of another machine in a tab, and `daneel new`, are tested in the lab only so far. Agent states need hooks of your own for now ([which pane options they write](docs/configuration.md#on-each-host)).
+**What does not work yet**: it has only just reached its first real desktop, and nobody has used it for a day. Continue here (a session that ended on another machine, resumed here) is new and tested in the lab only; nothing moves a running session between machines, and there are no file previews, plugins or phone support. Opening a pane of another machine in a tab, and `daneel new`, are tested in the lab only so far. Agent states need hooks of your own for now ([which pane options they write](docs/configuration.md#on-each-host)).
 
 The phases:
 
 - **R1a — see, read-only**: built, as above; what is left is to put it on real desktops.
 - **R1b — join**: under way. Opening a pane of another machine in a tab, and closing it, is built and passes its tests, and so is its pill: that machine's chip and the state of the agent in the view, while the view's pane is the tab's active one. Views are in no save, and a restore of this machine's tmux brings the view tabs back where they were (with tmux-resurrect). A view whose pane is gone, or whose tmux there started again, finds its pane again by its agent's session or its window's name, or says it cannot; one whose host stopped answering tries again by itself when the service sees that host back (never after a refused login).
-- **Later**: the full panel, move and continue, sleep-aware hosts, the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
+- **Later**: the full panel, moving a running session, sleep-aware hosts, the phone, plugins, Windows and a container client, and a standalone client on a dedicated device.
 
 Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).
 
@@ -296,7 +296,7 @@ Each phase with what "done" means: [docs/roadmap.md](docs/roadmap.md).
 - **No SSH agent forwarding.** Daneel's connections run with `ForwardAgent=no`: a session opened from another machine never gets your local keys.
 - **A read-only key for the background service.** The service that polls your machines logs in with its own key, restricted on each host to read-only commands; views and changes use your own connection, from your own pane.
 - **Nothing new listens on the network.** All traffic goes through the `sshd` you already run. No relay, no cloud, no account, no telemetry.
-- **What can leave your machines, and only if you turn it on**: plugin calls to the providers you configure (cloud only per task, logged without content); push notifications, which send the host name, the session name and a short message to the ntfy server you configure (host your own if those names are private); key presets fetched from a URL you give (planned: `daneel keys` has only `check` today); and wake requests sent through a relay you configure on another machine of that LAN.
+- **What can leave your machines, and only if you turn it on**: plugin calls to the providers you configure (cloud only per task, logged without content); push notifications, which send the host name, the session name and a short message to the ntfy server you configure (host your own if those names are private); and key presets fetched from a URL you give (planned: `daneel keys` has only `check` today).
 - **Untrusted input stays data.** Window names, titles, pane options and agent status messages can hold any text a program puts there; every field is validated and never used to build tmux command strings.
 - **Plugins sandboxed by design.** Without a sandbox, a plugin running as your user could open the tmux socket and type on every machine; the plugin phase is done only when a sandboxed plugin cannot reach the tmux socket, `~/.ssh` or the network.
 - What it does not protect: an unlocked client with an open session is as good as a shell on that machine. Read-only views (`attach -r`) protect against stray keys, not against a person with the same Unix user.

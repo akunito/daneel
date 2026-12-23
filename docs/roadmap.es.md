@@ -1,5 +1,7 @@
 # Hoja de ruta
 
+> This Spanish page is behind the English one and still describes things that are not built (an asleep state, waking a machine, the VPN's online check). The English page is the reference.
+
 <p><a href="../README.es.md">← README</a> · <a href="design.es.md">Diseño</a> · <a href="concepts.es.md">Conceptos</a> · <a href="roadmap.es.md">Hoja de ruta</a> · <a href="comparison.es.md">Comparado con</a> · <a href="roadmap.md">English</a></p>
 
 **Por dónde va** (diciembre de 2026): **R1a está construida** y pasa sus pruebas en el laboratorio y acaba de llegar a su primer escritorio real. De la fase **Panel** hay un panel con sus teclas y preajustes que abre los paneles del equipo en el que está. Las demás fases no han empezado. [Qué funciona hoy](../README.es.md#estado-y-hoja-de-ruta).

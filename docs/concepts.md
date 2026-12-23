@@ -19,27 +19,27 @@ network    a tailnet (Tailscale or Headscale), or any VPN, or a LAN
 Today: `hello`, `snapshot` and `view` of the agent, the service with its counts and machines in the bar, the panel, a tab with a pane of another machine, and the protocol. The rest is planned.
 
 - **`daneel-agent`** — a small command on every machine that hosts sessions, run over SSH: `hello`, `snapshot`, `attach`, `close`, `restore`, `gc` and, later, `new` and the move steps. It keeps no state and never starts a tmux server that is not running (see [Persistence](#persistence)). It can be installed, or streamed as a POSIX shell script over the SSH connection so a host needs nothing installed.
-- **The Daneel client service** (`daneel-client`) — a systemd user service on each machine you look from: polls every online machine, keeps the latest snapshot in memory, serves it to `daneel ls` and the panel through a local socket, and writes counts, chips and pills into your local tmux bar only when something changed. It is a service rather than part of the panel because the bar must update while the panel is closed.
+- **The Daneel client service** (`daneel-client`) — a systemd user service on each machine you look from: polls every configured machine, keeps the latest snapshot in memory, serves it to `daneel ls` and the panel through a local socket, and writes counts, chips and pills into your local tmux bar only when something changed. It is a service rather than part of the panel because the bar must update while the panel is closed.
 - **`daneel` panel** — first an `fzf` picker in a tmux popup, then Daneel's own terminal UI (standard library only) in a tmux popup.
 - **The protocol** — plain text lines over the SSH channel: a hello line that announces the host and its capabilities, full snapshots, `DOWN` when the tmux server is not running, `ERR`. Full snapshots, no diffs: *measured* about 160 bytes per pane. The tmux format strings that produce a snapshot are defined once and shared by the shell agent and the Rust parser.
 - **A pure core behind ports** — the core never reads the clock, the network or tmux directly; it receives events and returns commands. That is what makes the fake tmux engine and the deterministic replays in [Verification-first development](design.md#verification-first-development) possible.
 
 ## Private network
 
-- **Tailscale** — a mesh VPN built on WireGuard: every device gets a private address on your "tailnet" and talks to the others directly, end-to-end encrypted. In Daneel: the recommended network, because it also says which machines are online.
+- **Tailscale** — a mesh VPN built on WireGuard: every device gets a private address on your "tailnet" and talks to the others directly, end-to-end encrypted. In Daneel: the recommended network; it also says which machines are online, which Daneel does not read yet.
 - **Headscale** — an open-source, self-hosted implementation of the Tailscale coordination server; the normal Tailscale apps connect to it. Works the same, for people who want no third-party account.
 - **NAT traversal and DERP relays** — Tailscale opens direct connections between devices behind home routers or mobile networks; when it cannot, it sends the already-encrypted packets through a relay that sees only ciphertext. Nothing to configure; a remote tab over a relay just feels slower.
 - **Tailnet ACLs** — the policy file says which device may reach which machine and port. Planned use: a client reaches only the `sshd` port of the machines that host sessions.
-- **Online / last seen** — `tailscale status --json` lists every node with an `Online` flag (*measured* in about 10 ms). It is a hint, not a liveness test: after an abrupt suspend the flag can stay true for minutes (read in Headscale's code). A machine reported offline is never contacted, because an SSH connection to a machine that is off waits out its whole timeout.
+- **Online / last seen** — `tailscale status --json` lists every node with an `Online` flag (*measured* in about 10 ms). It is a hint, not a liveness test: after an abrupt suspend the flag can stay true for minutes (read in Headscale's code). Daneel does not read it yet; it keeps trying a machine over SSH, and a try to a machine that is off waits out its whole timeout.
 - **Tagged and ephemeral nodes, userspace networking** — the planned container client joins as a tagged, ephemeral node (deleted some time after it goes offline) and connects through `ssh -o ProxyCommand='tailscale nc %h %p'`, without a kernel network interface.
 - **Tailscale SSH** — not used. Plain OpenSSH with declared keys keeps one login path that works on any network, and the boundary stays a key you added on purpose.
-- **Other networks** — plain WireGuard, another VPN or a home LAN all work. Without an online flag, Daneel relies on short timeouts and its reconnect backoff.
+- **Other networks** — plain WireGuard, another VPN or a home LAN all work. Daneel relies on short timeouts and its reconnect backoff on every network, Tailscale too.
 
 | Option | What it is | For Daneel |
 |---|---|---|
-| Tailscale | WireGuard mesh, hosted coordination | recommended; online hints included |
+| Tailscale | WireGuard mesh, hosted coordination | recommended; its online hints are not read yet |
 | Headscale | same apps, self-hosted coordination | same as Tailscale, no third-party account |
-| WireGuard, other VPN | tunnels you configure yourself | works; no online hints |
+| WireGuard, other VPN | tunnels you configure yourself | works |
 | Home LAN | machines on one network | works at home only |
 | `sshd` open to the internet | every scanner reaches your `sshd` | not needed, not recommended |
 | Relay or remote-control service | a vendor's cloud carries your session | avoided: your terminal traffic would leave your network |
@@ -118,8 +118,8 @@ Moving a Claude Code session needs its files on both machines and a rule that on
 
 ## Power and availability
 
-- **Suspend schedule with RTC wake** — a system timer suspends a machine in the evening and the real-time clock wakes it; planned with an inhibitor so it never suspends while an agent works or a client is attached.
-- **Wake-on-LAN** — a "magic packet" wakes a machine that is asleep or off; it usually needs a wired network card, and from outside the LAN something on the LAN must send it. The <kbd>w</kbd> key, where it works.
+- **Suspend schedule with RTC wake** — a system timer suspends a machine in the evening and the real-time clock wakes it; an inhibitor can keep it awake while an agent works. That is the machine's own setup, not Daneel's: Daneel neither suspends nor holds a machine awake.
+- **Wake-on-LAN** — a "magic packet" wakes a machine that is asleep or off; it usually needs a wired network card, and from outside the LAN something on the LAN must send it. Daneel does not send one.
 
 ## Mobile clients
 

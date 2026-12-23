@@ -1,5 +1,7 @@
 <h1 align="center">Daneel</h1>
 
+> This Spanish page is behind the English one and still describes things that are not built (an asleep state, waking a machine, the VPN's online check). The English page is the reference.
+
 <p align="center">
   Mira y abre las sesiones tmux de todos tus equipos desde cualquiera de ellos. Construido sobre tmux y SSH normal dentro de tu propia red.<br>
   El estado de los agentes de cada equipo en tu propia barra de tmux, sesiones remotas como pestañas, sesiones nuevas en el equipo que elijas, sesiones que se mueven de un equipo a otro, plugins opcionales que priorizan lo local.<br>
