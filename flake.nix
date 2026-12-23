@@ -271,7 +271,7 @@
           # frame cost, 2026-12-14: a redraw 12800 µs on 3.7b, and 3.8a's slowed frame did not stand out from the noise).
           benchmarked = drv: drv.overrideAttrs (_: { requiredSystemFeatures = [ "benchmark" ]; });
           barConf = barConfOf pkgs p.full;
-          # The three test checks read only the text of the configuration: a stub daneel keeps the release build off their path.
+          # The four test checks (test, test-a, test-service, slow rounds) read only the text of the configuration: a stub daneel keeps the release build off their path.
           barConfTest = barConfOf pkgs (stubDaneel pkgs);
           # checks.tmux-bar on the given tmux binaries (the gate's, or the candidate's: tmux-bar-next)
           tmuxBarOn =
@@ -336,6 +336,18 @@
             '');
           # With HOME and XDG_* empty canaries that must stay so: the lab has its own (daneel_lab::lab_env).
           hermetic = "DANEEL_DECOY_TMP=1 DANEEL_TMUX_ALT=${tools.tmux-next}/bin/tmux scripts/check-lab-hermetic";
+          # the test files of checks.test-a, the slow half of what checks.test ran (seconds in the gate's log of 2026-12-23)
+          testA = [
+            "menu_clicks" # 29
+            "open" # 17
+            "kill" # 9
+            "client" # 8
+            "tmux_harness" # 6
+            "view" # 5
+            "newpopup" # 3
+            "panel" # 3
+            "agent" # 3
+          ];
           testPart = name: run: mkCheck name (rust ++ testTools ++ [ tools.tmux tools.jq ]) ''
             ${sandboxSshd}
             ${require}
@@ -354,8 +366,17 @@
           # The workspace's tests in two derivations, which run side by side where there are builders: cargo runs its test binaries one after another,
           # and tests/service.rs alone was half of the time (87 s of 173, 2026-12-21). `test` is everything that `test-service` is not, from cargo's
           # own list, so that a new file is never in neither.
+          # and the rest was the gate's longest part still (172 s summed, 2026-12-23): `test-a` takes these files, 84 s of it in that log, in a
+          # build of its own on another builder; each name must be a test target (a renamed file fails here, not silently in neither part)
+          test-a = testPart "test-a" ''
+            all=$(cargo metadata --offline --locked --format-version 1 --no-deps | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name')
+            for t in ${toString testA}; do
+              printf '%s\n' "$all" | grep -qx "$t" || { echo "test-a names $t, which is no test target" >&2; exit 1; }
+            done
+            ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast ${lib.concatMapStrings (t: "--test ${t} ") testA}
+          '';
           test = testPart "test" ''
-            others=$(cargo metadata --offline --locked --format-version 1 --no-deps | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u | grep -vx service)
+            others=$(cargo metadata --offline --locked --format-version 1 --no-deps | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name' | sort -u | grep -vxF -e service ${lib.concatMapStrings (t: "-e ${t} ") testA})
             [ "$(printf '%s\n' "$others" | wc -l)" -ge 20 ] || { echo "the list of test files is short: $others" >&2; exit 1; }
             ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --lib --bins $(printf -- '--test %s ' $others)
             ${hermetic} cargo test --offline --locked --workspace --all-features --no-fail-fast --doc
