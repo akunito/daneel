@@ -100,7 +100,10 @@ fn said(e: &daneel_core::Error) -> String {
 
 /// Board 46's last progress line, with the time since ⏎.
 fn timed(line: &str, took: std::time::Duration) -> String {
-    format!("{line} {:.1} s", took.as_secs_f64())
+    format!(
+        "{line} {} s",
+        daneel_i18n::Decimal::new(took.as_secs_f64(), 1)
+    )
 }
 
 /// What a host said for the dialog (its agent's dirs) about folder `at`: the programs on its PATH, the folders in `at`, its recent ones.
@@ -1675,5 +1678,23 @@ mod tests {
         let mut d = Dialog::new(offers(), Some("laptop"), Some("desk"), "~/src/", true);
         d.seen = Some(seen("~/src/"));
         assert!(text(&d.render(&[], None, 100, 40)).contains(note));
+    }
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    /// The time of the last progress line in English as it was ({:.1}); Spanish and Polish take Decimal's comma, which daneel-i18n's
+    /// tests hold (the language is process-wide: a unit test here does not set it).
+    #[test]
+    fn the_time_in_english_is_as_it_was() {
+        assert_eq!(daneel_i18n::now(), daneel_i18n::Lang::En);
+        assert_eq!(
+            super::timed("started", std::time::Duration::from_millis(1250)),
+            "started 1.2 s"
+        );
+        assert_eq!(
+            super::timed("started", std::time::Duration::from_millis(30)),
+            "started 0.0 s"
+        );
     }
 }

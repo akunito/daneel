@@ -20,5 +20,5 @@ crate::texts! {
     @plural NEED_YOU "a group's title; {0}: how many items need you" = ["{0} need you", "{0} need you"], ["{0} te necesita", "{0} te necesitan"], ["{0} potrzebuje cię", "{0} potrzebują cię", "{0} potrzebuje cię"];
     @plural BACK_ASKS "the line of a host that is back: its items that ask, by the count" = ["{0} asks", "{0} asks"], ["{0} pregunta", "{0} preguntas"], ["{0} pyta", "{0} pytają", "{0} pyta"];
     @plural BACK_ERRORS [same] "the line of a host that is back: its items with an error" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
-    @plural BACK_DONE "the line of a host that is back: its items that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobione", "{0} zrobione", "{0} zrobionych"];
+    @plural BACK_DONE "the line of a host that is back: its items that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobiony", "{0} zrobione", "{0} zrobionych"];
 }

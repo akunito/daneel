@@ -323,7 +323,11 @@ impl Settings {
         };
         if under > 0 {
             let word = t::UNDER
-                .fill(&[&theme::glyph("✗"), &under, &format!("{:.1}", theme::FLOOR)])
+                .fill(&[
+                    &theme::glyph("✗"),
+                    &under,
+                    &daneel_i18n::Decimal::new(theme::FLOOR, 1),
+                ])
                 .to_string();
             x = x.saturating_sub(columns(&word) + 2);
             f.put(x, 0, &word, trouble_style(), w - x);
@@ -562,8 +566,12 @@ impl Settings {
             }
             None if self.theme_table() => {
                 let at = f.put(x, top, t::SEC_THEME_W.get(), head_style(), mw);
+                let fields = shown.len() + theme::TOKENS.len();
                 let sub = t::THEME_SUBLINE
-                    .fill(&[&(shown.len() + theme::TOKENS.len()), &theme::TOKENS.len()])
+                    .fill(&[
+                        &t::N_FIELDS.fill(fields as u64, &[&fields]),
+                        &theme::TOKENS.len(),
+                    ])
                     .to_string();
                 f.put(
                     at + 2,
@@ -1176,7 +1184,7 @@ impl Settings {
                 };
                 let text = match r {
                     Some(r) => {
-                        let ratio = format!("{:.1}", theme::shown(r));
+                        let ratio = daneel_i18n::Decimal::new(theme::shown(r), 1);
                         daneel_i18n::settings::YOURS_WITH
                             .fill(&[&row.token, &value, &o.file, &ratio, &mark])
                             .to_string()
@@ -1925,17 +1933,21 @@ fn token_rows() -> &'static [TokenRow] {
                 );
                 let contrast = match (theme::DARK.lowest(token), theme::LIGHT.lowest(token)) {
                     (Some(a), Some(b)) => {
-                        format!("{:.1} · {:.1}", theme::shown(a), theme::shown(b))
+                        format!(
+                            "{} · {}",
+                            daneel_i18n::Decimal::new(theme::shown(a), 1),
+                            daneel_i18n::Decimal::new(theme::shown(b), 1)
+                        )
                     }
                     // board 39: host_tag is the one ground that is none of the four (host is checked on it); it says what the text on it measures
                     _ if token == "host_tag" && theme::DARK.lowest_on(token).is_some() => {
-                        let a = format!(
-                            "{:.1}",
-                            theme::shown(theme::DARK.lowest_on(token).unwrap_or(0.0))
+                        let a = daneel_i18n::Decimal::new(
+                            theme::shown(theme::DARK.lowest_on(token).unwrap_or(0.0)),
+                            1,
                         );
-                        let b = format!(
-                            "{:.1}",
-                            theme::shown(theme::LIGHT.lowest_on(token).unwrap_or(0.0))
+                        let b = daneel_i18n::Decimal::new(
+                            theme::shown(theme::LIGHT.lowest_on(token).unwrap_or(0.0)),
+                            1,
                         );
                         t::ON_IT.fill(&[&a, &b]).to_string()
                     }

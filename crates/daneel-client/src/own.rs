@@ -1308,7 +1308,7 @@ pub(crate) fn nothing_next(hosts: &[HostPanes]) -> String {
         let _ = write!(
             said,
             "{}",
-            daneel_i18n::menus::WORKING_PIECE.fill(&[&working])
+            daneel_i18n::menus::WORKING_PIECE.fill(working as u64, &[&working])
         );
     }
     // Board 43 adds ", listed in the panel", which never fits in board 23's 48 cells after "nothing needs you · 1 snoozed".

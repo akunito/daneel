@@ -6,8 +6,6 @@ crate::texts! {
 
     /// the toast `prefix a` says on the hosts line when its chain has been at every pane that waits
     NOTHING_ELSE_WAITS = "nothing else waits for you", "nada más te espera", "nic innego na ciebie nie czeka";
-    /// the toast's piece after "nothing needs you": {0} how many panes are working
-    WORKING_PIECE = " · {0} working", " · {0} en curso", " · {0} pracuje";
     /// the toast `prefix b` says on the hosts line when no chain began
     NOWHERE = "no place to go back to · the chain starts at the next jump", "no hay adónde volver · la cadena empieza en el siguiente salto", "nie ma dokąd wrócić · łańcuch zaczyna się od następnego skoku";
     /// Peek's popup title, before the window's name: {0} the host as shown
@@ -71,8 +69,9 @@ crate::texts! {
     HOST_TITLE [same] = "{0} — {1}", "{0} — {1}", "{0} — {1}";
 
     @plural BAR_TITLE "the bar menu's title: {0} this machine's own name with its leading dot, or empty; {1} the host count; {2} how many are online" = ["daneel{0} · {1} host, {2} online", "daneel{0} · {1} hosts, {2} online"], ["daneel{0} · {1} equipo, {2} en línea", "daneel{0} · {1} equipos, {2} en línea"], ["daneel{0} · {1} komputer, {2} online", "daneel{0} · {1} komputery, {2} online", "daneel{0} · {1} komputerów, {2} online"];
+    @plural WORKING_PIECE "the toast's piece after \"nothing needs you\": panes that are working; {0}: how many" = [" · {0} working", " · {0} working"], [" · {0} en curso", " · {0} en curso"], [" · {0} pracuje", " · {0} pracują", " · {0} pracuje"];
     @plural SNOOZED_PIECE "after a host's line in a menu: its snoozed panes; {0}: how many" = [" · {0} snoozed", " · {0} snoozed"], [" · {0} pospuesto", " · {0} pospuestos"], [" · {0} odłożony", " · {0} odłożone", " · {0} odłożonych"];
     @plural COUNTS_ASKS "the counts menu's title, after its head: panes that ask" = ["{0} asks", "{0} asks"], ["{0} pregunta", "{0} preguntas"], ["{0} pyta", "{0} pytają", "{0} pyta"];
     @plural COUNTS_ERRORS [same] "the counts menu's title: panes with an error" = ["{0} error", "{0} error"], ["{0} error", "{0} errores"], ["{0} błąd", "{0} błędy", "{0} błędów"];
-    @plural COUNTS_DONE "the counts menu's title: panes that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobione", "{0} zrobione", "{0} zrobionych"];
+    @plural COUNTS_DONE "the counts menu's title: panes that are done" = ["{0} done", "{0} done"], ["{0} hecho", "{0} hechos"], ["{0} zrobiony", "{0} zrobione", "{0} zrobionych"];
 }
