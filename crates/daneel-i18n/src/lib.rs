@@ -456,7 +456,7 @@ pub fn review(l: Lang) -> String {
             Lang::Pl => "Polish",
         },
     );
-    // English has nothing to review: its list is the texts alone, as before
+    // English has nothing to review: its list is the texts alone, one row a pair (no file holds it; nothing reads it but a caller)
     if l == Lang::En {
         out.push_str("| id | en | en | where |\n|---|---|---|---|\n");
         for r in pairs(l, SURFACES.iter().flat_map(|s| rows_of(s, l, false))) {
@@ -495,14 +495,14 @@ pub fn review(l: Lang) -> String {
     let head = format!("| id | en | {} | where |\n|---|---|---|---|\n", l.code());
     out.push_str("\n## B. What you see every day\n");
     let mut shown: Vec<Row> = Vec::new();
-    let mut in_b: Vec<&'static str> = Vec::new();
+    let mut in_b: Vec<(&'static str, &'static str)> = Vec::new();
     let mut ends: Vec<usize> = Vec::new();
     for screen in daily::DAILY {
         let rows: Vec<Row> = screen
             .rows
             .iter()
             .filter_map(|(s, id)| {
-                in_b.push(id);
+                in_b.push((s.name, id));
                 row_of(s, id, l, true)
             })
             .collect();
@@ -523,7 +523,11 @@ pub fn review(l: Lang) -> String {
                             wheres: Vec::new(),
                         },
                     );
-                    shown[b].ids.extend(r.ids);
+                    for id in r.ids {
+                        if !shown[b].ids.contains(&id) {
+                            shown[b].ids.push(id);
+                        }
+                    }
                     shown[b].wheres.extend(
                         r.wheres
                             .into_iter()
@@ -537,6 +541,25 @@ pub fn review(l: Lang) -> String {
         shown.extend(rows);
         ends.push(shown.len());
     }
+    // a pair that B shows takes the id and its surface into that row (audit: dropped, 17 Spanish ids were nowhere)
+    let mut rest: Vec<Row> = Vec::new();
+    for s in SURFACES {
+        for r in rows_of(s, l, false) {
+            if in_b.contains(&(s.name, r.ids[0])) {
+                continue;
+            }
+            match shown
+                .iter_mut()
+                .find(|b| b.en == r.en && b.there == r.there)
+            {
+                Some(b) => {
+                    b.ids.extend(r.ids);
+                    b.wheres.extend(r.wheres);
+                }
+                None => rest.push(r),
+            }
+        }
+    }
     let mut from = 0;
     for (screen, end) in daily::DAILY.iter().zip(ends) {
         out.push_str(&format!("\n### {}\n\n{head}", screen.name));
@@ -545,17 +568,11 @@ pub fn review(l: Lang) -> String {
         }
         from = end;
     }
-    // C: the rest, its surface as where; a pair that B shows is not shown again
+    // C: the rest, its surface as where; a pair that B shows joined its row there
     out.push_str(&format!(
         "\n## C. The rest (an annex: the surface is where it is)\n\n{head}"
     ));
-    let rest = SURFACES
-        .iter()
-        .flat_map(|s| rows_of(s, l, false))
-        .filter(|r| {
-            !in_b.contains(&r.ids[0]) && !shown.iter().any(|b| b.en == r.en && b.there == r.there)
-        });
-    for r in pairs(l, rest) {
+    for r in pairs(l, rest.into_iter()) {
         out.push_str(&r.line());
     }
     out
@@ -581,8 +598,9 @@ impl Row {
     }
 }
 
+/// A text as a table cell: a | escaped, a newline as <br> (it ended the Markdown row)
 fn cell(t: &str) -> String {
-    t.replace('|', "\\|")
+    t.replace('|', "\\|").replace('\n', "<br>")
 }
 
 /// A text of a surface as a line: `exact`, its note alone (part B: the screen is the heading); else the surface's name (part C).

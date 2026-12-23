@@ -66,6 +66,7 @@ pub static DAILY: &[Screen] = &[
             (&crate::tmux::TMUX, "PANE_TITLE"),
             (&crate::tmux::TMUX, "PANE_CLICKS_GO_TO_APP"),
             (&crate::tmux::TMUX, "APP_TAKES_NO_CLICKS"),
+            (&crate::rowmenu::ROWMENU, "PEEK"),
             (&crate::tmux::TMUX, "WHY_ON_SCREEN"),
             (&crate::tmux::TMUX, "PANE_SWAP_WITH"),
             (&crate::tmux::TMUX, "WHY_VIEW"),
@@ -194,10 +195,10 @@ pub static DAILY: &[Screen] = &[
     Screen {
         name: "the row menu (panel: . or a right click on a row)",
         rows: &[
-            (&crate::rowmenu::ROWMENU, "SNOOZED"),
+            (&crate::rowmenu::ROWMENU, "OFF"),
             (&crate::rowmenu::ROWMENU, "RECONNECTING"),
             (&crate::rowmenu::ROWMENU, "PERSON_MUST_FIX"),
-            (&crate::rowmenu::ROWMENU, "OFF"),
+            (&crate::rowmenu::ROWMENU, "SNOOZED"),
             (&crate::rowmenu::ROWMENU, "OPEN_HERE"),
             (&crate::rowmenu::ROWMENU, "VIEW_ONLY"),
             (&crate::rowmenu::ROWMENU, "PEEK"),
@@ -225,7 +226,7 @@ pub static DAILY: &[Screen] = &[
         ],
     },
     Screen {
-        name: "the commonest errors (the panel's line, a toast)",
+        name: "the commonest errors (settings, the panel's footer line, a peek)",
         rows: &[
             (&crate::errors::LINES, "REFUSED_LOGIN"),
             (&crate::errors::LINES, "NOT_IN_CONFIG"),

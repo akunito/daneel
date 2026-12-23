@@ -174,20 +174,20 @@ crate::texts! {
 crate::texts! {
     CHIPS = "bar: a host chip's word for its error (board Legend), short: twenty hosts share one line";
 
-    /// bar chip, after the host's name: its SSH login was refused
+    /// bar chip, after the host's name: its SSH login was refused; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_AUTH = "auth", "acceso", "logowanie";
-    /// bar chip, after the host's name: its SSH host key is unknown or changed
+    /// bar chip, after the host's name: its SSH host key is unknown or changed; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_HOST_KEY = "host key", "clave", "klucz";
-    /// bar chip, after the host's name: no tmux server runs there
+    /// bar chip, after the host's name: no tmux server runs there; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_NO_TMUX = "no tmux", "sin tmux", "brak tmux";
-    /// bar chip, after the host's name: Daneel's agent is not installed there
+    /// bar chip, after the host's name: Daneel's agent is not installed there; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_NO_AGENT = "no agent", "sin agente", "brak agenta";
-    /// bar chip, after the host's name: its agent speaks another version
+    /// bar chip, after the host's name: its agent's answer is not understood (another protocol); its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_VERSION = "version", "versión", "wersja";
-    /// bar chip, after the host's name: the SSH connection failed
+    /// bar chip, after the host's name: the SSH connection failed; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_UNREACHABLE = "unreachable", "inaccesible", "nieosiągalny";
-    /// bar chip, after the host's name: it did not answer in time
+    /// bar chip, after the host's name: it did not answer in time; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_TIMED_OUT = "timed out", "sin respuesta", "za długo";
-    /// bar chip, after the host's name: its agent gave no answer
+    /// bar chip, after the host's name: any other trouble; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON)
     CHIP_NO_ANSWER = "no answer", "sin respuesta", "brak odpowiedzi";
 }

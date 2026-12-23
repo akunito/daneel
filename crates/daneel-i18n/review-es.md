@@ -8,16 +8,16 @@ Three parts: A, the questions (4), each with its choices and what the tables use
 
 1. A tmux pane and Daneel's panel: README.es.md calls both "panel" (about 25 lines). Which word for Daneel's panel?
    - choices: tablero · panel (both)
-   - proposal: tablero (a pane stays "panel", as tmux's own Spanish words do; with one word for both, "cerrar panel" could close either)
+   - proposal: tablero (a pane stays "panel", as the docs call it; with one word for both, "cerrar panel" could close either)
 2. Two verbs that README.es.md uses for something else: unsnooze and respawn.
    - choices: reactivar / relanzar · reanudar / reiniciar (README.es.md)
    - proposal: reactivar / relanzar ("reanudar" there resumes a session on another machine and "reiniciar" is a reboot: one word may not name two things)
 3. tmux's prefix table says "kill pane" where the pane menu says "Close pane", for the same pane gone.
    - choices: cerrar panel in both (kill stays for a tab: matar pestaña) · matar panel and cerrar panel, as the English has them
-   - proposal: cerrar panel in both (kill stays for a tab: matar pestaña) (both ask first when something would be lost (README.es.md): one action, one word)
+   - proposal: cerrar panel in both (kill stays for a tab: matar pestaña) (both ask first when something would be lost (README.es.md): one action, one word; the English of the prefix table changes too (a change of the source, not only of the translation))
 4. Peek: the menus say "Vistazo" (a noun), README.es.md and docs/concepts.es.md say "ojear".
    - choices: Vistazo (the docs follow) · Ojear (the menus follow)
-   - proposal: Vistazo (the docs follow) (a menu item names the thing it shows; a noun reads as one where the other items are nouns too)
+   - proposal: Vistazo (the docs follow) (the menus say it since the first draft; the other items are verbs (Abrir aquí, Renombrar…), so Ojear would match them: your ear decides)
 
 ### One word per thing (glossary.rs): decided for every text
 
@@ -51,14 +51,14 @@ A word ending in * stands for any ending of it.
 | SINCE | since {0} | desde {0} | bar chip: since when a host is down; {0}: the time (HH:MM) |
 | STALE | stale | obsoleto | bar chip: a host silent past stale.after (·) |
 | STALE_SEEN | stale, seen {0}m ago | obsoleto, visto hace {0}m | bar chip: a stale host, and how long ago it was seen; {0}: minutes |
-| CHIP_AUTH | auth | acceso | bar chip, after the host's name: its SSH login was refused |
-| CHIP_HOST_KEY | host key | clave | bar chip, after the host's name: its SSH host key is unknown or changed |
-| CHIP_NO_TMUX | no tmux | sin tmux | bar chip, after the host's name: no tmux server runs there |
-| CHIP_NO_AGENT | no agent | sin agente | bar chip, after the host's name: Daneel's agent is not installed there |
-| CHIP_VERSION | version | versión | bar chip, after the host's name: its agent speaks another version |
-| CHIP_UNREACHABLE | unreachable | inaccesible | bar chip, after the host's name: the SSH connection failed |
-| CHIP_TIMED_OUT | timed out | sin respuesta | bar chip, after the host's name: it did not answer in time |
-| CHIP_NO_ANSWER | no answer | sin respuesta | bar chip, after the host's name: its agent gave no answer |
+| CHIP_AUTH | auth | acceso | bar chip, after the host's name: its SSH login was refused; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_HOST_KEY | host key | clave | bar chip, after the host's name: its SSH host key is unknown or changed; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_NO_TMUX | no tmux | sin tmux | bar chip, after the host's name: no tmux server runs there; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_NO_AGENT | no agent | sin agente | bar chip, after the host's name: Daneel's agent is not installed there; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_VERSION | version | versión | bar chip, after the host's name: its agent's answer is not understood (another protocol); its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_UNREACHABLE | unreachable | inaccesible | bar chip, after the host's name: the SSH connection failed; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_TIMED_OUT | timed out | sin respuesta | bar chip, after the host's name: it did not answer in time; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
+| CHIP_NO_ANSWER | no answer | sin respuesta | bar chip, after the host's name: any other trouble; its word also ends the toasts of a host's trouble (STILL, NEEDS_PERSON) |
 
 ### the toasts (one line over the bar, for a few seconds)
 
@@ -97,6 +97,7 @@ A word ending in * stands for any ending of it.
 | PANE_TITLE | pane {0} | panel {0} | the pane menu's title, before " · program · folder"; {0}: the pane's index |
 | PANE_CLICKS_GO_TO_APP | Clicks go to the app | Clics a la app | pane menu item; a tick follows it when on |
 | APP_TAKES_NO_CLICKS | The app takes no clicks | La app no admite clics | pane menu, dim: the program does not ask for the mouse |
+| PEEK | Peek | Vistazo | the item that shows the pane live in a popup, read-only (a noun) · the row menu (panel: . or a right click on a row): the item that shows the pane live in a popup, read-only (a noun) |
 | WHY_ON_SCREEN | on the screen | en pantalla | pane menu, after "Peek · " (dim): why it cannot be done |
 | PANE_SWAP_WITH | Swap with… | Intercambiar | pane menu item: the next choice is the pane to swap with |
 | WHY_VIEW | a view | vista | pane menu, after a dim item and " · ": the tab shows another machine's pane |
@@ -119,13 +120,13 @@ A word ending in * stands for any ending of it.
 | id | en | es | where |
 |---|---|---|---|
 | YOU_ARE_ON | you are on  | en  | the title, before this machine's name |
-| NOTHING_NEEDS_YOU_TITLE | nothing needs you | nada te necesita | the title when nothing waits |
+| NOTHING_NEEDS_YOU_TITLE, NOTHING_NEEDS_YOU | nothing needs you | nada te necesita | the title when nothing waits · command palette |
 | ASKING_TITLE | asking… | preguntando… | the title while the service has not said what waits |
 | WHAT_WAITS_NOT_KNOWN | what waits is not known | no se sabe qué espera | the title while it is not known what waits |
 | NOT_KNOWN | not known | desconocido | the title of a narrow panel while it is not known what waits |
 | ASKING_THE_HOSTS | asking the hosts… | leyendo equipos… | the title when nothing is read because no host has answered yet |
 | FILTER_PLACEHOLDER | filter by host, project or state | por equipo, proyecto o estado | the filter field's placeholder |
-| FILTER_COUNT | {0} of {1} | {0} de {1} | the filter's count at the end of its field; {0}: shown, {1}: all |
+| FILTER_COUNT, COUNT | {0} of {1} | {0} de {1} | the filter's count at the end of its field; {0}: shown, {1}: all · command palette |
 | ALL_CHIP |  all  |  todo  | the "all states" chip after the filter field |
 
 ### the panel: the list (headings and rows)
@@ -136,7 +137,7 @@ A word ending in * stands for any ending of it.
 | ORDER_ALL |  · asks, errors, done · oldest first in each · snoozed last |  · pregunta, errores, hecho · el más antiguo primero en cada · pospuesto al final | after the queue's heading, widest: the order, with the state names and where the snoozed ones go |
 | ORDER_MID |  · asks, errors, done · oldest first |  · pregunta, errores, hecho · antiguos primero | after the queue's heading, middle width |
 | ORDER_SHORT |  · oldest first |  · por edad | after the queue's heading, shortest |
-| HERE_HEADING | here | aquí | a healthy host's heading, when it is this machine |
+| HERE_HEADING, HERE | here | aquí | a healthy host's heading, when it is this machine · row menu (panel: . or right click on a row) |
 | AGO_AFTER | {0} ago | hace {0} | a healthy host's heading; {0}: how long ago (age units) |
 | NO_TMUX_SERVER | no tmux server | tmux apagado | a healthy host's heading without a tmux server |
 | NOT_KNOWN_YET_HEADING | … not known yet | … sin datos aún | a host that has not answered yet, in its heading |
@@ -145,7 +146,7 @@ A word ending in * stands for any ending of it.
 | OFF_SEEN_AGO | off, seen {0} ago | apagado, hace {0} | a failed host's heading, once it is off; {0}: how long ago (age units) |
 | HIDDEN | hidden · | oculto · | a hidden host's heading, after its name |
 | SHELL | shell | shell | a pane whose command is a shell, its row's words |
-| AGE_NOW | now | ahora | a row's age when its last output is under a minute |
+| AGE_NOW, NOW | now | ahora | a row's age when its last output is under a minute · the settings popup (daneel settings) |
 | STALE_SEEN_AGO | stale, seen {0} ago | obsoleto, hace {0} | a row of a host that has not answered; {0}: how long ago (age units) |
 | STALE_APPEND |  · stale |  · obsoleto | appended to a stale host's row where the right edge did not say it |
 | SNOOZED_LEFT | {0}{1} · snoozed {2} m, back at {3}:{4} · {5} | {0}{1} · pospuesto {2} min, vuelve a las {3}:{4} · {5} | a snoozed row; {0}: the state's word, {1}: its why, {2}: minutes left, {3}: the hour, {4}: the minute, {5}: the title |
@@ -191,9 +192,9 @@ A word ending in * stands for any ending of it.
 | SNOOZE_LABEL | snooze | posponer | the footer's snooze hint label |
 | FILTER_LABEL | filter | filtro | the footer's filter hint label |
 | STATE_LABEL | state | estado | the footer's state hint label |
-| HOSTS_LABEL | hosts | equipos | the footer's hosts hint label, its last: dropped whole where a translation leaves no room for it (the Spanish footer is 10 columns longer than the English, the Polish 13; its words cut that much would be words no more) |
+| HOSTS_LABEL, KIND_HOSTS, SEC_HOSTS_W | hosts | equipos | the footer's hosts hint label, its last: dropped whole where a translation leaves no room for it (the Spanish footer is 10 columns longer than the English, the Polish 13; its words cut that much would be words no more) · command palette · the settings popup (daneel settings) |
 | MENU_LABEL | menu | menú | the narrow footer's menu hint label |
-| CLOSE_LABEL | close | cerrar | the footer's close hint label |
+| CLOSE_LABEL, CLOSE | close | cerrar | the footer's close hint label · command palette |
 | NEW_SESSION_HINT | new session on a host… | sesión en un equipo… | a calm panel's footer, after the new-session key |
 | PREVIEW_HIDDEN | preview hidden | sin previa | the footer's note that the preview is not drawn at this width |
 | MISSED_FOOTER | missed {0} | perdidos {0} | the footer's missed hint; {0}: how many |
@@ -204,61 +205,60 @@ A word ending in * stands for any ending of it.
 
 | id | en | es | where |
 |---|---|---|---|
-| SNOOZED_FOR | snoozed for {0} minutes: off the queue, still shown | pospuesto {0} min: fuera de la cola, a la vista | {0}: minutes; English says "minutes" for one as well |
+| SNOOZED_FOR | snoozed for {0} minutes: off the queue, still shown | pospuesto {0} min: fuera de la cola, a la vista | the footer line after Snooze; {0}: minutes; English says "minutes" for one as well |
 | BACK_IN_QUEUE | back in the queue | de vuelta en la cola | the footer line after Unsnooze: the pane waits again |
 | SEEN_NO_LONGER_WAITS | seen: it no longer waits | visto: ya no espera | the footer line after Mark seen |
 | NOT_DONE_ANY_MORE | it is not done any more | ya no está hecho | marking seen changed nothing: the pane had left done meanwhile |
 | RENAMED | renamed | renombrado | the footer line after a tab's rename |
 | UNDONE_BACK_IN_QUEUE | undone: back in the queue | deshecho: en la cola | the footer line after u undid a snooze |
-| SNOOZED_AGAIN | snoozed again, {0} min | pospuesto: {0} min | {0}: minutes |
+| SNOOZED_AGAIN | snoozed again, {0} min | pospuesto: {0} min | the footer line after u undid an Unsnooze; {0}: minutes |
 | UNDONE_DONE_AGAIN | undone: done again | deshecho: ya hecho | the footer line after u undid a Mark seen |
-| UNDONE_NAMED | undone: {0} again | deshecho: {0} | {0}: the tab's name before the rename |
+| UNDONE_NAMED | undone: {0} again | deshecho: {0} | the footer line after u undid a rename; {0}: the tab's name before the rename |
 | UNDONE_TMUX_NAMES | undone: tmux names it again | deshecho: nombre de tmux | a rename undone: the tab has no name of its own again, tmux's |
 | NOTHING_TO_UNDO | nothing to undo: a snooze, seen or rename is, for 30 s | nada que deshacer (posponer, visto o renombrar: 30 s) | u with nothing to undo: what can be undone, and for how long |
-| COPIED_ID | copied: {0} | copiado: {0} | {0}: the target id copied |
-| COPIED_MARKDOWN | copied as Markdown ({0}) | Markdown copiado ({0}) | {0}: what was copied (lines, size) |
+| COPIED_ID, COPIED | copied: {0} | copiado: {0} | the footer line after Copy target id; {0}: the target id copied · the settings popup (daneel settings) |
+| COPIED_MARKDOWN | copied as Markdown ({0}) | Markdown copiado ({0}) | the footer line after Copy as Markdown; {0}: what was copied (lines, size) |
 | NOTHING_SELECTED | nothing is selected | no hay nada seleccionado | said at the bottom when a key needs a row and none is selected |
-| PANE_GONE | that pane is gone | ese panel ya no existe | said at the bottom when the selected pane has closed meanwhile |
+| PANE_GONE, OWN_PANE_GONE | that pane is gone | ese panel ya no existe | said at the bottom when the selected pane has closed meanwhile · what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line |
 | SLID | what was selected left the list: press again for this one | lo elegido ha salido de la lista: vuelve a pulsar para este | a brief message: the selected row moved between the key and what it does, so nothing was done |
 
 ### the row menu (panel: . or a right click on a row)
 
 | id | en | es | where |
 |---|---|---|---|
-| SNOOZED | snoozed | pospuesto | the row menu's title, after the pane: it is snoozed |
-| RECONNECTING | reconnecting | reconectando | the Host submenu's and the row menu's title, after the host or pane: its state |
+| OFF, LEGEND_OFF | off | apagado | the Host submenu's and the row menu's title: its state (the host does not answer) · help (panel: ?) |
+| RECONNECTING, LEGEND_RECONNECTING | reconnecting | reconectando | the Host submenu's and the row menu's title, after the host or pane: its state · help (panel: ?) |
 | PERSON_MUST_FIX | a person must fix it | necesita que intervengas | the Host submenu's and the row menu's title: its state (a login or key needs you) |
-| OFF | off | apagado | the Host submenu's and the row menu's title: its state (the host does not answer) |
+| SNOOZED, LEGEND_SNOOZED | snoozed | pospuesto | the row menu's title, after the pane: it is snoozed · help (panel: ?) |
 | OPEN_HERE | Open here | Abrir aquí | item: goes to the pane, in this terminal |
 | VIEW_ONLY | View only | Solo ver | item: shows another machine's pane in a tab, read-only |
-| PEEK | Peek | Vistazo | the item that shows the pane live in a popup, read-only (a noun) |
-| MOVE_TO | Move to ▸ | Mover a ▸ | item: opens the submenu of machines to move the session to |
-| FORK_HERE | Fork here… | Bifurcar aquí… | item: starts a copy of the agent's conversation on this machine |
-| CONTINUE_HERE | Continue here | Continuar aquí | item: the agent's conversation goes on on this machine |
+| MOVE_TO | Move to ▸ | Mover a ▸ | item, dim beside "not built yet": would move the session to another machine |
+| FORK_HERE | Fork here… | Bifurcar aquí… | item, dim beside "not built yet": would start a copy of the agent's conversation on this machine |
+| CONTINUE_HERE | Continue here | Continuar aquí | item, dim beside "not built yet": the agent's conversation would go on on this machine |
 | RENAME | Rename… | Renombrar… | item: renames the pane's tab |
 | MARK_SEEN | Mark seen | Marcar visto | item: a done pane leaves the queue |
 | UNSNOOZE | Unsnooze | Reactivar | item: a snoozed pane is back in the queue |
 | EXPORT_AS | Export as ▸ | Exportar como ▸ | item: opens the submenu of export formats |
 | COPY_TARGET_ID | Copy target id | Copiar id de destino | item: copies the pane's id (HOST/PID-START/PANE) |
-| HOST | Host {0} ▸ | Equipo {0} ▸ | {0}: the host as shown |
-| WAKE | Wake {0} | Despertar {0} | {0}: the host as shown |
+| HOST | Host {0} ▸ | Equipo {0} ▸ | item: opens the Host submenu of the row's machine; {0}: the host as shown |
+| WAKE | Wake {0} | Despertar {0} | item: wakes the row's machine (Wake-on-LAN); {0}: the host as shown |
 | CLOSE_VIEW | Close view | Cerrar vista | item: ends the view of that pane open on this machine |
 | ITEM_WHY | {0}: {1} | {0}: {1} | "label: why", when an item cannot be done (both are texts of this table); one text, so that a language can order them its way |
-| NOT_BUILT | not built yet | aún no disponible | beside an item that does nothing yet, dim |
+| NOT_BUILT, NOT_BUILT_YET | not built yet | aún no disponible | beside an item that does nothing yet, dim · help (panel: ?) |
 | NOT_DONE | it is not done | no ha terminado | why Mark seen is dim: the agent has not finished |
 | DOES_NOT_ASK | it does not ask | no pregunta nada | why Snooze is dim: the agent asks nothing |
-| NOT_OPEN_HERE | not open here | no está abierto aquí | why Close view is dim: no view of that pane is open on this machine |
-| NO_SERVER | no tmux server answers there | allí no responde ningún servidor tmux | why an item is dim: the host answers but has no tmux server |
+| NOT_OPEN_HERE, OWN_NOT_OPEN_HERE | not open here | no está abierto aquí | why Close view is dim: no view of that pane is open on this machine · what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line |
+| NO_SERVER, NO_TMUX_SERVER_THERE | no tmux server answers there | allí no responde ningún servidor tmux | why an item is dim: the host answers but has no tmux server · what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line |
 | DO_IT | do it | ejecutar | the footer while the menu is open: ⏎ … |
-| CHOOSE | choose | elegir | the footer while the menu is open: ↑↓ … |
+| CHOOSE, CHOOSE_HINT | choose | elegir | the footer while the menu is open: ↑↓ … · the panel's own words (title, search, list, headings, footer, preview) |
 | BACK_TO_LIST | back to the list | a la lista | the footer while the menu is open: esc … |
 
-### the commonest errors (the panel's line, a toast)
+### the commonest errors (settings, the panel's footer line, a peek)
 
 | id | en | es | where |
 |---|---|---|---|
 | REFUSED_LOGIN | {0} refused your login: not asked again in this panel | {0} rechazó tu inicio de sesión: no se vuelve a preguntar en este tablero | panel, a peek; {0}: the host |
-| NOT_IN_CONFIG | that machine is not in this configuration | ese equipo no está en esta configuración | panel: a row's machine left the configuration |
+| NOT_IN_CONFIG, MACHINE_NOT_IN_CONFIG | that machine is not in this configuration | ese equipo no está en esta configuración | panel: a row's machine left the configuration · what own.rs and menu.rs answer: printed in English by the CLI, drawn in the toast or the panel line |
 | HOST_AUTH | the host refused the SSH login | el equipo rechazó el inicio de sesión SSH | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
 | HOST_UNREACHABLE | the SSH connection failed | falló la conexión SSH | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
 | HOST_TIMEOUT | the host did not answer in time | el equipo no respondió a tiempo | what went wrong with a host, after its name: the panel's line, a view's tab, settings' hosts |
@@ -731,11 +731,7 @@ A word ending in * stands for any ending of it.
 | APPLY_RELOADS | apply reloads · snoozes end | aplicar recarga · lo pospuesto termina | the settings popup (daneel settings) |
 | RELOAD_NOW | R reload the service now | R recargar el servicio ahora | the settings popup (daneel settings) |
 | WRITES_ATOMIC | writes are atomic, comments kept; a linked file is never written (exit 3) | las escrituras son atómicas, los comentarios se conservan; un archivo enlazado nunca se escribe (exit 3) | the settings popup (daneel settings) |
-| EXPORT_IMPORT_BLOCK | e export… P import…
-export: the keys section, as TOML, to a file you name
-import: a file's keys become pending changes, as a diff; checked like keys you press | e exportar… P importar…
-exportar: la sección de teclas, como TOML, a un archivo que nombras
-importar: las teclas de un archivo se convierten en cambios pendientes, como un diff; se comprueban como teclas que pulsas | the settings popup (daneel settings) |
+| EXPORT_IMPORT_BLOCK | e export… P import…<br>export: the keys section, as TOML, to a file you name<br>import: a file's keys become pending changes, as a diff; checked like keys you press | e exportar… P importar…<br>exportar: la sección de teclas, como TOML, a un archivo que nombras<br>importar: las teclas de un archivo se convierten en cambios pendientes, como un diff; se comprueban como teclas que pulsas | the settings popup (daneel settings) |
 | ALIAS | alias | alias | the settings popup (daneel settings) |
 | ALIAS_BLOCK | The alias is what a chip and a pill's host tag say (at most 12 columns). | El alias es lo que dicen una ficha y la etiqueta de equipo de una píldora (como máximo 12 columnas). | the settings popup (daneel settings) |
 | ON_SSH_DELIVER_TITLE | on, ssh, deliver | activado, ssh, deliver | the settings popup (daneel settings) |

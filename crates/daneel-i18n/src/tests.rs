@@ -741,3 +741,50 @@ fn each_daily_text_is_there_and_says_where() {
     }];
     assert_eq!(daily_faults(&BARE), ["BARE: no place"]);
 }
+
+/// The ids of the tables that a review list does not show exactly once (in its rows' id cells, below the glossary).
+fn ids_not_once(list: &str) -> Vec<String> {
+    let texts = list.split_once("## B. ").map_or(list, |(_, t)| t);
+    let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for row in texts
+        .lines()
+        .filter(|l| l.starts_with("| ") && !l.starts_with("| id "))
+    {
+        if let Some(ids) = row.split(" | ").next() {
+            for id in ids.trim_start_matches("| ").split(", ") {
+                *count.entry(id).or_default() += 1;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for s in crate::SURFACES {
+        for id in s
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .chain(s.plurals.iter().map(|p| p.id))
+        {
+            // an id in two surfaces stands twice, once each: none is today, and this would say so
+            let n = count.get(id).copied().unwrap_or(0);
+            if n != 1 {
+                out.push(format!("{id} ×{n}"));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_review_list_shows_every_text_once() {
+    for l in [Lang::Es, Lang::Pl] {
+        let list = crate::review(l);
+        assert_eq!(ids_not_once(&list), Vec::<String>::new(), "{l:?}");
+        // a row taken out is found
+        let without: String = list
+            .lines()
+            .filter(|r| !r.starts_with("| CONFIG_MISSING"))
+            .map(|r| format!("{r}\n"))
+            .collect();
+        assert_eq!(ids_not_once(&without), ["CONFIG_MISSING ×0"], "{l:?}");
+    }
+}

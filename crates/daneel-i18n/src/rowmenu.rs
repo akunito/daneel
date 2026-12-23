@@ -10,11 +10,11 @@ crate::texts! {
     VIEW_ONLY = "View only", "Solo ver", "Tylko podgląd";
     /// the item that shows the pane live in a popup, read-only (a noun)
     PEEK = "Peek", "Vistazo", "Zerknij";
-    /// item: opens the submenu of machines to move the session to
+    /// item, dim beside "not built yet": would move the session to another machine
     MOVE_TO = "Move to ▸", "Mover a ▸", "Przenieś do ▸";
-    /// item: starts a copy of the agent's conversation on this machine
+    /// item, dim beside "not built yet": would start a copy of the agent's conversation on this machine
     FORK_HERE = "Fork here…", "Bifurcar aquí…", "Rozwidl tutaj…";
-    /// item: the agent's conversation goes on on this machine
+    /// item, dim beside "not built yet": the agent's conversation would go on on this machine
     CONTINUE_HERE = "Continue here", "Continuar aquí", "Kontynuuj tutaj";
     /// item: renames the pane's tab
     RENAME = "Rename…", "Renombrar…", "Zmień nazwę…";
@@ -30,9 +30,9 @@ crate::texts! {
     EXPORT = "Export", "Exportar", "Eksport";
     /// item: copies the pane's id (HOST/PID-START/PANE)
     COPY_TARGET_ID = "Copy target id", "Copiar id de destino", "Kopiuj id celu";
-    /// {0}: the host as shown
+    /// item: opens the Host submenu of the row's machine; {0}: the host as shown
     HOST = "Host {0} ▸", "Equipo {0} ▸", "Komputer {0} ▸";
-    /// {0}: the host as shown
+    /// item: wakes the row's machine (Wake-on-LAN); {0}: the host as shown
     WAKE = "Wake {0}", "Despertar {0}", "Obudź {0}";
     /// item: ends the view of that pane open on this machine
     CLOSE_VIEW = "Close view", "Cerrar vista", "Zamknij widok";

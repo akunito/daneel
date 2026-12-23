@@ -180,7 +180,7 @@ pub fn questions(l: Lang) -> &'static [Question] {
                 ask: "A tmux pane and Daneel's panel: README.es.md calls both \"panel\" (about 25 lines). Which word for Daneel's panel?",
                 choices: &["tablero", "panel (both)"],
                 proposal: "tablero",
-                why: "a pane stays \"panel\", as tmux's own Spanish words do; with one word for both, \"cerrar panel\" could close either",
+                why: "a pane stays \"panel\", as the docs call it; with one word for both, \"cerrar panel\" could close either",
             },
             Question {
                 ask: "Two verbs that README.es.md uses for something else: unsnooze and respawn.",
@@ -198,13 +198,13 @@ pub fn questions(l: Lang) -> &'static [Question] {
                     "matar panel and cerrar panel, as the English has them",
                 ],
                 proposal: "cerrar panel in both (kill stays for a tab: matar pestaña)",
-                why: "both ask first when something would be lost (README.es.md): one action, one word",
+                why: "both ask first when something would be lost (README.es.md): one action, one word; the English of the prefix table changes too (a change of the source, not only of the translation)",
             },
             Question {
                 ask: "Peek: the menus say \"Vistazo\" (a noun), README.es.md and docs/concepts.es.md say \"ojear\".",
                 choices: &["Vistazo (the docs follow)", "Ojear (the menus follow)"],
                 proposal: "Vistazo (the docs follow)",
-                why: "a menu item names the thing it shows; a noun reads as one where the other items are nouns too",
+                why: "the menus say it since the first draft; the other items are verbs (Abrir aquí, Renombrar…), so Ojear would match them: your ear decides",
             },
         ],
         Lang::Pl => &[
@@ -227,7 +227,7 @@ pub fn questions(l: Lang) -> &'static [Question] {
                     "zabij panel and zamknij panel, as the English has them",
                 ],
                 proposal: "zamknij panel in both (kill stays for a tab: zabij kartę)",
-                why: "both ask first when something would be lost: one action, one word",
+                why: "both ask first when something would be lost: one action, one word; the English of the prefix table changes too (a change of the source, not only of the translation)",
             },
         ],
     }

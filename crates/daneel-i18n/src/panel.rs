@@ -4,7 +4,7 @@
 crate::texts! {
     MESSAGES = "panel messages (the footer line after an action, the banner, the screen when the configuration does not load)";
 
-    /// {0}: minutes; English says "minutes" for one as well
+    /// the footer line after Snooze; {0}: minutes; English says "minutes" for one as well
     SNOOZED_FOR = "snoozed for {0} minutes: off the queue, still shown", "pospuesto {0} min: fuera de la cola, a la vista", "odłożone na {0} min: poza kolejką, nadal widoczne";
     /// the footer line after Unsnooze: the pane waits again
     BACK_IN_QUEUE = "back in the queue", "de vuelta en la cola", "z powrotem w kolejce";
@@ -16,13 +16,13 @@ crate::texts! {
     RENAMED = "renamed", "renombrado", "zmieniono nazwę";
     /// the footer line after u undid a snooze
     UNDONE_BACK_IN_QUEUE = "undone: back in the queue", "deshecho: en la cola", "cofnięto: znów w kolejce";
-    /// {0}: minutes
+    /// the footer line after u undid an Unsnooze; {0}: minutes
     SNOOZED_AGAIN = "snoozed again, {0} min", "pospuesto: {0} min", "znów odłożone, {0} min";
     /// the footer line after u undid a Mark seen
     UNDONE_DONE_AGAIN = "undone: done again", "deshecho: ya hecho", "cofnięto: zrobione";
     /// a rename undone: the tab has no name of its own again, tmux's
     UNDONE_TMUX_NAMES = "undone: tmux names it again", "deshecho: nombre de tmux", "cofnięto: nazwa od tmux";
-    /// {0}: the tab's name before the rename
+    /// the footer line after u undid a rename; {0}: the tab's name before the rename
     UNDONE_NAMED = "undone: {0} again", "deshecho: {0}", "cofnięto: {0}";
     /// {0}: the host as shown
     MARKING_SEEN_ON = "marking seen on {0}…", "marcando en {0}…", "oznaczanie w {0}…";
@@ -32,11 +32,11 @@ crate::texts! {
     UNDOING_ON = "undoing on {0}…", "deshaciendo en {0}…", "cofanie w {0}…";
     NOT_UNDONE_CHANGED = "not undone: it has changed since: left as it is", "no deshecho: ha cambiado, se queda así", "nie cofnięto: zmieniło się, zostaje bez zmian";
     NOT_UNDONE_TAB_CHANGED = "not undone: its tab has changed since: left as it is", "no deshecho: su pestaña ha cambiado, se queda así", "nie cofnięto: karta się zmieniła, zostaje bez zmian";
-    /// {0}: the target id copied
+    /// the footer line after Copy target id; {0}: the target id copied
     COPIED_ID = "copied: {0}", "copiado: {0}", "skopiowano: {0}";
     EXPORTING = "exporting…", "exportando…", "eksportowanie…";
     COPYING = "copying…", "copiando…", "kopiowanie…";
-    /// {0}: what was copied (lines, size)
+    /// the footer line after Copy as Markdown; {0}: what was copied (lines, size)
     COPIED_MARKDOWN = "copied as Markdown ({0})", "Markdown copiado ({0})", "Markdown w schowku ({0})";
     /// {0}: what was copied (lines, size)
     BUFFER_ONLY = "in a tmux buffer only, no client to copy it to ({0})", "solo en un búfer tmux, sin cliente ({0})", "tylko w buforze tmux, bez klienta ({0})";
