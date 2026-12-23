@@ -6,7 +6,7 @@ crate::texts! {
     ACTION_LIST = "list the actions", "listar las acciones", "wypisz akcje";
     /// the back of the next-that-needs-you jump
     /// drawn: under the palette's list, when this action is selected
-    CLIENT_BACK = "back to where next came from", "volver a antes del salto", "wróć na miejsce sprzed skoku";
+    CLIENT_BACK = "back to where next came from", "volver a donde estabas", "wróć na miejsce sprzed skoku";
     /// drawn: under the palette's list, when this action is selected
     CLIENT_NEXT = "the next pane that waits for somebody, on any host", "el siguiente panel que espera, en cualquier equipo", "następny panel, który czeka, gdziekolwiek";
     CLIENT_RELOAD = "the service reads the configuration again (a restart of the user service)", "el servicio vuelve a leer la configuración (un reinicio del servicio de usuario)", "usługa ponownie wczytuje konfigurację (restart usługi użytkownika)";
@@ -58,7 +58,7 @@ crate::texts! {
     /// snooze/unsnooze: a question off the queue for 15 minutes, or back on it
     PANEL_SNOOZE = "an ask off the queue for 15 minutes, or back on it", "posponer una pregunta durante 15 minutos o reactivarla", "odłóż pytanie na 15 minut lub przywróć je";
     /// drawn: under the palette's list, when this action is selected
-    PANEL_STATE = "only show what asks, failed, is done or works", "solo pregunta, error, hecho o en curso", "tylko: pyta, błąd, zrobione lub pracuje";
+    PANEL_STATE = "only show what asks, failed, is done or works", "solo: pregunta, error, hecho o en curso", "tylko: pyta, błąd, zrobione lub pracuje";
     /// undo, for 30 s: the last snooze, seen or rename in the panel
     PANEL_UNDO = "the last snooze, seen or rename done in the panel, for 30 s", "deshacer lo último pospuesto, visto o renombrado en el tablero, en los 30 s siguientes", "cofnij ostatnie odłożenie, oznaczenie jako widziane lub zmianę nazwy w tablicy, w ciągu 30 s";
     PANEL_UP = "the pane before", "el panel anterior", "poprzedni panel";
@@ -68,7 +68,7 @@ crate::texts! {
     SESSION_LIST = "list the tmux panes of every host", "listar los paneles de tmux de cada equipo", "wypisz panele tmux każdego komputera";
     /// the New session dialog
     /// drawn: under the palette's list, when this action is selected
-    SESSION_NEW = "a tmux window in a folder of a host, with an agent or a shell", "una ventana de tmux en una carpeta de un equipo, con agente o shell", "okno tmux w katalogu komputera, z agentem lub shellem";
+    SESSION_NEW = "a tmux window in a folder of a host, with an agent or a shell", "ventana tmux en una carpeta de un equipo: agente o shell", "okno tmux w katalogu komputera, z agentem lub shellem";
     /// the Settings popup; Apply is its button, English until Settings is translated (change both together)
     /// drawn: under the palette's list, when this action is selected
     SETTINGS_SHOW = "every key, where it comes from, pending changes and Apply", "cada clave, de dónde viene, los cambios pendientes y Apply", "każdy klucz, skąd pochodzi, oczekujące zmiany i Apply";

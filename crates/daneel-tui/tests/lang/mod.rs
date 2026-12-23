@@ -580,7 +580,8 @@ pub fn surfaces(l: Lang) {
     }));
     let looked = whole(l, acts, &|| {
         let mut v = Vec::new();
-        for w in (24..=64).step_by(4) {
+        // every width: a summary can be cut at one width only (audit: es SESSION_NEW at 41, estimated)
+        for w in 24..=64 {
             for down in 0..9 {
                 v.push((
                     joined(&palette_at(w, 24, "", down)),
