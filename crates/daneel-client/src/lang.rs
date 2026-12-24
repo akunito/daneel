@@ -12,23 +12,27 @@ use std::sync::OnceLock;
 /// the server's environment, a hidden variable too, and a session's own value before the global one.
 const ASK: &str = "#{DANEEL_LANG}\t#{LC_ALL}\t#{LC_MESSAGES}\t#{LANG}";
 
-/// A popup asks the server it is drawn in ($TMUX names it), else the configured one; with neither nothing is asked. Not `local_socket`'s
-/// guess: its last resort is /tmp's default server, which a popup started with a bare environment reached in the lab (check-lab-hermetic).
+/// A popup asks the configured server, where the service publishes DANEEL_LANG (bar.rs, through local_tmux), else the server it is drawn in
+/// ($TMUX names it): asked the other way round, a popup in another server decided on its own, the two languages this file is against (audit).
+/// With neither nothing is asked. Not `local_socket`'s guess: its last resort is /tmp's default server, which a popup started with a bare
+/// environment reached in the lab (check-lab-hermetic).
 fn asked(config: &Config) -> Option<String> {
-    let inside = std::env::var_os("TMUX").and_then(|t| socket_of(t.to_str()?));
-    let socket = inside.or_else(|| config.tmux_socket.as_ref().map(std::path::PathBuf::from))?;
+    let inside = || {
+        std::env::var_os("TMUX")
+            .as_deref()
+            .and_then(daneel_transport::tmux_inside)
+            .filter(|p| p.is_absolute())
+    };
+    let socket = config
+        .tmux_socket
+        .as_ref()
+        .map(std::path::PathBuf::from)
+        .or_else(inside)?;
     local_tmux_at(
         &socket,
         &["display-message", "-p", ASK],
         crate::bar::DEADLINE,
     )
-}
-
-/// The socket of a `$TMUX` value, `socket,pid,session`: the path may hold a comma itself, the two numbers never do; a relative one is not
-/// taken.
-fn socket_of(tmux: &str) -> Option<std::path::PathBuf> {
-    let s = tmux.rsplitn(3, ',').last()?;
-    s.starts_with('/').then(|| std::path::PathBuf::from(s))
 }
 
 /// The service asks the server it polls (a systemd unit has no $TMUX, and a configuration seldom names one: audit).
@@ -115,13 +119,16 @@ pub fn install_unloaded() -> Lang {
 #[cfg(test)]
 #[test]
 fn the_socket_of_tmux_keeps_a_comma_of_its_path() {
-    assert_eq!(socket_of("/tmp/a,b/s,123,0"), Some("/tmp/a,b/s".into()));
     assert_eq!(
-        socket_of("/tmp/tmux-1000/default,4242,3"),
+        daneel_transport::tmux_inside("/tmp/a,b/s,123,0".as_ref()),
+        Some("/tmp/a,b/s".into())
+    );
+    assert_eq!(
+        daneel_transport::tmux_inside("/tmp/tmux-1000/default,4242,3".as_ref()),
         Some("/tmp/tmux-1000/default".into())
     );
-    assert_eq!(socket_of("rel/s,1,2"), None);
-    assert_eq!(socket_of(""), None);
+    assert!(daneel_transport::tmux_inside("rel/s,1,2".as_ref()).is_some_and(|p| !p.is_absolute()));
+    assert_eq!(daneel_transport::tmux_inside("".as_ref()), None);
 }
 
 #[cfg(test)]

@@ -13,21 +13,52 @@ use std::time::Duration;
 
 /// The user's own tmux server, for reading and for writing alike. Only what the environment names: a test that sets its own cannot reach the real one.
 pub fn socket(config: &Config) -> Option<PathBuf> {
+    socket_from(config, |k| std::env::var_os(k))
+}
+
+/// The socket in a $TMUX (`SOCKET,PID,SESSION`), bytes as they are: all before the last two fields, which are numbers. tmux 3.8a's own client
+/// cuts at the first comma (tmux.c, main), so a server whose path has one is not reached by it, and is here. An empty path (an empty $TMUX,
+/// or one that begins with its comma) is not inside a tmux, as for tmux.
+pub fn inside(tmux: &std::ffi::OsStr) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let b = tmux.as_bytes();
+    let mut end = b.len();
+    for _ in 0..2 {
+        match b[..end].iter().rposition(|&c| c == b',') {
+            Some(i) => end = i,
+            None => break,
+        }
+    }
+    (end > 0).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&b[..end])))
+}
+
+/// `socket` from another environment than this process's (tests: set_var is unsafe in edition 2024). tmux.socket wins; inside a tmux, that
+/// server, the socket $TMUX names (`inside`); the default place only outside one
+/// (24 Dec: a daneel inside a lab server, with no tmux.socket, wrote on the default server, the person's live one). A $TMUX that names no
+/// socket of ours is no server, never the default one: that is another server.
+pub fn socket_from(
+    config: &Config,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
     if let Some(s) = &config.tmux_socket {
         return Some(s.into());
     }
-    let dir = |k| {
-        std::env::var_os(k)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
     let uid = daneel_sys::uid();
+    if let Some(path) = get("TMUX").as_deref().and_then(inside) {
+        let m = std::fs::metadata(&path).ok()?;
+        return (path.is_absolute() && m.file_type().is_socket() && m.uid() == uid).then_some(path);
+    }
+    let dir = |k| get(k).map(PathBuf::from).filter(|p| p.is_absolute());
     let bases = match dir("TMUX_TMPDIR") {
         Some(d) => [Some(d), None],
         None => [dir("XDG_RUNTIME_DIR"), Some("/tmp".into())],
     };
     bases.into_iter().flatten().find_map(|base| {
-        let dir = base.join(format!("tmux-{uid}"));
+        // as tmux (make_label: realpath of the base, then tmux-UID): its $TMUX names that path, and the service and a client inside a tmux
+        // must name one server alike (macOS's /tmp is /private/tmp; audit)
+        let dir = std::fs::canonicalize(base)
+            .ok()?
+            .join(format!("tmux-{uid}"));
         // As tmux itself: anyone could have made it.
         let m = std::fs::symlink_metadata(&dir).ok()?;
         let own = m.is_dir() && m.uid() == uid && m.permissions().mode() & 0o007 == 0;
@@ -260,6 +291,7 @@ pub fn tmux_bytes(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     /// Board 44: this machine's own poll says it in words, as the other hosts do, and no number ("no answer within N ms").
     #[test]
     fn a_tmux_that_does_not_answer_is_said_in_words() {
@@ -280,6 +312,98 @@ mod tests {
         let e = super::ask(&config, "snapshot").expect_err("no answer");
         assert_eq!(e.code, daneel_core::Code::HostTimeout, "{e}");
         assert_eq!(e.message, "this machine's tmux did not answer in time");
+    }
+
+    /// Inside a tmux its server, never the default one; tmux.socket over both; a $TMUX that is no socket of ours is none (24 Dec).
+    #[test]
+    fn inside_a_tmux_its_server_is_the_one() {
+        use std::os::unix::fs::DirBuilderExt;
+        let lab = daneel_lab::LabRoot::new("insidetmux");
+        let base = lab.path().join("tmp");
+        let uid = daneel_sys::uid();
+        let def_dir = base.join(format!("tmux-{uid}"));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&def_dir)
+            .expect("mkdir");
+        let (def, inside, other, plain) = (
+            def_dir.join("default"),
+            lab.path().join("inside"),
+            lab.path().join("other"),
+            lab.path().join("plain"),
+        );
+        let _l = [&def, &inside, &other]
+            .map(|p| std::os::unix::net::UnixListener::bind(p).expect("bind"));
+        std::fs::write(&plain, "").expect("write");
+        let conf = lab.path().join("c.toml");
+        std::fs::write(&conf, "").expect("write");
+        let none = daneel_core::config::load_file(&conf).expect("config");
+        let mut set = none.clone();
+        set.tmux_socket = Some(other.to_str().expect("UTF-8").to_owned());
+        let env = |tmux: Option<String>| {
+            let base = base.clone();
+            move |k: &str| match k {
+                "TMUX_TMPDIR" => Some(base.clone().into_os_string()),
+                "TMUX" => tmux.clone().map(Into::into),
+                _ => None,
+            }
+        };
+        let of = |p: &std::path::Path| Some(format!("{},4242,0", p.display()));
+        assert_eq!(super::socket_from(&none, env(None)), Some(def.clone()));
+        assert_eq!(
+            super::socket_from(&none, env(Some(String::new()))),
+            Some(def.clone())
+        );
+        assert_eq!(
+            super::socket_from(&none, env(of(&inside))),
+            Some(inside.clone())
+        );
+        assert_eq!(super::socket_from(&set, env(of(&inside))), Some(other));
+        // not a socket, gone, or relative: none at all, not the default server
+        assert_eq!(super::socket_from(&none, env(of(&plain))), None);
+        assert_eq!(
+            super::socket_from(&none, env(of(&lab.path().join("gone")))),
+            None
+        );
+        assert_eq!(
+            super::socket_from(&none, env(Some("inside,1,0".into()))),
+            None
+        );
+        // a relative path to a real socket of ours: none (the dir of this process is not the server's)
+        let cwd = std::env::current_dir().expect("cwd");
+        let up = "../".repeat(cwd.components().count() - 1);
+        let rel = format!(
+            "{up}{}",
+            inside.display().to_string().trim_start_matches('/')
+        );
+        assert!(std::path::Path::new(&rel).exists(), "{rel}");
+        assert_eq!(
+            super::socket_from(&none, env(Some(format!("{rel},1,0")))),
+            None
+        );
+        // a leading comma is no $TMUX, as for tmux: the default place
+        assert_eq!(
+            super::socket_from(&none, env(Some(",1,0".into()))),
+            Some(def.clone())
+        );
+        // a symlinked TMUX_TMPDIR: the server's own path, as tmux puts it in $TMUX
+        let link = lab.path().join("link");
+        std::os::unix::fs::symlink(&base, &link).expect("symlink");
+        let linked = move |k: &str| (k == "TMUX_TMPDIR").then(|| link.clone().into_os_string());
+        assert_eq!(
+            super::socket_from(&none, linked),
+            Some(def.canonicalize().expect("real"))
+        );
+        // bytes as they are; a comma of the path stays
+        use std::os::unix::ffi::OsStrExt;
+        let raw = std::ffi::OsStr::from_bytes(b"/a\xff/b,c,1,0");
+        assert_eq!(
+            super::inside(raw),
+            Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"/a\xff/b,c")))
+        );
+        assert_eq!(super::inside(std::ffi::OsStr::new("")), None);
+        // the uid check: not testable here without a second user (a socket of another's); it is the check tmux itself makes on its dir
     }
 
     #[test]

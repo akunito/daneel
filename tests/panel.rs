@@ -117,10 +117,13 @@ fn run(s: &Server, root: &Path, runtime: &Path) {
     run_with(s, root, runtime, "");
 }
 
-/// `run` with the panel's own arguments after `panel`.
+/// `run` with the panel's own arguments after `panel`. These scenes have no tmux behind the panel (TMUX_TMPDIR is the empty runtime dir):
+/// `env -u TMUX`, else daneel speaks to the lab server the pane is in, as it does in any tmux (its prefix table lengthens the help's title,
+/// which then no longer fits in 64 columns). The same for the other scenes without a server here and in threads.rs and newpopup.rs; a panel
+/// in a popup of the lab server (the panes of this machine, the host menu) keeps $TMUX: that server is the one it shows.
 fn run_with(s: &Server, root: &Path, runtime: &Path, args: &str) {
     let cmd = format!(
-        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel{args}; echo rc $?; exec sleep 1000",
+        "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel{args}; echo rc $?; exec sleep 1000",
         root.display(),
         runtime.display(),
         env!("CARGO_BIN_EXE_daneel")
@@ -1394,7 +1397,7 @@ fn z_snoozes_an_ask() {
     };
     let fake = Fake::start(&runtime, &answer(""));
     let cmd = format!(
-        "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
+        "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} panel; echo rc $?; exec sleep 1000",
         s.root().display(),
         runtime.display(),
         env!("CARGO_BIN_EXE_daneel")
@@ -1795,7 +1798,7 @@ fn a_configuration_that_does_not_load_keeps_the_popup() {
     let fake = Fake::start(&runtime, HOSTS);
     let go = |word: &str| {
         let cmd = format!(
-            "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {3}; echo rc $?; exec sleep 1000",
+            "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {3}; echo rc $?; exec sleep 1000",
             s.root().display(),
             runtime.display(),
             env!("CARGO_BIN_EXE_daneel"),

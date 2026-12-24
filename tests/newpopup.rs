@@ -250,7 +250,7 @@ impl Fed {
 
     fn run(&self, args: &str) {
         let cmd = format!(
-            "cd /; TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {args}; echo rc $?; exec sleep 1000",
+            "cd /; env -u TMUX TZ=UTC HOME={0} XDG_CONFIG_HOME={0}/c XDG_RUNTIME_DIR={1} TMUX_TMPDIR={1} {2} {args}; echo rc $?; exec sleep 1000",
             self.s.root().display(),
             self.runtime.display(),
             env!("CARGO_BIN_EXE_daneel")

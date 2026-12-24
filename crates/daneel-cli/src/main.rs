@@ -1726,16 +1726,11 @@ fn unloaded_line(e: &Error) -> String {
     line.chars().take(1000).collect()
 }
 
-/// The defaults, for a command whose configuration does not load. tmux.socket is not known then: the server that ran the binding
-/// (`SOCKET,PID,SESSION`).
+/// The defaults, for a command whose configuration does not load. tmux.socket is not known then: the transport takes the server that ran the
+/// binding from $TMUX, with its checks.
 #[cfg(feature = "client")]
 fn bare() -> Result<Config, Error> {
-    let mut c = daneel_core::config::from_value(Value::object([]))?;
-    c.tmux_socket = std::env::var("TMUX")
-        .ok()
-        .and_then(|t| t.split(',').next().map(str::to_owned))
-        .filter(|t| t.starts_with('/'));
-    Ok(c)
+    daneel_core::config::from_value(Value::object([]))
 }
 
 fn loaded(a: &Args) -> Result<Config, Error> {

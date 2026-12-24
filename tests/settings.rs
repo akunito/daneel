@@ -511,9 +511,10 @@ fn it_shows_a_configuration_that_does_not_load_until_r_reads_it_fixed() {
         plain(d);
         std::fs::write(d.join("config.toml"), "[hosts.host-a\nssh = \"host-a\"\n").unwrap();
     });
-    let s = p.sees("the configuration does not load");
+    // the footer is drawn after the error's first line: waiting for the first, the footer was once not there yet (audit)
+    let s = p.sees("R reads it again · esc close");
+    assert!(s.contains("the configuration does not load"), "{s}");
     assert!(s.contains("config.toml:1"), "the file and line: {s}");
-    assert!(s.contains("R reads it again · esc close"), "{s}");
     assert!(!s.contains("rc "), "the popup stays open: {s}");
     assert!(
         !s.contains("bar.clock"),

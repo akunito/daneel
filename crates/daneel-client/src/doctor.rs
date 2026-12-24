@@ -62,7 +62,8 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
                     let place = if host.local {
                         match daneel_transport::local_socket(config) {
                             Some(s) => format!(" on {}", s.display()),
-                            None => " where tmux.socket, TMUX_TMPDIR or XDG_RUNTIME_DIR say".into(),
+                            None => " where tmux.socket, TMUX, TMUX_TMPDIR or XDG_RUNTIME_DIR say"
+                                .into(),
                         }
                     } else {
                         String::new()

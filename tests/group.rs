@@ -681,3 +681,79 @@ fn a_window_is_said_one_way() {
     d.s.ok(&["kill-server"]);
     assert_eq!(d.daneel(&["group", "set", "api"]).status.code(), Some(2));
 }
+
+/// Inside a tmux and with no tmux.socket, `daneel group` speaks to THAT server ($TMUX), as tmux itself does; a server at the default place is
+/// left as it was (24 Dec: it was the person's live one). Both have a window @1, so a group set on the wrong one shows.
+#[test]
+fn inside_a_tmux_the_group_goes_to_that_server() {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    if !tmux_present() {
+        return;
+    }
+    let inside = Server::start("ginside");
+    inside.ok(&["new-window", "-d", "-n", "x", "exec sleep 1000"]);
+    let uid = std::fs::metadata(inside.root()).expect("root").uid();
+    let base = inside.root().join("tmp");
+    let dir = base.join(format!("tmux-{uid}"));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .expect("mkdir");
+    let def = dir.join("default");
+    let tmux = |args: &[&str]| {
+        let mut c = Command::new("tmux");
+        lab_env(&mut c, inside.root())
+            .arg("-S")
+            .arg(&def)
+            .args(args);
+        c.output().expect("tmux")
+    };
+    struct Ends<'a>(&'a dyn Fn(&[&str]) -> Output);
+    impl Drop for Ends<'_> {
+        fn drop(&mut self) {
+            let _ = (self.0)(&["kill-server"]);
+        }
+    }
+    daneel_lab::assert_ok(&tmux(&[
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        "def",
+        "exec sleep 1000",
+    ]));
+    let _ends = Ends(&tmux);
+    daneel_lab::assert_ok(&tmux(&["new-window", "-d", "-n", "y", "exec sleep 1000"]));
+    // a configuration with no tmux.socket
+    let conf = inside.root().join("home/.config/daneel");
+    std::fs::create_dir_all(&conf).expect("mkdir");
+    std::fs::write(conf.join("config.json"), r#"{"ui":{"lang":"en"}}"#).expect("write");
+    let pid = inside.ok(&["display-message", "-p", "#{pid}"]);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_daneel"));
+    lab_env(&mut c, inside.root())
+        .env("TMUX_TMPDIR", &base)
+        .env("TMUX", format!("{},{},0", inside.sock(), pid.trim()))
+        .args(["group", "set", "web", "@1"]);
+    daneel_lab::assert_ok(&c.output().expect("spawn daneel"));
+    let group = |out: Output| {
+        String::from_utf8(out.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(
+        inside
+            .ok(&["show-options", "-wqv", "-t", "@1", "@daneel_group"])
+            .trim(),
+        "web"
+    );
+    for w in ["@0", "@1"] {
+        assert_eq!(
+            group(tmux(&["show-options", "-wqv", "-t", w, "@daneel_group"])),
+            "",
+            "the default server's {w}"
+        );
+    }
+}

@@ -76,7 +76,7 @@ fn what_is_on_the_screen_says_it() {
     t.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "30"]);
     let run = |args: &str| {
         let line = format!(
-            "RUST_MIN_STACK={NONE} XDG_RUNTIME_DIR={0}/r TMUX_TMPDIR={0}/r DANEEL_VIEW_RO=0 {DANEEL} {args}; echo rc $?; exec sleep 1000",
+            "env -u TMUX RUST_MIN_STACK={NONE} XDG_RUNTIME_DIR={0}/r TMUX_TMPDIR={0}/r DANEEL_VIEW_RO=0 {DANEEL} {args}; echo rc $?; exec sleep 1000",
             t.root().display()
         );
         t.ok(&["respawn-pane", "-k", "-t", "lab:0", &line]);
