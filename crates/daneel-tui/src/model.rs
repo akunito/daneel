@@ -1,7 +1,7 @@
 use crate::cursor::Cursor;
 use crate::erase::erase;
-use daneel_client::SessionId;
 use daneel_client::panel::{Answer, Health, HostPanes, PaneRow, ServerId};
+use daneel_client::{SessionId, Waiting};
 use daneel_core::keymap::{Do, Keymap};
 use daneel_term::{Key, Style, styled};
 use std::borrow::Cow;
@@ -213,10 +213,21 @@ pub(crate) struct Id {
     host: String,
     server: Option<ServerId>,
     pane: i64,
+    /// An inbox order's row is its order's id and nothing else (host empty, no server, pane 0).
+    order: Option<String>,
 }
+
+/// Order rows at most; past them one row says how many more.
+const ORDERS_SHOWN: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Line {
+    /// Over the inbox's orders; how many wait.
+    Inbox(usize),
+    /// An order's row: its index in `inbox`.
+    Order(usize),
+    /// How many orders are not listed.
+    More(usize),
     /// Over the panes that wait for somebody, whatever their host; how many.
     Waiting(usize),
     Host(usize),
@@ -289,6 +300,8 @@ pub struct Panel {
     /// Seconds east of UTC here, for "back at HH:MM".
     pub(crate) utc_offset: i64,
     pub(crate) lines: Vec<Line>,
+    /// The orders that wait for a key here (docs/inbox.md), oldest first.
+    pub(crate) inbox: Vec<Waiting>,
     /// Board 43 A: no agent on any host, nothing narrowed: the list says so, and each host what it has open (its shells are rows only with
     /// panel.show_shells).
     pub(crate) calm: bool,
@@ -377,6 +390,7 @@ impl Panel {
             streamed: Vec::new(),
             utc_offset: 0,
             lines: Vec::new(),
+            inbox: Vec::new(),
             calm: false,
             counted: (0, 0),
             tabs: Vec::new(),
@@ -456,6 +470,31 @@ impl Panel {
         }
         self.arrange();
         self.settle(was);
+    }
+
+    /// The orders as they are on disk now.
+    pub fn inbox(&mut self, waiting: Vec<Waiting>) {
+        if waiting == self.inbox {
+            return;
+        }
+        let was = self.was();
+        self.inbox = waiting;
+        self.arrange();
+        self.settle(was);
+    }
+
+    /// The selected order.
+    pub(crate) fn order_selected(&self) -> Option<&Waiting> {
+        match self.lines.get(self.cur.at())? {
+            Line::Order(i) => self.inbox.get(*i),
+            _ => None,
+        }
+    }
+
+    /// What every acting key says on an order's row.
+    fn order_only(&mut self) {
+        self.cur.meant();
+        self.brief(daneel_i18n::panelview::ORDER_ONLY.get().to_owned());
     }
 
     /// What is selected, for `settle`.
@@ -600,9 +639,15 @@ impl Panel {
             | Do::Host
             | Do::Wake
             | Do::CloseView) => {
-                if self.selected().is_some() && self.cur.takes_slid() {
+                if (self.selected().is_some() || self.order_selected().is_some())
+                    && self.cur.takes_slid()
+                {
                     self.beyond = false;
                     self.brief(daneel_i18n::common::SLID.get().to_owned());
+                    return Then::Stay;
+                }
+                if self.order_selected().is_some() {
+                    self.order_only();
                     return Then::Stay;
                 }
                 if d == Do::Menu {
@@ -725,6 +770,10 @@ impl Panel {
         self.select(line);
         self.cur.meant();
         if m.button == 2 {
+            if self.order_selected().is_some() {
+                self.order_only();
+                return Then::Stay;
+            }
             self.open_menu();
         }
         Then::Stay
@@ -875,7 +924,7 @@ impl Panel {
     }
 
     fn id_at(&self, at: usize) -> Option<Id> {
-        id_of(&self.hosts, self.lines.get(at)?)
+        id_of(&self.hosts, &self.inbox, self.lines.get(at)?)
     }
 
     /// R6, for the random sequences: each cursor's item is the one at its index.
@@ -902,7 +951,7 @@ impl Panel {
 
     /// So many panes on, as far as there are any; past the last one the list itself moves.
     fn step(&mut self, n: isize) {
-        let panes = || (0..self.lines.len()).filter(|&i| is_pane(&self.lines[i]));
+        let panes = || (0..self.lines.len()).filter(|&i| is_item(&self.lines[i]));
         let now = panes().position(|i| i == self.cur.at());
         let next = now.map(|now| {
             let last = panes().count() - 1;
@@ -950,7 +999,7 @@ impl Panel {
                 self.line_height(next, self.w)
             };
             j = next;
-            if !is_pane(&self.lines[j]) {
+            if !is_item(&self.lines[j]) {
                 continue;
             }
             to = j;
@@ -976,7 +1025,7 @@ impl Panel {
     fn group(&mut self, next: bool) {
         let firsts = || {
             (1..self.lines.len())
-                .filter(|&i| is_pane(&self.lines[i]) && !is_pane(&self.lines[i - 1]))
+                .filter(|&i| is_item(&self.lines[i]) && !is_item(&self.lines[i - 1]))
         };
         let to = if next {
             firsts().find(|i| *i > self.cur.at())
@@ -1019,12 +1068,27 @@ impl Panel {
         }
         waiting.sort_by_key(|&(h, p)| key(h, p));
         others.sort_by_key(|&(h, p)| (h, key(h, p)));
-        let mut lines = Vec::with_capacity(waiting.len() + others.len() + hosts.len() + 1);
+        let mut lines = Vec::with_capacity(waiting.len() + others.len() + hosts.len() + 6);
         let line = |&(host, pane): &(usize, usize), waiting| Line::Pane {
             host,
             pane,
             waiting,
         };
+        let inbox_shown = self.filter.is_empty()
+            && self.only.is_none()
+            && self
+                .only_host
+                .as_ref()
+                .is_none_or(|n| self.own.name.as_ref() == Some(n));
+        if inbox_shown && !self.inbox.is_empty() {
+            let n = self.inbox.len();
+            lines.push(Line::Inbox(n));
+            lines.extend((0..n.min(ORDERS_SHOWN)).map(Line::Order));
+            if n > ORDERS_SHOWN {
+                lines.push(Line::More(n - ORDERS_SHOWN));
+            }
+            lines.push(Line::Blank);
+        }
         if !waiting.is_empty() {
             lines.push(Line::Waiting(waiting.len()));
             lines.extend(waiting.iter().map(|w| line(w, true)));
@@ -1084,24 +1148,35 @@ impl Panel {
             .count();
         self.counted = (listed, listable);
         let at = self.cur.at();
+        // a cursor nobody has put anywhere starts on a pane, not on the orders over it: ⏎ on opening still goes to what waits
+        let fresh = self.cur.on().is_none();
+        let inbox = &self.inbox;
         self.cur.follow(
             |s| {
-                lines.iter().position(|l| {
-                    matches!(l, Line::Pane { host, pane, .. } if {
+                lines.iter().position(|l| match l {
+                    Line::Pane { host, pane, .. } => {
                         let h = &hosts[*host];
-                        h.panes[*pane].pane_id == s.pane && h.server == s.server && h.name == s.host
-                    })
+                        s.order.is_none()
+                            && h.panes[*pane].pane_id == s.pane
+                            && h.server == s.server
+                            && h.name == s.host
+                    }
+                    Line::Order(i) => s.order.as_ref() == Some(&inbox[*i].id),
+                    _ => false,
                 })
             },
             // Gone: whatever is there now, or the next, or the one before.
             |at| {
                 let at = at.min(lines.len());
-                let after = (at..lines.len()).find(|&i| is_pane(&lines[i]));
-                after.or_else(|| (0..at).rev().find(|&i| is_pane(&lines[i])))
+                if fresh && let Some(p) = lines.iter().position(is_pane) {
+                    return Some(p);
+                }
+                let after = (at..lines.len()).find(|&i| is_item(&lines[i]));
+                after.or_else(|| (0..at).rev().find(|&i| is_item(&lines[i])))
             },
-            |i| id_of(hosts, &lines[i]),
+            |i| id_of(hosts, inbox, &lines[i]),
         );
-        if self.cur.at() != at && is_pane_at(&lines, self.cur.at()) {
+        if self.cur.at() != at && lines.get(self.cur.at()).is_some_and(is_item) {
             self.beyond = false;
         }
         self.lines = lines;
@@ -1341,11 +1416,18 @@ fn missed_id(hosts: &[HostPanes], (h, m): (usize, usize)) -> Id {
         host: h.name.clone(),
         server: Some(e.server),
         pane: e.pane,
+        order: None,
     }
 }
 
-fn id_of(hosts: &[HostPanes], l: &Line) -> Option<Id> {
+fn id_of(hosts: &[HostPanes], inbox: &[Waiting], l: &Line) -> Option<Id> {
     match l {
+        Line::Order(i) => Some(Id {
+            host: String::new(),
+            server: None,
+            pane: 0,
+            order: Some(inbox.get(*i)?.id.clone()),
+        }),
         Line::Pane { host, pane, .. } => {
             let h = &hosts[*host];
             Some(id(h, &h.panes[*pane]))
@@ -1354,12 +1436,13 @@ fn id_of(hosts: &[HostPanes], l: &Line) -> Option<Id> {
     }
 }
 
-fn is_pane_at(lines: &[Line], at: usize) -> bool {
-    lines.get(at).is_some_and(is_pane)
-}
-
 fn is_pane(l: &Line) -> bool {
     matches!(l, Line::Pane { .. })
+}
+
+/// A row the cursor rests on.
+fn is_item(l: &Line) -> bool {
+    matches!(l, Line::Pane { .. } | Line::Order(_))
 }
 
 pub(crate) fn id(h: &HostPanes, p: &PaneRow) -> Id {
@@ -1367,6 +1450,7 @@ pub(crate) fn id(h: &HostPanes, p: &PaneRow) -> Id {
         host: h.name.clone(),
         server: h.server,
         pane: p.pane_id,
+        order: None,
     }
 }
 
@@ -1391,4 +1475,65 @@ pub(crate) fn with_name<T>(k: Key, f: impl FnOnce(&str) -> T) -> T {
         Key::PageDown => "PageDown",
     };
     f(name)
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::*;
+    use crate::view::inbox_tests::{order, panel};
+
+    /// Every acting key on an order's row says it is shown only, and does nothing else.
+    #[test]
+    fn enter_on_an_order_only_says_so() {
+        let mut p = panel(vec![order(1, "one"), order(2, "two")]);
+        assert_eq!(
+            p.selected().map(|(_, r)| r.pane_id),
+            Some(1),
+            "opening starts on the pane"
+        );
+        p.key(Key::Up);
+        assert_eq!(p.order_selected().map(|o| o.id.as_str()), Some("order-2"));
+        let before = (p.cur.at(), p.lines.clone(), p.inbox.clone());
+        for k in ['x', 'z', '.', 'm']
+            .map(Key::Char)
+            .into_iter()
+            .chain([Key::Enter])
+        {
+            p.message = None;
+            let then = p.key(k);
+            assert_eq!(then, Then::Stay, "{k:?}");
+            assert_eq!(
+                p.message.as_deref(),
+                Some("an order is shown only: no key pastes it yet"),
+                "{k:?}"
+            );
+        }
+        assert_eq!((p.cur.at(), p.lines.clone(), p.inbox.clone()), before);
+        assert!(p.menu.is_none() && p.undo.is_none());
+    }
+
+    /// The orders can be read before any host has answered: the cursor still starts on a pane.
+    #[test]
+    fn the_first_cursor_is_on_a_pane() {
+        let mut p = panel(Vec::new());
+        let hosts = std::mem::take(&mut p.hosts);
+        p.cur = Cursor::default();
+        p.arrange();
+        p.inbox(vec![order(1, "one")]);
+        p.cur = Cursor::default();
+        p.news(Answer::Hosts(hosts), 1120);
+        assert_eq!(p.selected().map(|(_, r)| r.pane_id), Some(1));
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_order() {
+        let mut p = panel(vec![order(1, "one"), order(2, "two")]);
+        p.key(Key::Up);
+        p.inbox(vec![order(0, "new"), order(1, "one"), order(2, "two")]);
+        assert_eq!(p.order_selected().map(|o| o.id.as_str()), Some("order-2"));
+        // gone: what is near, and the key only says so once
+        p.inbox(vec![order(0, "new"), order(1, "one")]);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some(SLID));
+    }
 }

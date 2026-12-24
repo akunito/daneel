@@ -29,6 +29,7 @@ pub mod group;
 mod inbox;
 mod inbox_orders;
 mod inbox_store;
+mod inbox_view;
 pub mod lang;
 mod line;
 mod list;
@@ -57,6 +58,7 @@ pub use daneel_proto::SessionId;
 pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
 pub use inbox::folder_problem as inbox_folder_problem;
+pub use inbox_view::{Material, Waiting, inbox_waiting};
 pub use list::{list, picker};
 pub use service::{
     Running, Unsnoozed, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now,

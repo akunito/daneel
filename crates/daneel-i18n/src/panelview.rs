@@ -32,6 +32,32 @@ crate::texts! {
     NO_MACHINES = "no machines", "sin equipos", "brak komputerów";
     /// the heading of the queue's waiting rows
     NEED_YOU_HEADING = "NEED YOU", "TE NECESITAN", "CZEKAJĄ";
+    /// the heading of the inbox's orders; {0}: how many wait
+    INBOX_HEADING = "INBOX · {0} waiting for a key";
+    /// under the orders, or in the card: how many more are not listed; {0}: how many
+    INBOX_MORE = "and {0} more";
+    /// an order's row; {0}: the act, {1}: where, {2}: the first line of its text, {3}: its age
+    INBOX_ROW = "{0} {1} · {2} · {3}";
+    /// an order's target where this panel cannot name the session's pane
+    INBOX_SESSION = "a session";
+    /// an order that starts a session; {0}: the project
+    INBOX_NEW_IN = "new in {0}";
+    /// the card's first line; {0}: the act, {1}: notify, {2}: age, {3}: time left
+    CARD_FROM = "from the inbox server · {0} · notify {1} · {2} · expires in {3}";
+    /// the card: who the server says made the text, the writer being this person
+    CARD_OWN = "the server says: written by you";
+    /// the same, a mail or a page
+    CARD_OTHERS = "the server says: from outside (a mail, a page)";
+    /// the same, not said
+    CARD_UNKNOWN = "the server says: unknown";
+    /// the card: the order carries no signature
+    CARD_NOT_SIGNED = "not signed";
+    /// the card: the text did not fit; {0}: its length
+    CARD_CUT = "{0} · more not shown";
+    /// the card: one material; {0}: its number, {1}: title, {2}: type, {3}: length
+    CARD_MATERIAL = "{0}. {1} · {2} · {3} · not opened";
+    /// a key on an order's row
+    ORDER_ONLY = "an order is shown only: no key pastes it yet";
     /// after the queue's heading, widest: the order, with the state names and where the snoozed ones go
     ORDER_ALL = " · asks, errors, done · oldest first in each · snoozed last", " · pregunta, errores, hecho · el más antiguo primero en cada · pospuesto al final", " · pyta, błędy, zrobione · najstarsze najpierw w każdej · odłożone na końcu";
     /// after the queue's heading, middle width
@@ -168,6 +194,7 @@ crate::texts! {
     /// under the minimum size; {0}: width, {1}: height, {2}: MIN width, {3}: MIN height
     TOO_SMALL = "too small: {0}×{1} · daneel needs {2}×{3} · esc closes", "demasiado pequeño: {0}×{1} · daneel necesita {2}×{3} · esc cierra", "za mały: {0}×{1} · daneel potrzebuje {2}×{3} · esc zamyka";
 
+    @plural CARD_BYTES "the card's text length; {0}: bytes" = ["{0} byte", "{0} bytes"];
     @plural NOT_READ_HOSTS "the title when some hosts have not answered; {0}: how many" = ["{0} host not read", "{0} hosts not read"], ["{0} equipo sin leer", "{0} equipos sin leer"], ["{0} komputer milczy", "{0} komputery milczą", "{0} komputerów milczy"];
     @plural NEED_YOU_COUNT "the title; {0}: how many panes wait" = ["{0} needs you", "{0} need you"], ["{0} te necesita", "{0} te necesitan"], ["{0} czeka", "{0} czekają", "{0} czeka"];
     @plural HOSTS_ONLY "the title, when every host is online; {0}: how many hosts" = [" · {0} host", " · {0} hosts"], [" · {0} equipo", " · {0} equipos"], [" · {0} komputer", " · {0} komputery", " · {0} komputerów"];

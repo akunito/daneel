@@ -461,6 +461,7 @@ pub fn glyph(g: &'static str) -> &'static str {
         "⚠" => "!",
         // one cell, as a row's age has four
         "≥" => ">",
+        "✉" => "@",
         // keys as the footers and the help write them: names, as wide as the key's own
         "⏎" => "Enter",
         "↑↓" => "Up/Dn",
@@ -491,6 +492,7 @@ pub fn glyph_char(c: char) -> char {
         '└' => '`',
         '▾' => 'v',
         '⚠' => '!',
+        '✉' => '@',
         _ => c,
     }
 }

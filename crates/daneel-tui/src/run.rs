@@ -1,6 +1,6 @@
 use crate::model::{Own, Panel, Peek, Then, Undo};
 use daneel_client::panel::Answer;
-use daneel_client::{own, panel_now};
+use daneel_client::{Waiting, inbox_waiting, own, panel_now};
 use daneel_core::config::Config;
 use daneel_core::{Code, Error};
 use daneel_i18n::errors;
@@ -21,6 +21,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 #[derive(Default)]
 struct News {
     answer: Option<Answer>,
+    /// The inbox's orders, read beside each answer.
+    inbox: Option<Vec<Waiting>>,
     /// Of a pane, what it shows, or why another machine's is not shown.
     look: Option<(Peek, Result<String, String>)>,
     /// A configuration read again, for the main loop to take between frames: its theme, its keys, and `mine` for everything the loop asks of it.
@@ -79,6 +81,10 @@ fn take(news: News, mine: &mut Config, panel: &mut Panel, now: i64) -> bool {
     }
     if let Some(a) = news.answer {
         panel.news(a, now);
+    }
+    // after the answer: a panel's first cursor is then on a pane already
+    if let Some(w) = news.inbox {
+        panel.inbox(w);
     }
     if let Some((of, text)) = news.look {
         panel.look(of, text.as_deref().map_err(String::as_str));
@@ -324,7 +330,13 @@ pub fn run(
                 config = c;
                 answer = panel_now(&config, &runtime);
             }
-            let had = lock(&slot).answer.replace(answer);
+            // empty, with nothing read, under a configuration with no inbox
+            let waiting = inbox_waiting(&config);
+            let had = {
+                let mut news = lock(&slot);
+                news.inbox = Some(waiting);
+                news.answer.replace(answer)
+            };
             if had.is_none() && waker.write_all(&[0]).is_err() {
                 return;
             }

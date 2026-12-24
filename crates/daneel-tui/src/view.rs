@@ -145,11 +145,18 @@ impl Panel {
         };
         let foot = usize::from(h >= 2);
         // 22 rows for 6 lines: the list keeps 16 whatever the preview takes. Under 80 columns there is no room for it.
-        let look = if self.preview_drawn(w, h) {
+        let mut look = if self.preview_drawn(w, h) {
             self.preview_lines + 2
         } else {
             0
         };
+        // an order's card grows to hold its whole text, while the list keeps CARD_LEAVES rows
+        if look > 0
+            && let Some(o) = self.order_selected()
+        {
+            let want = self.card_rows(o, w) + 1;
+            look = look.max(want.min((h - head - foot).saturating_sub(CARD_LEAVES)));
+        }
         let body = h - head - foot - look;
         if head > 0 {
             self.title(&mut f);
@@ -737,7 +744,7 @@ impl Panel {
         // (under 56 columns a queue row already has its words on a line of their own: board 48 draws no third)
         let more = self.detail_rows(body, w);
         let first = match self.lines.get(self.cur.at().wrapping_sub(1)) {
-            Some(Line::Pane { .. }) | None => self.cur.at(),
+            Some(Line::Pane { .. } | Line::Order(_)) | None => self.cur.at(),
             // With the heading, where that is right above.
             Some(_) if body > 1 => self.cur.at() - 1,
             Some(_) => self.cur.at(),
@@ -790,6 +797,18 @@ impl Panel {
                     }
                     Line::Host(h) => self.heading(f, y, &self.hosts[h]),
                     Line::Blank => {}
+                    Line::Inbox(n) => {
+                        let t = pv::INBOX_HEADING.fill(&[&n]).to_string();
+                        f.put(1, y, &t, own_style(), f.width());
+                    }
+                    Line::More(n) => {
+                        let t = pv::INBOX_MORE.fill(&[&n]).to_string();
+                        f.put(4, y, &t, faint_style(), f.width());
+                    }
+                    Line::Order(o) => {
+                        self.order_row(f, y, o, sel);
+                        self.rows[y] = Some(i);
+                    }
                     Line::Pane {
                         host,
                         pane,
@@ -1154,6 +1173,125 @@ impl Panel {
         (0..i).map(|j| self.line_height(j, w)).sum()
     }
 
+    /// How long since `at` (Unix time), as a row's age says it.
+    fn since(&self, at: i64) -> String {
+        let s = u64::try_from(self.now - at).unwrap_or(0);
+        if s < 60 {
+            pv::AGE_NOW.get().to_owned()
+        } else {
+            ago(Duration::from_secs(s))
+        }
+    }
+
+    /// An inbox order's row: one row, whatever its text is.
+    fn order_row(&self, f: &mut Frame, y: usize, at: usize, selected: bool) {
+        let o = &self.inbox[at];
+        if selected {
+            f.paint(y, on(text_style(), theme::selected()));
+            f.put(0, y, theme::glyph("◆"), own_style(), 1);
+        }
+        f.put(2, y, theme::glyph("✉"), own_style(), 1);
+        // the snapshot carries no pane's random id (@daneel_rid stays with the service), so a leave's pane cannot be named
+        let place = match &o.project {
+            Some(p) if o.act == "start" => Cow::Owned(pv::INBOX_NEW_IN.fill(&[p]).to_string()),
+            _ => Cow::Borrowed(pv::INBOX_SESSION.get()),
+        };
+        let first = one_line(o.text.lines().next().unwrap_or(""));
+        let age = self.since(i64::try_from(o.created_at).unwrap_or(i64::MAX));
+        let row = pv::INBOX_ROW
+            .fill(&[&o.act, &place, &first, &age])
+            .to_string();
+        f.put(4, y, &row, text_style(), f.width().saturating_sub(5));
+    }
+
+    /// The selected order, where a pane's last lines show: what the server says of it, its text, its materials by name. `rows` are the
+    /// lines under the rule.
+    fn card(&self, f: &mut Frame, y: usize, o: &daneel_client::Waiting) {
+        // the footer is under them
+        let rows = f.height().saturating_sub(y + 2);
+        let w = f.width();
+        let room = w.saturating_sub(2);
+        let age = self.since(i64::try_from(o.created_at).unwrap_or(i64::MAX));
+        let left = i64::try_from(o.expires_at).unwrap_or(i64::MAX) - self.now;
+        let left = ago(Duration::from_secs(u64::try_from(left).unwrap_or(0)));
+        let from = pv::CARD_FROM
+            .fill(&[&o.act, &o.notify, &age, &left])
+            .to_string();
+        let says = match o.origin {
+            "own" => pv::CARD_OWN.get(),
+            "others" => pv::CARD_OTHERS.get(),
+            _ => pv::CARD_UNKNOWN.get(),
+        };
+        let rows = rows.min(self.card_rows(o, w));
+        let mut at = y + 1;
+        let end = y + 1 + rows;
+        for (t, s) in [
+            (from.as_str(), faint_style()),
+            (says, faint_style()),
+            (pv::CARD_NOT_SIGNED.get(), faint_style()),
+        ] {
+            if at < end {
+                f.put(1, at, t, s, room);
+                at += 1;
+            }
+        }
+        // the length and the materials keep their rows; the text has what is left, at least one
+        let after = 1 + o.materials.len();
+        let text_end = end.saturating_sub(after).max(at + 1).min(end);
+        let mut cut = false;
+        'text: for line in o.text.lines() {
+            let line = one_line(line);
+            let empty = line.is_empty().then_some("");
+            for part in lines_of(&line, room).chain(empty) {
+                if at >= text_end {
+                    cut = true;
+                    break 'text;
+                }
+                f.put(1, at, part, text_style(), room);
+                at += 1;
+            }
+        }
+        let n = o.text.len() as u64;
+        let bytes = pv::CARD_BYTES.fill(n, &[&n]).to_string();
+        let bytes = if cut {
+            pv::CARD_CUT.fill(&[&bytes]).to_string()
+        } else {
+            bytes
+        };
+        if at < end {
+            f.put(1, at, &bytes, faint_style(), room);
+            at += 1;
+        }
+        for (i, m) in o.materials.iter().enumerate() {
+            if at >= end {
+                break;
+            }
+            // the last row there is says how many are not listed
+            let rest = o.materials.len() - i;
+            let t = if at + 1 == end && rest > 1 {
+                pv::INBOX_MORE.fill(&[&rest]).to_string()
+            } else {
+                let length = pv::CARD_BYTES.fill(m.length, &[&m.length]).to_string();
+                pv::CARD_MATERIAL
+                    .fill(&[&(i + 1), &m.title, &m.kind, &length])
+                    .to_string()
+            };
+            f.put(1, at, &t, faint_style(), room);
+            at += 1;
+        }
+    }
+
+    /// The rows the whole card takes at that width.
+    fn card_rows(&self, o: &daneel_client::Waiting, w: usize) -> usize {
+        let room = w.saturating_sub(2);
+        let text: usize = o
+            .text
+            .lines()
+            .map(|l| lines_of(&one_line(l), room).count().max(1))
+            .sum();
+        3 + text + 1 + o.materials.len()
+    }
+
     fn row(
         &self,
         f: &mut Frame,
@@ -1273,12 +1411,7 @@ impl Panel {
         if p.activity <= 0 {
             return None;
         }
-        let s = u64::try_from(self.now - p.activity).unwrap_or(0);
-        Some(if s < 60 {
-            pv::AGE_NOW.get().to_owned()
-        } else {
-            ago(Duration::from_secs(s))
-        })
+        Some(self.since(p.activity))
     }
 
     /// A row's age. One that waits: how long it has waited, `≥` where the service did not see it begin (four columns at most: `≥59m`). Any
@@ -1492,10 +1625,17 @@ impl Panel {
     /// The last lines of the selected pane.
     fn look_at(&self, f: &mut Frame, y: usize) {
         rule(f, y);
+        let w = f.width();
+        if let Some(o) = self.order_selected().filter(|_| !self.help) {
+            for i in y + 1..f.height().saturating_sub(1) {
+                f.paint(i, on(text_style(), theme::preview()));
+            }
+            self.card(f, y, o);
+            return;
+        }
         for i in 1..self.preview_lines + 2 {
             f.paint(y + i, on(text_style(), theme::preview()));
         }
-        let w = f.width();
         let Some((h, p)) = self.selected().filter(|_| !self.help) else {
             f.put(1, y + 1, pv::PREVIEW.get(), faint_style(), w);
             return;
@@ -2202,6 +2342,18 @@ fn work(p: &PaneRow, waiting: bool, narrow: bool, now: i64, offset: i64) -> (Str
 fn age_width() -> usize {
     columns(pv::AGE_NOW.get()).max(4)
 }
+
+/// A line of an order's text as one cell row can hold it.
+fn one_line(s: &str) -> Cow<'_, str> {
+    if s.contains('\t') {
+        Cow::Owned(s.replace('\t', "    "))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// The rows an order's card leaves to the list, at least.
+const CARD_LEAVES: usize = 10;
 
 /// How long ago.
 fn ago(age: Duration) -> String {
@@ -4299,5 +4451,170 @@ mod tests {
         p.news(answer(99), 0);
         assert!(p.missed_cur.slid());
         assert!(matches!(p.key(Key::Enter), crate::model::Then::Stay));
+    }
+}
+
+/// The inbox's section and card.
+#[cfg(test)]
+pub(crate) mod inbox_tests {
+    use crate::model::{Own, Panel};
+    use daneel_client::panel::from_wire;
+    use daneel_client::{Material, Waiting};
+    use daneel_core::keymap::Keymap;
+    use daneel_term::Key;
+
+    pub(crate) const PANES: &str = r#"{"hosts":[{"host":"host-a","current":true,"age_ms":1,"server":{"pid":1,"start_time":2},"panes":[{"session":"s","window":1,"pane_id":1,"window_name":"w1","command":"claude","state":"blocked","path":"/srv/a","title":"t","activity":5}]}]}"#;
+
+    fn text(p: &mut Panel, w: usize, h: usize) -> String {
+        let f = p.render(w, h);
+        (0..f.height())
+            .map(|y| f.row(y).iter().map(|c| c.ch).collect::<String>() + "\n")
+            .collect()
+    }
+
+    pub(crate) fn order(n: u64, text: &str) -> Waiting {
+        Waiting {
+            id: format!("order-{n}"),
+            act: "leave",
+            session: Some("r".to_owned()),
+            project: None,
+            text: text.to_owned(),
+            notify: "normal",
+            origin: "others",
+            materials: Vec::new(),
+            created_at: 1000,
+            expires_at: 8200,
+        }
+    }
+
+    pub(crate) fn panel(orders: Vec<Waiting>) -> Panel {
+        let mut p = Panel::new(
+            Keymap::preset("default").expect("there is one"),
+            Own {
+                name: Some("host-a".to_owned()),
+                home: None,
+            },
+        );
+        p.news(
+            from_wire(&daneel_json::parse(PANES).expect("JSON")).expect("an answer"),
+            1120,
+        );
+        p.inbox(orders);
+        p
+    }
+
+    #[test]
+    fn no_order_no_section() {
+        let t = text(&mut panel(Vec::new()), 100, 30);
+        assert!(!t.contains("INBOX") && t.contains("NEED YOU"), "{t}");
+    }
+
+    #[test]
+    fn three_orders_are_listed_and_the_rest_counted() {
+        let mut orders: Vec<Waiting> = (1..=5).map(|n| order(n, &format!("say {n}"))).collect();
+        orders[1].act = "start";
+        orders[1].project = Some("p1".to_owned());
+        let t = text(&mut panel(orders), 100, 30);
+        let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+        let at = lines
+            .iter()
+            .position(|l| l.contains("INBOX · 5 waiting for a key"))
+            .unwrap_or_else(|| panic!("{t}"));
+        assert_eq!(lines[at + 1], "  ✉ leave a session · say 1 · 2m", "{t}");
+        assert_eq!(lines[at + 2], "  ✉ start new in p1 · say 2 · 2m", "{t}");
+        assert_eq!(lines[at + 3], "  ✉ leave a session · say 3 · 2m", "{t}");
+        assert_eq!(lines[at + 4], "    and 2 more", "{t}");
+        assert_eq!(lines[at + 5], "", "{t}");
+        assert!(lines[at + 6].contains("NEED YOU"), "{t}");
+    }
+
+    #[test]
+    fn a_long_text_is_one_row_of_its_first_line() {
+        let long = format!("{}\nSECOND LINE", "word ".repeat(400));
+        for w in [40, 60, 100] {
+            let mut p = panel(vec![order(1, &long)]);
+            let t = text(&mut p, w, 15);
+            let lines: Vec<&str> = t.lines().map(str::trim_end).collect();
+            let at = lines
+                .iter()
+                .position(|l| l.contains('✉'))
+                .unwrap_or_else(|| panic!("{t}"));
+            assert!(lines[at].ends_with('…'), "{w}: {t}");
+            assert_eq!(lines[at + 1], "", "{w}: {t}");
+            assert!(lines[at + 2].contains("NEED YOU"), "{w}: {t}");
+            assert!(!t.contains("SECOND"), "{w}: {t}");
+        }
+        // a short first line leaves room for the second, which still is not there
+        let t = text(&mut panel(vec![order(1, "short\nSECOND")]), 100, 30);
+        assert!(t.contains("· short · 2m") && !t.contains("SECOND"), "{t}");
+    }
+
+    #[test]
+    fn a_selected_order_shows_its_card() {
+        let mut o = order(1, "first line\n\nsecond\tline");
+        o.materials = vec![Material {
+            title: "the log".to_owned(),
+            kind: "txt".to_owned(),
+            length: 12,
+        }];
+        let mut p = panel(vec![o]);
+        assert!(!text(&mut p, 100, 30).contains("from the inbox server"));
+        p.key(Key::Up);
+        let t = text(&mut p, 100, 30);
+        let lines: Vec<&str> = t.lines().map(str::trim).collect();
+        let at = lines
+            .iter()
+            .position(|l| {
+                *l == "from the inbox server · leave · notify normal · 2m · expires in 1h"
+            })
+            .unwrap_or_else(|| panic!("{t}"));
+        assert_eq!(
+            lines[at + 1..at + 8],
+            [
+                "the server says: from outside (a mail, a page)",
+                "not signed",
+                "first line",
+                "",
+                "second    line",
+                "23 bytes",
+                "1. the log · txt · 12 bytes · not opened",
+            ],
+            "{t}"
+        );
+        assert!(!t.contains("last 6 lines"), "{t}");
+    }
+
+    #[test]
+    fn a_card_that_does_not_fit_says_so() {
+        let mut o = order(1, &"a line\n".repeat(50));
+        o.materials = vec![Material {
+            title: "the log".to_owned(),
+            kind: "txt".to_owned(),
+            length: 1,
+        }];
+        let mut p = panel(vec![o]);
+        p.key(Key::Up);
+        let t = text(&mut p, 100, 24);
+        assert!(t.contains("350 bytes · more not shown"), "{t}");
+        assert!(t.contains("1. the log · txt · 1 byte · not opened"), "{t}");
+        assert!(t.contains("INBOX") && t.contains("NEED YOU"), "{t}");
+    }
+
+    #[test]
+    fn a_filter_hides_the_section() {
+        let mut p = panel(vec![order(1, "say")]);
+        p.key(Key::Char('/'));
+        p.key(Key::Char('w'));
+        let t = text(&mut p, 100, 30);
+        assert!(!t.contains("INBOX") && !t.contains('✉'), "{t}");
+        p.key(Key::Esc);
+        assert!(text(&mut p, 100, 30).contains("INBOX"));
+        p.only("asks");
+        assert!(!text(&mut p, 100, 30).contains("INBOX"));
+        p.only("all");
+        p.only_host("host-b");
+        assert!(!text(&mut p, 100, 30).contains("INBOX"));
+        p.only_host("host-a");
+        assert!(text(&mut p, 100, 30).contains("INBOX"));
     }
 }

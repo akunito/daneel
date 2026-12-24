@@ -1,0 +1,219 @@
+//! The orders that wait for a key, read for the panel (docs/inbox.md, sections 2, 4 and 5). Read-only: the folder is the service's, which
+//! checked each line strictly before it stored it (inbox_orders.rs), so it is not checked again here.
+
+use daneel_core::config::Config;
+use daneel_json::Value;
+use daneel_proto::order::MAX_LINE;
+use std::io::Read;
+use std::path::Path;
+
+/// At most as many as the service keeps delivered (inbox_store::MAX_DELIVERED).
+const MOST: usize = crate::inbox_store::MAX_DELIVERED;
+
+/// A material as the card names it: never its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Material {
+    pub title: String,
+    pub kind: String,
+    pub length: u64,
+}
+
+/// An order in the state `delivered`. `act`, `notify` and `origin` are the contract's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    pub act: &'static str,
+    pub session: Option<String>,
+    pub project: Option<String>,
+    pub text: String,
+    pub notify: &'static str,
+    pub origin: &'static str,
+    pub materials: Vec<Material>,
+    pub created_at: u64,
+    pub expires_at: u64,
+}
+
+/// The waiting orders, oldest first. Nothing is read with no `inbox.url`.
+pub fn inbox_waiting(config: &Config) -> Vec<Waiting> {
+    if config.inbox.is_none() {
+        return Vec::new();
+    }
+    crate::terminal::state_path("inbox").map_or_else(Vec::new, |d| read(&d))
+}
+
+fn read(dir: &Path) -> Vec<Waiting> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut all: Vec<Waiting> = entries
+        .filter_map(|e| {
+            let name = e.ok()?.file_name().into_string().ok()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            let folder = dir.join(&name);
+            let state = small(&folder.join("state"))?;
+            if state.trim_end() != "delivered" {
+                return None;
+            }
+            // the folder's name is the order's id: two rows never share one
+            order(&small(&folder.join("order"))?).filter(|w| w.id == name)
+        })
+        .collect();
+    all.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+    all.truncate(MOST);
+    all
+}
+
+/// A plain file of an order line's size at most (a pipe in its place would hold the open until somebody wrote).
+fn small(path: &Path) -> Option<String> {
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut s = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_LINE as u64 + 1)
+        .read_to_string(&mut s)
+        .ok()?;
+    Some(s)
+}
+
+fn one_of(v: Option<&Value>, words: &[&'static str], absent: &'static str) -> Option<&'static str> {
+    match v {
+        None => Some(absent),
+        Some(v) => {
+            let s = v.as_str()?;
+            words.iter().copied().find(|w| *w == s)
+        }
+    }
+}
+
+fn order(line: &str) -> Option<Waiting> {
+    let v = daneel_json::parse(line.trim_end()).ok()?;
+    let text = |v: &Value, k: &str| v.get(k)?.as_str().map(str::to_owned);
+    let number = |v: &Value, k: &str| u64::try_from(v.get(k)?.as_i64()?).ok();
+    let act = one_of(v.get("act"), &["leave", "start"], "")?;
+    let materials = v
+        .get("materials")?
+        .as_array()?
+        .iter()
+        .map(|m| {
+            Some(Material {
+                title: text(m, "title")?,
+                kind: text(m, "type")?,
+                length: number(m, "length")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let session = text(&v, "session");
+    let project = text(&v, "project");
+    match act {
+        "leave" if session.is_some() => {}
+        "start" if project.is_some() => {}
+        _ => return None,
+    }
+    Some(Waiting {
+        id: text(&v, "id")?,
+        act,
+        session,
+        project,
+        text: text(&v, "text")?,
+        notify: one_of(v.get("notify"), &["low", "normal", "high"], "normal")?,
+        origin: one_of(v.get("origin"), &["own", "others", "unknown"], "unknown")?,
+        materials,
+        created_at: number(&v, "created_at")?,
+        expires_at: number(&v, "expires_at")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn vector(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/inbox/v1/good")
+            .join(name);
+        std::fs::read_to_string(path).expect("the vector")
+    }
+
+    fn id(n: usize) -> String {
+        let c = |i: usize| char::from(b'a' + u8::try_from(i % 26).expect("small"));
+        format!("{}{}{}a", "a".repeat(23), c(n / 26), c(n))
+    }
+
+    fn put(dir: &Path, name: &str, line: &str, state: &str) {
+        let folder = dir.join(name);
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(folder.join("order"), line).expect("order");
+        std::fs::write(folder.join("state"), state).expect("state");
+    }
+
+    fn line(id: &str, created: u64) -> String {
+        format!(
+            r#"{{"v":1,"id":"{id}","host":"host-a","act":"start","session":null,"project":"p1","agent":"claude","text":"t","materials":[],"nonce":"x","created_at":{created},"expires_at":{}}}"#,
+            created + 60
+        ) + "\n"
+    }
+
+    /// Every file under `dir`, with its bytes and its time.
+    fn all(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).expect("dir").flatten() {
+            let meta = e.metadata().expect("meta");
+            let time = meta.modified().expect("time");
+            if meta.is_dir() {
+                out.push((e.path(), Vec::new(), time));
+                out.extend(all(&e.path()));
+            } else {
+                out.push((e.path(), std::fs::read(e.path()).expect("file"), time));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_stored_line_is_read() {
+        let w = order(&vector("leave.json")).expect("parses");
+        assert_eq!(w.act, "leave");
+        assert_eq!(w.session.as_deref(), Some("fss2thryub2dxpakd6dfprveuu"));
+        assert_eq!(w.text, "look at the failing test");
+        assert_eq!((w.notify, w.origin), ("normal", "own"));
+        assert_eq!((w.created_at, w.expires_at), (1_799_999_940, 1_800_003_600));
+    }
+
+    #[test]
+    fn only_delivered_orders_are_read_and_nothing_is_written() {
+        let root = daneel_lab::LabRoot::new("inbox-view");
+        let dir = root.path().join("inbox");
+        let good = id(1);
+        put(&dir, &good, &line(&good, 5), "delivered");
+        put(&dir, &id(2), &line(&id(2), 1), "pasted");
+        put(&dir, &id(3), &line(&id(3), 1), "interrupted");
+        let hidden = format!(".{}", id(4));
+        put(&dir, &hidden, &line(&hidden, 1), "delivered");
+        put(&dir, &id(5), "not an order\n", "delivered");
+        put(&dir, &id(6), &line(&id(7), 1), "delivered");
+        std::fs::write(dir.join("done"), "").expect("done");
+        let before = all(&dir);
+        let ids: Vec<String> = read(&dir).into_iter().map(|w| w.id).collect();
+        assert_eq!(ids, [good]);
+        assert_eq!(all(&dir), before);
+        let none = root.path().join("none");
+        assert!(read(&none).is_empty() && !none.exists());
+    }
+
+    #[test]
+    fn at_most_32_the_oldest_first() {
+        let root = daneel_lab::LabRoot::new("inbox-view-many");
+        let dir = root.path().join("inbox");
+        for n in 0..40 {
+            put(&dir, &id(n), &line(&id(n), 1000 - n as u64), "delivered");
+        }
+        let got: Vec<u64> = read(&dir).iter().map(|w| w.created_at).collect();
+        assert_eq!(got, (961..=992).collect::<Vec<u64>>());
+    }
+}
