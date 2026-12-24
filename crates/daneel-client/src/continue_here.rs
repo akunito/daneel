@@ -54,10 +54,17 @@ pub fn lease(rc: Option<i32>, out: &str) -> Lease {
     }
 }
 
-/// A word of the hub's (a holder, an age), as a screen is to show it: no control character reaches it.
+/// A word of the hub's (a holder, an age), as a screen is to show it: what the order's title may not hold (controls, bidi and zero-width
+/// format characters, order.rs text_rule) reaches it as `?`.
 fn shown(word: &str) -> String {
     word.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if daneel_proto::order::text_rule(c.encode_utf8(&mut [0; 4]), true) {
+                c
+            } else {
+                '?'
+            }
+        })
         .collect()
 }
 
@@ -180,6 +187,15 @@ mod tests {
             );
             assert!(f.contains(&format!("{code}}},{words}")), "{code}");
         }
+    }
+
+    #[test]
+    fn a_word_of_the_hubs_keeps_no_control_or_format_character() {
+        // bidi override and isolate, zero width space and joiner, byte order mark, soft hyphen, line separator, a tag, a control
+        let odd =
+            "a\u{202e}b\u{2066}c\u{200b}d\u{200d}e\u{feff}f\u{ad}g\u{2028}h\u{e0041}i\u{1b}j\n";
+        assert_eq!(shown(odd), "a?b?c?d?e?f?g?h?i?j?");
+        assert_eq!(shown("host-ñ 北"), "host-ñ 北");
     }
 
     #[test]
