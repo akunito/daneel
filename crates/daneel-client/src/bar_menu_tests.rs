@@ -335,3 +335,12 @@ fn an_item_carries_only_the_tabs_it_holds_for() {
     assert_eq!(carried(&add, "▸ api"), [5]);
     assert_eq!(carried(&add, "▸ web"), [5, 1]);
 }
+
+/// An item is taken as the button comes up, so that a menu it opens does not get that release.
+#[test]
+fn the_bar_menus_take_their_items_on_the_release() {
+    let m = colour_menu("api", 1, 9, &REACH);
+    let mut argv = m.argv_for("/dev/pts/1", "7", "%1", 40);
+    on_release(&mut argv);
+    assert_eq!(argv[..2], ["display-menu", "-M"]);
+}

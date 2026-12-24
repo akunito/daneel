@@ -588,3 +588,31 @@ fn select_its_tabs_takes_the_group_wherever_it_stands_now() {
     d.out.wait(&SEE, |t| t.contains("2 selected"));
     assert_eq!(chosen(&d), "alpha bravo");
 }
+
+/// The left button goes down on that item and stays for `held`, moves a cell as a hand does, and comes up.
+fn held_click(d: &Desk, item: &str, held: Duration) {
+    let (x, y) = d.at(item);
+    let send = |k: String| d.out.press_when("lab:0", READY, &["-l", &k]);
+    send(format!("\x1b[<35;{};{y}M", x + 2));
+    send(format!("\x1b[<0;{};{y}M", x + 2));
+    std::thread::sleep(held); // sleep: the button is held for that long
+    send(format!("\x1b[<32;{0};{y}M\x1b[<0;{0};{y}m", x + 3));
+}
+
+/// A menu that an item opens must not get that click's release: it closed the menu, or chose whatever was under the pointer by then (tabs went
+/// into a group that nobody picked).
+#[test]
+fn a_click_that_opens_a_submenu_leaves_it_open_and_chooses_nothing_in_it() {
+    let Some(d) = tabs("menuheld") else {
+        return;
+    };
+    choose(&d, &["echo", "charlie"]);
+    right_click(&d, "echo");
+    opened(&d, "2 tabs");
+    // long enough for a submenu that opened on the press to be there
+    held_click(&d, "Put in group ▸", Duration::from_millis(600));
+    opened(&d, "put 2 tabs in");
+    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
+    opened(&d, "put 2 tabs in");
+    assert_eq!(groups(&d), AS_MADE);
+}
