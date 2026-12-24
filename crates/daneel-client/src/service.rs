@@ -196,14 +196,17 @@ impl Since {
 
 /// `held` as of this answer, in place (a poll where nothing changed allocates nothing): a pane still in its state on the same server keeps its
 /// time; another begins now. `fresh`: the answer before was just before this one, so a new state is seen to begin; else it may have begun at
-/// any time before.
+/// any time before. After a gap a pane found in the same state keeps its old `at` (and `least`, false where it was seen to begin) even if it
+/// left that state and came back during the gap: that cannot be told.
 fn since_of(held: &mut Vec<Since>, r: &Reply, fresh: bool, now: i64) {
     let Some(server) = r.server.as_ref().map(|s| (s.pid, s.start_time)) else {
         held.clear();
         return;
     };
     let named = |p: &daneel_proto::Pane| AgentState::from_wire(&p.state).map(AgentState::name);
-    held.retain(|s| {
+    held.retain_mut(|s| {
+        // a wall clock set back would leave a time in the future
+        s.at = s.at.min(now);
         s.server == server
             && r.panes.iter().find(|p| p.pane_id == s.pane).and_then(named) == Some(s.state)
     });
@@ -3250,6 +3253,9 @@ mod tests {
         since_of(&mut held, &reply(42, 99, "blocked:permission"), true, 200);
         assert_eq!(at(&held), (1, 100, true));
         assert_eq!(held.as_ptr(), kept_at, "in place, no list of its own");
+        let mut back = held.clone();
+        since_of(&mut back, &reply(42, 99, "ask"), true, 50);
+        assert_eq!(at(&back), (1, 50, true), "the clock was set back");
         since_of(&mut held, &reply(42, 99, "done"), true, 300);
         assert_eq!(at(&held), (1, 300, false));
         since_of(&mut held, &reply(42, 98, "done"), true, 400);
