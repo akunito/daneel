@@ -1826,8 +1826,8 @@ fn the_caret_past_a_groups_last_pill_is_on_its_line() {
 
 // ---- a layout and the undo, and a layout that gives up (crates/daneel-client/src/bar_layout.rs `run`) ----
 
-/// A `tmux` of the layout's own, before the real one on its PATH: each write of a layout waits while `hold` is there, or hangs while `hang` or
-/// `hang-once` is (the deadline kills it), and `log` has a line for each read and for each write done.
+/// A `tmux` of the layout's own, before the real one on its PATH: each write of a layout waits while `hold` is there, hangs while `hang` or
+/// `hang-once` is (the deadline kills it), fails while `refuse` is, and `log` has a line for each read and for each write done.
 fn between(d: &Desk) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let dir = d.here.root().join("between");
@@ -1840,7 +1840,7 @@ fn between(d: &Desk) -> std::path::PathBuf {
     let (at, tmux, path) = (dir.display(), tmux.display(), path.to_string_lossy());
     let script = format!(
         "#!/bin/sh\nPATH='{path}'\ncase \"$*\" in\n*set-option*) ;;\n*) echo read >>'{at}/log'; exec '{tmux}' \"$@\" ;;\nesac\n\
-         if rm '{at}/hang-once' 2>/dev/null || [ -e '{at}/hang' ]; then sleep 30; fi\n\
+         if rm '{at}/hang-once' 2>/dev/null || [ -e '{at}/hang' ]; then exec sleep 30; fi\n[ -e '{at}/refuse' ] && exit 1\n\
          while [ -e '{at}/hold' ]; do : >'{at}/held'; sleep 0.02; done\n'{tmux}' \"$@\"\nrc=$?\necho write >>'{at}/log'\nexit $rc\n"
     );
     let stub = dir.join("tmux");
@@ -1936,8 +1936,15 @@ fn a_layout_that_gave_up_comes_once_more() {
     let from = std::time::Instant::now();
     d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
     // the deadline (3 s), the wait (1 s) and the run
-    d.here
-        .wait(&["show-options", "-v", "status"], |s| s.trim() == narrow);
+    daneel_lab::until(
+        "the layout after the give-up",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(50),
+        || {
+            let now = status(&d);
+            (now == narrow).then_some(()).ok_or(now)
+        },
+    );
     let took = from.elapsed();
     assert!(took >= std::time::Duration::from_secs(4), "{took:?}");
     eprintln!("the layout after a give-up: {took:?} from the start of the one that hung");
@@ -1949,4 +1956,52 @@ fn a_layout_that_gave_up_comes_once_more() {
     // a third would have read by now: two deadlines, two waits and a margin
     std::thread::sleep(std::time::Duration::from_secs(10)); // sleep: what must not come
     assert_eq!(logged(&dir, "read"), 4);
+}
+
+/// No second run for a write that tmux refused at once, and the second run of a give-up takes the wheel's waiting place: it goes when one
+/// waits already.
+#[test]
+fn a_refusal_or_a_taken_place_brings_no_second_layout() {
+    let Some(d) = grid("gridonce", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let dir = between(&d);
+    // another width before each run: a layout with nothing to write calls tmux once, for its read
+    let width = |cells: &str| {
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", cells]);
+    };
+    width("60");
+    std::fs::write(dir.join("refuse"), "").expect("write");
+    d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
+    std::thread::sleep(std::time::Duration::from_secs(3)); // sleep: what must not come, the retry's 1 s and a margin
+    assert_eq!(logged(&dir, "read"), 1, "a second layout after a refusal");
+    std::fs::remove_file(dir.join("refuse")).expect("remove");
+    // a wheel's run makes the file of the waiting place, which is then held here
+    d.here.ok(&["run-shell", "#{@daneel_rows} wheel"]);
+    assert_eq!(logged(&dir, "read"), 2);
+    width("40");
+    let place = find(d.here.root(), ".wait").expect("the waiting place's file");
+    let held = std::fs::File::open(place).expect("open");
+    held.lock().expect("lock");
+    std::fs::write(dir.join("hang-once"), "").expect("write");
+    d.here.ok(&["run-shell", "-b", "#{@daneel_rows}"]);
+    std::thread::sleep(std::time::Duration::from_secs(6)); // sleep: what must not come, past the deadline, the pause and a margin
+    assert!(!dir.join("hang-once").exists(), "no write hung");
+    assert_eq!(logged(&dir, "read"), 3, "the retry did not take the place");
+}
+
+fn find(under: &std::path::Path, ending: &str) -> Option<std::path::PathBuf> {
+    for entry in std::fs::read_dir(under).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            if let Some(found) = find(&path, ending) {
+                return Some(found);
+            }
+        } else if path.to_string_lossy().ends_with(ending) {
+            return Some(path);
+        }
+    }
+    None
 }
