@@ -509,17 +509,14 @@ fn the_bar_is_its_golden_frame_in_every_form() {
     }
 }
 
-/// A burst of the wheel where there is a picture (our patch 0004): 20 notches at once lay out once or twice, not 20 times, and the picture
-/// last sent is of the last position. Counted by tmux itself: each layout reads with one list-clients, and each picture it sends is a
-/// refresh-client (after-* hooks fire for a command list's commands and run-shell's alike, measured on 3.8a).
-#[test]
-fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
-    const P: &str = "0004-client-picture-format";
-    match std::env::var("DANEEL_TMUX_PATCHES") {
-        Ok(v) if v.split(' ').any(|p| p == P) => {}
-        _ => {
-            eprintln!("skipped: this tmux has no {P}");
-            return;
+/// A desk whose client has the bar's picture (our patches 0004 and 0005): 30 tabs in groups of three on one column, the terminal's answer to
+/// tmux's kitty graphics query typed in (the feature), laid out until client_picture is 1. `None`: this tmux has not both patches.
+fn pictured(name: &str) -> Option<(Desk, String)> {
+    let patched = std::env::var("DANEEL_TMUX_PATCHES").unwrap_or_default();
+    for p in ["0004-client-picture-format", "0005-popup-picture"] {
+        if !patched.split(' ').any(|x| x == p) {
+            eprintln!("skipped: this tmux has no {p}");
+            return None;
         }
     }
     // groups of three: each position of the lines is another picture (one column of plain pills draws the same at every position)
@@ -527,13 +524,10 @@ fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
         .map(|i| (format!("t{i:02}"), format!("g{}", i / 3)))
         .collect();
     let tabs: Vec<(&str, &str)> = many.iter().map(|(t, g)| (t.as_str(), g.as_str())).collect();
-    let Some(d) = grid("gridburst", &tabs) else {
-        return;
-    };
+    let d = grid(name, &tabs)?;
     d.size(50, 30);
     d.here
         .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
-    // the terminal's answer to tmux's kitty graphics query: the client has the feature, and a layout gives it a picture
     let ok: Vec<String> = "\x1b_Gi=1140850687;OK\x1b\\"
         .bytes()
         .map(|b| format!("{b:02x}"))
@@ -542,8 +536,11 @@ fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
         .chain(ok.iter().map(String::as_str))
         .collect();
     d.out.press_when("lab:0", READY, &keys);
-    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
-    let client = client.trim();
+    let client = d
+        .here
+        .ok(&["list-clients", "-F", "#{client_name}"])
+        .trim()
+        .to_owned();
     daneel_lab::until(
         "the client has a picture",
         std::time::Duration::from_secs(5),
@@ -552,7 +549,7 @@ fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
             lay_out(&d);
             let has = d
                 .here
-                .ok(&["display-message", "-p", "-c", client, "#{client_picture}"]);
+                .ok(&["display-message", "-p", "-c", &client, "#{client_picture}"]);
             if has.trim() == "1" {
                 Ok(())
             } else {
@@ -560,6 +557,17 @@ fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
             }
         },
     );
+    Some((d, client))
+}
+
+/// A burst of the wheel where there is a picture (our patches 0004 and 0005): 20 notches at once lay out once or twice, not 20 times, and the picture
+/// last sent is of the last position. Counted by tmux itself: each layout reads with one list-clients, and each picture it sends is a
+/// refresh-client (after-* hooks fire for a command list's commands and run-shell's alike, measured on 3.8a).
+#[test]
+fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
+    let Some((d, _client)) = pictured("gridburst") else {
+        return;
+    };
     // only the wheel's runs lay out from here: no #() on line 0 (the service's frames leave it out the same way), which reruns the layout on a
     // redraw and could draw the last position for a wheel that lost it
     d.here.ok(&["set-environment", "-g", "DANEEL_FRAME", "1"]);
@@ -625,4 +633,175 @@ fn a_burst_of_the_wheel_lays_out_once_or_twice_and_draws_the_last_position() {
     lay_out(&d);
     assert_eq!(count("@sent"), 0, "a layout after the burst sent a picture");
     eprintln!("20 notches: {reads} layouts, {sent} pictures");
+}
+
+/// A popup over the bar (our patch 0005): the panel paints its cells, so the picture stays under it; a popup that does not hides it, and then
+/// every status cell still seen has a background of its own (before 0005 the picture was taken off and client_picture stayed 1: the cells left
+/// plain for it had none). Measured with the real panel binding and a popup in popup-style default.
+#[test]
+fn a_popup_over_the_bar_keeps_the_picture_or_the_cells_have_their_backgrounds() {
+    let Some((d, client)) = pictured("gridpopup") else {
+        return;
+    };
+    let fmt = |f: &str| {
+        d.here
+            .ok(&["display-message", "-p", "-c", &client, f])
+            .trim()
+            .to_owned()
+    };
+    let lines: usize = fmt("#{status}").parse().expect("status lines");
+    // the panel (prefix g): -s bg=… of the bar's panel colour, a border of the same: it paints every cell
+    d.out.press_when("lab:0", READY, &["C-b", "g"]);
+    daneel_lab::until(
+        "the panel is open and the picture stays",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            // the panel's rounded border on the screen (tmux has no format for an open popup)
+            let (open, pic, cov) = (
+                if d.out.ok(&SEE).contains('╭') {
+                    "1".to_owned()
+                } else {
+                    String::new()
+                },
+                fmt("#{client_picture}"),
+                fmt("#{client_picture_covered}"),
+            );
+            if (open.as_str(), pic.as_str(), cov.as_str()) == ("1", "1", "0") {
+                Ok(())
+            } else {
+                Err(format!("popup {open}, picture {pic}, covered {cov}"))
+            }
+        },
+    );
+    d.here.ok(&["display-popup", "-C", "-c", &client]);
+    // a popup that does not paint its cells (popup-style default, no border), over the first status line's left half
+    d.here.ok(&["set-option", "-g", "popup-style", "default"]);
+    let top = 30 - lines;
+    d.here.ok(&[
+        "run-shell",
+        "-b",
+        &format!(
+            "tmux -S '{}' display-popup -c '{client}' -B -x 0 -y {} -w 20 -h 3 -E 'sleep 30'",
+            d.here.sock(),
+            top + 1
+        ),
+    ]);
+    daneel_lab::until(
+        "the picture is hidden and client_picture says so",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let (pic, cov) = (fmt("#{client_picture}"), fmt("#{client_picture_covered}"));
+            if (pic.as_str(), cov.as_str()) == ("0", "1") {
+                Ok(())
+            } else {
+                Err(format!("picture {pic}, covered {cov}"))
+            }
+        },
+    );
+    // a cell that nothing styled: what "no background" reads as
+    let plain = daneel_lab::parse_capture("x", 1, 1)[0][0].style.bg;
+    daneel_lab::until(
+        "every status cell still seen has a background of its own",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let seen = d.out.ok(&["capture-pane", "-p", "-e", "-N", "-t", "lab:0"]);
+            let rows = daneel_lab::parse_capture(&seen, 50, 30);
+            let bare: Vec<String> = rows
+                .iter()
+                .enumerate()
+                .skip(30 - lines)
+                .flat_map(|(y, cells)| {
+                    cells
+                        .iter()
+                        .enumerate()
+                        .filter(move |(x, c)| !(y < top + 3 && *x < 20) && c.style.bg == plain)
+                        .map(move |(x, _)| format!("{x},{y}"))
+                })
+                .collect();
+            if bare.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("cells with no background: {bare:?}"))
+            }
+        },
+    );
+    d.here.ok(&["display-popup", "-C", "-c", &client]);
+    d.here.ok(&["set-option", "-gu", "popup-style"]);
+    daneel_lab::until(
+        "closed: the picture is back",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let pic = fmt("#{client_picture}");
+            if pic == "1" {
+                Ok(())
+            } else {
+                Err(format!("picture {pic}"))
+            }
+        },
+    );
+}
+
+/// The undo racing a layout (audit of the picture: a layout that read before the undo sent -P after it, 9 of 40 forced): a tab switch, whose
+/// hook lays out, 0 to 60 ms before the undo's picture lines (bar.nix undrag: @daneel_rows and @daneel_pics go, every client with a picture
+/// is given none). Each round ends with no picture.
+#[test]
+fn a_layout_that_read_before_the_undo_sends_no_picture_after_it() {
+    let Some((d, client)) = pictured("gridundo") else {
+        return;
+    };
+    // the frames on disk: deleted at each round, so that the layout draws (tens of ms) between its read and its -P, the window of the race
+    // (with a frame on disk it only sends it, in a millisecond or two, and 40 rounds without the guard passed)
+    let frames = d.here.root().join("run/daneel/pictures");
+    let forget = || {
+        for dir in std::fs::read_dir(&frames).into_iter().flatten().flatten() {
+            for f in std::fs::read_dir(dir.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if f.path().extension().is_some_and(|e| e == "png") {
+                    let _ = std::fs::remove_file(f.path());
+                }
+            }
+        }
+    };
+    let rows = d
+        .here
+        .ok(&["show-options", "-gv", "@daneel_rows"])
+        .trim()
+        .to_owned();
+    let mut late = Vec::new();
+    for round in 0..40u64 {
+        d.here.ok(&["set-option", "-g", "@daneel_rows", &rows]);
+        lay_out(&d);
+        forget();
+        d.here.ok(&[
+            "select-window",
+            "-t",
+            if round % 2 == 0 { ":t02" } else { ":t01" },
+        ]);
+        std::thread::sleep(std::time::Duration::from_micros(round * 1500)); // sleep: the race itself, 0 to 60 ms after the switch's hook
+        d.here.ok(&["set-option", "-gu", "@daneel_rows"]);
+        d.here.ok(&["set-option", "-gu", "@daneel_pics"]);
+        d.here.ok(&[
+            "run-shell",
+            "-C",
+            "#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}",
+        ]);
+        std::thread::sleep(std::time::Duration::from_millis(300)); // sleep: a layout that read before the undo has done what it does by then
+        let pic = d
+            .here
+            .ok(&["display-message", "-p", "-c", &client, "#{client_picture}"]);
+        if pic.trim() != "0" {
+            late.push(round);
+        }
+    }
+    assert!(
+        late.is_empty(),
+        "a picture after the undo in rounds {late:?}"
+    );
 }
