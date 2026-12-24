@@ -86,8 +86,9 @@ pub struct Look {
 /// The pixels between two pills, and between two lines.
 pub const GAP: u32 = 4;
 
-/// The height of pill under which a chosen one's contour is 1 px: 2 px leave no room for the text of a 7×15 cell (7 px of pill in a group).
-const LOW: u32 = 10;
+/// The cell height under which a chosen pill's contour is 1 px on a free line too. The glyphs of ascenders and digits take, down to the baseline
+/// (measured, JetBrains Mono): rows 3..=11 of 15, 4..=13 of 18, 5..=16 of 22, 7..=20 of 28.
+const SMALL: u32 = 18;
 
 /// The picture of a bar of `cols` × `lines` cells of `cw` × `ch` pixels: exactly the status area tmux places it on (0003).
 pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Look) -> Picture {
@@ -170,7 +171,15 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 look.pill
             };
             // 2 px of air at each side; at a side where its group's contour runs, 4: 2 of the gap, 1 of the contour, 1 of air
-            let [left, top, right, bottom] = insets(shapes, g, line, col, width, look.border);
+            let [left, mut top, right, mut bottom] =
+                insets(shapes, g, line, col, width, look.border);
+            // lower than a free line's pill (its group's contour takes the room): a chosen one is 1 px, and grows 1 px into the air under
+            // that contour, out of the text rows. At 15 px in a group the text reaches the contour's own row: one row of overlap stays.
+            let low = top > half || bottom > half;
+            if chosen {
+                top = top.min(half + 1);
+                bottom = bottom.min(half + 1);
+            }
             let high = ch.saturating_sub(top + bottom);
             // chosen: the resting paper in every style, as its text is bright, inside a bright contour
             let fill = match (current, look.style, group) {
@@ -179,7 +188,7 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
                 _ => paper,
             };
             let edge = match (current, look.style, group) {
-                _ if chosen => Some((look.bright, if high < LOW { 1 } else { 2 })),
+                _ if chosen => Some((look.bright, if low || ch < SMALL { 1 } else { 2 })),
                 (false, Style::Border, Some(c)) => Some((c, 1)),
                 _ => None,
             };

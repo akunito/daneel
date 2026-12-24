@@ -575,28 +575,88 @@ fn a_chosen_pill_is_outlined_on_its_resting_ground() {
     }
 }
 
-/// A low pill (small cells) has a 1 px contour: with 2 px the contour covers the text of a 7×15 cell.
+/// The contour of a chosen pill stays out of the rows the glyphs take, in a group's line too, and leaves the group's contour whole. The rows are
+/// measured (JetBrains Mono, ascenders and digits down to the baseline; descenders reach below, where a group's own contour runs).
 #[test]
-fn a_low_chosen_pill_has_a_thin_contour() {
+fn a_chosen_contour_stays_out_of_the_text_rows() {
     let l = look();
-    let shape = [Shape::Pill {
-        line: 0,
-        col: 0,
-        width: 4,
-        slot: 0,
-        current: false,
-        chosen: true,
-    }];
-    // 4 px of the cell's height are air: 9 px of pill here, 10 the first that takes two
-    for (ch, second) in [(13, l.pill), (14, l.bright)] {
-        let p = draw(&shape, 4, 1, 7, ch, &l);
-        let y = ch / 2;
+    for (cw, ch, first, last) in [(8, 18, 4, 13), (10, 22, 5, 16), (12, 28, 7, 20)] {
+        let chosen = |line, col, slot, current| Shape::Pill {
+            line,
+            col,
+            width: 8,
+            slot,
+            current,
+            chosen: true,
+        };
+        // a group of one line, the lowest a pill gets, and a free line
+        let shapes = [
+            Shape::Group {
+                slot: 2,
+                top: 0,
+                bottom: 0,
+                col: 0,
+                width: 20,
+                open_top: false,
+                open_bottom: false,
+            },
+            chosen(0, 1, 2, false),
+            chosen(0, 10, 2, true),
+            chosen(1, 1, 0, false),
+            chosen(1, 10, 0, true),
+        ];
+        let p = draw(&shapes, 20, 2, cw, ch, &l);
+        for (line, col) in [(0, 1), (0, 10), (1, 1), (1, 10)] {
+            let y = line * ch;
+            // the columns of the pill's text: all but its blank cell at each end
+            for x in (col + 1) * cw..(col + 7) * cw {
+                for row in first..=last {
+                    assert_ne!(
+                        p.at(x, y + row),
+                        Some(l.bright),
+                        "{ch}: line {line} row {row}"
+                    );
+                }
+            }
+            let x = (col + 4) * cw;
+            let ring = |row| p.at(x, y + row) == Some(l.bright);
+            let rows: Vec<u32> = (0..ch).filter(|r| ring(*r)).collect();
+            let want = if line == 0 {
+                vec![3, ch - 4]
+            } else {
+                vec![2, 3, ch - 4, ch - 3]
+            };
+            assert_eq!(rows, want, "{ch}: line {line}");
+        }
         assert_eq!(
-            (p.at(2, y), p.at(3, y)),
-            (Some(l.bright), Some(second)),
-            "{ch}"
+            p.at(5 * cw, 2),
+            Some(l.slots[2]),
+            "{ch}: the group's contour"
         );
+        assert_eq!(p.at(5 * cw, ch - 3), Some(l.slots[2]), "{ch}: below");
     }
+    // small cells have no room for 2 px on a free line either
+    let p = draw(
+        &[Shape::Pill {
+            line: 0,
+            col: 0,
+            width: 4,
+            slot: 0,
+            current: false,
+            chosen: true,
+        }],
+        4,
+        1,
+        7,
+        15,
+        &l,
+    );
+    assert_eq!(
+        (0..15)
+            .filter(|y| p.at(14, *y) == Some(l.bright))
+            .collect::<Vec<_>>(),
+        [2, 12]
+    );
 }
 
 #[test]
