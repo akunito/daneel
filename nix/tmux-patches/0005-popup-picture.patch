@@ -26,11 +26,11 @@ stayed drawn for the picture after a popup-style change). A theme colour is reso
 through the client's table first, as the terminal gets it.
 ---
  format.c | 17 +++++++++++++
- popup.c  | 83 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
- tmux.1   | 12 +++++++---
+ popup.c  | 89 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tmux.1   | 12 ++++++---
  tmux.h   |  2 ++
- tty.c    | 63 +++++++++++++++++++++++++++++++++++-------------
- 5 files changed, 157 insertions(+), 20 deletions(-)
+ tty.c    | 63 ++++++++++++++++++++++++++++++++-------------
+ 5 files changed, 163 insertions(+), 20 deletions(-)
 
 diff --git a/format.c b/format.c
 index 400ac1c..3d6f7c7 100644
@@ -68,7 +68,7 @@ index 400ac1c..3d6f7c7 100644
  	  format_cb_client_pid
  	},
 diff --git a/popup.c b/popup.c
-index 4d6cda0..c956465 100644
+index 4d6cda0..4ec1db0 100644
 --- a/popup.c
 +++ b/popup.c
 @@ -26,10 +26,15 @@
@@ -112,7 +112,7 @@ index 4d6cda0..c956465 100644
  	c->overlay_check = popup_check_cb;
  	c->overlay_data = pd;
  
-@@ -509,6 +518,79 @@ popup_job_complete_cb(struct job *job)
+@@ -509,6 +518,85 @@ popup_job_complete_cb(struct job *job)
  		server_client_clear_overlay(pd->c);
  }
  
@@ -141,14 +141,12 @@ index 4d6cda0..c956465 100644
 + * has only its own style's, the inside's does not reach it (the box is drawn
 + * without the palette).
 + */
-+int
-+popup_paints(struct client *c)
++static int
++popup_paints_data(struct popup_data *pd)
 +{
-+	struct popup_data	*pd = c->overlay_data;
-+	int			 bg;
++	struct client	*c = pd->c;
++	int		 bg;
 +
-+	if (c->overlay_draw != popup_draw_cb || pd == NULL)
-+		return (0);
 +	bg = pd->defaults.bg;
 +	if (bg == 8)
 +		bg = pd->palette.bg;
@@ -158,6 +156,14 @@ index 4d6cda0..c956465 100644
 +	    COLOUR_DEFAULT(popup_resolve_bg(c, pd->border_cell.bg)))
 +		return (0);
 +	return (1);
++}
++
++int
++popup_paints(struct client *c)
++{
++	if (c->overlay_draw != popup_draw_cb || c->overlay_data == NULL)
++		return (0);
++	return (popup_paints_data(c->overlay_data));
 +}
 +
 +/* The status line drawn again, after the redraw that is running now. */
@@ -179,7 +185,7 @@ index 4d6cda0..c956465 100644
 +popup_check_paints(struct popup_data *pd)
 +{
 +	struct timeval	tv = { 0, 0 };
-+	int		paints = popup_paints(pd->c);
++	int		paints = popup_paints_data(pd);
 +
 +	if (paints == pd->paints)
 +		return;
@@ -192,11 +198,11 @@ index 4d6cda0..c956465 100644
  int
  popup_present(struct client *c)
  {
-@@ -664,5 +746,6 @@ popup_display(int flags, enum box_lines lines, struct cmdq_item *item, u_int px,
+@@ -664,5 +752,6 @@ popup_display(int flags, enum box_lines lines, struct cmdq_item *item, u_int px,
  
  	server_client_set_overlay(c, 0, popup_check_cb, popup_mode_cb,
  	    popup_draw_cb, popup_key_cb, popup_free_cb, popup_resize_cb, pd);
-+	pd->paints = popup_paints(c);
++	pd->paints = popup_paints_data(pd);
  	return (0);
  }
 diff --git a/tmux.1 b/tmux.1

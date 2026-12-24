@@ -15,7 +15,7 @@ rustfmt 1.97.1
 shellcheck 0.11.0
 tmux 3.8a
 tmux-next 3.8
-tmux-patches 0001-status-lines-13:e14dffaf6d89 0002-mouse-move-status:da2b926b54fe 0003-status-picture:d6d4ed1e13ec 0004-client-picture-format:36c550db87e4 0005-popup-picture:6378f1356c26
+tmux-patches 0001-status-lines-13:e14dffaf6d89 0002-mouse-move-status:da2b926b54fe 0003-status-picture:d6d4ed1e13ec 0004-client-picture-format:36c550db87e4 0005-popup-picture:b98eea163398
 tmux-resurrect unstable-2022-05-01
 toml-test 2.2.0
 util-linux 2.42.2
