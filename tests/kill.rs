@@ -887,12 +887,17 @@ fn respawning_a_tab_of_two_panes_keeps_the_server_and_its_first_pane() {
 
 /// The negative, a fact of the supported tmux: the bare command ends the server, on a server of tmux's own settings with a client looking at
 /// the tab (the same with Daneel's configuration loaded did not end in one builder's runs: a fact of the plain server is what is pinned).
-/// When this fails, the tmux in use has the repair (3.8b), and Respawn may go back to respawn-window.
+/// The tmux with our patch 0006 (upstream's repair, nix/tmux-patches/README.md) keeps its server and the tab's one new pane. Respawn stays as
+/// it is either way: Daneel runs on a stock 3.8a too.
 #[test]
 fn a_bare_respawn_window_ends_this_tmux_server() {
     if std::env::var_os("DANEEL_TMUX_CONF").is_none() {
         return;
     }
+    let repaired = std::env::var("DANEEL_TMUX_PATCHES")
+        .unwrap_or_default()
+        .split(' ')
+        .any(|p| p == "0006-respawn-window-stale-panes");
     let here = daneel_lab::Server::start("respawnbare-in");
     here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
     let made = here.ok(&["new-window", "-P", "-F", "#{window_id}", "exec cat"]);
@@ -903,6 +908,16 @@ fn a_bare_respawn_window_ends_this_tmux_server() {
     out.ok(&["respawn-pane", "-k", "-t", "lab:0", &attach]);
     here.wait(&["list-clients", "-F", "#{window_id}"], |t| t.trim() == w);
     let _ = here.tmux(&["respawn-window", "-k", "-t", &w]);
+    if repaired {
+        // the client draws after it: a marker in the status line, seen on the outer screen
+        here.ok(&["set-option", "-g", "status-left", "RESPAWNED "]);
+        out.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+            t.contains("RESPAWNED")
+        });
+        let panes = here.ok(&["list-panes", "-t", &w, "-F", "#{pane_id}"]);
+        assert_eq!(panes.lines().count(), 1, "{panes}");
+        return;
+    }
     daneel_lab::until(
         "the server gone",
         Duration::from_secs(5),
