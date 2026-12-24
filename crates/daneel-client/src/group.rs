@@ -928,19 +928,40 @@ fn renamed_in(kept: &str, old: &str, new: &str) -> String {
     out
 }
 
-/// Two windows of one session, each `$S:@N`, take each other's place; the current tab stays the one it was.
+/// The group `old`, named as `group ls` lists it, renamed.
+pub fn rename_named(config: &Config, old: &str, new: &str) -> Result<(), Error> {
+    checked(old)?;
+    let (_, groups) = read(config)?;
+    let member = groups.iter().find(|g| g.1 == old).map(|g| g.0.as_str());
+    let member = member.ok_or_else(|| Error::new(Code::PaneGone, "there is no such group"))?;
+    rename(config, member, new)
+}
+
+/// Two windows of one session, each `$S:@N` or `@N`, take each other's place; the current tab stays the one it was. Of one group, or both of
+/// none: the groups' tabs stand together.
 pub fn swap(config: &Config, one: &str, other: &str) -> Result<(), Error> {
-    let bad = || usage("swap takes two windows, $S:@N");
-    let parts = |w: &str| {
-        w.split_once(':')
-            .filter(|(s, id)| number_after('$', s) && number_after('@', id))
-            .map(|(s, _)| s.to_owned())
-            .ok_or_else(bad)
+    let at = |w: &str| {
+        let (id, session) = window_of(config, Some(w))?;
+        let session = match session {
+            Some(s) => s,
+            None => tmux(
+                config,
+                &["display-message", "-p", "-t", &id, "#{session_id}"],
+            )?
+            .trim()
+            .to_owned(),
+        };
+        Ok::<_, Error>((session, id))
     };
-    let session = parts(one)?;
-    if parts(other)? != session {
-        return Err(bad());
+    let ((session, first), (also, second)) = (at(one)?, at(other)?);
+    if session != also {
+        return Err(usage("swap takes two windows of one session"));
     }
+    let mut groups = own_groups(config, &[&first, &second]).map_err(|_| gone())?;
+    if groups.remove(&first) != groups.remove(&second) {
+        return Err(usage("swap takes two tabs of one group, or of none"));
+    }
+    let (one, other) = (format!("{session}:{first}"), format!("{session}:{second}"));
     let target = format!("{session}:");
     let current = tmux(
         config,
@@ -951,9 +972,9 @@ pub fn swap(config: &Config, one: &str, other: &str) -> Result<(), Error> {
         "swap-window",
         "-d",
         "-s",
-        one,
+        &one,
         "-t",
-        other,
+        &other,
         ";",
         "select-window",
         "-t",

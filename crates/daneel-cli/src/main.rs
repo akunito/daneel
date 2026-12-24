@@ -28,6 +28,8 @@ usage: daneel [--json] [--config FILE] COMMAND
   group set NAME [WINDOW…] tabs of this tmux in a group, moved after the group's last tab; WINDOW: @ and its number (default: the current one);
                           NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
   group clear [WINDOW…]   take the tabs out of their groups
+  group rename NAME NEW   the group's tabs under another name, its colour and fold with them
+  group swap WINDOW WINDOW  two tabs of one group (or of none) take each other's place
   group ls                the groups of this tmux and their tabs (--json too)
   group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
@@ -1468,6 +1470,8 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
     match *words {
         ["set", name, ref windows @ ..] => group::set(&load(a)?, name, windows).map(|()| done()),
         ["clear", ref windows @ ..] => group::clear(&load(a)?, windows).map(|()| done()),
+        ["rename", old, new] => group::rename_named(&load(a)?, old, new).map(|()| done()),
+        ["swap", one, other] => group::swap(&load(a)?, one, other).map(|()| done()),
         ["colour", name, slot] => group::colour(&load(a)?, name, slot).map(|()| done()),
         ["fold", name] => group::fold(&load(a)?, name, true).map(|()| done()),
         ["unfold", name] => group::fold(&load(a)?, name, false).map(|()| done()),

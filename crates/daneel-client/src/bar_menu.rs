@@ -9,7 +9,12 @@
 //! A group's own items (Select its tabs, Fold, Rename…, Colour ▸) are on its name's menu only. Swap the two is greyed for two tabs of
 //! different groups: the bar orders by group first, so they cannot trade places.
 //!
-//! Still to come: Close… and Restart… in these menus, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves and joins the dragged tab alone.
+//! Opening one takes four calls of tmux before display-menu (the client; the tabs; their groups, one more for each 100 tabs; the selection), as
+//! do Put in group ▸'s three and Colour ▸'s four: processes a click, none a frame. Not timed.
+//!
+//! Still to come, of what the owner asked for: Send a message…, Snooze, Export as ▸, Restart the agents…, Kill…, Show side by side in one tab,
+//! Close…, the same menus by keyboard and in the panel, and a drop of a chosen tab moving the whole selection: a drop (nix/tmux/drag.nix) moves
+//! and joins the dragged tab alone.
 
 use crate::group::Looks;
 use crate::line::{ShellLine, TmuxLine, Value};
@@ -192,19 +197,20 @@ fn counted(label: &str, some: usize, all: usize) -> String {
     }
 }
 
-/// A prompt whose answer a verb takes from the variable; `asks` holds numbers only.
-fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32]) -> TmuxLine {
+/// A prompt whose answer a verb takes from the variable; `asks` holds numbers only. `typed`: a window whose group's name is there already.
+fn prompt(r: &Reach, asks: &str, head: &str, ids: &[u32], typed: Option<u32>) -> TmuxLine {
     let env = [
         ("DANEEL_CLIENT", Value::Format("#{client_name}")),
         ("DANEEL_PROMPTED", Value::Format("#{client_pid}")),
     ];
-    TmuxLine::prompt(
-        None,
-        ("", asks),
-        (NAMED, Value::Format("#{client_pid}")),
-        &env,
-        &r.words(&[head], ids),
-    )
+    let into = (NAMED, Value::Format("#{client_pid}"));
+    let line = r.words(&[head], ids);
+    // tmux puts nothing between the question and what is typed
+    let asks = format!("{asks} ");
+    match typed {
+        Some(window) => TmuxLine::prompt_group(window, &asks, into, &env, &line),
+        None => TmuxLine::prompt(None, ("", &asks), into, &env, &line),
+    }
 }
 
 /// The items that only a group's name has; `ids`: its tabs.
@@ -233,7 +239,13 @@ fn group_items(r: &Reach, name: &str, ids: &[u32], chosen: &[u32], looks: &Looks
     out.push(item(
         text::RENAME_GROUP.get().to_owned(),
         "r",
-        prompt(r, text::RENAME_PROMPT.get(), "renamed", ids),
+        prompt(
+            r,
+            text::RENAME_PROMPT.get(),
+            "renamed",
+            ids,
+            ids.first().copied(),
+        ),
     ));
     out.push(item(
         text::GROUP_COLOUR.get().to_owned(),
@@ -290,7 +302,7 @@ pub fn menu(
         entries.push(item(
             counted(text::JOIN_GROUPS.get(), of_them.len(), ids.len()),
             "i",
-            prompt(r, &asks, "named", &of_them),
+            prompt(r, &asks, "named", &of_them, of_them.first().copied()),
         ));
         // one window of each that is open
         let open: Vec<u32> = groups
@@ -379,7 +391,7 @@ pub fn add_menu(tabs: &[Tab], targets: &[&Tab], rows: usize, r: &Reach) -> Menu 
     entries.push(item(
         new.get().to_owned(),
         "n",
-        prompt(r, &asks, "named", &ids),
+        prompt(r, &asks, "named", &ids, None),
     ));
     Menu {
         title: text::PUT_TITLE.fill(&[&what]).to_string(),

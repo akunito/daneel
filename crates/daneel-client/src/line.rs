@@ -149,8 +149,34 @@ impl TmuxLine {
         env: &[(&str, Value)],
         line: &ShellLine,
     ) -> Self {
+        let shown = expanded(&shown.replace('%', "%%"), PROMPT_EXPANSIONS);
+        Self::prompt_with(client, (&shown, asks), into, env, line)
+    }
+
+    /// A menu item's `prompt` with the group of the window `@window` already typed: a format reads it as the prompt opens, so no name is in
+    /// the command.
+    pub(crate) fn prompt_group(
+        window: u32,
+        asks: &str,
+        into: (&str, Value),
+        env: &[(&str, Value)],
+        line: &ShellLine,
+    ) -> Self {
+        let name = format!("#{{W:#{{?#{{==:#{{window_id}},@{window}}},#{{@daneel_group}},}}}}");
+        // the item's expansion leaves it for the prompt's own
+        Self::prompt_with(None, (&expanded(&name, 1), asks), into, env, line)
+    }
+
+    /// `shown`: as tmux is to get it.
+    fn prompt_with(
+        client: Option<&str>,
+        (shown, asks): (&str, &str),
+        into: (&str, Value),
+        env: &[(&str, Value)],
+        line: &ShellLine,
+    ) -> Self {
         // the prompt's own expansion of -I and -p, and that of the way to it; its template has none of its own, but its run-shell has
-        let n = 2;
+        let n = PROMPT_EXPANSIONS;
         let mut name = into.0.to_owned();
         match into.1 {
             Value::Text(t) => name.push_str(t),
@@ -172,13 +198,16 @@ impl TmuxLine {
         let _ = write!(
             s,
             "-l -I {} -p {} {}",
-            word(&expanded(&shown.replace('%', "%%"), n)),
+            word(shown),
             word(&drawn(&asks.replace('%', "%%"), n)),
             word(&template)
         );
         TmuxLine(s)
     }
 }
+
+/// How often a prompt's -I and -p are expanded on their way to the screen.
+const PROMPT_EXPANSIONS: u32 = 2;
 
 /// `NAME='…' … LINE`, silent, and never a failure to tmux; its text expanded `n` times, a format in it by the first.
 fn quiet(env: &[(&str, Value)], line: &ShellLine, n: u32) -> String {

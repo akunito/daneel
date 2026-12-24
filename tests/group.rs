@@ -864,3 +864,29 @@ fn more_tabs_than_one_command_list_holds_are_refused_with_the_number() {
     d.done(&[&["group", "set", &name], &ids[..most]].concat());
     assert_eq!(d.tabs().matches(':').count(), most);
 }
+
+/// What the bar's menus do has its verbs: several windows in one `set` or `clear`, a group renamed by its name, two tabs swapped.
+#[test]
+fn the_menus_verbs_work_from_the_command_line() {
+    if !tmux_present() {
+        return;
+    }
+    let d = Desk::new("grpverbs");
+    let (b, c, d_, e) = (d.id("b"), d.id("c"), d.id("d"), d.id("e"));
+    d.done(&["group", "set", "api", &b, &e]);
+    assert_eq!(d.tabs(), "a* b:api e:api c d");
+    d.done(&["group", "rename", "api", "web"]);
+    assert_eq!(d.tabs(), "a* b:web e:web c d");
+    d.done(&["group", "swap", &b, &e]);
+    assert_eq!(d.tabs(), "a* e:web b:web c d");
+    d.done(&["group", "swap", &c, &d_]);
+    assert_eq!(d.tabs(), "a* e:web b:web d c");
+    // two groups' tabs cannot trade places
+    let out = d.daneel(&["group", "swap", &b, &c]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(d.tabs(), "a* e:web b:web d c");
+    let out = d.daneel(&["group", "rename", "api", "ui"]);
+    assert_ne!(out.status.code(), Some(0));
+    d.done(&["group", "clear", &b, &e]);
+    assert_eq!(d.tabs(), "a* e b d c");
+}

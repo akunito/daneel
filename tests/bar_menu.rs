@@ -351,6 +351,9 @@ fn a_groups_menu_selects_folds_colours_and_renames_it() {
     right_click(&d, "▾ web");
     opened(&d, "web group · 2 tabs");
     key(&d, "Rename…", "r");
+    // the name is there to be changed
+    d.out
+        .press_when("lab:0", "rename the group to › web", &["C-u"]);
     d.out
         .press_when("lab:0", "rename the group to ›", &["-l", "ui side"]);
     d.out.press_when("lab:0", "ui side", &["Enter"]);
@@ -416,6 +419,8 @@ fn two_tabs_swap_two_groups_join_or_fold_and_a_done_tab_is_seen() {
     right_click(&d, "▸ api");
     opened(&d, "4 tabs · 2 whole groups");
     key(&d, "Join the groups into one…", "i");
+    d.out
+        .press_when("lab:0", "join 2 groups into › api", &["C-u"]);
     d.out
         .press_when("lab:0", "join 2 groups into ›", &["-l", "all"]);
     d.out.press_when("lab:0", "all", &["Enter"]);
