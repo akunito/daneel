@@ -9,8 +9,15 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// The palette values bar.nix hands over in `@daneel_pic`, in this order: status, pill, ground, the current tab's paper, the eight group
-/// colours, their eight tints, and the contour of a chosen pill.
-pub const COLOURS: usize = 21;
+/// colours, their eight tints, the contour of a chosen pill and the empty slot of a held tab.
+pub const COLOURS: usize = 22;
+
+/// What a client does with a tab, for its picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flags {
+    pub chosen: bool,
+    pub lifted: bool,
+}
 
 /// What a frame needs that the layout does not say: the colours and the three settings the service pushes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,6 +27,7 @@ pub struct Paint {
     ground: Rgba,
     current: Rgba,
     bright: Rgba,
+    slot: Rgba,
     slots: [Rgba; 9],
     tints: [Rgba; 9],
     style: Style,
@@ -58,6 +66,7 @@ impl Paint {
             ground: c[2],
             current: c[3],
             bright: c[20],
+            slot: c[21],
             slots,
             tints,
             style: Style::of(style),
@@ -74,6 +83,7 @@ impl Paint {
             ground: self.ground,
             current: self.current,
             bright: self.bright,
+            slot: self.slot,
             slots: self.slots,
             tints: self.tints,
             style: self.style,
@@ -89,14 +99,14 @@ impl Paint {
 /// (its pills or its header) is that group's block, across the whole line, as the cells' `fill`; consecutive shown lines of one group are
 /// one block, open where the group goes on past the lines shown. Folded entries are pills of a cell's width, of no group's colour. A view
 /// that this client hides (`hidden`, by its id) is drawn by no cell, its blank neither: the pills after it on its line come that much left.
-/// `chosen`: the tabs that this client has chosen (select.rs).
+/// `flags`: whether the picture's client has chosen a tab (select.rs), and whether it holds it.
 pub fn shapes(
     layout: &Layout,
     form: Form,
     cols: u16,
     current: Option<u32>,
     hidden: &dyn Fn(u32) -> bool,
-    chosen: &dyn Fn(u32) -> bool,
+    flags: &dyn Fn(u32) -> Flags,
     out: &mut Vec<Shape>,
 ) {
     out.clear();
@@ -143,6 +153,7 @@ pub fn shapes(
             }
             continue;
         }
+        let Flags { chosen, lifted } = flags(p.id);
         out.push(Shape::Pill {
             line,
             // one blank before every pill (bar_layout: `@daneel_gcol` is the column plus one)
@@ -150,7 +161,8 @@ pub fn shapes(
             width: p.width,
             slot: p.slot,
             current: Some(p.id) == current,
-            chosen: chosen(p.id),
+            chosen,
+            lifted,
         });
     }
     for k in 0..rows {
@@ -167,6 +179,7 @@ pub fn shapes(
                     slot: 0,
                     current: false,
                     chosen: false,
+                    lifted: false,
                 });
             }
         }
@@ -174,7 +187,7 @@ pub fn shapes(
 }
 
 /// Moved when daneel-picture draws the same shapes otherwise: frames that are there are drawn again.
-const DRAWING: u32 = 1;
+const DRAWING: u32 = 2;
 
 /// One client's picture: `cols` × `lines` cells (its width and every status line) of `cw` × `ch` pixels.
 pub struct Frame<'a> {
@@ -356,7 +369,15 @@ mod tests {
         let tabs = [tab(0, None), tab(1, Some("api")), tab(2, Some("api"))];
         let l = laid(&tabs, 119, 4, 0);
         let mut s = Vec::new();
-        shapes(&l, Form::Side, 120, Some(0), &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Side,
+            120,
+            Some(0),
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         assert_eq!(
             s,
             [
@@ -376,6 +397,7 @@ mod tests {
                     slot: 0,
                     current: true,
                     chosen: false,
+                    lifted: false,
                 },
                 Shape::Pill {
                     line: 1,
@@ -384,6 +406,7 @@ mod tests {
                     slot: 2,
                     current: false,
                     chosen: false,
+                    lifted: false,
                 },
                 Shape::Pill {
                     line: 1,
@@ -392,11 +415,20 @@ mod tests {
                     slot: 2,
                     current: false,
                     chosen: false,
+                    lifted: false,
                 },
             ]
         );
         // the form off draws no block: the cells' lines are not the group's there
-        shapes(&l, Form::Off, 120, Some(0), &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Off,
+            120,
+            Some(0),
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         assert!(s.iter().all(|x| matches!(x, Shape::Pill { .. })), "{s:?}");
     }
 
@@ -408,7 +440,15 @@ mod tests {
         let l = laid(&tabs, 60, 2, 2);
         assert_eq!((l.top, l.rows), (2, 2), "{:?}", l.lines);
         let mut s = Vec::new();
-        shapes(&l, Form::Side, 61, None, &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Side,
+            61,
+            None,
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         let Shape::Group {
             top,
             bottom,
@@ -440,7 +480,15 @@ mod tests {
         assert_eq!(s.len() - 1, l.pills().filter(|p| p.shown.is_some()).count());
         // from the top: closed above, open below
         let l = laid(&tabs, 60, 2, 0);
-        shapes(&l, Form::Side, 61, None, &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Side,
+            61,
+            None,
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         let g = s.iter().find(|x| matches!(x, Shape::Group { .. })).copied();
         assert_eq!(
             g,
@@ -473,11 +521,22 @@ mod tests {
             120,
             Some(1),
             &|_| false,
-            &|id| id != 2,
+            &|id| Flags {
+                chosen: id != 2,
+                lifted: false,
+            },
             &mut s,
         );
         assert_eq!(chosen(&s), [true, false, true], "{s:?}");
-        shapes(&l, Form::Off, 120, Some(1), &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Off,
+            120,
+            Some(1),
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         assert_eq!(chosen(&s), [false, false, false], "{s:?}");
     }
 
@@ -498,7 +557,10 @@ mod tests {
                 Rgba(19, 0, 0, 255)
             )
         );
-        assert_eq!((COLOURS, p.bright), (21, Rgba(20, 0, 0, 255)));
+        assert_eq!(
+            (COLOURS, p.bright, p.slot),
+            (22, Rgba(20, 0, 0, 255), Rgba(21, 0, 0, 255))
+        );
         assert_eq!(
             (p.style, p.tinted, p.border),
             (Style::Fill, false, true),
@@ -614,7 +676,15 @@ mod tests {
         let tabs = [tab(0, None), tab(1, None), tab(2, None)];
         let l = laid(&tabs, 119, 4, 0);
         let mut s = Vec::new();
-        shapes(&l, Form::Side, 120, None, &|_| false, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Side,
+            120,
+            None,
+            &|_| false,
+            &|_| Flags::default(),
+            &mut s,
+        );
         let cols: Vec<u16> = s
             .iter()
             .filter_map(|x| {
@@ -630,7 +700,15 @@ mod tests {
         } else {
             panic!("{s:?}")
         };
-        shapes(&l, Form::Side, 120, None, &|id| id == 1, &|_| false, &mut s);
+        shapes(
+            &l,
+            Form::Side,
+            120,
+            None,
+            &|id| id == 1,
+            &|_| Flags::default(),
+            &mut s,
+        );
         let hid: Vec<u16> = s
             .iter()
             .filter_map(|x| {

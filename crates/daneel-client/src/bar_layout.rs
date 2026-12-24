@@ -149,7 +149,7 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         s("display-message"),
         s("-p"),
         format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}",
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}\t#{{?#{{DND_L}},#{{DND_C}},}}\t#{{DND_S}}",
             crate::group::KEPT
         ),
         s(";"),
@@ -232,6 +232,9 @@ struct Read<'a> {
     sent: &'a str,
     /// `DANEEL_SEL`: what each client has chosen (select.rs), for its picture.
     selected: &'a str,
+    /// The client that holds a tab in a drag, and that tab's id.
+    holder: &'a str,
+    held: &'a str,
     /// `ROOM`, where known.
     room: Option<u16>,
     /// The room is to be asked: unknown, and `bar.rows_max` over what a stock server draws.
@@ -277,7 +280,8 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     .ok()
                     .filter(|r| [STOCK_ROOM, PATCHED_ROOM].contains(r));
                 (read.at, read.settings, read.kept) = (at, settings, kept);
-                let [colours, style, tinted, border, sent, selected] = fields(&mut f);
+                let [colours, style, tinted, border, sent, selected, holder, held] = fields(&mut f);
+                (read.holder, read.held) = (holder, held);
                 read.paint = crate::picture::Paint::of(colours, style, tinted, border);
                 read.sent = sent;
                 read.selected = selected;
@@ -823,13 +827,19 @@ fn plan_sized(
                 } else {
                     crate::select::parse(read.selected, c.name).chosen
                 };
+                let lifted = (read.holder == c.name)
+                    .then(|| read.held.trim_start_matches('@').parse().ok())
+                    .flatten();
                 crate::picture::shapes(
                     &layout,
                     read.form,
                     c.width,
                     current,
                     &hides,
-                    &|id| chosen.contains(&id),
+                    &|id| crate::picture::Flags {
+                        chosen: chosen.contains(&id),
+                        lifted: lifted == Some(id),
+                    },
                     &mut shapes,
                 );
                 let frame = crate::picture::Frame {

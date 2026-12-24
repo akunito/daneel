@@ -385,6 +385,7 @@ fn look() -> Look {
         ground: Rgba(20, 24, 31, 255),
         current: Rgba(130, 170, 255, 255),
         bright: Rgba(250, 250, 250, 255),
+        slot: Rgba(43, 35, 66, 255),
         slots,
         tints,
         style: Style::Neutral,
@@ -402,6 +403,7 @@ fn pill(line: u16, col: u16, width: u16, slot: u8, current: bool) -> Shape {
         slot,
         current,
         chosen: false,
+        lifted: false,
     }
 }
 
@@ -490,6 +492,38 @@ fn a_group_has_its_contour_and_opaque_ground_and_stays_open_where_the_scroll_cut
 }
 
 #[test]
+fn a_held_tabs_slot_stays_inside_the_contour() {
+    let (cw, ch) = (9, 22);
+    let l = look();
+    let g = l.slots[3];
+    let group = Shape::Group {
+        slot: 3,
+        top: 0,
+        bottom: 0,
+        col: 0,
+        width: 24,
+        open_top: false,
+        open_bottom: false,
+    };
+    let tab = |col, lifted| Shape::Pill {
+        line: 0,
+        col,
+        width: 10,
+        slot: 3,
+        current: false,
+        lifted,
+        chosen: false,
+    };
+    let p = draw(&[group, tab(1, true)], 24, 1, cw, ch, &l);
+    let x = 5 * cw;
+    assert_eq!(p.at(x, ch / 2), Some(l.slot));
+    // the contour above and below is whole, with a pixel of air inside it
+    for (y, is) in [(2, g), (3, l.tints[3]), (ch - 4, l.tints[3]), (ch - 3, g)] {
+        assert_eq!(p.at(x, y), Some(is), "({x}, {y})");
+    }
+}
+
+#[test]
 fn the_pill_styles() {
     let (cw, ch) = (9, 22);
     let mut l = look();
@@ -552,6 +586,7 @@ fn a_chosen_pill_is_outlined_on_its_resting_ground() {
         slot,
         current,
         chosen: true,
+        lifted: false,
     };
     let mut l = look();
     for style in [Style::Neutral, Style::Fill, Style::Border, Style::Bare] {
@@ -588,6 +623,7 @@ fn a_chosen_contour_stays_out_of_the_text_rows() {
             slot,
             current,
             chosen: true,
+            lifted: false,
         };
         // a group of one line, the lowest a pill gets, and a free line
         let shapes = [
@@ -644,6 +680,7 @@ fn a_chosen_contour_stays_out_of_the_text_rows() {
             slot: 0,
             current: false,
             chosen: true,
+            lifted: false,
         }],
         4,
         1,

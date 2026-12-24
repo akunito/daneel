@@ -7,6 +7,8 @@
 
 #[path = "support/desk.rs"]
 mod desk;
+#[path = "support/png.rs"]
+mod png;
 
 use desk::{Desk, READY, SEE, desk};
 
@@ -1473,8 +1475,8 @@ fn held_and_painted(d: &Desk) -> Vec<bool> {
     painted(d, &[rest, hole, delta, carried])
 }
 
-/// Where the bar has its picture, a drag leaves a resting tab's paper to it as at rest; only the hole, the target and the carried pill are
-/// cells.
+/// Where the bar has its picture, a drag leaves a resting tab's paper to it as at rest, and the held tab's empty slot too; only the target
+/// and the carried pill are cells.
 #[test]
 fn a_held_drag_leaves_the_resting_tabs_to_the_picture() {
     if !draws_pictures() {
@@ -1487,11 +1489,68 @@ fn a_held_drag_leaves_the_resting_tabs_to_the_picture() {
     d.out.wait(&SEE, |t| t.contains("foxtrot"));
     let rest = d.at("1 alpha");
     assert_eq!(painted(&d, &[rest]), [false], "at rest");
-    assert_eq!(held_and_painted(&d), [false, true, true, true]);
+    assert_eq!(held_and_painted(&d), [false, false, true, true]);
 }
 
-/// The empty capsule a held tab leaves has its ends as a resting pill's: on the line's own ground (`bg=default`), which the picture shows
-/// through where there is one. They were the status colour, two squares painted over the picture on every line.
+/// The frame the client was last sent.
+fn frame(d: &Desk) -> png::Frame {
+    fn find(dir: &std::path::Path, end: &str) -> Option<std::path::PathBuf> {
+        std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+            let path = e.path();
+            if path.is_dir() {
+                find(&path, end)
+            } else {
+                path.to_string_lossy().ends_with(end).then_some(path)
+            }
+        })
+    }
+    let sent = d.here.ok(&["show-options", "-gv", "@daneel_pics"]);
+    let key = sent.trim().rsplit('=').next().expect("a key");
+    let file = find(d.here.root(), &format!("-{key}.png")).expect("the frame's file");
+    png::Frame::read(&std::fs::read(file).expect("read"))
+}
+
+/// The cell `at` (counted from 1) of the grid is in the picture what `middle` says, with the contour of `tab`'s group whole above and below
+/// it, and no ground of its own in the cells, which would cover them.
+fn inside_the_contour(d: &Desk, at: (usize, usize), tab: &str, middle: usize) {
+    let colours = d.here.ok(&["show-options", "-gv", "@daneel_pic"]);
+    let colours: Vec<&str> = colours.split_whitespace().collect();
+    let slot: usize = option(d, tab, "@daneel_gslot")
+        .trim()
+        .parse()
+        .expect("a slot");
+    let status: usize = d
+        .here
+        .ok(&["show-options", "-v", "status"])
+        .trim()
+        .parse()
+        .expect("lines");
+    daneel_lab::until(
+        "the picture has it",
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(50),
+        || {
+            let f = frame(d);
+            let (cw, ch) = (f.width / 120, f.height / status);
+            let (x, top) = ((at.0 - 1) * cw + cw / 2, (at.1 - 1 - (40 - status)) * ch);
+            let got = [
+                f.at(x, top + 2),
+                f.at(x, top + ch / 2),
+                f.at(x, top + ch - 3),
+            ];
+            let contour = colours[3 + slot];
+            let want = [contour, colours[middle], contour];
+            let painted = painted(d, &[at]);
+            if got == want && painted == [false] {
+                Ok(())
+            } else {
+                Err(format!("{got:?} for {want:?}, painted {painted:?}"))
+            }
+        },
+    );
+}
+
+/// The empty capsule a held tab leaves is the picture's, inside its group's contour: cells with a ground there covered it.
 #[test]
 fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     if !draws_pictures() {
@@ -1512,28 +1571,10 @@ fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     );
     // over web's delta, a held api tab says it joins web
     d.out.wait(&SEE, |t| t.contains("release joins web"));
-    let seen = d.out.ok(&["capture-pane", "-p", "-e", "-N", "-t", "lab:0"]);
-    let rows = daneel_lab::parse_capture(&seen, 120, 40);
-    let row = &rows[hole.1 - 1];
-    let middle = row[hole.0 - 1].style.bg;
-    let (mut left, mut right) = (hole.0 - 1, hole.0 - 1);
-    while left > 0 && row[left - 1].style.bg == middle {
-        left -= 1;
+    // the capsule's end and its middle
+    for dx in [0, 8] {
+        inside_the_contour(&d, (hole.0 + dx, hole.1), "bravo", 20);
     }
-    while right + 1 < row.len() && row[right + 1].style.bg == middle {
-        right += 1;
-    }
-    assert!(
-        left >= 1 && right + 1 < row.len(),
-        "the capsule's middle: {left}..{right}"
-    );
-    // counted from 1, as `painted` has them
-    let ends = [(left, hole.1), (right + 2, hole.1)];
-    assert_eq!(
-        painted(&d, &ends),
-        [false, false],
-        "the capsule's ends at {ends:?}"
-    );
 }
 
 #[test]

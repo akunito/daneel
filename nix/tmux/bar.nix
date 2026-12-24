@@ -624,7 +624,7 @@ in
   lines = [
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
     # what the picture is drawn in, the cells' own colours (picture.rs COLOURS): status, pill, ground, the current tab, the group colours, their tints
-    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright ])}"''
+    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright slot ])}"''
     # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
     # and with them: the same)
     ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''

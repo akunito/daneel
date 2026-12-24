@@ -50,7 +50,10 @@ let
   # the old slot 8 → 4 → 1 cells of 8 (ease-out) while the new one opens as much at the caret
   capW = "#{?${settling},#{?${same (var "SE") "2"},${half (var "W")},#{?${same (var "SE") "3"},#{e|/|:${var "W"},8},${var "W"}}},${var "W"}}";
   newW = diff (var "W") capW;
-  capsule = capsuleOf capW;
+  # Where the picture is, the held tab's empty slot is its (the cells' ground would cover the group's contour); the settle's shrinking one
+  # is cells, for its three frames.
+  # (not settling, capW is the tab's width: named so, as the drag's tab is near its 8191 bytes)
+  capsule = "#{?#{&&:#{client_picture},#{!:${settling}}},${pad (var "W")},${capsuleOf capW}}";
   # P: the place it would land, as the index of the tab it would be before. Either side of its own place is no move.
   stays = "#{||:${same (var "P") (var "I")},${same (var "P") (sum (var "I") "1")}}";
   caretAt = p: "#{&&:${same (var "P") p},#{?#{||:#{||:${stays},${var "T"}},${var "SE"}},0,1}}"; # no caret while a tab is the target, nor after the release
@@ -171,6 +174,9 @@ let
   # over a pane, and where a release takes or leaves a group: a tab near the right edge would else say nothing of it
   hintLeft = { on = "#{&&:#{||:${var "A"},${var "GW"}},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
 
+  # the layout for the pictures, one running and at most one waiting (the wheel's)
+  relaid = ''run-shell -b "#{@daneel_rows} wheel"'';
+
   # ---- done ----
   # There may be none any more: it goes by itself, so that a release that never comes leaves nothing.
   shadowIs = "#{S:#{W:#{P:#{?${same "#{pane_id}" (var "H")},1,}}}}";
@@ -187,7 +193,7 @@ let
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
   # ranges, so that the next press is on no tab (measured, one in three).
-  reset = ''${noShadow} ; ${unset over} ; refresh-client -S'';
+  reset = ''${noShadow} ; ${unset over} ; if -F "#{@daneel_rows}" { ${relaid} } ; refresh-client -S'';
   # after a release that plays: what the frames do not read goes, the rest stays until the fourth
   keep = ''${noShadow} ; ${unset [ "O" "T" "Z" "A" "J" ]} ; refresh-client -S'';
   ends = ''if -F "${var "SE"}" { ${keep} } { ${reset} }'';
@@ -242,6 +248,8 @@ let
   lift = lib.concatStringsSep " ; " [
     ''if -F "${gaps}" { move-window -r }''
     (set "I" "#{W:#{?${isSource},#{window_index},}}") (set "P" (var "I")) (set "L" "1")
+    # the picture draws the empty slot
+    ''if -F "#{client_picture}" { ${relaid} }''
   ];
 
   place = "#{s/^.//:mouse_status_range}";
@@ -340,6 +348,7 @@ let
     (do "refresh-client -S -t '${var "FC"}'")
     # and the rest, unless a press meanwhile began another drag (S): that one's are its own
     ''if -F "${not (var "S")}" { ${unset over} }''
+    ''if -F "#{@daneel_rows}" { ${relaid} }''
     (unset copies)
   ]} }'';
   finishNow = ''if -F "${var "SE"}" { ${bump} ; run-shell -C '#{@daneel_drag_finish}' }'';

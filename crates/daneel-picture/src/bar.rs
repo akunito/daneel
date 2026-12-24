@@ -21,6 +21,8 @@ pub enum Shape {
         current: bool,
         /// Chosen by the picture's client (select.rs): the resting paper with a bright contour.
         chosen: bool,
+        /// Held by a drag: the empty slot it left.
+        lifted: bool,
     },
     /// A group's lines from its `top` to its `bottom` shown line, across `col`..`col + width`; `open_*`: cut by the scroll at that side,
     /// drawn open there.
@@ -72,6 +74,8 @@ pub struct Look {
     pub current: Rgba,
     /// The contour of a chosen pill.
     pub bright: Rgba,
+    /// The empty slot of a held tab.
+    pub slot: Rgba,
     /// Each group slot's colour and its tint, 1 to 8 (index 0 unused).
     pub slots: [Rgba; 9],
     pub tints: [Rgba; 9],
@@ -163,6 +167,7 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             slot: g,
             current,
             chosen,
+            lifted,
         } = s
         {
             let group = of(&look.slots, g);
@@ -177,6 +182,8 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             // lower than a free line's pill (its group's contour takes the room): a chosen one is 1 px, and grows 1 px into the air under
             // that contour, out of the text rows. At 15 px in a group the text reaches the contour's own row: one row of overlap stays.
             let low = top > half || bottom > half;
+            // a held tab is the slot it left, chosen or not
+            let chosen = chosen && !lifted;
             if chosen {
                 top = top.min(half + 1);
                 bottom = bottom.min(half + 1);
@@ -184,11 +191,13 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             let high = ch.saturating_sub(top + bottom);
             // chosen: the resting paper in every style, as its text is bright, inside a bright contour
             let fill = match (current, look.style, group) {
+                _ if lifted => look.slot,
                 (true, _, _) => look.current,
                 (false, Style::Fill, Some(c)) if !chosen => c,
                 _ => paper,
             };
             let edge = match (current, look.style, group) {
+                _ if lifted => None,
                 _ if chosen => Some((look.bright, if low || ch < SMALL { 1 } else { 2 })),
                 (false, Style::Border, Some(c)) => Some((c, 1)),
                 _ => None,
