@@ -216,6 +216,36 @@ fn since_after(held: &State, r: &Reply, came_back: bool, resumed: bool, now: i64
     since_of(&held.since, r, fresh, now)
 }
 
+/// What is known of a host after a good answer: the answer, what holds on over it, and nothing of a failure.
+fn keep_answer(
+    held: &mut State,
+    r: Reply,
+    snoozed: Vec<Snooze>,
+    came_back: bool,
+    resumed: bool,
+    back: Option<Instant>,
+    now: i64,
+) {
+    let since = since_after(held, &r, came_back, resumed, now);
+    let alias = held.alias.take();
+    *held = State {
+        error: None,
+        last: Some((r, since_boot())),
+        snoozed,
+        since,
+        alias,
+        misses: 0,
+        down: None,
+        lost: false,
+        back,
+        // a host that answers needs no poke
+        poke: false,
+        parked: false,
+        asleep: None,
+        unanswered: None,
+    };
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1592,7 +1622,6 @@ fn watch(
                 }
                 let mut snoozed = std::mem::take(&mut held.snoozed);
                 holding(&mut snoozed, &r, unix_now());
-                let since = since_after(&held, &r, came_back, resumed, unix_now());
                 lock(&toasting.missed).seen(&host.name, &r);
                 lock(&toasting.ended).seen(
                     &host.name,
@@ -1609,24 +1638,8 @@ fn watch(
                 } else {
                     Vec::new()
                 };
+                keep_answer(&mut held, r, snoozed, came_back, resumed, back, unix_now());
                 resumed = false;
-                let alias = held.alias.take();
-                *held = State {
-                    error: None,
-                    last: Some((r, since_boot())),
-                    snoozed,
-                    since,
-                    alias,
-                    misses: 0,
-                    down: None,
-                    lost: false,
-                    back,
-                    // a host that answers needs no poke
-                    poke: false,
-                    parked: false,
-                    asleep: None,
-                    unanswered: None,
-                };
                 person = None;
                 drop(held);
                 if answers_again {
@@ -3235,6 +3248,22 @@ mod tests {
         held.last = Some((reply(42, 99, "busy"), Duration::ZERO));
         assert!(!since_after(&held, &asks, false, false, 100)[0].least);
         assert!(since_after(&held, &asks, false, true, 100)[0].least);
+    }
+
+    /// Two polls through what the service keeps, then the row the panel's wire is made of: the second poll keeps the first's time.
+    #[test]
+    fn a_second_poll_keeps_the_time_and_the_row_has_it() {
+        let config = daneel_core::config::from_value(
+            daneel_json::parse(r#"{"hosts":{"host-a":{}}}"#).expect("JSON"),
+        )
+        .expect("valid");
+        let mut held = State::default();
+        for now in [100, 200] {
+            let asks = reply(42, 99, "ask");
+            keep_answer(&mut held, asks, Vec::new(), false, false, None, now);
+        }
+        let row = row(&config.hosts[0], &held, Duration::ZERO);
+        assert_eq!(row.since, [(5, 100, true)]);
     }
 
     /// An agent's answer: server PID-START, and pane 5 in that state (twice: a session group).
