@@ -158,7 +158,7 @@ impl Panel {
             HostState::Online => {}
             HostState::Reconnecting => return Some(t::NOT_ANSWERING_NOW.get()),
             HostState::Auth => return Some(t::MUST_BE_FIXED.get()),
-            HostState::Off | HostState::Here => return Some(t::ASLEEP.get()),
+            HostState::Off | HostState::Here => return Some(t::OFF_MAYBE_OPEN.get()),
             HostState::Asleep => return Some(t::ASLEEP_OR_OFF.get()),
         }
         let open = |p: &PaneRow| {
@@ -1135,7 +1135,12 @@ mod tests {
             said(&row("host-a", "claude", None, true)),
             is(&t::HERE_ALREADY)
         );
-        assert_eq!(said(&row("host-c", "claude", None, true)), is(&t::ASLEEP));
+        assert_eq!(
+            said(&row("host-c", "claude", None, true)),
+            is(&t::OFF_MAYBE_OPEN)
+        );
+        // a word of its own for each state: off is not said asleep
+        assert!(said(&row("host-c", "claude", None, true)).is_some_and(|w| w.starts_with("off: ")));
         assert_eq!(
             said(&row("host-d", "claude", None, true)),
             is(&t::NOT_ANSWERING_NOW)
@@ -1164,7 +1169,10 @@ mod tests {
                 .any(|i| i.key == "C")
         );
         // a shell with an id on a host that does not answer: never offered
-        assert_eq!(said(&row("host-c", "bash", Some(ID), true)), is(&t::ASLEEP));
+        assert_eq!(
+            said(&row("host-c", "bash", Some(ID), true)),
+            is(&t::OFF_MAYBE_OPEN)
+        );
         assert_eq!(
             said(&row("host-b", "claude", None, true)),
             is(&t::OPEN_THERE)

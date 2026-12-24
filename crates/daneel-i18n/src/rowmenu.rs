@@ -45,8 +45,8 @@ crate::texts! {
     OPENCODE_NEVER_COPIED = "OpenCode sessions are never copied";
     /// why Continue here is dim on this machine's pane
     HERE_ALREADY = "it is here already";
-    /// why Continue here is dim: the host is off or asleep
-    ASLEEP = "asleep: its session may still be open";
+    /// why Continue here is dim: the host has not answered for long
+    OFF_MAYBE_OPEN = "off: its session may still be open";
     /// why Continue here is dim: the host's machine is off the network
     ASLEEP_OR_OFF = "asleep or off: its session may still be open";
     /// why Continue here is dim: the host missed an answer and is asked again
