@@ -3,6 +3,7 @@
 Daneel's supported tmux (`tmuxSupported` in flake.nix) is the release with these patches applied, in this order. They are ours: written in tmux's own style, one change each, and never sent upstream unless the owner decides it.
 
 - `0001-status-lines-13.patch`: the `status` option takes up to 13 lines (a stock tmux stops at 5).
+- `0002-mouse-move-status.patch`: mouse moves can be bound (`MouseMoveStatus` and the other locations; a move has no button number), the terminal is asked for every move only while the root table binds one over the status line or `MouseLeaveStatus`, a move over the status line with the pane in copy mode (or another mode) reaches the root table, and `MouseLeaveStatus` fires once when the pointer leaves the status line for a pane, which still gets its own moves as before (only if it asked for them). A stock tmux refuses the names ("invalid key").
 
 Rules:
 

@@ -1,0 +1,222 @@
+Allow mouse moves over the status line to be bound, and add MouseLeaveStatus.
+
+MouseMove keys can be named in a binding. A move has no button (it was
+MouseMove1). The terminal is asked for all motion while the root table binds a
+move over the status line or MouseLeaveStatus, and only then. With the pane in
+a mode, a move over the status line not bound in the mode's table is looked up
+in the root table. MouseLeaveStatus is fired in the root table for the first
+move off the status line after a move on it; it is never passed to a pane.
+---
+ key-string.c    |  8 ++++++
+ server-client.c | 76 +++++++++++++++++++++++++++++++++++++++++++++++--
+ tmux.1          | 17 ++++++++++-
+ tmux.h          |  4 +++
+ 4 files changed, 102 insertions(+), 3 deletions(-)
+
+diff --git a/key-string.c b/key-string.c
+index ac7a1bf..08310fe 100644
+--- a/key-string.c
++++ b/key-string.c
+@@ -123,7 +123,11 @@ static const struct {
+ 	{ "KP0",	KEYC_KP_ZERO|KEYC_KEYPAD },
+ 	{ "KP.",	KEYC_KP_PERIOD|KEYC_KEYPAD },
+ 
++	/* Mouse left the status line. */
++	{ "MouseLeaveStatus", KEYC_MOUSELEAVE_STATUS },
++
+ 	/* Mouse keys. */
++	KEYC_MOUSE_STRING(MOUSEMOVE, MouseMove),
+ 	KEYC_MOUSE_STRING(MOUSEDOWN1, MouseDown1),
+ 	KEYC_MOUSE_STRING(MOUSEDOWN2, MouseDown2),
+ 	KEYC_MOUSE_STRING(MOUSEDOWN3, MouseDown3),
+@@ -390,6 +394,10 @@ key_string_lookup_key(key_code key, int with_flags)
+ 		s = "ReportLightTheme";
+ 		goto append;
+ 	}
++	if (key == KEYC_MOUSELEAVE_STATUS) {
++		s = "MouseLeaveStatus";
++		goto append;
++	}
+ 	if (key == KEYC_MOUSE) {
+ 		s = "Mouse";
+ 		goto append;
+diff --git a/server-client.c b/server-client.c
+index e7468d2..d9b9490 100644
+--- a/server-client.c
++++ b/server-client.c
+@@ -1256,6 +1256,8 @@ have_event:
+ 			bn = 11;
+ 		else
+ 			bn = 0;
++		if (type == KEYC_TYPE_MOUSEMOVE)
++			bn = 0;
+ 		key = KEYC_MAKE_MOUSE_KEY(type, bn, loc);
+ 	}
+ 
+@@ -1430,6 +1432,46 @@ server_client_handle_dead_key(struct window_pane *wp, key_code key)
+ 	return (1);
+ }
+ 
++/*
++ * Fire MouseLeaveStatus for the first move off the status line after a move on
++ * it. It is looked up in the root table only and never passed to a pane; the
++ * move itself goes on as usual.
++ */
++static void
++server_client_check_leave_status(struct client *c, struct key_event *event,
++    key_code key)
++{
++	struct key_table	*table;
++	struct key_binding	*bd;
++	struct cmd_find_state	 fs;
++	u_int			 loc;
++
++	if (!KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
++		return;
++	loc = (key >> KEYC_MOUSE_LOCATION_SHIFT) & 0xff;
++	if ((loc >= KEYC_MOUSE_LOCATION_STATUS &&
++	    loc <= KEYC_MOUSE_LOCATION_STATUS_DEFAULT) ||
++	    (loc >= KEYC_MOUSE_LOCATION_CONTROL0 &&
++	    loc <= KEYC_MOUSE_LOCATION_CONTROL9)) {
++		c->mouse_on_status = 1;
++		return;
++	}
++	if (!c->mouse_on_status)
++		return;
++	c->mouse_on_status = 0;
++
++	table = key_bindings_get_table("root", 0);
++	if (table == NULL)
++		return;
++	bd = key_bindings_get(table, KEYC_MOUSELEAVE_STATUS);
++	if (bd == NULL)
++		return;
++	cmd_find_from_client(&fs, c, 0);
++	table->references++;
++	key_bindings_dispatch(bd, NULL, c, event, &fs);
++	key_bindings_unref_table(table);
++}
++
+ /*
+  * Handle data key input from client. This owns and can modify the key event it
+  * is given and is responsible for freeing it.
+@@ -1487,6 +1529,7 @@ server_client_key_callback(struct cmdq_item *item, void *data)
+ 
+ 		m->valid = 1;
+ 		m->key = key;
++		server_client_check_leave_status(c, event, key);
+ 
+ 		/*
+ 		 * Mouse drag is in progress, so fire the callback (now that
+@@ -1665,8 +1708,21 @@ try_again:
+ 	    key == KEYC_MOUSEMOVE_STATUS_LEFT ||
+ 	    key == KEYC_MOUSEMOVE_STATUS_RIGHT ||
+ 	    key == KEYC_MOUSEMOVE_STATUS_DEFAULT ||
+-	    key == KEYC_MOUSEMOVE_BORDER)
++	    key == KEYC_MOUSEMOVE_BORDER) {
++		/*
++		 * The status line is not the pane's: if the pane's mode table
++		 * does not bind a move over it, try the root table. The client
++		 * stays in its table.
++		 */
++		if (key != KEYC_MOUSEMOVE_PANE &&
++		    key != KEYC_MOUSEMOVE_BORDER &&
++		    table == first &&
++		    first != c->keytable) {
++			table = c->keytable;
++			goto table_changed;
++		}
+ 		goto forward_key;
++	}
+ 
+ 	/*
+ 	 * No match in this table. If not in the root table or if repeating
+@@ -2207,6 +2263,21 @@ server_client_prompt_cursor(struct client *c, struct window_pane *wp, int *mode,
+ 	return (1);
+ }
+ 
++/* Does the root table bind a mouse move over the status line? */
++static int
++server_client_wants_motion(void)
++{
++	struct key_table	*table = key_bindings_get_table("root", 0);
++
++	if (table == NULL)
++		return (0);
++	return (key_bindings_get(table, KEYC_MOUSEMOVE_STATUS) != NULL ||
++	    key_bindings_get(table, KEYC_MOUSEMOVE_STATUS_LEFT) != NULL ||
++	    key_bindings_get(table, KEYC_MOUSEMOVE_STATUS_RIGHT) != NULL ||
++	    key_bindings_get(table, KEYC_MOUSEMOVE_STATUS_DEFAULT) != NULL ||
++	    key_bindings_get(table, KEYC_MOUSELEAVE_STATUS) != NULL);
++}
++
+ /*
+  * Update cursor position and mode settings. The scroll region and attributes
+  * are cleared when idle (waiting for an event) as this is the most likely time
+@@ -2341,7 +2412,8 @@ server_client_reset_state(struct client *c)
+ 					mode |= MODE_MOUSE_ALL;
+ 			}
+ 		}
+-		if (options_get_number(oo, "focus-follows-mouse") ||
++		if (server_client_wants_motion() ||
++		    options_get_number(oo, "focus-follows-mouse") ||
+ 		    w->sb == PANE_SCROLLBARS_MODAL ||
+ 		    w->sb == PANE_SCROLLBARS_AUTOHIDE)
+ 			mode |= MODE_MOUSE_ALL;
+diff --git a/tmux.1 b/tmux.1
+index fa520b4..07ec32c 100644
+--- a/tmux.1
++++ b/tmux.1
+@@ -6710,7 +6710,7 @@ section for information on control ranges.
+ .Pp
+ The following mouse events are available:
+ .Bl -column "MouseDown1" "MouseDrag1" "WheelDown" -offset indent
+-.It Li "WheelUp" Ta "WheelDown" Ta ""
++.It Li "WheelUp" Ta "WheelDown" Ta "MouseMove"
+ .It Li "MouseDown1" Ta "MouseUp1" Ta "MouseDrag1" Ta "MouseDragEnd1"
+ .It Li "MouseDown2" Ta "MouseUp2" Ta "MouseDrag2" Ta "MouseDragEnd2"
+ .It Li "MouseDown3" Ta "MouseUp3" Ta "MouseDrag3" Ta "MouseDragEnd3"
+@@ -6730,6 +6730,21 @@ instead of
+ Each should be suffixed with a location, for example
+ .Ql MouseDown1Status .
+ .Pp
++.Ql MouseMove
++events over the status line are only sent while the root table binds
++.Ql MouseMoveStatus ,
++.Ql MouseMoveStatusLeft ,
++.Ql MouseMoveStatusRight ,
++.Ql MouseMoveStatusDefault
++or
++.Ql MouseLeaveStatus ;
++a move over the status line with the pane in a mode is looked up in the
++root table if the mode's table does not bind it.
++.Ql MouseLeaveStatus
++(without a location) is fired in the root table for the first move off the
++status line after a move on it; it is never passed to a pane, and that move
++is handled as usual.
++.Pp
+ The special token
+ .Ql {mouse}
+ or
+diff --git a/tmux.h b/tmux.h
+index 18863f1..65b6bb1 100644
+--- a/tmux.h
++++ b/tmux.h
+@@ -410,6 +410,9 @@ enum {
+ 	KEYC_REPORT_DARK_THEME,
+ 	KEYC_REPORT_LIGHT_THEME,
+ 
++	/* Mouse left the status line. */
++	KEYC_MOUSELEAVE_STATUS,
++
+ 	/* Mouse state. */
+ 	KEYC_MOUSE, /* unclassified mouse event */
+ 	KEYC_DRAGGING, /* dragging in progress */
+@@ -2270,6 +2273,7 @@ struct client {
+ 	struct event		 repeat_timer;
+ 
+ 	struct event		 click_timer;
++	int			 mouse_on_status;
+ 	int			 click_loc;
+ 	int			 click_wp;
+ 

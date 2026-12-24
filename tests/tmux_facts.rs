@@ -185,17 +185,27 @@ fn a3_view_lands_on_lowest_window_unless_selected() {
     assert_eq!(s.ok(&["list-panes", "-a", "-F", "x"]).lines().count(), 9);
 }
 
+/// A stock tmux cannot bind a mouse move ("unknown key"); our patch 0002 can. Daneel binds the moves over the bar and does without hover when the
+/// bind is refused.
 #[test]
-fn mouse_move_pane_is_not_bindable() {
+fn mouse_moves_are_bindable_only_with_our_patch() {
     if !tmux_present() {
         return;
     }
     let s = Server::start("mm");
-    let o = s.tmux(&["bind-key", "-n", "MouseMovePane", "display-message", "x"]);
-    assert!(!o.status.success());
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("unknown key: MouseMovePane"), "{err}");
-    // The same command with a bindable key works, so the failure above is about the key.
+    let patched = has_patch("DANEEL_TMUX_PATCHES", "0002-mouse-move-status");
+    for key in ["MouseMovePane", "MouseMoveStatus", "MouseLeaveStatus"] {
+        let o = s.tmux(&["bind-key", "-n", key, "display-message", "x"]);
+        match patched {
+            Some(true) => daneel_lab::assert_ok(&o),
+            Some(false) => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                assert!(err.contains(&format!("unknown key: {key}")), "{err}");
+            }
+            None => {}
+        }
+    }
+    // The same command with a bindable key works, so a failure above is about the key.
     s.ok(&["bind-key", "-n", "MouseDown1Pane", "display-message", "x"]);
 }
 
@@ -504,4 +514,104 @@ fn stock(out: &Server, alt: &str, command: &str) -> std::process::Output {
     let o = run(&command.split(' ').collect::<Vec<_>>());
     daneel_lab::assert_ok(&run(&["kill-server"]));
     o
+}
+
+/// Our patch 0002: moves over the status line reach the root table, in copy mode too, without leaving the prefix table; `MouseLeaveStatus` fires
+/// once when the pointer goes from the bar to a pane; a pane gets moves only if it asked for them; and the terminal is asked for every move only while
+/// one of those keys is bound (the outer pane's `mouse_all_flag`).
+#[test]
+fn moves_over_the_status_line_and_leaving_it() {
+    if !tmux_present() || has_patch("DANEEL_TMUX_PATCHES", "0002-mouse-move-status") != Some(true) {
+        return;
+    }
+    let (out, inner) = (Server::start("mvo"), Server::start("mvi"));
+    for (k, v) in [
+        ("mouse", "on"),
+        ("status", "2"),
+        ("status-format[1]", "#[range=user|r1]R1#[norange] bar"),
+    ] {
+        inner.ok(&["set-option", "-g", k, v]);
+    }
+    inner.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec cat -v"]);
+    let sync = "set-option -gF @sync '#{e|+:#{@sync},1}'";
+    inner.ok(&["bind-key", "-n", "MouseDown1Status", sync]);
+    attach_in(&out, &inner);
+    let all = || out.ok(&["display-message", "-p", "-t", "lab:0", "#{mouse_all_flag}"]);
+    out.wait(
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            "lab:0",
+            "#{mouse_button_flag}",
+        ],
+        |f| f == "1",
+    );
+    assert_eq!(all(), "0", "nothing bound: no motion asked");
+    let mv = "set-option -gF @mv '#{mouse_status_line} #{mouse_status_range}'";
+    inner.ok(&["bind-key", "-n", "MouseMoveStatus", mv]);
+    inner.ok(&[
+        "bind-key",
+        "-n",
+        "MouseLeaveStatus",
+        "set-option -gF @left '#{e|+:#{@left},1}'",
+    ]);
+    out.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{mouse_all_flag}"],
+        |f| f == "1",
+    );
+    let at =
+        |x: u32, y: u32| out.press_when("lab:0", "R1 bar", &["-l", &format!("\x1b[<35;{x};{y}M")]);
+    // a click on the bar after the moves: when it is seen, every move before it was handled
+    let synced = |n: &str| {
+        out.press_when("lab:0", "R1 bar", &["-l", "\x1b[<0;1;30M\x1b[<0;1;30m"]);
+        inner.wait(&["show-options", "-gqv", "@sync"], |v| v == n);
+    };
+    let opt = |k: &str| inner.ok(&["show-options", "-gqv", k]);
+    at(2, 30);
+    inner.wait(&["show-options", "-gqv", "@mv"], |v| v == "1 r1");
+    at(5, 5);
+    at(6, 5);
+    at(7, 5);
+    synced("1");
+    assert_eq!(opt("@left"), "1", "once, at the first move off the bar");
+    let screen = inner.ok(&["capture-pane", "-p", "-t", "lab:0"]);
+    assert!(!screen.contains("^["), "cat asked for no mouse: {screen}");
+    // copy mode: the move reaches the root table, and so does leaving
+    inner.ok(&["set-option", "-gu", "@mv"]);
+    inner.ok(&["copy-mode", "-t", "lab:0"]);
+    at(2, 30);
+    inner.wait(&["show-options", "-gqv", "@mv"], |v| v == "1 r1");
+    at(5, 5);
+    inner.wait(&["show-options", "-gqv", "@left"], |v| v == "2");
+    inner.ok(&["copy-mode", "-q", "-t", "lab:0"]); // leaves every mode, no key
+    inner.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{pane_in_mode}"],
+        |m| m == "0",
+    );
+    // a move does not leave the prefix table
+    inner.ok(&["bind-key", "-T", "prefix", "z", "set-option -g @z 1"]);
+    out.press_when("lab:0", "R1 bar", &["C-b"]);
+    at(2, 30);
+    out.press_when("lab:0", "R1 bar", &["z"]);
+    inner.wait(&["show-options", "-gqv", "@z"], |v| v == "1");
+    // a program that asks for every move still gets those over its pane
+    let asks = "printf '\\033[?1003h\\033[?1006h'; exec cat -v";
+    inner.ok(&["respawn-pane", "-k", "-t", "lab:0", asks]);
+    inner.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{mouse_all_flag}"],
+        |f| f == "1",
+    );
+    at(7, 6);
+    inner.wait(&["capture-pane", "-p", "-t", "lab:0"], |t| {
+        t.contains("^[[<35;7;6M")
+    });
+    // nothing bound again: no motion asked of the terminal
+    inner.ok(&["respawn-pane", "-k", "-t", "lab:0", "exec cat -v"]);
+    inner.ok(&["unbind-key", "-n", "MouseMoveStatus"]);
+    inner.ok(&["unbind-key", "-n", "MouseLeaveStatus"]);
+    out.wait(
+        &["display-message", "-p", "-t", "lab:0", "#{mouse_all_flag}"],
+        |f| f == "0",
+    );
 }

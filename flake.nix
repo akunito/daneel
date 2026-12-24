@@ -49,7 +49,10 @@
         hash = "sha256-mRgO/v2xjkkzmH5PjkQXJ3yjW4JzDM7ocHID/O/1cM8=";
         # Our own patches, never sent upstream (nix/tmux-patches/README.md). Daneel runs on the same tmux without them: it tries what a
         # patch adds and does without it when tmux refuses (measured on 3.8a: `status 13` is "unknown value", a move key "invalid key").
-        patches = [ ./nix/tmux-patches/0001-status-lines-13.patch ];
+        patches = [
+          ./nix/tmux-patches/0001-status-lines-13.patch
+          ./nix/tmux-patches/0002-mouse-move-status.patch
+        ];
       };
       # The patches' names, for the tests (DANEEL_TMUX_PATCHES: those of the tmux on PATH; DANEEL_TMUX_ALT_PATCHES: of DANEEL_TMUX_ALT)
       patchNames = lib.concatMapStringsSep " " (p: lib.removeSuffix ".patch" (baseNameOf p)) tmuxSupported.patches;
