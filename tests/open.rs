@@ -146,6 +146,14 @@ impl Desk {
         self.out.ok(&[&["send-keys", "-t", &w], keys].concat());
     }
 
+    /// A line and its Enter typed at once at the shell of window 0: a wait for the echo between them never ended under a long checkout path,
+    /// which wraps the line inside the words waited for.
+    #[track_caller]
+    fn type_line(&self, line: &str) {
+        self.out
+            .press_when("lab:0", "$", &["-l", &format!("{line}\r")]);
+    }
+
     /// The panel in that window, filtered to the panes named `x'$(x)`, on host-b's, which asks: the first row, under NEED YOU. Only once the service has
     /// seen it ask: before that it is the last row of the hosts' lists, after host-a's (the test once pressed End on whichever came first).
     #[track_caller]
@@ -886,8 +894,7 @@ fn a_shell_that_ran_a_view_is_never_started_again() {
         d.server("host-a").trim(),
         d.pane("host-a")
     );
-    d.out.press_when("lab:0", "$", &["-l", &line]);
-    d.out.press_when("lab:0", "view host-a", &["Enter"]);
+    d.type_line(&line);
     d.sees(0, "THIS IS host-a");
     let shell = d.here(&["display-message", "-p", "-t", "main:0", "#{pane_pid}"]);
     let good = std::fs::read_to_string(d.lab.h.ssh_config()).expect("read");
@@ -1687,8 +1694,7 @@ fn a_pane_not_started_as_the_view_is_not_started_again() {
         d.server("host-a").trim(),
         d.pane("host-a")
     );
-    d.out.press_when("lab:0", "$", &["-l", &line]);
-    d.out.press_when("lab:0", "view host-a", &["Enter"]);
+    d.type_line(&line);
     d.sees(0, "THIS IS host-a");
     d.wait(
         &[
