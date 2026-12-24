@@ -594,11 +594,8 @@ fn show(config: &Config, mut m: Menu, c: &Client, x: &str) -> Result<(), Error> 
 /// These menus are opened by a program, with no button down, and several of their items open another menu: they take their items as the
 /// button comes up, not as it goes down. So no `-O` (`argv_for`): with it an item is taken on the press, and the release of that click met the
 /// next menu, which closed, or chose what was under the pointer (measured on 3.8a: tabs went into a group that nobody picked). 3.8a takes a
-/// motion with no button for a highlight only (menu.c), which is what `-O` was for on 3.7b. A submenu of the tab menu (`x` = `W`) too: the
-/// tab menu has `-O` and takes the item on the press, so its Put in group ▸ opens under a button still held. Without `-O` that click's
-/// release closes it (nothing shown, nothing chosen; the key p opens it); with `-O` a release inside it is a choice (menu.c 388-390), and with
-/// 14 groups it reached under the pointer: a 600 ms click put the tab in a group nobody picked (measured, audit of 5ebc6c22). The way out is
-/// the tab menu opened at the release, so that every menu can take `-O`.
+/// motion with no button for a highlight only (menu.c), which is what `-O` was for on 3.7b. A submenu of the tab menu (`x` = `W`) too: that
+/// menu takes its items at the release (bar.nix), so this one opens with no button down.
 fn on_release(argv: &mut Vec<String>) {
     if argv.get(1).is_some_and(|a| a == "-O") {
         argv.remove(1);

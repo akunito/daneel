@@ -634,12 +634,12 @@ fn the_nix_menus_run_through_the_parser() {
             .map(str::to_owned)
             .into()
     });
-    // `@daneel_barmenu_cmd` too: the right clicks say `tabs` or `group`, the tab menu `out`; `add-menu` is the bar menus' own (not in the
-    // configuration while the tab menu has no Put in group ▸), still allowed
+    // `@daneel_barmenu_cmd` too: the right clicks say `tabs` or `group`, the tab menu `add-menu` or `out`
     let menus = ["bar-menu".to_owned()];
     let opens: [Vec<String>; 4] = [
         &["tabs", "$0", "@1", "7"][..],
         &["group", "$0", "g1", "7"],
+        // the tab menu's two
         &["add-menu", "$0", "W", "$0:@1"],
         &["out", "$0:@1"],
     ]
@@ -670,7 +670,7 @@ fn the_nix_menus_run_through_the_parser() {
         text.contains("#{@daneel_select_cmd} #{?"),
         "the choosing click runs another verb"
     );
-    for what in ["tabs", "group", "out"] {
+    for what in ["tabs", "group", "add-menu", "out"] {
         assert!(
             text.contains(&format!("#{{@daneel_barmenu_cmd}} {what} ")),
             "no right click opens the {what} menu"

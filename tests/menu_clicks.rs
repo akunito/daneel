@@ -206,7 +206,7 @@ fn the_tab_menu_drops_what_is_not_built_on_a_short_screen() {
 
 /// Panel release check F4: with three rows of tabs at 45 columns (four status lines) the window is 16 lines at 45×20, 15 at 45×19 or with a
 /// fourth row. The menu without its not-built items (15 rows and its border) is whole from 17 lines; at 16 it leaves out Copy target id, under
-/// that the two swaps too, and under 14 Take out (Put in group ▸ is out of it for now), so that it is whole down to 13 (measured on 3.8a, on a tab of this machine and on a view's).
+/// that the two swaps too, and under 14 Put in group ▸, so that it is whole down to 13 (measured on 3.8a, on a tab of this machine and on a view's).
 #[test]
 fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     let Some(d) = desk("tabtight") else { return };
@@ -295,7 +295,7 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
                 ("Copy target id", copy),
                 ("Swap left", swaps),
                 ("Swap right", swaps),
-                ("Put in group ▸", false),
+                ("Put in group ▸", group),
                 ("Take out of the group", group && grouped),
             ] {
                 assert_eq!(

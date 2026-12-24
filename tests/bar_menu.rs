@@ -149,10 +149,13 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     opened(&d, "alpha");
     let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
     assert!(seen.contains("Take out of the group"), "{seen}");
-    // no Put in group ▸ in the tab menu until it opens at the release (the_tab_menu_has_no_put_in_group)
-    assert!(!seen.contains("Put in group"), "{seen}");
-    key(&d, "Take out of the group", "Escape");
-    d.out.wait(&SEE, |t| !t.contains("Open here"));
+    key(&d, "Put in group ▸", "p");
+    let seen = opened(&d, "put alpha in");
+    assert!(seen.contains("New group from this…"), "{seen}");
+    assert!(seen.contains("▸ web"), "{seen}");
+    assert!(!seen.contains("Open here"), "{seen}");
+    key(&d, "New group from this…", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("New group from this…"));
     assert_eq!(chosen(&d), "echo foxtrot");
     // a group's name: that group, though others are chosen
     right_click(&d, "▾ web");
@@ -619,26 +622,8 @@ fn a_click_that_opens_a_submenu_leaves_it_open_and_chooses_nothing_in_it() {
     assert_eq!(groups(&d), AS_MADE);
 }
 
-/// The tab menu takes its items on the press (-O), so a submenu of it would open under the button still held and take that click's release
-/// as a choice where it lies under the pointer (measured: with 14 groups a held click put the tab in a group nobody picked). It has no Put in
-/// group ▸ until it opens at the release.
-#[test]
-fn the_tab_menu_has_no_put_in_group() {
-    let Some(d) = tabs("tabnoput") else {
-        return;
-    };
-    right_click(&d, "echo");
-    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
-    assert!(!seen.contains("Put in group"), "{seen}");
-}
-
-/// The bar menus take their items on the release, so their Put in group ▸ opens with no button down: with 14 groups its submenu reaches
-/// under the pointer, and a held click still chooses nothing in it.
-#[test]
-fn a_held_click_on_a_bar_menus_put_in_group_chooses_nothing_with_many_groups() {
-    let Some(d) = tabs("barputmany") else {
-        return;
-    };
+/// Twelve more tabs in groups of their own: a Put in group ▸ then lists 14 groups and reaches under the pointer. The groups as they are then.
+fn many_groups(d: &Desk) -> String {
     for n in 0..12 {
         let w = d.here.ok(&[
             "new-window",
@@ -661,7 +646,17 @@ fn a_held_click_on_a_bar_menus_put_in_group_chooses_nothing_with_many_groups() {
     }
     d.here.ok(&["run-shell", "#{@daneel_rows}"]);
     d.out.wait(&SEE, |t| t.contains("grp00"));
-    let before = groups(&d);
+    groups(d)
+}
+
+/// The menus take their items on the release, so their Put in group ▸ opens with no button down: with 14 groups its submenu reaches under
+/// the pointer, and a held click still chooses nothing in it. The bar's menu over chosen tabs, and the tab menu.
+#[test]
+fn a_held_click_on_a_bar_menus_put_in_group_chooses_nothing_with_many_groups() {
+    let Some(d) = tabs("barputmany") else {
+        return;
+    };
+    let before = many_groups(&d);
     choose(&d, &["echo", "foxtrot"]);
     right_click(&d, "echo");
     opened(&d, "2 tabs");
@@ -670,6 +665,51 @@ fn a_held_click_on_a_bar_menus_put_in_group_chooses_nothing_with_many_groups() {
     std::thread::sleep(Duration::from_millis(800)); // sleep: a release that chose something would have done it by now
     opened(&d, "put 2 tabs in");
     assert_eq!(groups(&d), before);
+}
+
+#[test]
+fn a_held_click_on_the_tab_menus_put_in_group_chooses_nothing_with_many_groups() {
+    let Some(d) = tabs("tabputmany") else {
+        return;
+    };
+    let before = many_groups(&d);
+    right_click(&d, "echo");
+    d.out.wait(&SEE, |t| t.contains("Open here"));
+    held_click(&d, "Put in group ▸", Duration::from_millis(600));
+    opened(&d, "put echo in");
+    std::thread::sleep(Duration::from_millis(800)); // sleep: a release that chose something would have done it by now
+    opened(&d, "put echo in");
+    assert_eq!(groups(&d), before);
+}
+
+#[test]
+fn the_tab_menus_put_in_group_stays_open_after_a_quick_click() {
+    let Some(d) = tabs("tabputquick") else {
+        return;
+    };
+    right_click(&d, "echo");
+    d.out.wait(&SEE, |t| t.contains("Open here"));
+    held_click(&d, "Put in group ▸", Duration::from_millis(80));
+    opened(&d, "put echo in");
+    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
+    assert_eq!(groups(&d), AS_MADE);
+    opened(&d, "put echo in");
+}
+
+/// A right press that slips a cell ends in MouseDragEnd3 and no MouseUp3: on a chosen tab the menu is the selection's all the same.
+#[test]
+fn a_right_click_that_slips_on_a_chosen_tab_opens_the_selections_menu() {
+    let Some(d) = tabs("slipchosen") else {
+        return;
+    };
+    choose(&d, &["echo", "foxtrot"]);
+    let (x, y) = d.at("echo");
+    std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+    let send = |k: String| d.out.press_when("lab:0", READY, &["-l", &k]);
+    send(format!("\x1b[<2;{};{y}M", x + 1));
+    std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+    send(format!("\x1b[<34;{0};{y}M\x1b[<2;{0};{y}m", x + 2));
+    opened(&d, "2 tabs");
 }
 
 /// `@daneel_rows` swapped for a script that writes down how it was called: the picture's redraw runs it with `wheel`.
