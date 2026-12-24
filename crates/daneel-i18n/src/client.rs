@@ -18,6 +18,8 @@ crate::texts! {
     /// toast (Host, !): an agent's news; {0}: the host label, {1}: window index, {2}: window name, {3}: its state's words (error or asks)
     PREFIX_A_GOES = "{0} {1} {2} {3} · prefix a goes there", "{0} {1} {2} {3} · prefix a va allí", "{0} {1} {2} {3} · prefix a tam trafia";
 
+    /// toast (Host, ✉): an order of high notify waits for a key; {0}: the act, {1}: where (a window, `new in …` or a session)
+    ORDER_WAITS = "an order waits: {0} {1}";
     /// bar chip, panel, ls, menu titles: the host's machine is off the network; {0}: since when (HH:MM)
     ASLEEP_SINCE = "asleep or off since {0}";
     /// toast (Host, ◐): a host that went silent while sessions worked, short enough for the toast's 48 cells with a host of up to 7; {0}: the

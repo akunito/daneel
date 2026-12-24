@@ -306,6 +306,61 @@ pub(crate) struct Shared {
     pub sessions: Vec<daneel_proto::order::Session>,
     pub held: Option<&'static str>,
     pub withdrawn: Vec<String>,
+    /// The orders the bar counts (`marked`), as the orders thread last read them.
+    pub orders: Vec<Marked>,
+}
+
+/// A waiting order as the bar tells of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marked {
+    pub id: String,
+    pub high: bool,
+    pub act: &'static str,
+    pub project: Option<String>,
+    pub conversation: Option<String>,
+}
+
+/// Those the bar counts: notify `low` says nothing (docs/inbox.md, section 2).
+pub(crate) fn marked(waiting: Vec<crate::Waiting>) -> Vec<Marked> {
+    waiting
+        .into_iter()
+        .filter(|w| w.notify != "low")
+        .map(|w| Marked {
+            high: w.notify == "high",
+            id: w.id,
+            act: w.act,
+            project: w.project,
+            conversation: w.conversation,
+        })
+        .collect()
+}
+
+/// Which order gets a toast: a `high` one, each told once, at most one toast a minute. Orders that come within that minute get none of their
+/// own, then or later: the bar's mark has their number.
+#[derive(Default)]
+pub(crate) struct OrderToasts {
+    told: Vec<String>,
+    last: Option<u64>,
+}
+
+impl OrderToasts {
+    /// `now`: milliseconds on any steady clock.
+    pub(crate) fn due<'a>(&mut self, now: u64, orders: &'a [Marked]) -> Option<&'a Marked> {
+        self.told.retain(|t| orders.iter().any(|o| o.id == *t));
+        let mut first = None;
+        for o in orders.iter().filter(|o| o.high) {
+            if !self.told.contains(&o.id) {
+                first = first.or(Some(o));
+                self.told.push(o.id.clone());
+            }
+        }
+        let first = first?;
+        if self.last.is_some_and(|l| now.saturating_sub(l) < 60_000) {
+            return None;
+        }
+        self.last = Some(now);
+        Some(first)
+    }
 }
 
 /// The sessions as an order is read against them: each id is carried by one pane (assign gives the newer pane of a conversation its own).
@@ -1406,5 +1461,40 @@ mod tests {
         assert!(matches!(answer(b"\n409", exit(0)), Answer::Status(409)));
         assert!(matches!(answer(b"\n503", exit(0)), Answer::Failed(_)));
         assert!(matches!(answer(b"", exit(6)), Answer::Failed(_)));
+    }
+
+    #[test]
+    fn low_orders_are_not_counted_and_a_toast_comes_once_a_minute() {
+        let waiting = |id: &str, notify| crate::Waiting {
+            id: id.to_owned(),
+            act: "leave",
+            session: None,
+            conversation: None,
+            project: None,
+            text: String::new(),
+            notify,
+            origin: "own",
+            materials: Vec::new(),
+            created_at: 0,
+            expires_at: 1,
+        };
+        let m = marked(vec![
+            waiting("l", "low"),
+            waiting("n", "normal"),
+            waiting("a", "high"),
+        ]);
+        let ids: Vec<(&str, bool)> = m.iter().map(|o| (o.id.as_str(), o.high)).collect();
+        assert_eq!(ids, [("n", false), ("a", true)]);
+        let mut t = OrderToasts::default();
+        let due = |t: &mut OrderToasts, now, m: &[Marked]| t.due(now, m).map(|o| o.id.clone());
+        assert_eq!(due(&mut t, 1000, &m), Some("a".to_owned()));
+        assert_eq!(due(&mut t, 90_000, &m), None, "told already");
+        let two = marked(vec![waiting("a", "high"), waiting("b", "high")]);
+        assert_eq!(due(&mut t, 90_000, &two), Some("b".to_owned()));
+        let three = marked(vec![waiting("b", "high"), waiting("c", "high")]);
+        assert_eq!(due(&mut t, 149_999, &three), None, "within the minute");
+        assert_eq!(due(&mut t, 500_000, &three), None, "not later either");
+        let four = marked(vec![waiting("d", "high")]);
+        assert_eq!(due(&mut t, 500_000, &four), Some("d".to_owned()));
     }
 }

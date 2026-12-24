@@ -149,17 +149,28 @@ fn plate(paper: u32) -> String {
     format!("{on}#[bold]{mark}#[nobold]{off}")
 }
 
+#[cfg(test)]
 pub(crate) fn bar(hosts: &[HostStatus], own: Option<&str>, fixed: bool) -> Bar {
-    let b = bar_of(hosts, own, fixed, false);
+    bar_marked(hosts, own, fixed, 0)
+}
+
+/// `orders`: how many of the inbox's wait, marked on this machine's chip.
+pub(crate) fn bar_marked(
+    hosts: &[HostStatus],
+    own: Option<&str>,
+    fixed: bool,
+    orders: usize,
+) -> Bar {
+    let b = bar_of(hosts, own, fixed, orders, false);
     if b.hosts.len() <= HOSTS_MAX {
         return b;
     }
     // Too many hosts for the wide chips: name and glyph at every width (the pill has the counts) rather than a line that tmux refuses,
     // which would leave the old one on the bar for good.
-    bar_of(hosts, own, fixed, true)
+    bar_of(hosts, own, fixed, orders, true)
 }
 
-fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> Bar {
+fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, orders: usize, lean: bool) -> Bar {
     let mut total = Counts::default();
     let mut chips = format!(
         "{}{}",
@@ -188,6 +199,11 @@ fn bar_of(hosts: &[HostStatus], own: Option<&str>, fixed: bool, lean: bool) -> B
         // written #, and #} for it, and the hidden branch holds it without more of them.
         let mut short = label;
         short_chip(&mut short, h);
+        if here && orders > 0 {
+            for chip in [&mut one, &mut short] {
+                let _ = write!(chip, "{}{}{orders} ", fg(theme::ui()), theme::glyph("✉"));
+            }
+        }
         // board 43: a calm host says so where there is room for the words (ROOMY columns): one more branch in the wide one
         let wide = if lean {
             escaped(&short)
@@ -556,6 +572,43 @@ pub(crate) mod tests {
     use super::*;
 
     /// Board 27 (D4a): each chip is a range of its own, h1, h2… in the hosts' order (`daneel menu host @N`), its blank in it.
+    /// The inbox's mark: on this machine's chip alone, at every width; none with no order.
+    #[test]
+    fn waiting_orders_are_marked_on_this_machines_chip() {
+        let ok = |host| HostStatus {
+            host,
+            label: host,
+            counts: Some(Counts::default()),
+            rejected: 0,
+            panes: 1,
+            error: None,
+            age: Some(Duration::ZERO),
+            stale: Stale::DEFAULT,
+            down: None,
+            utc: 0,
+            tick: None,
+            back: false,
+            asleep: None,
+        };
+        let hosts = [ok("host-a"), ok("host-b")];
+        for width in [70, 100, 200] {
+            let drawn = |n| {
+                plain(&at_width(
+                    &bar_marked(&hosts, Some("host-a"), true, n).hosts,
+                    width,
+                ))
+            };
+            let with = drawn(2);
+            assert_eq!(with.matches('✉').count(), 1, "{width}: {with}");
+            let (own, other) = with.split_once("host-b").expect("both");
+            assert!(
+                own.contains("✉2") && !other.contains('✉'),
+                "{width}: {with}"
+            );
+            assert!(!drawn(0).contains('✉'), "{width}");
+        }
+    }
+
     #[test]
     fn each_chip_is_a_click_of_its_own() {
         let ok = |host| HostStatus {

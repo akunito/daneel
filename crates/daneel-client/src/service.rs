@@ -323,6 +323,7 @@ fn keep_orders(
     config: &Config,
     inbox: &daneel_core::config::Inbox,
     shared: &Mutex<crate::inbox::Shared>,
+    changed: &Changed,
     log: &Log,
 ) {
     let warn = |what: &str, why: String| {
@@ -336,6 +337,18 @@ fn keep_orders(
         return;
     };
     let now = || u64::try_from(unix_now()).unwrap_or(0);
+    // what the bar counts, read from the folder after whatever may have changed it
+    let folder = dir.clone();
+    let count = || {
+        let waiting = crate::inbox_view::read(&folder, crate::inbox::rids_path(), now());
+        let orders = crate::inbox::marked(waiting);
+        let mut sh = lock(shared);
+        if sh.orders != orders {
+            sh.orders = orders;
+            drop(sh);
+            changed.notify();
+        }
+    };
     let mut store = match crate::inbox_store::Store::open(dir, now()) {
         Ok(s) => s,
         Err(e) => {
@@ -355,6 +368,7 @@ fn keep_orders(
             lock(shared).withdrawn.splice(0..0, withdrawn);
             warn("inbox.store", e.to_string());
         }
+        count();
         // ids here, for the reader's nonce rule
         let stored: Vec<(String, String)> = store
             .stored()
@@ -384,6 +398,7 @@ fn keep_orders(
         let polled =
             crate::inbox_orders::poll(&mut server, &mut store, &here, &sha256, now(), until);
         lock(shared).held = store.held().map(crate::inbox_store::Held::word);
+        count();
         use crate::inbox_orders::Polled;
         let (wait, why) = match polled {
             Ok(Polled::Done { .. }) => {
@@ -914,7 +929,7 @@ pub fn serve(
                     config,
                     &hosts,
                     &states,
-                    &changed,
+                    (&changed, &shared),
                     &log,
                     &toasting,
                     &bar_leaving,
@@ -944,7 +959,7 @@ pub fn serve(
                 lock(&shared).report_stopped = true;
             });
             start(s, &log, "orders", || {
-                keep_orders(config, inbox, &shared, &log)
+                keep_orders(config, inbox, &shared, &changed, &log)
             });
         }
         for (at, (host, state)) in hosts.iter().zip(&states).enumerate() {
@@ -971,7 +986,7 @@ fn keep_bar(
     config: &Config,
     hosts: &[&Host],
     states: &[Mutex<State>],
-    changed: &Changed,
+    (changed, shared): (&Changed, &Mutex<crate::inbox::Shared>),
     log: &Log,
     toasting: &Toasting,
     leaving: &crate::desktop::Leaving,
@@ -995,6 +1010,7 @@ fn keep_bar(
     crate::install_theme(&config.theme.preset(theme));
     // when tmux was last asked who looks at which view tab (see_views)
     let mut looked: Option<Instant> = None;
+    let mut order_toasts = crate::inbox::OrderToasts::default();
     loop {
         let news = std::mem::take(&mut *lock(&toasting.news));
         let fetched = if news.is_empty() {
@@ -1003,6 +1019,18 @@ fn keep_bar(
             tell_news(config, toasting, &news)
         };
         see_views(config, hosts, toasting, fetched, &mut looked);
+        let orders = lock(shared).orders.clone();
+        // not before this machine's panes are known (or there is no such host): the toast names one
+        if (!hosts.iter().any(|h| h.local) || local_windows(hosts, states, config).is_some())
+            && let Some(o) = order_toasts.due(toasting.ms(), &orders)
+        {
+            let pane = o
+                .conversation
+                .as_deref()
+                .and_then(|c| local_pane(hosts, states, config, c));
+            let t = order_toast(o, pane.as_deref());
+            lock(&toasting.queue).0.push(toasting.ms(), None, &t);
+        }
         let ms = toasting.ms();
         let (toasts, recheck) = {
             let mut q = lock(&toasting.queue);
@@ -1017,7 +1045,7 @@ fn keep_bar(
                 q.0.pending() && q.1.iter().any(|c| c.held && c.shows),
             )
         };
-        let mut now = status_now(config, hosts, states);
+        let mut now = status_now(config, hosts, states, orders.len());
         let ticking = now.1.ticking;
         let at = Instant::now();
         if config.bar.motion != daneel_core::config::Motion::Off {
@@ -2005,7 +2033,6 @@ fn age_limit(config: &Config) -> Limit {
     }
 }
 
-/// The plain line, and the bar.
 /// Board 24, "count goes up": each count that rose since `was` is bold until `at` + `bold_for`, by the service's own clock.
 fn rose(
     until: &mut [Option<Instant>; 4],
@@ -2027,7 +2054,13 @@ fn bold_at(until: &[Option<Instant>; 4], at: Instant) -> [bool; 4] {
     until.map(|u| u.is_some_and(|u| at < u))
 }
 
-fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (String, status::Bar) {
+/// The plain line, and the bar; `orders`: the inbox's that the bar marks.
+fn status_now(
+    config: &Config,
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    orders: usize,
+) -> (String, status::Bar) {
     let (now, limit) = (since_boot(), age_limit(config));
     let held: Vec<_> = states.iter().map(lock).collect();
     // `date +%z` only while a host is down, which is when a time is shown
@@ -2064,7 +2097,8 @@ fn status_now(config: &Config, hosts: &[&Host], states: &[Mutex<State>]) -> (Str
             }
         })
         .collect();
-    let mut bar = status::bar(&rows, config.self_name.as_deref(), config.bar.counts_fixed);
+    let own = config.self_name.as_deref();
+    let mut bar = status::bar_marked(&rows, own, config.bar.counts_fixed, orders);
     // the view tabs' host tags (bar.nix hostLabel): `␞NAME␟ALIAS` records; a label has neither mark (config::valid_label), and a name is
     // [a-z0-9-]: neither ends a record or means anything in the format's regex
     bar.aliases.push('␞');
@@ -2141,7 +2175,7 @@ fn answer(
     match got {
         g if g == request("ls", config) => {}
         g if g == request("status", config) => {
-            return peer.write_all(status_now(config, hosts, states).0.as_bytes());
+            return peer.write_all(status_now(config, hosts, states, 0).0.as_bytes());
         }
         g if g == request("panel", config) => {
             let text = panel_text(config, hosts, states, toasting);
@@ -2491,6 +2525,48 @@ fn entry_of_item(i: &daneel_infra::notify::Item, unix: i64) -> Option<crate::mis
         at: unix,
         left: false,
     })
+}
+
+/// The window (`2 name`) of this machine's one pane of that conversation; none where two panes have it (which one the order is for is not
+/// known here) or its host has not answered.
+fn local_pane(
+    hosts: &[&Host],
+    states: &[Mutex<State>],
+    config: &Config,
+    conversation: &str,
+) -> Option<String> {
+    let (now, limit) = (since_boot(), age_limit(config));
+    let (_, s) = hosts.iter().zip(states).find(|(h, _)| h.local)?;
+    let s = lock(s);
+    let (r, _) = s.last.as_ref().filter(|_| s.is_current(now, limit))?;
+    pane_of_conversation(&r.panes, conversation)
+}
+
+/// A session group lists a pane once in each of its sessions: one pane still.
+fn pane_of_conversation(panes: &[daneel_proto::Pane], conversation: &str) -> Option<String> {
+    let mut of = panes
+        .iter()
+        .filter(|p| crate::inbox::agent_of(p).is_some_and(|a| a.1 == conversation));
+    let first = of.next()?;
+    of.all(|p| p.pane_id == first.pane_id)
+        .then(|| format!("{} {}", first.window_index, first.window_name))
+}
+
+fn order_toast(o: &crate::inbox::Marked, pane: Option<&str>) -> crate::toast::Toast {
+    use daneel_i18n::panelview as pv;
+    let place = match (&o.project, pane) {
+        (Some(p), _) if o.act == "start" => pv::INBOX_NEW_IN.fill(&[p]).to_string(),
+        (_, Some(pane)) => pane.to_owned(),
+        _ => pv::INBOX_SESSION.get().to_owned(),
+    };
+    crate::toast::Toast {
+        kind: crate::toast::Kind::Host,
+        glyph: '✉',
+        subject: "inbox".to_owned(),
+        text: daneel_i18n::client::ORDER_WAITS
+            .fill(&[&o.act, &place])
+            .to_string(),
+    }
 }
 
 /// A host toast for every client (board 23: "server lost · retrying", "server back online"), one subject per host so the second replaces the
@@ -4030,7 +4106,7 @@ mod tests {
                 last: Some((r, since_boot())),
                 ..State::default()
             })];
-            status_now(&config, &[&host], &states).1.hosts
+            status_now(&config, &[&host], &states, 0).1.hosts
         };
         let shells = said(reply(42, 99, ""));
         assert!(
@@ -4079,7 +4155,7 @@ mod tests {
                 ..State::default()
             })];
             // what tmux draws of it for a client of 100 columns: the width branches taken, the styles out
-            let hosts = status_now(config, &[&host], &states).1.hosts;
+            let hosts = status_now(config, &[&host], &states, 0).1.hosts;
             if back.is_some() {
                 return hosts;
             }
@@ -4334,6 +4410,53 @@ mod tests {
             at.elapsed() < Duration::from_millis(600),
             "{:?}",
             at.elapsed()
+        );
+    }
+
+    /// The order toast's words; a pane is named only where one pane has the conversation (a session group's two rows are one).
+    #[test]
+    fn an_order_toast_names_the_one_pane_of_its_conversation() {
+        let pane = |id: u32, claude: &str| daneel_proto::Pane {
+            session: "s".to_owned(),
+            window_index: id,
+            window_id: id,
+            pane_id: id,
+            window_name: "w".to_owned(),
+            command: "claude".to_owned(),
+            state: "idle".to_owned(),
+            claude_session: claude.to_owned(),
+            opencode_session: String::new(),
+            window_active: false,
+            pane_active: false,
+            attached: 0,
+            activity: 0,
+            path: String::new(),
+            title: String::new(),
+        };
+        let panes = [pane(1, "c1"), pane(1, "c1"), pane(2, "c2"), pane(3, "c2")];
+        let of = |c| pane_of_conversation(&panes, c);
+        assert_eq!(of("c1"), Some("1 w".to_owned()));
+        assert_eq!((of("c2"), of("c3")), (None, None));
+        let mut o = crate::inbox::Marked {
+            id: "i".to_owned(),
+            high: true,
+            act: "leave",
+            project: None,
+            conversation: None,
+        };
+        assert_eq!(
+            order_toast(&o, Some("1 w")).text,
+            "an order waits: leave 1 w"
+        );
+        assert_eq!(
+            order_toast(&o, None).text,
+            "an order waits: leave a session"
+        );
+        o.act = "start";
+        o.project = Some("p1".to_owned());
+        assert_eq!(
+            order_toast(&o, None).text,
+            "an order waits: start new in p1"
         );
     }
 }

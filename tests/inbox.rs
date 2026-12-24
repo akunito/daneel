@@ -38,7 +38,7 @@ fn lab(test: &str, inbox: bool) -> Option<Lab> {
             String::new()
         };
         format!(
-            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}"}}{more}"#,
+            r#","self":{{"name":"host-c"}},"tmux":{{"socket":"{}","push":{inbox}}}{more}"#,
             h.path("host-c/tmux").display()
         )
     })?;
@@ -317,6 +317,25 @@ fn an_order_is_claimed_stored_and_said_delivered() {
                 Ok(())
             } else {
                 Err(format!("{calls}\n{}", read(&l, "service.log")))
+            }
+        },
+    );
+    until(
+        "the mark on the hosts line",
+        Duration::from_secs(30),
+        Duration::from_millis(100),
+        || {
+            // the whole list: the variable is not there until the bar's first push, and asking for it by name then fails
+            let env = l.h.tmux("host-c", &["show-environment", "-gh"]);
+            let line = env
+                .lines()
+                .find(|l| l.starts_with("DANEEL_HOSTS="))
+                .unwrap_or("")
+                .to_owned();
+            if line.contains("✉1 ") {
+                Ok(())
+            } else {
+                Err(line)
             }
         },
     );
