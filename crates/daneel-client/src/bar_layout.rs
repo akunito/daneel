@@ -971,7 +971,11 @@ pub fn run(runtime: Option<&Path>, wheel: bool) {
             }
         }
         if dir.exists() {
+            crate::picture::name_socket(dir, &socket);
             crate::picture::sweep(dir, &frames.keep);
+            if let Some(root) = dir.parent() {
+                crate::picture::sweep_servers(root, dir);
+            }
         }
         if !failed.is_empty() {
             // none of the frames and none of the records (each record names every frame before it): the next run sends them again

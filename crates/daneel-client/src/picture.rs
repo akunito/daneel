@@ -237,7 +237,54 @@ pub fn write(path: &Path, png: &[u8]) -> std::io::Result<()> {
 /// A file another layout of this server may have written for its own list, which has not run yet: not swept before it is this old.
 pub const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// In each server's folder: the path of its socket, so that a later layout of any server can tell a folder whose server is gone.
+pub const SOCKET_FILE: &str = "socket";
+
+/// A folder with no socket file (made before there was one) is a server's that is gone once nothing in it changed for this long.
+const UNNAMED_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// `dir`'s socket file, written once.
+pub fn name_socket(dir: &Path, socket: &Path) {
+    let file = dir.join(SOCKET_FILE);
+    if !file.exists() {
+        let _ = write(&file, socket.as_os_str().as_encoded_bytes());
+    }
+}
+
+/// The other servers' folders under `root` whose socket is gone (its server ended), or that name none and are older than a day. Only folders
+/// named as the layout names them (`layout-…`), never followed through a link.
+pub fn sweep_servers(root: &Path, mine: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in entries.flatten() {
+        let dir = e.path();
+        if dir == mine
+            || !e
+                .file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("layout-"))
+            || !e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            continue;
+        }
+        let gone = match std::fs::read(dir.join(SOCKET_FILE)) {
+            Ok(socket) => !Path::new(std::ffi::OsStr::from_bytes(&socket)).exists(),
+            Err(_) => e
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| now.duration_since(t).is_ok_and(|d| d > UNNAMED_AFTER)),
+        };
+        if gone {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
 /// Older than `SWEEP_AFTER`, the files of `dir` that no client of `keep` (each `(client, key)`) names: of clients gone, and a client's frames before its last.
+/// The socket file stays.
 pub fn sweep(dir: &Path, keep: &[(String, u64)]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -246,6 +293,9 @@ pub fn sweep(dir: &Path, keep: &[(String, u64)]) {
     for e in entries.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
+        if name == SOCKET_FILE {
+            continue;
+        }
         let kept = keep
             .iter()
             .any(|(c, k)| path(dir, c, *k).file_name().and_then(|n| n.to_str()) == Some(name));
@@ -472,7 +522,56 @@ mod tests {
         left.sort();
         assert_eq!(left, [b.file_name().unwrap().to_owned()]);
         assert_eq!(std::fs::read(&b).unwrap(), b"two");
+        // the socket file is no frame: it stays, old as it may be
+        name_socket(&dir, Path::new("/nowhere/s"));
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(SOCKET_FILE))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        sweep(&dir, &[("7.8".to_owned(), 2)]);
+        assert!(dir.join(SOCKET_FILE).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A server's folder goes once its socket is gone; this one's, one whose socket is there, another folder and a young one with no socket file stay.
+    #[test]
+    fn the_folder_of_a_server_that_is_gone_goes() {
+        let root =
+            std::env::temp_dir().join(format!("daneel-picture-servers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = |n: &str| {
+            let d = root.join(n);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("7.8-0000000000000001.png"), b"x").unwrap();
+            d
+        };
+        let (mine, alive, gone, unnamed, other) = (
+            dir("layout-mine"),
+            dir("layout-alive"),
+            dir("layout-gone"),
+            dir("layout-unnamed"),
+            dir("elsewhere"),
+        );
+        let there = root.join("a-socket");
+        std::fs::write(&there, b"").unwrap();
+        name_socket(&mine, Path::new("/nowhere/mine"));
+        name_socket(&alive, &there);
+        name_socket(&gone, &root.join("no-such-socket"));
+        name_socket(&other, &root.join("no-such-socket"));
+        sweep_servers(&root, &mine);
+        assert!(mine.exists() && alive.exists() && unnamed.exists() && other.exists());
+        assert!(!gone.exists(), "the folder of a server that is gone");
+        // one with no socket file goes once nothing in it changed for a day
+        let old = std::time::SystemTime::now() - UNNAMED_AFTER - std::time::Duration::from_secs(1);
+        std::fs::File::open(&unnamed)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        sweep_servers(&root, &mine);
+        assert!(!unnamed.exists() && alive.exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
