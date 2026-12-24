@@ -3,16 +3,22 @@
 #
 # No key table of its own for Esc, as the drag has one: with a client in a custom table a bracketed paste loses its start marker, whether the
 # table has an Any that hands keys on with `send-keys -K` or not, and the pasted lines are then typed ones (measured on tmux 3.8a, a selection
-# lasting minutes is a time when somebody pastes). Escape is bound in root instead and handed to the pane where this client has nothing
-# chosen in its session.
-{ lib, program, pushed, dim, bright }:
+# lasting minutes is a time when somebody pastes). Escape is bound in root instead, only while some client has something chosen (a root Escape
+# stands between every Esc and vim or an agent's screen), and handed to the pane where this client has nothing chosen in its session.
+# DANEEL_ESC says the binding is ours. Every list of commands that changes DANEEL_SEL ends by binding or unbinding it. An Escape that a person
+# bound themselves is left: `daneel select` reads the root table before the binding is made (`list-keys -T root`; `list-keys -T root Escape`
+# fails where it is unbound and would end the call, measured on 3.8a), ours being the one that names @daneel_chosen. No format reads a key
+# table, so one bound over ours while tabs are chosen goes with the selection.
+{ lib, program, tmux, pushed, dim, bright }:
 let
   # this client's record of this window (a glob: exact between the blanks)
   chosen = "#{?#{DANEEL_SEL},#{m:* #{client_name}#{window_id} *,#{DANEEL_SEL}},0}";
   # an x for each chosen tab of the client's session: empty when none is
   marks = "#{W:#{?#{E:@daneel_chosen},x,}}";
+  # ours, once no client has anything chosen
+  escOff = ''if -F "#{&&:#{==:#{DANEEL_SEL},},#{DANEEL_ESC}}" { unbind -q -n Escape ; set-environment -gu DANEEL_ESC }'';
   # nothing left but the blank the value begins with: no variable
-  tidy = ''if -F "#{==:#{DANEEL_SEL}, }" { set-environment -gu DANEEL_SEL }'';
+  tidy = ''if -F "#{==:#{DANEEL_SEL}, }" { set-environment -gu DANEEL_SEL } ; ${escOff}'';
   # the records of the client named by `who` out
   without = who: ''set-environment -ghF DANEEL_SEL "#{s| ${who}[@^][0-9]*||:DANEEL_SEL}" ; ${tidy}'';
   clear = without "#{client_name}";
@@ -43,10 +49,11 @@ in
   lines = [
     ''set -g @daneel_chosen "${chosen}"''
     ''set -g @daneel_select_cmd "${program} select"''
-    ''bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape } }''
+    # run by `daneel select` with `run-shell -C`, which is done before the next command of its list (measured)
+    ''set -g @daneel_esc_on { if -F "#{&&:#{DANEEL_SEL},#{!:#{DANEEL_ESC}}}" { bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape } } ; set-environment -gh DANEEL_ESC 1 } }''
     ''set-hook -g 'client-detached[15]' { if -F "#{DANEEL_SEL}" { ${without "#{hook_client}"} } }''
   ] ++ each (k: key: ''bind -n ${key} { set-environment -gu DANEEL_PRESSED ; if -F "${onTab}" { ${act k.how} } }'');
   # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing
   undo = lib.filter (l: l != "") (each (_: key: if key == "C-MouseDown1Status" then "" else "unbind -q -n ${key}"))
-    ++ [ "bind -n C-MouseDown1Status swap-window -t @" "unbind -q -n Escape" "set-hook -gu 'client-detached[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];
+    ++ [ "bind -n C-MouseDown1Status swap-window -t @" ''run-shell "${tmux} list-keys -T root Escape 2>/dev/null | grep -q @daneel_chosen && ${tmux} unbind-key -n Escape || :"'' "set -gu @daneel_esc_on" "set-hook -gu 'client-detached[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];
 }

@@ -414,6 +414,7 @@ mod tests {
                 r#""set-environment -gu DANEEL_FRAME","#,
                 // select.rs, the value of its if-shell: a constant
                 r#""set-environment -gu DANEEL_SEL","#,
+                r#""unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,
                 r#"let idle = format!("set-option -p -t {id} @claude idle");"#,

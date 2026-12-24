@@ -238,7 +238,8 @@ for t in $TMUXES; do
   done
   [ "$(tm show -gv @daneel_panel_cmd | grep -o ' @ARGS@' | wc -l)" = 2 ] || { echo "$t: @daneel_panel_cmd has not two places for the arguments" >&2; exit 1; }
   # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
-  tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
+  # by the key's column: other bindings of the table say Escape too (select.nix unbinds its own)
+  tm list-keys -T daneel-drag | grep -E ' -T daneel-drag +Escape ' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
   [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
   # the layout's own command, for the runs by hand below
   layoutCmd=$(tm show -gqv @daneel_rows)
@@ -435,7 +436,7 @@ for t in $TMUXES; do
   [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN SEL SELECT_ONE ESC; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom daneel_gdrop; do tm set -t main @$o 1; done; tm set -t main @hint mine
   tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
   traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
   [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
@@ -454,6 +455,12 @@ for t in $TMUXES; do
   if tm show-hooks -g | grep -q 'client-detached\[15\]'; then echo "$t: the undo left the selection's detach hook" >&2; exit 1; fi
   tm bind -n Escape send-keys Escape; [ -n "$(selectKeys)" ] || { echo "$t: a selection's key left behind passed the check" >&2; exit 1; }
   tm unbind -n Escape
+  # an Escape of a person's own is not the undo's to take; the selection's, which names its option, is
+  escapeKey() { tm list-keys -T root | grep -E ' -T root +Escape ' || true; }
+  tm bind -n Escape set-option -g @mine 1; tm source-file "$BAR_OFF"
+  grep -qF '@mine' <<<"$(escapeKey)" || { echo "$t: the undo took a person's own Escape" >&2; exit 1; }
+  tm bind -n Escape if -F '#{E:@daneel_chosen}' 'display-message x'; tm source-file "$BAR_OFF"
+  [ -z "$(escapeKey)" ] || { echo "$t: the undo left the selection's Escape: $(escapeKey)" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-drag 2>/dev/null | wc -l)" = 0 ] || { echo "$t: the undo left the drag table" >&2; exit 1; }
   [ "$(rootKey MouseDown3Status)" = "$stock" ] || { echo "$t: the undo did not put tmux's menu back" >&2; exit 1; }
   # a line that tmux refuses fails the load, as it must. Measured on 3.7b: an unterminated "…" at the end of a file loads

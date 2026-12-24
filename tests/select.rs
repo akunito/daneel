@@ -107,6 +107,89 @@ fn no_variable(d: &Desk) {
         .wait(&["show-environment", "-gh"], |t| !t.contains("DANEEL_SEL="));
 }
 
+/// The root table's Escape: empty where none is bound.
+fn escape(keys: &str) -> &str {
+    keys.lines()
+        .find(|l| l.split_whitespace().skip_while(|w| *w != "root").nth(1) == Some("Escape"))
+        .unwrap_or("")
+}
+
+fn wait_escape(d: &Desk, bound: bool) {
+    d.here.wait(&["list-keys", "-T", "root"], |keys| {
+        escape(keys).is_empty() != bound
+    });
+}
+
+/// Escape stands between a person and vim or an agent's screen: it is bound only while something is chosen, however that ends.
+#[test]
+fn escape_is_bound_only_while_tabs_are_chosen() {
+    let Some(d) = tabs("selbound") else {
+        return;
+    };
+    let c = client(&d);
+    let choose = |tab: &str| {
+        click(&d, CTRL, "echo");
+        wait_chosen(&d, &c, tab);
+        wait_escape(&d, true);
+    };
+    wait_escape(&d, false);
+    choose("echo");
+    click(&d, 0, "delta");
+    wait_escape(&d, false);
+    // the last one taken out
+    choose("echo");
+    click(&d, CTRL, "echo");
+    wait_escape(&d, false);
+    choose("echo");
+    d.out.press_when("lab:0", "1 selected · esc", &["Escape"]);
+    wait_escape(&d, false);
+    choose("echo");
+    let clear = format!("'{}' select clear '{c}'", env!("CARGO_BIN_EXE_daneel"));
+    d.here.ok(&["run-shell", &clear]);
+    wait_escape(&d, false);
+    choose("echo");
+    d.here.ok(&["detach-client", "-t", &c]);
+    wait_escape(&d, false);
+    no_variable(&d);
+}
+
+/// An Escape of the person's own is neither bound over nor taken away; a plain click still ends a selection.
+#[test]
+fn a_persons_own_escape_is_left_alone() {
+    let Some(d) = tabs("selown") else {
+        return;
+    };
+    let c = client(&d);
+    d.here
+        .ok(&["bind-key", "-n", "Escape", "set-option", "-g", "@mine", "1"]);
+    let theirs = || {
+        let keys = d.here.ok(&["list-keys", "-T", "root"]);
+        assert!(escape(&keys).contains("@mine"), "{:?}", escape(&keys));
+    };
+    let choose = || {
+        click(&d, CTRL, "echo");
+        wait_chosen(&d, &c, "echo");
+        theirs();
+    };
+    choose();
+    d.out.press_when("lab:0", "1 selected · esc", &["Escape"]);
+    d.here
+        .wait(&["show-options", "-gqv", "@mine"], |v| v.trim() == "1");
+    wait_chosen(&d, &c, "echo");
+    click(&d, 0, "delta");
+    no_variable(&d);
+    theirs();
+    choose();
+    let clear = format!("'{}' select clear '{c}'", env!("CARGO_BIN_EXE_daneel"));
+    d.here.ok(&["run-shell", &clear]);
+    no_variable(&d);
+    theirs();
+    choose();
+    d.here.ok(&["detach-client", "-t", &c]);
+    no_variable(&d);
+    theirs();
+}
+
 /// Three presses that reach tmux at once are a click, a second and a third one: each toggles its tab, and nothing comes late to undo it.
 #[test]
 fn three_fast_ctrl_clicks_toggle_three_tabs() {
@@ -220,6 +303,11 @@ fn esc_ends_a_selection_and_else_reaches_the_program() {
     send(&d, "lab:0", "\x1b[200~pasted\x1b[201~\r");
     shows("^[[200~pasted^[[201~");
     wait_chosen(&d, &c, "echo");
+    second(&d);
+    d.out.press_when("lab:1", READY, &["Escape"]);
+    send(&d, "lab:1", "other\r");
+    shows("^[other");
+    wait_chosen(&d, &c, "echo");
     d.out.press_when("lab:0", "1 selected · esc", &["Escape"]);
     d.out.wait(&SEE, |t| !t.contains("selected"));
     no_variable(&d);
@@ -270,6 +358,8 @@ fn two_clients_have_their_own_selections_and_each_goes_with_its_client() {
     d.out.press_when("lab:0", "1 selected", &["Escape"]);
     wait_chosen(&d, &one, "");
     wait_chosen(&d, &two, "bravo echo");
+    // one's end does not take Escape from the other
+    wait_escape(&d, true);
     click(&d, CTRL, "alpha");
     wait_chosen(&d, &one, "alpha");
     d.here.ok(&["detach-client", "-t", &two]);
@@ -281,6 +371,7 @@ fn two_clients_have_their_own_selections_and_each_goes_with_its_client() {
     assert!(left.contains(&one), "{left}");
     d.here.ok(&["detach-client", "-t", &one]);
     no_variable(&d);
+    wait_escape(&d, false);
 }
 
 #[test]

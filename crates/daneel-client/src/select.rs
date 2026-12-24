@@ -4,7 +4,9 @@
 //! (a chosen tab) and ` NAME^ID` (where a range begins), NAME being `#{client_name}`, the whole value ending in a blank. Two ways to read it,
 //! one call each: the format `#{E:@daneel_chosen}` (1 where the window it is expanded for is chosen by the client it is expanded for: a menu,
 //! `#{W:…}`), and `daneel select ls CLIENT SESSION`, which prints the chosen windows of that session, one `@ID` a line, in the bar's order
-//! (`ids` of `--json`). `daneel select clear CLIENT` ends it. A tab that was closed leaves a record that nothing matches.
+//! (`ids` of `--json`). `daneel select clear CLIENT` ends it. A tab that was closed leaves a record that nothing matches. While any client
+//! has something chosen, Escape is bound in the root table (select.nix says when not): whatever else writes `DANEEL_SEL` must end with
+//! `ESC_OFF`'s condition, as `daneel select` does.
 //!
 //! Per client, measured on tmux 3.8a: there are no client options (server, session, window, pane), a format cannot build an option's name,
 //! and a `client-detached` hook knows `#{hook_client}` (the name) but neither `client_pid` nor `client_created`: hence one variable, records
@@ -177,9 +179,21 @@ fn here(args: &[&str]) -> Result<String, Error> {
         .ok_or_else(|| Error::new(Code::Unknown, "tmux did not answer"))
 }
 
-/// The variable's value and the session's tabs, in one call. A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
+/// Unbinds Escape where it is ours and no client has anything chosen (select.nix).
+const ESC_OFF: &str = "#{&&:#{==:#{DANEEL_SEL},},#{DANEEL_ESC}}";
+
+/// A root Escape that is not the selection's, from `list-keys -T root`.
+fn foreign_escape(out: &str) -> bool {
+    out.lines().any(|line| {
+        line.starts_with("bind-key")
+            && line.split_whitespace().skip_while(|w| *w != "root").nth(1) == Some("Escape")
+            && !line.contains("@daneel_chosen")
+    })
+}
+
+/// The variable's value and the session's tabs, in one call, and the root table where Escape is not ours yet. A blank between fields: a client with no UTF-8 locale gets a tab printed as _.
 /// The last field is empty for a view that the bar leaves out (hidden: it has no line); such a tab is in no range.
-fn read(session: &str) -> Result<(String, Vec<Row>), Error> {
+fn read(session: &str) -> Result<(String, Vec<Row>, bool), Error> {
     let out = here(&[
         "display-message",
         "-p",
@@ -190,8 +204,14 @@ fn read(session: &str) -> Result<(String, Vec<Row>), Error> {
         session,
         "-F",
         "W #{window_id} #{window_index} #{window_active} #{@daneel_gi} #{?#{@daneel_host},#{@daneel_gline},1}",
+        ";",
+        "if-shell",
+        "-F",
+        "#{!:#{DANEEL_ESC}}",
+        "list-keys -T root",
     ])?;
-    Ok(rows(&out))
+    let (value, rows) = rows(&out);
+    Ok((value, rows, foreign_escape(&out)))
 }
 
 fn rows(out: &str) -> (String, Vec<Row>) {
@@ -222,8 +242,10 @@ fn rows(out: &str) -> (String, Vec<Row>) {
     (value, rows)
 }
 
-fn write_back(client: &str, sel: &Selection) -> Result<(), Error> {
+/// `bind`: Escape may be bound if something is chosen after this (never after a `clear`, which has not read whether it is free).
+fn write_back(client: &str, sel: &Selection, bind: bool) -> Result<(), Error> {
     let value = written(client, sel);
+    let on = if bind { "#{@daneel_esc_on}" } else { "" };
     here(&[
         "set-environment",
         "-ghF",
@@ -234,6 +256,15 @@ fn write_back(client: &str, sel: &Selection) -> Result<(), Error> {
         "-F",
         "#{==:#{DANEEL_SEL}, }",
         "set-environment -gu DANEEL_SEL",
+        ";",
+        "run-shell",
+        "-C",
+        on,
+        ";",
+        "if-shell",
+        "-F",
+        ESC_OFF,
+        "unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC",
         ";",
         "refresh-client",
         "-S",
@@ -261,15 +292,15 @@ pub fn clicked(
     let Some(on) = on else {
         return Err(Error::new(Code::Usage, "neither a tab nor a group"));
     };
-    let (value, rows) = read(session)?;
+    let (value, rows, foreign) = read(session)?;
     let next = click(&parse(&value, client), how, on, &rows);
-    write_back(client, &next)
+    write_back(client, &next, !foreign)
 }
 
 /// The windows of that session that the client has chosen, `@ID`, in the bar's order.
 pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
     checked(client)?;
-    let (value, rows) = read(session)?;
+    let (value, rows, _) = read(session)?;
     let sel = parse(&value, client);
     Ok(order(&rows)
         .into_iter()
@@ -281,12 +312,28 @@ pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
 /// Ends the client's selection.
 pub fn clear(client: &str) -> Result<(), Error> {
     checked(client)?;
-    write_back(client, &Selection::default())
+    write_back(client, &Selection::default(), false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_escape_that_is_not_the_selections_is_told() {
+        let line = |key: &str, run: &str| format!("bind-key    -T root {key}  {run}\n");
+        assert!(!foreign_escape("S \nW @1 0 1 0 1\n"));
+        assert!(!foreign_escape(&line(
+            "Escape",
+            "if-shell -F \"#{W:#{E:@daneel_chosen}}\""
+        )));
+        assert!(foreign_escape(&line("Escape", "display-message Escape")));
+        assert!(foreign_escape(
+            &line("-r Escape", "display-message Escape").replace("-T root -r", "-r -T root")
+        ));
+        // another key that names it, or a command that says Escape
+        assert!(!foreign_escape(&line("M-x", "display-message Escape")));
+    }
 
     /// On the bar: 4 and 5 of no group, then group 0 (1, 2), then group 1 (3, 6): not the order of their numbers. 2 is current.
     const ROWS: [(u32, u32, Option<u32>); 6] = [
