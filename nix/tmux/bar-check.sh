@@ -301,7 +301,8 @@ for t in $TMUXES; do
   fp=$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_left},#{pane_top} #{pane_width}x#{pane_height}')
   tm kill-pane -t "$(tm list-panes -t main:0 -f '#{pane_floating_flag}' -F '#{pane_id}')"
   [ "$fp" = "3,2 20x5" ] || { echo "$t: a shadow made at 3,2 20x5 is $fp" >&2; exit 1; }
-  n=$(grep -o 'new-pane [^ ]* [^ ]*' "$BAR_ON" | wc -l); b=$(grep -oF "new-pane -d $BORDERLESS" "$BAR_ON" | wc -l)
+  # not tmux's own menus, bound again as they are (pane.nix menuPresses, `bind-key`): their New Pane is tmux's
+  n=$(grep -v '^bind-key -T root ' "$BAR_ON" | grep -o 'new-pane [^ ]* [^ ]*' | wc -l); b=$(grep -oF "new-pane -d $BORDERLESS" "$BAR_ON" | wc -l)
   [ "$n" -gt 0 ] && [ "$n" = "$b" ] || { echo "$t: $((n - b)) of $n new-pane in on.conf without borderless" >&2; exit 1; }
   # A view tab, made the way own.rs makes it (new-window, then set-option -w @daneel_host in the same list, current): its row on
   # with one pane, and its line the view header (board 45), while a window of here keeps its title; red with no window-linked hook
