@@ -1,4 +1,4 @@
- daneel                                 esc  |
+ daneel  keys check: 0 conflicts        esc  |
  /  find a key or what it does               |
 ─────────────────────────────────────────────|
  every list and menu                         |
@@ -19,34 +19,35 @@
         ● online  ◐ reconnecting  · off  ⚠ a…|
  esc back   / find   ⏎ on a found row: do it |
 
-abbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
-cdceffffffffffffffffffffffffffeeeeeeeeeeeeeec|
-ggggggggggggggggggggggggggggggggggggggggggggg|
-chhhhhhhhhhhhhhhhhhhccccccccccccccccccccccccc|
-cddcccccccccccccccccccccccccccccccccccccccccc|
-cddddddddcccccccccccccccccccccccccccccccccccc|
-cddcccccccccccccccccccccccccccccccccccccccccc|
-cdccccccccccccccccccccccccccccccccccccccccccc|
-cdddccccccccccccccccccccccccccccccccccccccccc|
-cdccccccccccccccccccccccccccccccccccccccccccc|
-cdccccccccccccccccccccccccccccccccccccccccccc|
-ciccccccccciiiiiiiiiiiiiiiccccccccccccccccccc|
-ciiiccccccciiiiiiiiiiiiiiiiiiiiiiiicccccccccc|
-cdccccccccccccccccccccccccccccccccccccccccccc|
-ccccccccccccccccccccccccccccccccccccccccccccc|
-chhhhcccccccccccccccccccccccccccccccccccccccc|
-chhhhhhiiiiiiiiiiiiiiiiiiiiiiiiiiiiiicccccccc|
-chhhhhhhdcccccccdccccccccdcccccccdccccccccccd|
-ccccccccdcccccccccdcccccccccccccccdccccccdccc|
-ejjjeffffeeejeffffeeejefffffffffffffffffffffe|
+abbbbbbaacccccccccccccccccccccccaaaaaaaaaaaaa|
+dedfggggggggggggggggggggggggggffffffffffffffd|
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh|
+diiiiiiiiiiiiiiiiiiiddddddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddd|
+deeeeeeeedddddddddddddddddddddddddddddddddddd|
+deedddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+deeeddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+djdddddddddjjjjjjjjjjjjjjjddddddddddddddddddd|
+djjjdddddddjjjjjjjjjjjjjjjjjjjjjjjjdddddddddd|
+deddddddddddddddddddddddddddddddddddddddddddd|
+ddddddddddddddddddddddddddddddddddddddddddddd|
+diiiidddddddddddddddddddddddddddddddddddddddd|
+diiiiiijjjjjjjjjjjjjjjjjjjjjjjjjjjjjjdddddddd|
+diiiiiiiedddddddeddddddddedddddddedddddddddde|
+ddddddddedddddddddedddddddddddddddeddddddeddd|
+fkkkfggggfffkfggggfffkfgggggggggggggggggggggf|
 
 a: fg=#c9d1dc bg=#211b30
 b: fg=#c49bff bg=#211b30 bold
-c: fg=#c9d1dc bg=#171b23
-d: fg=#c49bff bg=#171b23 bold
-e: fg=#c9d1dc bg=#1b2029
-f: fg=#949dad bg=#1b2029
-g: fg=#2f3644 bg=#171b23
-h: fg=#c9d1dc bg=#171b23 bold
-i: fg=#949dad bg=#171b23
-j: fg=#c9d1dc bg=#1b2029 bold
+c: fg=#949dad bg=#211b30
+d: fg=#c9d1dc bg=#171b23
+e: fg=#c49bff bg=#171b23 bold
+f: fg=#c9d1dc bg=#1b2029
+g: fg=#949dad bg=#1b2029
+h: fg=#2f3644 bg=#171b23
+i: fg=#c9d1dc bg=#171b23 bold
+j: fg=#949dad bg=#171b23
+k: fg=#c9d1dc bg=#1b2029 bold
