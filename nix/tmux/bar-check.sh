@@ -452,7 +452,7 @@ for t in $TMUXES; do
   [ "$(rootKey C-MouseDown1Status)" = "$stockCtrl" ] || { echo "$t: the undo did not put tmux's Ctrl+click back" >&2; exit 1; }
   selectKeys() { tm list-keys -T root | grep -E ' -T root +([MS]-(MouseDown1|SecondClick1|TripleClick1)Status|C-(SecondClick1|TripleClick1)Status|Escape) ' || true; }
   [ -z "$(selectKeys)" ] || { echo "$t: the undo left:" >&2; selectKeys >&2; exit 1; }
-  if tm show-hooks -g | grep -q 'client-detached\[15\]'; then echo "$t: the undo left the selection's detach hook" >&2; exit 1; fi
+  if tm show-hooks -g | grep -qE 'client-(detached|session-changed)\[15\]'; then echo "$t: the undo left a hook of the selection's" >&2; exit 1; fi
   tm bind -n Escape send-keys Escape; [ -n "$(selectKeys)" ] || { echo "$t: a selection's key left behind passed the check" >&2; exit 1; }
   tm unbind -n Escape
   # an Escape of a person's own is not the undo's to take; the selection's, which names its option, is
@@ -593,7 +593,11 @@ for t in $TMUXES; do
   # client's records draw nothing here. The record is written by hand: the clicks are tests/select.rs's.
   layout
   ti set-environment -gh DANEEL_SEL " $c$(ti display -p -t main:0 '#{window_id}') $c$(ti display -p -t main:2 '#{window_id}') /dev/other$(ti display -p -t main:1 '#{window_id}') "
-  redraw; await "the count of the chosen tabs" 5 on_screen '2 selected · esc'
+  redraw; await "the count of the chosen tabs" 5 on_screen '2 selected'
+  # "esc" only where the selection's own Escape is bound
+  if on_screen '2 selected · esc'; then echo "$t: the bar says esc with no Escape of the selection's" >&2; exit 1; fi
+  ti set-environment -gh DANEEL_ESC 1; redraw; await "esc beside the count" 5 on_screen '2 selected · esc'
+  ti set-environment -gu DANEEL_ESC; redraw
   drawn() { ti display -p -c "$c" -t "main:$1" "#{E:window-status$2-format}"; }
   grep -qF '#[bg=#eef2f7]' <<<"$(drawn 2 '')" || { echo "$t: a chosen tab is not light: $(drawn 2 '')" >&2; exit 1; }
   if grep -qF '#[bg=#eef2f7]' <<<"$(drawn 1 '')"; then echo "$t: another client's choice is drawn: $(drawn 1 '')" >&2; exit 1; fi

@@ -172,7 +172,10 @@ fn a_persons_own_escape_is_left_alone() {
         theirs();
     };
     choose();
-    d.out.press_when("lab:0", "1 selected · esc", &["Escape"]);
+    // their Escape ends nothing, so the bar does not say that it does
+    d.out
+        .wait(&SEE, |t| t.contains("1 selected") && !t.contains("· esc"));
+    d.out.press_when("lab:0", "1 selected", &["Escape"]);
     d.here
         .wait(&["show-options", "-gqv", "@mine"], |v| v.trim() == "1");
     wait_chosen(&d, &c, "echo");
@@ -188,6 +191,68 @@ fn a_persons_own_escape_is_left_alone() {
     d.here.ok(&["detach-client", "-t", &c]);
     no_variable(&d);
     theirs();
+}
+
+/// Nothing on the screen shows a choice whose tab closed: the next Esc, which the program still gets, ends it and gives the key back.
+#[test]
+fn an_escape_ends_a_selection_whose_tab_closed() {
+    let Some(d) = tabs("selclosed") else {
+        return;
+    };
+    let c = client(&d);
+    d.here.press_when(":0", "$", &["-l", "exec cat -v\n"]);
+    d.here
+        .wait(&["display-message", "-p", "#{pane_current_command}"], |t| {
+            t.trim() == "cat"
+        });
+    click(&d, CTRL, "echo");
+    wait_chosen(&d, &c, "echo");
+    wait_escape(&d, true);
+    d.here.ok(&["kill-window", "-t", "echo"]);
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    d.out.press_when("lab:0", READY, &["Escape"]);
+    d.here
+        .wait(&["capture-pane", "-p", "-t", ":0"], |t| t.contains("^["));
+    wait_escape(&d, false);
+    no_variable(&d);
+}
+
+/// The next choice drops the closed tab's record, so taking that choice back leaves nothing and no Escape.
+#[test]
+fn a_click_drops_a_closed_tab_from_the_selection() {
+    let Some(d) = tabs("seldrop") else {
+        return;
+    };
+    let c = client(&d);
+    click(&d, CTRL, "echo");
+    wait_chosen(&d, &c, "echo");
+    d.here.ok(&["kill-window", "-t", "echo"]);
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    click(&d, CTRL, "alpha");
+    wait_chosen(&d, &c, "alpha");
+    click(&d, CTRL, "alpha");
+    wait_escape(&d, false);
+    no_variable(&d);
+}
+
+/// Another session shows none of the chosen tabs: the selection ends with the switch. A switch to a tab of the same session keeps it.
+#[test]
+fn a_switch_of_session_ends_the_selection() {
+    let Some(d) = tabs("selsession") else {
+        return;
+    };
+    let c = client(&d);
+    click(&d, CTRL, "echo");
+    wait_chosen(&d, &c, "echo");
+    d.here.ok(&["switch-client", "-c", &c, "-t", ":delta"]);
+    current(&d, "delta");
+    wait_chosen(&d, &c, "echo");
+    wait_escape(&d, true);
+    d.here
+        .ok(&["new-session", "-d", "-s", "other", "exec sleep 1000"]);
+    d.here.ok(&["switch-client", "-c", &c, "-t", "other"]);
+    wait_escape(&d, false);
+    no_variable(&d);
 }
 
 /// Three presses that reach tmux at once are a click, a second and a third one: each toggles its tab, and nothing comes late to undo it.
@@ -304,7 +369,18 @@ fn esc_ends_a_selection_and_else_reaches_the_program() {
     shows("^[[200~pasted^[[201~");
     wait_chosen(&d, &c, "echo");
     second(&d);
+    // waited for before anything else is typed: ESC and a letter close together are one key, M-o, which no binding takes (escape-time)
+    let escapes = || {
+        d.here
+            .ok(&["capture-pane", "-p", "-t", ":0"])
+            .matches("^[")
+            .count()
+    };
+    let before = escapes();
     d.out.press_when("lab:1", READY, &["Escape"]);
+    d.here.wait(&["capture-pane", "-p", "-t", ":0"], |t| {
+        t.matches("^[").count() > before
+    });
     send(&d, "lab:1", "other\r");
     shows("^[other");
     wait_chosen(&d, &c, "echo");

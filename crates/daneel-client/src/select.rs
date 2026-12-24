@@ -7,6 +7,8 @@
 //! (`ids` of `--json`). `daneel select clear CLIENT` ends it. A tab that was closed leaves a record that nothing matches. While any client
 //! has something chosen, Escape is bound in the root table (select.nix says when not): whatever else writes `DANEEL_SEL` must end with
 //! `ESC_OFF`'s condition, as `daneel select` does.
+//! While it is bound, prefix then Esc from a client with nothing chosen reaches the pane's program, where tmux would drop it: a key that the
+//! prefix table lacks is looked up in root (measured on 3.8a).
 //!
 //! Per client, measured on tmux 3.8a: there are no client options (server, session, window, pane), a format cannot build an option's name,
 //! and a `client-detached` hook knows `#{hook_client}` (the name) but neither `client_pid` nor `client_created`: hence one variable, records
@@ -111,6 +113,8 @@ pub fn click(sel: &Selection, how: How, on: On, rows: &[Row]) -> Selection {
             next.anchor = Some(from);
         }
     }
+    // a closed tab's id, or one of a session that the client has left: nothing shows it, and it would keep Escape bound
+    next.chosen.retain(|&id| rows.iter().any(|r| r.id == id));
     if next.chosen.is_empty() {
         next.anchor = None;
     }
@@ -144,7 +148,8 @@ pub fn parse(value: &str, client: &str) -> Selection {
 
 /// The value for `set-environment -F`: what is there less this client's records, then its new ones.
 fn written(client: &str, sel: &Selection) -> String {
-    let mut value = format!("#{{?#{{{VAR}}},#{{s| {client}[@^][0-9]*||:{VAR}}}, }}");
+    let name = client.replace('.', "[.]");
+    let mut value = format!("#{{?#{{{VAR}}},#{{s| {name}[@^][0-9]*||:{VAR}}}, }}");
     if !sel.chosen.is_empty() {
         for id in &sel.chosen {
             let _ = write!(value, "{client}@{id} ");
@@ -320,6 +325,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_click_keeps_only_the_tabs_that_are_there() {
+        let was = Selection {
+            chosen: vec![99, 4],
+            anchor: Some(99),
+        };
+        let next = click(&was, How::One, On::Tab(5), &rows());
+        assert_eq!(next.chosen, [4, 5]);
+        assert_eq!(next.anchor, Some(5));
+        // taken out again, nothing is left of the one that closed
+        let was = Selection {
+            chosen: vec![99],
+            anchor: Some(99),
+        };
+        let out = click(
+            &click(&was, How::One, On::Tab(5), &rows()),
+            How::One,
+            On::Tab(5),
+            &rows(),
+        );
+        assert_eq!(out, Selection::default());
+    }
+
+    /// In the pattern a `.` would match any character, and so another client's record.
+    #[test]
+    fn a_dot_in_a_clients_name_is_only_a_dot() {
+        let value = written("a.b", &Selection::default());
+        assert!(value.contains("a[.]b[@^]"), "{value}");
+    }
+
+    #[test]
     fn an_escape_that_is_not_the_selections_is_told() {
         let line = |key: &str, run: &str| format!("bind-key    -T root {key}  {run}\n");
         assert!(!foreign_escape("S \nW @1 0 1 0 1\n"));
@@ -397,7 +432,7 @@ mod tests {
         // and so does one whose place was closed
         let gone = sel(&[9], Some(9));
         let got = click(&gone, How::Range, On::Tab(1), &rows());
-        assert_eq!(got, sel(&[9, 1, 2], Some(2)));
+        assert_eq!(got, sel(&[1, 2], Some(2)));
     }
 
     #[test]
