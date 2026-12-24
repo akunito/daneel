@@ -87,7 +87,8 @@ pub struct Look {
 pub const GAP: u32 = 4;
 
 /// The cell height under which a chosen pill's contour is 1 px on a free line too. The glyphs of ascenders and digits take, down to the baseline
-/// (measured, JetBrains Mono): rows 3..=11 of 15, 4..=13 of 18, 5..=16 of 22, 7..=20 of 28.
+/// (measured, JetBrains Mono): rows 3..=11 of 15, 4..=13 of 18, 5..=16 of 22, 7..=20 of 28. One font's spacing: the picture knows only the cell's
+/// pixel size, so a tighter font (or kitty's `modify_font cell_height` under 100 %) puts one contour row across the tops of tall letters.
 const SMALL: u32 = 18;
 
 /// The picture of a bar of `cols` × `lines` cells of `cw` × `ch` pixels: exactly the status area tmux places it on (0003).
