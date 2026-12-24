@@ -100,6 +100,12 @@ fn lab(test: &str, set: Set, more: &str) -> Option<Lab> {
     Some(l)
 }
 
+/// What the stub says when this machine itself is off the network: every peer offline.
+fn alone(l: &Lab) {
+    let json = r#"{"BackendState":"Running","Self":{"Online":false},"Peer":{"k":{"HostName":"host-a","Online":false}}}"#;
+    std::fs::write(l.h.path("ts.json"), json).expect("write");
+}
+
 /// What the stub says of host-a's peer.
 fn peer(l: &Lab, online: bool) {
     let json = format!(
@@ -232,7 +238,8 @@ fn an_offline_peer_is_asleep_until_it_answers() {
     let before = l.calls("host-a");
     std::thread::sleep(Duration::from_secs(6)); // sleep: no try over a while is what is tested
     assert_eq!(l.calls("host-a"), before, "tried within 120 s");
-    // still current: what it said last is there, and it is not "not known"
+    // what it said last is still there (that it stays current past the ordinary limit is service.rs's an_asleep_host_stays_current: with the
+    // default reconnect.max_s of 120 the two limits are one here)
     let (_, v) = l.ls();
     assert!(
         a(&v, "asleep_since").is_some() && a(&v, "panes").is_some(),
@@ -385,6 +392,30 @@ fn an_asleep_host_back_on_the_network_that_still_fails_is_lost() {
     try_again(&l);
     let quiet = toasts_for(&l, Duration::from_secs(1));
     assert!(!quiet.contains("lost"), "lost while asleep: {quiet}");
+    // nothing can be told (this machine just resumed, not on the network yet): the hint holds, and nothing is said
+    alone(&l);
+    let asked = read(&l, "ts.log").lines().count();
+    try_again(&l);
+    until(
+        "the program asked again",
+        Duration::from_secs(10),
+        Duration::from_millis(20),
+        || {
+            let n = read(&l, "ts.log").lines().count();
+            if n > asked {
+                Ok(())
+            } else {
+                Err(n.to_string())
+            }
+        },
+    );
+    let quiet = toasts_for(&l, Duration::from_secs(1));
+    assert!(
+        !quiet.contains("lost"),
+        "lost while nothing was told: {quiet}"
+    );
+    let (_, v) = l.ls();
+    assert!(a(&v, "asleep_since").is_some(), "the hint went: {v}");
     peer(&l, true);
     try_again(&l);
     l.wait("the hint gone, the host failing", |v| {
@@ -393,7 +424,7 @@ fn an_asleep_host_back_on_the_network_that_still_fails_is_lost() {
     let seen = toasts_until(&l, "the lost toast", |s| s.contains("host-a lost"));
     assert!(!seen.contains("asleep"), "{seen}");
     assert!(
-        read(&l, "ts.log").lines().count() >= 2,
+        read(&l, "ts.log").lines().count() >= 3,
         "asked again while asleep: {}",
         read(&l, "ts.log")
     );

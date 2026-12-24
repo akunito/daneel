@@ -15,6 +15,10 @@ const MAX_OUT: usize = 1 << 20;
 pub(crate) enum Hint {
     /// The peer that is this host says it is not online.
     Offline,
+    /// The peer that is this host is online: it is not asleep, whatever its ssh says.
+    Back,
+    /// Nothing can be told (no peer of that name, the program timed out or said nothing usable, this machine off the network): a hint
+    /// that holds is kept, none is set.
     No,
     /// The program could not be started: as if the setting were unset.
     Missing,
@@ -46,13 +50,18 @@ pub(crate) fn ask(program: &str, config: &Config, ssh: &str) -> Hint {
     };
     let g = String::from_utf8_lossy(&f.stdout);
     match target(&g) {
-        Some(name) if f.status.success() && offline(&status, name) => Hint::Offline,
+        Some(name) if f.status.success() => match peer(&status, name) {
+            Some(false) => Hint::Offline,
+            Some(true) => Hint::Back,
+            None => Hint::No,
+        },
         _ => Hint::No,
     }
 }
 
 /// The name ssh would connect to, from `ssh -G`; none through a ProxyJump, whose far end this machine's peers do not tell of.
-/// Measured (OpenSSH 10.6p2): `proxyjump` is printed only when a jump is set, not for `-J none`.
+/// Measured (OpenSSH 10.6p2): `proxyjump` is printed only when a jump is set, not for `-J none`. A ProxyCommand is not refused: the usual one
+/// to a tailscale peer (`tailscale nc %h %p`) reaches the hostname itself, and the lab's hosts are reached by one.
 fn target(ssh_g: &str) -> Option<&str> {
     let mut name = None;
     for line in ssh_g.lines() {
@@ -77,10 +86,11 @@ fn here_online(status: &Value) -> bool {
             == Some(true)
 }
 
-/// Whether the peers that are `hostname` are all offline (`Online: false`), and there is one.
-fn offline(status: &Value, hostname: &str) -> bool {
+/// What the peers that are `hostname` say: `Some(false)` all of them offline (`Online: false`), `Some(true)` one of them online, `None` no
+/// such peer (or one that says neither).
+fn peer(status: &Value, hostname: &str) -> Option<bool> {
     if hostname.is_empty() {
-        return false;
+        return None;
     }
     let is = |v: &str| v.eq_ignore_ascii_case(hostname);
     let mut found = false;
@@ -94,13 +104,19 @@ fn offline(status: &Value, hostname: &str) -> bool {
                 .and_then(Value::as_array)
                 .is_some_and(|a| a.iter().any(|ip| ip.as_str().is_some_and(is)));
         if matches {
-            if p.get("Online").and_then(Value::as_bool) != Some(false) {
-                return false;
+            match p.get("Online").and_then(Value::as_bool) {
+                Some(false) => found = true,
+                Some(true) => return Some(true),
+                None => return None,
             }
-            found = true;
         }
     }
-    found
+    found.then_some(false)
+}
+
+#[cfg(test)]
+fn offline(status: &Value, hostname: &str) -> bool {
+    peer(status, hostname) == Some(false)
 }
 
 #[cfg(test)]
@@ -181,6 +197,10 @@ mod tests {
         assert_eq!(target(plain), Some("alpha.tail.example.org"));
         assert_eq!(target(&format!("{plain}proxyjump bastion\n")), None);
         assert_eq!(target(&format!("proxyjump bastion\n{plain}")), None);
+        assert_eq!(
+            target(&format!("{plain}proxycommand tailscale nc %h %p\n")),
+            Some("alpha.tail.example.org")
+        );
         assert_eq!(target("user u\n"), None);
     }
 
@@ -209,6 +229,10 @@ mod tests {
             Hint::Offline
         );
         assert_eq!(asks("echo 'not json'"), Hint::No);
+        let on = r#"{"BackendState":"Running","Self":{"Online":true},"Peer":{"k":{"HostName":"host-a","Online":true}}}"#;
+        assert_eq!(asks(&format!("echo '{on}'")), Hint::Back);
+        let other = r#"{"BackendState":"Running","Self":{"Online":true},"Peer":{"k":{"HostName":"host-z","Online":true}}}"#;
+        assert_eq!(asks(&format!("echo '{other}'")), Hint::No);
         // this machine off the network: every peer reads offline
         let alone = r#"{"BackendState":"Running","Self":{"Online":false},"Peer":{"k":{"HostName":"host-a","Online":false}}}"#;
         assert_eq!(asks(&format!("echo '{alone}'")), Hint::No);

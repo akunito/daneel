@@ -1155,6 +1155,8 @@ fn watch(
             }
             Err(e) => {
                 let human = e.needs_person();
+                // when it failed, before the two programs below take their up to 4 s: the next try counts from the poll, so must its age
+                let failed_at = since_boot();
                 // before the state is locked: two programs run. Only an ssh poll's failure that waiting may mend; while the hint holds too
                 // (at most every 120 s then), so that a machine back on the network whose ssh still fails is said so
                 let hint = match &config.tailscale_program {
@@ -1163,6 +1165,7 @@ fn watch(
                     }
                     _ => None,
                 };
+                let mut tell = None;
                 let mut held = lock(state);
                 let was = held.error.as_ref().map(|(e, _)| (e.code, e.needs_person()));
                 person = person_since(person, &e, now);
@@ -1204,20 +1207,20 @@ fn watch(
                 if blip {
                     // when it was last tried, for is_current; the error a person must fix stays
                     if let Some((_, at)) = held.error.as_mut() {
-                        *at = since_boot();
+                        *at = failed_at;
                     }
                 } else {
-                    held.error = Some((e, since_boot()));
+                    held.error = Some((e, failed_at));
                 }
                 // a host that says what a person must fix is on
                 if human {
                     held.asleep = None;
                     held.unanswered = None;
                 }
-                // the machine is on the network again (or the program cannot tell) and ssh still fails: an ordinary failure from here on,
-                // told as one that was not asleep would have been
-                let woke =
-                    held.asleep.is_some() && hint.is_some() && hint != Some(asleep::Hint::Offline);
+                // the machine is on the network again (or the program is gone) and ssh still fails: an ordinary failure from here on, told as
+                // one that was not asleep would have been. Nothing told (a timeout, this machine just resumed and not on the network yet) keeps it
+                let woke = held.asleep.is_some()
+                    && matches!(hint, Some(asleep::Hint::Back | asleep::Hint::Missing));
                 if woke {
                     held.asleep = None;
                 }
@@ -1236,11 +1239,11 @@ fn watch(
                                 .to_string();
                             host_toast(toasting, '◐', &host.name, &short);
                             if config.notify.desktop {
-                                lock(&toasting.silent).push((at, said));
+                                tell = Some(said);
                             }
                         }
                     }
-                    Some(asleep::Hint::No) if held.last.is_none() => {
+                    Some(asleep::Hint::No | asleep::Hint::Back) if held.last.is_none() => {
                         held.unanswered = Some(toasting.started);
                     }
                     Some(asleep::Hint::Missing) => held.unanswered = None,
@@ -1266,6 +1269,10 @@ fn watch(
                 }
                 let (parked, asleep) = (held.parked, held.asleep.is_some());
                 drop(held);
+                // after the host's lock: tell_silent holds the queue while it looks at the hosts' states
+                if let Some(said) = tell {
+                    lock(&toasting.silent).push((at, said));
+                }
                 if parked {
                     reconnect.parked
                 } else {
