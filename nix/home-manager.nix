@@ -158,6 +158,13 @@ in
           "PATH=${lib.makeBinPath cfg.service.path}"
           "XDG_CONFIG_HOME=${config.xdg.configHome}"
         ];
+        # never a terminal's tmux: inside one daneel speaks to the server $TMUX names, and a user manager that imported a terminal's
+        # environment (`systemctl --user import-environment` typed in a tmux) would hand the service another server than the person's own
+        # (a -L or -S one, a lab's: it would poll it and push the bar there) or one that is gone (none at all)
+        UnsetEnvironment = [
+          "TMUX"
+          "TMUX_PANE"
+        ];
         Restart = "on-failure";
         RestartSec = 5;
         # `daneel client reload` waits 30 s for the restart (daneel-cli)

@@ -696,6 +696,11 @@
               # The service starts again when its configuration changes.
               grep -q "^X-Restart-Triggers=$(readlink -f ${files}/daneel/config.json)$" $unit
               grep -q "^ExecStart=${p.full}/bin/daneel client run$" $unit
+              # the service never takes a terminal's tmux, in [Service] where systemd reads it (Home Manager writes a line for each item of a
+              # list: measured)
+              for v in TMUX TMUX_PANE; do
+                awk -v want="UnsetEnvironment=$v" '/^\[/ { s = $0 } s == "[Service]" && $0 == want { f = 1 } END { exit !f }' $unit
+              done
               [ -e ${files}/systemd/user/default.target.wants/daneel.service ]
               grep -q 'unknown key' ${bad}/testBuildFailure.log
               for format in ${lib.escapeShellArgs [ "'${good.programs.daneel.statusFormat}'" good.programs.daneel.bar.counts good.programs.daneel.bar.hosts "a pill that is ${toString good.programs.daneel.bar.countsWidth} columns wide" ]}; do
