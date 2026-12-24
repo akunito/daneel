@@ -182,7 +182,7 @@ fn a_narrow_rename_keeps_a_name_as_it_is() {
     assert_eq!(left(&w), "");
     // the same by the mouse, whose menu goes through run-shell -C: one escape more
     let (x, y) = d.at("-x#");
-    d.right_click(x + 1, y, "Rename");
+    d.right_click_tab(x + 1, y, "Rename");
     d.click("Rename", 2);
     d.out.press_when("lab:0", "rename", &["C-u"]);
     d.out

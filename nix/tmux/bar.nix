@@ -541,7 +541,11 @@ let
   # One format pass (run-shell -C) gives the text back: ## is #, except a run of # before [, which it keeps as it is (measured on 3.7b and 3.8:
   # `##[` and `###[` come out unchanged, so a title's #[fg=…] showed as text when doubled). So #[ stays single, and there is no ##[ to keep.
   escaped = s: assert !(lib.hasInfix "##[" s); lib.replaceStrings [ "\\" "\"" "#[" "#" ] [ "\\\\" "\\\"" "#[" "##" ] s;
-  menu = ''${pressed} ; run-shell -C "display-menu -O -M ${escaped "${menuStyle} ${menuTitle}"} -t '#{session_id}:#{active_window_index}' -x M -y M ${escaped menuItems}"'';
+  # No -O: with it menu.c takes an item as the button goes down (3.8a: any mouse event that is neither wheel nor drag), and the submenu that
+  # Export as ▸ or Host ▸ opens then lies under a button still held, where its release is a choice, -O or not (measured: a held click chose a
+  # row of a submenu under the pointer). Without it an item is taken at the release, a motion with no button down only highlights, and a release
+  # outside closes. The submenus `daneel menu` builds keep -O: they open with no button down (menu.rs argv_for).
+  menu = ''${pressed} ; run-shell -C "display-menu -M ${escaped "${menuStyle} ${menuTitle}"} -t '#{session_id}:#{active_window_index}' -x M -y M ${escaped menuItems}"'';
   # Board 28: one right-click, the menu of what is under the pointer. A pill: its tab menu; the counts: the counts menu; a host's chip (user|hN,
   # status.rs): that host's menu; anything else: the bar's own menu. The last three are built by `daneel menu` from what the service knows.
   # Those three open on the button's release: a menu that another process opens (run-shell, then display-menu) while the button is down
@@ -550,14 +554,17 @@ let
   # what any of these run-shells prints goes over the active pane in view mode (hand check D4): the client hears it by a toast instead
   menuOf = what: ''run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} menu ${what} #{mouse_x} >/dev/null 2>&1 || :"'';
   # on a chosen tab the menu is the selection's, built by `daneel bar-menu` at the release (rightRelease)
-  rightPress = "if -F \"#{&&:#{==:#{mouse_status_range},window},#{!:#{E:@daneel_chosen}}}\" { ${menu} }";
+  # The tab menu opens at the release too: opened at the press without -O, that click's release is outside it and closes it. So the press only
+  # says which tab it was on, for a hand that slips a cell: tmux then sends MouseDragEnd3 and no MouseUp3.
+  rightPress = "if -F \"#{==:#{mouse_status_range},window}\" { set-environment -ghF DANEEL_RDOWN \"#{window_id}\" }";
+  rightSlipped = "if -F \"#{&&:#{==:#{mouse_status_range},window},#{==:#{window_id},#{DANEEL_RDOWN}}}\" { ${menu} }";
   # ids only: what the menu says and does is read by the program (crates/daneel-client/src/bar_menu.rs)
   barMenu = what: on: ''run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} ${what} '#{session_id}' '${on}' #{mouse_x} >/dev/null 2>&1 || :"'';
   rightRelease = lib.concatStrings [
     "if -F \"#{m:daneel*,#{mouse_status_range}}\" { ${menuOf "counts"} } "
     "{ if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${menuOf "host @#{s/^h//:mouse_status_range}"} } "
     "{ if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${barMenu "group" "#{mouse_status_range}"} } "
-    "{ if -F \"#{==:#{mouse_status_range},window}\" { if -F \"#{E:@daneel_chosen}\" { ${barMenu "tabs" "#{window_id}"} } } "
+    "{ if -F \"#{==:#{mouse_status_range},window}\" { if -F \"#{E:@daneel_chosen}\" { ${barMenu "tabs" "#{window_id}"} } { ${menu} } } "
     "{ if -F \"#{!=:#{mouse_status_range},toast}\" { ${menuOf "bar"} } } } } }"
   ];
   # a right click on a toast takes it away (board 23)
@@ -594,7 +601,7 @@ let
   optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
   gridWindow = optionsOf "window";
   gridSession = optionsOf "session";
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "GROUP_BORDER" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RDOWN" "RIGHT_MENU" "ROWS_MAX" "SEL" "ESC" "SELECT_ONE" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; set-environment -ghu DANEEL_MNAME_#{client_pid} ; }"''
       ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
@@ -705,7 +712,8 @@ in
   menu = "unbind -q -n MouseDown3StatusDefault\n"
     # the menu's press is not a pane's: whatever a pane's press left set, the menu item's release must not reach that program (audit)
     + "bind -n MouseDown3Status { set-environment -gu DANEEL_PRESSED ; if -F \"#{!=:#{mouse_status_range},toast}\" { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightPress} } { ${stockMenuBody} } } }\n"
-    + "bind -n MouseUp3Status { if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
+    + "bind -n MouseUp3Status { set-environment -gu DANEEL_RDOWN ; if -F \"#{==:#{mouse_status_range},toast}\" { ${dismiss} } { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightRelease} } } }\n"
+    + "bind -n MouseDragEnd3Status { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${rightSlipped} } ; set-environment -gu DANEEL_RDOWN }\n"
     + "bind -n MouseUp3StatusDefault { if -F \"${enabled "RIGHT_MENU" "mouse.right_click_menu"}\" { ${menuOf "bar"} } }";
   tabMenu = "bind u { ${pressed} ; display-menu -O ${menuStyle} ${menuTitle} -x W -y W ${menuItems} }";
   # tmux's own (list-keys of a fresh server, the same on 3.7b and 3.8): nothing in tmux puts a key back
@@ -726,7 +734,7 @@ in
   # and the layout's two options: the dotfiles' undo runs this list. @daneel_panes, the pane titles' switch (pane.nix), goes with
   # @daneel_rows at the head: the off's resizes fire their hook long before unpane. @daneel_rows goes first: the layout writes only while it is set, and
   # traces' `run-shell -C` lines let another client's commands in between (measured on 3.8a: 9 among 2000, none among 2000 `set` lines)
-  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" ] ++ drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
+  undrag = [ "set -gu @daneel_rows" "set -gu @daneel_panes" ] ++ drag.undo ++ select.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "dpaper" "tab_filled" "tab_grouped" "tab_tinted" "tab_picked" "tab_picked_current" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "gtight" "gleft" "gasked" "gpbg" "group_cmd" "barmenu_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseDragEnd3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_pic" "set -gu @daneel_lcap" "set -gu @daneel_rcap" "set -gu @daneel_pics" "set -gu @daneel_status_room" ]
     # the picture under the bar goes with it (an empty -P drops it, 0003); a stock tmux has no #{client_picture} and is asked nothing
     ++ [ "run-shell -C \"#{L:#{?#{!=:#{client_picture},},refresh-client -t '#{client_name}' -P '' ; ,}}\"" ]
     # the configuration's own lines set 0 to 4 again; ours beyond them would stay

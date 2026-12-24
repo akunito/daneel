@@ -195,7 +195,14 @@ for t in $TMUXES; do
   # `daneel menu`; a left click on a chip, the panel for that host; the menus have the popups they open
   r3=$(tm list-keys -T root | grep ' MouseDown3Status ') # 3.7b: list-keys -T TABLE KEY prints nothing
   u3=$(tm list-keys -T root | grep ' MouseUp3Status ' || true)
-  printf '%s' "$r3" | grep -qF '#{==:#{mouse_status_range},window}' || { echo "$t: the right press opens no tab menu" >&2; exit 1; }
+  d3=$(tm list-keys -T root | grep ' MouseDragEnd3Status ' || true)
+  # the tab menu at the release, and at the release of a hand that slipped, without -O: at the press, or with -O, the submenu that an item
+  # opens lies under a button still held (bar.nix)
+  for k in "$u3" "$d3"; do
+    printf '%s' "$k" | grep -qF 'display-menu -M ' || { echo "$t: the right release opens no tab menu" >&2; exit 1; }
+    if printf '%s' "$k" | grep -qF 'display-menu -O'; then echo "$t: the tab menu takes an item on the press (-O)" >&2; exit 1; fi
+  done
+  if printf '%s' "$r3" | grep -qF 'display-menu -M '; then echo "$t: the right press opens the tab menu" >&2; exit 1; fi
   # hand check D4: what `daneel menu` opens from the press closed at the release (measured, bar.nix): those open at the release,
   # and nothing of theirs is left on the press
   for want in 'menu counts #{mouse_x}' 'menu host @#{s/^h//:mouse_status_range} #{mouse_x}' 'menu bar #{mouse_x}'; do
@@ -219,8 +226,8 @@ for t in $TMUXES; do
   # board 30: the tab menu's submenus open at the tab, by window id
   for sub in 'menu export #{DANEEL_TAB} W' 'menu tab-host #{DANEEL_TAB} W'; do
     grep -qF "$sub" "$TAB_MENU" || { echo "$t: the tab menu has no $sub" >&2; exit 1; }
-    # the right press's is the same, escaped once for its run-shell -C
-    printf '%s' "$r3" | grep -qF "${sub//#/##}" || { echo "$t: the right press's tab menu has no $sub" >&2; exit 1; }
+    # the right release's is the same, escaped once for its run-shell -C
+    printf '%s' "$u3" | grep -qF "${sub//#/##}" || { echo "$t: the right release's tab menu has no $sub" >&2; exit 1; }
   done
   # its Host ▸ label names the host the submenu is of: @daneel_target's, by `s|…|` (`/` is in the target)
   label=$(grep -oE '"[^"]*,Host [^"]*"' "$TAB_MENU" | head -1 | tr -d '"')
@@ -454,7 +461,7 @@ for t in $TMUXES; do
   [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
   # and every global option of the bar's (audit D3a: undrag was checked for two)
   { [ "$(tm list-keys -T root | grep -E ' Wheel(Up|Down)Status' | tr -s ' ')" = "$stockWheel" ]; } || { echo "$t: the undo did not put tmux's wheel back" >&2; exit 1; }
-  ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
+  ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | Mouse(Up|DragEnd)3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
   left=$(tm show -g | grep -E '^@daneel_' || true)
   [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
   # the selection's (select.nix): tmux's Ctrl+click swaps windows again, its other keys and Escape are bound to nothing, no detach hook

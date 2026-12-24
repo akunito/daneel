@@ -98,6 +98,17 @@ impl Desk {
         self.out.press_when("lab:0", item, &["-l", &press(true)]);
     }
 
+    /// The same on a tab, whose menu opens at the release (bar.nix): there is nothing to wait for between the two.
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn right_click_tab(&self, x: usize, y: usize, item: &str) {
+        std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
+        let press = |up| format!("\x1b[<2;{x};{y}{}", if up { 'm' } else { 'M' });
+        self.out.press_when("lab:0", READY, &["-l", &press(false)]);
+        std::thread::sleep(Duration::from_millis(80)); // sleep: a button is held for about that long
+        self.out.press_when("lab:0", READY, &["-l", &press(true)]);
+        self.out.wait(&SEE, |t| t.contains(item));
+    }
+
     /// Where that text is on the screen: column and row, from 1.
     pub fn at(&self, text: &str) -> (usize, usize) {
         let seen = self.out.wait(&SEE, |t| t.contains(text));

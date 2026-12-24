@@ -402,7 +402,7 @@ fn peek_from_the_tab_menu() {
     d.out.press_when("lab:0", "Kill", &["Escape"]);
     d.out.wait(&SEE, |t| !t.contains("Kill"));
     let (x, y) = d.at("web #[");
-    d.right_click(x + 1, y, "Kill");
+    d.right_click_tab(x + 1, y, "Kill");
     let seen = d.out.wait(&SEE, |t| t.contains("Kill") && t.contains('╰'));
     assert!(
         seen.contains("Peek") && !seen.contains("it is this tab"),
@@ -440,7 +440,7 @@ fn a_click_on_another_tab_asks_about_that_one() {
         .enumerate()
         .find_map(|(y, l)| l.find("web #[").map(|b| (l[..b].chars().count(), y)));
     let (x, y) = at.expect("the tab");
-    d.right_click(x + 2, y + 1, "Kill");
+    d.right_click_tab(x + 2, y + 1, "Kill");
     d.out.press_when("lab:0", "Kill", &["X"]);
     let line = d.asks();
     assert!(
@@ -476,7 +476,7 @@ fn the_click_that_asks_does_not_answer() {
         for (item, says) in [("Kill ", "kill "), ("Respawn ", "respawn ")] {
             for dx in [0, 8, 20] {
                 let (x, y) = d.at("web #[");
-                d.right_click(x + 1, y, "Kill");
+                d.right_click_tab(x + 1, y, "Kill");
                 d.click(item, dx);
                 assert!(d.asks().contains(says), "{item}{dx}");
                 // still there after the release was read
@@ -491,7 +491,7 @@ fn the_click_that_asks_does_not_answer() {
         }
         // and it is answered by a click too
         let (x, y) = d.at("web #[");
-        d.right_click(x + 1, y, "Kill");
+        d.right_click_tab(x + 1, y, "Kill");
         d.click("Kill ", 8);
         d.asks();
         let (x, y) = d.at("Keep it");
@@ -630,7 +630,7 @@ fn it_asks_where_it_cannot_tell() {
     // of a tab that is not the current one: that one takes its menu along
     d.out.wait(&SEE, |t| t.contains("current"));
     let (x, y) = d.at("web #[");
-    d.right_click(x + 1, y, "Kill");
+    d.right_click_tab(x + 1, y, "Kill");
     d.here.ok(&["new-session", "-d", "-s", "other"]);
     d.here.ok(&["move-window", "-s", &w, "-t", "other:"]);
     d.out.press_when("lab:0", "Kill", &["X"]);

@@ -48,6 +48,11 @@ path = "../../tests/bar_words.rs"
 required-features = ["client"]
 
 [[test]]
+name = "tab_menu"
+path = "../../tests/tab_menu.rs"
+required-features = ["client"]
+
+[[test]]
 name = "menu_clicks"
 path = "../../tests/menu_clicks.rs"
 required-features = ["client"]
