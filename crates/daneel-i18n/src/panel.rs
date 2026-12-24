@@ -25,7 +25,7 @@ crate::texts! {
     /// the footer line after u undid a rename; {0}: the tab's name before the rename
     UNDONE_NAMED = "undone: {0} again", "deshecho: {0}", "cofnięto: {0}";
     /// said while Continue here asks the sync program for the lease, before any tab opens
-    ASKING_THE_LEASE = "asking whether the session is free…";
+    ASKING_THE_LEASE = "asking the hub…";
     /// {0}: the host as shown
     MARKING_SEEN_ON = "marking seen on {0}…", "marcando en {0}…", "oznaczanie w {0}…";
     /// {0}: the host as shown

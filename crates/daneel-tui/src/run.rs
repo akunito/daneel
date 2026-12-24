@@ -106,6 +106,46 @@ impl Drop for End {
     }
 }
 
+/// A question asked on a thread of its own, one at a time: Continue here's lease takes up to 10 s, and the panel draws, moves and resizes
+/// meanwhile.
+struct Asked<T>(Option<Arc<Mutex<Option<T>>>>);
+
+impl<T: Send + 'static> Asked<T> {
+    /// False: one is in flight, and this one is dropped (a second `c` asks nothing). `wake` gets a byte when the answer is in.
+    fn start(
+        &mut self,
+        ask: impl FnOnce() -> T + Send + 'static,
+        mut wake: impl Write + Send + 'static,
+    ) -> Result<bool, Error> {
+        if self.0.is_some() {
+            return Ok(false);
+        }
+        let slot = Arc::new(Mutex::new(None));
+        let answer = slot.clone();
+        aside(move || {
+            let got = ask();
+            *lock(&answer) = Some(got);
+            let _ = wake.write_all(&[0]);
+        })?;
+        self.0 = Some(slot);
+        Ok(true)
+    }
+
+    /// The answer, once.
+    fn take(&mut self) -> Option<T> {
+        let got = lock(self.0.as_ref()?).take()?;
+        self.0 = None;
+        Some(got)
+    }
+
+    /// While in flight the panel says so, again after a key that took the line.
+    fn keep_saying(&self, panel: &mut Panel) {
+        if self.0.is_some() && panel.message.is_none() {
+            panel.say(daneel_i18n::panel::ASKING_THE_LEASE.get());
+        }
+    }
+}
+
 /// Until somebody closes it. `reload`: the configuration as it is by then.
 pub fn run(
     config: &Config,
@@ -243,6 +283,8 @@ pub fn run(
             drop(want.1.wait_while(lock(&want.0), same));
         }
     })?;
+    let asked_wake = waker.try_clone().map_err(failed)?;
+    let mut asked: Asked<Result<own::Continued, Cow<'static, str>>> = Asked(None);
     let here = runtime.to_owned();
     let (mut config, runtime, slot) = (config.clone(), runtime.to_owned(), news.clone());
     let mut mine = config.clone();
@@ -281,6 +323,7 @@ pub fn run(
                 panel.views = own::views(&mine);
                 panel.looked = true;
             }
+            asked.keep_saying(&mut panel);
             let (w, h) = terminal.size();
             // Gone, and nobody left to tell.
             if terminal.show(panel.render(w, h)).is_err() {
@@ -331,14 +374,9 @@ pub fn run(
                             let _ = daneel_client::missed_clear(&mine, &service, &ids);
                         }
                         Then::Continue { id, path, .. } => {
-                            // the lease is a question to the hub, and the panel waits on it (at most its deadline): said first
-                            panel.say(daneel_i18n::panel::ASKING_THE_LEASE.get());
-                            let (cols, rows) = terminal.size();
-                            let _ = terminal.show(panel.render(cols, rows));
-                            match own::continue_later(&mine, &id, &path) {
-                                Ok(()) => return Ok(()),
-                                Err(why) => panel.say(why),
-                            }
+                            let config = mine.clone();
+                            let wake = asked_wake.try_clone().map_err(failed)?;
+                            asked.start(move || own::continue_ask(&config, &id, &path), wake)?;
                         }
                         Then::PeekAt {
                             host,
@@ -825,6 +863,12 @@ pub fn run(
                         if take(new, &mut mine, &mut panel, unix_now()) {
                             terminal.redraw();
                         }
+                        if let Some(got) = asked.take() {
+                            match got.and_then(|c| own::continue_open(&mine, &c)) {
+                                Ok(()) => return Ok(()),
+                                Err(why) => panel.say(why),
+                            }
+                        }
                     }
                 }
             }
@@ -1061,5 +1105,48 @@ mod tests {
         // news without a configuration leaves them alone
         super::take(super::News::default(), &mut mine, &mut panel, 0);
         assert_eq!(mine, after);
+    }
+
+    /// The lease question is off the event loop: start returns at once, a second one is dropped, the line stays said after a key.
+    #[test]
+    fn the_lease_is_asked_without_holding_the_panel() {
+        use std::io::Read;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let (mut woken, wake) = std::io::pipe().expect("a pipe");
+        let (answer, hub) = mpsc::channel::<u8>();
+        let mut asked: super::Asked<Option<u8>> = super::Asked(None);
+        // the deadline: a start that asked inline would hang here without it
+        let ask = move || hub.recv_timeout(Duration::from_secs(5)).ok();
+        assert!(
+            asked
+                .start(ask, wake.try_clone().expect("clone"))
+                .expect("a thread")
+        );
+        assert!(asked.take().is_none(), "the hub has not answered yet");
+        assert!(
+            !asked.start(|| Some(9), wake).expect("no thread"),
+            "a second c asks nothing"
+        );
+        let mut panel = super::Panel::new(
+            daneel_core::keymap::Keymap::preset("default").expect("there is one"),
+            super::Own {
+                name: None,
+                home: None,
+            },
+        );
+        asked.keep_saying(&mut panel);
+        panel.key(daneel_term::Key::Down);
+        asked.keep_saying(&mut panel);
+        assert_eq!(
+            panel.message.as_deref(),
+            Some(daneel_i18n::panel::ASKING_THE_LEASE.get())
+        );
+        answer.send(7).expect("the thread waits");
+        woken.read_exact(&mut [0]).expect("woken");
+        assert_eq!(asked.take(), Some(Some(7)));
+        panel.key(daneel_term::Key::Down);
+        asked.keep_saying(&mut panel);
+        assert_eq!(panel.message, None);
     }
 }

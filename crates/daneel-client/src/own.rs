@@ -524,14 +524,20 @@ pub fn fix_later(config: &Config, at: usize) -> Result<(), &'static str> {
     popup_later(config, &crate::menu::fix_popup(program, at, Some("panel")))
 }
 
-/// Continue here: the lease asked first (its answer is the panel's to say, and no tab opens), then one tmux call opens the tab whose program
-/// is the strict wrap, in the same folder here, checked as the agent's new checks one (folder.rs). The panel waits on the lease (at most
-/// continue_here's deadline).
-pub fn continue_later(
+/// Continue here's session, its folder checked and its lease free: what `continue_open` opens.
+#[derive(Debug)]
+pub struct Continued {
+    id: SessionId,
+    real: std::path::PathBuf,
+}
+
+/// Continue here, first half: the folder checked as the agent's new checks one (folder.rs), then the lease asked (its refusal is the panel's to
+/// say, and no tab opens). Takes up to continue_here's deadline and changes nothing: the panel runs it on a thread.
+pub fn continue_ask(
     config: &Config,
     id: &SessionId,
     path: &str,
-) -> Result<(), std::borrow::Cow<'static, str>> {
+) -> Result<Continued, std::borrow::Cow<'static, str>> {
     let sync = config
         .sync_command
         .as_deref()
@@ -560,13 +566,25 @@ pub fn continue_later(
         return Err("that folder is a link here, not the same path".into());
     }
     crate::continue_here::ask(sync, id)?;
+    Ok(Continued { id: *id, real })
+}
+
+/// Continue here, second half: one tmux call opens the tab whose program is the strict wrap, in the same folder here.
+pub fn continue_open(
+    config: &Config,
+    asked: &Continued,
+) -> Result<(), std::borrow::Cow<'static, str>> {
+    let sync = config
+        .sync_command
+        .as_deref()
+        .ok_or("continuing is off: set sync.command")?;
     let c = client(config)?;
     let argv = crate::folder::tab_argv(
         &c.session,
-        &real,
+        &asked.real,
         "continue",
         sync,
-        id,
+        &asked.id,
         &crate::continue_here::tab_end(),
     )
     .ok_or("that folder's name is not UTF-8 here")?;
