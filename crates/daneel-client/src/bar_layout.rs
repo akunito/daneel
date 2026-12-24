@@ -149,7 +149,7 @@ pub fn read_args(nonce: &str) -> Vec<String> {
         s("display-message"),
         s("-p"),
         format!(
-            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}",
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}\t#{{{ROOM}}}\t#{{@daneel_pic}}\t#{{DANEEL_PILL_STYLE}}\t#{{DANEEL_GROUP_BG}}\t#{{DANEEL_GROUP_BORDER}}\t#{{{SENT}}}\t#{{DANEEL_SEL}}",
             crate::group::KEPT
         ),
         s(";"),
@@ -230,6 +230,8 @@ struct Read<'a> {
     paint: Option<crate::picture::Paint>,
     /// `SENT`: what tmux was given.
     sent: &'a str,
+    /// `DANEEL_SEL`: what each client has chosen (select.rs), for its picture.
+    selected: &'a str,
     /// `ROOM`, where known.
     room: Option<u16>,
     /// The room is to be asked: unknown, and `bar.rows_max` over what a stock server draws.
@@ -275,9 +277,10 @@ fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
                     .ok()
                     .filter(|r| [STOCK_ROOM, PATCHED_ROOM].contains(r));
                 (read.at, read.settings, read.kept) = (at, settings, kept);
-                let [colours, style, tinted, border, sent] = fields(&mut f);
+                let [colours, style, tinted, border, sent, selected] = fields(&mut f);
                 read.paint = crate::picture::Paint::of(colours, style, tinted, border);
                 read.sent = sent;
+                read.selected = selected;
                 if let Ok(n) = min.parse::<u16>() {
                     read.cell_min = n.clamp(1, 1000);
                 }
@@ -814,7 +817,21 @@ fn plan_sized(
                                 .any(|r| r.split_once(' ') == Some((c.key, w.host)))
                     })
                 };
-                crate::picture::shapes(&layout, read.form, c.width, current, &hides, &mut shapes);
+                // no record anywhere: nothing is parsed
+                let chosen = if read.selected.is_empty() {
+                    Vec::new()
+                } else {
+                    crate::select::parse(read.selected, c.name).chosen
+                };
+                crate::picture::shapes(
+                    &layout,
+                    read.form,
+                    c.width,
+                    current,
+                    &hides,
+                    &|id| chosen.contains(&id),
+                    &mut shapes,
+                );
                 let frame = crate::picture::Frame {
                     shapes: &shapes,
                     cols: c.width,

@@ -414,6 +414,8 @@ mod tests {
                 r#""set-environment -gu DANEEL_FRAME","#,
                 // select.rs, the value of its if-shell: a constant
                 r#""set-environment -gu DANEEL_SEL","#,
+                // select.rs, `clear`: the layout for the picture, a constant
+                r##""run-shell -b \"#{@daneel_rows} wheel\"","##,
                 r#""unbind-key -q -n Escape ; set-environment -gu DANEEL_ESC","#,
                 r#""set-hook -g '","#,
                 r###"r##"[13]' 'if -F "#{==:#{@claude},done}" { if -F "#{&&:#{!:#{@daneel_host}},#{&&:#{!:#{m:*daneel* view *,#{pane_start_command}}},"##,"###,

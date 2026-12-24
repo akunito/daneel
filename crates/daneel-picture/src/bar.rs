@@ -19,6 +19,8 @@ pub enum Shape {
         width: u16,
         slot: u8,
         current: bool,
+        /// Chosen by the picture's client (select.rs): the resting paper with a bright contour.
+        chosen: bool,
     },
     /// A group's lines from its `top` to its `bottom` shown line, across `col`..`col + width`; `open_*`: cut by the scroll at that side,
     /// drawn open there.
@@ -68,6 +70,8 @@ pub struct Look {
     /// A pill on a group's tinted line (bar.nix: `pill` hardly shows on a tint).
     pub ground: Rgba,
     pub current: Rgba,
+    /// The contour of a chosen pill.
+    pub bright: Rgba,
     /// Each group slot's colour and its tint, 1 to 8 (index 0 unused).
     pub slots: [Rgba; 9],
     pub tints: [Rgba; 9],
@@ -81,6 +85,9 @@ pub struct Look {
 
 /// The pixels between two pills, and between two lines.
 pub const GAP: u32 = 4;
+
+/// The height of pill under which a chosen one's contour is 1 px: 2 px leave no room for the text of a 7×15 cell (7 px of pill in a group).
+const LOW: u32 = 10;
 
 /// The picture of a bar of `cols` × `lines` cells of `cw` × `ch` pixels: exactly the status area tmux places it on (0003).
 pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Look) -> Picture {
@@ -153,6 +160,7 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             width,
             slot: g,
             current,
+            chosen,
         } = s
         {
             let group = of(&look.slots, g);
@@ -161,12 +169,17 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             } else {
                 look.pill
             };
+            // 2 px of air at each side; at a side where its group's contour runs, 4: 2 of the gap, 1 of the contour, 1 of air
+            let [left, top, right, bottom] = insets(shapes, g, line, col, width, look.border);
+            let high = ch.saturating_sub(top + bottom);
+            // chosen: the resting paper in every style, as its text is bright, inside a bright contour
             let fill = match (current, look.style, group) {
                 (true, _, _) => look.current,
-                (false, Style::Fill, Some(c)) => c,
+                (false, Style::Fill, Some(c)) if !chosen => c,
                 _ => paper,
             };
             let edge = match (current, look.style, group) {
+                _ if chosen => Some((look.bright, if high < LOW { 1 } else { 2 })),
                 (false, Style::Border, Some(c)) => Some((c, 1)),
                 _ => None,
             };
@@ -175,13 +188,11 @@ pub fn draw(shapes: &[Shape], cols: u16, lines: u16, cw: u32, ch: u32, look: &Lo
             } else {
                 look.radius
             };
-            // 2 px of air at each side; at a side where its group's contour runs, 4: 2 of the gap, 1 of the contour, 1 of air
-            let [left, top, right, bottom] = insets(shapes, g, line, col, width, look.border);
             p.rect(&Rect {
                 x: (u32::from(col) * cw + left) as i32,
                 y: (u32::from(line) * ch + top) as i32,
                 w: (u32::from(width) * cw).saturating_sub(left + right),
-                h: ch.saturating_sub(top + bottom),
+                h: high,
                 radius,
                 fill,
                 edge,

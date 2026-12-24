@@ -24,9 +24,12 @@ let
   tidy = ''if -F "#{==:#{DANEEL_SEL}, }" { set-environment -gu DANEEL_SEL } ; ${escOff}'';
   # the records of the client named by `who` out; a `.` in the name is only a `.` (measured: unescaped, `a.b` took `axb`'s)
   without = who: ''set-environment -ghF DANEEL_SEL "#{s| #{s/[.]/[.]/:${who}}[@^][0-9]*||:DANEEL_SEL}" ; ${tidy}'';
-  clear = without "client_name";
   # any record of this client's, shown or not
   has = "#{m:* #{client_name}[@^]*,#{DANEEL_SEL}}";
+  # the picture draws the chosen pills (picture.rs), and no hook fires on a variable: this client's layout, one running and at most one
+  # waiting (the wheel's). Nothing without a picture. Measured, release build: click → the new picture given to tmux, median 42 ms, p90 50 ms, max 60 (30 clicks, harness's sends included).
+  redraw = ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows} wheel" }'';
+  clear = "${without "client_name"} ; ${redraw}";
   # mouse.select_one: the modifier that takes one tab; the other one takes the range, and Shift always does (kitty keeps Shift+click unless told)
   one = "#{==:${pushed "SELECT_ONE" "mouse.select_one"},alt}";
   keys = [
@@ -50,15 +53,15 @@ in
   says = "#{?#{DANEEL_SEL},#{n:${marks}},0}";
   text = count: "#[fg=${bright}]#[bold]${count}#[nobold]#[fg=${dim}] selected#{?#{DANEEL_ESC}, · esc,}";
   # what a plain press on the bar does first: on a tab, what was chosen is not any more
-  plain = ''if -F "#{&&:#{DANEEL_SEL},#{==:#{mouse_status_range},window}}" { ${clear} ; refresh-client -S }'';
+  plain = ''if -F "#{&&:${has},#{==:#{mouse_status_range},window}}" { ${clear} ; refresh-client -S }'';
   lines = [
     ''set -g @daneel_chosen "${chosen}"''
     ''set -g @daneel_select_cmd "${program} select"''
     # run by `daneel select` with `run-shell -C`, which is done before the next command of its list (measured)
     ''set -g @daneel_esc_on { if -F "#{&&:#{DANEEL_SEL},#{!:#{DANEEL_ESC}}}" { bind -n Escape { if -F "#{?#{DANEEL_SEL},${marks},}" { ${clear} ; refresh-client -S } { send-keys Escape ; if -F "${has}" { ${clear} ; refresh-client -S } } } ; set-environment -gh DANEEL_ESC 1 } }''
     ''set-hook -g 'client-detached[15]' { if -F "#{DANEEL_SEL}" { ${without "hook_client"} } }''
-    ''set-hook -g 'client-session-changed[15]' { if -F "${has}" { if -F "#{?${marks},0,1}" { ${without "hook_client"} ; refresh-client -S } } }''
-  ] ++ each (k: key: ''bind -n ${key} { set-environment -gu DANEEL_PRESSED ; if -F "${onTab}" { ${act k.how} } }'');
+    ''set-hook -g 'client-session-changed[15]' { if -F "${has}" { if -F "#{?${marks},0,1}" { ${without "hook_client"} ; refresh-client -S ; ${redraw} } } }''
+  ] ++ each (k: key: ''bind -n ${key} { set-environment -gu DANEEL_PRESSED ; if -F "${onTab}" { ${act k.how} ; ${redraw} } }'');
   # tmux's own Ctrl+click swaps windows (list-keys of a fresh 3.8a); the other keys it binds to nothing
   undo = lib.filter (l: l != "") (each (_: key: if key == "C-MouseDown1Status" then "" else "unbind -q -n ${key}"))
     ++ [ "bind -n C-MouseDown1Status swap-window -t @" ''run-shell "${tmux} list-keys -T root Escape 2>/dev/null | grep -q @daneel_chosen && ${tmux} unbind-key -n Escape || :"'' "set -gu @daneel_esc_on" "set-hook -gu 'client-detached[15]'" "set-hook -gu 'client-session-changed[15]'" "set -gu @daneel_chosen" "set -gu @daneel_select_cmd" ];

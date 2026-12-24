@@ -384,6 +384,7 @@ fn look() -> Look {
         pill: Rgba(38, 44, 55, 255),
         ground: Rgba(20, 24, 31, 255),
         current: Rgba(130, 170, 255, 255),
+        bright: Rgba(250, 250, 250, 255),
         slots,
         tints,
         style: Style::Neutral,
@@ -400,6 +401,7 @@ fn pill(line: u16, col: u16, width: u16, slot: u8, current: bool) -> Shape {
         width,
         slot,
         current,
+        chosen: false,
     }
 }
 
@@ -537,6 +539,64 @@ fn the_pill_styles() {
     assert_eq!(Style::of("border"), Style::Border);
     assert_eq!(Style::of("bare"), Style::Bare);
     assert_eq!(Style::of("whatever"), Style::Neutral);
+}
+
+/// A chosen pill is the resting ground with a 2 px bright contour, in every style: its text is bright, which a group's colour would not carry.
+#[test]
+fn a_chosen_pill_is_outlined_on_its_resting_ground() {
+    let (cw, ch) = (9, 22);
+    let chosen = |slot, current| Shape::Pill {
+        line: 0,
+        col: 0,
+        width: 4,
+        slot,
+        current,
+        chosen: true,
+    };
+    let mut l = look();
+    for style in [Style::Neutral, Style::Fill, Style::Border, Style::Bare] {
+        l.style = style;
+        for (slot, paper) in [(0, l.pill), (2, l.ground)] {
+            let p = draw(&[chosen(slot, false)], 4, 1, cw, ch, &l);
+            assert_eq!(p.at(18, 11), Some(paper), "{style:?} {slot}");
+            // the pill's box begins 2 px in: two pixels of contour, then the paper
+            assert_eq!(
+                (p.at(2, 11), p.at(3, 11), p.at(4, 11)),
+                (Some(l.bright), Some(l.bright), Some(paper)),
+                "{style:?} {slot}"
+            );
+        }
+        // the current tab keeps its own colour inside the contour
+        let p = draw(&[chosen(2, true)], 4, 1, cw, ch, &l);
+        assert_eq!(
+            (p.at(18, 11), p.at(2, 11)),
+            (Some(l.current), Some(l.bright))
+        );
+    }
+}
+
+/// A low pill (small cells) has a 1 px contour: with 2 px the contour covers the text of a 7×15 cell.
+#[test]
+fn a_low_chosen_pill_has_a_thin_contour() {
+    let l = look();
+    let shape = [Shape::Pill {
+        line: 0,
+        col: 0,
+        width: 4,
+        slot: 0,
+        current: false,
+        chosen: true,
+    }];
+    // 4 px of the cell's height are air: 9 px of pill here, 10 the first that takes two
+    for (ch, second) in [(13, l.pill), (14, l.bright)] {
+        let p = draw(&shape, 4, 1, 7, ch, &l);
+        let y = ch / 2;
+        assert_eq!(
+            (p.at(2, y), p.at(3, y)),
+            (Some(l.bright), Some(second)),
+            "{ch}"
+        );
+    }
 }
 
 #[test]

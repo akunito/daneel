@@ -317,7 +317,15 @@ pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
 /// Ends the client's selection.
 pub fn clear(client: &str) -> Result<(), Error> {
     checked(client)?;
-    write_back(client, &Selection::default(), false)
+    write_back(client, &Selection::default(), false)?;
+    // no hook fires on a variable, and the picture draws the chosen pills (select.nix `redraw`, which a click's binding runs itself)
+    here(&[
+        "if-shell",
+        "-F",
+        "#{@daneel_rows}",
+        "run-shell -b \"#{@daneel_rows} wheel\"",
+    ])
+    .map(|_| ())
 }
 
 #[cfg(test)]

@@ -519,8 +519,8 @@ fn colour(colour: u32) -> u32 {
         .bg
 }
 
-/// Where our tmux draws the picture under the bar (patch 0004) the pills are cells without a background: a chosen one is painted over the
-/// picture, so it still shows.
+/// Where our tmux draws the picture under the bar (patch 0004) the pills are cells without a background: the picture draws a chosen one
+/// too, and is sent again when the choice changes.
 #[test]
 fn a_chosen_pill_shows_over_the_picture() {
     const P: &str = "0004-client-picture-format";
@@ -560,12 +560,27 @@ fn a_chosen_pill_shows_over_the_picture() {
             }
         },
     );
+    // the last picture tmux took, per client
+    let sent = || d.here.ok(&["show-options", "-gqv", "@daneel_pics"]);
+    let until_sent = |what: &str, want: &dyn Fn(&str) -> bool| {
+        daneel_lab::until(
+            what,
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(30),
+            || match sent() {
+                got if want(&got) => Ok(()),
+                got => Err(format!("pictures: {got:?}")),
+            },
+        );
+    };
+    let before = sent();
     click(&d, CTRL, "bravo");
     wait_chosen(&d, &c, "bravo");
     d.out.wait(&SEE, |t| t.contains("1 selected · esc"));
+    until_sent("a picture with the chosen pill", &|now| now != before);
     let light = colour(daneel_core::theme::BRIGHT);
     daneel_lab::until(
-        "bravo painted, alpha left to the picture",
+        "bravo's cells bright on the picture",
         std::time::Duration::from_secs(10),
         std::time::Duration::from_millis(100),
         || {
@@ -576,13 +591,22 @@ fn a_chosen_pill_shows_over_the_picture() {
                 rows.iter().rev().find_map(|row| {
                     let text: String = row.iter().map(|c| c.ch).collect();
                     let at = text[..text.find(name)?].chars().count();
-                    Some((row[at].style.bg, row.last()?.style.bg))
+                    Some((row[at].style, row.last()?.style.bg))
                 })
             };
             match (cells("alpha"), cells("bravo")) {
-                (Some(a), Some(b)) if a.0 == a.1 && b.0 == light && b.1 != light => Ok(()),
+                (Some(a), Some(b)) if b.0.bg == b.1 && b.0.fg == light && a.0.fg != light => Ok(()),
                 got => Err(format!("alpha, bravo: {got:?}")),
             }
         },
     );
+    // ended by Esc, and by a plain click on the current tab, which moves no window: the picture is the first one again
+    d.out.press_when("lab:0", "1 selected", &["Escape"]);
+    until_sent("the picture without it, after Esc", &|now| now == before);
+    click(&d, CTRL, "bravo");
+    until_sent("chosen again", &|now| now != before);
+    click(&d, 0, "zulu");
+    until_sent("the picture without it, after a plain click", &|now| {
+        now == before
+    });
 }

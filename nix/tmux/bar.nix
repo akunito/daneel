@@ -154,8 +154,9 @@ let
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${picPaper active}}";
   current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
-  # A chosen tab (select.nix), the mock-up's white ring in cells: a white pill; the current one of them keeps its own colour on its ends
-  picked = { paper = bright; caps = "#{?${renaming},${ui},${bright}}"; ink = ground; mark = _: ground; };
+  # A chosen tab (select.nix), the mock-up's white ring. In cells: a white pill. Where the picture is, it draws the ring itself (picture.rs),
+  # so the cells leave it their ground and are bright on the resting paper; the current one is then drawn as any current tab.
+  picked = { paper = picPaper bright; caps = "#{?${renaming},${ui},${picPaper bright}}"; ink = "#{?${pic},${bright},${ground}}"; mark = c: "#{?${pic},${c},${ground}}"; };
   pickedCurrent = { paper = bright; caps = "#{?${renaming},${ui},#{E:@daneel_paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx bright; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
@@ -594,7 +595,7 @@ in
   lines = [
     ''set -g status-style "bg=${picPaper status},fg=${text}"''
     # what the picture is drawn in, the cells' own colours (picture.rs COLOURS): status, pill, ground, the current tab, the group colours, their tints
-    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints)}"''
+    ''set -g @daneel_pic "${lib.concatStringsSep " " ([ status pill ground active ] ++ groups ++ tints ++ [ bright ])}"''
     # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
     # and with them: the same)
     ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''
@@ -639,7 +640,7 @@ in
     # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
     ''setw -g window-status-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked},#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}}"''
-    ''setw -g window-status-current-format "#{?#{E:@daneel_chosen},#{E:@daneel_tab_picked_current},${tab current}}"''
+    ''setw -g window-status-current-format "#{?#{&&:#{E:@daneel_chosen},#{!:${pic}}},#{E:@daneel_tab_picked_current},${tab current}}"''
   ] ++ select.lines ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') (lib.range 0 tabLines);
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
