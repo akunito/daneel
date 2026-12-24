@@ -534,6 +534,9 @@ fn a_chosen_pill_shows_over_the_picture() {
     let Some(d) = tabs("selpicture") else {
         return;
     };
+    // only the runs that a change of the selection asks for lay out from here: no #() on line 0 (the service's frames leave it out the same
+    // way), which reruns the layout at a redraw and would draw the new picture with those runs taken out
+    d.here.ok(&["set-environment", "-g", "DANEEL_FRAME", "1"]);
     // the terminal's answer to tmux's kitty graphics query: the client has the feature, and a layout gives it a picture
     let ok: Vec<String> = "\x1b_Gi=1140850687;OK\x1b\\"
         .bytes()
@@ -607,6 +610,15 @@ fn a_chosen_pill_shows_over_the_picture() {
     until_sent("chosen again", &|now| now != before);
     click(&d, 0, "zulu");
     until_sent("the picture without it, after a plain click", &|now| {
+        now == before
+    });
+    // and by the verb that the menus use
+    std::thread::sleep(std::time::Duration::from_millis(350)); // sleep: longer than tmux's double-click time, which has no option
+    click(&d, CTRL, "bravo");
+    until_sent("chosen a third time", &|now| now != before);
+    d.here
+        .ok(&["run-shell", &format!("#{{@daneel_select_cmd}} clear '{c}'")]);
+    until_sent("the picture without it, after select clear", &|now| {
         now == before
     });
 }
