@@ -318,7 +318,12 @@ pub fn chosen(client: &str, session: &str) -> Result<Vec<String>, Error> {
 pub fn clear(client: &str) -> Result<(), Error> {
     checked(client)?;
     write_back(client, &Selection::default(), false)?;
-    // no hook fires on a variable, and the picture draws the chosen pills (select.nix `redraw`, which a click's binding runs itself)
+    redraw()
+}
+
+/// The layout once more, for a change of DANEEL_SEL that is not a click: no hook fires on a variable, and the picture draws the chosen pills
+/// (select.nix `redraw`, which a click's binding runs itself).
+pub fn redraw() -> Result<(), Error> {
     here(&[
         "if-shell",
         "-F",

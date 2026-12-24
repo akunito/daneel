@@ -621,3 +621,76 @@ fn a_click_that_opens_a_submenu_leaves_it_open_and_chooses_nothing_in_it() {
     opened(&d, "put 2 tabs in");
     assert_eq!(groups(&d), AS_MADE);
 }
+
+/// The tab menu (opened by its binding, with -O) and its Put in group ▸, clicked as a hand does, held and quick: the submenu stays and nothing
+/// in it is chosen. Without -O on that submenu the click's release closed it at once.
+#[test]
+fn the_tab_menus_put_in_group_stays_open_after_a_held_click() {
+    let Some(d) = tabs("tabputheld") else {
+        return;
+    };
+    right_click(&d, "echo");
+    d.out.wait(&SEE, |t| t.contains("Open here"));
+    held_click(&d, "Put in group ▸", Duration::from_millis(600));
+    opened(&d, "put echo in");
+    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
+    assert_eq!(groups(&d), AS_MADE);
+    opened(&d, "put echo in");
+}
+
+#[test]
+fn the_tab_menus_put_in_group_stays_open_after_a_quick_click() {
+    let Some(d) = tabs("tabputquick") else {
+        return;
+    };
+    right_click(&d, "echo");
+    d.out.wait(&SEE, |t| t.contains("Open here"));
+    held_click(&d, "Put in group ▸", Duration::from_millis(80));
+    opened(&d, "put echo in");
+    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
+    assert_eq!(groups(&d), AS_MADE);
+}
+
+/// `@daneel_rows` swapped for a script that writes down how it was called: the picture's redraw runs it with `wheel`.
+fn redraws_into(d: &Desk) -> std::path::PathBuf {
+    let m = d.here.root().join("redrawn");
+    let cmd = format!("/bin/sh -c 'echo \"$@\" >> {}' x", m.display());
+    d.here.ok(&["set-option", "-g", "@daneel_rows", &cmd]);
+    m
+}
+
+fn redrawn(m: &std::path::Path) {
+    daneel_lab::until(
+        "a redraw",
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            let got = std::fs::read_to_string(m).unwrap_or_default();
+            if got.contains("wheel") {
+                Ok(())
+            } else {
+                Err(got)
+            }
+        },
+    );
+}
+
+/// Select its tabs changes the selection without a click: the picture's layout runs once more, as after End the selection (the control).
+#[test]
+fn select_its_tabs_redraws_the_picture() {
+    let Some(d) = tabs("selredraw") else {
+        return;
+    };
+    right_click(&d, "▾ api");
+    opened(&d, "api group · 2 tabs");
+    let m = redraws_into(&d);
+    key(&d, "Select its tabs", "s");
+    d.out.wait(&SEE, |t| t.contains("2 selected"));
+    redrawn(&m);
+    std::fs::remove_file(&m).ok();
+    right_click(&d, "▾ api");
+    opened(&d, "2 tabs");
+    key(&d, "End the selection", "d");
+    d.out.wait(&SEE, |t| !t.contains("selected"));
+    redrawn(&m);
+}
