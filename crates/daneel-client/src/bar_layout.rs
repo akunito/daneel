@@ -1,0 +1,1110 @@
+//! `daneel bar layout`: the grid (grid.rs) for every session that a client with a bar looks at, written into tmux for the formats of
+//! nix/tmux/bar.nix to draw. Run by the bar's hooks and by line 0's `#()`. One tmux call reads, at most one command list writes, and only what
+//! differs from what is there: each option set redraws every client. No configuration is read (a TOML parse a run); the few settings come from
+//! the DANEEL_ variables the service pushes.
+//!
+//! What it writes. Per window: `@daneel_gline` (layout line; unset: not in the grid), `@daneel_gcol` (column on screen, from 0),
+//! `@daneel_gslot` (colour slot, unset: in no group), `@daneel_gfold` (no pill: inside a folded entry), `@daneel_gfirst` (side form: the group's
+//! first tab on its first line), `@daneel_gn` (columns for the name; unset: none drawn), `@daneel_gi` (the group's ordinal, the N of `user|gN`).
+//! On a group's first tab, where the group has a header or a folded entry: `@daneel_ghl` (its layout line), `@daneel_ghc` (its column),
+//! `@daneel_gct` (tabs), `@daneel_gca`/`e`/`d`/`w` (asking, failed, done, working), and of a folded entry `@daneel_gm` (cut the name at this,
+//! unset: whole) and `@daneel_gpad` (blanks after it).
+//!
+//! Per session: `@daneel_glines`, `@daneel_gshown`, `@daneel_bar_top`, `@daneel_l0`..`l3` (the layout line each status line shows),
+//! `@daneel_gcur` (the current window it was laid out for), `@daneel_gcell`, `@daneel_gcols`, `@daneel_gside`, `@daneel_gheads` (the layout
+//! lines with a header or folded entries, ` 0 3 `), `@daneel_gh0`..`gh3` (the line shown there is one of them), `@daneel_ghidden_any`,
+//! and `status`. `gcols` is for the picture. No state of a hidden line: the bar's marks take their colour from the tabs as they are drawn, as
+//! the wheel runs no layout.
+//!
+//! For the server: `@daneel_gauto`, the group colours given by themselves (`group::KEPT`).
+//!
+//! The geometry handover, for a picture drawn under the text: `@daneel_ggeom` = `1` then, for each pill, ` @ID:LINE:COL:WIDTH:SLOT`:
+//! layout line (its status line is that less `@daneel_bar_top`, which the wheel changes without a layout), column on screen, cell width,
+//! colour slot (0: none). No state either.
+
+use crate::grid::{self, Form, Group, Input, Layout, Tab};
+use crate::group::{Looks, name_ok};
+use daneel_core::state::{AgentState, Block};
+use std::collections::HashSet;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::time::Duration;
+
+/// The tab lines tmux 3.8a has room for: its status is 5 lines at most, and one is the hosts line.
+pub const TAB_LINES: u16 = 4;
+
+const WINDOW_OPTIONS: [&str; 16] = [
+    "@daneel_gline",
+    "@daneel_gcol",
+    "@daneel_gslot",
+    "@daneel_gfold",
+    "@daneel_gfirst",
+    "@daneel_gn",
+    "@daneel_gi",
+    "@daneel_ghl",
+    "@daneel_ghc",
+    "@daneel_gct",
+    "@daneel_gca",
+    "@daneel_gce",
+    "@daneel_gcd",
+    "@daneel_gcw",
+    "@daneel_gm",
+    "@daneel_gpad",
+];
+const W_LINE: usize = 0;
+const W_COL: usize = 1;
+const W_SLOT: usize = 2;
+const W_FOLD: usize = 3;
+const W_FIRST: usize = 4;
+const W_N: usize = 5;
+const W_GI: usize = 6;
+const W_HL: usize = 7;
+const W_HC: usize = 8;
+const W_CT: usize = 9;
+const W_CA: usize = 10;
+const W_M: usize = 14;
+const W_PAD: usize = 15;
+
+const SESSION_OPTIONS: [&str; 18] = [
+    "@daneel_glines",
+    "@daneel_gshown",
+    "@daneel_bar_top",
+    "@daneel_l0",
+    "@daneel_l1",
+    "@daneel_l2",
+    "@daneel_l3",
+    "@daneel_gcur",
+    "@daneel_gcell",
+    "@daneel_gcols",
+    "@daneel_gside",
+    "@daneel_ghidden_any",
+    "@daneel_ggeom",
+    "@daneel_gheads",
+    "@daneel_gh0",
+    "@daneel_gh1",
+    "@daneel_gh2",
+    "@daneel_gh3",
+];
+const S_TOP: usize = 2;
+const S_CUR: usize = 7;
+
+/// What the layout was last for, in `@daneel_rows_at`: the service asks for one when its settings say another.
+const SETTINGS: &str = "#{DANEEL_ROWS_MAX}/#{DANEEL_CELL_MIN}/#{DANEEL_BAR_GROUPS}";
+pub(crate) const STALE: &str = "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}/#{DANEEL_CELL_MIN}/#{DANEEL_BAR_GROUPS}}}";
+
+/// As a view's pill names it (bar.nix viewName): the title's NAME.
+const VIEW_NAME: &str = "#{s/^[^|]*[|]//;s/[|][0-9]* [^|]*$//:#{q/h:pane_title}}";
+/// bar.nix `shows`: a view's own title is `STATE|NAME`.
+const SHOWS: &str = "#{&&:#{&&:#{@daneel_host},#{m:* view #{@daneel_host} *,#{pane_start_command}}},#{m:*|*,#{pane_title}}}";
+
+/// The one read. `nonce` marks each window's own group, which only `show-options -w` gives without what the session or the server would pass
+/// down to it; `run-shell -C` runs one for every window inside this same call (measured on 3.8a: their output comes to the caller).
+pub fn read_args(nonce: &str) -> Vec<String> {
+    let s = |x: &str| x.to_owned();
+    let mut window = format!(
+        "W\t#{{session_id}}\t#{{window_id}}\t#{{window_index}}\t#{{window_active}}\t#{{@daneel_host}}\t#{{w:#{{?{SHOWS},{VIEW_NAME},#{{q/h:window_name}}}}}}\t#{{E:@daneel_tab_state}}\t#{{w:@daneel_group}}"
+    );
+    for o in WINDOW_OPTIONS {
+        let _ = write!(window, "\t#{{{o}}}");
+    }
+    let mut session =
+        s("S\t#{session_id}\t#{?session_grouped,#{session_group},}\t#{status}\t#{?#{@away},1,}");
+    for o in SESSION_OPTIONS {
+        let _ = write!(session, "\t#{{{o}}}");
+    }
+    vec![
+        s("display-message"),
+        s("-p"),
+        format!(
+            "O\t#{{DANEEL_CELL_MIN}}\t#{{DANEEL_ROWS_MAX}}\t#{{DANEEL_BAR_GROUPS}}\t#{{DANEEL_HIDDEN}}\t#{{?#{{@daneel_rows}},1,}}\t#{{@daneel_rows_at}}\t{SETTINGS}\t#{{{}}}",
+            crate::group::KEPT
+        ),
+        s(";"),
+        s("list-clients"),
+        s("-F"),
+        s(
+            "C\t#{client_activity}\t#{client_width}\t#{session_id}\t#{status}\t#{client_pid}.#{client_created}",
+        ),
+        s(";"),
+        s("list-sessions"),
+        s("-F"),
+        session,
+        s(";"),
+        s("list-windows"),
+        s("-a"),
+        s("-F"),
+        window,
+        s(";"),
+        s("run-shell"),
+        s("-C"),
+        format!(
+            "#{{S:#{{W:display-message -p '{nonce}#{{window_id}}' ; show-options -wqv -t #{{window_id}} @daneel_group ; }}}}"
+        ),
+    ]
+}
+
+struct Client<'a> {
+    activity: u64,
+    width: u16,
+    session: &'a str,
+    key: &'a str,
+}
+
+struct Session<'a> {
+    id: &'a str,
+    group: &'a str,
+    status: &'a str,
+    away: bool,
+    now: [&'a str; SESSION_OPTIONS.len()],
+}
+
+struct Window<'a> {
+    session: &'a str,
+    id: &'a str,
+    index: u32,
+    active: bool,
+    host: &'a str,
+    name_width: u16,
+    state: Option<AgentState>,
+    group_width: u16,
+    group: &'a str,
+    now: [&'a str; WINDOW_OPTIONS.len()],
+}
+
+#[derive(Default)]
+struct Read<'a> {
+    cell_min: u16,
+    rows_max: u16,
+    form: Form,
+    hidden: &'a str,
+    /// The bar is there (`@daneel_rows`): a run that was on its way when a configuration took it out writes nothing.
+    ours: bool,
+    /// The settings the last layout was for, and these.
+    at: &'a str,
+    settings: &'a str,
+    /// The group colours given by themselves (`group::KEPT`).
+    kept: &'a str,
+    clients: Vec<Client<'a>>,
+    sessions: Vec<Session<'a>>,
+    windows: Vec<Window<'a>>,
+}
+
+fn state(word: &str) -> Option<AgentState> {
+    match word {
+        "ask" => Some(AgentState::Blocked(Block::Unspecified)),
+        "error" => Some(AgentState::Error),
+        "done" => Some(AgentState::Done),
+        "busy" => Some(AgentState::Working),
+        _ => None,
+    }
+}
+
+fn fields<'a, const N: usize>(f: &mut std::str::Split<'a, char>) -> [&'a str; N] {
+    std::array::from_fn(|_| f.next().unwrap_or(""))
+}
+
+fn parse<'a>(out: &'a str, nonce: &str) -> Read<'a> {
+    let mut read = Read {
+        cell_min: grid::CELL_MIN,
+        rows_max: TAB_LINES,
+        ..Read::default()
+    };
+    let mut blocks = out.split(nonce);
+    for line in blocks.next().unwrap_or("").lines() {
+        let mut f = line.split('\t');
+        match f.next() {
+            Some("O") => {
+                let [min, rows, form, hidden, ours, at, settings, kept] = fields(&mut f);
+                (read.at, read.settings, read.kept) = (at, settings, kept);
+                if let Ok(n) = min.parse::<u16>() {
+                    read.cell_min = n.clamp(1, 1000);
+                }
+                if let Ok(n) = rows.parse::<u16>() {
+                    read.rows_max = n.clamp(1, TAB_LINES);
+                }
+                read.form = match form {
+                    "header" => Form::Header,
+                    "off" => Form::Off,
+                    _ => Form::Side,
+                };
+                read.hidden = hidden;
+                read.ours = ours == "1";
+            }
+            Some("C") => {
+                let [activity, width, session, status, key] = fields(&mut f);
+                if status != "off" {
+                    read.clients.push(Client {
+                        activity: activity.parse().unwrap_or(0),
+                        width: width.parse().unwrap_or(0),
+                        session,
+                        key,
+                    });
+                }
+            }
+            Some("S") => {
+                let [id, group, status, away] = fields(&mut f);
+                read.sessions.push(Session {
+                    id,
+                    group,
+                    status,
+                    away: away == "1",
+                    now: fields(&mut f),
+                });
+            }
+            Some("W") => {
+                let [session, id, index, active, host, width, shows, group_width] = fields(&mut f);
+                let Ok(index) = index.parse() else { continue };
+                read.windows.push(Window {
+                    session,
+                    id,
+                    index,
+                    active: active == "1",
+                    host,
+                    name_width: width.parse().unwrap_or(0),
+                    state: state(shows),
+                    group_width: group_width.parse().unwrap_or(0),
+                    group: "",
+                    now: fields(&mut f),
+                });
+            }
+            _ => {}
+        }
+    }
+    for block in blocks {
+        let (id, value) = block.split_once('\n').unwrap_or((block, ""));
+        let value = value.strip_suffix('\n').unwrap_or(value);
+        // a value of two lines is no name: it is kept whole, and the newline refuses it
+        if name_ok(value) {
+            for w in read.windows.iter_mut().filter(|w| w.id == id) {
+                w.group = value;
+            }
+        }
+    }
+    read
+}
+
+fn digits(n: u16) -> u16 {
+    n.checked_ilog10().unwrap_or(0) as u16 + 1
+}
+
+fn number(n: u16) -> String {
+    n.to_string()
+}
+
+/// Unset for 0.
+fn counted(n: u16) -> String {
+    if n == 0 { String::new() } else { number(n) }
+}
+
+fn flag(on: bool) -> String {
+    if on { "1".to_owned() } else { String::new() }
+}
+
+/// The head of each group that has one (its header line in the header form, its folded entry in either), on the group's first tab.
+fn heads(l: &Layout, read: &Read, mine: &[usize], want: &mut [[String; WINDOW_OPTIONS.len()]]) {
+    for (line, x) in l.lines.iter().enumerate() {
+        match x.holds {
+            grid::Holds::Header { group } => {
+                let w = &mut want[l.groups[usize::from(group)].first_tab as usize];
+                w[W_HL] = number(line as u16);
+                w[W_HC] = "0".to_owned();
+            }
+            grid::Holds::Folded { from, to } => {
+                for e in &l.entries[usize::from(from)..usize::from(to)] {
+                    let g = &l.groups[usize::from(e.group)];
+                    let c = g.counts;
+                    let counts: u16 = [c.blocked, c.error, c.done, c.working]
+                        .into_iter()
+                        .map(|n| n.min(usize::from(u16::MAX) as _) as u16)
+                        .filter(|&n| n > 0)
+                        .map(|n| 2 + digits(n))
+                        .sum();
+                    let name = read.windows[mine[g.first_tab as usize]].group_width;
+                    // the two ends, "▸ " NAME " " tabs counts
+                    let fixed = 5 + digits(g.tabs) + counts;
+                    let room = l.cell.saturating_sub(fixed);
+                    let (cut, shown) = if name <= room {
+                        (0, name)
+                    } else {
+                        let at = room.saturating_sub(1).max(1);
+                        (at, at + 1)
+                    };
+                    let w = &mut want[g.first_tab as usize];
+                    w[W_HL] = number(line as u16);
+                    w[W_HC] = number(e.col + 1);
+                    w[W_M] = counted(cut);
+                    w[W_PAD] = counted(l.cell.saturating_sub(fixed + shown));
+                }
+            }
+            grid::Holds::Pills { .. } => {}
+        }
+    }
+}
+
+/// The command lists that bring the server to the layout: nothing where it is there already.
+pub fn plan(out: &str, nonce: &str, looks: &Looks) -> Vec<Vec<String>> {
+    let read = parse(out, nonce);
+    let mut commands = Vec::new();
+    if !read.ours {
+        return commands;
+    }
+    if read.at != read.settings {
+        commands.push(words(&[
+            "set-option",
+            "-gq",
+            "@daneel_rows_at",
+            read.settings,
+        ]));
+    }
+    // every group of the server at once: a group has one colour in all its sessions
+    let mut names: Vec<&str> = Vec::new();
+    for w in &read.windows {
+        if !w.group.is_empty() && !names.contains(&w.group) {
+            names.push(w.group);
+        }
+    }
+    let colours = crate::group::slots(&names, looks, read.kept);
+    let mut kept = String::new();
+    for (name, slot) in names.iter().zip(&colours) {
+        if looks.of(name).slot == 0 {
+            let _ = write!(kept, "{slot} {name}#");
+        }
+    }
+    if kept != read.kept {
+        commands.push(words(&["set-option", "-gq", crate::group::KEPT, &kept]));
+    }
+    let mut layout = Layout::default();
+    // one layout for a session, and for all of a group, which have their windows in common: for the client that was used last
+    let key = |s: &Session| -> String {
+        if s.group.is_empty() {
+            s.id.to_owned()
+        } else {
+            format!("g{}", s.group)
+        }
+    };
+    let mut done = HashSet::new();
+    let mut placed: HashSet<&str> = HashSet::new();
+    for first in &read.sessions {
+        let k = key(first);
+        if !done.insert(k.clone()) {
+            continue;
+        }
+        let all: Vec<&Session> = read.sessions.iter().filter(|s| key(s) == k).collect();
+        let clients = || {
+            read.clients
+                .iter()
+                .filter(|c| all.iter().any(|s| s.id == c.session))
+        };
+        let Some(last) = clients().max_by_key(|c| c.activity) else {
+            continue;
+        };
+        let session = all
+            .iter()
+            .find(|s| s.id == last.session)
+            .copied()
+            .unwrap_or(first);
+        // A view hidden (bar.nix hiddenTab) by every client of these sessions takes no room; the current tab is always drawn (audit D4e-2)
+        let hidden = |w: &Window| {
+            !w.host.is_empty()
+                && !w.active
+                && clients().all(|c| {
+                    let mut records = read.hidden.split('␞');
+                    records.any(|r| r.split_once(' ') == Some((c.key, w.host)))
+                })
+        };
+        let mine: Vec<usize> = (0..read.windows.len())
+            .filter(|&i| {
+                let w = &read.windows[i];
+                w.session == session.id && !hidden(w)
+            })
+            .collect();
+        let tabs: Vec<Tab> = mine
+            .iter()
+            .map(|&i| {
+                let w = &read.windows[i];
+                Tab {
+                    id: w.id.trim_start_matches('@').parse().unwrap_or(0),
+                    index: w.index,
+                    name_width: w.name_width,
+                    group: (!w.group.is_empty()).then_some(w.group),
+                    host_chip: !w.host.is_empty(),
+                    state: w.state,
+                    // the current tab's format takes the chip's room itself: no hook fires when the chip comes (bar.nix)
+                    ctx_chip: false,
+                }
+            })
+            .collect();
+        let mut groups: Vec<Group> = Vec::new();
+        for &i in &mine {
+            let w = &read.windows[i];
+            if !w.group.is_empty() && !groups.iter().any(|g| g.name == w.group) {
+                let look = looks.of(w.group);
+                groups.push(Group {
+                    name: w.group,
+                    width: w.group_width,
+                    slot: names
+                        .iter()
+                        .zip(&colours)
+                        .find(|n| *n.0 == w.group)
+                        .map_or(0, |n| *n.1),
+                    folded: look.folded,
+                });
+            }
+        }
+        let current = mine.iter().map(|&i| &read.windows[i]).find(|w| w.active);
+        let top: u16 = session.now[S_TOP].parse().unwrap_or(0);
+        layout.compute(&Input {
+            // every pill has one blank column before it
+            width: last.width.saturating_sub(1),
+            form: read.form,
+            cell_min: read.cell_min,
+            rows_max: read.rows_max,
+            top,
+            current: current.map_or(0, |w| w.index),
+            tabs: &tabs,
+            groups: &groups,
+        });
+        // a tab switch brings the current tab's line into view; else the wheel's place stays
+        let id = current.map_or("", |w| w.id);
+        if session.now[S_CUR] != id
+            && let Some(line) = layout.current_line
+        {
+            let lines = layout.lines.len() as u16;
+            layout.show(grid::follow_top(layout.top, line, lines, read.rows_max));
+        }
+
+        let mut want: Vec<[String; WINDOW_OPTIONS.len()]> = vec![Default::default(); mine.len()];
+        for (n, (w, want)) in layout.windows.iter().zip(&mut want).enumerate() {
+            want[W_LINE] = number(w.line);
+            want[W_COL] = number(w.col + 1);
+            want[W_SLOT] = counted(u16::from(w.slot));
+            want[W_FOLD] = flag(w.folded);
+            want[W_FIRST] = flag(w.first && read.form == Form::Side);
+            // a name of one column would be drawn whole: `=/0/…` does not cut (measured on 3.8a)
+            want[W_N] = if w.n < 2 && w.cut {
+                String::new()
+            } else {
+                number(w.n)
+            };
+            if let Some(g) = w.group {
+                want[W_GI] = number(g);
+                let block = &layout.groups[usize::from(g)];
+                if block.first_tab as usize == n {
+                    let c = block.counts;
+                    want[W_CT] = number(block.tabs);
+                    for (at, count) in [c.blocked, c.error, c.done, c.working]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        want[W_CA + at] = counted(count as u16);
+                    }
+                }
+            }
+        }
+        heads(&layout, &read, &mine, &mut want);
+        for (&i, want) in mine.iter().zip(&want) {
+            let w = &read.windows[i];
+            if placed.insert(w.id) {
+                changes(&mut commands, "-w", w.id, &WINDOW_OPTIONS, &w.now, want);
+            }
+        }
+        // a view no longer drawn
+        for w in read.windows.iter().filter(|w| w.session == session.id) {
+            if !w.now[W_LINE].is_empty() && placed.insert(w.id) {
+                let none: [String; WINDOW_OPTIONS.len()] = Default::default();
+                changes(&mut commands, "-w", w.id, &WINDOW_OPTIONS, &w.now, &none);
+            }
+        }
+
+        let lines = layout.lines.len() as u16;
+        let shown = layout.rows.max(1);
+        let mut geometry = "1".to_owned();
+        for p in layout.pills() {
+            let _ = write!(
+                geometry,
+                " @{}:{}:{}:{}:{}",
+                p.id,
+                p.line,
+                p.col + 1,
+                p.width,
+                p.slot
+            );
+        }
+        let line = |k: u16| number(layout.top + k);
+        let headed = |x: &grid::Line| !matches!(x.holds, grid::Holds::Pills { .. });
+        let mut heads = " ".to_owned();
+        for (n, _) in layout.lines.iter().enumerate().filter(|(_, x)| headed(x)) {
+            let _ = write!(heads, "{n} ");
+        }
+        let has_head = |k: u16| {
+            flag(
+                layout
+                    .lines
+                    .get(usize::from(layout.top + k))
+                    .is_some_and(headed),
+            )
+        };
+        let values: [String; SESSION_OPTIONS.len()] = [
+            number(lines),
+            number(shown),
+            number(layout.top),
+            line(0),
+            line(1),
+            line(2),
+            line(3),
+            id.to_owned(),
+            number(layout.cell),
+            number(layout.cols),
+            number(layout.side),
+            flag(lines > shown),
+            geometry,
+            heads,
+            has_head(0),
+            has_head(1),
+            has_head(2),
+            has_head(3),
+        ];
+        for s in &all {
+            changes(&mut commands, "", s.id, &SESSION_OPTIONS, &s.now, &values);
+            // the line of what happened while away, between the tabs and the machines, where there is a line for it
+            let status = shown + 1 + u16::from(shown < TAB_LINES && s.away);
+            if s.status != status.to_string() {
+                commands.push(words(&[
+                    "set-option",
+                    "-q",
+                    "-t",
+                    s.id,
+                    "status",
+                    &number(status),
+                ]));
+            }
+        }
+    }
+    commands
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|&s| s.to_owned()).collect()
+}
+
+fn changes(
+    commands: &mut Vec<Vec<String>>,
+    scope: &str,
+    target: &str,
+    names: &[&str],
+    now: &[&str],
+    want: &[String],
+) {
+    let set = if scope.is_empty() { "-q" } else { "-wq" };
+    let unset = if scope.is_empty() { "-qu" } else { "-wqu" };
+    for ((&name, &now), want) in names.iter().zip(now).zip(want) {
+        if now != want {
+            commands.push(if want.is_empty() {
+                words(&["set-option", unset, "-t", target, name])
+            } else {
+                words(&["set-option", set, "-t", target, name, want])
+            });
+        }
+    }
+}
+
+/// Under tmux's limit of 16 KiB for a command list from a client ("command too long").
+const AT_ONCE: usize = 12 * 1024;
+/// And under its limit of words: 1000 of them go, a few more are "command too long" too (measured on 3.8a). The first layout of 60 tabs was
+/// 1366 words in 8606 bytes, and wrote nothing.
+const MOST_WORDS: usize = 1000;
+
+fn lists(commands: &[Vec<String>]) -> Vec<Vec<&str>> {
+    let mut lists = Vec::new();
+    let mut list: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for c in commands {
+        let adds: usize = c.iter().map(|w| w.len() + 1).sum::<usize>() + 2;
+        if (size + adds > AT_ONCE || list.len() + c.len() >= MOST_WORDS) && !list.is_empty() {
+            lists.push(std::mem::take(&mut list));
+            size = 0;
+        }
+        if !list.is_empty() {
+            list.push(";");
+        }
+        list.extend(c.iter().map(String::as_str));
+        size += adds;
+    }
+    if !list.is_empty() {
+        lists.push(list);
+    }
+    lists
+}
+
+/// One lock a server, so that one's layouts never wait for another's. FNV-1a: the same name from every build.
+fn lock_name(socket: &Path) -> String {
+    let hash = socket
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("layout-{hash:016x}.lock")
+}
+
+/// The verb. Nothing is printed and nothing fails: run-shell draws either over the active pane.
+pub fn run() {
+    let Some(socket) = std::env::var_os("TMUX")
+        .as_deref()
+        .and_then(daneel_transport::tmux_inside)
+    else {
+        return;
+    };
+    let deadline = Duration::from_secs(3);
+    let nonce = daneel_proto::nonce();
+    let args = read_args(&nonce);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    // over the read and the writes: a run that read before a change would else write its older values after a later run's (two hooks of one
+    // change run two of these). With no lock to be had it runs all the same.
+    let _held = crate::group::lock_at(&lock_name(&socket)).ok();
+    let Some(out) = daneel_transport::local_tmux_at(&socket, &args, deadline) else {
+        return;
+    };
+    let looks = crate::group::looks();
+    for list in lists(&plan(&out, &nonce, &looks)) {
+        // with -q a window that closed meanwhile is passed over and the list goes on (measured on 3.8a); its own hook lays out again
+        let _ = daneel_transport::local_tmux_at(&socket, &list, deadline);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::group::Look;
+    use std::time::Instant;
+
+    const NONCE: &str = "n0nce";
+
+    /// The read of one client of `width` columns on session `$0`, whose windows are `(id, index, active, state, group)`; `now` is what the
+    /// options say already, as `(window or session id, option, value)`.
+    fn read(
+        width: u16,
+        settings: (&str, &str),
+        windows: &[(u32, u32, bool, &str, &str)],
+        now: &[(&str, &str, &str)],
+    ) -> String {
+        let of = |id: &str, name: &str| {
+            now.iter()
+                .find(|n| n.0 == id && n.1 == name)
+                .map_or("", |n| n.2)
+        };
+        let (form, hidden) = settings;
+        let mut out = format!(
+            "O\t\t\t{form}\t{hidden}\t1\t{}\t//{form}\t{}\n",
+            of("", "at"),
+            of("", "kept")
+        );
+        let _ = writeln!(out, "C\t5\t{width}\t$0\ton\t7.8");
+        out.push_str("S\t$0\t\t");
+        out.push_str(of("$0", "status"));
+        out.push('\t');
+        out.push_str(of("$0", "away"));
+        for o in SESSION_OPTIONS {
+            let _ = write!(out, "\t{}", of("$0", o));
+        }
+        out.push('\n');
+        for &(id, index, active, state, group) in windows {
+            let id = format!("@{id}");
+            let _ = write!(
+                out,
+                "W\t$0\t{id}\t{index}\t{}\t{}\t6\t{state}\t{}",
+                u8::from(active),
+                of(&id, "host"),
+                group.chars().count()
+            );
+            for o in WINDOW_OPTIONS {
+                let _ = write!(out, "\t{}", of(&id, o));
+            }
+            out.push('\n');
+        }
+        for &(id, .., group) in windows {
+            let _ = writeln!(out, "{NONCE}@{id}\n{group}");
+        }
+        out
+    }
+
+    /// What the commands leave: `(target, option) -> value`, empty for unset.
+    fn written(commands: &[Vec<String>]) -> std::collections::BTreeMap<(String, String), String> {
+        commands
+            .iter()
+            .map(|c| {
+                assert_eq!(c[0], "set-option", "{c:?}");
+                if c[1] == "-gq" {
+                    return ((String::new(), c[2].clone()), c[3].clone());
+                }
+                let value = if c[1].ends_with('u') {
+                    String::new()
+                } else {
+                    c[5].clone()
+                };
+                ((c[3].clone(), c[4].clone()), value)
+            })
+            .collect()
+    }
+
+    fn value<'a>(
+        w: &'a std::collections::BTreeMap<(String, String), String>,
+        target: &str,
+        option: &str,
+    ) -> &'a str {
+        w.get(&(target.to_owned(), option.to_owned()))
+            .map_or("", String::as_str)
+    }
+
+    #[test]
+    fn a_first_layout_writes_the_contract() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "ask", "api"),
+            (2, 2, false, "done", "api"),
+        ];
+        let out = read(120, ("side", ""), &windows, &[]);
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        // 119 columns, the side column 6 ("▾ api "): 4 columns of 27
+        assert_eq!(value(&w, "$0", "@daneel_gside"), "6");
+        assert_eq!(value(&w, "$0", "@daneel_gcell"), "27");
+        assert_eq!(value(&w, "$0", "@daneel_gcols"), "4");
+        assert_eq!(value(&w, "$0", "@daneel_glines"), "2");
+        assert_eq!(value(&w, "$0", "@daneel_gshown"), "2");
+        assert_eq!(value(&w, "$0", "@daneel_bar_top"), "0");
+        assert_eq!(value(&w, "$0", "@daneel_l3"), "3");
+        assert_eq!(value(&w, "$0", "@daneel_gcur"), "@0");
+        assert_eq!(value(&w, "$0", "status"), "3");
+        assert_eq!(value(&w, "@0", "@daneel_gline"), "0");
+        assert_eq!(value(&w, "@0", "@daneel_gcol"), "7");
+        assert_eq!(value(&w, "@1", "@daneel_gline"), "1");
+        assert_eq!(value(&w, "@2", "@daneel_gcol"), "35");
+        assert_eq!(value(&w, "@1", "@daneel_gfirst"), "1");
+        assert_eq!(value(&w, "@2", "@daneel_gfirst"), "");
+        assert_eq!(value(&w, "@1", "@daneel_gi"), "0");
+        assert_eq!(value(&w, "@1", "@daneel_gslot"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_gct"), "2");
+        assert_eq!(value(&w, "@2", "@daneel_gct"), "");
+        assert_eq!(value(&w, "@0", "@daneel_gi"), "");
+        // 27 cells less two ends, a digit, a blank and the mark
+        assert_eq!(value(&w, "@0", "@daneel_gn"), "21");
+        assert_eq!(
+            value(&w, "$0", "@daneel_ggeom"),
+            "1 @0:0:7:27:0 @1:1:7:27:1 @2:1:35:27:1"
+        );
+        assert_eq!(value(&w, "", "@daneel_rows_at"), "//side");
+    }
+
+    /// The options as `plan` leaves them, fed back: nothing more to write.
+    #[test]
+    fn only_what_changed_is_written() {
+        let windows = [(0, 0, true, "", ""), (1, 1, false, "", "api")];
+        let first = written(&plan(
+            &read(120, ("side", ""), &windows, &[]),
+            NONCE,
+            &Looks::default(),
+        ));
+        let now: Vec<(&str, &str, &str)> = first
+            .iter()
+            .map(|((t, o), v)| {
+                let o = match o.as_str() {
+                    "@daneel_rows_at" => "at",
+                    "@daneel_gauto" => "kept",
+                    o => o,
+                };
+                (t.as_str(), o, v.as_str())
+            })
+            .collect();
+        let again = plan(
+            &read(120, ("side", ""), &windows, &now),
+            NONCE,
+            &Looks::default(),
+        );
+        assert_eq!(again, Vec::<Vec<String>>::new());
+        // a tab switch changes the current window alone
+        let switched = [(0, 0, false, "", ""), (1, 1, true, "", "api")];
+        let w = written(&plan(
+            &read(120, ("side", ""), &switched, &now),
+            NONCE,
+            &Looks::default(),
+        ));
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert_eq!(value(&w, "$0", "@daneel_gcur"), "@1");
+    }
+
+    #[test]
+    fn without_the_bar_nothing_is_written() {
+        let out =
+            read(120, ("side", ""), &[(0, 0, true, "", "")], &[]).replacen("\t1\t", "\t\t", 1);
+        assert_eq!(
+            plan(&out, NONCE, &Looks::default()),
+            Vec::<Vec<String>>::new()
+        );
+    }
+
+    #[test]
+    fn a_new_group_takes_a_colour_no_other_shows_the_hand_set_counted_first() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "", "infra"),
+            (2, 2, false, "", "web"),
+            (3, 3, false, "", "api"),
+        ];
+        let mut looks = Looks::default();
+        // by order infra would take 1, which web, later in the bar, was given by hand; api then finds 2 gone too
+        looks.put(
+            "web",
+            Look {
+                slot: 1,
+                folded: false,
+            },
+        );
+        let w = written(&plan(
+            &read(120, ("side", ""), &windows, &[]),
+            NONCE,
+            &looks,
+        ));
+        let slots = ["@1", "@2", "@3"].map(|id| value(&w, id, "@daneel_gslot"));
+        assert_eq!(slots, ["2", "1", "3"]);
+        assert_eq!(value(&w, "", "@daneel_gauto"), "2 infra#3 api#");
+    }
+
+    #[test]
+    fn a_colour_once_shown_stays() {
+        let windows = [
+            (0, 0, true, "", "new"),
+            (1, 1, false, "", "infra"),
+            (2, 2, false, "", "web"),
+        ];
+        let mut looks = Looks::default();
+        looks.put(
+            "web",
+            Look {
+                slot: 3,
+                folded: false,
+            },
+        );
+        // infra was given 3 before web was: it stays, though web shows 3 too; "gone" is dropped, its 1 free for the new one
+        let now = [("", "kept", "3 infra#1 gone#")];
+        let w = written(&plan(
+            &read(120, ("side", ""), &windows, &now),
+            NONCE,
+            &looks,
+        ));
+        let slots = ["@0", "@1", "@2"].map(|id| value(&w, id, "@daneel_gslot"));
+        assert_eq!(slots, ["1", "3", "3"]);
+        assert_eq!(value(&w, "", "@daneel_gauto"), "1 new#3 infra#");
+    }
+
+    #[test]
+    fn in_the_form_off_no_tab_is_of_a_group() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "ask", "api"),
+            (2, 2, false, "", "api"),
+        ];
+        let w = written(&plan(
+            &read(120, ("off", ""), &windows, &[]),
+            NONCE,
+            &Looks::default(),
+        ));
+        // bar.nix draws a group's tint, colour and label from these alone
+        for o in ["gslot", "gi", "gfirst", "ghl", "gct"] {
+            for id in ["@1", "@2"] {
+                assert_eq!(value(&w, id, &format!("@daneel_{o}")), "", "{o} of {id}");
+            }
+        }
+        assert_eq!(value(&w, "$0", "@daneel_gside"), "0");
+        assert_eq!(value(&w, "$0", "@daneel_glines"), "1");
+    }
+
+    #[test]
+    fn a_folded_group_is_an_entry_on_its_first_tab() {
+        let windows = [
+            (0, 0, true, "", ""),
+            (1, 1, false, "ask", "api"),
+            (2, 2, false, "done", "api"),
+            (3, 3, false, "", "web"),
+        ];
+        let mut looks = Looks::default();
+        looks.put(
+            "api",
+            Look {
+                slot: 3,
+                folded: true,
+            },
+        );
+        let w = written(&plan(
+            &read(120, ("header", ""), &windows, &[]),
+            NONCE,
+            &looks,
+        ));
+        assert_eq!(value(&w, "@1", "@daneel_gfold"), "1");
+        assert_eq!(value(&w, "@2", "@daneel_gfold"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_ghl"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_ghc"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_gslot"), "3");
+        assert_eq!(value(&w, "@1", "@daneel_gct"), "2");
+        assert_eq!(value(&w, "@1", "@daneel_gca"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_gcd"), "1");
+        assert_eq!(value(&w, "@1", "@daneel_gce"), "");
+        // a cell of 29 less the ends, "▸ ", a blank, one digit, " !1", " ✓1" and the name's 3
+        assert_eq!(value(&w, "@1", "@daneel_gpad"), "14");
+        assert_eq!(value(&w, "@1", "@daneel_gm"), "");
+        // the other group keeps its header, a line of its own
+        assert_eq!(value(&w, "@3", "@daneel_ghl"), "2");
+        assert_eq!(value(&w, "@3", "@daneel_ghc"), "0");
+        assert_eq!(value(&w, "@3", "@daneel_gline"), "3");
+        // the lines that have a head: the header of api is folded into line 1, web's is line 2
+        assert_eq!(value(&w, "$0", "@daneel_gheads"), " 1 2 ");
+        let shown = ["gh0", "gh1", "gh2", "gh3"].map(|o| value(&w, "$0", &format!("@daneel_{o}")));
+        assert_eq!(shown, ["", "1", "1", ""]);
+    }
+
+    #[test]
+    fn a_hidden_view_takes_no_room_and_leaves_no_option() {
+        let windows = [(0, 0, true, "", ""), (1, 1, false, "", "")];
+        let now = [("@1", "host", "host-a"), ("@1", "@daneel_gline", "0")];
+        let out = read(120, ("off", "␞7.8 host-a␞"), &windows, &now);
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        assert_eq!(value(&w, "@1", "@daneel_gline"), "");
+        assert!(w.contains_key(&("@1".to_owned(), "@daneel_gline".to_owned())));
+        assert!(!value(&w, "$0", "@daneel_ggeom").contains("@1:"));
+        // hidden from another client only: it is drawn
+        let out = read(120, ("off", "␞9.9 host-a␞"), &windows, &now);
+        let w = written(&plan(&out, NONCE, &Looks::default()));
+        assert_eq!(value(&w, "@1", "@daneel_gcol"), "31");
+    }
+
+    /// Ten lines of one column, four shown: the current tab's line is brought into view as it becomes current, and the wheel's place stays
+    /// afterwards.
+    #[test]
+    fn the_scroll_follows_a_switch_and_not_more() {
+        let mut windows: Vec<(u32, u32, bool, &str, &str)> =
+            (0..10).map(|i| (i, i, i == 8, "", "")).collect();
+        windows[0].3 = "ask";
+        let w = written(&plan(
+            &read(30, ("off", ""), &windows, &[]),
+            NONCE,
+            &Looks::default(),
+        ));
+        assert_eq!(value(&w, "$0", "@daneel_bar_top"), "5");
+        assert_eq!(value(&w, "$0", "@daneel_ghidden_any"), "1");
+        assert_eq!(value(&w, "$0", "status"), "5");
+        // wheeled to the top with the same current tab: it stays there
+        let now = [("$0", "@daneel_bar_top", "0"), ("$0", "@daneel_gcur", "@8")];
+        let w = written(&plan(
+            &read(30, ("off", ""), &windows, &now),
+            NONCE,
+            &Looks::default(),
+        ));
+        assert_eq!(value(&w, "$0", "@daneel_l0"), "0");
+        assert!(!w.contains_key(&("$0".to_owned(), "@daneel_bar_top".to_owned())));
+    }
+
+    /// bar.nix works the marks' colours out as it draws them: an option here would redraw every client at each change of a hidden tab.
+    #[test]
+    fn no_state_of_a_hidden_line_is_written() {
+        let mut windows: Vec<(u32, u32, bool, &str, &str)> =
+            (0..10).map(|i| (i, i, i == 8, "", "")).collect();
+        windows[0].3 = "ask";
+        let commands = plan(
+            &read(30, ("off", ""), &windows, &[]),
+            NONCE,
+            &Looks::default(),
+        );
+        let states: Vec<&str> = commands
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|w| w.starts_with("@daneel_ghidden_") && w.ends_with("state"))
+            .collect();
+        assert_eq!(states, Vec::<&str>::new());
+    }
+
+    /// Two runs at once: another server's is not held up, this server's waits for the first.
+    #[test]
+    fn layouts_queue_by_their_server() {
+        let dir = std::env::temp_dir().join(format!("daneel-layout-lock-{}", std::process::id()));
+        let file = dir.join("groups");
+        let take = |socket: &str| {
+            let (file, name) = (file.clone(), lock_name(Path::new(socket)));
+            std::thread::spawn(move || {
+                let _held = crate::group::lock(&file, &name).expect("a lock");
+                Instant::now()
+            })
+        };
+        assert_eq!(lock_name(Path::new("/a/s")), lock_name(Path::new("/a/s")));
+        assert_ne!(lock_name(Path::new("/a/s")), lock_name(Path::new("/b/s")));
+        let held = crate::group::lock(&file, &lock_name(Path::new("/a/s"))).expect("a lock");
+        take("/b/s").join().expect("it ran");
+        let second = take("/a/s");
+        std::thread::sleep(Duration::from_millis(100)); // sleep: the second reaches the lock, so that going through it would show
+        let released = Instant::now();
+        drop(held);
+        assert!(second.join().expect("it ran") >= released);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// bar.nix's undo takes out the names of this file, which are the ones written here.
+    #[test]
+    fn the_undo_of_the_bar_lists_every_option() {
+        let of = |scope: &str, names: &[&str]| -> String {
+            names
+                .iter()
+                .map(|n| format!("{scope} {}\n", n.trim_start_matches('@')))
+                .collect()
+        };
+        let want = of("window", &WINDOW_OPTIONS) + &of("session", &SESSION_OPTIONS);
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nix/layout-options.conf");
+        if std::env::var_os("DANEEL_UPDATE_GOLDEN").is_some() {
+            std::fs::write(file, &want).expect("write");
+        }
+        let held = std::fs::read_to_string(file).unwrap_or_default();
+        assert_eq!(
+            held, want,
+            "nix/layout-options.conf is not the layout's: DANEEL_UPDATE_GOLDEN=1 cargo test -p daneel-client"
+        );
+    }
+
+    #[test]
+    fn a_hostile_group_name_reaches_no_command() {
+        let name = "'; kill-server; '$(id)} ,{";
+        let short = &name[..24];
+        let windows = [(0, 0, true, "", short)];
+        for form in ["side", "header"] {
+            let commands = plan(
+                &read(120, (form, ""), &windows, &[]),
+                NONCE,
+                &Looks::default(),
+            );
+            assert!(!commands.is_empty());
+            assert!(
+                commands.iter().flatten().all(|w| !w.contains("kill")),
+                "{commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn command_lists_stay_under_tmux_limit() {
+        let c = words(&["set-option", "-wq", "-t", "@1", "@daneel_gline", "0"]);
+        let many: Vec<Vec<String>> = std::iter::repeat_n(c, 1000).collect();
+        let lists = lists(&many);
+        assert!(lists.len() > 1);
+        for l in &lists {
+            assert!(l.iter().map(|w| w.len() + 1).sum::<usize>() <= AT_ONCE);
+            assert!(l.len() <= MOST_WORDS, "{}", l.len());
+            assert_ne!(l.last(), Some(&";"));
+        }
+        assert_eq!(
+            lists
+                .iter()
+                .flatten()
+                .filter(|&&w| w == "set-option")
+                .count(),
+            1000
+        );
+    }
+}

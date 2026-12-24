@@ -228,7 +228,9 @@ fn the_tab_menu_is_whole_under_three_rows_of_tabs() {
     for _ in 0..5 {
         d.here.ok(&["new-window", "-d", "exec cat"]);
     }
-    // the bar's lines are its #() job's, run as the status is drawn: drawn again until they are three rows of tabs and the counts' line
+    // one column there: seven lines of tabs, of which bar.rows_max shows three, and the counts' line
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "3"]);
     d.size(45, 20);
     daneel_lab::until(
         "four status lines",

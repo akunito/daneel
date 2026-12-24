@@ -10,6 +10,12 @@ mod desk;
 
 use desk::{READY, SEE, desk};
 
+/// What stands at the right end of the pill of tab 1, named "tab": its mark, after the name padded to the cell.
+fn pill_end(seen: &str) -> Option<&str> {
+    let (_, rest) = seen.split_once("\u{e0b6}1 tab")?;
+    rest.split_once('\u{e0b4}').map(|(end, _)| end.trim())
+}
+
 /// ⧗ and "working" are an agent's, as in the counts and the panel. A program is one that runs, by a mark and a word of its own; a shell is idle.
 #[test]
 fn a_program_that_runs_is_no_agent_that_works() {
@@ -44,9 +50,9 @@ fn a_program_that_runs_is_no_agent_that_works() {
         if !state.is_empty() {
             d.here.ok(&["set-option", "-p", "-t", &p, "@claude", state]);
         }
-        let end = mark.map_or("1 tab\u{e0b4}".to_owned(), |m| format!("1 tab {m}\u{e0b4}"));
         d.here.ok(&["refresh-client", "-S"]);
-        let seen = d.out.wait(&SEE, |t| t.contains(&end));
+        let end = mark.map_or(String::new(), String::from);
+        let seen = d.out.wait(&SEE, |t| pill_end(t) == Some(&end));
         let title = seen.lines().next().expect("the title row");
         let word = says
             .trim_start_matches("— ")
@@ -62,43 +68,6 @@ fn a_program_that_runs_is_no_agent_that_works() {
             if mark == Some('⧗') { 2 } else { 0 },
             "{seen}"
         );
-        // hidden behind the arrow of a full bar: the arrow has its mark, and no other (tmux compares: it prints _ for a mark without a UTF-8 locale)
-        for m in ['!', '✗', '✓', '⧗', '▸'] {
-            let has = format!("#{{m:*{m}*,#{{E:@daneel_arrow_r}}}}");
-            let hide = [
-                "set-option",
-                "@scroll_r",
-                "1",
-                ";",
-                "set-option",
-                "-w",
-                "-t",
-                &w,
-                "@row",
-                "hr",
-                ";",
-                "display-message",
-                "-p",
-                &has,
-            ];
-            assert_eq!(
-                d.here.ok(&hide) == "1",
-                mark == Some(m),
-                "{program} {state}: {m}"
-            );
-        }
-        d.here.ok(&[
-            "set-option",
-            "-u",
-            "@scroll_r",
-            ";",
-            "set-option",
-            "-w",
-            "-t",
-            &w,
-            "@row",
-            "0",
-        ]);
         d.out.press_when("lab:0", READY, &["C-b", "u"]);
         d.out.wait(&SEE, |t| t.contains(&format!("tab {says}")));
         d.out.press_when("lab:0", "Kill", &["Escape"]);
@@ -137,8 +106,12 @@ fn a_drag_promises_what_the_tab_gets() {
             .lines()
             .find(|l| l.contains("esc cancels"))
             .expect("just seen");
-        assert!(
-            line.trim_end().ends_with(says),
+        // at the end of the line, or before the ghost where the ghost leaves no room after it
+        let from = &line[line.find("esc cancels").expect("just seen")..];
+        let said = from.split('\u{e0b6}').next().expect("a part");
+        assert_eq!(
+            said.split("  ").next().map(str::trim_end),
+            Some(says),
             "{tab} over {current}: {line}"
         );
         d.out.press_when("lab:0", "esc cancels", &["Escape"]);
@@ -157,7 +130,7 @@ fn a_dead_pane_runs_nothing() {
         .ok(&["set-option", "-p", "-t", &p, "remain-on-exit", "on"]);
     d.runs(&p, "cat");
     d.here.ok(&["refresh-client", "-S"]);
-    d.out.wait(&SEE, |t| t.contains("1 tab ▸"));
+    d.out.wait(&SEE, |t| pill_end(t) == Some("▸"));
     d.here.press_when(&p, "open", &["C-d"]);
     d.here
         .wait(&["display-message", "-p", "-t", &p, "#{pane_dead}"], |t| {
@@ -169,7 +142,7 @@ fn a_dead_pane_runs_nothing() {
         ""
     );
     d.here.ok(&["refresh-client", "-S"]);
-    d.out.wait(&SEE, |t| t.contains("1 tab\u{e0b4}"));
+    d.out.wait(&SEE, |t| pill_end(t) == Some(""));
 }
 
 /// Rename on a client under 24 columns is tmux's own prompt, and rename-window expands formats: a name with `#{pid}` or `#[` in it changed

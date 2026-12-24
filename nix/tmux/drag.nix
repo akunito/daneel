@@ -9,7 +9,7 @@
 # event has no position (mouse_x is empty) and the key is none at all (Invalid#…, only Any gets it). The release is always
 # right. So the shadow of a split can be late in a window of several panes; where it lands is not. In 3.8a every event has the
 # key of where the drag began and a position only in the active pane. A popup opened during a drag swallows the rest of it.
-{ lib, pkgs, bar, rows, save }:
+{ lib, pkgs, bar, save }:
 # save: a program run after a move (a session saver), or null
 let
   inherit (bar) ui ground status text active slot dim lifted bright;
@@ -62,38 +62,46 @@ let
   left = less "#{window_index}" (var "I");
   first = "#[range=user|l#{window_index}]";
   second = "#[norange]#[range=user|r#{window_index}]";
-  label = "#{window_index} #{=/#{?${same "#{@dense}" "1"},11,15}/…:#{q/h:window_name}}";
+  # the pill's name in its cell, as the resting tab has it (bar.nix), so that the halves split what is drawn
+  label = bar.name;
   wide = "#{w:${label}}";
   halves = { paper, ink, ... }: {
-    name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${bar.name 11},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
+    name = "#{?#{@daneel_host},${bar.machine paper}${second}#[fg=${ink}]${label},#{=/${half wide}/:${label}}${second}#{=/-${diff wide (half wide)}/:${label}}}";
   };
   aimed = same (var "T") "#{window_index}";
   preArmed = same (var "J") "#{window_index}";
-  preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; } // halves { paper = slot; ink = ui; });
+  preArmPill = bar.tab ({ paper = slot; ink = ui; mark = _: ui; marks = false; after = "  "; } // halves { paper = slot; ink = ui; });
   targetPill = bar.tab ({ paper = slot; caps = ui; ink = ui; mark = _: ui; bold = "#[bold]"; marks = false; after = " ⇄"; } // halves { paper = slot; ink = ui; });
-  pill = style: "${first}#{?${aimed},${targetPill},#{?${preArmed},${preArmPill},${bar.tab (style // halves style)}}}#[norange default]";
-  one = style: "${blank "#{window_index}"}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{window_end_flag},#{?${caretAt (sum "#{window_index}" "1")},${caret},#{?${opensAt (sum "#{window_index}" "1")}, ${capsuleOf newW},}},}";
+  pill = style: "${first}#{?${aimed},#{E:@daneel_drag_aim},#{?${preArmed},#{E:@daneel_drag_arm},${bar.tab (style // halves style)}}}#[norange default]";
+  one = style: "${bar.pre (blank "#{window_index}")}#{?${isSource},#[range=user|s]${capsule}#[norange],${pill style}}#{?#{window_end_flag},#{?${caretAt (sum "#{window_index}" "1")},${caret},#{?${opensAt (sum "#{window_index}" "1")}, ${capsuleOf newW},}},}";
   # A line of the status with a % in it is blank if it is longer than 8191 bytes (the buffer of tmux's strftime, measured): so
   # what is drawn is in options, and the line has their names.
-  options = { tab = one bar.resting; current = one bar.current; ghost = line " ${bar.hosts}"; };
+  # A pill of the grid is some 3000 bytes, so each of what a line says more than once is an option of its own (checks.tmux-bar holds them
+  # under that).
+  options = { tab = one bar.resting; current = one bar.current; aim = targetPill; arm = preArmPill; inherit says; held = heldPill; ghost = line hintLeft " ${bar.hosts}"; };
   # E: expands with the flags of the line around it, strftime too: the ctx chip's %% is one % here as well (measured on 3.7b)
-  tabs = here: "#{W:#{?${here},#{E:@daneel_drag_tab},},#{?${here},#{E:@daneel_drag_current},}}";
+  tabs = k: "#{W:${bar.item k "#{E:@daneel_drag_tab}"},${bar.item k "#{E:@daneel_drag_current}"}}";
 
   # the hosts line, with the tab under the pointer over it
   zoneMark = "#{?${same (var "Z") "left"},◧,#{?${same (var "Z") "right"},◨,#{?${same (var "Z") "above"},⬒,#{?${same (var "Z") "below"},⬓,⇄}}}}";
   zoneSays = "#{?${same (var "Z") "swap"},swap,split ${var "Z"}}";
-  ghost = let g = bar.tab { paper = ui; ink = ground; mark = _: ground; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; }; in "#{W:#{?${isSource},${g},},#{?${isSource},${g},}}";
+  heldPill = bar.tab { paper = ui; ink = ground; mark = _: ground; bold = "#[bold]"; after = "#{?${var "Z"}, ${zoneMark} ${zoneSays},}"; };
+  ghost = let g = "#{E:@daneel_drag_held}"; in "#{W:#{?${isSource},${g},},#{?${isSource},${g},}}";
   ghostW = sum (var "W") "#{?${var "Z"},#{w: ${zoneMark} ${zoneSays}},0}";
   most = diff "#{client_width}" ghostW;
   from = diff (var "X") (half (var "W"));
   x = "#{?${less from "0"},0,#{?${less most from},${most},${from}}}";
   # Without what is on the right (the clock), which would take the ghost with it. Where the ghost would cover them the machines
   # are not drawn: p and = do nothing to a branch with a style in it (3.7b, measured), so they cannot cut it.
-  line = machines: let m = builtins.head (lib.splitString "#[align=right]" machines); in
-    "#[align=left]#{?${less "#{w:${m}}" x},${m}${pad (diff x "#{w:${m}}")},${pad x}}${ghost}";
+  # `left`: a hint to draw before the ghost, where the ghost leaves it no room on its right (a ghost is a whole cell).
+  line = left: machines: let m = builtins.head (lib.splitString "#[align=right]" machines); in
+    "#[align=left]#{?${left.on},${left.text}${pad (diff x "#{w:${left.says}}")},#{?${less "#{w:${m}}" x},${m}${pad (diff x "#{w:${m}}")},${pad x}}}${ghost}";
   # only what a release there does (`zone`): a tab of another machine or of several panes is swapped, and nothing goes into itself
   says = "#{?${pOn},esc cancels · the zone is chosen at release,#{?${var "A"},esc cancels#{?${isSource},,#{?#{||:${mirror},${var "Q"}}, · release in the middle swaps, · release in a zone drops}},release outside the bar cancels}}";
   hint = "#[fg=${ui}]${says} ";
+  # beside the tab under the pointer, which is on the same line
+  hintFits = less (sum "#{w:${says}}" (sum x ghostW)) "#{client_width}";
+  hintLeft = { on = "#{&&:${var "A"},#{&&:#{!:${hintFits}},#{e|<=|:#{w:#{E:@daneel_drag_says}},${x}}}}"; text = "#[fg=${ui}]#{E:@daneel_drag_says} "; says = "#{E:@daneel_drag_says} "; };
 
   # ---- done ----
   # There may be none any more: it goes by itself, so that a release that never comes leaves nothing.
@@ -106,7 +114,7 @@ let
   # - the finish's copies (FK FS FB FM FT FC), which a press of another client in the middle of it must not take (audit D3d): the finish
   #   takes them itself.
   # Values a timer needs are in its command, expanded when it was set (laterMs), and so are a drop menu's (expanded when it opens).
-  all = lib.stringToCharacters "SIBCRMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "FK" "FS" "FB" "FM" "FT" "FC" ];
+  all = lib.stringToCharacters "SIBCMWXDYLPONTZKUHAEQVGJF" ++ [ "SE" "SK" "SM" "ST" "SG" "FK" "FS" "FB" "FM" "FT" "FC" ];
   copies = [ "FK" "FS" "FB" "FM" "FT" "FC" ];
   over = lib.subtractLists ([ "E" "F" "V" "G" "N" "SG" ] ++ copies) all;
   # tmux draws the line after the key and not after what the key does: without -S the bar can stay as it was in the drag, and its
@@ -152,7 +160,7 @@ let
     # a press of the status line is no pane's: its release reaches none (pane.nix); nor does it arm a pane's lift
     "set-environment -gu DANEEL_PRESSED ; set-environment -gu DPD_A"
     ''if -F "${same "#{mouse_status_range}" "window"}" { ${lib.concatStringsSep " ; " [
-      (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "R" "#{@row}") (set "M" "#{@daneel_host}")
+      (set "S" "#{window_id}") (set "I" "#{window_index}") (set "B" "#{session_id}") (set "C" "#{client_name}") (set "M" "#{@daneel_host}")
       (set "W" (sum "#{?window_active,#{w:#{T:window-status-current-format}},#{w:#{T:window-status-format}}}" "0")) (set "Q" "#{e|>|:#{window_panes},1}") (set "X" "#{mouse_x}") (set "D" "#{mouse_x}") (set "Y" "#{mouse_status_line}")
       stay
     ]} }''
@@ -213,7 +221,7 @@ let
 
   source = "${var "B"}:${var "S"}";
   saveNow = lib.optionalString (save != null) " ; run-shell -b '${save}'";
-  settle = [ "run-shell -b '${rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
+  settle = [ "run-shell -b '#{@daneel_rows}'" ] ++ lib.optional (save != null) "run-shell -b '${save}'";
   # motion.drop_flash_ms 0, or ui.motion off (board 22: "off: none"): no flash at all, not one for the frame before a timer of 0 ms
   # Full then blends to the current tab's colour in three frames 17 ms apart (board 22: 3 frames, 48 ms; ≥ 16.5 ms a frame): each step its own
   # timer from the release, none inside another, each only while E is still this tab (a later drop owns it).
@@ -287,14 +295,14 @@ let
     ++ [ ''if -F "${is "swap"}" { ${do "swap-window -s '${source}' -t '${var "U"}'"} }'' ] ++ settle);
   target = "${var "B"}:#{W:#{?${aimed},#{window_id},}}";
   nameOf = which: "#{W:#{?${which},#{=/20/…:#{q/h:window_name}},}}";
-  rowsNow = "run-shell -b \"${rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"${save}\"";
+  rowsNow = "run-shell -b \"#{@daneel_rows}\"" + lib.optionalString (save != null) " ; run-shell -b \"${save}\"";
   # tmux expands the command of an item, then parses it: ids only (see the menu of bar.nix)
   # Board 19 (Drag-target) and the letter table: s i │ | - │ # m ▸ │ esc. Measured on 3.7b: | - and a quoted # are item keys (bare, # starts a
   # comment); a greyed item's key is not shown, so the label says why; an Escape key shows "(Escape)", so Cancel has no key and says "(esc)" the
   # way tmux draws one: Esc closes any menu, and the drag is over already (release resets after opening this). null: a separator.
   menuItems = [
     { name = "Swap places"; key = "s"; run = ''{ swap-window -d -s "${source}" -t "${target}" ; ${rowsNow} }''; }
-    { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '${rows}'${saveNow}"''; }
+    { name = "Insert after it"; key = "i"; run = ''"move-window -a -s '${source}' -t '${target}' ; move-window -r -t '${var "B"}:' ; run-shell -b '#{@daneel_rows}'${saveNow}"''; }
     null
     # join-pane without -d selects the target window; a select-window after it aborted tmux 3.8 (flake.nix: selectAfterRenumber)
     # a greyed item says why, after " · " (Panel release check F5, closed for every menu of Daneel's)
@@ -396,7 +404,7 @@ let
   bind = k: c: "bind -T ${table} ${k} { ${c} }";
 in
 {
-  inherit on tabs hint says cancelledHere;
+  inherit on tabs hint hintFits hintLeft says cancelledHere;
   # no hint after the release; a settling move has no ghost (it landed), a cancel's goes back
   hinting = "#{||:#{&&:${on},${not (var "SE")}},${pOn}}";
   line = "#{?${settling},#[align=left] ${bar.hosts},#{E:@daneel_drag_ghost}}";

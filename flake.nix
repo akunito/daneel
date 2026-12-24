@@ -117,6 +117,8 @@
           ./nix/tmux-texts.json
           # The hooks of shown = seen for bar.nix (crates/daneel-client/src/bar.rs's SEEN_HOOKS keeps it in step).
           ./nix/seen-hooks.conf
+          # The options the bar's layout writes, for bar.nix's undo (crates/daneel-client/src/bar_layout.rs keeps it in step).
+          ./nix/layout-options.conf
           # The supported tmux, by name (tmux), for daneel doctor and daneel-lab doctor (which wants tmux-next too).
           ./nix/versions.txt
           # The .#measure outputs, by name, for tests/guards.rs (each has a runner in tests/runners.txt).
@@ -345,7 +347,7 @@
               TMUXES="${lib.concatMapStringsSep " " lib.getExe tmuxes}" SUPPORTED_TMUX=${lib.getExe tools.tmux} SUPPORTED_VERSION=${tools.tmux.version} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} ROWS_SCRIPT=${bar.rows} AWAY_SCRIPT=${awayScript} \
+                PANE_STOCK=${paneStock} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');
@@ -614,7 +616,7 @@
             # the shell files themselves: checks.fast (scripts/check-fast)
             # the scripts that Nix writes for the bar, as they are run: found in its lines, so a new one is among them
             written=$(grep -ohE '/nix/store/[a-z0-9]{32}-[A-Za-z0-9._-]+' ${barConfTest.on} | sort -u | while read -r f; do if [ -f "$f" ] && head -n 1 "$f" | grep -q '^#!.*bash'; then echo "$f"; fi; done)
-            for n in daneel-away daneel-drag-shadow daneel-pane-flash tmux-status-rows; do
+            for n in daneel-away daneel-drag-shadow daneel-pane-flash; do
               case $written in *-$n*) ;; *) echo "$n is not among the scripts of the bar: $written" >&2; exit 1 ;; esac
             done
             shellcheck $written

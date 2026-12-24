@@ -614,7 +614,19 @@ fn the_nix_menus_run_through_the_parser() {
     eprintln!("{} distinct invocations of {program}", found.len());
     assert!(found.len() >= 20, "only {} invocations found", found.len());
     let lab = Lab::new("menus-nix");
-    let refused: Vec<String> = found.iter().filter_map(|a| lab.refusal(a)).collect();
+    // `@daneel_group_cmd` is `group` alone: the binding that runs it says the verb, here as its click on a group's name does
+    let fold: Vec<String> = ["group", "fold-at", "1", "$0"].map(str::to_owned).into();
+    let alone = ["group".to_owned()];
+    let refused: Vec<String> = found
+        .iter()
+        .filter(|a| a[..] != alone[..])
+        .chain([&fold])
+        .filter_map(|a| lab.refusal(a))
+        .collect();
+    assert!(
+        text.contains("#{@daneel_group_cmd} fold-at "),
+        "the click on a group's name runs another verb"
+    );
     assert!(
         refused.is_empty(),
         "the parser refuses:\n{}",

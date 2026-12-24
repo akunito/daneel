@@ -95,7 +95,7 @@ fn combining(c: char) -> bool {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Look {
-    /// 0: by the group's place.
+    /// 0: automatic (`slots`).
     pub slot: u8,
     pub folded: bool,
 }
@@ -183,6 +183,11 @@ fn path() -> Option<PathBuf> {
     path_from(|k| std::env::var_os(k))
 }
 
+/// The looks kept here; the defaults where they cannot be read.
+pub fn looks() -> Looks {
+    path().map(|f| load(&f).0).unwrap_or_default()
+}
+
 pub fn load(file: &Path) -> (Looks, Option<Problem>) {
     let failed = |p| (Looks::default(), Some(p));
     // only a plain file is opened: a pipe there would hold the open until somebody wrote
@@ -227,9 +232,14 @@ fn save(looks: &Looks, file: &Path) -> std::io::Result<()> {
     written
 }
 
+/// A lock of that name beside the groups' file, held until dropped; an error after `DEADLINE`.
+pub(crate) fn lock_at(name: &str) -> std::io::Result<File> {
+    lock(&path().ok_or(std::io::ErrorKind::NotFound)?, name)
+}
+
 /// Held until dropped, over the read and the write: without it writers at once lose changes (measured: 20 of them kept 1). An advisory lock on a file of its own, as the
 /// state file is replaced by each write.
-fn lock(file: &Path) -> std::io::Result<File> {
+pub(crate) fn lock(file: &Path, name: &str) -> std::io::Result<File> {
     let dir = file.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -240,7 +250,7 @@ fn lock(file: &Path) -> std::io::Result<File> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(file.with_file_name("groups.lock"))?;
+        .open(file.with_file_name(name))?;
     let end = Instant::now() + DEADLINE;
     loop {
         match held.try_lock() {
@@ -257,7 +267,7 @@ fn lock(file: &Path) -> std::io::Result<File> {
 /// A file that could not be read, is not Daneel's, is another version's or too large is not written over.
 fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Code, &'static str)> {
     let written = (Code::FileWrite, "cannot be written");
-    let _held = lock(file).map_err(|_| written)?;
+    let _held = lock(file, "groups.lock").map_err(|_| written)?;
     let (mut looks, problem) = load(file);
     match problem {
         Some(Problem::Unreadable) => return Err((Code::FileWrite, "cannot be read")),
@@ -277,11 +287,44 @@ fn change(file: &Path, name: &str, f: impl FnOnce(&mut Look)) -> Result<(), (Cod
     save(&looks, file).map_err(|_| written)
 }
 
-fn slot_at(look: Look, place: usize) -> u8 {
-    match look.slot {
-        0 => (place % usize::from(SLOTS)) as u8 + 1,
-        s => s,
+/// The server option that keeps the colours given by themselves, `SLOT NAME#` each (no name holds a `#`): a new group, or one moved in the bar,
+/// changes no other's.
+pub(crate) const KEPT: &str = "@daneel_gauto";
+
+/// The colour of each of this server's groups, `names` in the order of their first tabs: a hand-set one is its look's, one that `kept` (the
+/// value of `KEPT`) names keeps that, and a new one takes its place's or, while one is left, the next that no other shows.
+pub(crate) fn slots(names: &[&str], looks: &Looks, kept: &str) -> Vec<u8> {
+    let slots = usize::from(SLOTS);
+    let mut taken = [false; SLOTS as usize + 1];
+    let mut out: Vec<u8> = names
+        .iter()
+        .map(|&name| {
+            let slot = match looks.of(name).slot {
+                0 => kept
+                    .split('#')
+                    .filter_map(|r| r.split_once(' '))
+                    .find(|r| r.1 == name)
+                    .and_then(|r| r.0.parse::<u8>().ok())
+                    .filter(|s| (1..=SLOTS).contains(s))
+                    .unwrap_or(0),
+                s => s,
+            };
+            taken[usize::from(slot)] = true;
+            slot
+        })
+        .collect();
+    for (place, slot) in out.iter_mut().enumerate() {
+        if *slot == 0 {
+            let by_place = place % slots;
+            let free = (0..slots)
+                .map(|i| (by_place + i) % slots + 1)
+                .find(|&s| !taken[s]);
+            let s = free.unwrap_or(by_place + 1);
+            taken[s] = true;
+            *slot = s as u8;
+        }
     }
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -516,21 +559,29 @@ fn regroup(config: &Config, new: Option<&str>, window: Option<&str>) -> Result<(
             args.push("-d");
         }
         args.extend([";", "move-window", "-r", "-t", &whole]);
-        // the options are the bar's (nix/tmux/bar.nix): without them, nothing
-        args.extend([
-            ";",
-            "if-shell",
-            "-F",
-            "#{@daneel_rows}",
-            "run-shell -b \"#{@daneel_rows}\"",
-            ";",
-            "if-shell",
-            "-F",
-            "#{@daneel_save}",
-            "run-shell -b \"#{@daneel_save}\"",
-        ]);
     }
+    // with a move or without one, the grid and the save record are of the groups
+    args.extend([";", "if-shell", "-F", "#{@daneel_rows}", LAYOUT]);
+    args.extend([
+        ";",
+        "if-shell",
+        "-F",
+        "#{@daneel_save}",
+        "run-shell -b \"#{@daneel_save}\"",
+    ]);
     tmux(config, &args).map(drop)
+}
+
+/// The bar laid out again (`@daneel_rows`, nix/tmux/bar.nix), where there is one.
+const LAYOUT: &str = "run-shell -b \"#{@daneel_rows}\"";
+
+/// Once for every client: the verb does every session. No server: nothing to draw.
+fn lay_out(config: &Config) {
+    let _ = local_tmux(
+        config,
+        &["if-shell", "-F", "#{@daneel_rows}", LAYOUT],
+        DEADLINE,
+    );
 }
 
 pub fn set(config: &Config, name: &str, window: Option<&str>) -> Result<(), Error> {
@@ -549,15 +600,43 @@ fn keep(name: &str, f: impl FnOnce(&mut Look)) -> Result<(), Error> {
         .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))
 }
 
-/// SLOT: 1 to 8, or 0 for the colour by the group's place.
-pub fn colour(name: &str, slot: &str) -> Result<(), Error> {
+/// SLOT: 1 to 8, or 0 for the automatic colour.
+pub fn colour(config: &Config, name: &str, slot: &str) -> Result<(), Error> {
     let slot = slot.parse::<u8>().ok().filter(|&s| s <= SLOTS);
-    let slot = slot.ok_or_else(|| usage("SLOT is 1 to 8, or 0 for by order"))?;
-    keep(name, |l| l.slot = slot)
+    let slot = slot.ok_or_else(|| usage("SLOT is 1 to 8, or 0 for automatic"))?;
+    keep(name, |l| l.slot = slot)?;
+    lay_out(config);
+    Ok(())
 }
 
-pub fn fold(name: &str, folded: bool) -> Result<(), Error> {
-    keep(name, |l| l.folded = folded)
+pub fn fold(config: &Config, name: &str, folded: bool) -> Result<(), Error> {
+    keep(name, |l| l.folded = folded)?;
+    lay_out(config);
+    Ok(())
+}
+
+/// The bar's click on a group's name, header or folded entry: the group of that ordinal (`@daneel_gi`, the layout's own record) in that
+/// session, folded or unfolded. Ids and numbers only: the name is read here.
+pub fn fold_at(config: &Config, ordinal: &str, session: &str) -> Result<(), Error> {
+    let bad = || usage("fold-at takes a group's number and a session, $ and its number");
+    ordinal.parse::<u16>().map_err(|_| bad())?;
+    if !number_after('$', session) {
+        return Err(bad());
+    }
+    let format = "#{window_id} #{@daneel_gi}";
+    let listed = tmux(config, &["list-windows", "-t", session, "-F", format])?;
+    let id = listed
+        .lines()
+        .find_map(|l| l.split_once(' ').filter(|&(_, n)| n == ordinal))
+        .ok_or_else(gone)?
+        .0;
+    let groups = own_groups(config, &[id])?;
+    let name = groups.get(id).ok_or_else(gone)?;
+    let file = path().ok_or_else(|| Error::new(Code::FileWrite, "no HOME to keep it under"))?;
+    change(&file, name, |l| l.folded = !l.folded)
+        .map_err(|(code, why)| Error::new(code, format!("{} {why}", file.display())))?;
+    lay_out(config);
+    Ok(())
 }
 
 /// `daneel group ls`.
@@ -598,7 +677,7 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
             });
             let notice = why.map(|w| {
                 format!(
-                    "{} {w}: defaults where it says nothing (colour by order, not folded)",
+                    "{} {w}: defaults where it says nothing (automatic colour, not folded)",
                     file.display()
                 )
             });
@@ -606,14 +685,16 @@ pub fn list(config: &Config) -> Result<Listing, Error> {
         }
         None => (
             Looks::default(),
-            Some("no HOME: colour by order, not folded".to_owned()),
+            Some("no HOME: automatic colour, not folded".to_owned()),
         ),
     };
     let mut text = String::new();
     let mut data = Vec::with_capacity(groups.len());
-    for (place, (name, windows)) in groups.iter().enumerate() {
+    let kept = tmux(config, &["show-options", "-gqv", KEPT])?;
+    let names: Vec<&str> = groups.iter().map(|g| g.0).collect();
+    let shown = slots(&names, &looks, kept.trim_end_matches('\n'));
+    for ((name, windows), slot) in groups.iter().zip(shown) {
         let look = looks.of(name);
-        let slot = slot_at(look, place);
         let folded = if look.folded { "  folded" } else { "" };
         let _ = writeln!(text, "{name}  colour {slot}{folded}");
         let windows = windows
@@ -760,10 +841,19 @@ mod tests {
     }
 
     #[test]
-    fn the_slot_by_order_unless_set() {
-        let by_order: Vec<u8> = (0..10).map(|i| slot_at(Look::default(), i)).collect();
-        assert_eq!(by_order, [1, 2, 3, 4, 5, 6, 7, 8, 1, 2]);
-        assert_eq!(slot_at(look(5, false), 0), 5);
+    fn the_slot_by_order_unless_set_or_taken() {
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        assert_eq!(
+            slots(&names, &Looks::default(), ""),
+            [1, 2, 3, 4, 5, 6, 7, 8, 1, 2]
+        );
+        let mut looks = Looks::default();
+        looks.put("c", look(1, false));
+        // hand-set first, then the kept one; a kept value that is no slot is none
+        assert_eq!(
+            slots(&["a", "b", "c", "d"], &looks, "2 b#9 d#"),
+            [3, 2, 1, 4]
+        );
     }
 
     #[test]

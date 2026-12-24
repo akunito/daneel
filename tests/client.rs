@@ -200,6 +200,16 @@ fn doctor_warns_of_a_low_token_unless_contrast_is_off() {
     configure(&h, "");
     let o = daneel(&h, &["doctor"]);
     assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  theme"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("warn  bar"));
+    // more lines of tabs than tmux has room for is kept, drawn as four, and said here
+    configure(&h, r#","bar":{"rows_max":6}"#);
+    let o = daneel(&h, &["doctor"]);
+    assert_eq!(o.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.contains("warn  bar: bar.rows_max is 6, and tmux has room for 4 lines of tabs"),
+        "{text}"
+    );
 }
 
 /// Board 40's D and add host: `doctor --host NAME` checks that host only, an off one too (a host being added joins off until it passes); a

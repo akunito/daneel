@@ -482,6 +482,7 @@ pub(crate) fn show(
     );
     let flag = |on: bool| if on { "1" } else { "0" };
     let rows = config.bar.rows_max.to_string();
+    let cell_min = config.bar.cell_min.to_string();
     let clients = [
         &["set-environment", "-gh", "DANEEL_STATUS", line, ";"][..],
         &["set-environment", "-gh", "DANEEL_COUNTS", &bar.counts, ";"],
@@ -566,6 +567,28 @@ pub(crate) fn show(
         &[
             "set-environment",
             "-gh",
+            "DANEEL_BAR_GROUPS",
+            config.bar.groups,
+            ";",
+        ],
+        &["set-environment", "-gh", "DANEEL_CELL_MIN", &cell_min, ";"],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_PILL_STYLE",
+            config.bar.pill_style,
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
+            "DANEEL_GROUP_BG",
+            flag(config.bar.group_background),
+            ";",
+        ],
+        &[
+            "set-environment",
+            "-gh",
             "DANEEL_MOTION",
             config.bar.motion.word(),
             ";",
@@ -577,12 +600,13 @@ pub(crate) fn show(
             crate::lang::service(config).code(),
             ";",
         ],
-        // bar.rows_max: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one there is for another value.
+        // bar.rows_max, bar.cell_min, bar.groups: line 0's #() runs the layout at the next status-interval anyway; this runs it now, when the one
+        // there is for other values.
         // A configuration without @daneel_rows (older) runs nothing. Measured on 3.7b and 3.8a: runs when they differ, not when equal or without it.
         &[
             "if-shell",
             "-F",
-            "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}",
+            crate::bar_layout::STALE,
             "run-shell -b \"#{@daneel_rows}\"",
             ";",
         ],

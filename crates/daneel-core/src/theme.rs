@@ -37,8 +37,17 @@ pub const SELECTION: u32 = 0x3a2f55;
 pub const LIFTED: u32 = 0x12151b;
 pub const PREVIEW: u32 = 0x12151c;
 pub const LINE: u32 = 0x2f3644;
+/// The colours of the bar's groups of tabs, by slot (mockup of the grid): a group's name and, with bar.pill.style, its pills.
+pub const GROUP_1: u32 = 0x7fd4d9;
+pub const GROUP_2: u32 = 0xff9ec4;
+pub const GROUP_3: u32 = 0xd9a0e8;
+pub const GROUP_4: u32 = 0xb4ccff;
+pub const GROUP_5: u32 = 0x6cc9b6;
+pub const GROUP_6: u32 = 0xc49bff;
+pub const GROUP_7: u32 = 0xd8c3a5;
+pub const GROUP_8: u32 = 0x9fb8c9;
 /// Board 22 "Drop flash", ui.motion full: after the hold a dropped tab goes from UI to ACTIVE in three frames, 75, 50 and 25 % of UI (MOST,
-/// HALF, LEAST; no digits: check-theme reads names of capitals).
+/// HALF, LEAST).
 pub const BLEND_MOST: u32 = 0xb49fff;
 pub const BLEND_HALF: u32 = 0xa3a3ff;
 pub const BLEND_LEAST: u32 = 0x93a6ff;
@@ -54,7 +63,7 @@ pub const TINT_ASKS_LIGHT: u32 = 0xefe0d6;
 pub const TINT_ERROR_LIGHT: u32 = 0xf4dcdf;
 
 /// The tokens a person may set (board 39), in the board's order; `Theme` has one field each.
-pub const TOKENS: [&str; 20] = [
+pub const TOKENS: [&str; 28] = [
     "ground",
     "status",
     "text",
@@ -75,6 +84,14 @@ pub const TOKENS: [&str; 20] = [
     "selected",
     "preview",
     "line",
+    "group_1",
+    "group_2",
+    "group_3",
+    "group_4",
+    "group_5",
+    "group_6",
+    "group_7",
+    "group_8",
 ];
 /// The text tokens, checked on `GROUNDS` (board 39: "every text token on its four grounds").
 pub const INKS: [&str; 9] = [
@@ -83,7 +100,18 @@ pub const INKS: [&str; 9] = [
 pub const GROUNDS: [&str; 4] = ["status", "pill", "panel", "selected"];
 /// Further (ink, ground) pairs of what is drawn: the title row, the counts pill, a host chip, the preview, the terminal ground. `line` is a
 /// rule, not a ground for text: it is not contrast-checked.
-const EXTRA: [(&str, &str); 11] = [
+const EXTRA: [(&str, &str); 86] = [
+    ("text", "tint_1"),
+    ("text", "tint_2"),
+    ("text", "tint_3"),
+    ("text", "tint_4"),
+    ("text", "tint_5"),
+    ("text", "tint_6"),
+    ("text", "tint_7"),
+    ("text", "tint_8"),
+    ("error", "ground"),
+    ("done", "ground"),
+    ("working", "ground"),
     ("text", "title"),
     ("ui", "title"),
     ("asks", "counts"),
@@ -95,9 +123,103 @@ const EXTRA: [(&str, &str); 11] = [
     ("dim", "preview"),
     ("text", "ground"),
     ("dim", "ground"),
+    ("group_1", "status"),
+    ("group_2", "status"),
+    ("group_3", "status"),
+    ("group_4", "status"),
+    ("group_5", "status"),
+    ("group_6", "status"),
+    ("group_7", "status"),
+    ("group_8", "status"),
+    // a group's name and what a header or a side name stands on, its tint (`tint_N`, no token: `colour` mixes it)
+    ("group_1", "tint_1"),
+    ("group_2", "tint_2"),
+    ("group_3", "tint_3"),
+    ("group_4", "tint_4"),
+    ("group_5", "tint_5"),
+    ("group_6", "tint_6"),
+    ("group_7", "tint_7"),
+    ("group_8", "tint_8"),
+    ("dim", "tint_1"),
+    ("dim", "tint_2"),
+    ("dim", "tint_3"),
+    ("dim", "tint_4"),
+    ("dim", "tint_5"),
+    ("dim", "tint_6"),
+    ("dim", "tint_7"),
+    ("dim", "tint_8"),
+    ("error", "tint_1"),
+    ("error", "tint_2"),
+    ("error", "tint_3"),
+    ("error", "tint_4"),
+    ("error", "tint_5"),
+    ("error", "tint_6"),
+    ("error", "tint_7"),
+    ("error", "tint_8"),
+    ("done", "tint_1"),
+    ("done", "tint_2"),
+    ("done", "tint_3"),
+    ("done", "tint_4"),
+    ("done", "tint_5"),
+    ("done", "tint_6"),
+    ("done", "tint_7"),
+    ("done", "tint_8"),
+    ("working", "tint_1"),
+    ("working", "tint_2"),
+    ("working", "tint_3"),
+    ("working", "tint_4"),
+    ("working", "tint_5"),
+    ("working", "tint_6"),
+    ("working", "tint_7"),
+    ("working", "tint_8"),
+    // a folded group's name, on its entry's pill
+    ("group_1", "pill"),
+    ("group_2", "pill"),
+    ("group_3", "pill"),
+    ("group_4", "pill"),
+    ("group_5", "pill"),
+    ("group_6", "pill"),
+    ("group_7", "pill"),
+    ("group_8", "pill"),
+    // bar.pill.style fill: the name and every mark in `ground` on the group's colour
+    ("group_1", "ground"),
+    ("group_2", "ground"),
+    ("group_3", "ground"),
+    ("group_4", "ground"),
+    ("group_5", "ground"),
+    ("group_6", "ground"),
+    ("group_7", "ground"),
+    ("group_8", "ground"),
 ];
 /// WCAG 2 AA for text.
 pub const FLOOR: f64 = 4.5;
+/// The percent of a group's colour in the ground of its lines (bar.group.background), over `status`; nix/tmux/palette.nix mixes it from
+/// these lines, by the same rule for which of the two. Dark 11: its `dim` has no room left past 12. Light 9: at 10 a done mark is under
+/// `FLOOR` on it.
+pub const GROUP_TINT: u32 = 11;
+pub const GROUP_TINT_LIGHT: u32 = 9;
+/// A pill on a group's tinted line is `ground`: under this it is no pill where there is no picture under it.
+pub const PILL_FLOOR: f64 = 1.25;
+/// (pill, ground) pairs, held to `PILL_FLOOR`: no text on either, so not among the pairs of `Theme::lowest`.
+const PILLS: [(&str, &str); 8] = [
+    ("ground", "tint_1"),
+    ("ground", "tint_2"),
+    ("ground", "tint_3"),
+    ("ground", "tint_4"),
+    ("ground", "tint_5"),
+    ("ground", "tint_6"),
+    ("ground", "tint_7"),
+    ("ground", "tint_8"),
+];
+
+/// The floor that a pair of `Theme::low` is under.
+pub fn floor_of(ink: &str, ground: &str) -> f64 {
+    if ink == "ground" && ground.starts_with("tint_") {
+        PILL_FLOOR
+    } else {
+        FLOOR
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Theme {
@@ -121,6 +243,14 @@ pub struct Theme {
     pub selected: u32,
     pub preview: u32,
     pub line: u32,
+    pub group_1: u32,
+    pub group_2: u32,
+    pub group_3: u32,
+    pub group_4: u32,
+    pub group_5: u32,
+    pub group_6: u32,
+    pub group_7: u32,
+    pub group_8: u32,
 }
 
 pub const DARK: Theme = Theme {
@@ -144,6 +274,14 @@ pub const DARK: Theme = Theme {
     selected: SELECTED,
     preview: PREVIEW,
     line: LINE,
+    group_1: GROUP_1,
+    group_2: GROUP_2,
+    group_3: GROUP_3,
+    group_4: GROUP_4,
+    group_5: GROUP_5,
+    group_6: GROUP_6,
+    group_7: GROUP_7,
+    group_8: GROUP_8,
 };
 
 /// Board 39's light column.
@@ -168,6 +306,14 @@ pub const LIGHT: Theme = Theme {
     selected: 0xd8e2f8,
     preview: 0xeef0f4,
     line: 0xc5ccd6,
+    group_1: 0x0b666c,
+    group_2: 0x9c2c63,
+    group_3: 0x86338c,
+    group_4: 0x2b56c9,
+    group_5: 0x0f6b57,
+    group_6: 0x7339c4,
+    group_7: 0x81472a,
+    group_8: 0x3f5a6c,
 };
 
 /// The colours that are no token, for one preset. Board 39 is silent on them: LIGHT_EXTRAS is a recorded choice (D6c-2), not the board's.
@@ -240,7 +386,7 @@ impl Extras {
 /// during the call may have colours of both, once. Tests and goldens install nothing and so draw DARK.
 /// Measured (x86-64, release, 1e8 iterations through `black_box`, `cost_of_an_accessor`): 0.47 ns per accessor, the same as reading the
 /// constant (the loop's own cost); a Relaxed load is a plain `mov`.
-static RUNNING: [AtomicU32; 20] = [
+static RUNNING: [AtomicU32; 28] = [
     AtomicU32::new(GROUND),
     AtomicU32::new(STATUS),
     AtomicU32::new(TEXT),
@@ -261,6 +407,14 @@ static RUNNING: [AtomicU32; 20] = [
     AtomicU32::new(SELECTED),
     AtomicU32::new(PREVIEW),
     AtomicU32::new(LINE),
+    AtomicU32::new(GROUP_1),
+    AtomicU32::new(GROUP_2),
+    AtomicU32::new(GROUP_3),
+    AtomicU32::new(GROUP_4),
+    AtomicU32::new(GROUP_5),
+    AtomicU32::new(GROUP_6),
+    AtomicU32::new(GROUP_7),
+    AtomicU32::new(GROUP_8),
 ];
 static RUNNING_EXTRAS: [AtomicU32; 11] = [
     AtomicU32::new(BRIGHT),
@@ -402,6 +556,14 @@ pub fn install(t: &Theme, name: &str, no_color: bool, ascii: bool) {
         t.selected,
         t.preview,
         t.line,
+        t.group_1,
+        t.group_2,
+        t.group_3,
+        t.group_4,
+        t.group_5,
+        t.group_6,
+        t.group_7,
+        t.group_8,
     ];
     for (a, v) in RUNNING.iter().zip(tokens) {
         a.store(v, Relaxed);
@@ -428,7 +590,7 @@ macro_rules! running {
 }
 running!(RUNNING: 0 => ground, 1 => status, 2 => text, 3 => dim, 4 => active, 5 => ui, 6 => host, 7 => asks, 8 => error, 9 => done,
     10 => working, 11 => pill, 12 => counts, 13 => host_chip, 14 => host_tag, 15 => title, 16 => panel, 17 => selected, 18 => preview,
-    19 => line);
+    19 => line, 20 => group_1, 21 => group_2, 22 => group_3, 23 => group_4, 24 => group_5, 25 => group_6, 26 => group_7, 27 => group_8);
 running!(RUNNING_EXTRAS: 0 => bright, 1 => ctx_chip, 2 => toast_failure, 3 => selection, 4 => lifted, 5 => blend_most, 6 => blend_half,
     7 => blend_least, 8 => tint_done, 9 => tint_asks, 10 => tint_error);
 
@@ -455,6 +617,14 @@ impl Theme {
             "selected" => self.selected,
             "preview" => self.preview,
             "line" => self.line,
+            "group_1" => self.group_1,
+            "group_2" => self.group_2,
+            "group_3" => self.group_3,
+            "group_4" => self.group_4,
+            "group_5" => self.group_5,
+            "group_6" => self.group_6,
+            "group_7" => self.group_7,
+            "group_8" => self.group_8,
             _ => return None,
         })
     }
@@ -482,6 +652,14 @@ impl Theme {
             "selected" => &mut self.selected,
             "preview" => &mut self.preview,
             "line" => &mut self.line,
+            "group_1" => &mut self.group_1,
+            "group_2" => &mut self.group_2,
+            "group_3" => &mut self.group_3,
+            "group_4" => &mut self.group_4,
+            "group_5" => &mut self.group_5,
+            "group_6" => &mut self.group_6,
+            "group_7" => &mut self.group_7,
+            "group_8" => &mut self.group_8,
             _ => return false,
         };
         *slot = v;
@@ -500,26 +678,45 @@ impl Theme {
     pub fn lowest(&self, token: &str) -> Option<f64> {
         Self::pairs()
             .filter(|p| p.0 == token)
-            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.get(g)?)))
+            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.colour(g)?)))
             .reduce(f64::min)
+    }
+
+    /// A ground of `pairs`: a token, or `tint_N` mixed as palette.nix does.
+    fn colour(&self, name: &str) -> Option<u32> {
+        let Some(n) = name.strip_prefix("tint_") else {
+            return self.get(name);
+        };
+        let group = self.get(&format!("group_{n}"))?;
+        // palette.nix's rule: the ground of the bar is brighter than its text, by the sum of the channels
+        let sum = |c: u32| ((c >> 16) & 0xff) + ((c >> 8) & 0xff) + (c & 0xff);
+        let share = if sum(self.status) > sum(self.text) {
+            GROUP_TINT_LIGHT
+        } else {
+            GROUP_TINT
+        };
+        let part = |s: u32| {
+            (((group >> s) & 0xff) * share + ((self.status >> s) & 0xff) * (100 - share) + 50) / 100
+        };
+        Some(part(16) << 16 | part(8) << 8 | part(0))
     }
 
     /// The lowest ratio of an ink over `token` as a ground; `None`: it is no ground.
     pub fn lowest_on(&self, token: &str) -> Option<f64> {
         Self::pairs()
             .filter(|p| p.1 == token)
-            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.get(g)?)))
+            .filter_map(|(i, g)| Some(contrast(self.get(i)?, self.colour(g)?)))
             .reduce(f64::min)
     }
 
-    /// Every ink on every ground under `FLOOR`, plus host on host_tag and the pairs of `EXTRA`: (ink, ground, ratio), in the order of `INKS`
-    /// then `GROUNDS`, then `EXTRA`.
+    /// Every ink on every ground under `FLOOR`, plus host on host_tag and the pairs of `EXTRA`, then the pills under `PILL_FLOOR`: (ink,
+    /// ground, ratio), in the order of `INKS` then `GROUNDS`, then `EXTRA`, then `PILLS`.
     pub fn low(&self) -> Vec<(&'static str, &'static str, f64)> {
         let mut out = Vec::new();
         let mut one = |ink: &'static str, ground: &'static str| {
-            if let (Some(i), Some(g)) = (self.get(ink), self.get(ground)) {
+            if let (Some(i), Some(g)) = (self.get(ink), self.colour(ground)) {
                 let r = contrast(i, g);
-                if r < FLOOR {
+                if r < floor_of(ink, ground) {
                     out.push((ink, ground, r));
                 }
             }
@@ -532,11 +729,22 @@ impl Theme {
                 one(ink, "host_tag");
             }
         }
-        for (ink, ground) in EXTRA {
+        for (ink, ground) in EXTRA.into_iter().chain(PILLS) {
             one(ink, ground);
         }
         out
     }
+}
+
+/// The token a ground of `Theme::low` is made of: `tint_N` is its group's.
+pub fn token_of(ground: &'static str) -> &'static str {
+    let Some(n) = ground.strip_prefix("tint_") else {
+        return ground;
+    };
+    let group = TOKENS
+        .into_iter()
+        .find(|t| t.strip_prefix("group_") == Some(n));
+    group.unwrap_or(ground)
 }
 
 /// A ratio as said to a person, one decimal, cut and not rounded: 4.49 is never "4.5, under 4.5".
@@ -617,8 +825,10 @@ mod tests {
         let by_hand = [
             "status", "pill", "panel", "selected", "title", "preview", "ground",
         ]
-        .iter()
-        .map(|g| contrast(DARK.text, DARK.get(g).expect("token")))
+        .into_iter()
+        .map(str::to_owned)
+        .chain((1..=8).map(|n| format!("tint_{n}")))
+        .map(|g| contrast(DARK.text, DARK.colour(&g).expect("a ground")))
         .fold(f64::MAX, f64::min);
         assert_eq!(r, shown(by_hand));
         assert!(DARK.lowest("pill").is_none() && DARK.lowest_on("pill").is_some());
@@ -705,6 +915,70 @@ mod tests {
         );
     }
 
+    /// The groups whose colour is a state's: a tab of theirs filled with it would read as that state.
+    fn state_coloured(t: &Theme) -> Vec<(&'static str, &'static str)> {
+        let groups = TOKENS.iter().filter(|n| n.starts_with("group_"));
+        groups
+            .flat_map(|&g| ["asks", "error", "done", "working"].map(|s| (g, s)))
+            .filter(|&(g, s)| t.get(g) == t.get(s))
+            .collect()
+    }
+
+    #[test]
+    fn no_group_has_a_states_colour() {
+        assert_eq!(state_coloured(&DARK), []);
+        assert_eq!(state_coloured(&LIGHT), []);
+        let mut t = DARK;
+        t.group_5 = t.done;
+        assert_eq!(state_coloured(&t), [("group_5", "done")]);
+    }
+
+    /// The tints are checked too: a dim that reads on the bar and on no group's ground, and a group too dark for a filled tab.
+    #[test]
+    fn a_tint_and_a_fill_under_the_floor_are_told() {
+        let mut t = DARK;
+        t.dim = 0x838c9c;
+        assert!(
+            contrast(t.dim, t.status) >= FLOOR,
+            "the control: it reads on the bar"
+        );
+        let low = t.low();
+        assert!(
+            low.iter().any(|l| (l.0, l.1) == ("dim", "tint_4")),
+            "{low:?}"
+        );
+        assert_eq!(token_of("tint_4"), "group_4");
+        assert_eq!(token_of("status"), "status");
+        let mut t = DARK;
+        t.group_2 = 0x555a66;
+        let low = t.low();
+        assert!(
+            low.iter().any(|l| (l.0, l.1) == ("group_2", "ground")),
+            "{low:?}"
+        );
+    }
+
+    /// A pill on a group's tinted line is `ground`: at 1.25:1 from every tint, or it is no pill where there is no picture.
+    #[test]
+    fn a_pill_stands_out_on_every_tint() {
+        for theme in [DARK, LIGHT] {
+            for n in 1..=8 {
+                let tint = theme.colour(&format!("tint_{n}")).expect("tint");
+                let sep = contrast(theme.ground, tint);
+                assert!(sep >= 1.25, "tint_{n} of {:06x}: {sep}", theme.status);
+                assert!(contrast(theme.text, tint) >= FLOOR, "tint_{n}");
+                assert!(contrast(theme.text, theme.ground) >= FLOOR);
+            }
+        }
+        let mut t = DARK;
+        t.ground = t.colour("tint_1").expect("tint");
+        let low = t.low();
+        assert!(
+            low.iter().any(|l| (l.0, l.1) == ("ground", "tint_1")),
+            "{low:?}"
+        );
+    }
+
     /// A tinted pill or chip keeps its name readable (WCAG AA, 4.5).
     #[test]
     fn text_can_be_read_on_a_tint() {
@@ -775,7 +1049,7 @@ mod tests {
 
     #[test]
     fn a_token_by_name() {
-        assert_eq!(TOKENS.len(), 20);
+        assert_eq!(TOKENS.len(), 28);
         let mut t = DARK;
         for (i, name) in TOKENS.iter().enumerate() {
             assert!(t.get(name).is_some(), "{name}");
@@ -792,7 +1066,8 @@ mod tests {
         let mut t = DARK;
         assert!(t.set("dim", 0x6b7487));
         let low = t.low();
-        assert_eq!(low.len(), 6, "{low:?}");
+        // six grounds, and the eight groups' tints
+        assert_eq!(low.len(), 14, "{low:?}");
         assert_eq!(low[3].1, "selected");
         assert_eq!((low[4].1, low[5].1), ("preview", "ground"));
         assert!((low[3].2 - 2.74).abs() < 0.01, "{low:?}");
@@ -816,7 +1091,8 @@ mod tests {
         let mut t = DARK;
         t.set("error", 0xf07178);
         let low = t.low();
-        assert_eq!(low.len(), 1, "{low:?}");
+        // this error, and no other ink; `selected` first
+        assert!(low.iter().all(|l| l.0 == "error"), "{low:?}");
         assert_eq!((low[0].0, low[0].1), ("error", "selected"));
         assert!(low[0].2 < FLOOR);
         assert!(shown(low[0].2) < FLOOR, "{}", shown(low[0].2));

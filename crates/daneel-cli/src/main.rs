@@ -29,7 +29,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           NAME: 1 to 24 characters, no blank at an end, no control or invisible character, # or %
   group clear [WINDOW]    take the tab out of its group
   group ls                the groups of this tmux and their tabs (--json too)
-  group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 by the group's place
+  group colour NAME SLOT  the group's colour on this desktop: 1 to 8, or 0 automatic
   group fold NAME         fold the group on this desktop; group unfold NAME
   status                  one line for the tmux status bar, from the running service
   next                    the client goes to the next pane that waits for somebody, on any host
@@ -732,6 +732,12 @@ fn run(a: &Args) -> Result<Output, Error> {
         }
         #[cfg(feature = "client")]
         ["group", rest @ ..] => group(a, rest),
+        // The tab bar's layout, run by its hooks (nix/tmux/bar.nix): no configuration is read, nothing is printed and nothing fails.
+        #[cfg(feature = "client")]
+        ["bar", "layout"] => {
+            daneel_client::bar_layout::run();
+            Ok(Output::ok(String::new(), Value::Null))
+        }
         // The paste: the text on stdin into the prompt of that pane, never sent (for dictation, groups and the inbox alike)
         #[cfg(feature = "client")]
         ["paste", name, server, pane] => paste(a, name, server, pane),
@@ -1371,9 +1377,12 @@ fn group(a: &Args, words: &[&str]) -> Result<Output, Error> {
         ["set", name, window] => group::set(&load(a)?, name, Some(window)).map(|()| done()),
         ["clear"] => group::clear(&load(a)?, None).map(|()| done()),
         ["clear", window] => group::clear(&load(a)?, Some(window)).map(|()| done()),
-        ["colour", name, slot] => group::colour(name, slot).map(|()| done()),
-        ["fold", name] => group::fold(name, true).map(|()| done()),
-        ["unfold", name] => group::fold(name, false).map(|()| done()),
+        ["colour", name, slot] => group::colour(&load(a)?, name, slot).map(|()| done()),
+        ["fold", name] => group::fold(&load(a)?, name, true).map(|()| done()),
+        ["unfold", name] => group::fold(&load(a)?, name, false).map(|()| done()),
+        ["fold-at", ordinal, session] => {
+            group::fold_at(&load(a)?, ordinal, session).map(|()| done())
+        }
         ["ls"] => {
             let l = group::list(&load(a)?)?;
             if let Some(n) = l.notice {

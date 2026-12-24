@@ -195,7 +195,7 @@ impl ThemeSettings {
             .first()
             .copied()
             .filter(|_| self.contrast == Contrast::Refuse)?;
-        let at = [ink, ground]
+        let at = [ink, theme::token_of(ground)]
             .into_iter()
             .find(|n| self.is_own(n))
             .unwrap_or(ink);
@@ -204,7 +204,7 @@ impl ThemeSettings {
             &format!(
                 "{ink} on {ground} is {:.1}, under {}",
                 theme::shown(r),
-                theme::FLOOR
+                theme::floor_of(ink, ground)
             ),
         ))
     }
@@ -240,8 +240,15 @@ pub struct BarSettings {
     pub double_click: bool,
     pub drag_on: bool,
     pub away_on: bool,
-    /// `bar.rows_max`: lines of tabs at most; the last of them scrolls.
+    /// `bar.rows_max`: lines of tabs at most; the wheel on the bar scrolls the rest by lines.
     pub rows_max: u8,
+    /// `bar.groups`, `bar.cell_min`, `bar.pill.style`, `bar.group.background`: the grid of tabs and its groups. `bar.group.border` is for
+    /// pictures under the text only: the text bar draws the same with it or without.
+    pub groups: &'static str,
+    pub cell_min: u8,
+    pub pill_style: &'static str,
+    pub group_background: bool,
+    pub group_border: bool,
     /// `bar.counts_fixed`: the counts take their 15 columns always; false, as wide as their text.
     pub counts_fixed: bool,
     /// `ui.motion`.
@@ -558,6 +565,10 @@ fn build(tree: &Value) -> Result<Config, Error> {
     bt.only(&keys::under("bar"))?;
     let bc = bt.table("ctx")?;
     bc.only(&keys::under("bar.ctx"))?;
+    let pill = bt.table("pill")?;
+    pill.only(&keys::under("bar.pill"))?;
+    let group = bt.table("group")?;
+    group.only(&keys::under("bar.group"))?;
     let mo = t.table("mouse")?;
     mo.only(&keys::under("mouse"))?;
     let md = mo.table("drag")?;
@@ -622,7 +633,12 @@ fn build(tree: &Value) -> Result<Config, Error> {
         double_click: word(&mo, "double_click", "rename")?,
         drag_on: md.bool("enabled")?.unwrap_or(true),
         away_on: aw.bool("enabled")?.unwrap_or(true),
-        rows_max: bt.int("rows_max", 1, 4)?.unwrap_or(4) as u8,
+        rows_max: bt.int("rows_max", 1, 12)?.unwrap_or(4) as u8,
+        groups: choice(&bt, "groups", &["side", "header", "off"])?,
+        cell_min: bt.int("cell_min", 18, 80)?.unwrap_or(24) as u8,
+        pill_style: choice(&pill, "style", &["neutral", "fill", "border", "bare"])?,
+        group_background: group.bool("background")?.unwrap_or(true),
+        group_border: group.bool("border")?.unwrap_or(true),
         counts_fixed: bt.bool("counts_fixed")?.unwrap_or(true),
         toast_ms: [
             shown("failure_s", 4000)?,
@@ -869,6 +885,18 @@ fn wrong(path: &str, want: &str, got: &Value) -> Error {
         v => v.kind().to_owned(),
     };
     invalid(path, &format!("must be {want}, not {got}"))
+}
+
+/// One of `words`, the first when the key is not there.
+fn choice(t: &Table, key: &str, words: &[&'static str]) -> Result<&'static str, Error> {
+    let Some(said) = t.str(key)? else {
+        return Ok(words[0]);
+    };
+    words
+        .iter()
+        .find(|&&w| w == said)
+        .copied()
+        .ok_or_else(|| invalid(&t.at(key), &format!("must be {}", words.join(", "))))
 }
 
 /// An on/off key with a word for on: true for that word or unset, false for `off`.

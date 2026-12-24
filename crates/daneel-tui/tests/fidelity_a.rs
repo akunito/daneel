@@ -302,7 +302,7 @@ fn the_theme_section_counts_tokens_and_contrast() {
     let t = screen(&s, 130, 40);
     assert!(t.contains("Theme"), "{t}");
     let rail = t.lines().find(|l| l.contains("Theme")).unwrap();
-    assert!(rail.contains("24"), "{rail}");
+    assert!(rail.contains("32"), "{rail}");
     assert!(
         t.contains("✗1 under 4.5") || t.contains("x1 under 4.5"),
         "own dim is 2.7\n{t}"

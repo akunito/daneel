@@ -51,6 +51,8 @@ const PALETTES: [(&str, usize, usize, &str); 4] = [
 const LIGHT_FRAMES: [&str; 2] = ["palette-light-120x30", "rename-light-120"];
 /// Drawn by tests/golden_modes.rs (no colour, ascii glyphs), in a process of its own.
 const MODE_FRAMES: [&str; 2] = ["rename-nocolour-120", "panel-ascii-64x24"];
+/// The tab bar as tmux draws it, by tests/bar_grid.rs on the real configuration.
+const GRID_FRAMES: [&str; 3] = ["grid-side-120", "grid-header-120", "grid-off-120"];
 
 /// One used today, often; the bar's keys as the dotfiles bind them.
 fn palette() -> daneel_tui::Palette {
@@ -436,6 +438,7 @@ fn every_scene_is_drawn_as_it_should() {
         .chain(SETTINGS.iter().map(|r| r.0))
         .chain(LIGHT_FRAMES)
         .chain(MODE_FRAMES)
+        .chain(GRID_FRAMES)
         .collect();
     check_goldens(&names);
 }

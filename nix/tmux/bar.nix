@@ -18,9 +18,10 @@ let
   pushed = name: key: "#{?#{!=:#{DANEEL_${name}},},#{DANEEL_${name}},${word defaults.${key}}}";
   # Every colour is the theme's (palette.nix reads theme.rs): blend is the dropped tab from ui to active after its flash (ui.motion full), ctxChip
   # the ctx chip of a pane's title row (board 21), selection and lifted a pane being dragged, the tints board 24's pulse.
-  inherit (palette) ground status text dim active blend ui asks done error working host bright hostTag ctxChip pill panel slot selection lifted tintDone tintAsks tintError;
-  # the counts and the hosts line in this bar's own palette: a configuration builds the dark bar and the light one
-  formats = import ./formats.nix { inherit palette; };
+  inherit (palette) ground status text dim active blend ui asks done error working host bright hostTag ctxChip pill panel slot selection lifted tintDone tintAsks tintError groups tints;
+  # the counts and the hosts line in this bar's own palette: a configuration builds the dark bar and the light one. The counts stand on the
+  # hosts line, before the chips, and the marks of the lines scrolled away before this machine's name.
+  formats = import ./formats.nix { inherit palette; marks = "#{?#{e|<|:#{client_width},80},,#{E:@daneel_gmarks}}"; beside = "#{?#{e|>=|:#{client_width},${toString minCols}},${toString countsCols},0}"; };
   # hosts.<n>.alias of a view tab's machine (DANEEL_ALIASES, `␞NAME␟ALIAS` records pushed by the service, taken out as a toast is), else
   # its name
   hostLabel = "#{?#{m/r:␞#{@daneel_host}␟,#{DANEEL_ALIASES}},#{s/␞.*//:#{s/^.*␞#{@daneel_host}␟//:DANEEL_ALIASES}},#{@daneel_host}}";
@@ -61,54 +62,97 @@ let
   state = "#{E:@daneel_tab_state}";
   is = s: "#{==:${state},${s}}";
   # A name or a title is drawn as it is: #[…] in one would style the bar, so # is doubled (q/h) before the cut, which counts ## as one column (3.7b).
-  named = n: "#{window_index} #{=/${toString n}/…:#{?${shows},${viewName},#{q/h:window_name}}}";
-  # the same, 11 or 15 wide by @dense, in one: two copies cost a third of a tab (=/N/ takes a format, measured on 3.7b and 3.8a)
-  nameAuto = "#{window_index} #{=/#{?#{==:#{@dense},1},11,15}/…:#{?${shows},${viewName},#{q/h:window_name}}}";
-  # the machine, before that
+  # On the grid a name has @daneel_gn columns (bar_layout.rs), and a column less than it cuts at: `=/n/…` draws n + 1 (measured on 3.8a; `=/0/`
+  # does not cut at all, so a name with no room is not asked for). `p` counts the doubled # twice (measured on 3.8a), so the blanks are counted here.
+  # a tab of this machine is asked nothing more of
+  named = "#{?#{@daneel_host},#{?${shows},${viewName},#{q/h:window_name}},#{q/h:window_name}}";
+  # A name as its cell has it: cut, and padded to @daneel_gn columns. The name is what costs in a tab (6 readings of it through the options
+  # were 2300 µs of a 13500 µs redraw at 30 tabs, measured on 3.8a), so a tab of this machine whose name has no # takes it as it is and `p`
+  # pads it in the same pass. `p` counts a doubled # twice (measured on 3.8a) and a view's name is its title's: those count their blanks by
+  # `w:`, in an option of their own, whose bytes no other tab's format skips over. In a format "##" is one #.
+  slowName = n: let cut = "#{?#{e|<|:${n},#{w:#{E:@daneel_gname}}},#{=/#{e|-|:${n},1}/…:#{E:@daneel_gname}},#{E:@daneel_gname}}";
+  in "${cut}#{p/#{e|-|:${n},#{w:${cut}}}/:}";
+  cutAt = n: slow: "#{?#{||:#{@daneel_host},#{m:*##*,#{window_name}}},#{E:${slow}},#{p/${n}/:#{?#{e|<|:${n},#{w:window_name}},#{=/#{e|-|:${n},1}/…:window_name},#{window_name}}}}";
+  # before the first layout there is no cell, and the name is whole
+  cell = shown: "#{?#{@daneel_gn},#{E:${shown}},#{?#{@daneel_gcell},,#{E:@daneel_gname}}}";
+  nameRest = "#{window_index} ${cell "@daneel_gshown_r"}";
+  nameCurrent = "#{window_index} ${cell "@daneel_gshown_c"}";
+  # the machine, before that: 8 columns of it whatever it is called
   machine = styled: let s = x: if styled == null then "" else x; in
-    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{=/8/…:${hostLabel}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
+    "#{?#{@daneel_host},${s "#[fg=${hostTag}]"}${left}${s "#[fg=${host}]#[bg=${hostTag}]#[nobold]"}#{p/8/:#{=/#{?#{e|<|:8,#{w:${hostLabel}}},7,8}/…:${hostLabel}}}${s "#[fg=${hostTag}]#[bg=${toString styled}]"}${right} ,}";
 
   # The mark from one evaluation of the state, by a chain of anchored s/// (≈ 4 µs a rule; m/r and (.*) captures cost far more), and the
   # name's colour and weight from one more: four evaluations a tab were ≈ 120 µs of it (D3 frame cost). A state is whatever another
   # machine's title says (a test sends #[bg=red]): the first rule turns anything that begins with a blank or # into x, the last takes away
-  # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. An empty state matches nothing.
-  markChain = mark: "#{s/^[ #].*$/x/;s/^ask$/ ${askMark}/;s/^error$/ #[fg=${mark error}]✗/;s/^done$/ #[fg=${mark done}]✓/;s/^busy$/ #[fg=${mark working}]⧗/;s/^runs$/ #[fg=${mark dim}]▸/;s/^off$/ ◐/;s/^[^ ].*$//:${state}}";
-  # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it
-  prefixChain = mark: doneBold: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${state}}";
+  # anything that is not one of the marks (all of which begin with a blank), so only the marks come out. Each rule is anchored on a z written after the state: an empty one is then two blanks too, with no condition to read the state once more.
+  # two columns whatever the state, so that a pill keeps its width; s/// leaves an empty text empty (measured on 3.8a)
+  marked = mark: markChain mark;
+  markChain = mark: "#{s/^[ #].*z$/x/;s/^askz$/ ${askMark (mark dim)}/;s/^errorz$/ #[fg=${mark error}]✗/;s/^donez$/ #[fg=${mark done}]✓/;s/^busyz$/ #[fg=${mark working}]⧗/;s/^runsz$/ #[fg=${mark dim}]▸/;s/^offz$/ ◐/;s/^[^ ].*$/  /:${state}z}";
+  # off: the name dim; done: bold where asked (a resting tab); the rest keep the ink set before it. Only @claude says either of a tab of
+  # this machine, so it is read alone there: the whole state once more was ≈ 90 µs a tab (measured at 30 tabs, 3.8a).
+  prefixChain = mark: doneBold: let chain = of: "#{s/^#.*$/x/;s/^off$/#[fg=${mark dim}]/;${lib.optionalString doneBold "s/^done$/#[bold]/;"}s/^[^#].*$//:${of}}"; in
+    "#{?#{@daneel_host},${chain state},${chain "@claude"}}";
   # A snoozed ask (board Legend "◷ 15 m snoozed"): Daneel's service names it in DANEEL_SNOOZED, this machine's by pane id, another
   # machine's as its tab's @daneel_target (measured on 3.7b and 3.8a: formats in m:'s pattern and in an s/// replacement are expanded).
   # `snz` for menus; on the bar only while Daneel's line is in date, as the counts are.
   snz = "#{||:#{m:* #{pane_id} *,#{DANEEL_SNOOZED}},#{&&:#{@daneel_host},#{m:* #{@daneel_target} *,#{DANEEL_SNOOZED}}}}";
   snoozed = "#{&&:#{e|<|:%s,#{DANEEL_UNTIL}},${snz}}";
   # with nothing snoozed (most of the time) none of that is looked at: a chain's replacements are all expanded, whichever matches
-  askMark = "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${dim}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!},#[fg=${ground}]#[bg=${asks}]#[bold]!}";
+  askMark = quietly: "#{?#{DANEEL_SNOOZED},#{?${snoozed},#[fg=${quietly}]◷,#[fg=${ground}]#[bg=${asks}]#[bold]!},#[fg=${ground}]#[bg=${asks}]#[bold]!}";
   # Ask is a filled plate: it differs in shape and lightness from the rest, not in hue alone.
-  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true }:
-    "#[fg=${caps}]#[bg=${status}]${left}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else nameAuto}"
-    + lib.optionalString marks (markChain mark)
-    + "${after}#[nobold]#[fg=${caps}]#[bg=${status}]${right}";
+  # bar.pill.style: the group's colour on a tab of a group (neutral: not at all), or no ends at all (bare)
+  styleIs = w: "#{==:${pushed "PILL_STYLE" "bar.pill.style"},${w}}";
+  # without `pushed`'s default, as every caps of every pill asks: the default is neutral, which is neither bare, border nor fill
+  chosen = w: "#{==:#{DANEEL_PILL_STYLE},${w}}";
+  lcap = "#{?${chosen "bare"}, ,${left}}";
+  rcap = "#{?${chosen "bare"}, ,${right}}";
+  # `bg=default`: the line's, which a group may tint
+  # A redraw of the server at 160 columns (CPU of 100 `refresh-client -S`, 3.8a, fastest of 5 rounds, 2026-12-24): 30 tabs 6700 µs, with
+  # states on three in four 6800; the bar before the grid 5000 and 5400; tmux's own 1900. 60 tabs: 8900 (before the grid 9900, tmux 3900);
+  # eight groups, states and filled pills 9200. What it costs over the bar before at 30: each line loops over every window, and the grid
+  # takes more lines than the packed bar did.
+  tab = { paper, ink, mark, bold ? "", doneBold ? false, caps ? paper, name ? null, after ? "", marks ? true, shown ? nameRest }:
+    "#[fg=${caps}]#[bg=default]${lcap}#[bg=${paper}]${lib.optionalString (name == null) (machine paper)}#[fg=${ink}]${lib.optionalString (mark dim != ink || doneBold) (prefixChain mark doneBold)}${bold}${if name != null then name else shown}"
+    + lib.optionalString marks (marked mark)
+    + "${after}#[nobold]#[fg=${caps}]#[bg=default]${rcap}";
   # the tab being renamed has purple ends (board Rename)
   renaming = "#{==:#{window_id},#{DANEEL_RENAMING}}";
   # A resting tab while DANEEL_PULSE names one (` @ID:K `, pushed by the service): its paper the pulse's tint or the pill. The tab format
   # asks once whether DANEEL_PULSE is set and reads this one (an option) only then: the paper in an option read three times a tab cost
   # 1.1 ms a frame at 30 tabs, the test of DANEEL_PULSE at each of the three 0.6 (measured, 3.7b and 3.8a).
-  restingPaperText = "#{?#{DANEEL_PULSE},#{?#{m:* #{window_id}:d *,#{DANEEL_PULSE}},${tintDone},#{?#{m:* #{window_id}:a *,#{DANEEL_PULSE}},${tintAsks},#{?#{m:* #{window_id}:e *,#{DANEEL_PULSE}},${tintError},${pill}}}},${pill}}";
-  resting = { paper = pill; caps = "#{?${renaming},${ui},${pill}}"; ink = text; mark = c: c; doneBold = true; };
-  restingPulsed = let paper = "#{E:@daneel_rpaper}"; in resting // { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; };
+  restingPaperOf = rest: "#{?#{DANEEL_PULSE},#{?#{m:* #{window_id}:d *,#{DANEEL_PULSE}},${tintDone},#{?#{m:* #{window_id}:a *,#{DANEEL_PULSE}},${tintAsks},#{?#{m:* #{window_id}:e *,#{DANEEL_PULSE}},${tintError},${rest}}}},${rest}}";
+  # On a group's tinted line a pill is `ground`, not `pill`, which hardly showed there; 1.25:1 from every tint (theme.rs's check). With
+  # bar.group.background off the line is not tinted and the pill is as any other.
+  tinted = "#{!=:${pushed "GROUP_BG" "bar.group.background"},0}";
+  # A resting tab on the bar is one of: of no group (asked nothing of the pill style), of a group (border: the group's colour on its ends) or
+  # filled with its group's colour (name and marks in `ground`: a state's colour cannot be read on a group's). Which, is asked once a tab.
+  look = paper: { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = text; mark = c: c; doneBold = true; };
+  bordered = paper: look paper // { caps = "#{?${renaming},${ui},#{?${chosen "border"},#{E:@daneel_gcolour},${paper}}}"; };
+  groupPaper = "#{E:@daneel_gcolour}";
+  filledLook = look groupPaper // { ink = ground; mark = _: ground; };
+  groupedAs = filled: plain: of: onTint: "#{?#{@daneel_gslot},#{?${chosen "fill"},${filled},#{?${tinted},${onTint},${of}}},${plain}}";
+  grouped = groupedAs "#{E:@daneel_tab_filled}";
+  # the drag's own resting tab, all four in one: it is drawn only while a tab is held
+  dragFill = "#{&&:#{@daneel_gslot},${styleIs "fill"}}";
+  dragPill = "#{?${tinted},${ground},${pill}}";
+  dragPaper = "#{?#{@daneel_gslot},#{?${styleIs "fill"},#{E:@daneel_gcolour},${dragPill}},${pill}}";
+  dragCaps = "#{?${renaming},${ui},#{?#{@daneel_gslot},#{?#{||:${styleIs "fill"},${styleIs "border"}},#{E:@daneel_gcolour},${dragPill}},${pill}}}";
+  resting = { paper = dragPaper; caps = dragCaps; ink = "#{?#{@daneel_gslot},#{?${styleIs "fill"},${ground},${text}},${text}}"; mark = c: "#{?${dragFill},${ground},${c}}"; doneBold = true; };
   # for a moment after it was dropped: in the colour that it was dragged in
   # in an option, as the state: it is written five times in the current tab
   paperText = "#{?${drag.dropped},#{?${drag.blendAt 1},${lib.elemAt blend 0},#{?${drag.blendAt 2},${lib.elemAt blend 1},#{?${drag.blendAt 3},${lib.elemAt blend 2},${ui}}}},${active}}";
-  current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; };
+  current = let paper = "#{E:@daneel_paper}"; in { inherit paper; caps = "#{?${renaming},${ui},${paper}}"; ink = ground; mark = _: ground; bold = "#[bold]"; after = ctx paper; shown = nameCurrent; };
   # How much of its context the agent of the current tab has used (board Main and Legend: yellow near 100%), from @claude_ctx that
   # the agent's status-line command writes, like @claude (docs/configuration.md); only digits are shown, as anything can set a pane option. No comma in the regex: it splits #{m/r:}.
   # bar.ctx.show and bar.ctx.warn_pct (85: board Legend; it was 80).
   ctxShown = "#{!=:${pushed "CTX_SHOW" "bar.ctx.show"},0}";
   hasCtx = "#{&&:#{&&:${ctxShown},#{m/r:^[0-9][0-9]?[0-9]?$,#{@claude_ctx}}},${agent}}";
-  ctx = paper: "#{?${hasCtx}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{@claude_ctx}%% #[nobold]#[bg=${paper}],}";
-  # Its room, for the layout: 11, the chip at most (" " + " ctx " + 3 digits + "% "), in every current agent tab where the chip is shown, and
-  # a constant whatever @claude_ctx holds: no hook fires on a set-option, so the room must be there before the chip is (first set, or a digit
-  # more). Over by at most 2 where a chip is drawn (all 11 while there is none yet), never under.
-  ctxCols = "#{?#{&&:#{window_active},#{&&:${ctxShown},${agent}}},11,0}";
+  # Only in a cell of 35 and more (24 and the chip's 11), and always 11 columns: the current tab takes them off its name as the chip is drawn,
+  # with no layout in between, as no hook fires on a set-option.
+  ctxDraws = "#{&&:${hasCtx},#{!=:#{e|<|:#{?#{@daneel_gcell},#{@daneel_gcell},99},35},1}}";
+  currentRoom = "#{?${ctxDraws},#{e|-|:#{@daneel_gn},11},#{@daneel_gn}}";
+  ctx = paper: "#{?${ctxDraws}, #[bg=${ground}]#{?#{e|>=|:#{@claude_ctx},${pushed "CTX_WARN" "bar.ctx.warn_pct"}},#[fg=${working}],#[fg=${text}]}#[bold] ctx #{p/-3/:#{@claude_ctx}}%% #[nobold]#[bg=${paper}],}";
+
   # A menu of `rows` rows (items and rules as drawn) is drawn whole from `rows` + 2 lines, its border; one row too tall it is drawn cut, without its
   # bottom border, and far too tall not at all (measured on 3.8a: 17 items in 19 lines, 18 cut). The room is the smaller of the window's height and the
   # client's minus its status lines (a window may be taller than the client: window-size largest, ignore-size). `need` is a format: rows + 2.
@@ -127,8 +171,8 @@ let
   };
 
   drag = import ./drag.nix {
-    inherit lib pkgs rows save;
-    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed; inherit (palette) rgb; name = named; inherit (formats) hosts; };
+    inherit lib pkgs save;
+    bar = { inherit ui ground status text active slot dim lifted bright left right machine tab resting current menuStyle pushed item pre; inherit (palette) rgb; name = nameRest; inherit (formats) hosts; };
   };
 
   countsCols = daneel.bar.countsWidth + 3; # and " │ "
@@ -143,105 +187,12 @@ let
   # (" PREFIX " and a blank, each "key what", " · " between, a blank; all ASCII but the dots). checks.tmux-bar measures it with tmux.
   stripCols = 9 + lib.foldl' (n: kw: n + lib.stringLength (lib.head kw) + 1 + lib.stringLength (lib.last kw)) 0 stripKeys
     + 3 * (lib.length stripKeys - 1) + 1;
-  arrowCols = 5;
 
-  # Which tab goes on which line (@row, from 0), and how many lines there are: those of tabs and the one of the machines.
-  # As the tmux-status-rows of the configuration that imports it, that it stands in for; its hooks are the module's (relayout, scrollHook). A tab takes its two ends, its mark
-  # and the blank before that, and the one after the tab, also while there is no mark: what an agent does must not change
-  # the number of lines, which resizes the pane of every agent in the session.
-  rows = pkgs.writeShellScript "tmux-status-rows" ''
-    T=${pkgs.tmux}/bin/tmux
-    # One layout for a session, and for all of a group, which have their windows in common: for the client that was used
-    # last, as tmux itself does with the size of the windows. One for each client would resize every pane back and forth.
-    # Not for one without a bar. By id: a session called 1 is window 1 to tmux, and a name may have blanks.
-    # bar.rows_max (4): lines of tabs at most; the last of them scrolls. One read, only digits, 1 to 4.
-    # and what the last layout was for (@daneel_rows_at), in the same read; and whether the bar is there (@daneel_rows): a run that was on its
-    # way when a configuration took the bar out writes nothing
-    # (the value last, as it may have a blank in it)
-    read -r mine at max < <($T display -p '#{?#{@daneel_rows},1,0} #{?#{@daneel_rows_at},#{@daneel_rows_at},-} ${pushed "ROWS_MAX" "bar.rows_max"}' 2>/dev/null)
-    [ "$mine" = 1 ] || exit 0
-    case $max in [1-4]) ;; *) max=${word defaults."bar.rows_max"} ;; esac
-    declare -A last width ids_of sess
-    declare -A keys_of
-    while read -r a w s st p g; do
-      [ "$st" != off ] || continue
-      k=''${g:-$s}
-      ids_of[$k]+="$s " keys_of[$k]+="$p "
-      if [ "$a" -gt "''${last[$k]:-0}" ]; then last[$k]=$a width[$k]=$w sess[$k]=$s; fi
-    done < <($T list-clients -F '#{client_activity} #{client_width} #{session_id} #{status} #{client_pid}.#{client_created} #{?session_grouped,#{session_group},}' 2>/dev/null)
-    declare -A placed # a window that is in two sessions gets its line from one of them
-    for k in "''${!ids_of[@]}"; do
-      # shellcheck disable=SC2206 # session ids, split on purpose
-      w=''${width[$k]} sessions=(''${ids_of[$k]})
-      ids=() w15=() w11=() curs=() idx=() on=-1
-      # A view hidden (hiddenTab) by every client of these sessions that has a bar takes no room: one layout serves them all, so a tab
-      # that one of them still draws keeps its room (else its lines would overflow there and lose tabs; a gap where it is hidden is all
-      # that costs). The current tab is always drawn. (audit D4e-2)
-      hid="1"; for p in ''${keys_of[$k]}; do hid="#{&&:$hid,#{m:*␞$p #{@daneel_host}␞*,#{DANEEL_HIDDEN}}}"; done
-      while read -r i a b x act c h cur; do
-        (( act )) && on=''${#ids[@]}
-        if (( h && ! act )); then w15+=(0) w11+=(0); else w15+=("$((a + 5 + c))") w11+=("$((b + 5 + c))"); fi
-        ids+=("$i") idx+=("$x") curs+=("$cur")
-      done < <($T list-windows -t "''${sess[$k]}" -F '#{window_id} #{w:${machine null}${named 15}} #{w:${machine null}${named 11}} #{window_index} #{window_active} ${ctxCols} #{?#{@daneel_host},'"$hid"',0} #{@row}')
-      layout() {
-        nrows=1 n=0 x=1 rows=() x0=0 ws=("$@")
-        (( w >= ${toString minCols} )) && x=$((1 + ${toString countsCols}))
-        local pw; for pw in "$@"; do
-          if (( n > 0 && x + pw > w + 1 && nrows < max )); then nrows=$((nrows + 1)) n=0 x=1; fi
-          x=$((x + pw)) n=$((n + 1)); rows+=("$((nrows - 1))")
-          (( nrows == 1 )) && x0=$x
-        done
-      }
-      # names cut at 15, or at 11 (@dense) where that saves lines: past two
-      layout "''${w15[@]}"; dense=0
-      if (( nrows > 2 )); then
-        layout "''${w11[@]}"
-        if (( nrows <= 2 )); then dense=1; else layout "''${w15[@]}"; fi
-      fi
-      # Past bar.rows_max lines (4) the last one scrolls (board Main, narrow terminal): what it has no room for is hl or hr, shown on no line, and an arrow
-      # on each side that hides some; from the first tab of that line on, so that the current one is in it.
-      sl="" sr=""
-      if (( nrows == max )); then
-        # the first line has the counts before its tabs
-        base=1; (( max == 1 && w >= ${toString minCols} )) && base=$((1 + ${toString countsCols}))
-        L=(); for n in "''${!rows[@]}"; do (( rows[n] == max - 1 )) && L+=("$n"); done
-        tot=$base; for n in "''${L[@]}"; do tot=$((tot + ws[n])); done
-        if (( tot > w + 1 )); then
-          a=0 p=0; for j in "''${!L[@]}"; do (( L[j] == on )) && p=$j; done
-          fits() { local s=$base j; (( $1 > 0 )) && s=$((s + ${toString arrowCols})); (( $2 < ''${#L[@]} - 1 )) && s=$((s + ${toString arrowCols})); for (( j = $1; j <= $2; j++ )); do s=$((s + ws[L[j]])); done; (( s <= w + 1 )); }
-          while (( a < p )) && ! fits "$a" "$p"; do a=$((a + 1)); done
-          e=$a; while (( e + 1 < ''${#L[@]} )) && fits "$a" $((e + 1)); do e=$((e + 1)); done
-          for j in "''${!L[@]}"; do
-            if (( j < a )); then rows[L[j]]=hl sl=''${idx[L[j]]}; elif (( j > e )); then rows[L[j]]=hr; [ -n "$sr" ] || sr=''${idx[L[j]]}; fi
-          done
-        fi
-      fi
-      hint=0; (( w >= x0 + ${toString (builtins.stringLength hint + 2)} )) && hint=1
-      room=$((w - x0)) # what the end of the first line has free, for what a drag says there
-      for n in "''${!ids[@]}"; do
-        [ -z "''${placed[''${ids[n]}]:-}" ] || continue
-        placed[''${ids[n]}]=1
-        [ "''${curs[n]}" = "''${rows[n]}" ] || $T set -wq -t "''${ids[n]}" @row "''${rows[n]}"
-      done
-      for s in "''${sessions[@]}"; do
-        # the line of what happened while away, between the tabs and the machines, where there is a line for it
-        # one read of the session's options and one command for what changed (it was a fork for each)
-        declare -A cur=(); while read -r n v; do v=''${v#\"}; cur[$n]=''${v%\"}; done < <($T show -t "$s" 2>/dev/null)
-        extra=0; (( nrows < 4 )) && [ -n "''${cur[@away]:-}" ] && extra=1
-        cmd=()
-        for o in "@dense $dense" "@daneel_hint $hint" "@daneel_room $room" "@scroll_l $sl" "@scroll_r $sr" "@daneel_nrows $nrows" "status $((nrows + 1 + extra))"; do
-          [ "''${cur[''${o% *}]:-}" = "''${o#* }" ] || cmd+=(set -q -t "$s" "''${o% *}" "''${o#* }" \;)
-        done
-        # not after the undo: line 0's #() can start this once more while a configuration takes the bar away (@daneel_rows goes with it). Asked
-        # only when there is something to write.
-        (( ''${#cmd[@]} == 0 )) || [ -z "$($T show -gqv @daneel_rows)" ] || $T "''${cmd[@]}"
-      done
-    done
-    # What this layout was for, once it is in place (the arrows and the service's push read it), and only when it changed: setting an option
-    # redraws every client in full (bar.rs), and this runs at every status-interval from line 0's #().
-    # In tmux's own if, as the undo may have come meanwhile.
-    [ "$at" = "$max" ] || $T if -F '#{@daneel_rows}' "set -gq @daneel_rows_at $max"
-  '';
+  # The layout (crates/daneel-client/src/bar_layout.rs, the grid of grid.rs): which tab goes on which line, in cells of one width, and how many
+  # lines there are. It runs from the module's hooks (relayout, scrollHook) and from line 0's #(), and everything runs it by the option
+  # @daneel_rows, so that a test can put its own build there.
+  rows = "PATH=${pkgs.tmux}/bin ${program} bar layout";
+  layoutNow = ''run-shell -b \"#{@daneel_rows}\"'';
 
   # Board 27's Hide from bar, per client: a view of a hidden machine is not drawn for that client (own::hide's ␞KEY HOST␞ records, KEY
   # its pid and when it was made; a glob, exact for one client and host, measured on 3.7b and 3.8a in #{W:} and #{E:}). The current tab
@@ -250,22 +201,72 @@ let
   # on 3.7b and 3600 on 3.8a; written out in each line's formats 8200-8800 and 3800-4000; so 7900 and 3800). A tab of this machine never
   # reaches the glob.
   hiddenTab = "#{?#{@daneel_host},#{?window_active,0,#{?#{m:*␞#{client_pid}.#{client_created} #{@daneel_host}␞*,#{DANEEL_HIDDEN}},1,0}},0}";
-  tabs = here0:
-    let here = "#{?${here0},#{?#{E:@daneel_tab_hidden},0,1},0}";
-        one = f: "#{?${here0},#{?#{E:@daneel_tab_hidden},,#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange default] },}";
-    in "#{?${drag.on},${drag.tabs here},#{W:${one "window-status-format"},${one "window-status-current-format"}}}";
-  onLine = n: "#{==:#{@row},${toString n}}";
-  # whether line n has tabs: from the layout's count of them (@daneel_nrows), not a loop over every window (≈ 100 µs a line); the loop
-  # where a layout of an older Daneel is there
-  hasLine = n: "#{?#{@daneel_nrows},#{e|<|:${toString n},#{@daneel_nrows}},#{W:#{?${onLine n},1,},#{?${onLine n},1,}}}";
-  machines = "#{?${drag.on},${drag.line},#[align=left] ${formats.hosts}}";
+  hidden = "#{E:@daneel_tab_hidden}";
+  # The grid. A status line shows the layout line in @daneel_l<k> (the layout's and the wheel's): a tab's pill where @daneel_gline is that, its
+  # group's header or folded entry (@daneel_ghead, on the group's first tab) where @daneel_ghl is. Each thing drawn has one blank before it, and
+  # the leftmost of a line the side column after that blank.
+  lineOf = k: "#{@daneel_l${toString k}}";
+  headOf = k: "#{?#{@daneel_gct},#{?#{==:#{@daneel_ghl},${lineOf k}},#{E:@daneel_ghead},},}";
+  pillOf = k: body: "#{?#{==:#{@daneel_gline},${lineOf k}},#{?#{@daneel_gfold},,#{?${hidden},,${body}}},}";
+  item = k: body: headOf k + pillOf k body;
+  # the colours of the tab's group, and the ground of its line (bar.group.background)
+  bySlot = colours: "#{s/${lib.concatStringsSep ";s/" (lib.imap1 (i: c: "^${toString i}$/${c}/") colours)}:@daneel_gslot}";
+  groupColour = "#{?#{@daneel_gslot},${bySlot groups},${dim}}";
+  groupGround = "#{?#{@daneel_gslot},#{?#{!=:${pushed "GROUP_BG" "bar.group.background"},0},${bySlot tints},${status}},${status}}";
+  onGround = "#[bg=#{E:@daneel_gbg}]";
+  # the whole line is the group's where a line is one group's: not in the form off
+  wholeLine = "#{?#{==:#{DANEEL_BAR_GROUPS},off},,#[fill=#{E:@daneel_gbg}]}";
+  groupRange = "#[range=user|g#{@daneel_gi}]";
+  # `#{p/N/:}` is N blanks
+  sideBlank = "#{p/#{@daneel_gside}/:}";
+  # the side column: the group's name at the left of its first line (▾, the fold's click), dim again on the first line shown of one that began
+  # above it, else blank. A name has 8 columns at most: `=/7/…` draws 8 (measured).
+  sideName = colour:
+    "${groupRange}#[fg=${colour}]▾ #{p/#{e|-|:#{@daneel_gside},3}/:#{?#{e|<|:8,#{w:@daneel_group}},#{=/7/…:@daneel_group},#{@daneel_group}}} #[norange]#[fg=default]";
+  side = "#{?#{@daneel_gfirst},${sideName "#{E:@daneel_gcolour}"},#{?#{&&:#{m:?*,#{@daneel_gi}},#{==:#{@daneel_gline},#{@daneel_bar_top}}},${sideName dim},${sideBlank}}}";
+  leftmost = "#{==:#{@daneel_gcol},#{e|+|:#{@daneel_gside},1}}";
+  # what stands before a pill; `blank`: the drag's caret may stand there
+  pre = blank: "${onGround}#{?${leftmost},${wholeLine}${blank}#{?#{e|>|:#{@daneel_gside},0},${side},},${blank}}";
+  counts =
+    let one = o: style: sign: "#{?#{@daneel_${o}}, ${style}${sign}#{@daneel_${o}}#[fg=default]#[bg=default]#[nobold],}";
+    in one "gca" "#[fg=${ground}]#[bg=${asks}]#[bold]" "!" + one "gce" "#[fg=${error}]" "✗" + one "gcd" "#[fg=${done}]" "✓" + one "gcw" "#[fg=${working}]" "⧗";
+  # a group's header line (column 0), or its folded entry, a pill-wide one
+  header = "${onGround}${wholeLine} ${groupRange}#[fg=#{E:@daneel_gcolour}]#[bold]▾ #{q/h:@daneel_group}#[nobold]#[fg=${dim}] #{@daneel_gct}#[fg=default]${counts}#[norange]";
+  entryName = "#{?#{@daneel_gm},#{=/#{@daneel_gm}/…:#{q/h:@daneel_group}},#{q/h:@daneel_group}}";
+  entry = "#[bg=default]#{?#{==:#{@daneel_ghc},#{e|+|:#{@daneel_gside},1}}, ${sideBlank}, }"
+    + "${groupRange}#[fg=${pill}]${lcap}#[bg=${pill}]#[fg=#{E:@daneel_gcolour}]▸ ${entryName}#[fg=${text}] #{@daneel_gct}"
+    + lib.replaceStrings [ "#[bg=default]" "#[fg=default]" ] [ "#[bg=${pill}]" "#[fg=${text}]" ] counts
+    + "#{?#{@daneel_gpad},#{p/#{@daneel_gpad}/:},}#[fg=${pill}]#[bg=default]${rcap}#[norange]";
+  head = "#{?#{==:#{@daneel_ghc},0},${header},${entry}}";
+  # @daneel_gh<k>: the line shown k-th has a header or folded entries; without one no window is asked for its group's head
+  tabs = k:
+    let
+      drawn = f: "#{E:@daneel_gpre}#[range=window|#{window_index}]#[push-default]#{T:${f}}#[pop-default]#[norange]";
+      loop = one: "#{W:${one "window-status-format"},${one "window-status-current-format"}}";
+    in "#{?${drag.on},${drag.tabs k},#{?#{@daneel_gh${toString k}},${loop (f: item k (drawn f))},${loop (f: pillOf k (drawn f))}}}";
+  # the marks of the lines scrolled away, clickable, coloured by the most urgent state in them
+  # Worked out as it is drawn, from the tabs on the hidden lines: the wheel moves the lines with no program, and a mark of the layout's was
+  # stale until the next run (up to status-interval after two notches in a second). One loop a mark that is shown, none while nothing is hidden.
+  markColour = hiddenOn: "#{s/^.*_ask_.*z$/${asks}/;s/^.*_error_.*z$/${error}/;s/^.*_done_.*z$/${done}/;s/^.*_busy_.*z$/${working}/;s/^.*z$/${dim}/:#{W:#{?${hiddenOn},_${state}_,}}z}";
+  above = "#{&&:#{!=:#{@daneel_gline},},#{e|<|:#{@daneel_gline},#{@daneel_bar_top}}}";
+  under = "#{e|>=|:#{@daneel_gline},#{e|+|:#{@daneel_bar_top},#{@daneel_gshown}}}";
+  below = "#{e|-|:#{e|-|:#{@daneel_glines},#{@daneel_bar_top}},#{@daneel_gshown}}";
+  marks = "#{?#{@daneel_ghidden_any},#{?#{e|>|:#{@daneel_bar_top},0},#[range=user|scroll-u]#[fg=${markColour above}]▲#{@daneel_bar_top}#[norange] ,}"
+    + "#{?#{e|>|:${below},0},#[range=user|scroll-d]#[fg=${markColour under}]▼${below}#[norange] ,},}";
+  # On the hosts line, before the counts: what was at the end of the first line. Room: the counts, the chips, this machine's name and the clock.
+  fits = n: "#{e|<|:#{e|+|:#{w:#{E:DANEEL_HOSTS}},#{e|+|:#{w:#{DANEEL_SELF}},${toString (n + countsCols + 9)}}},#{client_width}}";
+  # Where the line is narrow tmux cuts its right part from the left, the marks first: they lead the line there.
+  narrow = "#{e|<|:#{client_width},80}";
+  lead = "#{?${narrow}, #{E:@daneel_gmarks},}#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}#[default]";
+  machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]${lead}"
+    + "#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.hosts}}";
+  # how many of the status lines are tabs'; 1 before the first layout
+  shownLines = "#{?#{@daneel_gshown},#{@daneel_gshown},1}";
   line = n:
-    if n == 0 then
-      "#{?#{DANEEL_FRAME},,#(${rows})}#[align=left]#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default]#{?${drag.on},, },#{?${drag.on},, }}"
-      + scrollArrow 0 "l" + tabs "#{||:#{==:#{@row},},${onLine 0}}" + scrollArrow 0 "r"
-      + "#{?${drag.hinting},#{?#{e|<|:#{w:${drag.says}},#{@daneel_room}},#[align=right]${drag.hint},},#{?#{&&:${drag.cancelledHere},#{e|<|:10,#{@daneel_room}}},#[align=right]#[fg=${dim}]cancelled ,#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{@daneel_room}}},#[align=right]${strip},#{?#{==:#{@daneel_hint},1},#[align=right]#[fg=${dim}]${hint} ,}}}}"
+    let gridLine = "#[align=left]${tabs n}"; in
+    if n == 0 then "#{?#{DANEEL_FRAME},,#(#{@daneel_rows})}${gridLine}"
     else if n == 4 then machines
-    else "#{?${hasLine n},#[align=left]#{?${drag.on},, }${scrollArrow n "l"}${tabs (onLine n)}${scrollArrow n "r"},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
+    else "#{?#{e|<|:${toString n},${shownLines}},${gridLine},#{?#{&&:#{@away},#{==:#{e|-|:#{status},2},${toString n}}},${awayLine},${machines}}}";
   awayLine = "#[fill=${awayPaper}]#[bg=${awayPaper}]#[align=left] #[fg=${ui}]#[bold]while you were away#[nobold] #{@away}#[align=right]#[fg=${dim}]shown for ${pushed "AWAY_S" "away.show_s"} s ";
   awayPaper = palette.title;
   # Focus out: which tabs ask, failed or are done. Focus in: those that are so now and were not, for away.show_s (8 s, board Main). A newer line is never
@@ -297,27 +298,29 @@ let
         [ $e -eq 0 ] || l="$l · #[fg=${error}]✗$e error#[fg=${dim}]"
         g=$(( $($T show -qv -t "$s" @away_gen) + 1 ))
         $T if -F '#{@daneel_rows}' "set -q -t '$s' @away_gen $g ; set -q -t '$s' @away \"$l\""
-        ${rows}
+        $T run-shell "#{@daneel_rows}"
         # away.show_s, as the line says it; only digits, whatever the variable holds
         secs=$($T display -p -t "$s" '${pushed "AWAY_S" "away.show_s"}')
         case $secs in ""|*[!0-9]*) secs=${word defaults."away.show_s"} ;; esac
         ${pkgs.coreutils}/bin/sleep "$secs"
-        if [ "$($T show -qv -t "$s" @away_gen)" = "$g" ]; then $T set -qu -t "$s" @away; ${rows}; fi ;;
+        if [ "$($T show -qv -t "$s" @away_gen)" = "$g" ]; then $T set -qu -t "$s" @away; $T run-shell "#{@daneel_rows}"; fi ;;
     esac
   '';
-  # ‹ and › where the last line hides tabs, with the most urgent state of what each hides; a click selects the nearest of them, which scrolls
-  # the arrows of the line that scrolls: the last of the layout that is there (@daneel_rows_at, which the layout checked; before its first run the
-  # default), not of what was pushed and not laid out yet. At 4, line 3 alone, as it was.
-  scrollArrow = n: side: "#{?#{==:${toString n},#{e|-|:#{?#{@daneel_rows_at},#{@daneel_rows_at},${word defaults."bar.rows_max"}},1}},${arrow side},}";
-  # What the hidden tabs of a side are doing, in one loop and one chain (it was four loops, each with the state of every window: 2.2 ms of
-  # a frame at 30 tabs, measured): each hidden tab adds _STATE_ (not :, which ends the list of modifiers: measured, the chain came out as text), and the chain gives the most urgent mark or a blank. Its last rule takes
-  # whatever is left, so a title that says anything gives one of the six, never its own text. The bodies are options, read with #{E:}.
-  arrow = side: "#{E:@daneel_arrow_${side}}";
-  arrowText = side: "#{?#{@scroll_${side}},#[range=user|scroll-${side}]#[fg=${arrowPaper}]#[bg=${status}]${left}#[bg=${arrowPaper}]#[fg=${bright}]${lib.optionalString (side == "l") "‹"}"
-    + "#{s/^.*_ask_.*z$/#[fg=${ground}]#[bg=${asks}]#[bold]!#[nobold]#[bg=${arrowPaper}]/;s/^.*_error_.*z$/#[fg=${error}]✗/;s/^.*_done_.*z$/#[fg=${done}]#[bold]✓#[nobold]/;s/^.*_busy_.*z$/#[fg=${working}]⧗/;s/^.*_runs_.*z$/#[fg=${dim}]▸/;s/^.*z$/ /:#{W:#{?#{==:#{@row},h${side}},_${state}_,}}z}"
-    + "#[fg=${bright}]${lib.optionalString (side == "r") "›"}#[fg=${arrowPaper}]#[bg=${status}]${right}#[norange default] ,}";
-  arrowPaper = palette.hostChip;
-  scrollClick = ''run-shell -C "select-window -t :#{?#{==:#{mouse_status_range},scroll-l},#{@scroll_l},#{@scroll_r}}"'';
+  # The wheel on the bar, one line a notch, while lines are hidden; else what tmux does with it (list-keys of a fresh 3.8a: previous-window and
+  # next-window on the Status keys, nothing on the StatusDefault ones, which a cell with no range fires). No program runs for a notch.
+  scrolled = to: lib.concatStringsSep " ; " ([ ''set -F @daneel_bar_top "${to}"'' ''set -F @daneel_l0 "#{@daneel_bar_top}"'' ]
+    ++ map (k: ''set -F @daneel_l${toString k} "#{e|+|:#{@daneel_bar_top},${toString k}}"'') [ 1 2 3 ]
+    ++ map (k: ''set -F @daneel_gh${toString k} "#{m:* #{@daneel_l${toString k}} *,#{@daneel_gheads}}"'') [ 0 1 2 3 ]);
+  scrollUp = scrolled "#{?#{e|>|:#{@daneel_bar_top},0},#{e|-|:#{@daneel_bar_top},1},0}";
+  scrollDown = scrolled "#{?#{e|<|:#{@daneel_bar_top},#{e|-|:#{@daneel_glines},#{@daneel_gshown}}},#{e|+|:#{@daneel_bar_top},1},#{@daneel_bar_top}}";
+  wheel = lib.concatMap (to: [
+    ''bind -n Wheel${to.key}Status { if -F "#{@daneel_ghidden_any}" { ${to.scroll} } { ${to.stock} } }''
+    ''bind -n Wheel${to.key}StatusDefault { if -F "#{@daneel_ghidden_any}" { ${to.scroll} } }''
+  ]) [ { key = "Up"; scroll = scrollUp; stock = "previous-window"; } { key = "Down"; scroll = scrollDown; stock = "next-window"; } ];
+  unwheel = [ "bind -n WheelUpStatus previous-window" "bind -n WheelDownStatus next-window" "unbind -q -n WheelUpStatusDefault" "unbind -q -n WheelDownStatusDefault" ];
+  # a click on a mark, or on a group's name, header or folded entry: ids and numbers only, the name is read by the program
+  scrollClick = ''if -F "#{==:#{mouse_status_range},scroll-u}" { ${scrollUp} } { ${scrollDown} }'';
+  foldClick = ''run-shell -b "#{@daneel_group_cmd} fold-at '#{s/^g//:mouse_status_range}' '#{session_id}' >/dev/null 2>&1 || :"'';
 
   program = lib.getExe daneel.package;
   # run-shell -C, as that expands #{client_name}: display-popup does not, and without it the panel would move another client.
@@ -510,29 +513,38 @@ let
   # left keeps its few bytes until the server ends). Hidden machines (DANEEL_HIDDEN) are shown again after an off and on. The service must have
   # stopped before, or it sets its own again within 10 s. Not here: status, @row, @dense and @scroll_*, which the configuration's own layout
   # has too and sets again. tmux-bar holds the list to what the crates and these files set.
-  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
+  # bar_layout.rs's options, as it writes this file (a test there holds the two together)
+  layoutOptions = lib.splitString "\n" (builtins.readFile ../layout-options.conf);
+  optionsOf = scope: map (lib.removePrefix "${scope} ") (lib.filter (lib.hasPrefix "${scope} ") layoutOptions);
+  gridWindow = optionsOf "window";
+  gridSession = optionsOf "session";
+  traces = map (v: "set-environment -gu DANEEL_${v}") [ "ALIASES" "AWAY_ON" "AWAY_S" "BAR_GROUPS" "CELL_MIN" "PILL_STYLE" "GROUP_BG" "CLOCK" "COUNTS" "COUNTS_CLICK" "CTX_SHOW" "CTX_WARN" "DOUBLE_CLICK" "DRAG_CELLS" "DRAG_DWELL" "DRAG_EDGE" "DRAG_ON" "DROP_FLASH" "FRAME" "HIDDEN" "HOSTS" "KEY_STRIP" "LANG" "MOTION" "PANEL_H" "PANEL_W" "PULSE" "RIGHT_MENU" "ROWS_MAX" "SELF" "SNOOZED" "SNOOZE_M" "STATUS" "TOAST" "UNTIL" ]
     ++ [
       ''run-shell -C "#{L:set-environment -gu DANEEL_NEXT_#{client_pid} ; set-environment -gu DANEEL_BACK_#{client_pid} ; set-environment -gu DANEEL_ALIAS_IN_#{client_pid} ; }"''
-      ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") [ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ]}}"''
+      ''run-shell -C "#{S:${lib.concatMapStrings (o: "set -qu -t '#{session_id}' @${o} ; ") ([ "daneel_hint" "daneel_room" "daneel_nrows" "away" "away_since" "away_before" "away_gen" ] ++ gridSession)}}"''
+      ''run-shell -C "#{S:#{W:${lib.concatMapStrings (o: "set -wqu -t '#{window_id}' @${o} ; ") gridWindow}}}"''
     ];
   # Shown is seen: what a client is shown of here, its active pane's done is unset. crates/daneel-client's SEEN_HOOKS (bar.rs says what each
   # hook catches and what it costs; a Rust test holds the file equal to it, tests/bar.rs drives it), one set-hook a line.
   seen = lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ../seen-hooks.conf));
   unseen = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") seen;
-  # The layout again where a tab's width changes, or the client's. The module owns every layout hook, as a configuration may import it alone:
-  # window-linked and -unlinked (a tab opened, a view's too with its @daneel_host set in the same list; a tab gone), window-renamed
-  # (automatic-rename too), client-attached, -resized and -session-changed (the layout is the last used client's, for its width and its
-  # session), and pane-title-changed of a view's pane, which carries the view's name (a pane of here split into a view's tab runs none: the
-  # hook's format is the titled pane's, not the active one's, measured on 3.8a). A configuration that hooks the layout too, at another
-  # index, only runs it twice, in the background. Line 0's #() alone drew the layout of before over the new tab (the hint over the last one,
-  # a release check of 2026-12-22): tmux runs a #() at most once a second (measured on 3.8a: 30 renames in 3 s, 5 runs; a rename after
-  # the second's run waits for the next second's redraw or status-interval), and the service's frames leave it out (DANEEL_FRAME).
-  # Measured on 3.8a: all seven fire (select-pane -T and OSC 2 both fire pane-title-changed) and the hook's format sees the window's options.
-  # A run, wall time with its bash (3 rounds of 50, one client, 3.8a, at a load of 14): ≈ 36 ms with 5 tabs, 2 of them views, ≈ 43 ms with 30
-  # tabs (one round of those 95 ms).
-  relayout = map (h: "set-hook -g '${h}[14]' 'run-shell -b ${rows}'") [ "window-linked" "window-unlinked" "window-renamed" "client-attached" "client-resized" "client-session-changed" ]
-    ++ [ ''set-hook -g 'pane-title-changed[14]' 'if -F "${view}" "run-shell -b ${rows}"' '' ];
+  # The layout again where the grid changes: a tab opened or gone (a view's too, with its @daneel_host set in the same list), or the client:
+  # attached, resized, on another session (the layout is the last used client's, for its width and its session). A rename and a view's title
+  # change nothing: every cell is as wide as the next, the name cut or padded to it by the format. The module owns every layout hook, as a
+  # configuration may import it alone; one that hooks the layout too, at another index, only runs it twice, in the background. Line 0's #()
+  # alone drew the layout of before over the new tab (a release check of 2026-12-22): tmux runs a #() at most once a second (measured on
+  # 3.8a: 30 renames in 3 s, 5 runs), and the service's frames leave it out (DANEEL_FRAME).
+  relayout = map (h: ''set-hook -g '${h}[14]' 'run-shell -b "#{@daneel_rows}"' '') [ "window-linked" "window-unlinked" "client-attached" "client-resized" "client-session-changed" ];
+  # the bar of before this one hooked a rename and a title, on windows, to its own layout by its path: it would go on writing `status`
+  outgrown = [ "set-hook -gu 'window-renamed[14]'" "set-hook -gu 'pane-title-changed[14]'" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
   unrelayout = map (l: "set-hook -gu ${builtins.head (builtins.match "set-hook -g ('[^']+') .*" l)}") relayout;
+  # While a pulse names any window: the one it names shows its tint, filled or not; the rest stay as they were.
+  pulsed =
+    let of = tab (bordered "#{E:@daneel_rpaper}"); onTint = tab (bordered "#{E:@daneel_rpaper_tinted}");
+    in groupedAs "#{?#{m:* #{window_id}:*,#{DANEEL_PULSE}},#{?${tinted},${onTint},${of}},#{E:@daneel_tab_filled}}"
+      (tab (look "#{E:@daneel_rpaper}")) of onTint;
+  # a resting tab that is not pulsed
+  restingEither = grouped "#{E:@daneel_tab}" "#{E:@daneel_tab_grouped}" "#{E:@daneel_tab_tinted}";
 in
 {
   inherit rows line;
@@ -556,30 +568,47 @@ in
   doubleClick = ''bind -n DoubleClick1Status { if -F "#{&&:${enabled "DOUBLE_CLICK" "mouse.double_click"},#{==:#{mouse_status_range},window}}" { ${pressed} ; ${lib.replaceStrings [ "##{client_height}" "command-prompt -l" ] [ "#{client_height}" "command-prompt -F -l" ] (rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "${ofTab "#{window_name}"}"'')} } }'';
   lines = [
     ''set -g status-style "bg=${status},fg=${text}"''
-    ''set -g message-style "bg=${panel},fg=${text}"''
+    # fill: without it a message covers only its own letters and the line's pills go on beside it (measured on tmux 3.8a, without our patches
+    # and with them: the same)
+    ''set -g message-style "bg=${panel},fg=${text},fill=${panel}"''
     # the service and the menus draw with this one (daneel-client's install_bar_theme), whatever theme.name says until this is loaded again
     "set -g @daneel_theme ${theme}"
     # for the service, which runs the layout again when bar.rows_max changed (bar.rs)
-    "set -g @daneel_rows '${rows}'"
+    # double quotes: tests/menus.rs reads what follows this program up to one
+    ''set -g @daneel_rows "${rows}"''
     # for `daneel group set`, which saves after it moves a tab as the drag does (daneel-client's group.rs)
     (if save != null then "set -g @daneel_save '${save}'" else "set -gu @daneel_save")
     # read with #{E:} by the tabs and the arrows (D3 frame cost)
     ''set -g @daneel_tab_state "${stateText}"''
     ''set -g @daneel_tab_hidden "${hiddenTab}"''
     ''set -g @daneel_paper "${paperText}"''
-    ''set -g @daneel_rpaper "${restingPaperText}"''
-    ''set -g @daneel_tab_pulsed "${tab restingPulsed}"''
-    ''set -g @daneel_arrow_l "${arrowText "l"}"''
-    ''set -g @daneel_arrow_r "${arrowText "r"}"''
-    ''set -g @daneel_tab "${tab resting}"''
+    ''set -g @daneel_rpaper "${restingPaperOf pill}"''
+    ''set -g @daneel_rpaper_tinted "${restingPaperOf ground}"''
+    ''set -g @daneel_tab_pulsed "${pulsed}"''
+    ''set -g @daneel_tab_filled "${tab filledLook}"''
+    ''set -g @daneel_gname "${named}"''
+    ''set -g @daneel_gslow_r "${slowName "#{@daneel_gn}"}"''
+    ''set -g @daneel_gslow_c "${slowName currentRoom}"''
+    ''set -g @daneel_gshown_r "${cutAt "#{@daneel_gn}" "@daneel_gslow_r"}"''
+    ''set -g @daneel_gshown_c "${cutAt currentRoom "@daneel_gslow_c"}"''
+    ''set -g @daneel_gcolour "${groupColour}"''
+    ''set -g @daneel_gbg "${groupGround}"''
+    ''set -g @daneel_gpre "${pre " "}"''
+    ''set -g @daneel_ghead "${head}"''
+    ''set -g @daneel_gmarks "${marks}"''
+    # `daneel group`, for the click that folds; by an option, as @daneel_rows
+    ''set -g @daneel_group_cmd "${program} group"''
+    ''set -g @daneel_tab "${tab (look pill)}"''
+    ''set -g @daneel_tab_grouped "${tab (bordered pill)}"''
+    ''set -g @daneel_tab_tinted "${tab (bordered ground)}"''
     # the panel's and the palette's popups, for the menus `daneel menu` builds (` @ARGS@`: where the panel's arguments go)
     "set -g @daneel_panel_cmd { ${panelWith " @ARGS@"} }"
     "set -g @daneel_palette_cmd { ${paletteCommand} }"
     # both tabs in options: a conditional around the tab itself would scan all of it once more (8.4 ms a frame against 7.0, measured)
     # the pulse only from a service that lives (DANEEL_UNTIL, as the hosts line): one that died within a tint leaves none behind
-    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},#{E:@daneel_tab}},#{E:@daneel_tab}}"''
+    ''setw -g window-status-format "#{?#{DANEEL_PULSE},#{?#{e|<|:%s,#{DANEEL_UNTIL}},#{E:@daneel_tab_pulsed},${restingEither}},${restingEither}}"''
     ''setw -g window-status-current-format "${tab current}"''
-  ] ++ seen ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
+  ] ++ wheel ++ seen ++ outgrown ++ relayout ++ map (n: ''set -g status-format[${toString n}] "${line n}"'') [ 0 1 2 3 4 ];
   # mouse.right_click_menu: Daneel's menu, or off: tmux's own (stockMenu)
   # A cell of no range is MouseDown3StatusDefault (and Up) to tmux, not MouseDown3Status, and tmux binds nothing to it (3.7b and 3.8a,
   # list-keys; audit D4a, measured: a right-click on the bare bar opened nothing): the bar's own menu there too, at the release.
@@ -597,18 +626,17 @@ in
   # mouse.counts_click (panel, or off: nothing) and mouse.drag.enabled (off: tmux's own press, switch-client -t =, and no drag)
   # a click on a toast opens the panel (board 23: what it is about)
   # every press takes DANEEL_PRESSED first, whichever branch it runs (the toast's and the counts' too: pane.nix)
-  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } }");
+  drag = drag.lines (press: "set-environment -gu DANEEL_PRESSED ; if -F \"#{==:#{mouse_status_range},toast}\" { ${panelWith ""} } { if -F \"#{m:daneel*,#{mouse_status_range}}\" { if -F \"${enabled "COUNTS_CLICK" "mouse.counts_click"}\" { ${panelWith clicked} } } { if -F \"#{m:h[0-9]*,#{mouse_status_range}}\" { ${panelWith " --host @#{s/^h//:mouse_status_range}"} } { if -F \"#{m:scroll-?,#{mouse_status_range}}\" { ${scrollClick} } { if -F \"#{m:g[0-9]*,#{mouse_status_range}}\" { ${foldClick} } { if -F \"${enabled "DRAG_ON" "mouse.drag.enabled"}\" { ${press} } { switch-client -t = } } } } } }");
   # Needs focus-events on, which tmux-sensible already sets (sensible.tmux:120): not Daneel's to set or to take back.
   awayLines = [
     "set-hook -g 'client-focus-out[11]' \"run-shell -b '${away} out #{s/[$]//:session_id}'\""
     "set-hook -g 'client-focus-in[11]' \"run-shell -b '${away} in #{s/[$]//:session_id}'\""
   ];
   unaway = [ "set-hook -gu 'client-focus-out[11]'" "set-hook -gu 'client-focus-in[11]'" ];
-  # the hook runs the layout again only where the newly current tab changes it: something is scrolled, or it is an agent's (its ctx chip) or
-  # a view (one hidden from a client is drawn while current)
-  scrollHook = ''set-hook -g 'session-window-changed[11]' 'if -F "#{||:#{||:#{@scroll_l},#{@scroll_r}},#{||:${agent},#{@daneel_host}}}" "run-shell -b ${rows}"' '';
+  # a tab switch brings its line into view and moves the ctx chip's room and a folded group's pill: the layout each time
+  scrollHook = ''set-hook -g 'session-window-changed[11]' 'run-shell -b "#{@daneel_rows}"' '';
   # and the layout's two options: the dotfiles' undo runs this list
-  undrag = drag.undo ++ traces ++ unseen ++ unrelayout ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" "set -gu @daneel_arrow_l" "set -gu @daneel_arrow_r" ];
+  undrag = drag.undo ++ traces ++ unseen ++ outgrown ++ unrelayout ++ unwheel ++ map (o: "set -gu @daneel_${o}") [ "gname" "gshown_r" "gshown_c" "gslow_r" "gslow_c" "tab_filled" "tab_grouped" "tab_tinted" "gauto" "gcolour" "gbg" "gpre" "ghead" "gmarks" "group_cmd" ] ++ [ "set-environment -gu DANEEL_TAB" "set -gu @daneel_theme" "set -gu @daneel_rows" "set -gu @daneel_rows_at" "set -gu @daneel_save" "set -gu @daneel_tab_state" "set -gu @daneel_tab_hidden" "set -gu @daneel_state" "set -gu @daneel_panel_cmd" "set -gu @daneel_palette_cmd" "unbind -q -n MouseDown3StatusDefault" "unbind -q -n MouseUp3Status" "unbind -q -n MouseUp3StatusDefault" "set -gu @daneel_paper" "set -gu @daneel_rpaper" "set -gu @daneel_rpaper_tinted" "set -gu @daneel_tab_pulsed" "set -gu @daneel_tab" ];
   inherit (drag) shadowCommand flashCommand borderless;
   dropMenuKeys = drag.menuKeys;
   keyStrip = strip;

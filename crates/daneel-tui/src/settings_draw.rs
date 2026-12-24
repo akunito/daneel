@@ -315,7 +315,12 @@ impl Settings {
         f.put(x, 0, t::ESC.get(), dim_style(), 3);
         let under = if self.section == Section::Theme && self.search.is_none() {
             // the tokens, not the pairs: one that fails on four grounds is one
-            let mut inks: Vec<&str> = self.theme_now().low().iter().map(|l| l.0).collect();
+            // the header names the text's floor: a pill's is doctor's to say
+            let low = self.theme_now().low();
+            let text = low
+                .iter()
+                .filter(|l| theme::floor_of(l.0, l.1) == theme::FLOOR);
+            let mut inks: Vec<&str> = text.map(|l| l.0).collect();
             inks.dedup();
             inks.len()
         } else {

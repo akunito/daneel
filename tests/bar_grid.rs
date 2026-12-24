@@ -1,0 +1,468 @@
+//! The bar's grid with groups, on the real configuration: what the mouse does to it and what it draws. Keys, mouse and the screen only.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a panic is the test failing, and the test runner has the deadline"
+)]
+
+#[path = "support/desk.rs"]
+mod desk;
+
+use desk::{Desk, READY, SEE, desk};
+
+/// A desk with these tabs after its shell, each `(name, group)`, laid out; `daneel group` reaches its server.
+fn grid(name: &str, tabs: &[(&str, &str)]) -> Option<Desk> {
+    let d = desk(name)?;
+    let dir = d.here.root().join("home/.config/daneel");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let config = format!(r#"{{"tmux":{{"socket":"{}"}}}}"#, d.here.sock());
+    std::fs::write(dir.join("config.json"), config).expect("write");
+    d.here.ok(&["set-option", "-g", "automatic-rename", "off"]);
+    d.here.ok(&["rename-window", "-t", ":0", "shell"]);
+    for (tab, group) in tabs {
+        let made = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            tab,
+            "exec sleep 1000",
+        ]);
+        if !group.is_empty() {
+            d.here
+                .ok(&["set-option", "-w", "-t", &made, "@daneel_group", group]);
+        }
+    }
+    lay_out(&d);
+    Some(d)
+}
+
+fn lay_out(d: &Desk) {
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+}
+
+fn id(d: &Desk, tab: &str) -> String {
+    // a blank between them: a client that has no UTF-8 locale, as in the checks' sandbox, gets a tab printed as _
+    let all = d
+        .here
+        .ok(&["list-windows", "-F", "#{window_name} #{window_id}"]);
+    let found = all.lines().find_map(|l| l.strip_prefix(&format!("{tab} ")));
+    found.expect("a tab of that name").to_owned()
+}
+
+fn current(d: &Desk, tab: &str) {
+    d.here
+        .wait(&["display-message", "-p", "#{window_name}"], |t| {
+            t.trim() == tab
+        });
+}
+
+const TABS: [(&str, &str); 6] = [
+    ("alpha", "api"),
+    ("bravo", "api"),
+    ("charlie", "web"),
+    ("delta", "web"),
+    ("echo", ""),
+    ("foxtrot", ""),
+];
+
+/// Every pill's left end is where the layout says its cell begins.
+#[test]
+fn pills_stand_in_columns_and_a_click_selects() {
+    let Some(d) = grid("gridclick", &TABS) else {
+        return;
+    };
+    let seen = d
+        .out
+        .wait(&SEE, |t| t.contains("foxtrot") && t.contains("▾ web"));
+    let geometry = d.here.ok(&["show-options", "-v", "@daneel_ggeom"]);
+    let mut pills = 0;
+    for pill in geometry.split(' ').skip(1) {
+        let f: Vec<&str> = pill.split(':').collect();
+        let (line, col): (usize, usize) =
+            (f[1].parse().expect("line"), f[2].parse().expect("column"));
+        let first = seen
+            .lines()
+            // not the pane's: the sandbox's shell says "built-in shell"
+            .position(|l| l.contains("0 shell"))
+            .expect("the first line");
+        let drawn = seen.lines().nth(first + line).expect("a line");
+        assert_eq!(
+            drawn.chars().nth(col),
+            Some('\u{e0b6}'),
+            "{pill} of {geometry}\n{seen}"
+        );
+        pills += 1;
+    }
+    assert_eq!(pills, 7, "{geometry}");
+    // nothing is hidden: a notch on a blank does nothing, as stock tmux, and on a tab it takes the next one
+    let (x, y) = d.at("0 shell");
+    d.wheel(1, y, false);
+    d.wheel(x, y, false);
+    current(&d, "alpha");
+    for tab in ["charlie", "foxtrot", "alpha"] {
+        d.click(tab, 1);
+        current(&d, tab);
+    }
+}
+
+/// Names longer than a cell, wide ones and one with `#`: cut inside their cells, so that every pill begins and ends in its column.
+#[test]
+fn long_wide_and_hash_names_stay_in_their_cells() {
+    let tabs = [
+        ("a-name-that-is-far-longer-than-any-cell-of-this-bar", "api"),
+        ("日本語のとても長いタブの名前です日本語の名前", "api"),
+        ("hash#and##a-long-tail-of-a-name-that-is-cut", ""),
+        ("last", ""),
+    ];
+    let Some(d) = grid("gridnames", &tabs) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("last"));
+    let geometry = d.here.ok(&["show-options", "-v", "@daneel_ggeom"]);
+    let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+    let rows = daneel_lab::parse_capture(&seen, 120, 40);
+    // a wide character takes two cells of the capture, the second empty
+    let rows: Vec<Vec<char>> = rows
+        .iter()
+        .map(|row| row.iter().map(|c| c.ch).collect())
+        .collect();
+    let first = rows
+        .iter()
+        .position(|r| r.iter().collect::<String>().contains("0 shell"))
+        .expect("the first line");
+    let mut pills = 0;
+    for pill in geometry.split(' ').skip(1) {
+        let f: Vec<usize> = pill
+            .split(':')
+            .skip(1)
+            .map(|v| v.parse().expect("a number"))
+            .collect();
+        let drawn = &rows[first + f[0]];
+        assert_eq!(
+            (drawn.get(f[1]), drawn.get(f[1] + f[2] - 1)),
+            (Some(&'\u{e0b6}'), Some(&'\u{e0b4}')),
+            "{pill} of {geometry}\n{seen}"
+        );
+        pills += 1;
+    }
+    assert_eq!(pills, 5, "{geometry}");
+}
+
+/// The wheel moves the lines with no program, and the mark says at once what is on the lines that it hid.
+#[test]
+fn a_mark_shows_a_hidden_state_without_a_layout() {
+    let Some(d) = grid("gridmark", &TABS) else {
+        return;
+    };
+    d.size(50, 30);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", "off"]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_ROWS_MAX", "2"]);
+    d.here
+        .ok(&["set-option", "-p", "-t", &id(&d, "alpha"), "@claude", "ask"]);
+    lay_out(&d);
+    d.out
+        .wait(&SEE, |t| t.contains("alpha") && t.contains("▼5"));
+    // no layout from here on: what the wheel draws is all there is
+    d.here.ok(&["set-option", "-g", "@daneel_rows", "true"]);
+    let (x, y) = d.at("alpha");
+    d.wheel(x, y, false);
+    d.wheel(x, y, false);
+    // the asks colour on the mark itself
+    d.out
+        .wait(&["capture-pane", "-p", "-e", "-t", "lab:0"], |t| {
+            t.contains("255;158;100m▲2")
+        });
+}
+
+/// The wheel says which shown line has a head: a header it brings in is drawn with no layout.
+#[test]
+fn a_header_the_wheel_brings_in_is_drawn_without_a_layout() {
+    let Some(d) = grid("gridhead", &TABS) else {
+        return;
+    };
+    d.size(50, 30);
+    for (name, value) in [("GROUPS", "header"), ("CELL_MIN", "40"), ("ROWS_MAX", "2")] {
+        let name = if name == "GROUPS" {
+            "DANEEL_BAR_GROUPS".to_owned()
+        } else {
+            format!("DANEEL_{name}")
+        };
+        d.here.ok(&["set-environment", "-gh", &name, value]);
+    }
+    lay_out(&d);
+    d.out.wait(&SEE, |t| {
+        t.contains("echo") && t.contains("▼") && !t.contains("▾ api")
+    });
+    d.here.ok(&["set-option", "-g", "@daneel_rows", "true"]);
+    let (x, y) = d.at("echo");
+    d.wheel(x, y, false);
+    d.wheel(x, y, false);
+    d.out.wait(&SEE, |t| t.contains("▾ api 2"));
+}
+
+/// The ground of a captured cell that has `colour` under it.
+fn ground_of(colour: u32) -> u32 {
+    let (r, g, b) = (colour >> 16, (colour >> 8) & 0xff, colour & 0xff);
+    daneel_lab::parse_capture(&format!("\x1b[48;2;{r};{g};{b}mx"), 1, 1)[0][0]
+        .style
+        .bg
+}
+
+/// A tab filled with its group's colour shows the pulse's tint too, and no other tab loses its fill to it.
+#[test]
+fn a_filled_tab_shows_its_pulse() {
+    let Some(d) = grid("gridpulse", &TABS) else {
+        return;
+    };
+    let bravo = id(&d, "bravo");
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_PILL_STYLE", "fill"]);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_UNTIL", "9999999999"]);
+    d.here.ok(&[
+        "set-environment",
+        "-gh",
+        "DANEEL_PULSE",
+        &format!(" {bravo}:d "),
+    ]);
+    // a variable alone redraws nothing
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    d.here.ok(&["refresh-client", "-S", "-t", &client]);
+    let paper = |seen: &str, name: &str| {
+        let rows = daneel_lab::parse_capture(seen, 120, 40);
+        rows.iter().rev().find_map(|row| {
+            let text: String = row.iter().map(|c| c.ch).collect();
+            let at = text.find(name)?;
+            Some(row[text[..at].chars().count()].style.bg)
+        })
+    };
+    let mut seen = String::new();
+    daneel_lab::until(
+        "the pulse's tint under bravo, the group's colour under alpha",
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(100),
+        || {
+            seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+            let (bravo, alpha) = (paper(&seen, "bravo"), paper(&seen, "alpha"));
+            let tint = ground_of(daneel_core::theme::TINT_DONE);
+            let fill = ground_of(daneel_core::theme::GROUP_1);
+            if bravo == Some(tint) && alpha == Some(fill) {
+                Ok(())
+            } else {
+                Err(format!("bravo {bravo:?}, alpha {alpha:?}"))
+            }
+        },
+    );
+}
+
+/// A message of tmux's clears its whole line: the pills of that line did not go on beside it.
+#[test]
+fn a_message_covers_its_whole_line() {
+    let Some(d) = grid("gridmsg", &TABS) else {
+        return;
+    };
+    d.out.wait(&SEE, |t| t.contains("foxtrot"));
+    let client = d.here.ok(&["list-clients", "-F", "#{client_name}"]);
+    d.here
+        .ok(&["display-message", "-d", "60000", "-c", &client, "a message"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("a message"));
+    let line = seen
+        .lines()
+        .find(|l| l.contains("a message"))
+        .expect("its line");
+    assert_eq!(line.trim_end(), "a message", "{seen}");
+}
+
+#[test]
+fn a_click_on_a_groups_name_folds_it_and_again_unfolds() {
+    for form in ["side", "header"] {
+        let Some(d) = grid(&format!("gridfold{form}"), &TABS) else {
+            return;
+        };
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", form]);
+        d.here
+            .ok(&["set-option", "-p", "-t", &id(&d, "alpha"), "@claude", "ask"]);
+        lay_out(&d);
+        d.out
+            .wait(&SEE, |t| t.contains("▾ api") && t.contains("bravo"));
+        d.click("▾ api", 2);
+        // folded: its name, how many tabs it has and the one that asks
+        d.out.wait(&SEE, |t| {
+            t.contains("▸ api 2 !1") && !t.contains("alpha") && !t.contains("bravo")
+        });
+        d.click("▸ api", 2);
+        d.out
+            .wait(&SEE, |t| t.contains("▾ api") && t.contains("bravo"));
+    }
+}
+
+#[test]
+fn the_wheel_scrolls_by_a_line_and_the_marks_show() {
+    let Some(d) = grid("gridwheel", &TABS) else {
+        return;
+    };
+    d.size(50, 30);
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", "off"]);
+    // one column, at a width where the hosts line still reads whole with its marks
+    d.here
+        .ok(&["set-environment", "-gh", "DANEEL_CELL_MIN", "40"]);
+    d.here.ok(&[
+        "set-option",
+        "-p",
+        "-t",
+        &id(&d, "foxtrot"),
+        "@claude",
+        "ask",
+    ]);
+    lay_out(&d);
+    // one column: seven lines, four shown, the current tab's first; the asking tab below shows on the mark
+    d.out.wait(&SEE, |t| {
+        t.contains("0 shell") && t.contains("charlie") && !t.contains("delta") && t.contains("▼3")
+    });
+    let asks = d.out.ok(&["capture-pane", "-p", "-e", "-t", "lab:0"]);
+    assert!(
+        asks.contains("255;158;100"),
+        "the mark is not the asks colour: {asks:?}"
+    );
+    let (x, y) = d.at("alpha");
+    d.wheel(x, y, false);
+    d.out.wait(&SEE, |t| {
+        !t.contains("0 shell") && t.contains("delta") && t.contains("▲1") && t.contains("▼2")
+    });
+    d.wheel(x, y, true);
+    d.out
+        .wait(&SEE, |t| t.contains("0 shell") && !t.contains("▲"));
+    // the blank before a pill has no range: the wheel scrolls there too while lines are hidden
+    d.wheel(1, y, false);
+    d.out
+        .wait(&SEE, |t| !t.contains("0 shell") && t.contains("▲1"));
+    d.wheel(1, y, true);
+    d.out
+        .wait(&SEE, |t| t.contains("0 shell") && !t.contains("▲"));
+    // a tab switch brings its line into view
+    d.here.ok(&["select-window", "-t", &id(&d, "foxtrot")]);
+    d.out
+        .wait(&SEE, |t| t.contains("foxtrot") && t.contains("▲3"));
+}
+
+#[test]
+fn a_resize_lays_out_again_both_ways() {
+    let Some(d) = grid("gridsize", &TABS) else {
+        return;
+    };
+    let wide = d.out.wait(&SEE, |t| t.contains("delta"));
+    let lines = |d: &Desk| d.here.ok(&["show-options", "-v", "@daneel_glines"]);
+    let before = lines(&d);
+    d.size(50, 30);
+    d.out
+        .wait(&SEE, |t| !t.contains("delta") && t.contains("▼"));
+    d.size(120, 40);
+    d.out
+        .wait(&SEE, |t| t.contains("delta") && !t.contains("▼"));
+    assert_eq!(lines(&d), before, "{wide}");
+}
+
+#[test]
+fn a_new_tab_of_a_group_lands_at_its_end() {
+    let Some(d) = grid("gridnew", &TABS) else {
+        return;
+    };
+    let made = d.here.ok(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{window_id}",
+        "-n",
+        "golf",
+        "exec sleep 1000",
+    ]);
+    d.here.ok(&[
+        "run-shell",
+        &format!("#{{@daneel_group_cmd}} set api {made}"),
+    ]);
+    let seen = d.out.wait(&SEE, |t| {
+        t.lines().any(|l| l.contains("bravo") && l.contains("golf"))
+    });
+    let line = seen.lines().find(|l| l.contains("golf")).expect("golf");
+    assert!(line.find("bravo") < line.find("golf"), "{seen}");
+}
+
+#[test]
+fn a_hostile_group_name_is_drawn_as_text_and_runs_nothing() {
+    // what a shell would run leaves a file in the server's HOME; 24 characters, the most a name may have
+    let name = "';kill-server;$(>~/p)},{";
+    let Some(d) = grid("gridhostile", &[("alpha", name)]) else {
+        return;
+    };
+    for form in ["header", "side"] {
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", form]);
+        lay_out(&d);
+        let shown = if form == "header" { name } else { "';kill-…" };
+        d.out.wait(&SEE, |t| t.contains(&format!("▾ {shown}")));
+        d.click(&format!("▾ {shown}"), 2);
+        d.out.wait(&SEE, |t| t.contains("▸ ") && t.contains(READY));
+        d.click("▸ ", 2);
+        d.out.wait(&SEE, |t| t.contains(&format!("▾ {shown}")));
+    }
+    assert_eq!(d.here.ok(&["list-sessions", "-F", "x"]), "x");
+    assert!(!d.here.root().join("home/p").exists(), "the name ran");
+}
+
+/// The status lines cell by cell, in the three forms: cells, side column, headers, marks, colours.
+#[test]
+fn the_bar_is_its_golden_frame_in_every_form() {
+    let Some(d) = grid("gridgold", &TABS) else {
+        return;
+    };
+    // the clock is the one thing that would differ from run to run
+    d.here.ok(&["set-environment", "-gh", "DANEEL_CLOCK", "0"]);
+    for (tab, state) in [("bravo", "ask"), ("echo", "done")] {
+        d.here
+            .ok(&["set-option", "-p", "-t", &id(&d, tab), "@claude", state]);
+    }
+    for form in ["side", "header", "off"] {
+        d.here
+            .ok(&["set-environment", "-gh", "DANEEL_BAR_GROUPS", form]);
+        lay_out(&d);
+        d.out.wait(&SEE, |t| {
+            !t.contains("00:") && {
+                let line = |a: &str, b: &str| t.lines().any(|l| l.contains(a) && l.contains(b));
+                match form {
+                    "side" => line("▾ api", "alpha"),
+                    "header" => line("▾ api 2", "") && !line("▾ api", "alpha"),
+                    _ => !t.contains('▾') && line("alpha", "bravo"),
+                }
+            }
+        });
+        let status = d.here.ok(&["display-message", "-p", "#{status}"]);
+        let status: usize = status.trim().parse().expect("lines");
+        let mut last = String::new();
+        daneel_lab::until(
+            "a screen that stays",
+            std::time::Duration::from_secs(10),
+            std::time::Duration::from_millis(150),
+            || {
+                let seen = d.out.ok(&["capture-pane", "-peN", "-t", "lab:0"]);
+                if seen == last {
+                    return Ok(());
+                }
+                last = seen;
+                Err("still changing".to_owned())
+            },
+        );
+        let rows = daneel_lab::parse_capture(&last, 120, 40);
+        let got = daneel_lab::frame_text(rows[40 - status..].iter().map(Vec::as_slice));
+        daneel_lab::check_golden(&format!("grid-{form}-120"), &got);
+    }
+}

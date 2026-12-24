@@ -107,6 +107,8 @@ fn config_errors_name_the_key() {
             r#"{"hosts":{"host-a":{"enabled":"yes"}}}"#,
             "hosts.host-a.enabled",
         ),
+        // under 18 a view tab's host chip does not fit its cell
+        (r#"{"bar":{"cell_min":17}}"#, "bar.cell_min"),
         (r#"{"poll":{"interval_ms":499}}"#, "poll.interval_ms"),
         (r#"{"poll":{"interval_ms":-1}}"#, "poll.interval_ms"),
         (r#"{"poll":{"interval_ms":2000.0}}"#, "poll.interval_ms"),

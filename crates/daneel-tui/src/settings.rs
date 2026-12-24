@@ -614,8 +614,9 @@ impl Settings {
     }
 
     /// Every token's own value, pending included, in one pass over the fields and the pending changes.
-    pub fn own_tokens(&self) -> [Option<OwnToken>; 20] {
-        let mut out: [Option<OwnToken>; 20] = Default::default();
+    pub fn own_tokens(&self) -> [Option<OwnToken>; daneel_core::theme::TOKENS.len()] {
+        let mut out: [Option<OwnToken>; daneel_core::theme::TOKENS.len()] =
+            [const { None }; daneel_core::theme::TOKENS.len()];
         let at = |key: &str| {
             let t = key.strip_prefix(TOKEN_PREFIX)?;
             daneel_core::theme::TOKENS.iter().position(|x| *x == t)
@@ -6009,7 +6010,7 @@ pub(crate) mod tests {
         assert_eq!(s.token_at(), Some("ground"));
         assert!(s.current().is_none(), "ground has no field yet");
         s.key(Key::End);
-        assert_eq!(s.token_at(), Some("line"));
+        assert_eq!(s.token_at(), Some("group_8"));
         // a search lists fields as rows, no table
         s.key(Key::Char('/'));
         for c in "tokens".chars() {

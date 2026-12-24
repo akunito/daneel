@@ -1,0 +1,20 @@
+ 0 shell                     1 alpha                   ▸ 2 bravo                   ! 3 charlie                 ▸|
+ 4 delta                   ▸ 5 echo                    ✓ 6 foxtrot                 ▸                              |
+ prefix g daneel · prefix a next daneel ?      │daneel is not running                                                 |
+
+abcccccccccccccccccccccccccccbbdeeeeeeeeeeeeeeeeeeeeeeeeeefdddeeeeeeeeeeeeeeeeeeeeeeeeeegdddeeeeeeeeeeeeeeeeeeeeeeeeeefd|
+adeeeeeeeeeeeeeeeeeeeeeeeeeefdddhhhhhhhhhhhhhhhhhhhhhhhhhhidddeeeeeeeeeeeeeeeeeeeeeeeeeefdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|
+ajjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjakllllllllkaaaaaajjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj|
+
+a: fg=#c9d1dc bg=#1b2029
+b: fg=#82aaff bg=#1b2029
+c: fg=#14181f bg=#82aaff bold
+d: fg=#262c37 bg=#1b2029
+e: fg=#c9d1dc bg=#262c37
+f: fg=#949dad bg=#262c37
+g: fg=#14181f bg=#ff9e64 bold
+h: fg=#c9d1dc bg=#262c37 bold
+i: fg=#8fd18b bg=#262c37 bold
+j: fg=#949dad bg=#1b2029
+k: fg=#2b2342 bg=#1b2029
+l: fg=#949dad bg=#2b2342

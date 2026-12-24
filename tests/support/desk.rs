@@ -28,6 +28,14 @@ pub fn desk(name: &str) -> Option<Desk> {
     let here = Server::start(&format!("{name}-in"));
     here.ok(&["set-option", "-g", "default-shell", "/bin/sh"]);
     here.ok(&["source-file", conf.to_str().expect("UTF-8")]);
+    // the bar's layout and `group` by this build: the configuration's own daneel may be a stub, and without a layout no tab is named
+    let daneel = env!("CARGO_BIN_EXE_daneel");
+    for (option, verb) in [
+        ("@daneel_rows", "bar layout"),
+        ("@daneel_group_cmd", "group"),
+    ] {
+        here.ok(&["set-option", "-g", option, &format!("'{daneel}' {verb}")]);
+    }
     here.ok(&["set-option", "-g", "prefix", "C-b"]);
     let out = Server::start(&format!("{name}-out"));
     out.ok(&["resize-window", "-t", "lab:0", "-x", "120", "-y", "40"]);
@@ -147,6 +155,14 @@ impl Desk {
         self.out.press_when("lab:0", READY, &["-l", &click]);
     }
 
+    /// A notch of the wheel there.
+    #[allow(dead_code, reason = "used by some of the files that include this one")]
+    pub fn wheel(&self, x: usize, y: usize, up: bool) {
+        let button = if up { 64 } else { 65 };
+        self.out
+            .press_when("lab:0", READY, &["-l", &format!("\x1b[<{button};{x};{y}M")]);
+    }
+
     pub fn click(&self, item: &str, dx: usize) {
         self.click_slipping(item, dx, 0);
     }
@@ -220,10 +236,13 @@ impl Desk {
     pub fn drag(&self, from: (usize, usize), by: &[(usize, usize)]) {
         std::thread::sleep(Duration::from_millis(350)); // sleep: tmux takes a second press within 300 ms for a double click, and has no option for it
         let (x, y) = from;
-        let to = |keys: String| self.out.press_when("lab:0", READY, &["-l", &keys]);
-        to(format!("\x1b[<0;{x};{y}M"));
-        for (right, up) in by {
-            to(format!("\x1b[<32;{};{}M", x + right, y - up));
+        self.out
+            .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{x};{y}M")]);
+        // the first move waits for the bar as it was; the next ones for the drag's own words (`esc cancels`, `… the bar cancels`), which may stand where READY was
+        for (n, (right, up)) in by.iter().enumerate() {
+            let moved = format!("\x1b[<32;{};{}M", x + right, y - up);
+            let drawn = if n == 0 { READY } else { "cancels" };
+            self.out.press_when("lab:0", drawn, &["-l", &moved]);
         }
     }
 

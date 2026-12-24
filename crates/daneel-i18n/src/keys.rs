@@ -145,8 +145,18 @@ crate::texts! {
     EXPORT_DIR = "where exports go: an absolute path or one under ~/, made only yours", "adónde van las exportaciones: una ruta absoluta o una bajo ~/, hecha solo tuya", "dokąd trafiają eksporty: ścieżka bezwzględna albo pod ~/, dostępna tylko dla ciebie";
     /// settings: what an unset export.dir amounts to
     EXPORT_DIR_UNSET = "daneel in the downloads folder", "daneel en la carpeta de descargas", "daneel w folderze Pobrane";
-    /// settings, bar: how many lines of tabs the bar may take; the last of them scrolls
-    BAR_ROWS_MAX = "how many lines of tabs the bar may take; the last of them scrolls", "cuántas líneas de pestañas puede ocupar la barra; la última se desplaza", "ile linii kart może zająć pasek; ostatnia się przewija";
+    /// settings, bar: how many lines of tabs the bar may take; the wheel on the bar scrolls the rest
+    BAR_ROWS_MAX = "how many lines of tabs the bar may take; the wheel scrolls the rest", "cuántas líneas de pestañas puede ocupar la barra; la rueda desplaza el resto", "ile linii kart może zająć pasek; resztę przewija kółko";
+    /// settings, bar: how the groups of tabs are drawn: the name at the left, on a line of its own, or not at all
+    BAR_GROUPS = "where a group of tabs is named: at its left (side), on a line of its own (header), or nowhere (off)", "dónde se nombra un grupo de pestañas: a su izquierda (side), en una línea propia (header) o en ningún sitio (off)", "gdzie widać nazwę grupy kart: z lewej (side), w osobnej linii (header) albo nigdzie (off)";
+    /// settings, bar: the least width of a tab's cell; the columns follow from it
+    BAR_CELL_MIN = "the least width of a tab, in cells; as many columns as fit", "el ancho mínimo de una pestaña, en celdas; tantas columnas como quepan", "najmniejsza szerokość karty w komórkach; tyle kolumn, ile się zmieści";
+    /// settings, bar: how a tab of a group is coloured
+    BAR_PILL_STYLE = "how a tab shows its group's colour: not (neutral), filled, at its ends (border); bare draws no ends", "cómo muestra una pestaña el color de su grupo: de ninguna forma (neutral), rellena o en los bordes (border); bare no dibuja bordes", "jak karta pokazuje kolor grupy: wcale (neutral), wypełniona, na końcach (border); bare nie rysuje końców";
+    /// settings, bar: a tint under a whole group
+    BAR_GROUP_BACKGROUND = "a tint of its colour under a whole group", "un tinte de su color bajo todo el grupo", "odcień koloru pod całą grupą";
+    /// settings, bar: a contour around a group; only the pictures drawn under the text have one
+    BAR_GROUP_BORDER = "a contour around each group, where the bar has pictures; text has none", "un contorno en torno a cada grupo, donde la barra tenga imágenes; el texto no lo tiene", "obwódka wokół każdej grupy, gdy pasek ma obrazki; w tekście jej nie ma";
     /// settings, bar: the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)
     BAR_COUNTS_FIXED = "the counts take their 15 columns always, so nothing after them moves; false: as wide as their text (the lines are laid out for 15 either way)", "los recuentos ocupan siempre sus 15 columnas, para que nada detrás se mueva; false: tan anchos como su texto (las líneas se maquetan para 15 de todas formas)", "liczniki zawsze zajmują swoje 15 kolumn, by nic za nimi się nie przesuwało; false: tak szerokie jak ich tekst (linie i tak są rozplanowane na 15)";
     /// settings, bar: while prefix is held the first line of the bar says what comes next
@@ -267,6 +277,10 @@ crate::texts! {
     THEME_TOKENS_LINE = "rules; not contrast-checked, it is no ground for text", "líneas; sin comprobación de contraste, no es fondo para texto", "linie; bez sprawdzania kontrastu, to nie tło dla tekstu";
     /// settings: what an unset theme.tokens.line amounts to
     THEME_TOKENS_LINE_UNSET = "the theme's", "el del tema", "z motywu";
+    /// settings, theme: the colour of a group of tabs in the bar, one of eight, given automatically or chosen
+    THEME_TOKENS_GROUP = "a colour of the bar's groups of tabs", "un color de los grupos de pestañas de la barra", "kolor grup kart na pasku";
+    /// settings: what an unset theme.tokens.group_N amounts to
+    THEME_TOKENS_GROUP_UNSET = "the theme's", "el del tema", "z motywu";
     /// settings, notify: where what waits for you is said: the toast on the hosts line, the desktop's notification (notify-send); none: neither
     NOTIFY_PROVIDERS = "where what waits for you is said: the toast on the hosts line, the desktop's notification (notify-send); none: neither", "dónde se dice lo que te espera: el aviso en la línea de equipos, la notificación del escritorio (notify-send); none: ninguno", "gdzie mówi się to, co na ciebie czeka: komunikat na linii komputerów, powiadomienie pulpitu (notify-send); none: żadne";
     /// settings, notify: what is said outside tmux; done only when no client shows that window

@@ -38,6 +38,26 @@ daneel-lab = { path = "../daneel-lab" }
 
 # Here and not in daneel-lab: only a package's own tests get the path of its binaries.
 [[test]]
+name = "kill"
+path = "../../tests/kill.rs"
+required-features = ["client"]
+
+[[test]]
+name = "bar_words"
+path = "../../tests/bar_words.rs"
+required-features = ["client"]
+
+[[test]]
+name = "menu_clicks"
+path = "../../tests/menu_clicks.rs"
+required-features = ["client"]
+
+[[test]]
+name = "bar_grid"
+path = "../../tests/bar_grid.rs"
+required-features = ["client"]
+
+[[test]]
 name = "continue_tab"
 path = "../../tests/continue_tab.rs"
 required-features = ["client"]

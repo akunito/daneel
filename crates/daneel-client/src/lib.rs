@@ -11,6 +11,7 @@
 
 pub mod again;
 mod bar;
+pub mod bar_layout;
 pub mod clock;
 pub mod continue_here;
 mod desktop;
@@ -21,6 +22,7 @@ pub mod fix;
 pub mod folder;
 #[cfg(test)]
 mod folder_rules;
+pub mod grid;
 pub mod group;
 pub mod lang;
 mod line;

@@ -1549,7 +1549,10 @@ fn the_line_is_only_as_good_as_its_service() {
     daneel_lab::write_program(&layout, &format!("#!/bin/sh\necho >>{}\n", ran.display()));
     let layout = layout.to_str().unwrap();
     l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows", layout]);
-    l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows_at", "3"]);
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "@daneel_rows_at", "3/24/side"],
+    );
     let runs = || std::fs::read_to_string(&ran).map_or(0, |t| t.lines().count());
     let s = l.service();
     l.both_show("!1");
@@ -1558,7 +1561,10 @@ fn the_line_is_only_as_good_as_its_service() {
         std::thread::sleep(Duration::from_millis(50)); // sleep: run-shell -b runs it after the push returned
     }
     assert!(runs() > 0, "the layout was not run again for 3 → 4");
-    l.h.tmux("host-c", &["set-option", "-g", "@daneel_rows_at", "4"]);
+    l.h.tmux(
+        "host-c",
+        &["set-option", "-g", "@daneel_rows_at", "4/24/side"],
+    );
     std::thread::sleep(Duration::from_millis(300)); // sleep: a run of a push before it ends
     let settled = runs();
     // What the tmux side reads of the settings comes with the line (snooze.minutes, bar.ctx.*; here their defaults).
@@ -4182,7 +4188,7 @@ fn a_host_hidden_from_one_bar() {
     // a stand-in for the bar's layout script, which `hide` and `show` run; @daneel_rows_at at bar.rows_max, or the service would run it too
     let ran = l.h.path("rows-ran");
     let layout = format!("echo ran >>'{}'", ran.display());
-    t(&["set-option", "-g", "@daneel_rows_at", "4"]);
+    t(&["set-option", "-g", "@daneel_rows_at", "4/24/side"]);
     t(&["set-option", "-g", "@daneel_rows", &layout]);
     let layouts = |n: usize| {
         daneel_lab::until(

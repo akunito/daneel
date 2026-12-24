@@ -402,8 +402,18 @@ fn a_move_runs_the_saver_and_the_layout() {
     d.set("api", "b");
     d.done(&["group", "clear", &d.id("b")]);
     d.set("api", "b");
-    // none of those moved a tab
-    assert!(!ran.exists(), "{:?}", lines());
+    // none of those moved a tab: the grid and the save record change all the same
+    let still = [["rows a b c d e"; 3], ["save a b c d e"; 3]].concat();
+    until(
+        "the saver and the layout after a change that moves nothing",
+        Duration::from_secs(5),
+        Duration::from_millis(5),
+        || {
+            let got = lines();
+            (got == still).then_some(()).ok_or(format!("{got:?}"))
+        },
+    );
+    std::fs::remove_file(&ran).expect("remove");
     d.set("api", "d");
     until(
         "the saver and the layout after the move",
@@ -423,6 +433,45 @@ fn a_move_runs_the_saver_and_the_layout() {
     d.s.ok(&["set-option", "-gu", "@daneel_rows"]);
     d.set("api", "e");
     assert_eq!(d.tabs(), "a* b:api d:api e:api c");
+}
+
+#[test]
+fn a_fold_and_a_colour_run_the_layout() {
+    if !tmux_present() {
+        return;
+    }
+    let d = Desk::new("grpfold");
+    let ran = d.s.root().join("ran");
+    let script = d.s.root().join("rows");
+    write_program(
+        &script,
+        &format!("#!/bin/sh\necho rows >>'{}'\n", ran.display()),
+    );
+    d.s.ok(&[
+        "set-option",
+        "-g",
+        "@daneel_rows",
+        script.to_str().expect("UTF-8"),
+    ]);
+    d.set("api", "b");
+    let runs = |n: usize| {
+        until(
+            "the layout",
+            Duration::from_secs(5),
+            Duration::from_millis(5),
+            || {
+                let got = std::fs::read_to_string(&ran).unwrap_or_default();
+                (got.lines().count() == n).then_some(()).ok_or(got)
+            },
+        );
+    };
+    runs(1);
+    d.done(&["group", "fold", "api"]);
+    runs(2);
+    d.done(&["group", "unfold", "api"]);
+    runs(3);
+    d.done(&["group", "colour", "api", "3"]);
+    runs(4);
 }
 
 #[test]

@@ -5,7 +5,7 @@
 #   BAR_ON, BAR_OFF, BAR_ON_LIGHT       the lines of the bar, those that take it out, and the light theme's
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
-#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, ROWS_SCRIPT, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
+#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
 # Pairs of numbers ("X Y", a pane's place) are split on purpose: set -- $(tcell "$p").
@@ -47,9 +47,16 @@ for t in $TMUXES; do
   tm -f /dev/null new-session -d -s main /bin/sh
   tm set -g default-shell /bin/sh
   stock=$(rootKey MouseDown3Status) stockRoot=$(tm list-keys -T root)
+  stockWheel=$(tm list-keys -T root | grep -E ' Wheel(Up|Down)Status' | tr -s ' ')
   tm source-file "$BAR_ON"
   [ "$(tm list-keys -T daneel-drag | wc -l)" -gt 10 ] || { echo "$t: no drag table" >&2; exit 1; }
   [ "$(tm list-keys -T daneel-pane-drag | wc -l)" -gt 10 ] || { echo "$t: no pane drag table" >&2; exit 1; }
+  # a line with a % in it is blank past 8191 bytes (tmux's strftime, measured): every option of the drag's that #{E:} reads stays under
+  longDrag() { local o; for o in $(tm show -g | sed -n 's/^\(@daneel_drag_[a-z]*\) .*/\1/p'); do [ "$(tm show -gv "$o" | wc -c)" -lt 8191 ] || echo "$o"; done; }
+  [ -n "$(tm show -gv @daneel_drag_tab)" ] && [ -z "$(longDrag)" ] || { echo "$t: too long to be drawn: $(longDrag)" >&2; exit 1; }
+  tm set -g @daneel_drag_long "$(printf '%8200s' x)"
+  [ -n "$(longDrag)" ] || { echo "$t: an option of 8200 bytes passed the length check" >&2; exit 1; }
+  tm set -gu @daneel_drag_long
   tm show-hooks -g | grep -q 'client-detached\[12\]' || { echo "$t: no pane drag detach hook" >&2; exit 1; }
   # shown is seen (SEEN_HOOKS, tests/bar.rs drives them with clients): its three hooks, and a window that no client looks at keeps its done
   seenHooks() { tm show-hooks -g | grep -c '\[13\] if-shell -F "#{==:#{@claude},done}"'; }
@@ -80,8 +87,8 @@ for t in $TMUXES; do
   # bar.ctx.show 0 hides it. The current tab's format, expanded for an agent's pane.
   tm set -p -t main @claude ask
   ctxAt() { tm set -p -t main @claude_ctx "$1"; tm display -p -t main '#{E:window-status-current-format}'; }
-  yellow() { ctxAt "$1" | grep -qF '#[fg=#e6c07b]#[bold] ctx '"$1"; }
-  ctxAt 84 | grep -qF ' ctx 84' || { echo "$t: no ctx" >&2; exit 1; }
+  yellow() { ctxAt "$1" | grep -qF '#[fg=#e6c07b]#[bold] ctx  '"$1"; } # the number is padded to 3 columns
+  ctxAt 84 | grep -qF ' ctx  84' || { echo "$t: no ctx" >&2; exit 1; }
   if yellow 84; then echo "$t: 84 is yellow" >&2; exit 1; fi
   yellow 85 || { echo "$t: 85 is not yellow" >&2; exit 1; }
   tm set-environment -gh DANEEL_CTX_WARN 90
@@ -217,6 +224,8 @@ for t in $TMUXES; do
   # esc cancels a drag (letter table, board 19): Escape in the drag's table ends it. 3.7b: `list-keys -T TABLE KEY` prints nothing
   tm list-keys -T daneel-drag | grep -E ' Escape +' | grep -q 'set-environment -gu DND_S' || { echo "$t: Escape does not end a drag" >&2; exit 1; }
   [ -n "$(tm show -gqv @daneel_rows)" ] || { echo "$t: no @daneel_rows for the service" >&2; exit 1; }
+  # the layout's own command, for the runs by hand below
+  layoutCmd=$(tm show -gqv @daneel_rows)
   [ "$(tm show -gqv @daneel_save)" = /bin/daneel-save-probe ] || { echo "$t: no @daneel_save for daneel group set" >&2; exit 1; }
   tm set -g @daneel_rows_at 2
   # board 21: a title row only in a window of two panes or more, not while one is zoomed (the owner's answer, 2026-12-13); the
@@ -302,7 +311,56 @@ for t in $TMUXES; do
   sleep 0.2 # sleep: nothing is to come
   vb=$(bs main:v); tm kill-window -t main:v; tm select-window -t main:0
   [ "$vb" != top ] || { echo "$t: with no window-linked hook a view tab still had its row: the check sees nothing" >&2; exit 1; }
+  # over the bar of before: its layout hooks on a rename and a title are window hooks, which run its own program by its path and wrote
+  # `status` over this layout's; loading takes them, and its arrows, away. The probe runs first, so that the check can fail.
+  for h in window-renamed pane-title-changed; do tm set-hook -g "${h}[14]" 'set -g @daneel_oldran 1'; done
+  tm set -g @daneel_arrow_l x; tm set -g @daneel_arrow_r x
+  tm rename-window -t main:0 old-one
+  await "the old bar's probe hook" 10 eq 1 tm show -gqv @daneel_oldran
+  tm set -gu @daneel_oldran
   tm source-file "$BAR_ON"
+  tm rename-window -t main:0 old-two; tm select-pane -t main:0.0 -T another-title
+  tm run-shell true
+  [ -z "$(tm show -gqv @daneel_oldran)" ] || { echo "$t: a hook of the bar of before still runs" >&2; exit 1; }
+  [ -z "$(tm show -gqv @daneel_arrow_l)$(tm show -gqv @daneel_arrow_r)" ] || { echo "$t: the bar of before left its arrows" >&2; exit 1; }
+  # a mark of hidden lines takes its colour from the tabs on them, as it is drawn: here one line above the shown one and one under it
+  hidden=$(tm new-window -d -P -F '#{window_id}' -t main: /bin/sh)
+  tm set -w -t main:0 @daneel_gline 1; tm set -w -t "$hidden" @daneel_gline 0
+  for o in "glines 3" "gshown 1" "bar_top 1" "ghidden_any 1"; do tm set -t main "@daneel_${o% *}" "${o#* }"; done
+  # -u: a client of no UTF-8 locale, as in this sandbox, gets the marks printed as _
+  marksNow() { "$t" -u -S "$s" display -p -t main:0 '#{E:@daneel_gmarks}'; }
+  for w in ask:ff9e64:▲1 error:f27a80:▲1 done:8fd18b:▲1 busy:e6c07b:▲1 off:949dad:▲1 ask:ff9e64:▼1 done:8fd18b:▼1; do
+    IFS=: read -r state colour mark <<<"$w"
+    at=0; [ "${mark#▲}" != "$mark" ] || at=2
+    tm set -w -t "$hidden" @daneel_gline $at; tm set -p -t "$hidden" @claude "$state"
+    marksNow | grep -qF "#[fg=#$colour]$mark" || { echo "$t: $state on the lines of $mark is not marked so: $(marksNow)" >&2; exit 1; }
+  done
+  # bar.pill.style: on a tab filled with its group's colour, name and marks in `ground` (a state's colour cannot be read there); else the
+  # state's own colour, and with border the group's on the ends. On the group's tinted line the pill is `ground`; with no tint, `pill`
+  tm set -w -t "$hidden" @daneel_gslot 1; tm set -p -t "$hidden" @claude 'done'
+  look() { tm set-environment -gh DANEEL_PILL_STYLE "$1"; "$t" -u -S "$s" display -p -t "$hidden" '#{E:window-status-format}'; }
+  for w in "neutral #[fg=#8fd18b]✓ #[fg=#14181f]" "border #[fg=#8fd18b]✓ #[fg=#7fd4d9]" "fill #[fg=#14181f]✓ #[bg=#7fd4d9]"; do
+    read -r style mark end <<<"$w"
+    got=$(look "$style")
+    { grep -qF "$mark" <<<"$got" && grep -qF "$end" <<<"$got"; } || { echo "$t: a done tab of a group, pill style $style: $got" >&2; exit 1; }
+  done
+  tm set-environment -gh DANEEL_GROUP_BG 0
+  got=$(look neutral)
+  grep -qF '#[fg=#262c37]' <<<"$got" || { echo "$t: a tab of a group with no tint has not the pill's colour: $got" >&2; exit 1; }
+  tm set-environment -gu DANEEL_GROUP_BG
+  tm set-environment -gu DANEEL_PILL_STYLE
+  # a resting tab's name: bold for done, dim for off, neither else; of another machine's tab too
+  tm set -wu -t "$hidden" @daneel_gslot
+  named() { tm set -p -t "$hidden" @claude "$1"; tm display -p -t "$hidden" '#{E:window-status-format}'; }
+  for host in "" host-a; do
+    tm set -w -t "$hidden" @daneel_host "$host"
+    named 'done' | grep -qF '#[fg=#c9d1dc]#[bold]' || { echo "$t: host [$host]: a done tab's name is not bold: $(named 'done')" >&2; exit 1; }
+    named off | grep -qF '#[fg=#c9d1dc]#[fg=#949dad]' || { echo "$t: host [$host]: an off tab's name is not dim: $(named off)" >&2; exit 1; }
+    named busy | grep -qE '#\[fg=#c9d1dc\]#\[(bold|fg=#949dad)\]' && { echo "$t: host [$host]: a busy tab's name is styled: $(named busy)" >&2; exit 1; }
+  done
+  tm kill-window -t "$hidden"
+  tm set -wu -t main:0 @daneel_gline
+  for o in glines gshown bar_top ghidden_any; do tm set -u -t main "@daneel_$o"; done
   # Respawn (the tab menu) leaves one pane and fires no hook (measured): the item turns the row off
   grep -qF 'respawn-window -k -t "#{DANEEL_TAB}" ; set -w -t "#{DANEEL_TAB}" pane-border-status off' "$TAB_MENU" || { echo "$t: Respawn leaves the title row" >&2; exit 1; }
   tm split-window -d -t main:0 /bin/sh
@@ -361,13 +419,15 @@ for t in $TMUXES; do
   [ -n "$(tm show -w -t main:0 pane-border-status 2>/dev/null)" ] || { echo "$t: a window's option left passed the check" >&2; exit 1; }
   tm set -uw -t main:0 pane-border-status
   # nothing in the hidden environment, nor of the layout on a session (what a service pushed: set here by hand)
-  for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen; do tm set -t main @$o 1; done; tm set -t main @hint mine
-  traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; }
+  for v in COUNTS UNTIL ROWS_MAX HIDDEN; do tm set-environment -gh DANEEL_$v 1; done; for o in daneel_hint daneel_room daneel_nrows away away_since away_before away_gen daneel_glines daneel_bar_top daneel_l0 daneel_ggeom; do tm set -t main @$o 1; done; tm set -t main @hint mine
+  tm set -w -t main:0 @daneel_gline 1; tm set -w -t main:0 @daneel_gct 1
+  traces() { tm show-environment -gh | grep '^DANEEL_' || true; tm show -t main | grep -E '^@(daneel_|away)' || true; tm show -w -t main:0 | grep -E '^@daneel_g' || true; }
   [ "$(traces | wc -l)" -ge 11 ] || { echo "$t: the traces set by hand are not seen" >&2; exit 1; }
   tm source-file "$BAR_OFF"; [ -z "$(traces)" ] || { echo "$t: the undo left:" >&2; traces >&2; exit 1; }
   [ "$(tm show -qv -t main @hint)" = mine ] || { echo "$t: the undo took a person's own @hint" >&2; exit 1; }
   [ -z "$(tm show -gqv @daneel_rows)$(tm show -gqv @daneel_rows_at)" ] || { echo "$t: the undo left the layout's options" >&2; exit 1; }
   # and every global option of the bar's (audit D3a: undrag was checked for two)
+  { [ "$(tm list-keys -T root | grep -E ' Wheel(Up|Down)Status' | tr -s ' ')" = "$stockWheel" ]; } || { echo "$t: the undo did not put tmux's wheel back" >&2; exit 1; }
   ! tm list-keys -T root | grep -qE ' Mouse(Down|Up)3StatusDefault | MouseUp3Status ' || { echo "$t: the undo left a right-click binding" >&2; exit 1; }
   left=$(tm show -g | grep -E '^@daneel_' || true)
   [ -z "$left" ] || { echo "$t: the undo left: $left" >&2; exit 1; }
@@ -409,55 +469,96 @@ for t in $TMUXES; do
   redraw() { ti refresh-client -S -t "$c"; ti display -p '' >/dev/null; }
   client() { ti display -p -c "$c" "#{client_$1}"; }
   clients() { ti list-clients | wc -l; }
-  rowset() { ti list-windows -t main -F '#{@row}' | tr '\n' ' '; }
-  laid() { await "rows $1" 10 eq "$1" rowset; }
-  laid "0 0 1 1 1 1 2 2 2 2 3 3 "
-  # the layout sets @daneel_rows_at after the rows (bar.nix), so it is waited for too: read once, it raced (flake check of d5)
-  await "what the layout was for" 10 eq 4 ti show -gv @daneel_rows_at
+  lines() { ti show -qv -t main @daneel_glines; }
+  laid() { await "$1 lines of the grid" 10 eq "$1" lines; }
+  layout() { ti run-shell "#{@daneel_rows}"; }
+  # the columns of every pill's left end, a line of the screen each
+  ends() { screen | LC_ALL=C.UTF-8 awk -v l="$(printf '\356\202\266')" '/daneel / { next } { o = ""; for (i = 1; i <= length($0); i++) if (substr($0, i, 1) == l) o = o (i - 1) " "; if (o != "") print o }'; } # not the hosts line, whose chip has the same end
+  # 45 columns: one column, twelve lines, four shown
+  laid 12
+  c=$(ti list-clients -F '#{client_name}')
+  redraw; await "a pill at column 1 on each of four lines" 5 eq "$(printf '1 \n1 \n1 \n1 ')" ends
+  await "the mark of the lines below" 5 on_screen '▼8'
   # board 27's Hide from bar (D4e): views of a machine this client hides are not drawn for it and take no room in its layout
   # (own::hide's ␞PID HOST␞ records); shown again, the layout is what it was
   cpid=$(ti list-clients -F '#{client_pid}.#{client_created}')
   for w in 1 2 3 4; do ti set -w -t main:$w @daneel_host host-b; done
-  ti set-environment -gh DANEEL_HIDDEN "␞$cpid host-b␞"
-  ti run-shell "$(ti show -gv @daneel_rows)"
-  rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
-  # eight tabs left: three lines, not four
-  [ "$rows" = "0 1 2 " ] || { echo "$t: hidden views still take room: rows $rows" >&2; exit 1; }
-  c=$(ti list-clients -F '#{client_name}')
-  redraw; await "a screen without the hidden views" 5 not on_screen 'three|four'
-  cap=$("$t" -S "$o" capture-pane -p -t lab)
-  { ! printf '%s' "$cap" | grep -qE 'three|four|five' && printf '%s' "$cap" | grep -q six; } || { echo "$t: hidden views are drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+  ti set-environment -gh DANEEL_HIDDEN "␞$cpid host-b␞"; layout
+  eq 8 lines || { echo "$t: hidden views still take room: $(lines) lines" >&2; exit 1; }
   # the current tab is drawn all the same
-  ti select-window -t main:2; redraw; await "the current tab, hidden" 5 on_screen three
-  cap=$("$t" -S "$o" capture-pane -p -t lab)
-  { printf '%s' "$cap" | grep -q three && ! printf '%s' "$cap" | grep -qE 'four|five'; } || { echo "$t: the current tab, hidden, is not drawn:" >&2; printf '%s\n' "$cap" >&2; exit 1; }
+  ti select-window -t main:2; layout
+  eq 9 lines || { echo "$t: the current tab, hidden, has no line: $(lines)" >&2; exit 1; }
+  redraw; await "the current tab, hidden" 5 on_screen three
+  if on_screen 'four|five'; then echo "$t: hidden views are drawn:" >&2; screen >&2; exit 1; fi
   ti select-window -t main:0
+  # main:2 is no view here (its pane is a shell): shown, it was resized to the bar's status, and pane.nix's layout hook took the option off it
+  ti set -w -t main:2 @daneel_host host-b
   # a second client of the session, which hides nothing: one layout serves both, so the views keep their room; hidden by both, not
   "$t" -S "$o" new-window -d -t lab "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
   await "the second client" 5 eq 2 clients
-  ti run-shell "$(ti show -gv @daneel_rows)"
-  rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
-  [ "$rows" = "0 1 2 3 hr " ] || { echo "$t: a view one client hides took the room another draws it in: rows $rows" >&2; exit 1; }
+  layout; eq 12 lines || { echo "$t: a view one client hides took the room another draws it in: $(lines) lines" >&2; exit 1; }
   # the records built here: tmux writes ␞ in a -F of its own as _ in this sandbox's locale
   rec=␞; for k in $(ti list-clients -F '#{client_pid}.#{client_created}'); do rec="$rec$k host-b␞"; done
-  ti set-environment -gh DANEEL_HIDDEN "$rec"
-  ti run-shell "$(ti show -gv @daneel_rows)"
-  rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
-  [ "$rows" = "0 1 2 " ] || { echo "$t: views every client hides still take room: rows $rows" >&2; exit 1; }
+  ti set-environment -gh DANEEL_HIDDEN "$rec"; layout
+  eq 8 lines || { echo "$t: views every client hides still take room: $(lines) lines" >&2; exit 1; }
   "$t" -S "$o" kill-window -t lab:1
   await "the second client's end" 5 eq 1 clients
-  ti set-environment -gh DANEEL_HIDDEN "␞1 host-b␞"
-  ti run-shell "$(ti show -gv @daneel_rows)"
-  rows=$(ti list-windows -t main -F '#{@row}' | sort -u | tr '\n' ' ')
-  # the views drawn, with their host tags: wider than the tabs were (four lines and a scroll at 45 columns)
-  [ "$rows" = "0 1 2 3 hr " ] || { echo "$t: another client's record hid views from this one: rows $rows" >&2; exit 1; }
+  ti set-environment -gh DANEEL_HIDDEN "␞1 host-b␞"; layout
+  eq 12 lines || { echo "$t: another client's record hid views from this one: $(lines) lines" >&2; exit 1; }
   ti set-environment -gu DANEEL_HIDDEN; for w in 1 2 3 4; do ti set -wu -t main:$w @daneel_host; done
-  ti run-shell "$(ti show -gv @daneel_rows)"
-  laid "0 0 1 1 1 1 2 2 2 2 3 3 "
+  # bar.rows_max 2: two lines of tabs and the machines', the rest behind the mark. The service's `if -F` (bar.rs, the same text) lays it out
   ti set-environment -gh DANEEL_ROWS_MAX 2
-  ti if-shell -F "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}}}" 'run-shell -b "#{@daneel_rows}"'
-  laid "0 0 1 1 1 hr hr hr hr hr hr hr "
-  await "the arrow on the second line" 5 on_screen 'five.*›'
+  ti if-shell -F "#{&&:#{@daneel_rows},#{!=:#{@daneel_rows_at},#{DANEEL_ROWS_MAX}/#{DANEEL_CELL_MIN}/#{DANEEL_BAR_GROUPS}}}" 'run-shell -b "#{@daneel_rows}"'
+  shownLines() { ti show -qv -t main @daneel_gshown; }
+  await "two lines shown" 10 eq 2 shownLines
+  eq 3 ti display -p -t main '#{status}' || { echo "$t: rows_max 2 has a status of $was" >&2; exit 1; }
+  redraw; await "ten lines behind the mark" 5 on_screen '▼10'
+  # the wheel's own commands (bar.nix scrolled), as its binding has them: a line down, then up; never past an end
+  notch() { # KEY
+    ti list-keys -T root | grep -E " $1 " | sed -E "s/^bind-key +-T root +$1 +//" >"$TMPDIR/notch.conf"
+    ti source-file -t main "$TMPDIR/notch.conf"
+  }
+  notch WheelDownStatus; eq 1 ti show -qv -t main @daneel_bar_top || { echo "$t: a notch down: top $was" >&2; exit 1; }
+  redraw; await "one line down" 5 on_screen '▲1'
+  if on_screen ' one '; then echo "$t: the first line is still shown:" >&2; screen >&2; exit 1; fi
+  notch WheelUpStatus; notch WheelUpStatus; eq 0 ti show -qv -t main @daneel_bar_top || { echo "$t: up past the top: $was" >&2; exit 1; }
+  ti set-environment -gu DANEEL_ROWS_MAX
+  # two clients of one session, 45 and 120 columns: the layout is for the one used last (client_activity counts seconds)
+  layout; laid 12
+  "$t" -S "$o" new-window -d -t lab "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
+  "$t" -S "$o" resize-window -t lab:1 -x 120
+  await "the second client" 5 eq 2 clients
+  typed() {
+    sleep 1.1 # sleep: client_activity counts seconds, and this key must be in a later one than the other client's last
+    "$t" -S "$o" send-keys -t "lab:$1" Space
+    sleep 0.1 # sleep: the key's way through the outer tmux to the inner one, which says nothing when it has it
+    layout
+  }
+  typed 1; eq 3 lines || { echo "$t: typed into the client of 120 columns, the layout is not its: $(lines) lines" >&2; exit 1; }
+  typed 0; eq 12 lines || { echo "$t: typed into the client of 45 columns, the layout is not its: $(lines) lines" >&2; exit 1; }
+  "$t" -S "$o" kill-window -t lab:1
+  await "the second client's end" 5 eq 1 clients
+  # 120 columns, the three forms, with groups: every pill's left end is 1 + side + k (cell + 1)
+  "$t" -S "$o" resize-window -t lab -x 120
+  await "120 columns" 5 eq 120 client width
+  for w in 1 2 3 4 5; do ti set -w -t main:$w @daneel_group api; done
+  for w in 6 7; do ti set -w -t main:$w @daneel_group 'web app'; done
+  # form: side column, cell, lines. Side: "web app" is 7, the column 10; header: a line more a group
+  for case in side:10:26:5 header:0:29:7 off:0:29:3; do
+    IFS=: read -r form side cell count <<<"$case"
+    ti set-environment -gh DANEEL_BAR_GROUPS "$form"; layout
+    got="$(ti show -qv -t main @daneel_gside) $(ti show -qv -t main @daneel_gcell) $(lines)"
+    [ "$got" = "$side $cell $count" ] || { echo "$t: the form $form: side, cell, lines $got, not $side $cell $count" >&2; exit 1; }
+    redraw
+    want=$(for k in 0 1 2 3; do printf '%s\n' $((1 + side + k * (cell + 1))); done | tr '\n' ' ')
+    evenly() { ends | { bad=0; while read -r line; do for x in $line; do case " $want" in *" $x "*) ;; *) bad=1 ;; esac; done; done; [ $bad = 0 ]; } && [ "$(ends | wc -l)" -ge 3 ]; }
+    await "pills in the form $form's columns ($want)" 5 evenly
+  done
+  ti set-environment -gu DANEEL_BAR_GROUPS
+  for w in 1 2 3 4 5 6 7; do ti set -wu -t main:$w @daneel_group; done
+  "$t" -S "$o" resize-window -t lab -x 45
+  await "45 columns again" 5 eq 45 client width; layout
+  ti set-environment -gh DANEEL_ROWS_MAX 2; layout
   # board 22 "Cancel": Esc in a lifted drag says "cancelled" on line 0's right for 1 s; with nothing lifted, nothing
   # room for it on line 0: a wider client, laid out again (line 0's #() at the redraw)
   "$t" -S "$o" resize-window -t lab -x 140
@@ -1016,8 +1117,7 @@ for t in $TMUXES; do
   # in it is at least 4.5:1 on its ground (WCAG 2 AA), as the tmux client draws it (capture-pane -e of a client with RGB, so the
   # colours are the theme's and not the 256 nearest). A run with the terminal's own colours (the pane's shell) is not the bar's.
   # And every colour is one of that theme's: a dark pill on a light bar reads well and is still wrong (hand check F4). Both lines of
-  # the bar, without a service: the second (the hosts line) comes about a second after the first, when tmux-status-rows has counted
-  # the rows. Red on the light palette with its text made its status colour, and on the light bar held to the dark theme's colours.
+  # the bar, without a service: the second (the hosts line) may come after the first, so both are waited for. Red on the light palette with its text made its status colour, and on the light bar held to the dark theme's colours.
   drawn() { # CONF THEME'S-COLOURS
     ci=$TMPDIR/ci co=$TMPDIR/co; tc() { "$t" -S "$ci" "$@"; }
     tc -f /dev/null new-session -d -s main -n one -x 140 -y 10 /bin/sh; tc set -g default-shell /bin/sh
@@ -1026,8 +1126,8 @@ for t in $TMUXES; do
     printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/co.conf"
     "$t" -S "$co" -f "$TMPDIR/co.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ci attach -t main"
     for i in $(seq 200); do
-      "$t" -S "$co" capture-pane -p -t lab >"$TMPDIR/plain"; grep -q ' two' "$TMPDIR/plain" && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' "$TMPDIR/plain" && grep -q ' two.*prefix g daneel · prefix a next' "$TMPDIR/plain" && break
-      [ "$i" -lt 200 ] || { echo "the bar never drew its two lines, with the hint at the end of the first:"; cat "$TMPDIR/plain"; return; }
+      "$t" -S "$co" capture-pane -p -t lab >"$TMPDIR/plain"; grep -q ' two' "$TMPDIR/plain" && grep -q 'daneel is not running .*[0-9][0-9]:[0-9][0-9]' "$TMPDIR/plain" && grep -q 'prefix g daneel · prefix a next .*daneel is not running' "$TMPDIR/plain" && break
+      [ "$i" -lt 200 ] || { echo "the bar never drew its two lines, with the hint on the second:"; cat "$TMPDIR/plain"; return; }
       sleep 0.05 # sleep: this loop's step (a function whose words are read: it cannot end the check)
     done
     "$t" -S "$co" capture-pane -e -p -t lab >"$TMPDIR/drawn"
@@ -1082,7 +1182,7 @@ for t in $TMUXES; do
   { cat "$BAR_OFF"; for n in 0 1 2 3 4; do echo "set -gu 'status-format[$n]'"; done; } >"$TMPDIR/off-then-formats.conf"
   printf 'set -g status off\nset -g default-shell /bin/sh\n' >"$TMPDIR/uo.conf"
   "$t" -S "$uo" -f "$TMPDIR/uo.conf" new-session -d -s lab -x 140 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $ui attach -t main"
-  left() { { tu show -t main; tu show -g; } | grep -E '^@(daneel_(hint|room|nrows|rows_at)|hint|room) ' || true; }
+  left() { { tu show -t main; tu show -g; tu show -w -t main:0; } | grep -E '^@(daneel_(glines|gline|ggeom|l0|rows_at)|hint|room) ' || true; }
   # the client may not be there yet
   ran() { [ -n "$(left)" ] || { tu refresh-client -S -t "$(tu list-clients -F '#{client_name}')" 2>/dev/null || true; false; }; }
   for i in 1 2 3 4 5; do
@@ -1095,7 +1195,7 @@ for t in $TMUXES; do
     tu source-file "$BAR_OFF"; eq "/ bottom/ " borders || { echo "$t: after the undo ($i) once more: $was" >&2; exit 1; }
     # and one started after it (a hook that was on its way) writes nothing at all
     # (@row is the configuration's own layout's too, so it is only looked at here); and one of the away script's
-    tu set -uw -t main:0 @row; TMUX=$ui,1,0 "$ROWS_SCRIPT"; [ -z "$(tu show -wqv -t main:0 @row)" ] || { echo "$t: a layout run after the undo wrote @row" >&2; exit 1; }
+    TMUX=$ui,1,0 sh -c "$layoutCmd"; [ -z "$(tu show -wqv -t main:0 @daneel_gline)" ] || { echo "$t: a layout run after the undo wrote @daneel_gline" >&2; exit 1; }
     for dir in out in; do TMUX=$ui,1,0 "$AWAY_SCRIPT" $dir "$(tu display -p -t main '#{s/[$]//:session_id}')"
       [ -z "$(tu show -t main | grep '^@away' || true)" ] || { echo "$t: the away script ($dir) wrote after the undo" >&2; exit 1; }
     done
@@ -1117,9 +1217,8 @@ for t in $TMUXES; do
   tu source-file "$BAR_ON"; tu source-file "$BAR_ON"; eq "off/- off/- " borders || { echo "$t: over an older Daneel: $was" >&2; exit 1; }
   tu source-file "$BAR_OFF"; eq "/ / " borders || { echo "$t: the undo over an older Daneel left $was" >&2; exit 1; }
   # a rows_max that is no number is the default, not a bar without a layout
-  tu source-file "$BAR_ON"; tu set-environment -gh DANEEL_ROWS_MAX "2 3"; tu set -qu -t main @daneel_nrows; TMUX=$ui,1,0 "$ROWS_SCRIPT"
-  [ -n "$(tu show -qv -t main @daneel_nrows)" ] || { echo "$t: rows_max '2 3' stopped the layout" >&2; exit 1; }
-  eq 4 tu show -gv @daneel_rows_at || { echo "$t: rows_max '2 3' laid out for $(tu show -gv @daneel_rows_at), not the default" >&2; exit 1; }
+  tu source-file "$BAR_ON"; tu set-environment -gh DANEEL_ROWS_MAX "2 3"; tu set -qu -t main @daneel_gshown; TMUX=$ui,1,0 sh -c "$layoutCmd"
+  [ -n "$(tu show -qv -t main @daneel_gshown)" ] || { echo "$t: rows_max '2 3' stopped the layout" >&2; exit 1; }
   # what the away script writes goes in tmux's own if: between a question of the script's and its write the undo may come (17 of 60 with the
   # undo 0 to 40 ms after a focus; audit). A race, so it is the text that is looked at.
   [ "$(grep -c "if -F '#{@daneel_rows}' " "$AWAY_SCRIPT")" = 2 ] || { echo "$t: the away script writes without asking in the same command" >&2; exit 1; }
@@ -1136,12 +1235,15 @@ for t in $TMUXES; do
   printf 'set -g status off\nset -g default-shell /bin/sh\nset -g remain-on-exit on\n' >"$TMPDIR/ho.conf" # a client that detaches: attached again below
   "$t" -S "$ho" -f "$TMPDIR/ho.conf" new-session -d -s lab -x 120 -y 12 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $hi attach -t main"
   await "a client" 5 not eq "" th list-clients -F x
-  hint() { th display -p -t main '#{@daneel_hint} #{@daneel_room}'; }
+  # what a layout leaves: where every pill is
+  hint() { th show -qv -t main @daneel_ggeom; }
   # the layout's own answer, from a run by hand: what the hooks must have come to
-  run() { TMUX=$hi,1,0 "$ROWS_SCRIPT"; }
-  fresh() { await "the layout after $1" 5 eq "$2" hint; run; eq "$2" hint || { echo "$t: after $1 a run by hand says $was" >&2; exit 1; }; }
+  run() { TMUX=$hi,1,0 sh -c "$layoutCmd"; }
+  # HOOK: its event changes the layout; a run by hand after it says nothing else
+  changed() { [ "$(hint)" != "$1" ]; }
+  settled() { local now; now=$(hint); run; eq "$now" hint || { echo "$t: after $1 a run by hand says $was, not $now" >&2; exit 1; }; }
   stale() { sleep 1; eq "$2" hint || { echo "$t: $1 laid out all the same ($was): the check sees nothing" >&2; exit 1; }; } # sleep: a hook's run would have ended
-  all="client-attached client-resized client-session-changed pane-title-changed window-linked window-renamed window-unlinked"
+  all="client-attached client-resized client-session-changed window-linked window-unlinked"
   hooked() { { th show-hooks -g; th show-hooks -gw; } | sed -n 's/\[14\] .*//p' | sort | tr '\n' ' '; }
   eq "$all " hooked || { echo "$t: the layout's hooks are $was" >&2; exit 1; }
   # arm HOOK...: those hooks of the layout's alone, their lines as BAR_ON has them
@@ -1175,60 +1277,43 @@ for t in $TMUXES; do
   }
   ev_client_attached() { "$t" -S "$ho" respawn-window -k -t lab "$attach"; await "a client again" 5 eq main here; }
   back_client_attached() { th kill-window -t main:4; }
-  # HOOK BEFORE AFTER. With that hook alone armed, its event lays out: a dead one is seen where another would catch the event too. With
-  # all but it, the hint stays: an attach is a session change and a resize too, so there with none.
+  # With that hook alone armed, its event lays out: a dead one is seen where another would catch the event too. With all but it, nothing
+  # changes: an attach is a session change and a resize too, so there with none.
   hooked_by() {
-    local h=$1 f=${1//-/_} before=$2 after=$3 others="" x
+    local h=$1 f=${1//-/_} others="" x before
     for x in $all; do [ "$x" = "$h" ] || others="$others $x"; done
     [ "$h" != client-attached ] || others=""
     for x in "$h" without; do
-      arm; run; "prep_$f"; run
-      eq "$before" hint || { echo "$t: before $h's event: $was, not $before" >&2; exit 1; }
+      arm; run; "prep_$f"; run; before=$(hint)
       if [ "$x" = without ]; then
         # shellcheck disable=SC2086 # hook names, split on purpose
         arm $others; "ev_$f"; stale "without $h, its event" "$before"
       else
-        arm "$h"; "ev_$f"; fresh "$h alone" "$after"
+        arm "$h"; "ev_$f"; await "the layout after $h alone" 5 changed "$before"; settled "$h"
       fi
       arm; "back_$f"; run
-      eq "1 46" hint || { echo "$t: after $h the scene is not back: $was" >&2; exit 1; }
     done
   }
-  run; eq "1 46" hint || { echo "$t: the scene's layout is not the one it was made for: $was" >&2; exit 1; }
-  hooked_by window-linked "1 46" "0 24"
-  hooked_by window-unlinked "0 24" "1 46"
-  hooked_by window-renamed "1 46" "0 32"
-  hooked_by pane-title-changed "1 46" "0 32"
-  hooked_by client-resized "1 46" "0 26"
-  hooked_by client-session-changed "1 46" "0 24"
-  hooked_by client-attached "1 46" "0 24"
-  # a pane of here split into the view's tab, its title: no run; the view's: one. The negative: gated by the window's @daneel_host, it runs.
-  arm; own=$(th split-window -d -P -F '#{pane_id}' -t main:3 /bin/sh); th new-window -d -t main:4 -n "$long" /bin/sh
-  arm pane-title-changed
-  th select-pane -t "$own" -T mine; stale "a title of a pane of here in a view's tab" "1 46"
-  th set-hook -g 'pane-title-changed[14]' "if -F '#{@daneel_host}' 'run-shell -b $ROWS_SCRIPT'"
-  th select-pane -t "$own" -T mine2; fresh "a title, gated by the window" "0 24"
-  arm; th kill-pane -t "$own"; th kill-window -t main:4; run; eq "1 46" hint || { echo "$t: after the split the scene is not back: $was" >&2; exit 1; }
-  # session-window-changed (scrollHook): an agent's tab made current takes its chip's room, a view hidden here is drawn
-  th rename-window -t main:2 bbbbbbb; th set -p -t main:2 @claude busy; th set -p -t main:2 @claude_ctx 50; run
-  eq "1 40" hint || { echo "$t: an agent's tab that is not current: $was" >&2; exit 1; }
-  th select-window -t main:2; fresh "a select of an agent's tab" "0 29"
-  # the chip's room is the same whatever @claude_ctx holds, none where the chip is off; the chip is no wider
-  chip() { th display -p -t main:2 '#{T:window-status-current-format}' | sed 's/#\[[^]]*\]//g' | LC_ALL=C.UTF-8 wc -m; }
-  th set -pu -t main:2 @claude_ctx; run; eq "0 29" hint || { echo "$t: no room for a chip that is yet to come: $was" >&2; exit 1; }
-  bare=$(chip)
-  th set -p -t main:2 @claude_ctx 100; run; eq "0 29" hint || { echo "$t: the room at ctx 100: $was" >&2; exit 1; }
-  [ $(( $(chip) - bare )) = 11 ] || { echo "$t: the chip at 100 is $(( $(chip) - bare )) columns, not the 11 kept for it" >&2; exit 1; }
-  th set-environment -gh DANEEL_CTX_SHOW 0; run; eq "1 40" hint || { echo "$t: room kept for a chip that is off: $was" >&2; exit 1; }
-  th set-environment -gu DANEEL_CTX_SHOW
-  th select-window -t main:0; run; eq "1 40" hint || { echo "$t: back from the agent's tab: $was" >&2; exit 1; }
-  th set-hook -gu 'session-window-changed[11]'; th select-window -t main:2; stale "a select without the hook" "1 40"
+  run
+  hooked_by window-linked
+  hooked_by window-unlinked
+  hooked_by client-resized
+  hooked_by client-session-changed
+  hooked_by client-attached
+  # session-window-changed (scrollHook): the current tab's line comes into view
+  th set-hook -gu 'session-window-changed[11]'; before=$(hint)
   grep -F "set-hook -g 'session-window-changed[11]'" "$BAR_ON" >"$TMPDIR/arm.conf"; th source-file "$TMPDIR/arm.conf"
-  th select-window -t main:0; th set -pu -t main:2 @claude; th set -pu -t main:2 @claude_ctx; th rename-window -t main:2 "$long"
-  th set-environment -gh DANEEL_HIDDEN "␞$(th list-clients -F '#{client_pid}.#{client_created}') hostb␞"; run
-  hidden=$(hint); [ "${hidden%% *}" = 1 ] || { echo "$t: with the view hidden: $hidden" >&2; exit 1; }
-  th select-window -t main:3; fresh "a select of a hidden view" "0 32"
-  # all seven, and the undo leaves none
+  gcur() { th show -qv -t main @daneel_gcur; }
+  th select-window -t main:2; await "a layout for the tab now current" 5 eq "$(th display -p -t main:2 '#{window_id}')" gcur
+  # the ctx chip is 11 columns, and the name gives them up: the pill is as wide with it as without
+  chip() { th display -p -t main:2 '#{T:window-status-current-format}' | sed 's/#\[[^]]*\]//g' | LC_ALL=C.UTF-8 wc -m; }
+  th set -w -t main:2 @daneel_gcell 40; th set -w -t main:2 @daneel_gn 20; th set -p -t main:2 @claude busy; bare=$(chip)
+  for pct in 5 100; do
+    th set -p -t main:2 @claude_ctx "$pct"
+    [ "$(chip)" = "$bare" ] || { echo "$t: the pill with ctx $pct is $(chip) columns, without it $bare" >&2; exit 1; }
+  done
+  th set -pu -t main:2 @claude; th set -pu -t main:2 @claude_ctx
+  # all five, and the undo leaves none
   arm; th source-file "$BAR_ON"; eq "$all " hooked || { echo "$t: the layout's hooks, loaded again: $was" >&2; exit 1; }
   th source-file "$BAR_OFF"; eq "" hooked || { echo "$t: the undo left the layout's $was" >&2; exit 1; }
   "$t" -S "$ho" kill-server; th kill-server; rm -f "$hi" "$ho"
@@ -1268,7 +1353,9 @@ for t in $TMUXES; do
     tp -f /dev/null new-session -d -s main -x 160 -y 12 /bin/sh
     tp set -g default-shell /bin/sh; [ "$1" = stock ] || tp source-file "$BAR_ON"; tp set -g status-interval 0
     if [ "$1" = slow ]; then
-      for f in window-status-format window-status-current-format; do v=$(tp show -gv $f); tp setw -ga $f "$v"; tp setw -ga $f "$v"; done
+      # a resting tab six times (its format is short, references to options), the current one three times (strftime blanks past 8191 bytes)
+      v=$(tp show -gv window-status-format); for _ in 1 2 3 4 5; do tp setw -ga window-status-format "$v"; done
+      v=$(tp show -gv window-status-current-format); tp setw -ga window-status-current-format "$v"; tp setw -ga window-status-current-format "$v"
     fi
     for _ in $(seq 29); do tp new-window -d -t main /bin/sh; done
     "$t" -S "$o" -f "$TMPDIR/o.conf" new-session -d -s lab -x 160 -y 14 "exec env -u TMUX TERM=xterm-256color LC_ALL=C.UTF-8 $t -u -S $i attach -t main"
@@ -1277,7 +1364,23 @@ for t in $TMUXES; do
     # utime + stime: fields 14 and 15 of /proc/PID/stat, counted after the comm, which is "(tmux: server)" with a blank in it (audit
     # D3a: awk's $14+$15 were cmajflt + utime)
     cpu() { sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $12+$13}'; }
+    if [ "${3:-}" = 60 ]; then
+      for _ in $(seq 30); do tp new-window -d -t main /bin/sh; done
+    fi
+    if [ "$1" = worst ]; then
+      # what costs most: the side form, eight groups, none folded, filled pills, a state on three tabs in four, lines hidden at both ends
+      k=0; for w in $(tp list-windows -t main -F '#{window_id}'); do
+        k=$((k + 1)); [ $k -le 2 ] || tp set -w -t "$w" @daneel_group "group$((k % 8))"
+        case $((k % 4)) in 0) tp set -p -t "$w" @claude ask ;; 1) tp set -p -t "$w" @claude 'done' ;; 2) tp set -p -t "$w" @claude busy ;; esac
+      done
+      tp set-environment -gh DANEEL_PILL_STYLE fill
+    fi
     [ "$1" = stock ] || { tp run-shell "#{@daneel_rows}"; tp set-environment -gh DANEEL_FRAME 1; }
+    if [ "$1" = worst ]; then
+      # the wheel's place in the middle, so that both marks are worked out (the side form has no header: no line has a head)
+      tp set -t main @daneel_bar_top 1; for k in 0 1 2 3; do tp set -t main @daneel_l$k $((1 + k)); done
+      { [ "$(tp show -v -t main @daneel_ghidden_any)" = 1 ] && tp list-windows -t main -F '#{@daneel_gslot}' | grep -q .; } || { echo "$t: the worst case has no group or nothing hidden" >&2; return 1; }
+    fi
     pid=$(tp display -p '#{pid}') best=999999
     for _ in $(seq "$2"); do
       a=$(cpu)
@@ -1301,9 +1404,21 @@ for t in $TMUXES; do
     v=$(perf stock 1) || exit 1; [ "$v" -lt "$own" ] && own=$v
     v=$(perf slow 1) || exit 1; [ "$v" -lt "$slow" ] && slow=$v
   done
-  [ "$own" -gt 0 ] && [ $(( us * 10 )) -le $(( own * 60 )) ] || { echo "$t: a redraw of the bar costs $us µs, over 6 times tmux's own ($own)" >&2; exit 1; }
-  # and it measures the work: each tab's format three times over costs more than 1.8 times as much, and over the bound
-  [ $(( slow * 10 )) -gt $(( us * 18 )) ] && [ $(( slow * 10 )) -gt $(( own * 60 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab three times ($us once, tmux's own $own)" >&2; exit 1; }
+  # The bound is the ratio measured alone + 25 %: the grid on a laptop with nothing else running (2026-12-24, load 0.6-1.3, this check
+  # three times, each the fastest of its three rounds): 6200 µs over 1200, 6400 over 1100, 6200 over 1200; the best 5.17 times, so 6.458.
+  # A /proc tick is 10 ms over 100 frames: 100 µs a frame, so tmux's own 1100-1200 moves by a tick.
+  [ "$own" -gt 0 ] && [ $(( us * 1000 )) -le $(( own * 6458 )) ] || { echo "$t: a redraw of the bar costs $us µs, over 6.458 times tmux's own ($own)" >&2; exit 1; }
+  # And it measures the work: the tabs' formats several times over cost more than 1.8 times as much, and over the bound
+  [ $(( slow * 10 )) -gt $(( us * 18 )) ] && [ $(( slow * 1000 )) -gt $(( own * 6458 )) ] || { echo "$t: the frame-cost check measures nothing: $slow µs with each tab several times ($us once, tmux's own $own)" >&2; exit 1; }
   echo "$t: a redraw $us µs, tmux's own $own (the slowed one $slow)"
+  # the grid's worst case at 60 tabs, within the bound below of tmux's own with 60
+  worst=999999 own60=999999
+  for _ in 1 2 3; do
+    v=$(perf worst 1 60) || exit 1; [ "$v" -lt "$worst" ] && worst=$v
+    v=$(perf stock 1 60) || exit 1; [ "$v" -lt "$own60" ] && own60=$v
+  done
+  echo "$t: the grid's worst at 60 tabs: a redraw $worst µs, tmux's own $own60"
+  # measured as the bound above: 9300 µs over 1900, 2000, 1900; the best 4.65 times, so 5.813
+  [ $(( worst * 1000 )) -le $(( own60 * 5813 )) ] || { echo "$t: the worst form at 60 tabs costs $worst µs, over 5.813 times tmux's own ($own60)" >&2; exit 1; }
   echo "$t: ok"
 done

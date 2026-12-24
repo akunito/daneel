@@ -10,7 +10,7 @@ let
     lib.concatMap (
       l:
       let
-        m = builtins.match "pub const ([A-Z_]+): u32 = 0x([0-9a-f]{6});.*" l;
+        m = builtins.match "pub const ([A-Z0-9_]+): u32 = 0x([0-9a-f]{6});.*" l;
       in
       lib.optional (m != null) (lib.nameValuePair (lib.elemAt m 0) (hex (lib.elemAt m 1)))
     ) src
@@ -26,7 +26,7 @@ let
       field =
         l:
         let
-          m = builtins.match " *([a-z_]+): (0x([0-9a-f]{6})|([A-Z_]+)),.*" l;
+          m = builtins.match " *([a-z0-9_]+): (0x([0-9a-f]{6})|([A-Z0-9_]+)),.*" l;
           name = lib.elemAt m 0;
           value = if lib.elemAt m 2 != null then hex (lib.elemAt m 2) else consts.${lib.elemAt m 3};
         in
@@ -52,7 +52,26 @@ let
       tintAsks = x.tint_asks;
       tintError = x.tint_error;
       blend = [ x.blend_most x.blend_half x.blend_least ];
+      # the eight group colours by slot, and each as a tint under a group (theme.rs's GROUP_TINT and GROUP_TINT_LIGHT, chosen by its rule,
+      # which its contrast check mixes too)
+      groups = map (n: t."group_${toString n}") slots;
+      tints = map (n: mix t."group_${toString n}" t.status (if light t then groupTint "GROUP_TINT_LIGHT" else groupTint "GROUP_TINT")) slots;
     };
+  slots = lib.range 1 8;
+  groupTint = name:
+    let m = lib.findFirst (m: m != null) null (map (builtins.match "pub const ${name}: u32 = ([0-9]+);") src);
+    in assert lib.assertMsg (m != null) "theme.rs: no ${name}"; lib.toInt (builtins.head m);
+  # theme.rs's rule: the ground of the bar is brighter than its text, by the sum of the channels
+  light = t:
+    let sum = c: lib.foldl' (a: i: a + lib.fromHexString (builtins.substring i 2 c)) 0 [ 1 3 5 ];
+    in sum t.status > sum t.text;
+  # `share` percent of colour `a` over `b`, both "#rrggbb"
+  mix = a: b: share:
+    let
+      part = c: i: lib.fromHexString (builtins.substring i 2 c);
+      two = n: lib.fixedWidthString 2 "0" (lib.toLower (lib.toHexString n));
+    in
+    "#" + lib.concatMapStrings (i: two ((part a i * share + part b i * (100 - share) + 50) / 100)) [ 1 3 5 ];
   make = theme: extras: named (block theme // lib.mapAttrs (_: lib.toLower) tokens) (block extras);
   # "#rrggbb" as a terminal sequence's R;G;B (the drag's shadow is a program's output, not a tmux style)
   rgb = c: lib.concatMapStringsSep ";" (i: toString (lib.fromHexString (builtins.substring i 2 c))) [ 1 3 5 ];

@@ -194,6 +194,14 @@ fn doctor_of(full: &Config, config: &Config, runtime: Option<&Path>) -> Result<R
             );
         }
     }
+    // tmux has five status lines at most, and one is the hosts line
+    let (rows, room) = (config.bar.rows_max, crate::bar_layout::TAB_LINES);
+    if u16::from(rows) > room {
+        let _ = writeln!(
+            text,
+            "warn  bar: bar.rows_max is {rows}, and tmux has room for {room} lines of tabs: the wheel on the bar scrolls the rest"
+        );
+    }
     let data = Value::object([
         ("hosts", Value::Array(checks)),
         ("tmux_other", Value::Array(skewed)),
@@ -256,7 +264,9 @@ fn theme_low(config: &Config) -> Vec<(&'static str, &'static str, f64, String)> 
         .low()
         .into_iter()
         .map(|(ink, ground, r)| {
-            let at = [ink, ground].into_iter().find(|n| t.is_own(n));
+            let at = [ink, daneel_core::theme::token_of(ground)]
+                .into_iter()
+                .find(|n| t.is_own(n));
             let at = at.map_or_else(
                 || format!("theme.name = {}", t.name),
                 |n| format!("theme.tokens.{n}"),
@@ -273,7 +283,7 @@ fn theme_said(low: &(&str, &str, f64, String)) -> String {
         low.0,
         low.1,
         low.2,
-        daneel_core::theme::FLOOR
+        daneel_core::theme::floor_of(low.0, low.1)
     )
 }
 

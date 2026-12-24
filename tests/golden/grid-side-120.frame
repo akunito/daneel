@@ -1,0 +1,33 @@
+       0 shell                   5 echo                  ✓ 6 foxtrot               ▸                              |
+ ▾ api 1 alpha                 ▸ 2 bravo                 !                                                          |
+ ▾ web 3 charlie               ▸ 4 delta                 ▸                                                          |
+ prefix g daneel · prefix a next daneel ?      │daneel is not running                                                 |
+
+aaaaaaabcccccccccccccccccccccccccbbdeeeeeeeeeeeeeeeeeeeeeeeefdddgggggggggggggggggggggggghdiiiiiiiiiiiiiiiiiiiiiiiiiiiiii|
+jkkkkkklmmmmmmmmmmmmmmmmmmmmmmmmnlllmmmmmmmmmmmmmmmmmmmmmmmmolpppppppppppppppppppppppppppppppppppppppppppppppppppppppppp|
+qrrrrrrsmmmmmmmmmmmmmmmmmmmmmmmmnsssmmmmmmmmmmmmmmmmmmmmmmmmnstttttttttttttttttttttttttttttttttttttttttttttttttttttttttt|
+auuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuavwwwwwwwwvaaaaaauuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu|
+
+a: fg=#c9d1dc bg=#1b2029
+b: fg=#82aaff bg=#1b2029
+c: fg=#14181f bg=#82aaff bold
+d: fg=#262c37 bg=#1b2029
+e: fg=#c9d1dc bg=#262c37 bold
+f: fg=#8fd18b bg=#262c37 bold
+g: fg=#c9d1dc bg=#262c37
+h: fg=#949dad bg=#262c37
+i: bg=#1b2029
+j: fg=#c9d1dc bg=#26343c
+k: fg=#7fd4d9 bg=#26343c
+l: fg=#14181f bg=#26343c
+m: fg=#c9d1dc bg=#14181f
+n: fg=#949dad bg=#14181f
+o: fg=#14181f bg=#ff9e64 bold
+p: bg=#26343c
+q: fg=#c9d1dc bg=#342e3a
+r: fg=#ff9ec4 bg=#342e3a
+s: fg=#14181f bg=#342e3a
+t: bg=#342e3a
+u: fg=#949dad bg=#1b2029
+v: fg=#2b2342 bg=#1b2029
+w: fg=#949dad bg=#2b2342
