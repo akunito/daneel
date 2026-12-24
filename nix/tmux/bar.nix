@@ -291,7 +291,9 @@ let
   marksText = "#{?#{e|>|:#{@daneel_bar_top},0},▲#{@daneel_bar_top} ,}#{?#{e|>|:${below},0},▼${below} ,}";
   rightFixed = "#{e|+|:#{w:#{DANEEL_SELF}},#{?#{==:#{DANEEL_CLOCK},0},1,8}}";
   tight = "#{?#{@daneel_ghidden_any},#{||:#{e|<|:#{client_width},80},#{e|<|:#{client_width},#{e|+|:#{w:#{E:@daneel_gleft}},#{e|+|:#{w:${marksText}},${rightFixed}}}}},0}";
-  lead = "#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{client_prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
+  # The strip is for the prefix table alone: client_prefix is 1 in any table but the client's default one (3.8a format.c), so a held press,
+  # which is in the drag's table, showed PREFIX until the drag started.
+  lead = "#{?${drag.hinting}, ${drag.hint},#{?${drag.cancelledHere},#[fg=${dim}] cancelled,#{?#{&&:#{!=:${select.says},0},${fits selectedCols}}, ${select.text select.says},#{?#{&&:#{&&:#{==:#{client_key_table},prefix},#{!=:${pushed "KEY_STRIP" "bar.key_strip"},0}},#{e|<|:${toString stripCols},#{client_width}}},${strip},#{?${fits (builtins.stringLength hint + 1)}, #[fg=${dim}]${hint},}}}}}#[default]";
   hostsLeft = "${lead}#{?#{e|>=|:#{client_width},${toString minCols}}, #[range=user|daneel]${formats.counts}#[norange] #[fg=${dim}]│#[default],}${formats.body}";
   machines = "#{?${drag.on},${drag.line}#{?${drag.hinting},#{?${drag.hintFits},#[align=right]${drag.hint},},},#[align=left]"
     + "#{?#{E:@daneel_gtight}, #{E:@daneel_gmarks},}#{E:@daneel_gleft}${formats.right}}";

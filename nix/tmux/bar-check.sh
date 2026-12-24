@@ -136,7 +136,7 @@ for t in $TMUXES; do
   tm set-environment -gu DANEEL_SELF
   tm set-environment -gu DANEEL_ALIASES; tm set -wu -t main @daneel_host
   # bar.key_strip: the strip shows under prefix only while it is not 0 (what the service pushed, else true)
-  grep -qF '#{&&:#{client_prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' "$BAR_ON" || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }
+  grep -qF '#{&&:#{==:#{client_key_table},prefix},#{!=:#{?#{!=:#{DANEEL_KEY_STRIP},},#{DANEEL_KEY_STRIP},1},0}}' "$BAR_ON" || { echo "$t: the key strip does not read bar.key_strip" >&2; exit 1; }
   # mouse.drag.dwell_ms and motion.drop_flash_ms: run-shell -d takes no format, so an outer run-shell -C expands the delay
   grep -qF 'run-shell -C "run-shell -b -C -d #{e|/|f|3:#{?#{!=:#{DANEEL_DRAG_DWELL},},#{DANEEL_DRAG_DWELL},350},1000}' "$BAR_ON" || { echo "$t: the dwell is not mouse.drag.dwell_ms" >&2; exit 1; }
   grep -qF '#{DANEEL_DROP_FLASH},200},1000}' "$BAR_ON" || { echo "$t: the drop flash is not motion.drop_flash_ms" >&2; exit 1; }

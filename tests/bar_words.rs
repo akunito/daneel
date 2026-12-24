@@ -120,6 +120,26 @@ fn a_drag_promises_what_the_tab_gets() {
     }
 }
 
+/// A held press on a tab is in the drag's key table, and the hosts line said PREFIX and the keys of prefix until the drag started
+/// (client_prefix is 1 in any table but root's): the strip is for prefix alone.
+#[test]
+fn a_held_press_shows_no_prefix_strip() {
+    let Some(d) = desk("heldprefix") else { return };
+    let (x, y) = d.at_settled("sh");
+    d.out
+        .press_when("lab:0", READY, &["-l", &format!("\x1b[<0;{x};{y}M")]);
+    d.here
+        .wait(&["list-clients", "-F", "#{client_key_table}"], |t| {
+            t.trim() == "daneel-drag"
+        });
+    d.here.ok(&["rename-window", "-t", "lab:0", "held"]);
+    let seen = d.out.wait(&SEE, |t| t.contains("held"));
+    assert!(!seen.contains("PREFIX"), "a held press:\n{seen}");
+    d.let_go(x, y);
+    d.out.press_when("lab:0", READY, &["C-b"]);
+    d.out.wait(&SEE, |t| t.contains("PREFIX"));
+}
+
 /// A dead pane runs nothing: tmux still names its program, and it is no ▸ (audit).
 #[test]
 fn a_dead_pane_runs_nothing() {
