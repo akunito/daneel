@@ -8,7 +8,7 @@
 #   BAR_ON_LIGHT_LOW    a light bar that cannot be read: the contrast check's negative
 #   BAR_NO_SAVE         the drag's lines without a command to save with
 #   PANES_ON, PANES_OFF   the pane titles' lines alone, without the bar's, and what takes them out
-#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
+#   TAB_MENU, STRIP_CONF, STRIP_COLS, BORDERLESS, PANE_STOCK, MENU_STOCK, AWAY_SCRIPT   parts of the bar (nix/tmux/bar.nix, pane.nix)
 #   DARK_COLOURS, LIGHT_COLOURS         each theme's, as an SGR writes them
 # Only from the flake: it needs TMPDIR to be its own and ends its servers with it. Every tmux command has -S (CLAUDE.md).
 # Pairs of numbers ("X Y", a pane's place) are split on purpose: set -- $(tcell "$p").
@@ -168,6 +168,20 @@ for t in $TMUXES; do
   if pressGuard root '*' 15 2>/dev/null; then echo "$t: a press that takes it in a branch only passed" >&2; exit 1; fi
   grep -E '^bind -n SecondClick2Pane ' "$BAR_ON" >"$TMPDIR/press-back.conf"; tm source-file "$TMPDIR/press-back.conf"
   pressGuard root '*' 15 || exit 1
+  # and every right press of root's, tmux's own menus included (MouseDown3StatusLeft, MouseDown3Empty, the M- ones): each takes it first
+  rightPresses() {
+    local n=0 k b
+    while read -r k b; do
+      n=$((n + 1)); takesFirst "$b" || { echo "$t: $k does not take DANEEL_PRESSED first: ${b:0:120}" >&2; return 1; }
+    done < <(tm list-keys -T root | sed -nE 's/^bind-key +(-r +)?-T root +(([CMS]-)?MouseDown3[A-Za-z0-9]*) +/\2 /p')
+    [ "$n" -ge 9 ] || { echo "$t: only $n right presses were read, 9 at least" >&2; return 1; }
+  }
+  rightPresses || exit 1
+  # its negative: one of tmux's own put back as it was is told
+  grep ' MouseDown3Empty ' "$MENU_STOCK" >"$TMPDIR/stock-empty.conf"; tm source-file "$TMPDIR/stock-empty.conf"
+  if rightPresses 2>/dev/null; then echo "$t: tmux's own right press passed" >&2; exit 1; fi
+  grep -E '^bind-key -T root MouseDown3Empty ' "$BAR_ON" >"$TMPDIR/empty-back.conf"; tm source-file "$TMPDIR/empty-back.conf"
+  rightPresses || exit 1
   rootKey MouseDown1Status | grep -qF 'switch-client -t =' || { echo "$t: no tmux press when the drag is off" >&2; exit 1; }
   rootKey MouseDown1Status | grep -qF 'DANEEL_COUNTS_CLICK' || { echo "$t: the counts do not read mouse.counts_click" >&2; exit 1; }
   rootKey DoubleClick1Status | grep -qF 'DANEEL_DOUBLE_CLICK' || { echo "$t: the double click does not read mouse.double_click" >&2; exit 1; }
@@ -439,6 +453,14 @@ for t in $TMUXES; do
   "$t" -S "$TMPDIR/p" list-keys -T root | grep -E ' -T root +(MouseDown1Pane|MouseDown2Pane|MouseDrag1Pane|DoubleClick1Pane|TripleClick1Pane|MouseDown3Pane) ' >"$TMPDIR/own"
   "$t" -S "$TMPDIR/p" kill-server
   cmp -s "$TMPDIR/own" "$own" || { echo "$t: $own is not tmux's own pane keys" >&2; diff "$TMPDIR/own" "$own" >&2; exit 1; }
+  # and its menus on a right press, the same: put back by the undo, and the file is tmux's own
+  menus() { "$t" -S "$1" list-keys -T root | grep -E ' -T root +(MouseDown3StatusLeft|MouseDown3Empty|M-MouseDown3(Pane|Status|StatusLeft|Empty)) '; }
+  menus "$s" >"$TMPDIR/menus"
+  cmp -s "$TMPDIR/menus" "$MENU_STOCK" || { echo "$t: the undo did not put tmux's right-press menus back" >&2; diff "$TMPDIR/menus" "$MENU_STOCK" >&2; exit 1; }
+  "$t" -S "$TMPDIR/p" -f /dev/null new-session -d /bin/sh
+  menus "$TMPDIR/p" >"$TMPDIR/own-menus"
+  "$t" -S "$TMPDIR/p" kill-server
+  cmp -s "$TMPDIR/own-menus" "$MENU_STOCK" || { echo "$t: $MENU_STOCK is not tmux's own menus" >&2; diff "$TMPDIR/own-menus" "$MENU_STOCK" >&2; exit 1; }
   # negative: a pane key that is not tmux's own is seen
   tm bind -n MouseDown1Pane select-pane -t =; panes >"$TMPDIR/panes"
   if cmp -s "$TMPDIR/panes" "$own"; then echo "$t: a changed pane key passed the stock check" >&2; exit 1; fi

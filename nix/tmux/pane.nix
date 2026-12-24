@@ -36,7 +36,7 @@ let
   # A press not handed on takes it (audit: copy mode's own MouseDragEnd1Pane binding runs instead of the root one, so a selection left it set
   # for the next stray release): every press of Daneel's takes it first, whichever branch then runs, and one handed on sets it again
   # (bar-check holds every one so). A double click is no press: tmux fires it after the second release (below). Not covered: tmux's own
-  # presses (M-MouseDown3Pane, MouseDown3StatusLeft…) and copy mode's own table. Two buttons at once (hold one in a program, press another
+  # presses but its right-press menus (menuPresses, below) and copy mode's own table. Two buttons at once (hold one in a program, press another
   # where it is not handed on): the first one's release no longer reaches it; the program sees its next press (audit, accepted).
   unpressed = "set-environment -gu DANEEL_PRESSED";
   isPress = k: lib.hasPrefix "MouseDown" k || lib.hasPrefix "SecondClick" k || lib.hasPrefix "TripleClick" k;
@@ -172,7 +172,14 @@ let
   # tmux's own bindings of those keys, as list-keys prints them on the supported tmux: nothing in tmux puts a key back. checks.tmux-bar
   # compares the file with a fresh server. Sourced, not written into the block: tmux parses a { } block when it reads the file, even where
   # it does not run. A file's store path is its name and content: a copy of it elsewhere is the same path.
-  stock = [ "source-file ${./pane-stock.conf}" ];
+  stock = [ "source-file ${./pane-stock.conf}" "source-file ${./menu-stock.conf}" ];
+  # tmux's own menus on a right press that stay bound under Daneel, as list-keys prints them (checks.tmux-bar holds the file to a fresh
+  # server): a press of theirs takes DANEEL_PRESSED too, as each of Daneel's does. The undo sources the file.
+  menuPresses = map
+    (l:
+      let m = builtins.match "bind-key +-T root ([^ ]+) +(.*)" l;
+      in "bind-key -T root ${builtins.elemAt m 0} ${unpressed} \\; ${builtins.elemAt m 1}")
+    (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./menu-stock.conf)));
 in
 {
   lines = [
@@ -201,7 +208,7 @@ in
     "bind -n MouseUp1Control3 { set-environment -gu DPD_A ; ${unpressed} }"
     "bind -n MouseDragEnd1Control3 { set-environment -gu DPD_A ; ${unpressed} }"
   ] ++ lib.mapAttrsToList (k: v: "bind -n ${k} { ${lib.optionalString (isPress k) "${unpressed} ; "}${v} }") mouse ++ map (k: "bind -n ${k} { ${pass} }") passed
-    ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases;
+    ++ map (k: "bind -n ${k} { ${echo} }") echoed ++ map (k: "bind -n ${k} { ${release} }") releases ++ menuPresses;
   # nothing in tmux puts a key back; 3 is none of tmux's own control ranges
   undo = [
     "set -gu @daneel_panes"

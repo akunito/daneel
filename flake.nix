@@ -335,6 +335,7 @@
               unsetsPanesFirst = off_: unpane: builtins.elemAt off_ 1 == "set -gu @daneel_panes" && builtins.head unpane == "set -gu @daneel_panes";
               asksFirst = lines: builtins.all (l: !(lib.hasPrefix "set-hook -g 'window-" l && lib.hasInfix "run-shell -C" l) || lib.hasInfix "{ if -F \\\"##{@daneel_panes}\\\" {" l) lines;
               paneStock = ./nix/tmux/pane-stock.conf;
+              menuStock = ./nix/tmux/menu-stock.conf;
               awayScript = builtins.head (matches "run-shell -b '(/nix/store/[^ ']*-daneel-away) out" (lib.concatLines bar.awayLines));
               # Daneel's tab menu alone (prefix u): the right click's binding holds tmux's own too, for mouse.right_click_menu false
               tabMenu = pkgs.writeText "tab-menu" bar.tabMenu;
@@ -364,7 +365,7 @@
                 STATUS_LINES=${lib.escapeShellArg bar.statusLines} \
                 BAR_ON=${on} BAR_OFF=${off} BAR_ON_LIGHT=${onLight} BAR_ON_LIGHT_LOW=${onLightLow} BAR_NO_SAVE=${noSave} PANES_ON=${panesOn} PANES_OFF=${panesOff} \
                 TAB_MENU=${tabMenu} STRIP_CONF=${strip} STRIP_COLS=${toString bar.keyStripCols} BORDERLESS=${lib.escapeShellArg bar.borderless} \
-                PANE_STOCK=${paneStock} AWAY_SCRIPT=${awayScript} \
+                PANE_STOCK=${paneStock} MENU_STOCK=${menuStock} AWAY_SCRIPT=${awayScript} \
                 DARK_COLOURS="${ownColours "dark"}" LIGHT_COLOURS="${ownColours "light"}" \
                 bash ${./nix/tmux/bar-check.sh}
             '');
