@@ -523,6 +523,19 @@
             scripts/check-test-wrapper
           '';
 
+          # check-fast builds a crate with default features without them too: a use of what only they hold must fail it there (daneel-cli's
+          # loaded() called daneel_client without its gate, 2026-12-24, and no build of the gate saw it)
+          no-default-negative = mkCheck "no-default-negative" (rust ++ [ tools.clippy ]) ''
+            grep -q -- '--no-default-features' scripts/check-fast || { echo "check-fast builds nothing without default features" >&2; exit 1; }
+            printf '\nuse daneel_client as _;\n' >> crates/daneel-cli/src/main.rs
+            cargo clippy --offline --locked -p daneel-cli --all-targets -- -D warnings || { echo "the canary fails with the defaults too" >&2; exit 1; }
+            if cargo clippy --offline --locked --manifest-path crates/daneel-cli/Cargo.toml --no-default-features --all-targets -- -D warnings 2>"$TMPDIR/err"; then
+              echo "a use of daneel_client passed without default features" >&2; exit 1
+            fi
+            grep -q 'daneel_client' "$TMPDIR/err" || { echo "wrong failure" >&2; cat "$TMPDIR/err" >&2; exit 1; }
+            echo "rejected as expected: daneel_client without the client feature"
+          '';
+
           # What product code may not hold (Cargo.toml, clippy.toml): each must be refused, by the lint that is meant. daneel-sys has a lint table of
           # its own, which must say the same (audits: only unwrap was proven, daneel-sys lacked them, a todo!() passed).
           no-panic-negative = mkCheck "no-panic-negative" (rust ++ [ tools.clippy ]) ''

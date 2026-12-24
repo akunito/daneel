@@ -232,6 +232,7 @@ fn line(v: &Value) -> String {
 }
 
 /// A pane number, or tmux's own form of it (`%3`).
+#[cfg(feature = "client")]
 fn pane_number(s: &str) -> Result<u32, Error> {
     s.strip_prefix('%')
         .unwrap_or(s)
@@ -1636,6 +1637,7 @@ fn layers(a: &Args) -> Result<Layers, Error> {
 }
 
 /// A host of the configuration by its name, or `@N`: the N-th enabled host, in the bar's order (the chips' ranges h1, h2…).
+#[cfg(feature = "client")]
 fn host_named(c: &Config, h: &str) -> Result<String, Error> {
     if let Some(n) = h.strip_prefix('@') {
         let n: usize = n.parse().map_err(|_| usage("@N is a number"))?;
@@ -1836,6 +1838,7 @@ fn bare() -> Result<Config, Error> {
 
 fn loaded(a: &Args) -> Result<Config, Error> {
     let c = layers(a)?.config()?;
+    #[cfg(feature = "client")]
     daneel_client::install_theme(&c.theme);
     Ok(c)
 }
@@ -2839,6 +2842,7 @@ fn ssh_offers(dir: &Path) -> (Vec<String>, usize) {
 }
 
 /// Board 42 A: no configuration file at all where it is looked for (not one that is broken, nor one given with --config, nor no HOME).
+#[cfg(feature = "client")]
 fn first_run(a: &Args, e: &Error) -> bool {
     e.code == Code::ConfigMissing && a.config.is_none() && config::dir().is_some()
 }
