@@ -516,3 +516,109 @@ fn the_pill_styles() {
     }];
     assert_eq!(draw(&marked, 4, 1, cw, ch, &l).at(18, 11), Some(l.asks));
 }
+
+/// For the measure in a real terminal, by hand: DANEEL_PICTURE_BAR="COLS LINES CW CH FILE" writes a bar of three pills (plain, current,
+/// asks) on line 0 and a group of two lines from column 30; without it, nothing.
+#[test]
+fn a_bar_for_the_measure() {
+    let Some(spec) = std::env::var_os("DANEEL_PICTURE_BAR") else {
+        return;
+    };
+    let spec = spec.to_string_lossy().into_owned();
+    let v: Vec<&str> = spec.split(' ').collect();
+    let n = |i: usize| v[i].parse::<u32>().unwrap();
+    let (cols, lines, cw, ch) = (n(0) as u16, n(1) as u16, n(2), n(3));
+    let shapes = [
+        Shape::Pill {
+            line: 0,
+            col: 0,
+            width: 10,
+            slot: 0,
+            mark: Mark::None,
+        },
+        Shape::Pill {
+            line: 0,
+            col: 10,
+            width: 10,
+            slot: 0,
+            mark: Mark::Current,
+        },
+        Shape::Pill {
+            line: 0,
+            col: 20,
+            width: 10,
+            slot: 0,
+            mark: Mark::Asks,
+        },
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: lines - 1,
+            col: 30,
+            width: 30,
+            open_top: false,
+            open_bottom: false,
+        },
+        Shape::Pill {
+            line: 0,
+            col: 30,
+            width: 10,
+            slot: 3,
+            mark: Mark::None,
+        },
+    ];
+    let mut l = look();
+    l.tint = 80;
+    std::fs::write(v[4], draw(&shapes, cols, lines, cw, ch, &l).png()).unwrap();
+}
+
+#[test]
+fn a_pill_keeps_clear_of_its_groups_contour() {
+    let (cw, ch) = (9, 22);
+    let l = look();
+    let g = l.slots[3];
+    let shapes = [
+        Shape::Group {
+            slot: 3,
+            top: 0,
+            bottom: 1,
+            col: 0,
+            width: 8,
+            open_top: false,
+            open_bottom: true,
+        },
+        Shape::Pill {
+            line: 0,
+            col: 0,
+            width: 4,
+            slot: 3,
+            mark: Mark::None,
+        },
+        Shape::Pill {
+            line: 1,
+            col: 4,
+            width: 4,
+            slot: 3,
+            mark: Mark::None,
+        },
+    ];
+    let p = draw(&shapes, 8, 2, cw, ch, &l);
+    // at the group's top and left: the contour 2 px in, 1 px of air, the pill from 4 px in
+    assert_eq!(p.at(18, 2), Some(g), "the contour above the pill");
+    assert_eq!(p.at(18, 3), Some(Rgba::CLEAR), "air");
+    assert_eq!(p.at(18, 4), Some(l.pill), "the pill");
+    assert_eq!(p.at(2, 11), Some(g), "the contour at its left");
+    assert_eq!(p.at(3, 11), Some(Rgba::CLEAR));
+    assert_eq!(p.at(4, 11), Some(l.pill));
+    // between the two pills inside the group: 2 px each, as anywhere
+    assert_eq!(p.at(33, 33), Some(Rgba::CLEAR));
+    assert_eq!(p.at(38, 33), Some(l.pill));
+    // the bottom is open (cut by the scroll): no contour there, the pill keeps 2 px
+    assert_eq!(p.at(50, 41), Some(l.pill));
+    assert_ne!(p.at(50, 43), Some(g));
+    // at the group's right, as at its left: the pill ends 4 px before the cells (72), the air at 68, the contour at 69, the gap 70 and 71
+    assert_eq!(p.at(67, 33), Some(l.pill));
+    assert_eq!(p.at(68, 33), Some(Rgba::CLEAR));
+    assert_eq!(p.at(69, 33), Some(g));
+    assert_eq!(p.at(70, 33), Some(Rgba::CLEAR));
+}
