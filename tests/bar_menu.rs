@@ -149,13 +149,10 @@ fn a_right_click_opens_the_menu_of_what_its_title_says() {
     opened(&d, "alpha");
     let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
     assert!(seen.contains("Take out of the group"), "{seen}");
-    key(&d, "Put in group ▸", "p");
-    let seen = opened(&d, "put alpha in");
-    assert!(seen.contains("New group from this…"), "{seen}");
-    assert!(seen.contains("▸ web"), "{seen}");
-    assert!(!seen.contains("Open here"), "{seen}");
-    key(&d, "New group from this…", "Escape");
-    d.out.wait(&SEE, |t| !t.contains("New group from this…"));
+    // no Put in group ▸ in the tab menu until it opens at the release (the_tab_menu_has_no_put_in_group)
+    assert!(!seen.contains("Put in group"), "{seen}");
+    key(&d, "Take out of the group", "Escape");
+    d.out.wait(&SEE, |t| !t.contains("Open here"));
     assert_eq!(chosen(&d), "echo foxtrot");
     // a group's name: that group, though others are chosen
     right_click(&d, "▾ web");
@@ -622,33 +619,57 @@ fn a_click_that_opens_a_submenu_leaves_it_open_and_chooses_nothing_in_it() {
     assert_eq!(groups(&d), AS_MADE);
 }
 
-/// The tab menu (opened by its binding, with -O) and its Put in group ▸, clicked as a hand does, held and quick: the submenu stays and nothing
-/// in it is chosen. Without -O on that submenu the click's release closed it at once.
+/// The tab menu takes its items on the press (-O), so a submenu of it would open under the button still held and take that click's release
+/// as a choice where it lies under the pointer (measured: with 14 groups a held click put the tab in a group nobody picked). It has no Put in
+/// group ▸ until it opens at the release.
 #[test]
-fn the_tab_menus_put_in_group_stays_open_after_a_held_click() {
-    let Some(d) = tabs("tabputheld") else {
+fn the_tab_menu_has_no_put_in_group() {
+    let Some(d) = tabs("tabnoput") else {
         return;
     };
     right_click(&d, "echo");
-    d.out.wait(&SEE, |t| t.contains("Open here"));
-    held_click(&d, "Put in group ▸", Duration::from_millis(600));
-    opened(&d, "put echo in");
-    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
-    assert_eq!(groups(&d), AS_MADE);
-    opened(&d, "put echo in");
+    let seen = d.out.wait(&SEE, |t| t.contains("Open here"));
+    assert!(!seen.contains("Put in group"), "{seen}");
 }
 
+/// The bar menus take their items on the release, so their Put in group ▸ opens with no button down: with 14 groups its submenu reaches
+/// under the pointer, and a held click still chooses nothing in it.
 #[test]
-fn the_tab_menus_put_in_group_stays_open_after_a_quick_click() {
-    let Some(d) = tabs("tabputquick") else {
+fn a_held_click_on_a_bar_menus_put_in_group_chooses_nothing_with_many_groups() {
+    let Some(d) = tabs("barputmany") else {
         return;
     };
+    for n in 0..12 {
+        let w = d.here.ok(&[
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{window_id}",
+            "-n",
+            &format!("g{n}"),
+            "exec sleep 1000",
+        ]);
+        d.here.ok(&[
+            "set-option",
+            "-w",
+            "-t",
+            w.trim(),
+            "@daneel_group",
+            &format!("grp{n:02}"),
+        ]);
+    }
+    d.here.ok(&["run-shell", "#{@daneel_rows}"]);
+    d.out.wait(&SEE, |t| t.contains("grp00"));
+    let before = groups(&d);
+    choose(&d, &["echo", "foxtrot"]);
     right_click(&d, "echo");
-    d.out.wait(&SEE, |t| t.contains("Open here"));
-    held_click(&d, "Put in group ▸", Duration::from_millis(80));
-    opened(&d, "put echo in");
-    std::thread::sleep(Duration::from_millis(500)); // sleep: a release that chose something would have done it by now
-    assert_eq!(groups(&d), AS_MADE);
+    opened(&d, "2 tabs");
+    held_click(&d, "Put in group ▸", Duration::from_millis(600));
+    opened(&d, "put 2 tabs in");
+    std::thread::sleep(Duration::from_millis(800)); // sleep: a release that chose something would have done it by now
+    opened(&d, "put 2 tabs in");
+    assert_eq!(groups(&d), before);
 }
 
 /// `@daneel_rows` swapped for a script that writes down how it was called: the picture's redraw runs it with `wheel`.

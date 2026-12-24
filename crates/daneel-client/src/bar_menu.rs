@@ -562,25 +562,25 @@ fn show(config: &Config, mut m: Menu, c: &Client, x: &str) -> Result<(), Error> 
         m.entries.retain(|e| !matches!(e, Entry::Line));
     }
     let argv = m.argv_for(c.name, x, &c.pane, c.height);
-    run(config, argv, x)
+    run(config, argv)
 }
 
 /// These menus are opened by a program, with no button down, and several of their items open another menu: they take their items as the
 /// button comes up, not as it goes down. So no `-O` (`argv_for`): with it an item is taken on the press, and the release of that click met the
 /// next menu, which closed, or chose what was under the pointer (measured on 3.8a: tabs went into a group that nobody picked). 3.8a takes a
-/// motion with no button for a highlight only (menu.c), which is what `-O` was for on 3.7b. A submenu of the tab menu (`x` = `W`) keeps it:
-/// the tab menu has `-O` and takes the item on the press, so this submenu opens under a button still held, and without `-O` the release of
-/// that click closed it at once (measured in the re-review, a 600 ms and an 80 ms click: nothing shown), as main's Export as ▸ and Host ▸ do.
+/// motion with no button for a highlight only (menu.c), which is what `-O` was for on 3.7b. A submenu of the tab menu (`x` = `W`) too: the
+/// tab menu has `-O` and takes the item on the press, so its Put in group ▸ opens under a button still held. Without `-O` that click's
+/// release closes it (nothing shown, nothing chosen; the key p opens it); with `-O` a release inside it is a choice (menu.c 388-390), and with
+/// 14 groups it reached under the pointer: a 600 ms click put the tab in a group nobody picked (measured, audit of 5ebc6c22). The way out is
+/// the tab menu opened at the release, so that every menu can take `-O`.
 fn on_release(argv: &mut Vec<String>) {
     if argv.get(1).is_some_and(|a| a == "-O") {
         argv.remove(1);
     }
 }
 
-fn run(config: &Config, mut argv: Vec<String>, x: &str) -> Result<(), Error> {
-    if x != "W" {
-        on_release(&mut argv);
-    }
+fn run(config: &Config, mut argv: Vec<String>) -> Result<(), Error> {
+    on_release(&mut argv);
     let args: Vec<&str> = argv.iter().map(String::as_str).collect();
     local_tmux_opened(config, &args, Duration::from_millis(200))
         .map_err(|e| Error::new(Code::Unknown, format!("tmux did not open the menu: {e}")))
@@ -692,7 +692,7 @@ pub fn open_colours(
     let rows = c.height.saturating_sub(2) as usize;
     let mut argv = colour_menu(name, id, rows, &r).argv_for(c.name, x, &c.pane, c.height);
     styled(&mut argv, name, &shown, c.width);
-    run(config, argv, x)
+    run(config, argv)
 }
 
 /// `act` on each of those windows, whatever the ones before came to. Where one of several failed, the error says how many were done, how many

@@ -467,7 +467,7 @@ let
   inGroup = need: "#{e|+|:${need},#{?#{!=:${ofTab "#{@daneel_group}"},},1,0}}";
   tabNeed = inGroup "21";
   # Without them, 13 items and 2 rules on either: whole from 17 lines. At 16 Copy target id goes (copyLeast), under that the two swaps too, and
-  # under 14 Put in group ▸ and Take out (groupLeast), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
+  # under 14 Take out (groupLeast; Put in group ▸ is counted still, out for now), with which the menu is whole down to 13 as before them. Measured before Put in group ▸: whole from 16 lines (measured on 3.8a, the bar with three rows of tabs at 45 columns: whole at 16,
   # cut at 15). Under that its least used go too (Copy target id, Swap left, Swap right: Panel release check F4), whole down to 13; the rules
   # cannot go, as tmux takes an empty name for a rule before it expands it (menu.c menu_add_item).
   tabLeast = inGroup "16";
@@ -491,8 +491,10 @@ let
     ''"#{?${short tabNeed},,#{?#{==:#{DANEEL_TAB},#{window_id}},-Peek · it is this tab,Peek}}" Space { run-shell -b "DANEEL_CLIENT='#{client_name}' ${program} peek #{DANEEL_TAB} >/dev/null 2>&1 || :" }''
     '' ${unbuilt tabNeed "Move to ▸ · not built yet"} m "" ${unbuilt tabNeed "Fork here… · not built yet"} f ""''
     ''"Rename…" r { ${rename "#{DANEEL_TAB}" (ofTab "#{window_index}") ''-I "##{W:##{?##{==:##{window_id},#{DANEEL_TAB}},##{window_name},}}"''} }''
-    # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release)
-    ''"#{?${short groupLeast},,Put in group ▸}" p { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} add-menu '#{session_id}' W '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
+    # this one tab's, chosen or not (the menus of a chosen tab and of a group's name are bar-menu's own, at the release). No Put in group ▸
+    # here yet: this menu takes its items on the press (-O), so a submenu opens under the button still held, and tmux 3.8a takes a release
+    # inside a menu as a choice, -O or not (menu.c): with 14 groups a 600 ms click put the tab in a group nobody picked (measured). It comes
+    # back when this menu opens at the release. Rows are counted with it still (the thresholds below hide items one row early).
     ''"#{?#{||:${short groupLeast},#{==:${ofTab "#{@daneel_group}"},}},,Take out of the group}" o { run-shell -b "DANEEL_CLIENT='#{client_name}' #{@daneel_barmenu_cmd} out '#{session_id}:#{DANEEL_TAB}' >/dev/null 2>&1 || :" }''
     # a greyed item says why, as the panel's do (b4e55fa), after " · " as "not built yet" (Panel release check F5); short: the menu fits 45
     # columns
