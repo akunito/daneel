@@ -1567,7 +1567,20 @@ fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     lay_out(&d);
     d.out.wait(&SEE, |t| t.contains('!'));
     // @daneel_pic: the asking plate is the last of its colours, the held tab's slot the one before
-    inside_the_contour(&d, d.at("!"), "delta", 21);
+    inside_the_contour(&d, d.at("!"), "delta", 22);
+    // chosen (a ctrl-click, select.nix) it has cells of another look, which leave the plate to the picture too
+    let ctrl = |(x, y): (usize, usize)| {
+        d.out.press_when(
+            "lab:0",
+            "0 shell",
+            &["-l", &format!("\x1b[<16;{x};{y}M\x1b[<16;{x};{y}m")],
+        );
+    };
+    ctrl(d.at("delta"));
+    d.out.wait(&SEE, |t| t.contains("1 selected"));
+    inside_the_contour(&d, d.at("!"), "delta", 22);
+    ctrl(d.at("delta"));
+    d.out.wait(&SEE, |t| !t.contains("selected"));
     let hole = d.at("1 alpha");
     lift(&d, "alpha");
     let near = right_half(&d, "delta");
@@ -1580,7 +1593,7 @@ fn a_held_tabs_capsule_leaves_its_ends_to_the_picture() {
     d.out.wait(&SEE, |t| t.contains("release joins web"));
     // the capsule's end and its middle
     for dx in [0, 8] {
-        inside_the_contour(&d, (hole.0 + dx, hole.1), "bravo", 20);
+        inside_the_contour(&d, (hole.0 + dx, hole.1), "bravo", 21);
     }
 }
 

@@ -625,6 +625,36 @@ fn a_chosen_pill_is_outlined_on_its_resting_ground() {
     }
 }
 
+/// An asking tab's plate is drawn over its pill: the ring of a chosen one, and a bordered one's own contour, stay whole above and below it.
+#[test]
+fn an_asking_plate_leaves_the_pills_own_contour() {
+    let (cw, ch) = (9, 22);
+    let mut l = look();
+    let asking = |slot, chosen| Shape::Pill {
+        line: 0,
+        col: 0,
+        width: 4,
+        slot,
+        current: false,
+        chosen,
+        ask: true,
+        lifted: false,
+    };
+    // the mark is the third of the four cells
+    let at = |p: &Picture, y| p.at(22, y);
+    let p = draw(&[asking(0, true)], 4, 1, cw, ch, &l);
+    assert_eq!(
+        (at(&p, 2), at(&p, 11), at(&p, 19)),
+        (Some(l.bright), Some(l.asks), Some(l.bright))
+    );
+    l.style = Style::Border;
+    let p = draw(&[asking(2, false)], 4, 1, cw, ch, &l);
+    assert_eq!(
+        (at(&p, 2), at(&p, 11), at(&p, 19)),
+        (Some(l.slots[2]), Some(l.asks), Some(l.slots[2]))
+    );
+}
+
 /// The contour of a chosen pill stays out of the rows the glyphs take, in a group's line too, and leaves the group's contour whole. The rows are
 /// measured (JetBrains Mono, ascenders and digits down to the baseline; descenders reach below, where a group's own contour runs).
 #[test]
