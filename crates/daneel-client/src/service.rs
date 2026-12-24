@@ -1267,7 +1267,12 @@ fn watch(
                         );
                     }
                 }
-                let (parked, asleep) = (held.parked, held.asleep.is_some());
+                // the long wait only after a try that said offline: one that could tell nothing (this machine just resumed, its network not
+                // up yet) is tried again as soon as any other, so that a machine that woke meanwhile is seen within seconds
+                let (parked, asleep) = (
+                    held.parked,
+                    held.asleep.is_some() && hint == Some(asleep::Hint::Offline),
+                );
                 drop(held);
                 // after the host's lock: tell_silent holds the queue while it looks at the hosts' states
                 if let Some(said) = tell {
@@ -1466,8 +1471,14 @@ fn was_suspended(running: Duration, total: Duration) -> bool {
 
 /// Older than any poll could leave it: the machine was suspended.
 fn age_limit(config: &Config) -> Limit {
+    // a failure's stamp is written after tailscale.program and `ssh -G` have run (each up to its deadline): meanwhile the last one ages
+    let asked = if config.tailscale_program.is_some() {
+        2 * asleep::DEADLINE
+    } else {
+        Duration::ZERO
+    };
     Limit {
-        answer: config.poll_interval + config.poll_timeout + Duration::from_secs(1),
+        answer: config.poll_interval + config.poll_timeout + Duration::from_secs(1) + asked,
         retry: config.reconnect.max,
         parked: config.reconnect.parked,
     }
@@ -2431,6 +2442,25 @@ mod tests {
         state.asleep = Some(1);
         assert!(state.is_current(Duration::from_secs(228), limit));
         assert!(!state.is_current(Duration::from_secs(229), limit));
+    }
+
+    /// With tailscale.program set, a failing host's last stamp ages through the two programs' deadlines before the next is written.
+    #[test]
+    fn the_programs_deadlines_count_in_the_age_limit() {
+        let config = |more: &str| {
+            daneel_core::config::from_value(
+                daneel_json::parse_bytes(
+                    format!(r#"{{"hosts":{{"host-a":{{}}}}{more}}}"#).as_bytes(),
+                )
+                .expect("JSON"),
+            )
+            .expect("config")
+        };
+        let (plain, asked) = (
+            age_limit(&config("")).answer,
+            age_limit(&config(r#","tailscale":{"program":"tailscale"}"#)).answer,
+        );
+        assert_eq!(asked, plain + 2 * asleep::DEADLINE);
     }
 
     /// Working and asking panes, each once: a session group lists a pane in each of its sessions.

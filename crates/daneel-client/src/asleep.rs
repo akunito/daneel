@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 /// Each of the two calls, `status --json` and `ssh -G`.
-const DEADLINE: Duration = Duration::from_secs(2);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(2);
 const MAX_OUT: usize = 1 << 20;
 
 #[derive(Debug, PartialEq, Eq)]

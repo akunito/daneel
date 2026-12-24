@@ -379,7 +379,9 @@ fn without_the_setting_a_host_never_answered_is_said_lost() {
 /// goes, and the host is lost as one never asleep would be: told once.
 #[test]
 fn an_asleep_host_back_on_the_network_that_still_fails_is_lost() {
-    let Some(l) = lab("sl-woke", Set::Stub, "") else {
+    // waits of 10 s at most (reconnect.max_s's least): a try that could tell nothing is followed by the next within them, not by the asleep
+    // host's 120 s
+    let Some(l) = lab("sl-woke", Set::Stub, r#","reconnect":{"max_s":10}"#) else {
         return;
     };
     let _s = l.service();
@@ -416,6 +418,21 @@ fn an_asleep_host_back_on_the_network_that_still_fails_is_lost() {
     );
     let (_, v) = l.ls();
     assert!(a(&v, "asleep_since").is_some(), "the hint went: {v}");
+    // and tried again by itself soon: a machine that woke while this one was off the network is seen within seconds
+    let before = l.calls("host-a");
+    until(
+        "another try by itself",
+        Duration::from_secs(15),
+        Duration::from_millis(50),
+        || {
+            let n = l.calls("host-a");
+            if n > before {
+                Ok(())
+            } else {
+                Err(n.to_string())
+            }
+        },
+    );
     peer(&l, true);
     try_again(&l);
     l.wait("the hint gone, the host failing", |v| {
