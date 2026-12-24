@@ -6,6 +6,11 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 cargo fmt --all --check
 cargo clippy --offline --locked --workspace --all-targets --all-features --quiet -- -D warnings
 cargo clippy --offline --locked --workspace --all-targets --quiet -- -D warnings
+# and each crate with default features without them: a call that only the default features hold went unseen (daneel-cli's loaded(), 2026-12-24)
+for f in crates/*/Cargo.toml; do
+	grep -q '^default = \[' "$f" || continue
+	cargo clippy --offline --locked --manifest-path "$f" --no-default-features --all-targets --quiet -- -D warnings
+done
 # the shell files by shellcheck, not sh -n: sh -n passes what it refuses (an unquoted variable, a word split)
 shellcheck -s sh -x -P SCRIPTDIR agent/daneel-agent lab/tmux-lab.sh lab/check-live-tmux-dir scripts/* .githooks/*
 # the gate gives its own copy (its source has no nix/); a clone has the file

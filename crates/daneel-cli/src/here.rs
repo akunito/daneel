@@ -131,10 +131,12 @@ pub fn detect_with(
 }
 
 /// The settings popup: IP literals only (parsed, bound), no lookup and no thread.
+#[cfg(feature = "client")]
 pub fn detect_literals(hostname: &str, ssh: &[u8]) -> Found {
     detect_literals_with(hostname, ssh, system_bind().as_ref())
 }
 
+#[cfg(any(feature = "client", test))]
 pub fn detect_literals_with(
     hostname: &str,
     ssh: &[u8],
