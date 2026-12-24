@@ -484,6 +484,8 @@ fn inside_a_tmux_the_window_opens_on_that_server() {
     }
     let other = Server::start("winside");
     let f = Fake::new("winin", "{}", RUNS);
+    // whatever the fake starts at tmux's default place (the rule broken) ends with the test, red or green
+    let _ends = DefaultServers(f.root.path().join("run"));
     let o = f.daneel_inside(other.sock(), &["--json", "window"]);
     daneel_lab::assert_ok(&o);
     // main is on the server it was typed in, and tmux's default place (the lab's) has none
@@ -501,19 +503,17 @@ fn inside_a_tmux_the_window_opens_on_that_server() {
         },
     );
     let run = f.root.path().join("run");
-    let default = std::fs::read_dir(&run)
+    let at_default: Vec<PathBuf> = std::fs::read_dir(&run)
         .map(|d| {
             d.flatten()
                 .map(|e| e.path().join("default"))
                 .filter(|p| p.exists())
-                .count()
+                .collect()
         })
-        .unwrap_or(0);
-    assert_eq!(
-        default,
-        0,
-        "a server at tmux's default place in {}",
-        run.display()
+        .unwrap_or_default();
+    assert!(
+        at_default.is_empty(),
+        "a server at tmux's default place: {at_default:?}"
     );
     let env = std::fs::read_to_string(f.file("env")).expect("env");
     assert!(!env.lines().any(|l| l.starts_with("TMUX=")), "{env}");
@@ -532,4 +532,51 @@ fn inside_a_tmux_the_window_opens_on_that_server() {
         "$TMUX names /nowhere/s",
     );
     assert!(!f.file("argv").exists());
+}
+
+/// Ends a server at tmux's default place under this folder (`tmux-UID/default`) when dropped.
+struct DefaultServers(PathBuf);
+
+impl Drop for DefaultServers {
+    fn drop(&mut self) {
+        for d in std::fs::read_dir(&self.0).into_iter().flatten().flatten() {
+            let s = d.path().join("default");
+            if s.exists() {
+                let _ = Command::new("tmux")
+                    .arg("-S")
+                    .arg(&s)
+                    .arg("kill-server")
+                    .env_remove("TMUX")
+                    .output();
+            }
+        }
+    }
+}
+
+#[test]
+fn doctor_without_hosts_still_says_the_shift_click_line() {
+    let f = Fake::new("docnone", "{}", WRITES);
+    let state = f.root.path().join("home/.local/state/daneel");
+    std::fs::create_dir_all(&state).expect("mkdir");
+    std::fs::write(
+        state.join("terminal-check"),
+        "result reached\ntermname xterm-kitty\ntermtype kitty(0.51.1)\nat 1798155000\n",
+    )
+    .expect("write");
+    let o = f.daneel(&["doctor"]);
+    assert!(!o.status.success(), "no host is still a failure: {o:?}");
+    assert!(out(&o).contains("no enabled hosts"), "{o:?}");
+    assert!(
+        out(&o).contains("Shift+click: reached in kitty 0.51.1"),
+        "{o:?}"
+    );
+    let o = f.daneel(&["--json", "doctor"]);
+    let said = String::from_utf8_lossy(&o.stdout);
+    let v = parse(said.trim_end()).unwrap_or_else(|e| panic!("{e}: {said}"));
+    let shift = v.get("data").and_then(|d| d.get("shift_click"));
+    assert_eq!(
+        shift.and_then(|s| s.get("result")).and_then(Value::as_str),
+        Some("reached"),
+        "{said}"
+    );
 }
