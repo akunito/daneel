@@ -2005,3 +2005,22 @@ fn find(under: &std::path::Path, ending: &str) -> Option<std::path::PathBuf> {
     }
     None
 }
+
+/// A notch of the wheel while the bar goes off, @daneel_rows unset and the wheel's keys still the bar's: nothing is run, and no pane shows a
+/// failed command's status (`' wheel' returned 127` in view mode).
+#[test]
+fn a_notch_while_the_bar_goes_off_leaves_no_pane_in_view_mode() {
+    let Some((d, _client)) = pictured("gridnotch") else {
+        return;
+    };
+    let (x, y) = d.at("t01");
+    d.here.ok(&["set-option", "-gu", "@daneel_rows"]);
+    d.wheel(x, y, false);
+    d.here
+        .wait(&["show-options", "-v", "@daneel_bar_top"], |t| {
+            t.trim() == "1"
+        });
+    std::thread::sleep(std::time::Duration::from_secs(1)); // sleep: what must not come, the end of a shell that fails at once
+    let mode = d.here.ok(&["list-panes", "-a", "-F", "#{pane_in_mode}"]);
+    assert!(!mode.contains('1'), "a pane in a mode: {mode:?}");
+}

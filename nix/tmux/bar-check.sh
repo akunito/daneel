@@ -1521,14 +1521,16 @@ EOF
   tl source-file "$BAR_ON"; tl set-environment -gh DANEEL_FRAME 1; tl run-shell "#{@daneel_rows}"
   rows=$(tl show -gv @daneel_rows); [ "${rows#PATH=}" != "$rows" ] || { echo "$t: the layout's line has no PATH: $rows" >&2; exit 1; }
   tl set -g @daneel_rows "PATH=$b:${rows#PATH=}"
+  before=$(tl show -qv -t main status) # the layout's own, which the undo leaves
   : >"$b/hold"; tl set-environment -gh DANEEL_CELL_MIN 60; tl run-shell -b "#{@daneel_rows}"
   await "a layout at its write" 10 test -e "$b/held"
   # the write is let through in the middle of the undo, after the last line that unsets the grid's options, where the undo waits for it
-  sed "/^run-shell -C \"#{S:#{W:/a run-shell 'rm $b/hold; n=0; while [ ! -e $b/wrote ] \&\& [ \$n -lt 500 ]; do sleep 0.02; n=\$((n+1)); done'" "$BAR_OFF" >"$b/off.conf" # sleep: the undo waits there for the held write
+  sed "/^run-shell -C \"#{S:#{W:.*@daneel_gcol /a run-shell 'rm $b/hold; n=0; while [ ! -e $b/wrote ] \&\& [ \$n -lt 500 ]; do sleep 0.02; n=\$((n+1)); done'" "$BAR_OFF" >"$b/off.conf" # sleep: the undo waits there for the held write
   [ "$(grep -c "rm $b/hold" "$b/off.conf")" = 1 ] || { echo "$t: the wait was not put into the undo" >&2; exit 1; }
   tl source-file "$b/off.conf"
   [ -e "$b/wrote" ] || { echo "$t: the layout did not write during the undo" >&2; exit 1; }
-  left=$({ tl show -qv -t main status; tl list-windows -t main -F '#{@daneel_gcol}#{@daneel_border}'; for w in $(tl list-windows -t main -F '#{window_id}'); do tl show -wqv -t "$w" pane-border-status; done; } | tr '\n' ' ')
+  [ "$(tl show -qv -t main status)" = "$before" ] || { echo "$t: a layout that read before the undo wrote the status after it" >&2; exit 1; }
+  left=$({ tl list-windows -t main -F '#{@daneel_gcol}#{@daneel_border}'; for w in $(tl list-windows -t main -F '#{window_id}'); do tl show -wqv -t "$w" pane-border-status; done; } | tr '\n' ' ')
   [ -z "${left// /}" ] || { echo "$t: a layout that read before the undo wrote after it: $left" >&2; exit 1; }
   "$t" -S "$lo" kill-server; tl kill-server; rm -f "$li" "$lo"
   # D3 frame cost: the tmux server's CPU for one redraw of the bar (refresh-client -S), 30 tabs at 160 columns, a client

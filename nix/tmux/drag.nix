@@ -249,7 +249,7 @@ let
     ''if -F "${gaps}" { move-window -r }''
     (set "I" "#{W:#{?${isSource},#{window_index},}}") (set "P" (var "I")) (set "L" "1")
     # the picture draws the empty slot
-    ''if -F "#{client_picture}" { ${relaid} }''
+    ''if -F "#{&&:#{client_picture},#{@daneel_rows}}" { ${relaid} }''
   ];
 
   place = "#{s/^.//:mouse_status_range}";

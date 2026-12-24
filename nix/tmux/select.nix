@@ -28,7 +28,7 @@ let
   has = "#{m:* #{client_name}[@^]*,#{DANEEL_SEL}}";
   # the picture draws the chosen pills (picture.rs), and no hook fires on a variable: this client's layout, one running and at most one
   # waiting (the wheel's). Nothing without a picture. Measured, release build: click → the new picture given to tmux, median 42 ms, p90 50 ms, max 60 (30 clicks, harness's sends included).
-  redraw = ''if -F "#{client_picture}" { run-shell -b "#{@daneel_rows} wheel" }'';
+  redraw = ''if -F "#{&&:#{client_picture},#{@daneel_rows}}" { run-shell -b "#{@daneel_rows} wheel" }'';
   clear = "${without "client_name"} ; ${redraw}";
   # mouse.select_one: the modifier that takes one tab; the other one takes the range, and Shift always does (kitty keeps Shift+click unless told)
   one = "#{==:${pushed "SELECT_ONE" "mouse.select_one"},alt}";
