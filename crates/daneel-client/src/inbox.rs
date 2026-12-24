@@ -531,6 +531,20 @@ pub(crate) fn post(inbox: &Inbox, body: &str) -> Sent {
     }
 }
 
+/// What is wrong with the inbox folder (`$XDG_STATE_HOME/daneel/inbox`), if anything: over 1024 bytes the inbox does not run, so the
+/// materials line a paste ends with stays bounded (docs/inbox.md, section 2). Said by `config validate` and by the service.
+pub fn folder_problem() -> Option<String> {
+    let f = crate::terminal::state_path("inbox")?;
+    let n = f.as_os_str().len();
+    (n > daneel_proto::order::MAX_FOLDER).then(|| {
+        format!(
+            "the inbox folder {} is {n} bytes, over {}: the inbox needs a shorter XDG_STATE_HOME",
+            f.display(),
+            daneel_proto::order::MAX_FOLDER
+        )
+    })
+}
+
 /// The file of rids.
 pub(crate) fn rids_path() -> Option<PathBuf> {
     crate::terminal::state_path("rids")

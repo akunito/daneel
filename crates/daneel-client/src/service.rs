@@ -359,6 +359,10 @@ fn keep_inbox(
         warn("inbox.no_local_host", "no host is this machine".to_owned());
         return;
     };
+    if let Some(why) = crate::inbox::folder_problem() {
+        warn("inbox.folder_too_long", why);
+        return;
+    }
     let Some(path) = crate::inbox::rids_path() else {
         warn(
             "inbox.no_rids",

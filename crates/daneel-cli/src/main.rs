@@ -521,12 +521,12 @@ fn run(a: &Args) -> Result<Output, Error> {
         [] => Err(usage("no command; try `daneel help`")),
         ["actions"] => Ok(actions()),
         ["errors"] => Ok(errors()),
-        ["config", "validate"] => Ok(valid(&load(a)?)),
+        ["config", "validate"] => valid(&load(a)?),
         ["config", "validate", file] => {
             if a.config.is_some() {
                 return Err(usage("two configuration files"));
             }
-            Ok(valid(&config::load_file(file.as_ref())?))
+            valid(&config::load_file(file.as_ref())?)
         }
         ["config", "get", key] => get(a, key),
         ["config", "list"] => config_list(a),
@@ -2820,12 +2820,18 @@ fn status(a: &Args) -> Result<Output, Error> {
     })
 }
 
-fn valid(c: &Config) -> Output {
+fn valid(c: &Config) -> Result<Output, Error> {
+    #[cfg(feature = "client")]
+    if c.inbox.is_some()
+        && let Some(why) = daneel_client::inbox_folder_problem()
+    {
+        return Err(Error::new(Code::ConfigInvalid, why).at("inbox.url"));
+    }
     let hosts = c.enabled_hosts().count();
-    Output::ok(
+    Ok(Output::ok(
         format!("the configuration is valid: {hosts} enabled hosts\n"),
         Value::object([("enabled_hosts", Value::Int(hosts as i64))]),
-    )
+    ))
 }
 
 /// The first megabyte, if it is a file at all: anything else may never end.

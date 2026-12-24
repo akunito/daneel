@@ -25,11 +25,16 @@ pub fn is_spelled(s: &str) -> bool {
 
 /// The largest line, without its LF.
 pub const MAX_LINE: usize = 64 * 1024;
-/// The largest text as pasted, with its materials line.
+/// The largest `text` field, in bytes, the materials line not counted.
 pub const MAX_TEXT: usize = 16 * 1024;
+/// The largest inbox folder (`$XDG_STATE_HOME/daneel/inbox`) the inbox runs under: what bounds the materials line.
+pub const MAX_FOLDER: usize = 1024;
+/// The longest materials line: a blank line, then 8 paths `<folder>/<id>/<n>.<type>`.
+pub const MAX_MATERIALS_LINE: usize = 1 + MAX_MATERIALS * (1 + MAX_FOLDER + 1 + 26 + 1 + 1 + 1 + 4);
 pub const MAX_MATERIALS: usize = 8;
 pub const MAX_MATERIAL: u64 = 1024 * 1024;
-/// How far a JSON material may nest.
+/// How far JSON may nest, an order's and a material's: the parser recurses, and a line of 64 KiB of `[` overflowed even an 8 MiB stack
+/// (measured in release, which aborts on it: the whole service, at every offer of the same order). An order needs 3.
 pub const MAX_DEPTH: usize = 64;
 const MINUTES_AHEAD: u64 = 5 * 60;
 const DAY: u64 = 24 * 60 * 60;
@@ -207,8 +212,6 @@ pub struct Here {
     pub require_signature: bool,
     /// Orders stored here: their id and nonce.
     pub stored: Vec<(String, String)>,
-    /// The folder the order's materials are written to: the pasted text ends with their paths.
-    pub folder: String,
 }
 
 /// Reads an order's line, its bytes exactly (with its LF). `signed`: the claim came with a signature (checked elsewhere).
@@ -402,13 +405,9 @@ fn check(t: Typed<'_>, here: &Here, signed: bool) -> Result<Order, Reason> {
     if t.text.lone || t.text.text.is_empty() || !text_rule(&t.text.text, false) {
         return Err(BadText);
     }
-    if t.text.text.len()
-        + materials_line(
-            &here.folder,
-            t.materials.iter().map(|m| m.kind.text.as_str()),
-        )
-        > MAX_TEXT
-    {
+    // the text field alone: a sender cannot know this machine's folder, so the same order holds on every machine (the materials line is
+    // Daneel's own, bounded by itself)
+    if t.text.text.len() > MAX_TEXT {
         return Err(TextTooLong);
     }
     let origin = origin_of(t.origin).ok_or(BadOrigin)?;
@@ -500,8 +499,8 @@ fn origin_of(s: Option<&Str>) -> Option<Origin> {
     }
 }
 
-/// What the pasted text ends with when there are materials: a blank line, then each file's path on a line, `<folder>/<n>.<type>`. Its
-/// length, in bytes.
+/// What the pasted text ends with when there are materials: a blank line, then each file's path on a line, `<folder>/<n>.<type>` (`folder`:
+/// the order's own, under the inbox folder). Its length, in bytes; at most MAX_MATERIALS_LINE under a folder that fits.
 pub fn materials_line<'a>(folder: &str, kinds: impl Iterator<Item = &'a str>) -> usize {
     let mut n = 0;
     let mut len = 0;
@@ -540,8 +539,8 @@ fn allowed(c: char, title: bool) -> bool {
     }
 }
 
-/// Unicode's format characters (General_Category Cf, Unicode 16): bidirectional marks, zero-width ones, the tags, the soft hyphen and the
-/// rest of the category.
+/// Unicode's format characters (General_Category Cf, Unicode 16, checked against Python's unicodedata 16.0.0): bidirectional marks,
+/// zero-width ones, the soft hyphen and the rest of the category; and the whole Tags block.
 fn is_format(u: u32) -> bool {
     matches!(
         u,
@@ -564,8 +563,8 @@ fn is_format(u: u32) -> bool {
             | 0x13430..=0x1343f
             | 0x1bca0..=0x1bca3
             | 0x1d173..=0x1d17a
-            | 0xe0001
-            | 0xe0020..=0xe007f
+            // the whole Tags block, its unassigned code points too
+            | 0xe0000..=0xe007f
     )
 }
 
@@ -682,7 +681,7 @@ impl<'a> Json<'a> {
 
     fn nested(&mut self, f: impl FnOnce(&mut Self) -> Option<Value>) -> Option<Value> {
         self.depth += 1;
-        if !self.strict && self.depth > MAX_DEPTH {
+        if self.depth > MAX_DEPTH {
             return None;
         }
         let v = f(self);
@@ -704,12 +703,18 @@ impl<'a> Json<'a> {
             }
             let v = self.value()?;
             if self.strict {
-                if k.lone || fields.iter().any(|(o, _)| *o == k.text) {
+                if k.lone {
                     return None;
                 }
                 fields.push((k.text, v));
             }
             if self.eat(b'}') {
+                // a duplicate key: sorted once, not each key against all before it (8281 keys took 236 ms that way, measured)
+                let mut keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                keys.sort_unstable();
+                if keys.windows(2).any(|w| w.first() == w.last()) {
+                    return None;
+                }
                 return Some(Value::Object(fields));
             }
             if !self.eat(b',') {
@@ -854,11 +859,17 @@ impl<'a> Json<'a> {
                     }
                 }
                 _ => {
-                    // the line is a str: a slice of it costs nothing (a check of the whole rest per character did)
-                    let rest = self.s.get(self.at..)?;
-                    let ch = rest.chars().next()?;
-                    out.push(ch);
-                    self.at += ch.len_utf8();
+                    // a run up to the next quote, backslash or control, copied at once (the line is a str: slicing it costs nothing);
+                    // a lenient parse keeps none of it
+                    let rest = self.b.get(self.at..)?;
+                    let run = rest
+                        .iter()
+                        .position(|b| matches!(b, b'"' | b'\\' | 0x00..=0x1f))
+                        .unwrap_or(rest.len());
+                    if self.strict {
+                        out.push_str(self.s.get(self.at..self.at + run)?);
+                    }
+                    self.at += run;
                 }
             }
         }
@@ -921,6 +932,44 @@ mod tests {
             "]".repeat(65)
         )));
         assert!(!Json::lenient("{\"a\":1,}"));
+        // as deep as a line can be: refused, not a stack overflow (this test's thread has 2 MiB)
+        let deep = "[".repeat(MAX_LINE);
+        assert_eq!(Json::parse(&deep), Err(false));
+        assert!(!Json::lenient(&deep));
+        let deep_objects = format!(
+            "{}1{}",
+            r#"{"a":"#.repeat(MAX_LINE / 5),
+            "}".repeat(MAX_LINE / 5)
+        );
+        assert_eq!(Json::parse(&deep_objects), Err(false));
+        let nest = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(Json::parse(&nest(MAX_DEPTH)).is_ok());
+        assert_eq!(Json::parse(&nest(MAX_DEPTH + 1)), Err(false));
+        // many keys: none twice is fine, and quick; one twice is found, also when one is an escape of the other
+        let many: Vec<String> = (0..8000).map(|i| format!(r#""k{i}":1"#)).collect();
+        let started = std::time::Instant::now();
+        assert!(Json::parse(&format!("{{{}}}", many.join(","))).is_ok());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            Json::parse(&format!("{{{},\"k7\":2}}", many.join(","))),
+            Err(false)
+        );
+        assert_eq!(Json::parse(r#"{"a":1,"\u0061":2}"#), Err(false));
+        // strings: runs between escapes come whole
+        let Ok(Value::Object(f)) = Json::parse(r#"{"t":"ab\ncd\u00e9fg\"h"}"#) else {
+            panic!("parses")
+        };
+        assert_eq!(
+            f.first().map(|(_, v)| v.clone()),
+            Some(Value::Str(Str {
+                text: "ab\ncd\u{e9}fg\"h".to_owned(),
+                lone: false
+            }))
+        );
         assert_eq!(
             Json::parse(r#"{"a":1} x"#),
             Err(true),
@@ -948,6 +997,8 @@ mod tests {
             "a\u{fe00}b",
             "a\u{feff}b",
             "a\u{e0100}b",
+            "a\u{e0000}b",
+            "a\u{e0002}b",
         ] {
             assert!(!text_rule(bad, false), "{bad:?}");
         }
@@ -970,6 +1021,12 @@ mod tests {
             "\n\n/s/1.txt\n/s/2.md".len()
         );
         assert_eq!(digits(9) + digits(10) + digits(100), 6);
+        // the longest: 8 json files under the longest inbox folder
+        let folder = format!("{}/{}", "f".repeat(MAX_FOLDER), "i".repeat(26));
+        assert_eq!(
+            materials_line(&folder, ["json"; MAX_MATERIALS].into_iter()),
+            MAX_MATERIALS_LINE
+        );
     }
 
     #[test]

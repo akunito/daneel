@@ -1511,6 +1511,50 @@ fn init_write_says_each_file_and_file_exists() {
     );
 }
 
+/// The inbox runs only under an inbox folder of at most 1024 bytes (the materials line a paste ends with is bounded by it): validate says
+/// so when inbox.url is set, and only then.
+#[test]
+fn validate_refuses_an_inbox_folder_too_long() {
+    if !cfg!(feature = "client") {
+        return;
+    }
+    let h = Home::new("inboxfolder");
+    let validate = |state: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_daneel"))
+            .args(["config", "validate"])
+            .env_clear()
+            .env("HOME", &h.0)
+            .env("XDG_CONFIG_HOME", h.0.join("c"))
+            .env("XDG_STATE_HOME", state)
+            .env("PATH", std::env::var_os("PATH").expect("PATH"))
+            .output()
+            .expect("spawn");
+        (
+            o.status.code().expect("a code"),
+            String::from_utf8(o.stderr).expect("utf-8"),
+        )
+    };
+    // "/" + 1009 + "/daneel/inbox" (13) = 1023 bytes, then one over
+    let (fits, over) = (
+        format!("/{}", "s".repeat(1009)),
+        format!("/{}", "s".repeat(1011)),
+    );
+    h.put("config.toml", "[hosts.host-a]\n[self]\nname = \"host-a\"\n");
+    assert_eq!(validate(&over).0, 0, "no inbox: no folder of its own");
+    h.put(
+        "config.toml",
+        "[hosts.host-a]\n[self]\nname = \"host-a\"\n[inbox]\nurl = \"https://inbox.example.org\"\ntoken_file = \"/run/t\"\n",
+    );
+    assert_eq!(validate(&fits).0, 0);
+    let (rc, err) = validate(&over);
+    assert_eq!(rc, 1, "{err}");
+    assert!(
+        err.starts_with("daneel: inbox.url: the inbox folder /")
+            && err.contains("1025 bytes, over 1024"),
+        "{err}"
+    );
+}
+
 /// Board 41: a refused value says its code, the key and why, and that nothing was written; and the range reads as the board's.
 #[test]
 fn a_refused_change_says_config_invalid_and_nothing_written() {

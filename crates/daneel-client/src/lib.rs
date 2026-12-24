@@ -52,6 +52,7 @@ pub use clock::{utc_offset, utc_offset_cached};
 pub use daneel_proto::SessionId;
 pub use daneel_transport::{RunError, run};
 pub use doctor::{doctor, doctor_host, keys_check, supported_tmux, theme_check};
+pub use inbox::folder_problem as inbox_folder_problem;
 pub use list::{list, picker};
 pub use service::{
     Running, Unsnoozed, alias_now, cached, connect_now, dismiss_toast, missed_clear, panel_now,
