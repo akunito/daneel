@@ -3199,6 +3199,11 @@ mod tests {
         let mut p = start();
         p.key(Key::Down);
         assert_eq!(p.key(Key::Enter), open(3));
+        // Home where it already is is not (open.rs pressed Home on the first row, then ⏎, and was told to press again)
+        let mut p = start();
+        p.key(Key::Home);
+        assert_eq!(p.key(Key::Enter), Then::Stay);
+        assert_eq!(p.message.as_deref(), Some(crate::model::SLID));
         // the menu that closed with its pane
         let mut p = with(&two);
         p.key(Key::Char('.'));

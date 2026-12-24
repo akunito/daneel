@@ -158,6 +158,32 @@ impl Desk {
         self.press(window, &["Home"]);
     }
 
+    /// ⏎ in the panel in that window, until `what` shows. The panel holds a ⏎ once when what was selected left the list (the filter, or the
+    /// service's news, took it: cursor.rs), and says "press again"; Home on the row it is already on is no choice either. Seen on the gate
+    /// once in 49 (client 0's panel stayed open, its ⏎ held, the message gone after its 1.5 s): pressed again only when the panel says so.
+    #[track_caller]
+    fn open_from_panel(&self, window: usize, what: &str, why: &dyn Fn(String) -> String) {
+        let w = format!("lab:{window}");
+        self.press(window, &["Enter"]);
+        let mut again = true;
+        daneel_lab::until(
+            &format!("{w} to show {what:?}"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(5),
+            || {
+                let t = self.out.ok(&["capture-pane", "-p", "-t", &w]);
+                if t.contains(what) {
+                    return Ok(());
+                }
+                if again && t.contains("press again for this one") {
+                    again = false;
+                    self.press(window, &["Enter"]);
+                }
+                Err(why(t))
+            },
+        );
+    }
+
     #[track_caller]
     fn sees(&self, window: usize, what: &str) -> String {
         let w = format!("lab:{window}");
@@ -1878,27 +1904,15 @@ fn enter_in_the_panel() {
         script.display()
     );
     d.here(&["bind-key", "g", "run-shell", "-C", &popup]);
-    let sees_why = |window: usize, what: &str| {
-        let w = format!("lab:{window}");
-        daneel_lab::until(
-            &format!("{w} to show {what:?}"),
-            std::time::Duration::from_secs(5),
-            std::time::Duration::from_millis(5),
-            || {
-                let t = d.out.ok(&["capture-pane", "-p", "-t", &w]);
-                if t.contains(what) {
-                    Ok(())
-                } else {
-                    let log = std::fs::read_to_string(&log).unwrap_or_default();
-                    let clients = d.here(&[
-                        "list-clients",
-                        "-F",
-                        "#{client_name} #{session_name}:#{window_index} #{window_name} #{pane_current_command}",
-                    ]);
-                    Err(format!("{t:?}; panel.log: {log:?}; clients: {clients:?}"))
-                }
-            },
-        );
+    // what a failure says besides the screen: what the panels said in panel.log, and where every client is
+    let why = |t: String| {
+        let log = std::fs::read_to_string(&log).unwrap_or_default();
+        let clients = d.here(&[
+            "list-clients",
+            "-F",
+            "#{client_name} #{session_name}:#{window_index} #{window_name} #{pane_current_command}",
+        ]);
+        format!("{t:?}; panel.log: {log:?}; clients: {clients:?}")
     };
     d.here(&["new-session", "-d", "-s", "b", "exec /bin/sh"]);
     d.attach(1, "b");
@@ -1907,8 +1921,7 @@ fn enter_in_the_panel() {
     d.sees(1, "host-b");
     d.filtered(1);
     d.press(0, &["x"]);
-    d.press(1, &["Enter"]);
-    d.sees(1, "THIS IS host-");
+    d.open_from_panel(1, "THIS IS host-", &|t| t);
     let tabs = d.tabs();
     assert!(
         tabs.iter().any(|t| t == "b host-b host-b") && tabs.len() == 3,
@@ -1918,8 +1931,7 @@ fn enter_in_the_panel() {
     d.press(0, &["C-b", "g"]);
     d.sees(0, "host-b");
     d.filtered(0);
-    d.press(0, &["Enter"]);
-    sees_why(0, "THIS IS host-b");
+    d.open_from_panel(0, "THIS IS host-b", &why);
     assert_eq!(d.tabs().len(), 3);
 }
 
