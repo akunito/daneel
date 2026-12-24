@@ -48,6 +48,18 @@ impl Fake {
         self.daneel_in(args, false).1
     }
 
+    /// As from a pane of the server whose socket is `sock` ($TMUX, `SOCKET,PID,SESSION`).
+    fn daneel_inside(&self, sock: &str, args: &[&str]) -> Output {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_daneel"));
+        let path = std::env::var("PATH").expect("PATH");
+        lab_env(&mut c, self.root.path())
+            .env("PATH", format!("{}:{path}", self.file("").display()))
+            .env("TMUX", format!("{sock},1,0"))
+            .env("TMUX_PANE", "%0")
+            .args(args);
+        c.output().expect("spawn daneel")
+    }
+
     /// With `group`, daneel leads a process group of its own (as a shell's job does), whose id comes back.
     fn daneel_in(&self, args: &[&str], group: bool) -> (u32, Output) {
         use std::os::unix::process::CommandExt;
@@ -58,8 +70,7 @@ impl Fake {
         let path = std::env::var("PATH").expect("PATH");
         lab_env(&mut c, self.root.path())
             .env("PATH", format!("{}:{path}", self.file("").display()))
-            // as from inside tmux, from a menu
-            .env("TMUX", "/nowhere,1,0")
+            // as from a menu (inside a tmux: `daneel_inside`)
             .env("TMUX_PANE", "%0")
             .env("DANEEL_CLIENT", "/dev/null")
             .args(args)
@@ -413,6 +424,15 @@ fn escape_cancels_and_no_click_is_not_reached() {
     assert_eq!(text(&a, "result"), Some("cancelled"), "{a}");
     assert!(d.kept().starts_with("result cancelled\n"), "{}", d.kept());
 
+    // whoever sees nothing happen says so: n, at once; Enter does nothing (else it would answer before the n)
+    // 30 s: the popup's own timeout would answer not_reached too, after more than answer() waits
+    d.check(30);
+    d.typed("Nothing happens? Press n", "\r");
+    d.typed("Nothing happens? Press n", "n");
+    let a = d.answer();
+    assert_eq!(text(&a, "result"), Some("not_reached"), "{a}");
+    assert!(d.kept().starts_with("result not_reached\n"), "{}", d.kept());
+
     d.check(1);
     let a = d.answer();
     assert_eq!(text(&a, "result"), Some("not_reached"), "{a}");
@@ -452,4 +472,64 @@ fn the_popup_program_writes_only_into_the_folder_of_a_check() {
         .expect("spawn daneel");
     daneel_lab::assert_fails_with(&o, "not the answer file of a check");
     assert_eq!(std::fs::read_to_string(&victim).expect("read"), "mine");
+}
+
+/// A kitty that runs the tmux it is given as kitty would in its terminal, here without one: detached.
+const RUNS: &str = "#!/bin/sh\nd=${0%/*}\nenv >\"$d/env\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nt=$1\nshift\nif [ \"$1\" = -S ]; then s=$2; shift 2; sub=$1; shift; set -- -S \"$s\" \"$sub\" -d \"$@\"; else sub=$1; shift; set -- \"$sub\" -d \"$@\"; fi\n\"$t\" \"$@\" 2>\"$d/tmux.err\"\necho $$ >\"$d/pid.new\"\nmv \"$d/pid.new\" \"$d/pid\"\nexec sleep 60\n";
+
+#[test]
+fn inside_a_tmux_the_window_opens_on_that_server() {
+    if !tmux_present() {
+        return;
+    }
+    let other = Server::start("winside");
+    let f = Fake::new("winin", "{}", RUNS);
+    let o = f.daneel_inside(other.sock(), &["--json", "window"]);
+    daneel_lab::assert_ok(&o);
+    // main is on the server it was typed in, and tmux's default place (the lab's) has none
+    until(
+        "main on the other server",
+        Duration::from_secs(5),
+        Duration::from_millis(50),
+        || {
+            let s = other.ok(&["list-sessions", "-F", "#{session_name}"]);
+            if s.lines().any(|l| l == "main") {
+                Ok(())
+            } else {
+                Err(s)
+            }
+        },
+    );
+    let run = f.root.path().join("run");
+    let default = std::fs::read_dir(&run)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path().join("default"))
+                .filter(|p| p.exists())
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(
+        default,
+        0,
+        "a server at tmux's default place in {}",
+        run.display()
+    );
+    let env = std::fs::read_to_string(f.file("env")).expect("env");
+    assert!(!env.lines().any(|l| l.starts_with("TMUX=")), "{env}");
+    // by hand, the same server
+    let f = Fake::new("winih", r#"{"window":{"terminal":"none"}}"#, WRITES);
+    let o = f.daneel_inside(other.sock(), &["window"]);
+    daneel_lab::assert_ok(&o);
+    assert!(
+        out(&o).contains(&format!("tmux -S {} new-session -A -s main", other.sock())),
+        "{o:?}"
+    );
+    // a $TMUX that names no server of ours is an error, not the default server
+    let f = Fake::new("winno", "{}", WRITES);
+    daneel_lab::assert_fails_with(
+        &f.daneel_inside("/nowhere/s", &["window"]),
+        "$TMUX names /nowhere/s",
+    );
+    assert!(!f.file("argv").exists());
 }

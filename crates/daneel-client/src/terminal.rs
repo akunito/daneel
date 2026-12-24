@@ -333,10 +333,12 @@ pub fn inner(file: &Path, timeout: u64) -> Result<(), Error> {
             Default::default(),
             room,
         );
+        // whoever Shift+clicks in a terminal that keeps the click sees nothing happen: without this line they would press Esc, and be told "cancelled"
+        f.put(1, 2, "Nothing happens? Press n", Default::default(), room);
         if plain {
             f.put(
                 1,
-                3,
+                4,
                 "that was a click without Shift",
                 Default::default(),
                 room,
@@ -357,6 +359,7 @@ pub fn inner(file: &Path, timeout: u64) -> Result<(), Error> {
                     }
                     plain = true;
                 }
+                Event::Key(Key::Char('n' | 'N')) => break 'read Answer::NotReached,
                 Event::Key(Key::Esc | Key::Char('q') | Key::Ctrl('c')) | Event::Quit => {
                     break 'read Answer::Cancelled;
                 }

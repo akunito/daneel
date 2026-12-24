@@ -34,7 +34,7 @@ fn argv<'a>(socket: Option<&'a str>, session: &'a str) -> Vec<&'a str> {
         a.extend(["-o", m]);
     }
     a.extend(["--class", "daneel", "--title", "Daneel", "--", "tmux"]);
-    // without tmux.socket: plain tmux, whose default server `new-session -A` starts when there is none
+    // without a server (`server`): plain tmux
     if let Some(s) = socket {
         a.extend(["-S", s]);
     }
@@ -42,9 +42,39 @@ fn argv<'a>(socket: Option<&'a str>, session: &'a str) -> Vec<&'a str> {
     a
 }
 
-fn by_hand(config: &Config) -> String {
-    let socket = config.tmux_socket.as_ref().map_or_else(String::new, |s| {
-        format!("-S {} ", daneel_core::quote::join([s.as_str()]))
+/// The server of the window: tmux.socket; else, inside a tmux, the one $TMUX names (as every other command since 24 Dec: a $TMUX that
+/// names no socket of ours is an error, never the default server, which would be another one); else none, plain tmux, whose default
+/// server `new-session -A` starts when there is none.
+fn server(config: &Config) -> Result<Option<String>, Error> {
+    if let Some(s) = &config.tmux_socket {
+        return Ok(Some(s.clone()));
+    }
+    let Some(named) = std::env::var_os("TMUX")
+        .as_deref()
+        .and_then(daneel_transport::tmux_inside)
+    else {
+        return Ok(None);
+    };
+    let no = |why: &str| {
+        Error::new(
+            Code::TmuxDown,
+            format!(
+                "$TMUX names {}, {why}: set tmux.socket, or run daneel window outside tmux",
+                named.display()
+            ),
+        )
+    };
+    let path =
+        daneel_transport::local_socket(config).ok_or_else(|| no("no tmux server of yours"))?;
+    path.into_os_string()
+        .into_string()
+        .map(Some)
+        .map_err(|_| no("a path that is not UTF-8"))
+}
+
+fn by_hand(config: &Config, server: Option<&str>) -> String {
+    let socket = server.map_or_else(String::new, |s| {
+        format!("-S {} ", daneel_core::quote::join([s]))
     });
     format!(
         "window.terminal is none: open a terminal yourself and run\n  tmux {socket}new-session -A -s {}\nIn kitty, these lines in kitty.conf let Shift+click reach tmux:\n  {}\n",
@@ -55,8 +85,9 @@ fn by_hand(config: &Config) -> String {
 
 /// Starts the terminal and returns while it runs on.
 pub fn open(config: &Config) -> Result<Opened, Error> {
+    let server = server(config)?;
     let Some(terminal) = config.open.window_terminal.as_deref() else {
-        return Ok(Opened::ByHand(by_hand(config)));
+        return Ok(Opened::ByHand(by_hand(config, server.as_deref())));
     };
     let fail = |m: String| Error::new(Code::Spawn, m);
     // A file and not a pipe: the terminal writes to its stderr long after this program has gone, which on a pipe would end it or fail; and on disk, emptied at each
@@ -80,10 +111,7 @@ pub fn open(config: &Config) -> Result<Opened, Error> {
     });
     let errors = errors.map_or_else(Stdio::null, Stdio::from);
     let mut child = Command::new(terminal)
-        .args(argv(
-            config.tmux_socket.as_deref(),
-            &config.open.window_session,
-        ))
+        .args(argv(server.as_deref(), &config.open.window_session))
         // as tmux_at: inside tmux the window's `new-session -A` would refuse to nest, and the window close at once
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")

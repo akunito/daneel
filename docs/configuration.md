@@ -171,7 +171,7 @@ Host names are 1 to 32 lower-case letters, digits and dashes, not starting with 
 daneel init --detect                      # a first configuration to look through, from the names in ~/.ssh/config
 daneel init --detect --write              # the same, written: hosts to config.toml (every one off), this machine's name to local.toml
 daneel setup [hosts]                      # board 42's first run, step by step: the change is shown before anything is written; hosts: at its hosts
-daneel window                             # a kitty of Daneel's own on window.session of tmux.socket's tmux (else the default server), where Shift+click reaches tmux
+daneel window                             # a kitty of Daneel's own on window.session of tmux.socket's server, else the tmux it is typed in, else the default one, where Shift+click reaches tmux
 daneel terminal check --json              # a popup asks for one Shift+click: reached, not_reached, cancelled or no_client
 daneel config validate                    # is it right? If not: which file and, in TOML, which line
 daneel config explain poll.interval_ms    # what it is and which file says so; without a key, everything

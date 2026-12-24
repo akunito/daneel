@@ -41,7 +41,7 @@ usage: daneel [--json] [--config FILE] COMMAND
                           --missed: open on the missed notifications
   open HOST SERVER PANE   a pane of another host in a tab of this tmux; SERVER is PID-START, PANE a number or tmux's %N;
                           --read-only: View only, what is typed in it reaches nothing there (i in it types into it)
-  window                  a terminal of Daneel's own (window.terminal, kitty) on window.session of tmux.socket's tmux (else the default server), where Shift+click reaches tmux;
+  window                  a terminal of Daneel's own (window.terminal, kitty) on window.session of tmux.socket's server, else the tmux it is typed in, else the default one, where Shift+click reaches tmux;
                           your own terminal settings stay; --json
   terminal check          Shift+click in a popup of this tmux client: whether it reaches tmux in this terminal; --timeout SECONDS (30), --json
   export HOST SERVER PANE a pane's history into a file of ~/Downloads/daneel, secrets taken out;
@@ -1339,7 +1339,7 @@ fn terminal_check(a: &Args) -> Result<Output, Error> {
     let text = match answer {
         Answer::Reached => format!("reached: Shift+click reaches tmux in {said}\n"),
         Answer::NotReached => format!(
-            "not_reached: no Shift+click came from {said} in {timeout} s. Use Daneel's own window (daneel window), or add to kitty.conf:\n  {}\n",
+            "not_reached: no Shift+click came through from {said}. Use Daneel's own window (daneel window), or add to kitty.conf:\n  {}\n",
             MOUSE_MAPS.join("\n  ")
         ),
         Answer::Cancelled => "cancelled\n".to_owned(),
